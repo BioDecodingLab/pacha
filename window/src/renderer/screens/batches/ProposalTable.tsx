@@ -6,6 +6,7 @@
 import { DropdownMenu } from 'radix-ui';
 import { type ReactNode, useEffect, useState } from 'react';
 
+import { Badge, BadgeTone } from '../../components/Badge.tsx';
 import { Button, ButtonVariant } from '../../components/Button.tsx';
 import { type DataColumn, DataTable } from '../../components/DataTable.tsx';
 import { Glyph } from '../../components/icons.tsx';
@@ -28,6 +29,8 @@ import {
   targetsFor,
 } from './partition-view.ts';
 import { TABLE } from './texts.ts';
+import { REVIEW } from './review-texts.ts';
+import { doubtsEntering, fieldLine, groupName, reasonLine } from './review-view.ts';
 
 /** What the table shows and the changes that it asks for. */
 export interface ProposalTableProps {
@@ -35,6 +38,8 @@ export interface ProposalTableProps {
   readonly request: PartitionRequest;
   readonly places: SurveyPlaces;
   readonly cameras: ReadonlyMap<string, string>;
+  /** The name of the survey, which the reservation of a review request names. */
+  readonly survey: string;
   /** The names of the fields, which each batch lists (UC-06 main.2). */
   readonly fields: ReadonlyMap<string, string>;
   /** When her lock was last marked, and the clock that counts down from it. */
@@ -65,11 +70,14 @@ function reservedLevels(request: PartitionRequest, places: SurveyPlaces): readon
 
 // The countdown reads the clock each second; a heartbeat moves the mark and restarts it.
 function Reservation({
+  review,
   levels,
   set,
   markedAt,
   clock,
 }: {
+  /** The survey's name for a review request, or undefined for annotation. */
+  readonly review: string | undefined;
   readonly levels: readonly string[];
   readonly set: boolean;
   readonly markedAt: number;
@@ -84,11 +92,11 @@ function Reservation({
       clearInterval(timer);
     };
   }, [clock]);
-  const { lead, rest, left } = TABLE.reservedFor(
-    levels,
-    set,
-    lockTimeLeft(markedAt, Math.max(now, markedAt)),
-  );
+  const time = lockTimeLeft(markedAt, Math.max(now, markedAt));
+  const { lead, rest, left } =
+    review === undefined
+      ? TABLE.reservedFor(levels, set, time)
+      : REVIEW.reservedFor(levels, review, time);
   return (
     <span className="proposal-reservation">
       <Glyph name="lock" />
@@ -97,6 +105,73 @@ function Reservation({
       </span>
     </span>
   );
+}
+
+// The columns of the proposal of review batches (frame 237:23053).
+function reviewColumns(
+  fields: ReadonlyMap<string, string>,
+  marked: ReadonlySet<string>,
+  setMarked: (next: ReadonlySet<string>) => void,
+  markAll: ReactNode,
+): readonly DataColumn<Row>[] {
+  return [
+    {
+      key: 'batch',
+      header: TABLE.columns.batch,
+      headerControl: markAll,
+      width: 210,
+      render: ({ batch, name }) => (
+        <label className="proposal-mark">
+          <input
+            type="checkbox"
+            aria-label={TABLE.mark(name)}
+            checked={marked.has(batch.key)}
+            onChange={(event) => {
+              const next = new Set(marked);
+              if (event.target.checked) {
+                next.add(batch.key);
+              } else {
+                next.delete(batch.key);
+              }
+              setMarked(next);
+            }}
+          />
+          <Badge tone={BadgeTone.Violet}>{REVIEW.badge}</Badge>
+          <span className="data-cell__main">{name}</span>
+        </label>
+      ),
+    },
+    {
+      key: 'group',
+      header: REVIEW.columns.group,
+      width: 150,
+      render: ({ batch }) => groupName(batch),
+    },
+    {
+      key: 'doubts',
+      header: REVIEW.columns.doubts,
+      width: 60,
+      render: ({ batch }) => batch.doubtful_fields.length,
+    },
+    {
+      key: 'sequences',
+      header: REVIEW.columns.sequences,
+      width: 100,
+      render: ({ batch }) => batch.sequences.length,
+    },
+    {
+      key: 'fields',
+      header: REVIEW.columns.fields,
+      width: 210,
+      render: ({ batch }) => fieldLine(batch, fields),
+    },
+    {
+      key: 'reasons',
+      header: REVIEW.columns.reasons,
+      width: 240,
+      render: ({ batch }) => reasonLine(batch),
+    },
+  ];
 }
 
 // The pill's colour of each class, in the order of DIFFICULTIES.
@@ -175,119 +250,135 @@ export function ProposalTable(props: ProposalTableProps): ReactNode {
       }}
     />
   );
-  const columns: readonly DataColumn<Row>[] = [
-    {
-      key: 'batch',
-      header: TABLE.columns.batch,
-      headerControl: markAll,
-      width: 190,
-      render: ({ batch, name }) => (
-        <label className="proposal-mark">
-          <input
-            type="checkbox"
-            aria-label={TABLE.mark(name)}
-            checked={marked.has(batch.key)}
-            onChange={(event) => {
-              const next = new Set(marked);
-              if (event.target.checked) {
-                next.add(batch.key);
-              } else {
-                next.delete(batch.key);
-              }
-              setMarked(next);
-            }}
-          />
-          <span className="proposal-stack">
-            <span className="data-cell__main">{name}</span>
-            <span className="data-cell__sub">
-              {TABLE.asks(batch.fields.map((id) => props.fields.get(id) ?? id.slice(0, 8)))}
+  const review = request.scope.kind === 'Review';
+  const columns: readonly DataColumn<Row>[] = review
+    ? reviewColumns(props.fields, marked, setMarked, markAll)
+    : [
+        {
+          key: 'batch',
+          header: TABLE.columns.batch,
+          headerControl: markAll,
+          width: 190,
+          render: ({ batch, name }) => (
+            <label className="proposal-mark">
+              <input
+                type="checkbox"
+                aria-label={TABLE.mark(name)}
+                checked={marked.has(batch.key)}
+                onChange={(event) => {
+                  const next = new Set(marked);
+                  if (event.target.checked) {
+                    next.add(batch.key);
+                  } else {
+                    next.delete(batch.key);
+                  }
+                  setMarked(next);
+                }}
+              />
+              <span className="proposal-stack">
+                <span className="data-cell__main">{name}</span>
+                <span className="data-cell__sub">
+                  {TABLE.asks(batch.fields.map((id) => props.fields.get(id) ?? id.slice(0, 8)))}
+                </span>
+              </span>
+            </label>
+          ),
+        },
+        {
+          key: 'card',
+          header: TABLE.columns.card,
+          width: 180,
+          render: ({ batch }) => (
+            <span className="proposal-stack">
+              <span>{batch.card_or_station ?? TABLE.noCard}</span>
+              <span className="data-cell__sub">
+                {TABLE.camera(
+                  batch.cameras.map((id) => cameras.get(id) ?? id.slice(0, 8)).join(', '),
+                )}
+              </span>
             </span>
-          </span>
-        </label>
-      ),
-    },
-    {
-      key: 'card',
-      header: TABLE.columns.card,
-      width: 180,
-      render: ({ batch }) => (
-        <span className="proposal-stack">
-          <span>{batch.card_or_station ?? TABLE.noCard}</span>
-          <span className="data-cell__sub">
-            {TABLE.camera(batch.cameras.map((id) => cameras.get(id) ?? id.slice(0, 8)).join(', '))}
-          </span>
-        </span>
-      ),
-    },
-    {
-      key: 'period',
-      header: TABLE.columns.period,
-      width: 110,
-      render: ({ batch }) => periodLabel(batch.period),
-    },
-    {
-      key: 'sequences',
-      header: TABLE.columns.sequences,
-      width: 64,
-      render: ({ batch }) => batch.sequences.length,
-    },
-    {
-      key: 'proposals',
-      header: TABLE.columns.proposals,
-      width: 116,
-      render: ({ batch }) => {
-        if (batch.blind) {
-          return (
-            <span className="proposal-hidden">
-              <Glyph name="eye-slash" />
-              {TABLE.hidden}
+          ),
+        },
+        {
+          key: 'period',
+          header: TABLE.columns.period,
+          width: 110,
+          render: ({ batch }) => periodLabel(batch.period),
+        },
+        {
+          key: 'sequences',
+          header: TABLE.columns.sequences,
+          width: 64,
+          render: ({ batch }) => batch.sequences.length,
+        },
+        {
+          key: 'proposals',
+          header: TABLE.columns.proposals,
+          width: 116,
+          render: ({ batch }) => {
+            if (batch.blind) {
+              return (
+                <span className="proposal-hidden">
+                  <Glyph name="eye-slash" />
+                  {TABLE.hidden}
+                </span>
+              );
+            }
+            return batch.carries_proposals ? TABLE.yes : TABLE.no;
+          },
+        },
+        {
+          key: 'night',
+          header: TABLE.columns.night,
+          width: 80,
+          render: ({ batch }) => percent(batch.night_share),
+        },
+        {
+          key: 'difficulty',
+          header: TABLE.columns.difficulty,
+          width: 240,
+          render: (row) => <DifficultyMenu row={row} onDifficulty={props.onDifficulty} />,
+        },
+        {
+          key: 'priority',
+          header: TABLE.columns.priority,
+          width: 110,
+          render: ({ batch }) =>
+            batch.priority === null ? TABLE.none : TABLE.rank(batch.priority),
+        },
+        {
+          key: 'blind',
+          header: TABLE.columns.blind,
+          width: 72,
+          render: ({ batch, name }) => (
+            <span className="proposal-blind">
+              <Switch
+                label={TABLE.blindSwitch(name)}
+                checked={batch.blind}
+                onCheckedChange={(blind) => {
+                  props.onBlind(batch, blind);
+                }}
+              />
             </span>
-          );
-        }
-        return batch.carries_proposals ? TABLE.yes : TABLE.no;
-      },
-    },
-    {
-      key: 'night',
-      header: TABLE.columns.night,
-      width: 80,
-      render: ({ batch }) => percent(batch.night_share),
-    },
-    {
-      key: 'difficulty',
-      header: TABLE.columns.difficulty,
-      width: 240,
-      render: (row) => <DifficultyMenu row={row} onDifficulty={props.onDifficulty} />,
-    },
-    {
-      key: 'priority',
-      header: TABLE.columns.priority,
-      width: 110,
-      render: ({ batch }) => (batch.priority === null ? TABLE.none : TABLE.rank(batch.priority)),
-    },
-    {
-      key: 'blind',
-      header: TABLE.columns.blind,
-      width: 72,
-      render: ({ batch, name }) => (
-        <span className="proposal-blind">
-          <Switch
-            label={TABLE.blindSwitch(name)}
-            checked={batch.blind}
-            onCheckedChange={(blind) => {
-              props.onBlind(batch, blind);
-            }}
-          />
-        </span>
-      ),
-    },
-  ];
+          ),
+        },
+      ];
+  const waitingOnList =
+    proposal.left_out.find((group) => group.reason === 'OnCoordinatorsList')?.count ?? 0;
   return (
     <DataTable
-      title={TABLE.title(proposal.batches.length, proposal.sequences_entering)}
+      title={
+        review
+          ? REVIEW.title(proposal.batches.length, doubtsEntering(proposal))
+          : TABLE.title(proposal.batches.length, proposal.sequences_entering)
+      }
       description={
         <>
+          {review && waitingOnList > 0 ? (
+            <span className="proposal-waiting">{REVIEW.waitingOnList(waitingOnList)}</span>
+          ) : null}
           <Reservation
+            review={review ? props.survey : undefined}
             levels={reservedLevels(request, places)}
             set={request.scope.level === ScopeChoice.Set}
             markedAt={props.markedAt}

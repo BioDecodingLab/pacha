@@ -25,6 +25,7 @@ import {
   percent,
   periodLabel,
 } from './partition-view.ts';
+import { fieldLine, reasonLine } from './review-view.ts';
 import { CREATED, listWords, sequencesCount, TABLE } from './texts.ts';
 
 type Schemas = components['schemas'];
@@ -109,7 +110,13 @@ function byField(
     .filter((group) => group.codes.length > 0);
 }
 
-function WaitingDialog({
+/**
+ * Draws the sequences of a batch that still wait, by field, and who holds it.
+ *
+ * @param props - The coordinator, the batch, the names and the dismissal.
+ * @returns The open dialog.
+ */
+export function WaitingDialog({
   coordinator,
   batch,
   fields,
@@ -203,7 +210,9 @@ function columnsOf(
       width: 150,
       render: (batch) =>
         stacked(
-          batch.card_or_station ?? TABLE.noCard,
+          batch.kind === 'Review'
+            ? (batch.species_group ?? surveys.get(batch.survey) ?? TABLE.noCard)
+            : (batch.card_or_station ?? TABLE.noCard),
           TABLE.camera(batch.cameras.map((id) => named(cameras, id)).join(', ')),
         ),
     },
@@ -217,11 +226,14 @@ function columnsOf(
       key: 'asks',
       header: CREATED.asks,
       width: 170,
+      // A review batch asks doubtful fields, which main.4 lists by field and by reason.
       render: (batch) =>
-        stacked(
-          batch.fields.map((id) => named(fields, id)).join(', '),
-          batch.carries_proposals ? CREATED.carries : CREATED.carriesNone,
-        ),
+        batch.kind === 'Review'
+          ? stacked(fieldLine(batch, fields), reasonLine(batch))
+          : stacked(
+              batch.fields.map((id) => named(fields, id)).join(', '),
+              batch.carries_proposals ? CREATED.carries : CREATED.carriesNone,
+            ),
     },
     {
       key: 'difficulty',

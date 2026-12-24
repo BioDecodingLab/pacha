@@ -18,6 +18,7 @@ import {
   SENTENCE_PERIOD,
   sizeMessage,
 } from './texts.ts';
+import { REVIEW } from './review-texts.ts';
 
 type Schemas = components['schemas'];
 
@@ -33,8 +34,8 @@ export type PartitionScope = Schemas['PartitionScope'];
 export type PartitionFilters = Schemas['PartitionFilters'];
 /** A first and a last day. */
 export type Period = Schemas['Period'];
-/** The criterion that cuts annotation batches. */
-export type Criterion = 'ByCard' | 'ByStation' | 'AtRandom';
+/** The criterion that cuts the batches: annotation batches take three of them, review two. */
+export type Criterion = Schemas['PartitionCriterion'];
 
 /** The level of the scope that the sentence names. */
 export const ScopeChoice = {
@@ -57,6 +58,10 @@ export interface PartitionDraft {
   readonly from: string;
   readonly to: string;
   readonly criterion: Criterion;
+  /** Whether she cuts sequences, or doubtful fields of the review queue (UC-06 V5). */
+  readonly kind: Schemas['BatchKind'];
+  /** The reasons of the doubt that a review batch takes, none taking every one. */
+  readonly reasons: readonly Schemas['ReviewReason'][];
   readonly size: string;
   readonly fields: readonly string[];
   readonly filters: PartitionFilters;
@@ -85,6 +90,8 @@ export const EMPTY_DRAFT: PartitionDraft = {
   from: '',
   to: '',
   criterion: 'ByCard',
+  kind: 'Annotation',
+  reasons: [],
   size: '',
   fields: [],
   filters: NO_FILTERS,
@@ -109,7 +116,7 @@ export function scopeOf(draft: PartitionDraft): PartitionScope | undefined {
     return undefined;
   }
   return {
-    kind: 'Annotation',
+    kind: draft.kind,
     level: choice,
     survey: choice === ScopeChoice.Set ? null : (survey ?? null),
     stations,
@@ -124,15 +131,20 @@ export function scopeOf(draft: PartitionDraft): PartitionScope | undefined {
  *
  * @param size - What she typed.
  * @param scope - The sequences of the scope, or undefined before the first proposal counts them.
+ * @param kind - The kind of batch, which words the range in sequences or in doubts.
  * @returns The range that fits, or undefined when the size fits.
  */
-export function sizeProblem(size: string, scope: number | undefined): string | undefined {
+export function sizeProblem(
+  size: string,
+  scope: number | undefined,
+  kind: Schemas['BatchKind'] = 'Annotation',
+): string | undefined {
   const value = Number(size);
   const fits = /^\d+$/.test(size.trim()) && value >= 1 && value <= (scope ?? value);
   if (fits) {
     return undefined;
   }
-  return sizeMessage(scope);
+  return kind === 'Review' ? REVIEW.sizeProblem(scope) : sizeMessage(scope);
 }
 
 /**
@@ -148,7 +160,8 @@ export function requestOf(draft: PartitionDraft): PartitionRequest | undefined {
   if (
     scope === undefined ||
     halfPeriod ||
-    draft.fields.length === 0 ||
+    // A review batch may take every field, since the fields are a filter of it (UC-06 V5).
+    (draft.kind === 'Annotation' && draft.fields.length === 0) ||
     sizeProblem(draft.size, undefined) !== undefined
   ) {
     return undefined;
@@ -163,7 +176,7 @@ export function requestOf(draft: PartitionDraft): PartitionRequest | undefined {
     batch_size: Number(draft.size),
     filters: Object.values(draft.filters).every((value) => value === null) ? null : draft.filters,
     blind: false,
-    doubt_reasons: [],
+    doubt_reasons: [...draft.reasons].sort(),
   };
 }
 
@@ -445,9 +458,17 @@ export function mayMerge(marked: readonly ProposedBatch[]): boolean {
   return first !== undefined && rest.length > 0 && rest.every((other) => mayExchange(first, other));
 }
 
-// Two batches cut in the camera's order may share the day where one ends and the next starts,
-// which is no crossing; the core applies the same rule.
-function daysCross(first: Period, second: Period): boolean {
+/**
+ * Says whether the days of two batches cross.
+ *
+ * Two batches cut in the camera's order may share the day where one ends and the next starts,
+ * which is no crossing; the core applies the same rule.
+ *
+ * @param first - The days of one batch.
+ * @param second - The days of the other.
+ * @returns Whether they cross.
+ */
+export function periodsCross(first: Period, second: Period): boolean {
   return first.start < second.end && second.start < first.end;
 }
 
@@ -474,7 +495,7 @@ export function moveCrosses(
   moved: ReadonlySet<string>,
   days: ReadonlyMap<string, string>,
 ): boolean {
-  if (daysCross(source.period, target.period)) {
+  if (periodsCross(source.period, target.period)) {
     return false;
   }
   const known = (sequences: readonly string[]): string[] | undefined => {
@@ -487,7 +508,7 @@ export function moveCrosses(
     return false;
   }
   const [kept, received] = [periodOfDays(left), periodOfDays(joined)];
-  return kept !== undefined && received !== undefined && daysCross(kept, received);
+  return kept !== undefined && received !== undefined && periodsCross(kept, received);
 }
 
 /**

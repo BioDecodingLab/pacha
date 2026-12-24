@@ -32,6 +32,8 @@ export interface Choices {
   readonly fields: readonly Schemas['ObservationFieldListItem'][];
   readonly cameras: ReadonlyMap<string, string>;
   readonly lastSize: number;
+  /** The size of the last review batches, in doubtful fields (UC-06 V5). */
+  readonly lastReviewSize: number;
   /** The names of the people, for the holders of locks and of batches. */
   readonly people: ReadonlyMap<string, string>;
   /** The set that an expert released last, when her role may read it (UC-06 V3). */
@@ -85,11 +87,12 @@ export function failureText(failed: FailedCall): string {
  *   empty when her role may not read them, since the screen still works without them.
  */
 export async function readChoices(api: LocalApi, coordinator: PersonId): Promise<Loaded<Choices>> {
-  const [surveys, fields, cameras, size, people, set] = await Promise.all([
+  const [surveys, fields, cameras, size, reviewSize, people, set] = await Promise.all([
     api.call('/field_register/list_surveys', { member: coordinator }),
     api.call('/annotation/list_observation_fields', { member: coordinator }),
     api.call('/field_register/list_cameras', { member: coordinator, owner: null, state: null }),
     api.call('/annotation/get_last_batch_size', { coordinator, kind: 'Annotation' }),
+    api.call('/annotation/get_last_batch_size', { coordinator, kind: 'Review' }),
     api.call('/synchronisation/get_people_listing', { coordinator, role: null, status: null }),
     api.call('/annotation/get_latest_prioritised_set', { expert: coordinator }),
   ]);
@@ -114,6 +117,9 @@ export async function readChoices(api: LocalApi, coordinator: PersonId): Promise
       fields: fields.answer,
       cameras: new Map(cameras.answer.map((camera) => [camera.camera, camera.identifier])),
       lastSize: size.answer,
+      // A coordinator who cut no review batch yet, or a core that cannot say, starts at 30, the
+      // first size of UC-06 V5.
+      lastReviewSize: reviewSize.outcome === CallOutcome.Done ? reviewSize.answer : 30,
       people: new Map(
         people.outcome === CallOutcome.Done
           ? people.answer.people.map((person) => [person.person, person.full_name])

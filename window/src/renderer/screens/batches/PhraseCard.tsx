@@ -20,11 +20,13 @@ import {
   ScopeChoice,
   sentencePeriod,
   sequencesInScope,
-  sizeProblem,
   type Criterion,
 } from './partition-view.ts';
 import { lockedSentence, lockOver } from './locks.ts';
 import { PhraseMenu, PhraseOptions } from './PhraseMenu.tsx';
+import { SizeMenu } from './SizeMenu.tsx';
+import { draftOfKind } from './review-view.ts';
+import { ReviewEntering, ReviewSentence } from './ReviewSentence.tsx';
 import { ENTERING, fewWords, FILTER_CHOICES, FILTERS, listWords, PHRASE } from './texts.ts';
 import type { PartitionState } from './use-partition.ts';
 
@@ -49,6 +51,8 @@ export interface PhraseCardProps {
   /** Whether the options of the scope show, which a banner may also ask for (UC-06 E6). */
   readonly scopeOpen: boolean;
   readonly onScopeOpen: (open: boolean) => void;
+  /** The doubtful fields that the reminder of UC-06 V5 counted, when she came from it. */
+  readonly reminded?: number | undefined;
 }
 
 function scopeAnswer(draft: PartitionDraft, places: SurveyPlaces): string {
@@ -88,7 +92,13 @@ function periodProblem(from: string, to: string): string | undefined {
   return from > to ? PHRASE.periodBackwards : undefined;
 }
 
-function ScopeChoiceMenu({
+/**
+ * Draws the menu of the level: the whole survey, some stations, some deployments or the set.
+ *
+ * @param props - The sentence, the places, the choices, the other locks and whether it is open.
+ * @returns The menu.
+ */
+export function ScopeChoiceMenu({
   draft,
   onDraft,
   places,
@@ -180,7 +190,16 @@ function ScopeChoiceMenu({
   );
 }
 
-function PeriodMenu({ draft, onDraft }: Pick<PhraseCardProps, 'draft' | 'onDraft'>): ReactNode {
+/**
+ * Draws the menu of the first and last day, which narrow any level.
+ *
+ * @param props - The sentence and the way to change it.
+ * @returns The menu.
+ */
+export function PeriodMenu({
+  draft,
+  onDraft,
+}: Pick<PhraseCardProps, 'draft' | 'onDraft'>): ReactNode {
   const [from, setFrom] = useState(draft.from);
   const [to, setTo] = useState(draft.to);
   const answer =
@@ -228,45 +247,6 @@ function PeriodMenu({ draft, onDraft }: Pick<PhraseCardProps, 'draft' | 'onDraft
           }}
         >
           {PHRASE.clearPeriod}
-        </Button>
-      </form>
-    </PhraseMenu>
-  );
-}
-
-function SizeMenu({
-  draft,
-  onDraft,
-  invalid,
-}: Pick<PhraseCardProps, 'draft' | 'onDraft'> & { readonly invalid: boolean }): ReactNode {
-  const [typed, setTyped] = useState(draft.size);
-  // A size above what the level holds enters the sentence, which then says the range (E4).
-  const problem = sizeProblem(typed, undefined);
-  return (
-    <PhraseMenu label={PHRASE.sizeLabel} answer={PHRASE.sizeText(draft.size)} invalid={invalid}>
-      <form
-        className="phrase-form"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (problem === undefined) {
-            onDraft({ ...draft, size: typed.trim() });
-          }
-        }}
-      >
-        <label>
-          {PHRASE.sizeInput}
-          <input
-            inputMode="numeric"
-            value={typed}
-            aria-invalid={problem !== undefined}
-            onChange={(event) => {
-              setTyped(event.target.value);
-            }}
-          />
-        </label>
-        {problem === undefined ? null : <p role="alert">{problem}</p>}
-        <Button variant={ButtonVariant.Soft} type="submit">
-          {PHRASE.useSize}
         </Button>
       </form>
     </PhraseMenu>
@@ -464,6 +444,26 @@ function Entering({
 }
 
 /**
+ * Says each lock of another coordinator: who holds what, since when and what that coordinator
+ * asked for (UC-06 E3.1).
+ *
+ * @param props - The locks, the places and the names.
+ * @returns A line per lock.
+ */
+export function LockLines({
+  otherLocks,
+  places,
+  choices,
+}: Pick<PhraseCardProps, 'otherLocks' | 'places' | 'choices'>): ReactNode {
+  return otherLocks.map((lock) => (
+    <p key={`${lock.holder}-${lock.since}`} className="phrase-help">
+      <Glyph name="lock" />
+      {lockedSentence(lock, places, choices.people)}
+    </p>
+  ));
+}
+
+/**
  * Draws the card of the request.
  *
  * @param props - The sentence, its choices and what the proposal says.
@@ -478,101 +478,121 @@ export function PhraseCard(props: PhraseCardProps): ReactNode {
   return (
     <section className="phrase-card" aria-label={PHRASE.cardLabel}>
       <div className="phrase-card__request">
-        <div className="phrase-sentence">
-          <span>{PHRASE.lead}</span>
-          <PhraseMenu label={PHRASE.surveyLabel} answer={survey?.name ?? PHRASE.surveyPrompt}>
-            <PhraseOptions
-              legend={PHRASE.surveyLabel}
-              options={choices.surveys.map((item) => ({ value: item.survey, label: item.name }))}
-              chosen={draft.survey === undefined ? [] : [draft.survey]}
-              onChoose={([chosen]) => {
-                onDraft({
-                  ...draft,
-                  survey: chosen,
-                  stations: [],
-                  deployments: [],
-                  fields: [],
-                });
-              }}
-            />
-          </PhraseMenu>
-          <span>{PHRASE.in}</span>
-          <ScopeChoiceMenu
-            draft={draft}
-            onDraft={onDraft}
-            places={places}
-            choices={choices}
-            otherLocks={otherLocks}
-            scopeOpen={props.scopeOpen}
-            onScopeOpen={props.onScopeOpen}
-          />
-          {set ? (
-            <span>{PHRASE.byRank}</span>
-          ) : (
-            <>
-              <span>{PHRASE.of}</span>
-              <PeriodMenu draft={draft} onDraft={onDraft} />
-              <span>{PHRASE.by}</span>
-              <PhraseMenu label={PHRASE.criterionLabel} answer={PHRASE.criteria[draft.criterion]}>
+        {draft.kind === 'Review' ? (
+          <ReviewSentence {...props} />
+        ) : (
+          <>
+            <div className="phrase-sentence">
+              <span>{PHRASE.lead}</span>
+              <PhraseMenu label={PHRASE.surveyLabel} answer={survey?.name ?? PHRASE.surveyPrompt}>
                 <PhraseOptions
-                  legend={PHRASE.criterionLabel}
-                  options={Object.entries(PHRASE.criteria).map(([value, label]) => ({
-                    value,
-                    label,
+                  legend={PHRASE.surveyLabel}
+                  options={choices.surveys.map((item) => ({
+                    value: item.survey,
+                    label: item.name,
                   }))}
-                  chosen={[draft.criterion]}
-                  onChoose={([criterion]) => {
-                    onDraft({ ...draft, criterion: criterion as Criterion });
+                  chosen={draft.survey === undefined ? [] : [draft.survey]}
+                  onChoose={([chosen]) => {
+                    onDraft({
+                      ...draft,
+                      survey: chosen,
+                      stations: [],
+                      deployments: [],
+                      fields: [],
+                    });
                   }}
                 />
               </PhraseMenu>
-              <span>{PHRASE.of}</span>
-            </>
-          )}
-          <SizeMenu draft={draft} onDraft={onDraft} invalid={props.sizeError !== undefined} />
-          <span>{PHRASE.end}</span>
-        </div>
-        {props.sizeError === undefined ? null : (
-          <p className="phrase-help phrase-help--error" role="alert">
-            <Glyph name="warning" />
-            {props.sizeError}
-          </p>
+              <span>{PHRASE.in}</span>
+              <ScopeChoiceMenu
+                draft={draft}
+                onDraft={onDraft}
+                places={places}
+                choices={choices}
+                otherLocks={otherLocks}
+                scopeOpen={props.scopeOpen}
+                onScopeOpen={props.onScopeOpen}
+              />
+              {set ? (
+                <span>{PHRASE.byRank}</span>
+              ) : (
+                <>
+                  <span>{PHRASE.of}</span>
+                  <PeriodMenu draft={draft} onDraft={onDraft} />
+                  <span>{PHRASE.by}</span>
+                  <PhraseMenu
+                    label={PHRASE.criterionLabel}
+                    answer={PHRASE.criteria[draft.criterion as keyof typeof PHRASE.criteria]}
+                  >
+                    <PhraseOptions
+                      legend={PHRASE.criterionLabel}
+                      options={Object.entries(PHRASE.criteria).map(([value, label]) => ({
+                        value,
+                        label,
+                      }))}
+                      chosen={[draft.criterion]}
+                      onChoose={([criterion]) => {
+                        onDraft({ ...draft, criterion: criterion as Criterion });
+                      }}
+                    />
+                  </PhraseMenu>
+                  <span>{PHRASE.of}</span>
+                </>
+              )}
+              <SizeMenu draft={draft} onDraft={onDraft} invalid={props.sizeError !== undefined} />
+              <span>{PHRASE.end}</span>
+            </div>
+            {props.sizeError === undefined ? null : (
+              <p className="phrase-help phrase-help--error" role="alert">
+                <Glyph name="warning" />
+                {props.sizeError}
+              </p>
+            )}
+            {props.sizeError === undefined && Number(draft.size) === choices.lastSize ? (
+              <p className="phrase-help">{PHRASE.lastSize(choices.lastSize)}</p>
+            ) : null}
+            <LockLines otherLocks={otherLocks} places={places} choices={choices} />
+            <FilterChips draft={draft} onDraft={onDraft} choices={choices} />
+            <Fields
+              draft={draft}
+              onDraft={onDraft}
+              fields={props.fields}
+              fieldsProblem={props.fieldsProblem}
+              scope={counted}
+            />
+          </>
         )}
-        {props.sizeError === undefined && Number(draft.size) === choices.lastSize ? (
-          <p className="phrase-help">{PHRASE.lastSize(choices.lastSize)}</p>
-        ) : null}
-        {otherLocks.map((lock) => (
-          <p key={`${lock.holder}-${lock.since}`} className="phrase-help">
-            <Glyph name="lock" />
-            {lockedSentence(lock, places, choices.people)}
-          </p>
-        ))}
-        <FilterChips draft={draft} onDraft={onDraft} choices={choices} />
-        <Fields
-          draft={draft}
-          onDraft={onDraft}
-          fields={props.fields}
-          fieldsProblem={props.fieldsProblem}
-          scope={counted}
-        />
       </div>
       <div className="phrase-card__side">
         <SegmentedControl
           label={PHRASE.kindLabel}
-          value="Annotation"
+          value={draft.kind}
           options={[
             { value: 'Annotation', label: PHRASE.annotation },
-            { value: 'Review', label: PHRASE.review, disabled: true },
+            { value: 'Review', label: PHRASE.review },
           ]}
-          onValueChange={() => undefined}
+          onValueChange={(kind) => {
+            const size = kind === 'Review' ? choices.lastReviewSize : choices.lastSize;
+            if (kind !== draft.kind) {
+              onDraft(draftOfKind(draft, kind, size));
+            }
+          }}
         />
-        <p className="phrase-help">{PHRASE.reviewNote}</p>
-        <Entering
-          state={state}
-          size={draft.size}
-          badSize={props.sizeError !== undefined}
-          figures={figures}
-        />
+        {draft.kind === 'Review' ? (
+          <ReviewEntering
+            state={state}
+            size={draft.size}
+            badSize={props.sizeError !== undefined}
+            figures={figures}
+          />
+        ) : (
+          <Entering
+            state={state}
+            size={draft.size}
+            badSize={props.sizeError !== undefined}
+            figures={figures}
+          />
+        )}
       </div>
     </section>
   );

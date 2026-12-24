@@ -145,23 +145,33 @@ class BatchChangeReads:
         return self.effects_on(batch).answers_discarded > 0
 
     def created_from(self, batch: BatchId) -> list[BatchId]:
-        """Find the batches that a split or a merge made from a deleted batch's sequences.
+        """Find the batches that a split or a merge made in place of a deleted batch.
 
-        The batches that a change ends and the batches it makes share no stored link, so the
-        batches that now hold the sequences of the deleted batch stand for what it made.
+        The batches that a change ends and the batches it makes share no stored link. A split or
+        a merge writes the deletion of the old batch and the start of each new holding at one
+        instant of the trusted time (Q9, Q15 and Q16 of the contract of change_batch). A batch
+        made by the change therefore holds, since that instant, a sequence or a doubtful field of
+        the deleted batch. Any other batch that holds one started at another instant. The rule is
+        reopenable (D-1114).
 
         Args:
             batch: The deleted batch.
 
         Returns:
-            The other batches, not deleted, that hold one of its sequences, in the order of their
-            codes.
+            The batches made and not deleted since, in the order of their codes. A plain deletion
+            makes none.
         """
         rows = self.connection.execute(
-            "SELECT DISTINCT b.id, b.code FROM batch_membership m JOIN batch b ON b.id = m.batch"
-            " WHERE m.batch <> ? AND m.held = 1 AND b.deleted_at IS NULL AND m.sequence IN"
-            " (SELECT sequence FROM batch_membership WHERE batch = ?) ORDER BY b.code, b.id",
-            (str(batch), str(batch)),
+            "WITH shared (batch, held, period) AS ("
+            " SELECT batch, held, period FROM batch_membership WHERE sequence IN"
+            " (SELECT sequence FROM batch_membership WHERE batch = :ended)"
+            " UNION ALL"
+            " SELECT review_batch, held, period FROM held_field WHERE field_of_a_sequence IN"
+            " (SELECT field_of_a_sequence FROM held_field WHERE review_batch = :ended))"
+            " SELECT DISTINCT b.id, b.code FROM shared s JOIN batch b ON b.id = s.batch"
+            " WHERE s.held = 1 AND b.deleted_at IS NULL AND json_extract(s.period, '$.start')"
+            " = (SELECT deleted_at FROM batch WHERE id = :ended) ORDER BY b.code, b.id",
+            {"ended": str(batch)},
         )
         return [BatchId(UUID(str(row[0]))) for row in rows]
 

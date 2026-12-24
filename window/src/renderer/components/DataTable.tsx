@@ -67,6 +67,8 @@ export interface DataTableProps<Row> {
   readonly empty?: ReactNode;
   /** The foot: the count of rows and the pages. */
   readonly footer?: ReactNode;
+  /** The card of a row in the narrow layout, for a screen whose frame draws its own. */
+  readonly renderCard?: ((row: Row) => ReactNode) | undefined;
 }
 
 /**
@@ -90,6 +92,7 @@ export function DataTable<Row>({
   rowKey,
   empty,
   footer,
+  renderCard,
 }: DataTableProps<Row>): ReactNode {
   const layout = useWindowLayout();
   const total = columns.reduce((sum, column) => sum + column.width, 0);
@@ -102,19 +105,27 @@ export function DataTable<Row>({
       <ul className="data-cards" aria-label={title}>
         {rows.map((row) => (
           <li key={rowKey(row)} className="data-card">
-            <div className="data-card__head">{first.render(row)}</div>
-            <dl className="data-card__values">
-              {rest.map((column) => (
-                <div key={column.key} className="data-card__pair">
-                  <dt
-                    className={column.headerHidden === true ? 'visually-hidden' : 'data-card__name'}
-                  >
-                    {column.header}
-                  </dt>
-                  <dd className="data-card__value">{column.render(row)}</dd>
-                </div>
-              ))}
-            </dl>
+            {renderCard === undefined ? (
+              <>
+                <div className="data-card__head">{first.render(row)}</div>
+                <dl className="data-card__values">
+                  {rest.map((column) => (
+                    <div key={column.key} className="data-card__pair">
+                      <dt
+                        className={
+                          column.headerHidden === true ? 'visually-hidden' : 'data-card__name'
+                        }
+                      >
+                        {column.header}
+                      </dt>
+                      <dd className="data-card__value">{column.render(row)}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </>
+            ) : (
+              renderCard(row)
+            )}
           </li>
         ))}
       </ul>

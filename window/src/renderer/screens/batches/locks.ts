@@ -35,7 +35,7 @@ function named(
  *
  * @param levels - The scopes, such as the levels that two requests share.
  * @param places - The survey's stations and deployments, which give their codes.
- * @returns The names, «el estudio» for a whole survey.
+ * @returns The names, «la campaña» for a whole survey.
  */
 export function levelWords(levels: readonly PartitionScope[], places: SurveyPlaces): string {
   if (levels.some((level) => level.level === 'PrioritisedSet')) {

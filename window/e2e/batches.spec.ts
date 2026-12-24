@@ -18,7 +18,22 @@ const STORY = 'screens-batches--';
 const STATES: ReadonlyMap<string, (page: Page) => Locator> = new Map([
   ['loading', (page: Page) => page.getByRole('status', { name: 'Cargando los lotes' })],
   ['empty', (page: Page) => page.getByText('Todavía no hay lotes')],
-  ['open-batches', (page: Page) => page.getByText(/lotes por repartir/)],
+  ['list', (page: Page) => page.getByRole('button', { name: 'Acciones de MON25-1002-0006' })],
+  ['reminders', (page: Page) => page.getByRole('button', { name: 'Partir estos campos' })],
+  ['menu', (page: Page) => page.getByRole('menuitem', { name: 'Cancelar…' })],
+  ['delete-batch', (page: Page) => page.getByRole('button', { name: 'Borrar el lote' })],
+  ['cancel-batch', (page: Page) => page.getByRole('button', { name: 'Cancelar el lote' })],
+  [
+    'discard-answers',
+    (page: Page) => page.getByRole('button', { name: 'Descartar las respuestas' }),
+  ],
+  ['change-batch', (page: Page) => page.getByText('Lote nuevo 1 · RIV03_R1')],
+  ['take-out', (page: Page) => page.getByText('1 marcada')],
+  ['free-sequences', (page: Page) => page.getByRole('button', { name: 'Liberar' })],
+  ['move-between', (page: Page) => page.getByRole('region', { name: 'Así quedan' })],
+  ['merge', (page: Page) => page.getByRole('region', { name: 'Así quedan' })],
+  ['act-done', (page: Page) => page.getByText(/borrado\. Sus 4 secuencias/)],
+  ['review-partition', (page: Page) => page.getByText(/Propuesta: 3 lotes de revisión/).first()],
   ['core-unavailable', (page: Page) => page.getByRole('button', { name: 'Volver a intentar' })],
   ['no-member', (page: Page) => page.getByText(/Entra con tu cuenta/)],
   ['sentence', (page: Page) => page.getByRole('checkbox', { name: /Especie/ })],
@@ -48,8 +63,10 @@ const STATES: ReadonlyMap<string, (page: Page) => Locator> = new Map([
 // The states that carry a visual baseline at each width: those that the Figma draws, in frames
 // 143:14309 (loading), 136:13449 (empty), 52:3183 (proposal), 61:5977 (held), 603:92891 (move),
 // and the case screens 237:23356 (E1), 237:23659 (E3), 237:23962 (E4), 925:142754 and
-// 925:143103 (E6). The page of the created batches has no frame, and its baselines show that its
-// text stays in its cells (D-402).
+// 925:143103 (E6). The list and its dialogs are frames 52:2737, 61:6046, 61:6076, 578:93289,
+// 578:92755, 603:93057, 573:93083 (V8), 603:92891 (V9) and 237:23053 (V5). The list at 1024 and
+// 640 px is frames 153:15151 and 157:15150. The page of the created batches has no frame, and its
+// baselines show that its text stays in its cells (D-402).
 const BASELINES = [
   'loading',
   'empty',
@@ -62,6 +79,18 @@ const BASELINES = [
   'lapsed',
   'lapsed-taken',
   'created',
+  'list',
+  'menu',
+  'free-sequences',
+  'move-between',
+  'merge',
+  'reminders',
+  'delete-batch',
+  'cancel-batch',
+  'discard-answers',
+  'change-batch',
+  'take-out',
+  'review-partition',
 ] as const;
 
 test.skip(
@@ -130,7 +159,14 @@ for (const state of [...STATES.keys(), 'move']) {
   });
 }
 
-for (const state of ['empty', 'proposal', 'move'] as const) {
+for (const state of [
+  'empty',
+  'proposal',
+  'move',
+  'list',
+  'cancel-batch',
+  'change-batch',
+] as const) {
   test(`the state «${state}» has no violation in the dark mode`, async ({
     page,
     origin,
@@ -140,6 +176,31 @@ for (const state of ['empty', 'proposal', 'move'] as const) {
     await openState(page, origin, storyIds, state, 'oscuro');
 
     expect(await violations(page)).toEqual([]);
+  });
+}
+
+// A baseline shows overlapping text only to who looks at it, so the columns are measured too, at
+// the narrowest width that draws a table (D-402).
+for (const state of ['list', 'review-partition'] as const) {
+  test(`the state «${state}» keeps each value in its column at 1024 px`, async ({
+    page,
+    origin,
+    storyIds,
+  }) => {
+    await page.setViewportSize({ width: 1024, height: 900 });
+    await openState(page, origin, storyIds, state);
+
+    const spilling = await page.locator('.batches :is(th, td)').evaluateAll((cells) =>
+      cells
+        .filter((cell) => {
+          const edge = cell.getBoundingClientRect().right + 1;
+          return [...cell.querySelectorAll('*')].some(
+            (child) => child.getBoundingClientRect().right > edge,
+          );
+        })
+        .map((cell) => cell.textContent),
+    );
+    expect(spilling).toEqual([]);
   });
 }
 
@@ -220,4 +281,33 @@ test('a lapsed lock makes PACHA propose again (UC-06 E6)', async ({ page, origin
 
   await expect(page.getByText(/No cambió nada/)).toBeVisible();
   await expect(page.getByText(/Propuesta: 4 lotes/).first()).toBeVisible();
+});
+
+test('a coordinator deletes a batch with the keyboard alone (UC-06 V2)', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openState(page, origin, storyIds, 'list');
+  await startAtTheTop(page);
+
+  const menu = page.getByRole('button', { name: 'Acciones de MON25-1002-0003' });
+  await tabTo(page, menu);
+  await page.keyboard.press('Enter');
+  const remove = page.getByRole('menuitem', { name: 'Borrar' });
+  await expect(remove).toBeVisible();
+  for (let presses = 0; presses < 5; presses += 1) {
+    if (await remove.evaluate((element) => element === document.activeElement)) {
+      break;
+    }
+    await page.keyboard.press('ArrowDown');
+  }
+  await expect(remove).toBeFocused();
+  await page.keyboard.press('Enter');
+  const confirm = page.getByRole('button', { name: 'Borrar el lote' });
+  await tabTo(page, confirm);
+  await page.keyboard.press('Enter');
+
+  await expect(page.getByText(/MON25-1002-0003 borrado/)).toBeVisible();
 });

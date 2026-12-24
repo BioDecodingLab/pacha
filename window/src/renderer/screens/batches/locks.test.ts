@@ -44,7 +44,7 @@ const onD4a = lock(scope({ level: 'Deployments', deployments: ['d4a'] }));
 
 describe('the words of a level', () => {
   it.each([
-    [scope({ level: 'Survey' }), 'el estudio'],
+    [scope({ level: 'Survey' }), 'la campaña'],
     [scope({ level: 'PrioritisedSet' }), 'el conjunto priorizado'],
     [scope({ stations: ['s3'] }), 'la estación RIV03'],
     [scope({ stations: ['s3', 's4'] }), 'las estaciones RIV03 y RIV04'],
