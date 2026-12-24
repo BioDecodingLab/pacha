@@ -26,6 +26,7 @@ from pacha.shared_kernel.dtos import (
     RankingCriterion,
     RankingModelSummary,
     SequenceAnswer,
+    StationPositionChange,
     UnsavedWork,
 )
 from pacha.shared_kernel.enumerations import BatchKind, FileState, Role
@@ -46,6 +47,7 @@ from pacha.shared_kernel.identifiers import (
     PartitionLockId,
     PersonId,
     SequenceId,
+    SpeciesId,
     SurveyId,
     TrackId,
 )
@@ -586,6 +588,25 @@ class TimeLimitReads(Protocol):
 
         Returns:
             The days of her specialist grant, or None when she is no specialist with a limit.
+        """
+
+
+class StationReads(Protocol):
+    """Reads the stations that a sensitive species would protect, for the rule page's preview.
+
+    The Field register's read-only station view serves it, and its method keeps the signature that
+    the class diagram gives ``StationView.positions_under`` (D-1038, D-1057).
+    """
+
+    def positions_under(self, species: SpeciesId) -> list[StationPositionChange]:
+        """List the stations that a species would protect if its mark started now (UC-37 main.2).
+
+        Args:
+            species: The species.
+
+        Returns:
+            Each station with a position, by its code, with the precision of that position now and
+            under the mark.
         """
 
 

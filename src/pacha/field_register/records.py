@@ -28,7 +28,6 @@ first, and the row ends the same (see RowHandler).
 
 import dataclasses
 import datetime as dt
-import sqlite3
 import types
 import typing
 import uuid
@@ -41,6 +40,7 @@ from pydantic import JsonValue
 from pacha.field_register import domain, rules
 from pacha.field_register.ports import Outbox
 from pacha.field_register.record_versions import CHANGE_CONFIRMED, latest_version, read_version
+from pacha.field_register.station_protection import connection_of, refresh_station_protection
 from pacha.field_register.tables import (
     CameraEventRow,
     CameraMakeRow,
@@ -876,26 +876,6 @@ WHERE stay.deployment = ? AND stay.needs_copy
   )
 """
 
-# The first moment from which a station holds a sighting of a sensitive species. A sighting names
-# a sequence. Each medium in that sequence when the sighting was made carries the sighting to the
-# deployment it sat in then, and to every deployment it moves to later from the moment it arrives.
-_FIRST_SIGHTING: Final = """
-SELECT MIN(MAX(sighting.since, stay.since))
-FROM sensitive_sighting AS sighting
-JOIN medium_placement AS member ON member.sequence = sighting.sequence
-JOIN medium_placement AS stay
-  ON stay.medium = member.medium
- AND (stay.since > member.since OR (stay.since = member.since AND stay.record >= member.record))
-JOIN deployment ON deployment.id = stay.deployment
-WHERE deployment.station = ?
-  AND NOT EXISTS (
-    SELECT 1 FROM medium_placement AS later
-    WHERE later.medium = member.medium AND later.since <= sighting.since
-      AND (later.since > member.since
-           OR (later.since = member.since AND later.record > member.record))
-  )
-"""
-
 
 def refresh_deployment_state(database: peewee.Database, deployment: str) -> None:
     """Derive again whether an Ingested deployment is Archived (D-863, D-913).
@@ -914,36 +894,10 @@ def refresh_deployment_state(database: peewee.Database, deployment: str) -> None
     after_import = {DeploymentState.INGESTED.value, DeploymentState.ARCHIVED.value}
     if row is None or row.state not in after_import:
         return
-    held = [bool(flag) for _, flag in _connection(database).execute(_HELD_MEDIA, (deployment,))]
+    held = [bool(flag) for _, flag in connection_of(database).execute(_HELD_MEDIA, (deployment,))]
     state = DeploymentState.ARCHIVED if held and all(held) else DeploymentState.INGESTED
     if row.state != state.value:
         DeploymentRow.update(state=state.value).where(DeploymentRow.id == deployment).execute()
-
-
-def refresh_station_protection(database: peewee.Database, station: str) -> None:
-    """Derive again since when a station counts as protected (D-949).
-
-    The station counts as protected from the first answer or model guess that names a
-    sensitive species in a sequence of its deployments. A medium that moves to another station
-    carries its sighting there from the moment of the move (UC-14 V3.2). The station that the
-    medium left stays protected, since no placement or sighting is ever removed. A correction of
-    a deployment's station differs: it says the deployment never stood at the station it named
-    before (Q2 of update_deployment). That station then keeps only the sightings of its other
-    deployments, and the corrected station holds the deployment's sightings from their own
-    moments.
-
-    Args:
-        database: The module's own file, inside the subscriber's transaction.
-        station: The station's identifier, as its row keeps it.
-    """
-    (since,) = _connection(database).execute(_FIRST_SIGHTING, (station,)).fetchone()
-    StationRow.update(protected_since=since).where(StationRow.id == station).execute()
-
-
-def _connection(database: peewee.Database) -> sqlite3.Connection:
-    """Give the connection of the subscriber's transaction, which the two queries above read."""
-    # Peewee's stubs leave connection() untyped, so the cast names what it returns.
-    return typing.cast("Callable[[], sqlite3.Connection]", database.connection)()
 
 
 def derive_ingested(deployment: str) -> None:

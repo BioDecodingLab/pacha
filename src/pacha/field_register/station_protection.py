@@ -1,0 +1,433 @@
+"""Since when a sensitive species protects each station, derived from records alone (D-949).
+
+A naming is an answer, or a guess of the species program, that gives a sequence a species. A species
+is marked while the version of the consensus rule in force lists it as sensitive. The module's file
+keeps the namings, the marks and the merges of species, and two moments follow from them:
+
+- A naming protects from its own time, or from the start of the mark when the mark comes later. A
+  mark that ended before the naming protects nothing.
+- A station counts as protected from the first moment at which a medium that carries such a naming
+  stands there. It stays protected, since no record takes a naming or a past mark away.
+
+For example, version 8 marks the paca on 3 March, and version 9 takes the mark away on 20 March. An
+answer of 1 March protects CAM06 from 3 March, an answer of 5 March protects CAM25 from that day,
+and an answer of 25 March at CAM30 protects nothing.
+
+An answer or a guess counts at once on the computer that made it. A version of the rule, a setting
+and a merge count from their arrival, as Annotation counts them (D-698, D-370). The reactions call
+this module inside the subscriber's transaction (pacha.field_register.reactions).
+"""
+
+import json
+import sqlite3
+import typing
+from collections.abc import Callable, Collection, Iterable
+from typing import Final
+
+import peewee
+
+from pacha.field_register.tables import (
+    DeploymentRow,
+    KnownSpeciesRow,
+    MediumPlacementRow,
+    RuleVersionRow,
+    SensitiveSightingRow,
+    SpeciesMarkRow,
+    SpeciesNamingRow,
+    SpeciesVersionRow,
+    StationRow,
+)
+from pacha.shared_kernel.files import to_column
+from pacha.shared_kernel.identifiers import (
+    FieldValueId,
+    RecordId,
+    RuleVersionNumber,
+    SequenceId,
+    SpeciesId,
+)
+
+type _Connects = Callable[[], sqlite3.Connection]
+
+FOUNDING_VERSION: Final = RuleVersionNumber(1)
+"""The version that the founding record gives. It has no record of its own and marks no species."""
+
+# Every species whose namings also name one of the given ones: the given species themselves, and
+# each species that a merge, or a chain of merges, turned into one of them (UC-43 V3.2).
+_LEADING_TO: Final = """
+WITH RECURSIVE leading(species) AS (
+  SELECT value FROM json_each(?)
+  UNION
+  SELECT earlier.species
+  FROM leading JOIN species_version AS earlier ON earlier.merged_into = leading.species
+)
+SELECT species FROM leading ORDER BY species
+"""
+
+# From when each naming of the given species protects. «named» lists what a naming of a species
+# names: the species, and the one into which each merge turned it, from the merge's arrival. A
+# period of a mark counts only when it still lasts at the moment that the naming, the merge and the
+# mark together give, so a mark that ended before the naming gives none.
+_DERIVE_NAMINGS: Final = """
+WITH RECURSIVE named(given, species, since) AS (
+  SELECT value, value, '' FROM json_each(:species)
+  UNION
+  SELECT named.given, later.merged_into, MAX(named.since, later.arrived_at)
+  FROM named JOIN species_version AS later ON later.species = named.species
+  WHERE later.merged_into IS NOT NULL
+)
+UPDATE species_naming SET protects_from = (
+  SELECT MIN(MAX(species_naming.named_at, named.since, mark.starts))
+  FROM named JOIN species_mark AS mark ON mark.species = named.species
+  WHERE named.given = species_naming.species
+    AND (mark.ends IS NULL
+         OR mark.ends > MAX(species_naming.named_at, named.since, mark.starts))
+)
+WHERE species IN (SELECT value FROM json_each(:species))
+"""
+_OF_SEQUENCE: Final = " AND sequence = :sequence"
+
+# The first moment from which each station holds a naming that protects. The naming's time decides
+# which media carry it: each medium in the sequence then, and each one placed there later, which
+# carries it from that placement on. The moment from which the naming protects decides where they
+# count: the deployment in which a medium stands then, and each one that it moves to later. A
+# medium that moved between the two moments therefore leaves its first station unprotected, and so
+# does one that joined the sequence after both (rows FR9-6 and FR9-13 of
+# docs/design/field-register.md). A null station asks for every station.
+_DERIVE_STATIONS: Final = """
+WITH naming(sequence, named_at, protects_from) AS (
+  SELECT sequence, since, since FROM sensitive_sighting
+  UNION ALL
+  SELECT sequence, named_at, protects_from FROM species_naming WHERE protects_from IS NOT NULL
+),
+first(station, since) AS MATERIALIZED (
+  SELECT deployment.station, MIN(MAX(naming.protects_from, stay.since))
+  FROM naming
+  JOIN medium_placement AS member ON member.sequence = naming.sequence
+  JOIN medium_placement AS stay
+    ON stay.medium = member.medium
+   AND (stay.since, stay.record) >= (member.since, member.record)
+  JOIN deployment ON deployment.id = stay.deployment
+  WHERE (:station IS NULL OR deployment.station = :station)
+    AND NOT EXISTS (
+      SELECT 1 FROM medium_placement AS later
+      WHERE later.medium = member.medium AND later.since <= naming.named_at
+        AND (later.since, later.record) > (member.since, member.record)
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM medium_placement AS later
+      WHERE later.medium = stay.medium AND later.since <= naming.protects_from
+        AND (later.since, later.record) > (stay.since, stay.record)
+    )
+  GROUP BY deployment.station
+)
+UPDATE station
+SET protected_since = (SELECT first.since FROM first WHERE first.station = station.id)
+WHERE :station IS NULL OR station.id = :station
+"""
+
+_CARRIES_A_NAMING: Final = """
+SELECT EXISTS (
+  SELECT 1 FROM medium_placement AS stay
+  WHERE stay.medium = ?
+    AND (stay.sequence IN (SELECT sequence FROM sensitive_sighting)
+         OR EXISTS (SELECT 1 FROM species_naming AS naming
+                    WHERE naming.sequence = stay.sequence AND naming.protects_from IS NOT NULL))
+)
+"""
+
+
+def refresh_station_protection(database: peewee.Database, station: str | None) -> None:
+    """Derive again since when a station counts as protected (D-949).
+
+    A medium that moves to another station carries its naming there from the moment of the move
+    (UC-14 V3.2). The station that the medium left stays protected, since no placement or naming is
+    ever removed. A correction of a deployment's station differs: it says the deployment never stood
+    at the station it named before (Q2 of update_deployment). That station then keeps only the
+    namings of its other deployments, and the corrected station holds the deployment's namings from
+    their own moments.
+
+    Args:
+        database: The module's own file, inside the subscriber's transaction.
+        station: The station's identifier, as its row keeps it, or None for every station.
+    """
+    connection_of(database).execute(_DERIVE_STATIONS, {"station": station})
+
+
+def carries_a_naming(database: peewee.Database, medium: str) -> bool:
+    """Tell whether a medium ever sat in a sequence that a sensitive species was named in.
+
+    Only such a medium can change a station's protection. An import places up to 390,000 media,
+    and nearly all of them carry no naming, so this question spares it one derivation each.
+
+    Args:
+        database: The module's own file, inside the subscriber's transaction.
+        medium: The medium's identifier, as its placements keep it.
+
+    Returns:
+        True when a naming that protects, or a guess marked as sensitive, names such a sequence.
+    """
+    (carries,) = connection_of(database).execute(_CARRIES_A_NAMING, (medium,)).fetchone()
+    return bool(carries)
+
+
+class ProtectionRows:
+    """Keeps the facts that protect stations, and derives the protection again from them.
+
+    Each method keeps one record's facts, and keeps nothing the second time. The derived columns,
+    ``species_naming.protects_from`` and ``station.protected_since``, follow from the kept rows
+    alone, so a replay in arrival order ends in the same rows (S2 of D-1061, C52 of D-1079).
+    """
+
+    def __init__(self, database: peewee.Database) -> None:
+        """Keep the module's own file.
+
+        Args:
+            database: The module's own file, which the subscriber's transaction has open.
+        """
+        self._database = database
+
+    def keep_species(self, species: SpeciesId) -> None:
+        """Keep a species of the organisation's list, which later answers may name.
+
+        Args:
+            species: The species.
+        """
+        # pylint: disable-next=no-value-for-parameter  # Peewee's database_required fills it.
+        KnownSpeciesRow.insert(species=str(species)).on_conflict_ignore().execute()
+
+    def keep_namings(
+        self, sequence: SequenceId, values: Iterable[FieldValueId], named_at: str
+    ) -> None:
+        """Keep the species that an answer or a guess gives a sequence, and what they protect.
+
+        Any other value is dropped here, because it may belong to a restricted field, whose values
+        stay with its readers (D-360, D-955). The earliest naming of a species in a sequence
+        decides, since an earlier one never protects less than a later one.
+
+        Args:
+            sequence: The sequence.
+            values: The values that the answer or the guess gives.
+            named_at: The record's trusted time, as the columns keep it.
+        """
+        given = [str(value) for value in values]
+        known = KnownSpeciesRow.select().where(KnownSpeciesRow.species.in_(given))
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        species = [row.species for row in known]
+        named_before = SpeciesNamingRow.select().where(
+            (SpeciesNamingRow.sequence == str(sequence))
+            & SpeciesNamingRow.species.in_(species)
+            & (SpeciesNamingRow.named_at <= named_at)
+        )
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        earlier = {row.species for row in named_before}
+        new = [each for each in species if each not in earlier]
+        if not new:
+            return
+        for each in new:
+            # pylint: disable-next=no-value-for-parameter  # Peewee's database_required fills it.
+            SpeciesNamingRow.insert(
+                species=each, sequence=str(sequence), named_at=named_at, protects_from=None
+            ).on_conflict(
+                conflict_target=[SpeciesNamingRow.species, SpeciesNamingRow.sequence],
+                update={SpeciesNamingRow.named_at: named_at},
+            ).execute()
+        self._execute(
+            _DERIVE_NAMINGS + _OF_SEQUENCE,
+            {"species": json.dumps(new), "sequence": str(sequence)},
+        )
+        protecting = SpeciesNamingRow.select(peewee.fn.MIN(SpeciesNamingRow.protects_from)).where(
+            (SpeciesNamingRow.sequence == str(sequence)) & SpeciesNamingRow.species.in_(new)
+        )
+        since = protecting.scalar()
+        if since is not None:
+            self._protect_stations_of(sequence, str(since))
+
+    def keep_marked_guess(self, sequence: SequenceId, since: str) -> None:
+        """Keep a guess that its writer marks as naming a sensitive species.
+
+        Such a guess protects from its own time, whatever species the rule marks.
+
+        Args:
+            sequence: The sequence.
+            since: The record's trusted time, as the columns keep it.
+        """
+        # pylint: disable-next=no-value-for-parameter  # Peewee's database_required fills it.
+        SensitiveSightingRow.insert(sequence=str(sequence), since=since).on_conflict(
+            conflict_target=[SensitiveSightingRow.sequence],
+            update={
+                SensitiveSightingRow.since: peewee.fn.MIN(
+                    SensitiveSightingRow.since, peewee.EXCLUDED.since
+                )
+            },
+        ).execute()
+        self._protect_stations_of(sequence, since)
+
+    def put_in_force(
+        self,
+        version: RecordId,
+        replaces: RuleVersionNumber,
+        sensitive: Collection[SpeciesId],
+        arrived_at: str,
+    ) -> None:
+        """Let an arrived version of the rule mark its sensitive species, when it counts.
+
+        The version counts when the version that it replaces still rules. It then ends every mark
+        that lasts, so a species that it leaves out loses its mark (D-698, D-1095). A change that
+        lost to an earlier one, and a second handing, find another version in force and keep
+        nothing.
+
+        Args:
+            version: The version's record.
+            replaces: The number of the version that it replaces.
+            sensitive: The species that it lists as sensitive.
+            arrived_at: When it arrived, as the columns keep it.
+        """
+        ruling = self._ruling()
+        in_force = FOUNDING_VERSION if ruling is None else ruling.replaces + 1
+        if replaces != in_force:
+            return
+        # pylint: disable-next=no-value-for-parameter  # Peewee's database_required fills it.
+        RuleVersionRow.insert(
+            record=str(version), replaces=replaces, arrived_at=arrived_at
+        ).execute()
+        lasting = SpeciesMarkRow.ends.is_null()
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        ended = {row.species for row in SpeciesMarkRow.select().where(lasting)}
+        SpeciesMarkRow.update(ends=arrived_at).where(lasting).execute()
+        marked = {str(each) for each in sensitive}
+        for species in sorted(marked):
+            self._mark(version, species, arrived_at)
+        self._derive_again(ended | marked)
+
+    def mark_new_species(
+        self, setting: RecordId, rule: RecordId, species: SpeciesId, arrived_at: str
+    ) -> None:
+        """Mark a species that a split or a merge made, while the version that it names rules.
+
+        Version 1 has no record of its own, so the register cannot tell that a setting names it.
+        Before any version arrives, a setting can name only version 1, so the setting counts
+        (UC-43 V3, D-946).
+
+        Args:
+            setting: The setting's record.
+            rule: The version of the rule that the setting names.
+            species: The new species.
+            arrived_at: When the setting arrived, as the columns keep it.
+        """
+        ruling = self._ruling()
+        if ruling is not None and ruling.record != str(rule):
+            return
+        self._mark(setting, str(species), arrived_at)
+        self._derive_again({str(species)})
+
+    def keep_version(
+        self,
+        version: RecordId,
+        species: SpeciesId,
+        supersedes: RecordId | None,
+        replaced_by: Collection[SpeciesId],
+        arrived_at: str,
+    ) -> None:
+        """Keep an arrived version of a species, which may merge the species into another.
+
+        The first version to arrive over the same earlier one counts, and a version over one that
+        does not count is not counted either, as pacha.annotation.versions states (D-370). A version
+        that adds one replacement is a merge, so each naming of the species also names the
+        replacement. One that adds several is a split, whose answers name none of the new species
+        (UC-43 V3).
+
+        Args:
+            version: The version's record.
+            species: The species that it changes.
+            supersedes: The record of the version that it replaces.
+            replaced_by: Every species that replaced it so far, those of earlier versions included.
+            arrived_at: When it arrived, as the columns keep it.
+        """
+        # A species' first version is the species' own record, so its identifier is the species'.
+        if not KnownSpeciesRow.select().where(KnownSpeciesRow.species == str(species)).exists():
+            return
+        replaced = SpeciesVersionRow.get_or_none(
+            (SpeciesVersionRow.record == str(supersedes))
+            & (SpeciesVersionRow.species == str(species))
+        )
+        if replaced is None and str(supersedes) != str(species):
+            return
+        if (
+            SpeciesVersionRow.select()
+            .where(SpeciesVersionRow.supersedes == str(supersedes))
+            .exists()
+        ):
+            return
+        before = set() if replaced is None else set(json.loads(replaced.replaced_by))
+        now = {str(each) for each in replaced_by}
+        added = now - before
+        merged_into = next(iter(added)) if len(added) == 1 else None
+        # pylint: disable-next=no-value-for-parameter  # Peewee's database_required fills it.
+        SpeciesVersionRow.insert(
+            record=str(version),
+            species=str(species),
+            supersedes=str(supersedes),
+            replaced_by=to_column(sorted(now)),
+            merged_into=merged_into,
+            arrived_at=arrived_at,
+        ).execute()
+        if merged_into is not None:
+            self._derive_again({merged_into})
+
+    def _ruling(self) -> RuleVersionRow | None:
+        """Give the version in force, or None while version 1 rules."""
+        latest = RuleVersionRow.select().order_by(RuleVersionRow.replaces.desc()).first()
+        return typing.cast("RuleVersionRow | None", latest)
+
+    def _mark(self, record: RecordId, species: str, starts: str) -> None:
+        """Open a mark that lasts until the next version of the rule arrives."""
+        # pylint: disable-next=no-value-for-parameter  # Peewee's database_required fills it.
+        SpeciesMarkRow.insert(
+            record=str(record), species=species, starts=starts, ends=None
+        ).on_conflict_ignore().execute()
+
+    def _derive_again(self, species: Collection[str]) -> None:
+        """Derive again what every naming of the species protects, then every station.
+
+        A version, a split and a merge are rare acts of a coordinator or an expert, and one of them
+        can touch every station, so one pass over all of them costs less than one pass for each.
+        """
+        rows = self._execute(_LEADING_TO, (json.dumps(sorted(species)),)).fetchall()
+        self._execute(_DERIVE_NAMINGS, {"species": json.dumps([each for (each,) in rows])})
+        refresh_station_protection(self._database, None)
+
+    def _protect_stations_of(self, sequence: SequenceId, since: str) -> None:
+        """Derive again the stations that a naming of a sequence can protect earlier than now.
+
+        A new naming only adds protection, and never before its own moment. A station protected
+        already at that moment therefore keeps its row, which spares a season of answers about one
+        species one derivation each.
+        """
+        member = MediumPlacementRow.alias()
+        members = member.select(member.medium).where(member.sequence == str(sequence))
+        stays = MediumPlacementRow.select(MediumPlacementRow.deployment).where(
+            MediumPlacementRow.medium.in_(members)
+        )
+        deployments = DeploymentRow.select(DeploymentRow.station).where(DeploymentRow.id.in_(stays))
+        later = StationRow.protected_since.is_null() | (StationRow.protected_since > since)
+        stations = StationRow.select().where(StationRow.id.in_(deployments) & later)
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        for station in sorted(row.id for row in stations):
+            refresh_station_protection(self._database, station)
+
+    def _execute(self, statement: str, values: tuple[str, ...] | dict[str, str]) -> sqlite3.Cursor:
+        """Run a statement in the subscriber's transaction."""
+        return connection_of(self._database).execute(statement, values)
+
+
+def connection_of(database: peewee.Database) -> sqlite3.Connection:
+    """Give the connection of the open transaction, for a statement that Peewee cannot write.
+
+    Args:
+        database: The module's own file, inside a transaction.
+
+    Returns:
+        The connection, which the transaction commits.
+    """
+    # Peewee's stubs leave connection() untyped, so the cast names what it returns.
+    return typing.cast("_Connects", database.connection)()

@@ -22,14 +22,20 @@ from pacha.shared_kernel.records import Record, Verdict
 from tests.support.bus import History, Waiting, arrival
 from tests.support.field_register import RegisterWorld
 from tests.support.field_register_reactions import (
+    BEFORE_THE_ACTS,
+    DEER,
+    PACA,
     Placed,
     Scene,
+    arrive,
     copy,
     hand,
     ingested,
     land,
     medium,
     place_lost,
+    replaced,
+    setting,
     sighting,
 )
 
@@ -41,6 +47,11 @@ _TABLES = (
     "lost_backup_place",
     "card_place",
     "failed_card",
+    "known_species",
+    "species_naming",
+    "rule_version",
+    "species_mark",
+    "species_version",
 )
 _DERIVED = (
     "SELECT * FROM medium_placement ORDER BY 1",
@@ -49,6 +60,11 @@ _DERIVED = (
     "SELECT * FROM lost_backup_place ORDER BY 1",
     "SELECT * FROM card_place ORDER BY 1",
     "SELECT * FROM failed_card ORDER BY 1",
+    "SELECT * FROM known_species ORDER BY 1",
+    "SELECT * FROM species_naming ORDER BY 1, 2",
+    "SELECT * FROM rule_version ORDER BY 1",
+    "SELECT * FROM species_mark ORDER BY 1, 2",
+    "SELECT * FROM species_version ORDER BY 1",
     "SELECT id, state FROM deployment ORDER BY id",
     "SELECT id, protected_since FROM station ORDER BY id",
 )
@@ -71,6 +87,15 @@ def _acts(scene: Scene) -> list[Record]:
     ]
 
 
+def _acts_that_count_from_their_arrival(scene: Scene) -> list[Record]:
+    """Give the records of a setting and a merge, whose rows depend on the order of arrival."""
+    rule = scene.marks[-1].identifier
+    return [
+        setting(scene.world, rule, DEER, 45),
+        replaced(scene.world, DEER, PACA, minute=50),
+    ]
+
+
 def _rows(world: RegisterWorld) -> list[list[tuple[object, ...]]]:
     """Read every row that the reactions derive, through Python's sqlite3, read-only."""
     path = own_file_path(world.folder, Module.FIELD_REGISTER)
@@ -85,6 +110,14 @@ def test_the_rows_compared_cover_every_table_of_the_reactions() -> None:
     assert _TABLES == REACTION_TABLES
 
 
+@contextlib.contextmanager
+def _reader(folder: Path, author: Scene) -> Iterator[RegisterWorld]:
+    """Open another computer, where the author's species and version of the rule arrived."""
+    with RegisterWorld.open(folder) as world:
+        arrive(world, *author.marks, minute=BEFORE_THE_ACTS)
+        yield world
+
+
 def _whole_history(world: RegisterWorld, acts: list[Record]) -> list[Record]:
     """Give every record that a reader receives: the author's own ones, then the acts."""
     own = [r for r in world.outbox.waiting.made if r not in acts]
@@ -93,14 +126,16 @@ def _whole_history(world: RegisterWorld, acts: list[Record]) -> list[Record]:
 
 def test_waiting_then_arrived_twice_leaves_the_rows_of_a_reader(tmp_path: Path) -> None:
     with Scene.open(tmp_path / "author") as author:
-        acts = _acts(author)
+        acts = [*_acts(author), *_acts_that_count_from_their_arrival(author)]
         hand(author.world, *acts)
         records = _whole_history(author.world, acts)
         land(author.world, *records)
-        land(author.world, *records)
+        # The history holds one arrival per stamp and record, so the second handing of an arrived
+        # record needs a later stamp.
+        land(author.world, *records, first_minute=len(records))
         author.world.outbox.bus.hand_on_waiting(acts)
 
-        with RegisterWorld.open(tmp_path / "reader") as reader:
+        with _reader(tmp_path / "reader", author) as reader:
             land(reader, *records)
 
             assert _rows(author.world) == _rows(reader)
@@ -114,7 +149,7 @@ def test_late_record_replays_into_the_rows_of_the_arrival_order(tmp_path: Path) 
         late = arrivals[len(records) - len(acts) + 2]
         land(author.world, *records)
 
-        with RegisterWorld.open(tmp_path / "reader") as reader:
+        with _reader(tmp_path / "reader", author) as reader:
             reader.outbox.waiting.history.land(*[a for a in arrivals if a is not late])
             reader.outbox.bus.catch_up()
             reader.outbox.waiting.history.land(late)
@@ -138,7 +173,7 @@ def test_replay_drops_the_copy_of_a_waiting_record_that_arrived_refused(tmp_path
         world.outbox.waiting.history.land(arrivals[-1])
         world.outbox.bus.catch_up()
 
-        with RegisterWorld.open(tmp_path / "reader") as reader:
+        with _reader(tmp_path / "reader", author) as reader:
             land(reader, *records)
             assert _rows(world) == _rows(reader)
 
@@ -148,12 +183,13 @@ def test_subscriber_resumes_from_its_checkpoint_after_a_restart(tmp_path: Path) 
         records = _whole_history(author.world, _acts(author))
         arrivals = [arrival(r, m) for m, r in enumerate(records)]
         land(author.world, *records)
-        with RegisterWorld.open(tmp_path / "reader") as reader:
+        with _reader(tmp_path / "reader", author) as reader:
             reader.outbox.waiting.history.land(*arrivals[:-3])
             reader.outbox.bus.catch_up()
 
             history = History()
-            history.land(*arrivals)
+            history.land(*reader.outbox.waiting.history.after(None))
+            history.land(*arrivals[-3:])
             restarted = FieldRegisterSubscriber(reader.own)
             checkpoint = restarted.checkpoint
             bus = RecordBus(history, Waiting(history))
@@ -172,10 +208,10 @@ def test_any_order_of_the_acts_leaves_the_same_rows(order: list[int]) -> None:
         acts = _acts(author)
         records = _whole_history(author.world, acts)
         own = records[: len(records) - len(acts)]
-        with RegisterWorld.open(folder / "sorted") as sorted_reader:
+        with _reader(folder / "sorted", author) as sorted_reader:
             land(sorted_reader, *records)
             expected = _rows(sorted_reader)
-        with RegisterWorld.open(folder / "shuffled") as shuffled:
+        with _reader(folder / "shuffled", author) as shuffled:
             land(shuffled, *own, *[acts[i] for i in order])
 
             assert _rows(shuffled) == expected

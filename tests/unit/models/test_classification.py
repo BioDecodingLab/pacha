@@ -14,7 +14,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from pacha.field_register.reactions import SightingBody
+from pacha.field_register import reactions
 from pacha.models.run_bodies import InferenceRunBody, ProposalBody
 from pacha.models.worker_messages import (
     Detected,
@@ -591,11 +591,11 @@ def test_the_field_register_reads_each_proposal_that_a_run_writes(tmp_path: Path
 
         _end(world, JobOutcome.FINISHED)
 
-        sightings = [
-            SightingBody.model_validate_json(json.dumps(record.body))
+        guesses = [
+            reactions.ProposalBody.model_validate_json(json.dumps(record.body))
             for record in world.made("Proposal")
         ]
-        assert [(s.sequence, s.names_sensitive_species) for s in sightings] == [
+        assert [(each.sequence, each.names_sensitive_species) for each in guesses] == [
             (imported.sequences[0], 0)
         ]
 

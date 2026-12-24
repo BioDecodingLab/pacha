@@ -171,8 +171,9 @@ def _place_a_camera_at_each_station(greta: Member) -> None:
 def _protect(greta: Member, station: ListedPosition) -> None:
     """Mark a station as protected on Greta's computer, where a sensitive species was seen.
 
-    The Field register derives this column from an answer that names such a species, and no
-    operation writes that name on an answer yet (FR9-7 of docs/design/field-register.md).
+    The Field register derives this column from an answer that names a species the rule marks
+    (FR9-10 of docs/design/field-register.md). This scene holds no imported media that such an
+    answer could name, so the test sets the column by hand.
     """
     path = own_file_path(greta.computer.folder, Module.FIELD_REGISTER)
     now = dt.datetime.now(dt.UTC).isoformat()

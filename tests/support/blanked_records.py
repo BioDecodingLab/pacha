@@ -136,11 +136,16 @@ class StationWorld:
         return computer
 
     def placed(self) -> list[Record]:
-        """Give the shared records of the station's deployment, one photo in a sequence included."""
+        """Give the shared records of the station's deployment, a photo in a sequence and the rule.
+
+        The version of the rule marks the species that ``sighting`` names, and each computer counts
+        it from its arrival, so the records travel before the sighting (D-698, D-949).
+        """
         made = self.scene.world.outbox.waiting.made
         shared = [record for record in made if not record.type.endswith(FOR_COORDINATORS)]
         where = Placed(self.scene.first, sequence=_SEQUENCE)
-        return [*shared, medium(self.scene.world, 1, where, 1)]
+        photo = medium(self.scene.world, 1, where, 1)
+        return [*shared, *self.scene.marks, photo]
 
     def fine_position(self) -> str:
         """Give the station's position at about 1 km, as its first record holds it."""

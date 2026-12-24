@@ -27,6 +27,7 @@ from pacha.annotation.ports import (
     LocalStore,
     LocalWorkStore,
     MediaReads,
+    StationReads,
 )
 from pacha.annotation.service import Annotation
 from pacha.annotation.subscriber import AnnotationSubscriber
@@ -85,6 +86,7 @@ from tests.support.bus import History, Waiting, arrival, stamp_at
 from tests.support.clock import FakeClock
 from tests.support.consult_reads import FakeConsult
 from tests.support.fake_people import FakePeople
+from tests.support.stations import FakeStations
 
 KEY: Final = ComputerKeyId("ab" * 32)
 SURVEY_CODE: Final = "S26"
@@ -740,6 +742,7 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
             nothing, as a module without that reader does.
         coordinators: Tells who was a coordinator at an arrival, which only the lift of a
             not-public mark reads; None counts no lift.
+        stations: The fake station view; a test that sets the real one wires the service again.
         minutes: The minute of the next arrival after the fake clock's start.
         service: The service under test, wired to the parts above.
     """
@@ -766,6 +769,7 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
     experts: ExpertsInForce | None = None
     field_uses: FakeFieldUses = field(default_factory=FakeFieldUses)
     coordinators: CoordinatorsInForce | None = None
+    stations: StationReads = field(default_factory=FakeStations)
     minutes: int = 0
     service: Annotation = field(init=False)
 
@@ -826,6 +830,7 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
             time_limits=self.time_limits,
             backups=self.backups,
             field_uses=self.field_uses,
+            stations=self.stations,
         )
 
     @classmethod

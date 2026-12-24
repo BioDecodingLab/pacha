@@ -1,0 +1,520 @@
+"""Since when a species that the consensus rule marks sensitive protects a station.
+
+One photo stands at ST22 in sequence 40, and each case lands records about the deer, which the
+scene's version 2 leaves unmarked. The minutes count from the world's clock, and each expected
+minute follows by hand from the records of its case (D-949, D-698, D-1095, D-370). A version, a
+setting and a merge are signed ten minutes before the minute that a case gives, at which they
+arrive, so each case tells the arrival, which counts, from the signature.
+"""
+
+import uuid
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Final
+
+import pytest
+
+from pacha.field_register.tables import SpeciesNamingRow, SpeciesVersionRow
+from pacha.shared_kernel.dtos import StationPositionChange
+from pacha.shared_kernel.files import Module
+from pacha.shared_kernel.identifiers import RecordId, SpeciesId
+from pacha.shared_kernel.records import Verdict
+from pacha.shared_kernel.views import OwnerFile, StationView
+from tests.support.field_register_reactions import (
+    BEFORE_THE_ACTS,
+    DEER,
+    PACA,
+    Placed,
+    Scene,
+    answer,
+    arrive,
+    arrive_waiting,
+    at,
+    guess,
+    hand,
+    ident,
+    listed,
+    medium,
+    protected_since,
+    replaced,
+    rule_version,
+    setting,
+)
+
+COATI: Final = SpeciesId(uuid.UUID("0190f2a4-0000-7000-8000-000000008003"))
+"""A third species, which a merge or a split gives the list."""
+_ON_THE_WAY: Final = 10
+"""The minutes between the signature of a version, a setting or a merge and its arrival."""
+
+
+@pytest.fixture(name="scene")
+def _scene(tmp_path: Path) -> Iterator[Scene]:
+    with Scene.open(tmp_path) as scene:
+        hand(scene.world, medium(scene.world, 1, Placed(scene.first, sequence=40), 0))
+        arrive(scene.world, listed(scene.world, COATI), minute=BEFORE_THE_ACTS + 1)
+        arrive_waiting(scene.world, minute=1)
+        yield scene
+
+
+def _answered_in(scene: Scene, sequence: int, minute: int, species: SpeciesId) -> None:
+    arrive(scene.world, answer(scene.world, sequence, minute, species), minute=minute)
+
+
+def _answered(scene: Scene, minute: int, species: SpeciesId = DEER) -> None:
+    _answered_in(scene, 40, minute, species)
+
+
+def _version(scene: Scene, replaces: int, *marked: SpeciesId, minute: int) -> RecordId:
+    made = rule_version(scene.world, replaces, *marked, minute=minute - _ON_THE_WAY)
+    arrive(scene.world, made, minute=minute)
+    return made.identifier
+
+
+def _set(scene: Scene, rule: RecordId, *, minute: int, sensitive: bool = True) -> None:
+    made = setting(scene.world, rule, DEER, minute - _ON_THE_WAY, sensitive=sensitive)
+    arrive(scene.world, made, minute=minute)
+
+
+def _replaced(
+    scene: Scene, *by: SpeciesId, minute: int, over: RecordId | None = None, old: SpeciesId = DEER
+) -> RecordId:
+    made = replaced(scene.world, old, *by, minute=minute - _ON_THE_WAY, supersedes=over)
+    arrive(scene.world, made, minute=minute)
+    return made.identifier
+
+
+# Rule 3: a naming protects from its own time, or from the start of the mark when that is later.
+
+
+def _an_answer_before_the_mark(scene: Scene) -> None:
+    _answered(scene, 10)
+    _version(scene, 2, DEER, minute=30)
+
+
+def _a_guess_before_the_mark(scene: Scene) -> None:
+    arrive(scene.world, guess(scene.world, 40, 10, DEER), minute=10)
+    _version(scene, 2, DEER, minute=30)
+
+
+def _an_answer_while_marked(scene: Scene) -> None:
+    _version(scene, 2, DEER, minute=30)
+    _answered(scene, 45)
+
+
+def _an_answer_after_the_mark_ended(scene: Scene) -> None:
+    _version(scene, 2, DEER, minute=30)
+    _version(scene, 3, minute=60)
+    _answered(scene, 75)
+
+
+def _an_answer_when_the_mark_ends(scene: Scene) -> None:
+    _version(scene, 2, DEER, minute=30)
+    _version(scene, 3, minute=60)
+    _answered(scene, 60)
+
+
+def _an_answer_of_the_mark_that_arrives_after_its_end(scene: Scene) -> None:
+    _version(scene, 2, DEER, minute=30)
+    _version(scene, 3, minute=60)
+    arrive(scene.world, answer(scene.world, 40, 45, DEER), minute=75)
+
+
+def _an_answer_before_a_mark_that_ended_since(scene: Scene) -> None:
+    _answered(scene, 10)
+    _version(scene, 2, DEER, minute=30)
+    _version(scene, 3, minute=60)
+
+
+def _an_answer_between_two_marks(scene: Scene) -> None:
+    _version(scene, 2, DEER, minute=30)
+    _version(scene, 3, minute=60)
+    _answered(scene, 75)
+    _version(scene, 4, DEER, minute=90)
+
+
+def _a_waiting_answer_of_a_moment_after_the_mark_ended(scene: Scene) -> None:
+    # The answer waits on this computer while the version that ended the mark is on its way.
+    _version(scene, 2, DEER, minute=30)
+    hand(scene.world, answer(scene.world, 40, 75, DEER))
+    _version(scene, 3, minute=60)
+
+
+def _two_answers_while_marked(scene: Scene) -> None:
+    _version(scene, 2, DEER, minute=30)
+    _answered(scene, 45)
+    _answered(scene, 50)
+    _version(scene, 3, DEER, minute=60)
+
+
+def _an_earlier_answer_that_arrives_after_a_later_one(scene: Scene) -> None:
+    _version(scene, 2, DEER, minute=30)
+    _answered(scene, 50)
+    arrive(scene.world, answer(scene.world, 40, 45, DEER), minute=55)
+
+
+# Rule 2: which versions and settings count.
+
+
+def _a_version_that_lost_to_an_earlier_one(scene: Scene) -> None:
+    _answered(scene, 10)
+    _version(scene, 2, PACA, minute=30)
+    _version(scene, 2, DEER, minute=40)
+
+
+def _a_version_over_one_that_nobody_signed(scene: Scene) -> None:
+    _answered(scene, 10)
+    _version(scene, 3, DEER, minute=30)
+
+
+def _a_version_that_waits(scene: Scene) -> None:
+    _answered(scene, 10)
+    hand(scene.world, rule_version(scene.world, 2, DEER, minute=30))
+
+
+def _a_refused_version(scene: Scene) -> None:
+    _answered(scene, 10)
+    made = rule_version(scene.world, 2, DEER, minute=30)
+    arrive(scene.world, made, minute=30, verdict=Verdict.NOT_COUNTED)
+
+
+def _a_setting_under_the_version_in_force(scene: Scene) -> None:
+    _answered(scene, 10)
+    rule = _version(scene, 2, minute=15)
+    _set(scene, rule, minute=30)
+
+
+def _a_setting_that_waits(scene: Scene) -> None:
+    _answered(scene, 10)
+    rule = _version(scene, 2, minute=15)
+    hand(scene.world, setting(scene.world, rule, DEER, 30))
+
+
+def _a_setting_that_marks_nothing(scene: Scene) -> None:
+    _answered(scene, 10)
+    rule = _version(scene, 2, minute=15)
+    _set(scene, rule, minute=30, sensitive=False)
+
+
+def _a_setting_under_a_version_that_ended(scene: Scene) -> None:
+    rule = _version(scene, 2, minute=20)
+    _version(scene, 3, minute=25)
+    _answered(scene, 27)
+    _set(scene, rule, minute=30)
+
+
+def _a_setting_that_the_next_version_ends(scene: Scene) -> None:
+    rule = _version(scene, 2, minute=20)
+    _set(scene, rule, minute=30)
+    _version(scene, 3, minute=60)
+    _answered(scene, 75)
+
+
+# Rule 4: what a merge and a split make an answer name.
+
+
+def _a_merge_into_a_marked_species(scene: Scene) -> None:
+    _answered(scene, 10)
+    _replaced(scene, PACA, minute=30)
+
+
+def _a_merge_that_waits(scene: Scene) -> None:
+    _answered(scene, 10)
+    hand(scene.world, replaced(scene.world, DEER, PACA, minute=30))
+
+
+def _a_merge_into_a_species_whose_mark_ended(scene: Scene) -> None:
+    # The paca's mark lasted at the answer's time, when nothing had named the paca yet.
+    _answered(scene, 10)
+    _version(scene, 2, minute=20)
+    _replaced(scene, PACA, minute=30)
+
+
+def _an_answer_with_the_merged_value(scene: Scene) -> None:
+    _replaced(scene, PACA, minute=30)
+    _answered(scene, 45)
+
+
+def _an_answer_with_a_marked_value_that_was_merged(scene: Scene) -> None:
+    _version(scene, 2, DEER, minute=20)
+    _replaced(scene, COATI, minute=30)
+    _answered(scene, 45)
+
+
+def _a_chain_of_two_merges(scene: Scene) -> None:
+    _answered(scene, 10, COATI)
+    _replaced(scene, DEER, minute=20, old=COATI)
+    _replaced(scene, PACA, minute=30)
+
+
+def _a_chain_whose_second_merge_arrived_first(scene: Scene) -> None:
+    _answered(scene, 10, COATI)
+    _replaced(scene, PACA, minute=20)
+    _replaced(scene, DEER, minute=30, old=COATI)
+
+
+def _a_chain_whose_last_species_a_version_marks(scene: Scene) -> None:
+    _answered(scene, 10, COATI)
+    _replaced(scene, DEER, minute=20, old=COATI)
+    _version(scene, 2, DEER, minute=30)
+
+
+def _a_split_into_two_marked_species(scene: Scene) -> None:
+    _answered(scene, 10)
+    _version(scene, 2, PACA, COATI, minute=20)
+    _replaced(scene, PACA, COATI, minute=30)
+
+
+def _a_merge_that_arrived_after_a_rival(scene: Scene) -> None:
+    _answered(scene, 10)
+    _replaced(scene, COATI, minute=20)
+    _replaced(scene, PACA, minute=30)
+
+
+def _a_merge_over_a_version_that_does_not_count(scene: Scene) -> None:
+    _answered(scene, 10)
+    _replaced(scene, COATI, minute=20)
+    lost = _replaced(scene, minute=25)
+    _replaced(scene, PACA, minute=30, over=lost)
+
+
+def _a_later_version_that_repeats_the_merge(scene: Scene) -> None:
+    _answered(scene, 10)
+    merge = _replaced(scene, PACA, minute=30)
+    _replaced(scene, PACA, minute=40, over=merge)
+
+
+def _a_merge_after_a_change_of_name(scene: Scene) -> None:
+    _answered(scene, 10)
+    renamed = _replaced(scene, minute=20)
+    _replaced(scene, PACA, minute=30, over=renamed)
+
+
+def _a_split_that_a_later_version_adds_one_value_to(scene: Scene) -> None:
+    _answered(scene, 10)
+    split = _replaced(scene, COATI, SpeciesId(ident(8004)), minute=20)
+    _replaced(scene, COATI, SpeciesId(ident(8004)), PACA, minute=30, over=split)
+
+
+@pytest.mark.parametrize(
+    ("acts", "protected_from"),
+    [
+        (_an_answer_before_the_mark, 30),
+        (_a_guess_before_the_mark, 30),
+        (_an_answer_while_marked, 45),
+        (_an_answer_after_the_mark_ended, None),
+        (_an_answer_when_the_mark_ends, None),
+        (_an_answer_of_the_mark_that_arrives_after_its_end, 45),
+        (_an_answer_before_a_mark_that_ended_since, 30),
+        (_an_answer_between_two_marks, 90),
+        (_a_waiting_answer_of_a_moment_after_the_mark_ended, None),
+        (_two_answers_while_marked, 45),
+        (_an_earlier_answer_that_arrives_after_a_later_one, 45),
+        (_a_version_that_lost_to_an_earlier_one, None),
+        (_a_version_over_one_that_nobody_signed, None),
+        (_a_version_that_waits, None),
+        (_a_refused_version, None),
+        (_a_setting_under_the_version_in_force, 30),
+        (_a_setting_that_waits, None),
+        (_a_setting_that_marks_nothing, None),
+        (_a_setting_under_a_version_that_ended, None),
+        (_a_setting_that_the_next_version_ends, None),
+        (_a_merge_into_a_marked_species, 30),
+        (_a_merge_that_waits, None),
+        (_a_merge_into_a_species_whose_mark_ended, None),
+        (_an_answer_with_the_merged_value, 45),
+        (_an_answer_with_a_marked_value_that_was_merged, 45),
+        (_a_chain_of_two_merges, 30),
+        (_a_chain_whose_second_merge_arrived_first, 30),
+        (_a_chain_whose_last_species_a_version_marks, 30),
+        (_a_split_into_two_marked_species, None),
+        (_a_merge_that_arrived_after_a_rival, None),
+        (_a_merge_over_a_version_that_does_not_count, None),
+        (_a_later_version_that_repeats_the_merge, 30),
+        (_a_merge_after_a_change_of_name, 30),
+        (_a_split_that_a_later_version_adds_one_value_to, 30),
+    ],
+)
+def test_a_naming_protects_from_its_time_or_the_later_start_of_the_mark(
+    scene: Scene, acts: Callable[[Scene], None], protected_from: int | None
+) -> None:
+    acts(scene)
+
+    since = protected_since(scene.world, scene.world.station_of(scene.first))
+    assert since == (None if protected_from is None else at(protected_from))
+
+
+def test_a_setting_marks_a_new_species_while_the_founding_version_rules(tmp_path: Path) -> None:
+    # Version 1 has no record of its own, so the setting names a version that no record gave the
+    # register.
+    with Scene.open(tmp_path, marked=False) as scene:
+        world = scene.world
+        hand(world, medium(world, 1, Placed(scene.first, sequence=40), 0))
+        arrive_waiting(world, minute=1)
+        arrive(world, answer(world, 40, 10, DEER), minute=10)
+
+        arrive(world, setting(world, RecordId(ident(7001)), DEER, 20), minute=30)
+
+        assert protected_since(world, world.station_of(scene.first)) == at(30)
+
+
+def test_a_photo_that_moved_before_the_mark_protects_the_station_where_it_stands_then(
+    scene: Scene,
+) -> None:
+    world = scene.world
+    _answered(scene, 10)
+    hand(world, medium(world, 1, Placed(scene.second, sequence=43), 20))
+
+    _version(scene, 2, DEER, minute=30)
+
+    assert protected_since(world, world.station_of(scene.first)) is None
+    assert protected_since(world, world.station_of(scene.second)) == at(30)
+
+
+def test_a_photo_that_left_the_sequence_before_the_answer_protects_no_station(
+    scene: Scene,
+) -> None:
+    world = scene.world
+    hand(world, medium(world, 1, Placed(scene.second, sequence=43), 5))
+
+    _answered(scene, 10, PACA)
+
+    assert protected_since(world, world.station_of(scene.first)) is None
+    assert protected_since(world, world.station_of(scene.second)) is None
+
+
+def test_a_photo_that_joins_the_sequence_after_the_answer_protects_only_the_station_it_joins(
+    scene: Scene,
+) -> None:
+    # The photo stood at ST23 when the answer came, in a sequence where nobody named the paca.
+    world = scene.world
+    arrive(world, medium(world, 2, Placed(scene.second, sequence=43), 0), minute=2)
+    _answered_in(scene, 41, 10, PACA)
+
+    hand(world, medium(world, 2, Placed(scene.first, sequence=41), 20))
+
+    assert protected_since(world, world.station_of(scene.first)) == at(20)
+    assert protected_since(world, world.station_of(scene.second)) is None
+
+
+def test_the_first_answer_at_a_station_decides_after_a_later_version_too(scene: Scene) -> None:
+    world = scene.world
+    arrive(world, medium(world, 2, Placed(scene.first, sequence=41), 0), minute=2)
+    _answered_in(scene, 41, 20, PACA)
+    _answered_in(scene, 40, 35, PACA)
+
+    _version(scene, 2, PACA, minute=60)
+
+    assert protected_since(world, world.station_of(scene.first)) == at(20)
+
+
+def test_a_late_answer_with_two_species_protects_from_the_first_that_protects(scene: Scene) -> None:
+    # The station counts as protected from 25. The late answer of 20 names the paca, marked since
+    # before the acts, and the deer, marked only from 30.
+    world = scene.world
+    arrive(world, medium(world, 2, Placed(scene.first, sequence=41), 0), minute=2)
+    _answered_in(scene, 41, 25, PACA)
+    _version(scene, 2, PACA, DEER, minute=30)
+
+    arrive(world, answer(world, 40, 20, PACA, DEER), minute=45)
+
+    assert protected_since(world, world.station_of(scene.first)) == at(20)
+
+
+def test_the_first_flagged_guess_of_a_sequence_decides_after_a_later_version_too(
+    scene: Scene,
+) -> None:
+    world = scene.world
+    for minute in (20, 30):
+        arrive(world, guess(world, 40, minute, None, flagged=1), minute=minute)
+
+    _version(scene, 2, PACA, minute=60)
+
+    assert protected_since(world, world.station_of(scene.first)) == at(20)
+
+
+def test_the_register_keeps_no_value_of_an_answer_that_is_not_a_species(scene: Scene) -> None:
+    # The other value could belong to a restricted field, whose answers stay with its readers.
+    other = ident(6001)
+
+    arrive(scene.world, answer(scene.world, 40, 10, other, DEER), minute=10)
+
+    assert [row.species for row in scene.world.rows(SpeciesNamingRow)] == [str(DEER)]
+
+
+def test_the_register_keeps_no_version_of_a_value_that_is_not_a_species(scene: Scene) -> None:
+    _replaced(scene, PACA, minute=10, old=SpeciesId(ident(6001)))
+
+    assert scene.world.rows(SpeciesVersionRow) == []
+
+
+# What the rule page's preview reads: the stations that a species would protect from now on.
+
+
+def _stations_under(scene: Scene, species: SpeciesId) -> list[StationPositionChange]:
+    view = StationView(OwnerFile.of(scene.world.folder, Module.FIELD_REGISTER))
+    return view.positions_under(species)
+
+
+def _change(station: str, from_km: int) -> StationPositionChange:
+    return StationPositionChange(station=station, from_km=from_km, to_km=11)
+
+
+def test_the_view_lists_each_station_of_a_species_once_with_its_precision_now(
+    scene: Scene,
+) -> None:
+    # The deer was named twice at ST22 and once at ST23, which the paca protects already.
+    world = scene.world
+    hand(world, medium(world, 2, Placed(scene.second, sequence=41), 0))
+    hand(world, medium(world, 3, Placed(scene.first, sequence=42), 0))
+    for sequence, species in ((41, PACA), (41, DEER), (40, DEER), (42, DEER)):
+        arrive(world, answer(world, sequence, 10, species), minute=10 + sequence)
+
+    assert _stations_under(scene, DEER) == [_change("ST22", 1), _change("ST23", 11)]
+    assert _stations_under(scene, COATI) == []
+
+
+def test_the_view_lists_the_station_where_a_named_photo_stands_now(scene: Scene) -> None:
+    _answered(scene, 10)
+    hand(scene.world, medium(scene.world, 1, Placed(scene.second, sequence=43), 20))
+
+    assert _stations_under(scene, DEER) == [_change("ST23", 1)]
+
+
+def test_the_view_leaves_out_a_photo_that_left_its_sequence_before_the_answer(
+    scene: Scene,
+) -> None:
+    hand(scene.world, medium(scene.world, 1, Placed(scene.second, sequence=43), 5))
+    _answered(scene, 10)
+
+    assert _stations_under(scene, DEER) == []
+
+
+def test_the_view_counts_the_answers_of_the_species_that_a_merge_joined(scene: Scene) -> None:
+    _answered(scene, 10, COATI)
+    _replaced(scene, DEER, minute=20, old=COATI)
+
+    assert _stations_under(scene, DEER) == [_change("ST22", 1)]
+
+
+def test_the_view_follows_a_chain_of_merges(scene: Scene) -> None:
+    _answered(scene, 10, COATI)
+    _replaced(scene, DEER, minute=20, old=COATI)
+    _replaced(scene, PACA, minute=30)
+
+    assert _stations_under(scene, PACA) == [_change("ST22", 11)]
+
+
+def test_the_view_counts_a_species_whose_record_still_waits(scene: Scene) -> None:
+    # An expert adds a species and answers with it before either record leaves this computer.
+    added = SpeciesId(ident(8005))
+    hand(scene.world, listed(scene.world, added, 5), answer(scene.world, 40, 10, added))
+
+    assert _stations_under(scene, added) == [_change("ST22", 1)]
+
+
+def test_the_view_leaves_out_a_station_that_shows_no_position(scene: Scene) -> None:
+    _answered(scene, 10)
+    with scene.world.own.transaction() as connection:
+        connection.execute("UPDATE station SET generalised_position = NULL")
+
+    assert _stations_under(scene, DEER) == []

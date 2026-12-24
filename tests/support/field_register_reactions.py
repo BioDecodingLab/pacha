@@ -2,7 +2,8 @@
 
 Each helper makes one record of another module's type, with the keys that the reaction reads and
 a time of the test's choice, so that a test sets the order of the acts (D-371). The bodies hold
-only invented identifiers.
+only invented identifiers. The scene's organisation lists two species, and version 2 of its
+consensus rule marks one of them, the paca, as sensitive from before the scene's first act.
 """
 
 import contextlib
@@ -11,6 +12,7 @@ import datetime as dt
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Final
 
 from pydantic import JsonValue
 
@@ -18,10 +20,11 @@ from pacha.field_register.tables import DeploymentRow, StationRow
 from pacha.shared_kernel.dtos import NewStation
 from pacha.shared_kernel.enumerations import CardProblem, DeploymentState, FileState
 from pacha.shared_kernel.files import to_column
-from pacha.shared_kernel.identifiers import DeploymentId, StationId
-from pacha.shared_kernel.records import Record, make_record
+from pacha.shared_kernel.identifiers import DeploymentId, RecordId, SpeciesId, StationId
+from pacha.shared_kernel.records import Record, Verdict, make_record
 from pacha.shared_kernel.values import Interval
 from tests.support.bus import arrival
+from tests.support.clock import START
 from tests.support.field_register import (
     COORDINATOR,
     KEY,
@@ -109,16 +112,91 @@ def place_lost(world: RegisterWorld, place: int, minute: int) -> Record:
     return record(world, "BackupPlace", body, minute)
 
 
-def sighting(
-    world: RegisterWorld, sequence: int, minute: int, *, kind: str = "Answer", sensitive: int = 1
+PACA: Final = SpeciesId(uuid.UUID("0190f2a4-0000-7000-8000-000000008001"))
+"""The species that version 2 of the scene's rule marks sensitive."""
+DEER: Final = SpeciesId(uuid.UUID("0190f2a4-0000-7000-8000-000000008002"))
+"""A species of the scene's list that no version marks."""
+BEFORE_THE_ACTS: Final = -1000
+"""The minute at which the scene's list and its version 2 arrive, before any act of a test."""
+
+
+def listed(world: RegisterWorld, species: SpeciesId, minute: int = BEFORE_THE_ACTS) -> Record:
+    """Make the Species record that adds a species to the list; the two share one identifier."""
+    body: dict[str, JsonValue] = {"value": str(species), "scientific_name": "Cuniculus inventus"}
+    made = record(world, "Species", body, minute)
+    return made.model_copy(update={"identifier": RecordId(species)})
+
+
+def rule_version(
+    world: RegisterWorld, replaces: int, *sensitive: SpeciesId, minute: int = BEFORE_THE_ACTS
 ) -> Record:
-    """Make an Answer or a Proposal on sequence «sequence», naming a sensitive species or not."""
+    """Make a version of the consensus rule that marks some species and lists the deer unmarked."""
+    marks = [(each, True) for each in sensitive]
+    if DEER not in sensitive:
+        marks.append((DEER, False))
+    species: list[JsonValue] = [
+        {"species": str(each), "iucn": None, "national": None, "sensitive": marked}
+        for each, marked in marks
+    ]
+    return record(world, "ConsensusRule", {"replaces": replaces, "species": species}, minute)
+
+
+def setting(
+    world: RegisterWorld, rule: RecordId, species: SpeciesId, minute: int, *, sensitive: bool = True
+) -> Record:
+    """Make the setting that a split or a merge gives a new species under a version of the rule."""
+    body: dict[str, JsonValue] = {
+        "rule": str(rule),
+        "species": str(species),
+        "sensitive": sensitive,
+    }
+    return record(world, "SpeciesConsensusSetting", body, minute)
+
+
+def replaced(
+    world: RegisterWorld,
+    species: SpeciesId,
+    *by: SpeciesId,
+    minute: int,
+    supersedes: RecordId | None = None,
+) -> Record:
+    """Make a FieldValue record that changes a species; ``by`` lists all that replaced it so far."""
+    body: dict[str, JsonValue] = {"value": str(species), "retired": bool(by)}
+    if by:
+        body["replaced_by"] = [str(each) for each in by]
+    over = RecordId(species) if supersedes is None else supersedes
+    made = record(world, "FieldValue", body, minute)
+    return made.model_copy(update={"superseded_record": over})
+
+
+def answer(world: RegisterWorld, sequence: int, minute: int, *values: uuid.UUID) -> Record:
+    """Make an Answer that gives sequence «sequence» some values, as Annotation writes it."""
+    body: dict[str, JsonValue] = {
+        "sequence": str(ident(sequence)),
+        "answer_kind": "value",
+        "values": [str(value) for value in values],
+    }
+    return record(world, "Answer", body, minute)
+
+
+def guess(
+    world: RegisterWorld, sequence: int, minute: int, value: uuid.UUID | None, *, flagged: int = 0
+) -> Record:
+    """Make a Proposal that gives sequence «sequence» a value, flagged as sensitive or not."""
     body: dict[str, JsonValue] = {
         "id": str(ident(5000 + minute)),
         "sequence": str(ident(sequence)),
-        "names_sensitive_species": sensitive,
+        "value": None if value is None else str(value),
+        "names_sensitive_species": flagged,
     }
-    return record(world, kind, body, minute)
+    return record(world, "Proposal", body, minute)
+
+
+def sighting(world: RegisterWorld, sequence: int, minute: int, *, kind: str = "Answer") -> Record:
+    """Make an answer or a guess that names the paca, which version 2 of the rule marks."""
+    if kind == "Proposal":
+        return guess(world, sequence, minute, PACA)
+    return answer(world, sequence, minute, PACA)
 
 
 def card(
@@ -182,6 +260,32 @@ def land(world: RegisterWorld, *records: Record, first_minute: int = 0) -> None:
     world.outbox.bus.catch_up()
 
 
+def arrive(
+    world: RegisterWorld, *records: Record, minute: int, verdict: Verdict = Verdict.COUNTS
+) -> None:
+    """Land records as one file whose stamp is a minute of the test's own acts, then catch up."""
+    # ``arrival`` counts from the start of the bus's fake clock, so the minute moves to that scale.
+    offset = (NOW - START) // dt.timedelta(minutes=1)
+    world.outbox.waiting.history.land(*[arrival(r, offset + minute, verdict) for r in records])
+    world.outbox.bus.catch_up()
+
+
+def arrive_waiting(world: RegisterWorld, *, minute: int) -> None:
+    """Land every record that this computer made and that still waits, as one file.
+
+    In a running PACHA, the stations, the deployments and the photos arrived long before the acts
+    that a test lands. The bus hands each waiting record again after every catch-up, and a waiting
+    Station record derives its protection again. A scene that leaves it waiting therefore hides an
+    act that should derive the protection itself and does not.
+    """
+    arrive(world, *world.outbox.waiting.records(), minute=minute)
+
+
+def marked_list(world: RegisterWorld) -> tuple[Record, ...]:
+    """Make the records of the scene's two species and of the version that marks the paca."""
+    return listed(world, PACA), listed(world, DEER), rule_version(world, 1, PACA)
+
+
 def state_of(world: RegisterWorld, deployment: DeploymentId) -> DeploymentState:
     """Give a deployment's state as its row keeps it."""
     (row,) = world.rows(DeploymentRow, DeploymentRow.id == str(deployment))
@@ -196,25 +300,29 @@ def protected_since(world: RegisterWorld, station: StationId) -> dt.datetime | N
 
 @dataclasses.dataclass(frozen=True)
 class Scene:
-    """Two deployments at two stations, «ST22» and «ST23», in one world.
+    """Two deployments at two stations, «ST22» and «ST23», in one world whose rule marks the paca.
 
     Attributes:
         world: The world.
         first: The deployment at ST22.
         second: The deployment at ST23.
+        marks: The records of the two species and of version 2 of the rule, which arrived before
+            any act of a test, so that a reader of the same history lands them too.
     """
 
     world: RegisterWorld
     first: DeploymentId
     second: DeploymentId
+    marks: tuple[Record, ...]
 
     @classmethod
     @contextlib.contextmanager
-    def open(cls, folder: Path) -> Iterator["Scene"]:
+    def open(cls, folder: Path, *, marked: bool = True) -> Iterator["Scene"]:
         """Open a world with the two deployments; a with block closes it.
 
         Args:
             folder: A folder of the test's own.
+            marked: Whether version 2 of the rule arrived; without it, version 1 still rules.
 
         Yields:
             The scene.
@@ -224,4 +332,6 @@ class Scene:
             first = world.place(new_deployment(world.camera("CAM 207"), survey))
             ridge = NewStation(code="ST23", location_name="Lower ridge", coordinates=NEAR)
             second = world.place(new_deployment(world.camera("CAM 216"), survey, place=ridge))
-            yield cls(world, first, second)
+            marks = marked_list(world) if marked else marked_list(world)[:2]
+            arrive(world, *marks, minute=BEFORE_THE_ACTS)
+            yield cls(world, first, second, marks)

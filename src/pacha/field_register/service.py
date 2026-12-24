@@ -150,9 +150,7 @@ from pacha.field_register.records import (
     whole_body_of,
 )
 from pacha.field_register.rules import (
-    GENERALISED_KM,
     LOSING_EVENTS,
-    PROTECTED_KM,
     RETRIEVALS,
     DatedEvent,
     PeriodFit,
@@ -375,6 +373,7 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import card_named
 from pacha.shared_kernel.values import Interval
+from pacha.shared_kernel.views import GENERALISED_KM, PROTECTED_KM
 
 
 @dataclasses.dataclass
@@ -6507,7 +6506,7 @@ class FieldRegister:
             exact = {s.position for s in stations if s.position is not None}
             return _area(exact, 0.0)
         shown: set[Position] = set()
-        precision = GENERALISED_KM
+        precision: float = GENERALISED_KM
         for station in stations:
             if station.generalised_position is None:
                 continue

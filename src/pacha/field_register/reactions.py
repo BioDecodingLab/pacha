@@ -2,8 +2,9 @@
 
 Four facts of the Field register follow from other modules' acts:
 
-- A station counts as protected from the first answer or model guess that names a sensitive
-  species there, and it stays protected (D-949).
+- A station counts as protected from the first answer or model guess that names a species there
+  while the consensus rule marks it as sensitive, or from the start of the mark when the mark comes
+  later, and it stays protected (D-949, pacha.field_register.station_protection).
 - An Ingested deployment becomes Archived once verified copies hold every file of it, and it
   returns to Ingested when a file lacks one, for example after a backup place is lost (D-863,
   D-913).
@@ -19,13 +20,12 @@ their writers' rule of one key per column, named as the column, with flags as 0 
 readers set the keys of the following types:
 
 - A BackupPlace carries ``act`` and ``backup_place``, which the shell reads too.
-- An Answer or a Proposal carries ``names_sensitive_species``, since Annotation owns the sensitive
-  list.
+- A Proposal may carry ``names_sensitive_species``, whose 1 protects whatever the rule marks.
 
 A reaction skips a record that the arrival check refused and applies a waiting one, as the
-module's own records do (pacha.field_register.records). Every row keeps the earliest or the
-latest record by its time, so a record handled twice, or first waiting and then arrived, leaves
-the same rows (C52 of D-1079).
+module's own records do (pacha.field_register.records). A version of the consensus rule, a setting
+and a merge count from their arrival instead, so their reactions skip a waiting one (D-698, D-370).
+A record handled twice, or first waiting and then arrived, leaves the same rows (C52 of D-1079).
 """
 
 import datetime as dt
@@ -40,12 +40,13 @@ from typing import Annotated, Final, Literal
 import peewee
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from pacha.field_register.records import (
-    derive_ingested,
-    refresh_deployment_state,
+from pacha.field_register.records import derive_ingested, refresh_deployment_state
+from pacha.field_register.rules import nights_in
+from pacha.field_register.station_protection import (
+    ProtectionRows,
+    carries_a_naming,
     refresh_station_protection,
 )
-from pacha.field_register.rules import nights_in
 from pacha.field_register.tables import (
     CardPlaceRow,
     DeploymentRow,
@@ -53,7 +54,6 @@ from pacha.field_register.tables import (
     LostBackupPlaceRow,
     MediumCopyRow,
     MediumPlacementRow,
-    SensitiveSightingRow,
     VisitRow,
 )
 from pacha.shared_kernel.bus import HandlerFactory
@@ -63,8 +63,12 @@ from pacha.shared_kernel.identifiers import (
     BackupPlaceId,
     CardId,
     DeploymentId,
+    FieldValueId,
     MediaId,
+    RecordId,
+    RuleVersionNumber,
     SequenceId,
+    SpeciesId,
     VerifiedCopyId,
     VisitId,
 )
@@ -87,6 +91,11 @@ REACTION_TABLES: Final = (
     "lost_backup_place",
     "card_place",
     "failed_card",
+    "known_species",
+    "species_naming",
+    "rule_version",
+    "species_mark",
+    "species_version",
 )
 
 
@@ -132,15 +141,61 @@ class PlaceLostBody(_Reading):
     backup_place: BackupPlaceId
 
 
-class SightingBody(_Reading):
-    """The keys of an Answer or a Proposal that tell whether it names a sensitive species (D-949).
+class SpeciesBody(_Reading):
+    """The key of a Species that names it, by which an answer's values are told apart (D-949)."""
 
-    Annotation decides the flag with the organisation's sensitive list at the moment of the
-    answer or the guess, the moment from which the station counts as protected.
+    value: SpeciesId
+
+
+class AnswerBody(_Reading):
+    """The keys of an Answer that give a sequence its values, the species among them (D-949)."""
+
+    sequence: SequenceId
+    values: tuple[FieldValueId, ...]
+
+
+class ProposalBody(_Reading):
+    """The keys of a Proposal that give a sequence a model's guess (D-949).
+
+    A guess names a species by its value, as an answer does. The flag protects from the guess's own
+    time, for a writer that knows the guess to be sensitive (pacha.models.run_bodies).
     """
 
     sequence: SequenceId
-    names_sensitive_species: Flag
+    value: FieldValueId | None = None
+    names_sensitive_species: Flag = 0
+
+
+class SpeciesOfVersion(_Reading):
+    """One species of a version's list, and whether the version marks it sensitive (D-696)."""
+
+    species: SpeciesId
+    sensitive: bool
+
+
+class RuleVersionBody(_Reading):
+    """The keys of a ConsensusRule that mark species while the version rules (D-698, D-949)."""
+
+    replaces: RuleVersionNumber
+    species: tuple[SpeciesOfVersion, ...]
+
+
+class NewSpeciesBody(_Reading):
+    """The keys of a SpeciesConsensusSetting that mark a new species (UC-43 V3, D-946)."""
+
+    rule: RecordId
+    species: SpeciesId
+    sensitive: bool
+
+
+class ReplacedValueBody(_Reading):
+    """The keys of a FieldValue that name what replaced the value (UC-43 V3).
+
+    The key ``replaced_by`` appears only once a merge or a split replaced the value.
+    """
+
+    value: SpeciesId
+    replaced_by: tuple[SpeciesId, ...] = ()
 
 
 class CardBody(_Reading):
@@ -217,6 +272,11 @@ def _time(record: Record) -> str:
     return str(to_column(record.time))
 
 
+def _stamp(arrival: ArrivalKey) -> str:
+    """Give a record's arrival in the form that the columns keep (D-1091)."""
+    return str(to_column(arrival.stamp))
+
+
 def _deployments_of(media: peewee.Expression) -> list[tuple[str, str]]:
     """Name each deployment, with its station, in which a chosen medium sat by any placement.
 
@@ -254,16 +314,9 @@ class _Reaction:
         self._own = own
 
     def _refresh(self, deployments: Iterable[tuple[str, str]]) -> None:
-        """Derive again the states of the deployments and the protection of their stations."""
-        chosen = list(deployments)
-        for deployment, _ in chosen:
+        """Derive again the states of the deployments."""
+        for deployment, _ in deployments:
             refresh_deployment_state(self._own.database, deployment)
-        self._protect({station for _, station in chosen})
-
-    def _protect(self, stations: Iterable[str]) -> None:
-        """Derive again since when each station counts as protected."""
-        for station in sorted(stations):
-            refresh_station_protection(self._own.database, station)
 
 
 class MediumPlaced(_Reaction):
@@ -295,7 +348,11 @@ class MediumPlaced(_Reaction):
             needs_copy=body.file_state not in _NO_FILE,
             since=_time(record),
         ).on_conflict_ignore().execute()
-        self._refresh(_deployments_of(MediumPlacementRow.medium == medium))
+        deployments = _deployments_of(MediumPlacementRow.medium == medium)
+        self._refresh(deployments)
+        if carries_a_naming(self._own.database, medium):
+            for station in sorted({station for _, station in deployments}):
+                refresh_station_protection(self._own.database, station)
 
 
 class CopyVerified(_Reaction):
@@ -364,38 +421,127 @@ class PlaceLost(_Reaction):
         self._refresh(_deployments_of(MediumPlacementRow.medium.in_(copies)))
 
 
-class SpeciesSighted(_Reaction):
-    """Keeps a sequence that an answer or a guess names as a sensitive species (D-949).
+class _ProtectionReaction(_Reaction):
+    """Keeps the rows that protect stations, for the reactions to what names or marks a species."""
 
-    The first such answer or guess decides the moment, so the sighting keeps the earliest
-    record's time, and the stations that the sequence's media sat in are derived again.
+    def __init__(self, own: OwnRows) -> None:
+        """Keep the module's own file and the rows that protect stations.
+
+        Args:
+            own: The module's own file, open for writing.
+        """
+        super().__init__(own)
+        self._rows = ProtectionRows(own.database)
+
+
+class SpeciesListed(_ProtectionReaction):
+    """Keeps a species of the organisation's list, so that a later answer can name it (D-949)."""
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """Keep the species.
+
+        Args:
+            record: A Species record; its verdict is None while it waits.
+            arrival: The record's arrival key, or None while it waits.
+        """
+        del arrival  # An expert may add a species and answer with it before either arrives.
+        body = read_body(SpeciesBody, record)
+        if body is not None:
+            self._rows.keep_species(body.value)
+
+
+class SpeciesAnswered(_ProtectionReaction):
+    """Keeps the species that an answer gives its sequence, then what they protect (D-949)."""
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """Keep the answer's species and derive the protection of the sequence's stations.
+
+        Args:
+            record: An Answer record; its verdict is None while it waits.
+            arrival: The record's arrival key, or None while it waits.
+        """
+        del arrival  # The naming takes the record's time, which never changes.
+        body = read_body(AnswerBody, record)
+        if body is not None:
+            self._rows.keep_namings(body.sequence, body.values, _time(record))
+
+
+class SpeciesGuessed(_ProtectionReaction):
+    """Keeps the species that a model's guess gives its sequence, then what it protects (D-949)."""
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """Keep the guess and derive the protection of the sequence's stations.
+
+        Args:
+            record: A Proposal record; its verdict is None while it waits.
+            arrival: The record's arrival key, or None while it waits.
+        """
+        del arrival  # The guess takes the record's time, which never changes.
+        body = read_body(ProposalBody, record)
+        if body is None:
+            return
+        if body.value is not None:
+            self._rows.keep_namings(body.sequence, (body.value,), _time(record))
+        if body.names_sensitive_species:
+            self._rows.keep_marked_guess(body.sequence, _time(record))
+
+
+class RuleVersionArrived(_ProtectionReaction):
+    """Marks the sensitive species of a version of the rule, then protects their stations."""
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """Put the version's marks in force once its record arrives and counts (D-698, D-1095).
+
+        Args:
+            record: A ConsensusRule record; its verdict is None while it waits.
+            arrival: The record's arrival key, or None while it waits.
+        """
+        body = read_body(RuleVersionBody, record)
+        if arrival is None or body is None:
+            return
+        sensitive = {each.species for each in body.species if each.sensitive}
+        self._rows.put_in_force(record.identifier, body.replaces, sensitive, _stamp(arrival))
+
+
+class NewSpeciesMarked(_ProtectionReaction):
+    """Marks a species that a split or a merge made, then protects its stations (UC-43 V3)."""
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """Mark the new species once the setting's record arrives and counts.
+
+        Args:
+            record: A SpeciesConsensusSetting record; its verdict is None while it waits.
+            arrival: The record's arrival key, or None while it waits.
+        """
+        body = read_body(NewSpeciesBody, record)
+        if arrival is None or body is None or not body.sensitive:
+            return
+        self._rows.mark_new_species(record.identifier, body.rule, body.species, _stamp(arrival))
+
+
+class SpeciesReplaced(_ProtectionReaction):
+    """Keeps the species into which a merge turned another, whose answers now name both.
+
+    A FieldValue of another field changes nothing, since its value is no species.
     """
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
-        """Keep the sighting and derive the protection of its stations again.
+        """Keep the version once its record arrives and counts (UC-43 V3.2, D-370).
 
         Args:
-            record: An Answer or a Proposal record; its verdict is None while it waits.
+            record: A FieldValue record; its verdict is None while it waits.
             arrival: The record's arrival key, or None while it waits.
         """
-        del arrival  # The sighting takes the record's time, which never changes.
-        body = read_body(SightingBody, record)
-        if body is None or not body.names_sensitive_species:
+        body = read_body(ReplacedValueBody, record)
+        if arrival is None or body is None:
             return
-        sequence = str(body.sequence)
-        # pylint: disable-next=no-value-for-parameter  # Peewee's database_required fills it.
-        SensitiveSightingRow.insert(sequence=sequence, since=_time(record)).on_conflict(
-            conflict_target=[SensitiveSightingRow.sequence],
-            update={
-                SensitiveSightingRow.since: peewee.fn.MIN(
-                    SensitiveSightingRow.since, peewee.EXCLUDED.since
-                )
-            },
-        ).execute()
-        member = MediumPlacementRow.alias()
-        members = member.select(member.medium).where(member.sequence == sequence)
-        deployments = _deployments_of(MediumPlacementRow.medium.in_(members))
-        self._protect({station for _, station in deployments})
+        self._rows.keep_version(
+            record.identifier,
+            body.value,
+            record.superseded_record,
+            body.replaced_by,
+            _stamp(arrival),
+        )
 
 
 class CardPlaced(_Reaction):
@@ -568,13 +714,15 @@ REACTIONS: Final[Mapping[str, HandlerFactory[OwnRows]]] = MappingProxyType(
         "CardMedium": MediumPlaced,
         "VerifiedCopy": CopyVerified,
         "BackupPlace": PlaceLost,
-        "Answer": SpeciesSighted,
-        # No contract names a record that carries a model's guess per sequence, since models
-        # write InferenceRun records (concept C113 of the conceptual model). Listening to
-        # «Proposal» is this module's choice: the task that writes the inference results must
-        # write that type with «sequence» and «names_sensitive_species», so that the guesses
-        # of D-949 protect stations too.
-        "Proposal": SpeciesSighted,
+        "Species": SpeciesListed,
+        "Answer": SpeciesAnswered,
+        # Models and datasets writes one Proposal for each guess (pacha.models.run_bodies). No
+        # contract names the record, so listening to it is this module's choice, by which the
+        # guesses of D-949 protect stations too.
+        "Proposal": SpeciesGuessed,
+        "ConsensusRule": RuleVersionArrived,
+        "SpeciesConsensusSetting": NewSpeciesMarked,
+        "FieldValue": SpeciesReplaced,
         # A Card record also links the card to the visit that took it out (D-679), so its
         # handler is CardTakenOut, which keeps the card's place through CardPlaced.
         "Card": CardTakenOut,
