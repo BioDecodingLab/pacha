@@ -28,7 +28,12 @@ EVERY_SPEC = STORY_SPECS | {"e2e/smoke.spec.ts"}
 TABLE_SPECS = frozenset({"e2e/cameras.spec.ts", "e2e/surveys.spec.ts", "e2e/smoke.spec.ts"})
 # The specs of the repository's window that drive Electron, and so open every screen.
 REPOSITORY_ELECTRON_SPECS = frozenset(
-    {"e2e/installed-app.spec.ts", "e2e/signed-in-person.spec.ts", "e2e/smoke.spec.ts"}
+    {
+        "e2e/installed-app.spec.ts",
+        "e2e/main-journey.spec.ts",
+        "e2e/signed-in-person.spec.ts",
+        "e2e/smoke.spec.ts",
+    }
 )
 # The invented window. Each text holds only the imports and names that the choice reads.
 WINDOW_FILES: Mapping[str, str] = {
@@ -449,6 +454,11 @@ def test_a_screen_that_another_screen_draws_also_runs_the_spec_of_that_other_scr
             "src/renderer/screens/take-a-batch/TakeABatch.tsx",
             {"e2e/take-a-batch.spec.ts", "e2e/start-to-review.spec.ts"},
             id="screen-that-the-review-row-draws",
+        ),
+        pytest.param(
+            "e2e/main-journey.css",
+            {"e2e/main-journey.spec.ts"},
+            id="style-sheet-of-the-journey-s-pictures",
         ),
     ],
 )
