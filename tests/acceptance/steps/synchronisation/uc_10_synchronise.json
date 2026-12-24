@@ -323,6 +323,38 @@
       ]
     },
     {
+      "line": 137,
+      "keyword": "when",
+      "text": "Greta erases the 3 photos with «Borrar el archivo» and the reason «solicitud de la persona fotografiada»",
+      "realises": [
+        "V7.2"
+      ],
+      "operations": [
+        {
+          "name": "change_file_state",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 143,
+      "keyword": "when",
+      "text": "Greta instead sends 3 other photos to «Papelera» as old media that nobody needs",
+      "realises": [
+        "V7.1"
+      ],
+      "operations": [
+        {
+          "name": "change_file_state",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
       "line": 164,
       "keyword": "then",
       "text": "PACHA tells the coordinators",
@@ -455,7 +487,7 @@
       "keyword": "then",
       "text": "PACHA says the store is full and when Iker's last exchange succeeded",
       "realises": [
-        "E3.1"
+        "E3.1:get_exchange_status"
       ],
       "operations": [
         {
@@ -495,6 +527,22 @@
           "cqs": "query",
           "module": "desktop_shell",
           "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 215,
+      "keyword": "when",
+      "text": "Greta erases with «Borrar el archivo» a photo that a person asked to have erased",
+      "realises": [
+        "E3.1:change_file_state"
+      ],
+      "operations": [
+        {
+          "name": "change_file_state",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
         }
       ]
     },

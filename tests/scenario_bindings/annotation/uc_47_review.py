@@ -133,7 +133,7 @@ class ReplacedSteps(ReviewSteps):
             "both calibrations reach the cloud, cal-4 first": self._both_are_stamped,
             "cal-4 counts": self._cal_4_counts,
             "the calibration of Valeria Montes stays in the history": self._hers_is_kept,
-            "PACHA tells Valeria Montes and shows cal-4": self._shows_cal_4,
+            "PACHA tells Valeria Montes and shows cal-4": self._tells_her_and_shows_cal_4,
             "the computer of Valeria Montes judges every field": self._judges_under_cal_4,
             "the count of EST09_R1-0311": self._judges_under_cal_4,
             "PACHA tells Samuel": _waits_for_the_notice,
@@ -168,9 +168,12 @@ class ReplacedSteps(ReviewSteps):
     def _hers_is_kept(self) -> bool:
         return self._cal_4_counts() and self.marks_hers_not_counted()
 
-    def _shows_cal_4(self) -> bool:
+    def _tells_her_and_shows_cal_4(self) -> bool:
+        # What she reviews again is checked first, so only the notice of the step waits.
         counted = self.page.world.service.get_counted_calibration(self.page.valeria)
-        return self.is_computed_again() and self.page.preview().replaces == counted.calibration
+        assert self.is_computed_again()
+        assert self.page.preview().replaces == counted.calibration
+        return _waits_for_the_notice()
 
     def _judges_under_cal_4(self) -> bool:
         assert self.disputed is not None
@@ -179,8 +182,8 @@ class ReplacedSteps(ReviewSteps):
 
 def _waits_for_the_notice() -> bool:
     pytest.skip(
-        f"{PENDING} UC-47 E2 waits for the notice that a calibration did not count, whose kind"
-        " no page of the Desktop shell's design gives yet"
+        f"{PENDING} UC-47 E2 waits for the task A-NOTICES, which writes the notice that a"
+        " calibration did not count"
     )
 
 

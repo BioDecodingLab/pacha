@@ -344,23 +344,47 @@ def test_the_people_of_a_sequence_count_its_person_tracks_and_its_media_still_ma
         assert people.media_not_public == (scene.media[0],)
 
 
-def test_the_guide_shows_five_parts_until_she_closes_it(tmp_path: Path) -> None:
+def test_the_guide_shows_five_parts_until_she_closes_it_and_again_from_the_help(
+    tmp_path: Path,
+) -> None:
     with open_scene(tmp_path) as scene:
         service = scene.world.service
-        before = service.list_guide_parts(scene.holder, scene.assignment)
+        before = service.list_guide_parts(scene.holder, scene.assignment, from_help=False)
         service.close_guide(scene.holder)
-        after = service.list_guide_parts(scene.holder, scene.assignment)
+        by_itself = service.list_guide_parts(scene.holder, scene.assignment, from_help=False)
+        from_the_help = service.list_guide_parts(scene.holder, scene.assignment, from_help=True)
+        # The help shows the guide and records nothing, so it stays closed (UC-02 V18.1).
+        by_itself_later = service.list_guide_parts(scene.holder, scene.assignment, from_help=False)
 
         assert [each.part for each in before] == list(GuidePartName)
-        assert after == []
+        assert by_itself == []
+        assert from_the_help == before
+        assert by_itself_later == []
 
 
-def test_a_blind_batch_leaves_the_proposals_out_of_the_guide(tmp_path: Path) -> None:
+def test_a_look_at_the_guide_from_the_help_does_not_close_it(tmp_path: Path) -> None:
+    # She may open the help before her first sequence. The call records nothing, so the guide still
+    # opens by itself afterwards (UC-02 V18.1).
+    with open_scene(tmp_path) as scene:
+        service = scene.world.service
+        service.list_guide_parts(scene.holder, scene.assignment, from_help=True)
+
+        by_itself = service.list_guide_parts(scene.holder, scene.assignment, from_help=False)
+
+        assert [each.part for each in by_itself] == list(GuidePartName)
+
+
+@pytest.mark.parametrize("from_help", [False, True])
+def test_a_blind_batch_leaves_the_proposals_out_of_the_guide(
+    tmp_path: Path, *, from_help: bool
+) -> None:
     with open_scene(tmp_path) as scene:
         with scene.world.own.transaction() as connection:
             connection.execute("UPDATE annotation_batch SET blind = 1")
 
-        parts = scene.world.service.list_guide_parts(scene.holder, scene.assignment)
+        parts = scene.world.service.list_guide_parts(
+            scene.holder, scene.assignment, from_help=from_help
+        )
 
         assert GuidePartName.MODEL_PROPOSALS not in [each.part for each in parts]
         assert len(parts) == 4

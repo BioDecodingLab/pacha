@@ -1644,6 +1644,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/annotation/get_late_acts_effect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Returns which fields would become Final or stop being Final if the late acts counted.
+         * @description Describe the input for the OpenAPI document; the route's own handler answers.
+         */
+        post: operations["get_late_acts_effect"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/annotation/get_latest_prioritised_set": {
         parameters: {
             query?: never;
@@ -6844,6 +6864,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/media/change_file_state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sends files to the recycle bin, restores them or erases them.
+         * @description Describe the input for the OpenAPI document; the route's own handler answers.
+         */
+        post: operations["change_file_state"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/media/correct_clock": {
         parameters: {
             query?: never;
@@ -9134,7 +9174,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Returns the folder that holds the exported files of a dataset version.
+         * Returns the folder that holds the exported files of the dataset version.
          * @description Describe the input for the OpenAPI document; the route's own handler answers.
          */
         post: operations["get_dataset_export"];
@@ -12344,6 +12384,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/synchronisation/decide_late_acts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Counts a group of late acts, or leaves it.
+         * @description Describe the input for the OpenAPI document; the route's own handler answers.
+         */
+        post: operations["decide_late_acts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/synchronisation/delete_person": {
         parameters: {
             query?: never;
@@ -13198,6 +13258,26 @@ export interface paths {
          * @description Describe the input for the OpenAPI document; the route's own handler answers.
          */
         post: operations["list_folders_with_founding_record"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/synchronisation/list_late_acts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Lists, in groups, the acts that do not count and that a coordinator may count.
+         * @description Describe the input for the OpenAPI document; the route's own handler answers.
+         */
+        post: operations["list_late_acts"];
         delete?: never;
         options?: never;
         head?: never;
@@ -17022,6 +17102,18 @@ export interface components {
             field: string;
             readers: components["schemas"]["FieldReaders"];
         };
+        /** ChangeFileStateInput */
+        ChangeFileStateInput: {
+            /**
+             * Coordinator
+             * Format: uuid
+             */
+            coordinator: string;
+            media: components["schemas"]["MediaSelection"];
+            /** Reason */
+            reason: string | null;
+            state: components["schemas"]["FileState"];
+        };
         /**
          * ChangeKind
          * @description The values that BatchChange.kind takes.
@@ -18528,6 +18620,17 @@ export interface components {
          * @enum {string}
          */
         DayOrNight: "Day" | "Night";
+        /** DecideLateActsInput */
+        DecideLateActsInput: {
+            choice: components["schemas"]["LateActsChoice"];
+            /**
+             * Coordinator
+             * Format: uuid
+             */
+            coordinator: string;
+            /** Records */
+            records: string[];
+        };
         /**
          * DecisionNotice
          * @description Holds the decision notice, a part of the acceptance review.
@@ -21684,7 +21787,7 @@ export interface components {
          * @description The values that AnimalView.file_state takes.
          *
          *     The same values serve MediaView.state, MediumRecord.file_state, PhotoView.file_state,
-         *     ReferencePhotoView.file_state and 4 more.
+         *     ReferencePhotoView.file_state and 5 more.
          *
          *     Nobody answers from damaged media; a sequence whose medium still fails is set aside until the
          *     file is repaired (D-301). A medium with no copy left is marked lost with its reason; its record
@@ -23061,6 +23164,8 @@ export interface components {
              * Format: uuid
              */
             dataset_version: string;
+            /** For Publication */
+            for_publication: boolean;
             /**
              * Member
              * Format: uuid
@@ -23979,6 +24084,16 @@ export interface components {
         GetLastSynchronisationTimeInput: {
             /** This Computer */
             this_computer: string;
+        };
+        /** GetLateActsEffectInput */
+        GetLateActsEffectInput: {
+            /**
+             * Coordinator
+             * Format: uuid
+             */
+            coordinator: string;
+            /** Records */
+            records: string[];
         };
         /** GetLatestEvaluationInput */
         GetLatestEvaluationInput: {
@@ -26902,6 +27017,54 @@ export interface components {
             within_notice_days: boolean;
         };
         /**
+         * LateAct
+         * @description Holds one late act, an item of a group of late acts.
+         */
+        LateAct: {
+            /**
+             * Arrived At
+             * Format: date-time
+             */
+            arrived_at: string;
+            /** Field */
+            field: string | null;
+            /**
+             * Record
+             * Format: uuid
+             */
+            record: string;
+            /** Record Type */
+            record_type: string;
+            /** Sequence */
+            sequence: string | null;
+        };
+        /**
+         * LateActsChoice
+         * @description The values that decide_late_acts takes as choice.
+         * @enum {string}
+         */
+        LateActsChoice: "Count" | "Leave";
+        /**
+         * LateActsSummary
+         * @description Holds one group of late acts, an item of what list_late_acts returns.
+         */
+        LateActsSummary: {
+            /** Acts */
+            acts: components["schemas"]["LateAct"][];
+            /**
+             * Author
+             * Format: uuid
+             */
+            author: string;
+            /** Author Name */
+            author_name: string;
+            /** Batch */
+            batch: string | null;
+            /** Left */
+            left: boolean;
+            reason: components["schemas"]["NotCountedReason"];
+        };
+        /**
          * LearnedFields
          * @description Holds one learned fields, an item of what list_learned_fields returns.
          */
@@ -28029,6 +28192,8 @@ export interface components {
              * Format: uuid
              */
             assignment: string;
+            /** From Help */
+            from_help: boolean;
         };
         /** ListHeightBandMetricsInput */
         ListHeightBandMetricsInput: {
@@ -28175,6 +28340,14 @@ export interface components {
              * Format: uuid
              */
             track: string;
+        };
+        /** ListLateActsInput */
+        ListLateActsInput: {
+            /**
+             * Coordinator
+             * Format: uuid
+             */
+            coordinator: string;
         };
         /** ListLearnedFieldsInput */
         ListLearnedFieldsInput: {
@@ -29429,6 +29602,23 @@ export interface components {
             medium: string;
         };
         /**
+         * MediaSelection
+         * @description Names the media of one act by exactly one of a set of media, one card or one deployment.
+         *
+         *     A coordinator sends a file, a card or a deployment's media to the recycle bin in one act
+         *     (UC-10 V7.1). The constructor refuses a selection that names two of the three or none, so no
+         *     operation has to guess which one she meant (C9 of D-1066). The operation itself refuses an
+         *     empty set, because only its module knows which media exist.
+         */
+        MediaSelection: {
+            /** Card */
+            card: string | null;
+            /** Deployment */
+            deployment: string | null;
+            /** Media */
+            media: string[] | null;
+        };
+        /**
          * MediaShortfall
          * @description Holds one media shortfall, an item of what list_media_shortfalls returns.
          *
@@ -30385,6 +30575,21 @@ export interface components {
             exception: "OperationNotBuilt";
         };
         /**
+         * NotCountedReason
+         * @description The values that LateActsSummary.reason takes.
+         *
+         *     The same values serve Answer.not_counted_reason.
+         *
+         *     Every act is checked on arrival against the state then; a failed act stays in the history, not
+         *     counted (D-370). A coordinator may discard a Complete assignment's answers for some fields or
+         *     all, with her reason (D-967). Only answers that reached the cloud before a hand-back count;
+         *     later ones stay, not counted, and a coordinator may count them (D-903).
+         *
+         *     Every reason is derived; an arrival failure is judged at the cloud stamp (D-370).
+         * @enum {string}
+         */
+        NotCountedReason: "role or access ended" | "assignment closed" | "discarded by a coordinator" | "failed the consistency rules" | "named an individual of a corrected species" | "given after her answers closed";
+        /**
          * NotFoundDeployment
          * @description Holds the not found deployment, a part of the effort report.
          */
@@ -30476,7 +30681,7 @@ export interface components {
          *     The same values serve Notice.kind.
          * @enum {string}
          */
-        NoticeKind: "Completed" | "Replaced" | "BatchCancelled" | "AssignmentCancelled" | "HandedBackElsewhere" | "SequencesFreed" | "FieldRestricted" | "ComputerAdded" | "KeyRegistrationRefused" | "BlankingActMissing" | "StoreFull" | "RoomRunningOut" | "FieldReopened" | "RecordMissing" | "MediaDidNotFit" | "RecordsKeptNotCounted" | "FolderAccess" | "MemberAwaitingRole" | "StampPending" | "ClockOff" | "WitnessesApart" | "RecordFileRejected" | "RecordFileMissing" | "ReusedIdentifier" | "CopyRemoved" | "RevokedKeyFile" | "RecordNotCounted" | "MediumMissingOrAltered" | "FileNameMismatch" | "MisplacedFile" | "UnimportedFile" | "BundleSetAside" | "ItemsRemaining" | "NoCoordinatorSynchronised" | "UploadFailed" | "IndividualOfAnotherSpecies" | "SpeciesFieldOpen" | "TimeLimitPassed" | "CalibrationAwaits" | "DoubtAnswered" | "BatchAssigned";
+        NoticeKind: "Completed" | "Replaced" | "BatchCancelled" | "AssignmentCancelled" | "HandedBackElsewhere" | "SequencesFreed" | "FieldRestricted" | "ComputerAdded" | "KeyRegistrationRefused" | "BlankingActMissing" | "StoreFull" | "RoomRunningOut" | "FieldReopened" | "RecordMissing" | "MediaDidNotFit" | "RecordsKeptNotCounted" | "FolderAccess" | "MemberAwaitingRole" | "StampPending" | "ClockOff" | "WitnessesApart" | "RecordFileRejected" | "RecordFileMissing" | "ReusedIdentifier" | "CopyRemoved" | "RevokedKeyFile" | "RecordNotCounted" | "MediumMissingOrAltered" | "FileNameMismatch" | "MisplacedFile" | "UnimportedFile" | "BundleSetAside" | "ItemsRemaining" | "NoCoordinatorSynchronised" | "UploadFailed" | "IndividualOfAnotherSpecies" | "SpeciesFieldOpen" | "TimeLimitPassed" | "CalibrationAwaits" | "DoubtAnswered" | "BatchAssigned" | "MessageNamesYou" | "ThreatCategoryProposed" | "ThreatCategoryRejected" | "ComputerRevoked";
         /**
          * NumberFieldLimits
          * @description Holds the number field limits, a part of the rule parameters.
@@ -32261,7 +32466,7 @@ export interface components {
              * Exception
              * @enum {string}
              */
-            exception: "AssignmentNoLongerOpen" | "SequenceNoLongerInBatch" | "FieldNoLongerAsked" | "FieldWithoutAnswer" | "NoRoomForAnswers";
+            exception: "AssignmentNoLongerOpen" | "SequenceNoLongerInBatch" | "FieldNoLongerAsked" | "FieldWithoutAnswer" | "IndividualOnTwoTracks" | "IndividualMergedOrDeleted" | "NoRoomForAnswers";
         };
         /** RecordVerdictInput */
         RecordVerdictInput: {
@@ -36081,6 +36286,7 @@ export interface components {
             behaviour_spans: components["schemas"]["BehaviourSpanView"][];
             /** Field Answers */
             field_answers: components["schemas"]["FieldAnswer"][];
+            individual?: components["schemas"]["IndividualAnswer"] | null;
             /**
              * Track
              * Format: uuid
@@ -44329,6 +44535,84 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MessageView"];
+                };
+            };
+            /** @description The act is outside a role. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleRefusal"];
+                };
+            };
+            /** @description The input names nothing. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnknownIdentifierRefusal"];
+                };
+            };
+            /** @description The input is not valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InputRefusal"];
+                };
+            };
+            /** @description The result broke its type. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoreFault"];
+                };
+            };
+            /** @description No task built it yet. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotBuiltRefusal"];
+                };
+            };
+            /** @description The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+        };
+    };
+    get_late_acts_effect: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GetLateActsEffectInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuleEffect"];
                 };
             };
             /** @description The act is outside a role. */
@@ -65755,6 +66039,91 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BackUpMediaRefusal"];
+                };
+            };
+            /** @description The input is not valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InputRefusal"];
+                };
+            };
+            /** @description The result broke its type. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoreFault"];
+                };
+            };
+            /** @description No task built it yet. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotBuiltRefusal"];
+                };
+            };
+            /** @description The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
+        };
+    };
+    change_file_state: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeFileStateInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The act is outside a role. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleRefusal"];
+                };
+            };
+            /** @description The input names nothing. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnknownIdentifierRefusal"];
                 };
             };
             /** @description The input is not valid. */
@@ -88227,6 +88596,91 @@ export interface operations {
             };
         };
     };
+    decide_late_acts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideLateActsInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The act is outside a role. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleRefusal"];
+                };
+            };
+            /** @description The input names nothing. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnknownIdentifierRefusal"];
+                };
+            };
+            /** @description The input is not valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InputRefusal"];
+                };
+            };
+            /** @description The result broke its type. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoreFault"];
+                };
+            };
+            /** @description No task built it yet. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotBuiltRefusal"];
+                };
+            };
+            /** @description The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
+        };
+    };
     delete_person: {
         parameters: {
             query?: never;
@@ -91578,6 +92032,84 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SharedFolder"][];
+                };
+            };
+            /** @description The act is outside a role. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleRefusal"];
+                };
+            };
+            /** @description The input names nothing. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnknownIdentifierRefusal"];
+                };
+            };
+            /** @description The input is not valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InputRefusal"];
+                };
+            };
+            /** @description The result broke its type. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoreFault"];
+                };
+            };
+            /** @description No task built it yet. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotBuiltRefusal"];
+                };
+            };
+            /** @description The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+        };
+    };
+    list_late_acts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ListLateActsInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LateActsSummary"][];
                 };
             };
             /** @description The act is outside a role. */

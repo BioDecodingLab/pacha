@@ -193,7 +193,7 @@ def _default_of(parameter: inspect.Parameter) -> object:
 
 
 def _actor_of(parameters: Sequence[str], hints: Mapping[str, Any]) -> str | None:
-    # The catalog puts the person who acts first: 647 of the 676 operations take her identifier
+    # The catalog puts the person who acts first: 651 of the 680 operations take her identifier
     # there. The other 29 act before sign-up, for a computer or for the Clock, or tell the window
     # who uses PACHA on this computer.
     if parameters and hints[parameters[0]] is PersonId:

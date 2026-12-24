@@ -8426,6 +8426,41 @@
         "title": "ChangeFieldReadersInput",
         "type": "object"
       },
+      "ChangeFileStateInput": {
+        "additionalProperties": false,
+        "properties": {
+          "coordinator": {
+            "format": "uuid",
+            "title": "Coordinator",
+            "type": "string"
+          },
+          "media": {
+            "$ref": "#/components/schemas/MediaSelection"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "state": {
+            "$ref": "#/components/schemas/FileState"
+          }
+        },
+        "required": [
+          "coordinator",
+          "media",
+          "state",
+          "reason"
+        ],
+        "title": "ChangeFileStateInput",
+        "type": "object"
+      },
       "ChangeKind": {
         "description": "The values that BatchChange.kind takes.",
         "enum": [
@@ -11904,6 +11939,35 @@
         ],
         "title": "DayOrNight",
         "type": "string"
+      },
+      "DecideLateActsInput": {
+        "additionalProperties": false,
+        "properties": {
+          "choice": {
+            "$ref": "#/components/schemas/LateActsChoice"
+          },
+          "coordinator": {
+            "format": "uuid",
+            "title": "Coordinator",
+            "type": "string"
+          },
+          "records": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Records",
+            "type": "array",
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "coordinator",
+          "records",
+          "choice"
+        ],
+        "title": "DecideLateActsInput",
+        "type": "object"
       },
       "DecisionNotice": {
         "additionalProperties": false,
@@ -19101,7 +19165,7 @@
         "type": "object"
       },
       "FileState": {
-        "description": "The values that AnimalView.file_state takes.\n\nThe same values serve MediaView.state, MediumRecord.file_state, PhotoView.file_state,\nReferencePhotoView.file_state and 4 more.\n\nNobody answers from damaged media; a sequence whose medium still fails is set aside until the\nfile is repaired (D-301). A medium with no copy left is marked lost with its reason; its record\nstays; its sequence is annotated incomplete or withdrawn (D-302). 'Borrar el archivo': the\nmedium's record stays marked 'borrado' while the file leaves; 'retener' moves a file to the\ncoordinators (D-956).\n\nSpanish marks on screen: «Papelera», «borrado», «retener».",
+        "description": "The values that AnimalView.file_state takes.\n\nThe same values serve MediaView.state, MediumRecord.file_state, PhotoView.file_state,\nReferencePhotoView.file_state and 5 more.\n\nNobody answers from damaged media; a sequence whose medium still fails is set aside until the\nfile is repaired (D-301). A medium with no copy left is marked lost with its reason; its record\nstays; its sequence is annotated incomplete or withdrawn (D-302). 'Borrar el archivo': the\nmedium's record stays marked 'borrado' while the file leaves; 'retener' moves a file to the\ncoordinators (D-956).\n\nSpanish marks on screen: «Papelera», «borrado», «retener».",
         "enum": [
           "available",
           "unverified",
@@ -21815,6 +21879,10 @@
             "title": "Dataset Version",
             "type": "string"
           },
+          "for_publication": {
+            "title": "For Publication",
+            "type": "boolean"
+          },
           "member": {
             "format": "uuid",
             "title": "Member",
@@ -21823,7 +21891,8 @@
         },
         "required": [
           "member",
-          "dataset_version"
+          "dataset_version",
+          "for_publication"
         ],
         "title": "GetDatasetExportInput",
         "type": "object"
@@ -23592,6 +23661,31 @@
           "this_computer"
         ],
         "title": "GetLastSynchronisationTimeInput",
+        "type": "object"
+      },
+      "GetLateActsEffectInput": {
+        "additionalProperties": false,
+        "properties": {
+          "coordinator": {
+            "format": "uuid",
+            "title": "Coordinator",
+            "type": "string"
+          },
+          "records": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Records",
+            "type": "array",
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "coordinator",
+          "records"
+        ],
+        "title": "GetLateActsEffectInput",
         "type": "object"
       },
       "GetLatestEvaluationInput": {
@@ -29679,6 +29773,118 @@
         "title": "LastAnswer",
         "type": "object"
       },
+      "LateAct": {
+        "additionalProperties": false,
+        "description": "Holds one late act, an item of a group of late acts.",
+        "properties": {
+          "arrived_at": {
+            "format": "date-time",
+            "title": "Arrived At",
+            "type": "string"
+          },
+          "field": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field"
+          },
+          "record": {
+            "format": "uuid",
+            "title": "Record",
+            "type": "string"
+          },
+          "record_type": {
+            "title": "Record Type",
+            "type": "string"
+          },
+          "sequence": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sequence"
+          }
+        },
+        "required": [
+          "record",
+          "record_type",
+          "sequence",
+          "field",
+          "arrived_at"
+        ],
+        "title": "LateAct",
+        "type": "object"
+      },
+      "LateActsChoice": {
+        "description": "The values that decide_late_acts takes as choice.",
+        "enum": [
+          "Count",
+          "Leave"
+        ],
+        "title": "LateActsChoice",
+        "type": "string"
+      },
+      "LateActsSummary": {
+        "additionalProperties": false,
+        "description": "Holds one group of late acts, an item of what list_late_acts returns.",
+        "properties": {
+          "acts": {
+            "items": {
+              "$ref": "#/components/schemas/LateAct"
+            },
+            "title": "Acts",
+            "type": "array"
+          },
+          "author": {
+            "format": "uuid",
+            "title": "Author",
+            "type": "string"
+          },
+          "author_name": {
+            "title": "Author Name",
+            "type": "string"
+          },
+          "batch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch"
+          },
+          "left": {
+            "title": "Left",
+            "type": "boolean"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/NotCountedReason"
+          }
+        },
+        "required": [
+          "author",
+          "author_name",
+          "batch",
+          "reason",
+          "left",
+          "acts"
+        ],
+        "title": "LateActsSummary",
+        "type": "object"
+      },
       "LearnedFields": {
         "additionalProperties": false,
         "description": "Holds one learned fields, an item of what list_learned_fields returns.",
@@ -31892,11 +32098,16 @@
             "format": "uuid",
             "title": "Assignment",
             "type": "string"
+          },
+          "from_help": {
+            "title": "From Help",
+            "type": "boolean"
           }
         },
         "required": [
           "annotator",
-          "assignment"
+          "assignment",
+          "from_help"
         ],
         "title": "ListGuidePartsInput",
         "type": "object"
@@ -32211,6 +32422,21 @@
           "track"
         ],
         "title": "ListKnownIndividualsInput",
+        "type": "object"
+      },
+      "ListLateActsInput": {
+        "additionalProperties": false,
+        "properties": {
+          "coordinator": {
+            "format": "uuid",
+            "title": "Coordinator",
+            "type": "string"
+          }
+        },
+        "required": [
+          "coordinator"
+        ],
+        "title": "ListLateActsInput",
         "type": "object"
       },
       "ListLearnedFieldsInput": {
@@ -34764,6 +34990,59 @@
         "title": "MediaReference",
         "type": "object"
       },
+      "MediaSelection": {
+        "additionalProperties": false,
+        "description": "Names the media of one act by exactly one of a set of media, one card or one deployment.\n\nA coordinator sends a file, a card or a deployment's media to the recycle bin in one act\n(UC-10 V7.1). The constructor refuses a selection that names two of the three or none, so no\noperation has to guess which one she meant (C9 of D-1066). The operation itself refuses an\nempty set, because only its module knows which media exist.",
+        "properties": {
+          "card": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Card"
+          },
+          "deployment": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployment"
+          },
+          "media": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "type": "array",
+                "uniqueItems": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Media"
+          }
+        },
+        "required": [
+          "media",
+          "card",
+          "deployment"
+        ],
+        "title": "MediaSelection",
+        "type": "object"
+      },
       "MediaShortfall": {
         "additionalProperties": false,
         "description": "Holds one media shortfall, an item of what list_media_shortfalls returns.\n\nThe sizes are in bytes.",
@@ -37031,6 +37310,19 @@
         "title": "NotBuiltRefusal",
         "type": "object"
       },
+      "NotCountedReason": {
+        "description": "The values that LateActsSummary.reason takes.\n\nThe same values serve Answer.not_counted_reason.\n\nEvery act is checked on arrival against the state then; a failed act stays in the history, not\ncounted (D-370). A coordinator may discard a Complete assignment's answers for some fields or\nall, with her reason (D-967). Only answers that reached the cloud before a hand-back count;\nlater ones stay, not counted, and a coordinator may count them (D-903).\n\nEvery reason is derived; an arrival failure is judged at the cloud stamp (D-370).",
+        "enum": [
+          "role or access ended",
+          "assignment closed",
+          "discarded by a coordinator",
+          "failed the consistency rules",
+          "named an individual of a corrected species",
+          "given after her answers closed"
+        ],
+        "title": "NotCountedReason",
+        "type": "string"
+      },
       "NotFoundDeployment": {
         "additionalProperties": false,
         "description": "Holds the not found deployment, a part of the effort report.",
@@ -37279,7 +37571,11 @@
           "TimeLimitPassed",
           "CalibrationAwaits",
           "DoubtAnswered",
-          "BatchAssigned"
+          "BatchAssigned",
+          "MessageNamesYou",
+          "ThreatCategoryProposed",
+          "ThreatCategoryRejected",
+          "ComputerRevoked"
         ],
         "title": "NoticeKind",
         "type": "string"
@@ -41526,6 +41822,8 @@
               "SequenceNoLongerInBatch",
               "FieldNoLongerAsked",
               "FieldWithoutAnswer",
+              "IndividualOnTwoTracks",
+              "IndividualMergedOrDeleted",
               "NoRoomForAnswers"
             ],
             "title": "Exception",
@@ -50141,6 +50439,16 @@
             },
             "title": "Field Answers",
             "type": "array"
+          },
+          "individual": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IndividualAnswer"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "track": {
             "format": "uuid",
@@ -61497,6 +61805,98 @@
           }
         },
         "summary": "Returns the message that the author wrote last on the sequence.",
+        "tags": [
+          "annotation"
+        ]
+      }
+    },
+    "/annotation/get_late_acts_effect": {
+      "post": {
+        "description": "Describe the input for the OpenAPI document; the route's own handler answers.",
+        "operationId": "get_late_acts_effect",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GetLateActsEffectInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleEffect"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleRefusal"
+                }
+              }
+            },
+            "description": "The act is outside a role."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnknownIdentifierRefusal"
+                }
+              }
+            },
+            "description": "The input names nothing."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InputRefusal"
+                }
+              }
+            },
+            "description": "The input is not valid."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoreFault"
+                }
+              }
+            },
+            "description": "The result broke its type."
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotBuiltRefusal"
+                }
+              }
+            },
+            "description": "No task built it yet."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableRefusal"
+                }
+              }
+            },
+            "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          }
+        },
+        "summary": "Returns which fields would become Final or stop being Final if the late acts counted.",
         "tags": [
           "annotation"
         ]
@@ -86808,6 +87208,101 @@
         ]
       }
     },
+    "/media/change_file_state": {
+      "post": {
+        "description": "Describe the input for the OpenAPI document; the route's own handler answers.",
+        "operationId": "change_file_state",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeFileStateInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleRefusal"
+                }
+              }
+            },
+            "description": "The act is outside a role."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnknownIdentifierRefusal"
+                }
+              }
+            },
+            "description": "The input names nothing."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InputRefusal"
+                }
+              }
+            },
+            "description": "The input is not valid."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoreFault"
+                }
+              }
+            },
+            "description": "The result broke its type."
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotBuiltRefusal"
+                }
+              }
+            },
+            "description": "No task built it yet."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableRefusal"
+                }
+              }
+            },
+            "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
+          }
+        },
+        "summary": "Sends files to the recycle bin, restores them or erases them.",
+        "tags": [
+          "media"
+        ]
+      }
+    },
     "/media/correct_clock": {
       "post": {
         "description": "Describe the input for the OpenAPI document; the route's own handler answers.",
@@ -97809,7 +98304,7 @@
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
           }
         },
-        "summary": "Returns the folder that holds the exported files of a dataset version.",
+        "summary": "Returns the folder that holds the exported files of the dataset version.",
         "tags": [
           "models"
         ]
@@ -113191,6 +113686,101 @@
         ]
       }
     },
+    "/synchronisation/decide_late_acts": {
+      "post": {
+        "description": "Describe the input for the OpenAPI document; the route's own handler answers.",
+        "operationId": "decide_late_acts",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideLateActsInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleRefusal"
+                }
+              }
+            },
+            "description": "The act is outside a role."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnknownIdentifierRefusal"
+                }
+              }
+            },
+            "description": "The input names nothing."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InputRefusal"
+                }
+              }
+            },
+            "description": "The input is not valid."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoreFault"
+                }
+              }
+            },
+            "description": "The result broke its type."
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotBuiltRefusal"
+                }
+              }
+            },
+            "description": "No task built it yet."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableRefusal"
+                }
+              }
+            },
+            "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
+          }
+        },
+        "summary": "Counts a group of late acts, or leaves it.",
+        "tags": [
+          "synchronisation"
+        ]
+      }
+    },
     "/synchronisation/delete_person": {
       "post": {
         "description": "Describe the input for the OpenAPI document; the route's own handler answers.",
@@ -117275,6 +117865,102 @@
           }
         },
         "summary": "Lists the shared folders that hold a founding record.",
+        "tags": [
+          "synchronisation"
+        ]
+      }
+    },
+    "/synchronisation/list_late_acts": {
+      "post": {
+        "description": "Describe the input for the OpenAPI document; the route's own handler answers.",
+        "operationId": "list_late_acts",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListLateActsInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/LateActsSummary"
+                  },
+                  "title": "Response List Late Acts",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleRefusal"
+                }
+              }
+            },
+            "description": "The act is outside a role."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnknownIdentifierRefusal"
+                }
+              }
+            },
+            "description": "The input names nothing."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InputRefusal"
+                }
+              }
+            },
+            "description": "The input is not valid."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoreFault"
+                }
+              }
+            },
+            "description": "The result broke its type."
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotBuiltRefusal"
+                }
+              }
+            },
+            "description": "No task built it yet."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableRefusal"
+                }
+              }
+            },
+            "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          }
+        },
+        "summary": "Lists, in groups, the acts that do not count and that a coordinator may count.",
         "tags": [
           "synchronisation"
         ]

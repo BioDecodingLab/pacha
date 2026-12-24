@@ -160,9 +160,9 @@
     "Nora answers the sex \"No se ve\", because the photos were taken at night, and saves": "main.3"
   },
   "E9": {
-    "the coordinator cancels the batch and keeps its answers, because the photos of station \"KUY07\" carry the wrong time": "UC-06 V6.1",
+    "the coordinator cancels the batch and keeps its answers, because the photos of station \"KUY07\" carry the wrong time": "UC-06 V6.1:cancel_batch",
     "PACHA tells Nora at once, with that reason": "E9.1",
-    "the coordinator cancels that batch and keeps its answers": "UC-06 V6.1"
+    "the coordinator cancels that batch and keeps its answers": "UC-06 V6.1:cancel_batch"
   },
   "E10": {
     "coordinator \"Alma\", who thinks Nora is still away, frees the 57 sequences that nobody has answered in the batch": "UC-06 V8.1",

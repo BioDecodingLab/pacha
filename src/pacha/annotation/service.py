@@ -513,6 +513,7 @@ from pacha.shared_kernel.dtos import (
     RoomCheck,
     RoomWarning,
     RuleChange,
+    RuleEffect,
     RuleParameterInfo,
     RuleParameters,
     RulePreview,
@@ -1234,7 +1235,7 @@ def _doubt_cause(
 
 # pylint: disable-next=too-many-public-methods,too-many-instance-attributes  # The design gives each method, and the module needs each outside part.
 class Annotation:
-    """Runs the 229 operations of the catalog that Annotation owns.
+    """Runs the 230 operations of the catalog that Annotation owns.
 
     Each public method is one operation of the operations catalog, with the catalog's signature and
     the design contract in its docstring; the local API gives each operation an address of its own
@@ -2412,7 +2413,7 @@ class Annotation:
     def close_guide(self, annotator: PersonId) -> None:
         """Records that the annotator skipped or finished the guide.
 
-        The operation list_guide_parts then returns an empty list for her.
+        The operation list_guide_parts then gives its parts only to a call from the help.
 
         The annotator skips or finishes the guide, and PACHA never shows it again; she can open it
         from the help. Use-case steps: UC-02 V18.1.
@@ -2422,8 +2423,8 @@ class Annotation:
                 (UC-02 V18.1).
 
         Effects outside PACHA's files:
-            The window keeps that the annotator closed the guide, so list_guide_parts returns an
-            empty list for her (UC-02 V18.1, operations catalog).
+            The window keeps that the annotator closed the guide, so list_guide_parts gives its
+            parts only to a call from the help (UC-02 V18.1, operations catalog).
 
         Args:
             annotator: A person with this identifier exists and holds the annotator role (UC-02
@@ -5457,6 +5458,33 @@ class Annotation:
             message = f"{author} wrote no message on sequence {sequence}"
             raise UnknownIdentifierError(message)
         return self._conversation_message(author, mine[-1])
+
+    def get_late_acts_effect(self, coordinator: PersonId, records: set[RecordId]) -> RuleEffect:
+        """Returns which fields would become Final or stop being Final if the late acts counted.
+
+        Shows a coordinator, before she decides on a group of late acts, what the work would gain or
+        lose if the group joined it. Use-case steps: UC-05 V4.1, UC-06 V6.1, UC-45 E2.1, UC-48
+        E10.2.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (CE-7).
+            records: Each record stands in the list of late acts, so none was refused for a revoked
+                key, a false signature or a missing permission (CE-7, UC-10 E18, UC-10 E23).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            becoming_final: the fields that would become Final (CE-7).
+            leaving_final: the fields that would stop being Final (CE-7).
+            batches_needing_more: the batches whose fields would then need more people.
+            batches_holding_more: the batches that would then hold more people than they need.
+            assignments_becoming_complete: the assignments that would become Complete.
+            sequences_done_changing: the sequences that would then be done or no longer done, each
+                with its batch.
+            boxes_changing: the boxes that would change.
+            number_fields_leaving_final: the number fields that would stop being Final.
+            stations_changing: the stations whose generalised position would change.
+        """
+        raise NotImplementedError
 
     def get_latest_prioritised_set(self, expert: PersonId) -> PrioritisedSetSummary:
         """Returns the prioritised set that the expert released last.
@@ -8689,16 +8717,21 @@ class Annotation:
             if row.is_final
         ]
 
-    def list_guide_parts(self, annotator: PersonId, assignment: AssignmentId) -> list[GuidePart]:
+    def list_guide_parts(
+        self, annotator: PersonId, assignment: AssignmentId, *, from_help: bool
+    ) -> list[GuidePart]:
         """Lists the parts of the annotation guide that apply to the assignment.
 
-        The list is empty once the annotator has closed the guide. Use-case steps: UC-02 V18.1.
+        Once the annotator closed the guide, only a request from the help gives its parts. Use-case
+        steps: UC-02 V18.1.
 
         Args:
             annotator: A person with this identifier exists and holds the annotator role (UC-02
                 V18.1).
             assignment: An assignment with this identifier exists and the annotator holds it (UC-02
                 V18.1, UC-02 pre).
+            from_help: Whether she asks for the guide from the help, where she can open it again at
+                any time (UC-02 V18.1).
 
         Returns:
             Each field of the result and the data it comes from:
@@ -8709,7 +8742,9 @@ class Annotation:
             key: the keyboard shortcut of the part; interface data (operations catalog, UC-02
                 V18.1).
         """
-        if self._need(self._work, "the unsaved work").guide_closed(annotator):
+        # The guide opens by itself only before her first sequence, so a closed guide gives no part
+        # unless she asks for it from the help (UC-02 V18.1, D-1114).
+        if not from_help and self._need(self._work, "the unsaved work").guide_closed(annotator):
             return []
         a_assignment = self._find_assignment(assignment)
         # The guide leaves out the models' proposals where a blind batch hides them (UC-02 V17.1).
@@ -10905,6 +10940,11 @@ class Annotation:
             P5: She holds the assignment (UC-02 pre).
             P6: The answer breaks no consistency rule at error level, and she confirmed each rule at
                 warning level after a second look (UC-02 E5, D-305).
+            P7: The kind of each answer on an individual fits its parts: a catalogue individual
+                names one, a new individual picks views, and not identifiable names none (UC-02
+                V15.2).
+            P8: Each track whose individual she answers carries her answer on its species, and the
+                individual belongs to that species (UC-02 E5.1, UC-02 V15.1, D-1114).
 
         Postconditions:
             Q1: For each field she answered on each track (UC-02 main.3): a new answer exists.
@@ -10941,6 +10981,20 @@ class Annotation:
             Q24: If the answer holds a person or a vehicle: the answer that holds the person or
                 vehicle set the mark.
             Q25: If a_assignment.openedAt is empty: the assignment records when she first worked it.
+            Q26: If she answers the individual of a track (UC-02 V15.2): her answer on the
+                individual belongs to the individual field of the animal.
+            Q27: If she answers the individual of a track (UC-02 V15.2): her answer on the
+                individual names the assignment it came through (I-19).
+            Q28: If she answers that the individual of a track is not identifiable: a not
+                identifiable answer is an unknown, and it is a vote (UC-02 V15.2).
+            Q29: If she proposes a new individual for a track: a new individual exists, proposed and
+                with no code yet.
+            Q30: If she proposes a new individual for a track: the proposed individual belongs to
+                the species that she answers on the same track.
+            Q31: If she names an individual of the catalogue or a new one: her answer names the
+                individual of the catalogue, or the one it proposes.
+            Q32: If she picked views of the animal: her answer picks the views that show the marks
+                best.
 
         Arrival:
             The answer counts only when its record reaches the cloud store while her assignment is
@@ -10949,6 +11003,7 @@ class Annotation:
         Records:
             FieldOfASequence, for each field that her first answer creates (D-1114).
             Answer (D-265, D-580).
+            Individual (D-265, D-580).
             Message (D-265, D-580).
             BehaviourSpan (D-265, D-580).
             NotPublicMark (D-265, D-580, D-966).
@@ -10959,8 +11014,9 @@ class Annotation:
             assignment: An assignment with this identifier exists in Annotation's store (UC-02 pre).
             sequence: A sequence with this identifier exists, read through the Media view (UC-02
                 main.1).
-            answer: Every track, field, value and model that the answer names exists, and every
-                track belongs to the sequence (UC-02 main.3, UC-02 V1.6).
+            answer: Every track, field, value, model and individual that the answer names exists,
+                and every track and every view that she picks belong to the sequence (UC-02 main.3,
+                UC-02 V1.6, UC-02 V15.2, I-66).
 
         Raises:
             AssignmentNoLongerOpen: Her assignment is Reassigned, Handed back or Cancelled, or its
@@ -10968,10 +11024,19 @@ class Annotation:
                 UC-05).
             SequenceNoLongerInBatch: A coordinator freed the sequence from the batch (UC-02 E10,
                 UC-06 V8).
-            FieldNoLongerAsked: The answer names a field that the batch no longer asks, or that her
-                roles may no longer answer (UC-02 E15, UC-43 V5).
+            FieldNoLongerAsked: The answer names a field, or the individual of a track, that the
+                batch no longer asks or that her roles may no longer answer (UC-02 E15, UC-02 V15.2,
+                UC-43 V5).
             FieldWithoutAnswer: A field that the batch asks for has neither a value, nor not
-                visible, nor a flag, for a track she answers (UC-02 E8).
+                visible, nor a flag, for a track she answers; her answer on the individual counts
+                for the individual field (UC-02 E8, UC-02 V15.2).
+            IndividualOnTwoTracks: The answer gives the individual to two tracks of the sequence, or
+                a current answer of hers that this save does not replace already gives it to another
+                track (UC-02 V15.3, UC-02 V10.3, UC-48 E4, I-52).
+            IndividualMergedOrDeleted: An individual she chose is merged into another, or deleted
+                (UC-48 E5, D-1015).
+            NotImplementedError: A track names an individual, or the answer is a blank or carries a
+                camera setup mark or a raised count, which wait for their tasks (D-1114).
             NoRoomForAnswers: The computer has less than 500 MB free (UC-10 E7, D-593).
         """
         # A broken P2 or P4 raises UnknownIdentifierError for an assignment, a field of the
@@ -10991,6 +11056,7 @@ class Annotation:
         if not a_assignment.asks_every_field_of(answer, roles):
             message = "the answer names a field that the batch no longer asks of her"
             raise FieldNoLongerAsked(message)
+        self._refuse_individuals_not_built(answer)
         if a_assignment.leaves_asked_field_blank(answer, roles):
             message = "a track she answers lacks an answer to a field that the batch asks"
             raise FieldWithoutAnswer(message)
@@ -14012,6 +14078,15 @@ class Annotation:
             superseded_record=RecordId(a_assignment.id),
             body=a_assignment.change_body(),
         )
+
+    def _refuse_individuals_not_built(self, answer: SequenceAnswer) -> None:
+        # No code writes an answer on an individual from her batch yet (UC-02 V15.2, D-1114), and
+        # a save without it would lose her answer silently. The refusal comes before the check of
+        # the fields left blank, because that check reads her field answers alone and would tell
+        # her that the individual she named is missing.
+        if any(given.individual is not None for given in answer.track_answers):
+            message = "an answer on an individual waits for the task that records it"
+            raise NotImplementedError(message)
 
     def _refuse_parts_not_built(self, answer: SequenceAnswer) -> None:
         # A blank, a camera setup mark and a raised count come with the boxes and tracks of a later

@@ -27,6 +27,14 @@ CONTRACT = Contract(
             ocl="a_sequence.media->select(m | m.fileState = #available and not m.opens)",
             reads="own store",
         ),
+        Definition(
+            "gone",
+            ocl=(
+                "a_sequence.media->select(m | m.fileState = #inTheRecycleBin or m.fileState = "
+                "#erased)"
+            ),
+            reads="own store",
+        ),
     ),
     clauses=(
         Clause.precondition(
@@ -82,6 +90,16 @@ CONTRACT = Contract(
             "The medium records when it became unreadable (D-371).",
             ocl="m^set_fileStateSince(TrustedClock.now())",
             guard="for each m of failing",
+        ),
+        Clause.postcondition(
+            "Q3",
+            (
+                "The act writes the record of the medium with the file state unchanged and the "
+                "keys act, media and since, so that PACHA sets the sequence aside and tells the "
+                "coordinator (UC-16 E10.2; D-1114)."
+            ),
+            ocl="g^set_fileState(g.fileState@pre)",
+            guard="for each medium of the sequence in the recycle bin or erased",
         ),
     ),
 )

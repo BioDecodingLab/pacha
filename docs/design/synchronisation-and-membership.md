@@ -6,7 +6,7 @@
 
 Synchronisation and membership, module BC2, owns the organisation, its people and their keys, and the record files that carry every act between computers. The module is an event-sourced domain model with CQRS ([D-1050](../decisions.md#technology-of-the-modules)). Its record-file check is a Rust loop, so each rule exists once ([D-1046](../decisions.md#technology-of-the-modules)). Each computer reads time from the cloud store and never from its own clock ([D-371](../decisions.md#records-and-trust)), and every computer applies records in the order of their stamps ([D-694](../decisions.md#phase-2-requirements-september-to-november-2026)). Six notaries, in the order of [D-371](../decisions.md#records-and-trust), stamp the record files, and the release carries the trust root of each ([D-599](../decisions.md#phase-2-requirements-september-to-november-2026)). [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) makes a saved record the event, and [D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) gives the module its own SQLite file. [D-1092](../decisions.md#design-points-fixed-before-the-code) fixes the fingerprint of a record, and [D-1093](../decisions.md#design-points-fixed-before-the-code) adds one adapter for each old record-file format.
 
-This page holds the module's 46 design classes, its services and stores with the adapter and fake of each outside service, how a person signs in to Google Drive or OneDrive, the path of one command and one query, the arrival check that refuses files and records, the query that tells the window who uses PACHA, how model weights travel between computers, how a coordinator reads the organisation's client in force, how a coordinator writes the confidentiality commitment, how a person's unsent answers are saved once she loses her access, and its 64 operations by use case. Founding an organisation writes four records that name the founder by identifier and carry her display name, and none carries her full name or contact ([D-770](../decisions.md#phase-2-requirements-september-to-november-2026), [D-933](../decisions.md#phase-2-requirements-september-to-november-2026)). The module's handlers write their rows on every computer. Recording a person, changing her roles and signing her up write `Person`, `RoleGrant` and `ComputerKeyRegistration` records, each naming a person by identifier ([D-265](../decisions.md#records-and-trust), [D-580](../decisions.md#records-and-trust)). The founding screens read tables of storage facts, advice and guide steps that the module keeps, and a join code that carries the client and the fingerprint of the founding record ([D-772](../decisions.md#phase-2-requirements-september-to-november-2026), [D-812](../decisions.md#phase-2-requirements-september-to-november-2026)). A card's files go up once its import finishes, each checked against the hash that the storage reports, and once all are up the importing computer writes a `CardUpload` record for its next record file ([D-574](../decisions.md#phase-2-requirements-september-to-november-2026), [D-584](../decisions.md#phase-2-requirements-september-to-november-2026), UC-10 V3.2). At every exchange, a coordinator's computer reads who can open each folder, removes the accesses that [D-877](../decisions.md#phase-2-requirements-september-to-november-2026) names and alerts every coordinator (UC-10 E10, [D-595](../decisions.md#phase-2-requirements-september-to-november-2026)).
+This page holds the module's 46 design classes, its services and stores with the adapter and fake of each outside service, how a person signs in to Google Drive or OneDrive, the path of one command and one query, the arrival check that refuses files and records, the query that tells the window who uses PACHA, how model weights travel between computers, how a coordinator reads the organisation's client in force, how a coordinator writes the confidentiality commitment, how a person's unsent answers are saved once she loses her access, how a coordinator counts or leaves the acts that arrived too late, and its 66 operations by use case. Founding an organisation writes four records that name the founder by identifier and carry her display name, and none carries her full name or contact ([D-770](../decisions.md#phase-2-requirements-september-to-november-2026), [D-933](../decisions.md#phase-2-requirements-september-to-november-2026)). The module's handlers write their rows on every computer. Recording a person, changing her roles and signing her up write `Person`, `RoleGrant` and `ComputerKeyRegistration` records, each naming a person by identifier ([D-265](../decisions.md#records-and-trust), [D-580](../decisions.md#records-and-trust)). The founding screens read tables of storage facts, advice and guide steps that the module keeps, and a join code that carries the client and the fingerprint of the founding record ([D-772](../decisions.md#phase-2-requirements-september-to-november-2026), [D-812](../decisions.md#phase-2-requirements-september-to-november-2026)). A card's files go up once its import finishes, each checked against the hash that the storage reports, and once all are up the importing computer writes a `CardUpload` record for its next record file ([D-574](../decisions.md#phase-2-requirements-september-to-november-2026), [D-584](../decisions.md#phase-2-requirements-september-to-november-2026), UC-10 V3.2). At every exchange, a coordinator's computer reads who can open each folder, removes the accesses that [D-877](../decisions.md#phase-2-requirements-september-to-november-2026) names and alerts every coordinator (UC-10 E10, [D-595](../decisions.md#phase-2-requirements-september-to-november-2026)).
 
 ## Background
 
@@ -46,6 +46,7 @@ The following table defines each technical term this page relies on, with one ex
 | blanking act | A record that removes the text of a person's display name from her `Person` records and keeps each record's fingerprint, so the record series still checks ([D-953](../decisions.md#records-and-trust)). | Once Nuno is anonymised, no record shows «Nuno P.». |
 | module file (SQLite) | The SQLite file in which one module keeps its data. Only that module writes it, and the other modules read it through its views, opened read-only ([D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). | The file of BC2 holds the people and key rows. |
 | local API | The address on this computer through which the Electron window calls the Python core. It has one address for each operation of the catalog ([D-1050](../decisions.md#technology-of-the-modules); S1 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). | `synchronise` has its own address, and the window calls it when a person asks to synchronise. |
+| late act | An act that a computer refused, or that Annotation keeps as not counted, because it arrived after its batch, its assignment or its author's access had ended. A coordinator may still count it. | Two answers arrive a day after the hand-back of their batch, and the coordinator counts them from her list. |
 | silent store | A cloud store that does not answer, because the connection is down or the storage is out of reach. A store that refuses a write or is full does answer. | An annotator loses her connection, and her next exchange finds no answer: the store is silent for her computer. |
 | network drive | A shared folder on a server of the office's network, which the computer mounts as a folder of its own; it has no storage accounts ([D-812](../decisions.md#phase-2-requirements-september-to-november-2026)). | A drive mounted at `/mnt/office` offers the place `/mnt/office/Proyectos`. |
 | role matrix and enforcement point | The role matrix states which roles may make each act; the enforcement point is the one place in the core that checks every act against it and records each refusal ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026)). | The row of `create_person` admits a coordinator, so an annotator's call is refused. |
@@ -404,17 +405,17 @@ PACHA leaves a reserve in the store, room and items that only the files of the s
 
 While only the reserve is left, as this exchange's reading shows or, when the reading fails, as the state in `store_room` says, a waiting file goes up only when it holds an act of the reserve ([D-891](../decisions.md#phase-2-requirements-september-to-november-2026)). Such a file goes up whole, with any answer packed beside the act, since its author signs it whole ([D-581](../decisions.md#records-and-trust)). Every other waiting file stays in `outgoing/`, a file half sent included, because a full store refuses its completion too and a file counts only once whole ([D-590](../decisions.md#phase-2-requirements-september-to-november-2026)). A later file of the reserve therefore reaches the store first, so the held numbers of this key's series read as missing (UC-10 E14) until they enter in their places. An exchange that ends while only the reserve is left logs the outcome `full`, since the answers still wait, so it uploads no card files: they go up only after a `completed` exchange.
 
-At each exchange of a coordinator, the shell lists her one notice per episode: `StoreFull` while the store counts as full, `RoomRunningOut` below 5% of the store's size outside the reserve, and `ItemsRemaining` once the count of items reaches 80% of the item limit, whatever the hourly counts after it find. A store that refuses her writes lists no `StoreFull`, since her exchange's outcome names the refusal (UC-10 E3.1). The reserve holds 1,000 files of one security act and 1,000 items. Each file counts as 32 KiB, so the room's reserve is 32,768,000 bytes, 31.25 MiB; a test estimates such a file at about 24 KB from the largest real stamp. These sizes stay provisional ([D-593](../decisions.md#phase-2-requirements-september-to-november-2026)). «Borrar el archivo» has no command yet, so its task adds its row to `_WHILE_STORE_REFUSES`, while `RESERVE_RECORDS` already takes `BlankingAct`, `RecordBlanking`, an `Answer` that blanks another and the records that rule BL10 below adds. Task S2-STORE-ITEMS gives a web storage its remote and a shared drive its limit of 500,000 items.
+At each exchange of a coordinator, the shell lists her one notice per episode: `StoreFull` while the store counts as full, `RoomRunningOut` below 5% of the store's size outside the reserve, and `ItemsRemaining` once the count of items reaches 80% of the item limit, whatever the hourly counts after it find. A store that refuses her writes lists no `StoreFull`, since her exchange's outcome names the refusal (UC-10 E3.1). The reserve holds 1,000 files of one security act and 1,000 items. Each file counts as 32 KiB, so the room's reserve is 32,768,000 bytes, 31.25 MiB; a test estimates such a file at about 24 KB from the largest real stamp. These sizes stay provisional ([D-593](../decisions.md#phase-2-requirements-september-to-november-2026)). The command of «Borrar el archivo», `change_file_state`, keeps its skeleton body, so M-ERASE (#1010) adds its row to `_WHILE_STORE_REFUSES`, while `RESERVE_RECORDS` already takes `BlankingAct`, `RecordBlanking`, an `Answer` that blanks another and the records that rule BL10 below adds. Task S2-STORE-ITEMS gives a web storage its remote and a shared drive its limit of 500,000 items.
 
 ### While the store is silent, an act that needs it saves nothing
 
-PACHA works online, so most acts need the cloud store. While the store is silent, answers, flags and messages wait in the outbox, and every other act says that it needs the store and saves nothing ([CE-4](../use-cases/common-exceptions.md#ce-4), [D-370](../decisions.md#records-and-trust)). The contracts of 185 operations state this rule as a boundary failure, a failure outside PACHA's control, that begins «The cloud store does not answer». The words after that beginning give the kind of the operation.
+PACHA works online, so most acts need the cloud store. While the store is silent, answers, flags and messages wait in the outbox, and every other act says that it needs the store and saves nothing ([CE-4](../use-cases/common-exceptions.md#ce-4), [D-370](../decisions.md#records-and-trust)). The contracts of 187 operations state this rule as a boundary failure, a failure outside PACHA's control, that begins «The cloud store does not answer». The words after that beginning give the kind of the operation.
 
 The command `python -m tools.silent_store --design <design folder>` reads those texts and writes `silent_store_acts.py`. `STORE_ACTS` joins its rows with those of the section above, so one table decides both rules (C13 of [D-1066](../decisions.md#rules-of-the-code)). Six operations whose contracts name no such failure take their kind from the section above: five answers and messages wait, and `erase_message_text` refuses. `EnforcementPoint.admit` reads `STORE_ACTS` before the operation runs. The following table gives its three kinds:
 
 | Kind | Operations | Example | What happens while the store is silent |
 |---|---|---|---|
-| `Refuses` | 164 | `take_batch`, `list_offered_batches` | The local API answers 503 `CloudStoreUnavailable`, and nothing is saved. |
+| `Refuses` | 166 | `take_batch`, `list_offered_batches` | The local API answers 503 `CloudStoreUnavailable`, and nothing is saved. |
 | `Waits` | 8 | `record_answer`, `write_message`, `import_card` | The act saves, and its records wait in the outbox. |
 | `Answers` | 13 | `get_medium` | The query answers with what this computer holds. |
 
@@ -480,7 +481,7 @@ An automatic exchange that fails becomes one line of `pacha.log`, since nobody w
 
 Every configuration change sends at once ([D-372](../decisions.md#phase-2-requirements-september-to-november-2026)). A configuration change alters the organisation's settings, the consensus rule, the observation fields, the threat categories or the sensitive species (CE-6, [D-946](../decisions.md#phase-2-requirements-september-to-november-2026)). An expert's proposal of a threat category alters none of them until a coordinator takes it into a new rule version, so `ThreatCategoryProposal` has no row.
 
-The two batch rows read the body field `cancel_reason`, the attribute `Batch.cancelReason`. Task A10 (#158) builds `cancel_batch` and `free_unanswered_sequences` and writes that field only on the record that cancels. «Borrar el archivo» ([D-956](../decisions.md#phase-2-requirements-september-to-november-2026)) is urgent as well, but no contract gives its record type yet, so the task that builds it adds its row.
+The two batch rows read the body field `cancel_reason`, the attribute `Batch.cancelReason`. Task A10 (#158) builds `cancel_batch` and `free_unanswered_sequences` and writes that field only on the record that cancels. «Borrar el archivo» ([D-956](../decisions.md#phase-2-requirements-september-to-november-2026)) is urgent as well. Its act, `change_file_state`, writes a `CardMedium` record, and M-ERASE (#1010), which builds the act, adds the row of an erased file to the table.
 
 ## How a card's files reach the cloud store
 
@@ -589,7 +590,7 @@ The following point stays open for the planner ([D-1114](../decisions.md#how-the
 The following parts belong to other tasks:
 
 - The arrival check that refuses a later file of a revoked key reads this body (task S3, UC-10 E18).
-- A revoked computer has no notice yet: the planner decides its notice kind ([D-1114](../decisions.md#how-the-coding-runs)). The coordinators do hear of an added one, as [How a new computer key comes to be trusted](#how-a-new-computer-key-comes-to-be-trusted) shows.
+- A revoked computer has no notice yet: its kind is `ComputerRevoked`, and A-NOTICES (#1013) writes it ([D-1114](../decisions.md#how-the-coding-runs)). The coordinators do hear of an added one, as [How a new computer key comes to be trusted](#how-a-new-computer-key-comes-to-be-trusted) shows.
 
 ## How a witness and the stamps decide a file's arrival
 
@@ -667,7 +668,7 @@ The following table gives one row per case of UC-10 that the check refuses or le
 | E22 another folder or organisation | The folder and organisation that the first line names against where the file lies. | Rejects the file and keeps none of its lines ([D-354](../decisions.md#privacy-and-storage)). A coordinator's computer removes at once a copy that lies in a folder with wider readers, and every computer forgets a copy once it leaves the store ([D-970](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | E23 act not allowed or unreadable | The author's access and roles at the arrival, against the operations that can have written the record. | Refuses the record (ActNotAllowed or Unreadable) and judges every other record of the file on its own. No coordinator can count the record, so `list_refused_acts` shows it. |
 
-A coordinator may later count an act that only came too late (UC-10 E9.1, [CE-7](../use-cases/common-exceptions.md#ce-7)). The check first looks for a cause that no coordinator can lift, so such a cause decides when an act has two. For example, an annotator who grants himself the coordinator role after his access ended held no role that allows the grant, and the grant stays in the list of refused acts. The following table gives each cause of the act check:
+A coordinator may later [count an act that only came too late](#how-a-coordinator-counts-or-leaves-the-acts-that-arrived-too-late) (UC-10 E9.1, [CE-7](../use-cases/common-exceptions.md#ce-7)). The check first looks for a cause that no coordinator can lift, so such a cause decides when an act has two. For example, an annotator who grants himself the coordinator role after his access ended held no role that allows the grant, and the grant stays in the list of refused acts. The following table gives each cause of the act check:
 
 | Cause | A coordinator may count the act |
 |---|---|
@@ -711,7 +712,7 @@ A record names its type and never the operation that wrote it ([D-580](../decisi
 | `CardMedium` | Whether the photo goes to repair: `act`, `media` and `since` beside the state `unreadable`. | For a repair, `send_sequence_to_repair` or `send_track_to_repair`, whichever `act` names, or none. Otherwise every writer but these two. |
 | `Contributor`, `ContributorForCoordinators` | Nothing, since an expert changes a survey's design alone ([D-606](../decisions.md#phase-2-requirements-september-to-november-2026)). | `create_survey`, whose role also covers a coordinator's change of a survey. |
 | `HeldField` | Whether the record supersedes another. | `escalate_fields` when it does, otherwise `accept_partition` and `change_batch`. |
-| `Individual` | Whether the record only proposes an individual: no code, no deletion and no superseded record. | Every writer for a proposal, otherwise every writer but `record_individual_answer`. |
+| `Individual` | Whether the record only proposes an individual: no code, no deletion and no superseded record. | Every writer for a proposal, otherwise every writer but `record_individual_answer` and `record_sequence_answers`. |
 | `InferenceRun` | Whether the run has the organisation's usual settings, whether `started_by` names someone other than the author, and whether the record supersedes another. A run on an annotator's computer still needs a wider line (see below). | `start_inference_run` and `record_hpc_inference_run` for the usual settings and for a recompute that someone else started. For the author's own recompute, `recompute_proposals` when the run is new, and every writer for a later record. |
 | `Message` | Whether `author` names someone other than the record's author, and whether the message holds a flagged answer. | None for another person's name, and `record_sequence_answers` for a flagged answer. Otherwise `write_message`, `doubt_field` and `escalate_fields`. |
 | `NotPublicMark` | Whether `lifted_by` holds a person. | `lift_not_public_mark` when it does, otherwise every other writer. |
@@ -776,6 +777,31 @@ Each coordinator learns of every file that the check finds wrong through a notic
 | A file of another folder or organisation (E22) | `MisplacedFile` | `path`, `computer_key`, `folder`, `number` and `reason`. Here `folder` is the folder that the first line names, where the file belongs, and a copy that this computer removed lists none. |
 
 Each exchange hands every finding again, and the identifier makes the shell list it once (C52 of [D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The identifier comes from the kind, the person and the file's key, folder and number, since a key numbers one series in each folder ([D-581](../decisions.md#records-and-trust)). A file whose first line does not read takes its identifier from its path. Two misplaced copies of one file share one identifier, so the coordinators hear only of the copy told first. A file of a key registered but not yet countersigned is no finding (UC-10 E15.2), and `WaitingKeyNotices` tells of its key instead. UC-10 E5.1 tells the coordinators of a record that still waits after a day; no task builds that notice yet, and the pull request of S3-FILES lists it for the planner.
+
+## How a coordinator counts or leaves the acts that arrived too late
+
+A late act stays in the history, not counted, until a coordinator counts it from one list, however late ([CE-7](../use-cases/common-exceptions.md#ce-7)). `list_late_acts` gives her the list in groups, `get_late_acts_effect` of [Annotation](annotation.md#how-the-rule-page-reads-the-rule-and-the-effect-of-a-change) shows her what a group would change, and `decide_late_acts` counts the group or leaves it. The three contracts stand, and S-LATE-ACTS (#1011) writes the bodies, so the local API answers 501 until then.
+
+The following steps show the flow, with a specialist whose review batch PACHA handed back when her 14 days ended (UC-05 V4):
+
+1. Her laptop comes online a day later and sends two answers. Both reach the cloud store after the hand-back, so neither counts.
+2. The coordinator's list shows one group: the specialist, her review batch, the reason and the two answers.
+3. PACHA shows the fields that would become Final or stop being Final if the two answers counted.
+4. She counts them. One signed record names the two answers, and they count on every computer from its arrival.
+
+The arbiter decided the following points on 24 December 2026, and each is reopenable ([D-1114](../decisions.md#how-the-coding-runs)):
+
+| ID | Point | Reason |
+|---|---|---|
+| LG1 | A group holds the acts of one author, of one batch or none, and of one reason. | She decides on each group in one act ([CE-7](../use-cases/common-exceptions.md#ce-7)). |
+| LG2 | The list holds each refused act whose cause a coordinator may lift, each answer that Annotation keeps as not counted, and each answer that a coordinator discarded. | A discarded answer may count again from the same list ([D-967](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| LG3 | The list leaves out an answer that arrived after a coordinator replaced its author, and an answer on the individual of a corrected species. A rule version or a calibration that lost to an earlier one stays out too. | UC-02 E4 decides the first case, and PACHA asks the individual again (UC-48 E2). The author of a rule version or a calibration makes the change again (UC-37 E3.2, UC-47 E2.1). |
+| LG4 | Each act shows its record, type, sequence, field and arrival, never the value of an answer or the text of a message. | A coordinator may also be an expert, who may not see what others answered on a field before it is Final (UC-09 V3). |
+| LG5 | A group that she left stays in the list with `left` true, and so do the discarded answers. Acts that arrive after she left a group form a group of their own. | No time limit applies, and a group that she decided on leaves her pending work. |
+| LG6 | `get_late_acts_effect` and `decide_late_acts` take only records of the list. | Nobody can then count an act refused for a revoked key, a false signature or a missing permission (UC-10 E18, E23). |
+| LG7 | A decision is one `LateActsDecision` record in each folder that holds an act of the group. | The record then has the readers of the acts that it names ([D-955](../decisions.md#privacy-and-storage)). |
+| LG8 | After «Count», the acts count from the arrival of the decision, and each module handles them once more without a second effect. After «Leave», the acts stay as they are. | C52 of [D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026). |
+| LG9 | A «Count» stands over a «Leave», whichever arrives first. | Two coordinators may decide apart, and every computer must reach the same state ([D-694](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 
 ## How founding an organisation works
 
@@ -1233,7 +1259,7 @@ The scenarios of UC-10 E1, E2, E9, E10, E12, E13, E14, E17, E18, E19, E21, E23, 
 |---|---|---|
 | main | Step 25, the species that became Final | Annotation's `FieldView.changed_by`, still a skeleton. |
 | V2 | The first step | Annotation's `FieldView.changed_by`, still a skeleton. |
-| E3 | «Greta erases with «Borrar el archivo» a photo …» | An operation that erases a medium with «Borrar el archivo», which the catalog does not hold and no issue builds. |
+| E3 | «Greta erases with «Borrar el archivo» a photo …» | Task M-ERASE (#1010), which writes the body of `change_file_state`, the act that erases a medium with «Borrar el archivo». |
 | E7 | The first step | The record by which Media tells that a batch's photos did not fit, whose writer [the design of Media](media.md) leaves open (QR8). |
 | E8 | «Bruno's computer receives nothing more» | Task S-ENDED-FOLDERS (#859), which withdraws the folders of a person whose access ended. |
 | E16 | «in 2027 Certum ends its free service …» | Task S24 (#559), which dates each row of the notary list ([D-599](../decisions.md#phase-2-requirements-september-to-november-2026)). |
@@ -1300,7 +1326,7 @@ Annotation's view gives each person's open load, and the port `PersonActivity` n
 
 ## How the window learns who uses PACHA on this computer
 
-Of the catalog's 676 operations, 647 name the person who acts, so the window must know her before it acts. The query `get_signed_in_person()` tells the window, at each start of PACHA (UC-50 V3.1). The query takes no person, since the window does not know her yet; the 28 other operations without a person act before sign-up, for a computer or for the Clock. The planner fixed its form on 26 November 2026 under [D-1114](../decisions.md#how-the-coding-runs).
+Of the catalog's 680 operations, 651 name the person who acts, so the window must know her before it acts. The query `get_signed_in_person()` tells the window, at each start of PACHA (UC-50 V3.1). The query takes no person, since the window does not know her yet; the 28 other operations without a person act before sign-up, for a computer or for the Clock. The planner fixed its form on 26 November 2026 under [D-1114](../decisions.md#how-the-coding-runs).
 
 The query answers None before a founding, and on a computer that joins until an exchange after the sign-up brings the organisation's records. Otherwise the query finds the person in the following steps:
 
@@ -1448,11 +1474,13 @@ The following points stay open for the planner ([D-1114](../decisions.md#how-the
 
 ## Operations by use case
 
-The module has 64 operations: 20 commands and 44 queries. The following table counts them by use case, and an operation that serves two use cases appears under both:
+The module has 66 operations: 21 commands and 45 queries. The following table counts them by use case, and an operation that serves two use cases appears under both:
 
 | Use case | Operations | Commands | Queries | Commands named |
 |---|---|---|---|---|
 | UC-02 Annotate sequence | 1 | 0 | 1 | none |
+| UC-05 Hand back a batch | 2 | 1 | 1 | `decide_late_acts` |
+| UC-06 Partition sequences into batches | 2 | 1 | 1 | `decide_late_acts` |
 | UC-10 Synchronise | 11 | 7 | 4 | `countersign_key_registration`, `enter_recovery_code`, `make_computer_key` and 4 more |
 | UC-11 Export the dataset | 1 | 1 | 0 | `synchronise` |
 | UC-16 Review sequence | 1 | 0 | 1 | none |
@@ -1460,11 +1488,13 @@ The module has 64 operations: 20 commands and 44 queries. The following table co
 | UC-36 Manage people | 20 | 7 | 13 | `anonymise_person`, `change_language`, `create_person` and 4 more |
 | UC-42 Report on assignments | 1 | 0 | 1 | none |
 | UC-44 Sign up | 15 | 5 | 10 | `change_display_name`, `countersign_key_registration`, `register_computer_key` and 2 more |
+| UC-45 Converse on a sequence | 2 | 1 | 1 | `decide_late_acts` |
 | UC-46 Found the organisation | 16 | 3 | 13 | `found_organisation`, `replace_storage_client`, `write_confidentiality_commitment` |
+| UC-48 Identify an individual | 2 | 1 | 1 | `decide_late_acts` |
 | UC-50 Follow background work | 2 | 0 | 2 | none |
 | UC-51 Consult pending work | 1 | 0 | 1 | none |
 
-Use case UC-36 holds 20 of the 64 operations, the most of any use case of the module.
+Use case UC-36 holds 20 of the 66 operations, the most of any use case of the module.
 
 The command `remove_misplaced_copy` serves UC-10 E17 step 3 and E22 step 1. Its record `MisplacedCopyRemoval` names the copy's file as the file's first line does, and the folder that the copy was removed from. The command's first parameter names the coordinator, as in `pack_bundles`, so its contract's role precondition gives the role matrix a row that admits a coordinator alone. The arrival check therefore counts a `MisplacedCopyRemoval` record only when its author holds the coordinator role in force ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026), [D-970](../decisions.md#phase-2-requirements-september-to-november-2026)).
 

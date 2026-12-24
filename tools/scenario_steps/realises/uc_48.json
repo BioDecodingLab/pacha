@@ -77,12 +77,13 @@
       "UC-10 main.1"
     ],
     "Irene Vásquez answers «Oso andino 2»": "main.3",
-    "PACHA says that the field is already Final": "E3.1",
+    "PACHA says that the field is already Final": "E3.1:get_field_standing",
     "PACHA saves and counts the answer of Irene Vásquez": "main.4",
     "«Oso andino 1» holds 6.25 points, the 3.48 of Beatriz Lozano and 1.39 from each annotator": "main.4",
     "the 3.48 points of Irene Vásquez leave a lead of 2.77 points, too few to keep the field Final, so the field reopens": "main.4",
     "the field joins the coordinators' list «necesita otro experto o un especialista», since both active experts have answered it": "UC-51 main.1",
-    "PACHA shows what the field still needs": "E3.1",
+    "PACHA tells Beatriz Lozano, Lorena Castillo, Samuel and the coordinators that the field is Open again, so that they check their answers": "E3.1:list_notices",
+    "PACHA shows what the field still needs": "E3.1:get_field_standing",
     "the answers of Beatriz Lozano and the annotators stay as they were and still count": "main.4"
   },
   "E4": {
@@ -122,6 +123,7 @@
       "E8.3:send_track_to_repair"
     ],
     "PACHA shows a mark in place of the view, never the file": "main.1",
+    "Valeria Montes chooses, while the batch of Irene Vásquez is open, to have the bear answered from its remaining views, marked incomplete": "E8.3:mark_medium_lost",
     "the bear comes back at the end of the batch with the work of Irene Vásquez": "E8.3:get_next_animal_to_identify"
   },
   "E9": {
@@ -139,6 +141,15 @@
       "UC-10 main.1"
     ],
     "PACHA says that the time limit has passed": "E10.1",
-    "the answer «Oso andino 2» stays in the history, not counted": "main.4"
+    "the answer «Oso andino 2» stays in the history, not counted": "main.4",
+    "Valeria Montes, a coordinator, may count the answer": [
+      "E10.2:list_late_acts",
+      "E10.2:get_late_acts_effect"
+    ]
+  },
+  "unrealised": {
+    "E10": {
+      "E10.2:decide_late_acts": "The scenario says that Valeria Montes may count the answer, and its last step leaves the field as it is until she does; the scenarios of UC-06 V6 and UC-45 E2 make the decision."
+    }
   }
 }

@@ -858,7 +858,7 @@ describe('saving, abandoning and exporting (UC-08 main 4 and 5, E3, V3, V5)', ()
       'dataset-versions/9f2c41e0. Lleva anotaciones COCO Camera Traps y sumas de control.',
     );
     expect(inputsOf(api, '/models/get_dataset_export')).toEqual([
-      { member: MEMBER, dataset_version: SAVED.version },
+      { member: MEMBER, dataset_version: SAVED.version, for_publication: false },
     ]);
   });
 

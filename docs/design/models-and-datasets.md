@@ -602,7 +602,7 @@ Nine queries serve these screens, and each leaves the module's file as it was ([
 | `list_category_proposals` | The fix proposed for each category with fewer training crops than the minimum. | UC-08 V2.1 |
 | `list_begun_versions` | The versions that anyone began from a parent for a request, so the screen warns before a second begin. | UC-08 V4.1, E8 |
 | `get_last_dataset_version` | The newest version of a line, as a summary. | UC-08 main step 5 |
-| `get_dataset_export` | The folder, the parts, the left-out media and the dropped fields of a version's export. | UC-08 V5.1 |
+| `get_dataset_export` | The folder, the parts, the left-out media and the dropped fields of a version's export, or of its copy for publication. | UC-08 V5.1, V5.2 |
 | `get_dataset_version_listing`, `list_dataset_versions_no_longer_in_use` | The reports of the versions in use, with the count left out, and the reports of those no longer in use. | UC-38 main, V3 |
 | `get_card_model_result` | What the finished runs over a card proposed, and which sequences have nothing. | UC-14 V13 |
 | `get_sequences_without_result` | The sequences of a scope that a current detector has not covered, with their deployments, cards and batches. | UC-20 E3 |
@@ -633,6 +633,8 @@ The following table lists what the code decides beyond the design:
 | QV20 | Sequences without result | A sequence lacks a result when any current detector has not covered it with the usual settings ([D-835](../decisions.md#phase-2-requirements-september-to-november-2026)), and with no current detector no sequence lacks one. A current species model counts once the core writes its usual results (UR4), as the contract's `currentModels()` reads; counting it earlier would report every sequence, the ones with a stored result too. |
 | QV21 | Who may ask | The bodies leave the role to the local API's one enforcement point and use `member` as the reader of the stations ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | QV22 | What waits for the views | In the running core only `list_begun_versions` answers, and the others answer that their task has not built the views of `VersionViews`, `SequenceViews` and `DatasetSources` ([D-1114](../decisions.md#how-the-coding-runs)). |
+| QV23 | Copy for publication | With `for_publication`, the folder is the version's own with «-publication» after the hash, so the two copies stand side by side ([D-1114](../decisions.md#how-the-coding-runs)). That copy drops the file of each medium that shows people or carries the mark «no público» and keeps its row, marked, so every other part of the answer stays the same ([D-883](../decisions.md#phase-2-requirements-september-to-november-2026), [D-961](../decisions.md#phase-2-requirements-september-to-november-2026), [D-966](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| QV24 | Files of both copies | The query names the folders and writes no file. MD-VERSION-FILES (#1016) writes the files of a version and of its copy for publication. |
 
 ## What a person reads of a model to import (UC-28, UC-29 V2)
 

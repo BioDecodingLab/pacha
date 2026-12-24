@@ -176,10 +176,12 @@ A save that fails shows its cause in a red band above the line of fields, and he
 | `SequenceNoLongerInBatch` | La coordinación sacó esta secuencia de tu lote. |
 | `FieldNoLongerAsked` | La coordinación dejó de pedir un campo de este lote. |
 | `FieldWithoutAnswer` | Falta responder un campo en alguna pista. Elige un valor o «No se ve» en cada campo. |
+| `IndividualOnTwoTracks` | Elegiste el mismo individuo para dos animales. Un individuo va en una sola pista de la secuencia. |
+| `IndividualMergedOrDeleted` | Otra persona ya unió o borró el individuo que elegiste. Elige otro. |
 | `NoRoomForAnswers` | Tu computadora tiene menos de 500 MB libres. Libera espacio y guarda otra vez. |
 | Another status or no answer | The words of every call of the canvas, or «PACHA encontró un error al guardar.» for a status that the contract does not name. |
 
-The band leaves when she changes her answer or saves again. The check names the missing fields before the save, so `FieldWithoutAnswer` reaches the band only when the check and the save disagree.
+The band leaves when she changes her answer or saves again. The check names the missing fields before the save, so `FieldWithoutAnswer` reaches the band only when the check and the save disagree. The two refusals of an individual (UC-48 E4 and E5) cannot reach her yet, since the panel leaves out the field of the individual (UC-02 V15).
 
 ## Checking her answer before it saves
 

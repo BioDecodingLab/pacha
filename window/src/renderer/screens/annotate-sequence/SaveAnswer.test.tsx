@@ -856,7 +856,7 @@ describe('«Siguiente secuencia» shows the next sequence (UC-02 step 4)', () =>
   );
 });
 
-describe('a save that fails keeps her answer on the screen and says why (UC-02 E4, E8, E10, E15)', () => {
+describe('a save that fails keeps her answer on the screen and says why (UC-02 E4, E8, E10, E15; UC-48 E4, E5)', () => {
   it.each([
     ['AssignmentNoLongerOpen', 'Tu asignación en este lote ya no está abierta.'],
     ['SequenceNoLongerInBatch', 'La coordinación sacó esta secuencia de tu lote.'],
@@ -864,6 +864,14 @@ describe('a save that fails keeps her answer on the screen and says why (UC-02 E
     [
       'FieldWithoutAnswer',
       'Falta responder un campo en alguna pista. Elige un valor o «No se ve» en cada campo.',
+    ],
+    [
+      'IndividualOnTwoTracks',
+      'Elegiste el mismo individuo para dos animales. Un individuo va en una sola pista de la secuencia.',
+    ],
+    [
+      'IndividualMergedOrDeleted',
+      'Otra persona ya unió o borró el individuo que elegiste. Elige otro.',
     ],
     [
       'NoRoomForAnswers',

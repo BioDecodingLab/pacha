@@ -28,7 +28,8 @@ def _plain(world: ModelsWorld) -> Arrangement:
         media_left_out=2 + 2 + 1,
         dropped_fields=frozenset({BEHAVIOUR}),
     )
-    return Arrangement({"member": PRACTITIONER, "dataset_version": version}, expected)
+    arguments = {"member": PRACTITIONER, "dataset_version": version, "for_publication": False}
+    return Arrangement(arguments, expected)
 
 
 _EXISTS = {

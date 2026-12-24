@@ -412,6 +412,29 @@
   ],
   "returns": "None"
  },
+ "change_file_state": {
+  "module": "media",
+  "service": "MediaService",
+  "params": [
+   [
+    "coordinator",
+    "pacha.shared_kernel.identifiers.PersonId"
+   ],
+   [
+    "media",
+    "pacha.shared_kernel.dtos.MediaSelection"
+   ],
+   [
+    "state",
+    "pacha.shared_kernel.enumerations.FileState"
+   ],
+   [
+    "reason",
+    "str | None"
+   ]
+  ],
+  "returns": "None"
+ },
  "change_language": {
   "module": "synchronisation",
   "service": "Synchronisation",
@@ -834,6 +857,25 @@
    [
     "survey",
     "pacha.shared_kernel.dtos.SurveyData"
+   ]
+  ],
+  "returns": "None"
+ },
+ "decide_late_acts": {
+  "module": "synchronisation",
+  "service": "Synchronisation",
+  "params": [
+   [
+    "coordinator",
+    "pacha.shared_kernel.identifiers.PersonId"
+   ],
+   [
+    "records",
+    "set[pacha.shared_kernel.identifiers.RecordId]"
+   ],
+   [
+    "choice",
+    "pacha.shared_kernel.enumerations.LateActsChoice"
    ]
   ],
   "returns": "None"
@@ -2720,6 +2762,10 @@
    [
     "dataset_version",
     "pacha.shared_kernel.identifiers.DatasetVersionId"
+   ],
+   [
+    "for_publication",
+    "bool"
    ]
   ],
   "returns": "pacha.shared_kernel.dtos.ExportedFolder"
@@ -3902,6 +3948,21 @@
    ]
   ],
   "returns": "datetime.datetime | None"
+ },
+ "get_late_acts_effect": {
+  "module": "annotation",
+  "service": "Annotation",
+  "params": [
+   [
+    "coordinator",
+    "pacha.shared_kernel.identifiers.PersonId"
+   ],
+   [
+    "records",
+    "set[pacha.shared_kernel.identifiers.RecordId]"
+   ]
+  ],
+  "returns": "pacha.shared_kernel.dtos.RuleEffect"
  },
  "get_latest_evaluation": {
   "module": "models",
@@ -7529,6 +7590,10 @@
    [
     "assignment",
     "pacha.shared_kernel.identifiers.AssignmentId"
+   ],
+   [
+    "from_help",
+    "bool"
    ]
   ],
   "returns": "list[pacha.shared_kernel.dtos.GuidePart]"
@@ -7740,6 +7805,17 @@
    ]
   ],
   "returns": "list[pacha.shared_kernel.dtos.IndividualCard]"
+ },
+ "list_late_acts": {
+  "module": "synchronisation",
+  "service": "Synchronisation",
+  "params": [
+   [
+    "coordinator",
+    "pacha.shared_kernel.identifiers.PersonId"
+   ]
+  ],
+  "returns": "list[pacha.shared_kernel.dtos.LateActsSummary]"
  },
  "list_learned_fields": {
   "module": "models",

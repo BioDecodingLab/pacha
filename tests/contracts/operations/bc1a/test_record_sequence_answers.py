@@ -43,6 +43,19 @@ CONTRACT = Contract(
             ),
             reads="own store, Sequence.fields",
         ),
+        Definition(
+            "individual_field",
+            ocl="a_sequence.fields->any(g | g.track.id = t.track and g.field.kind = #Individual)",
+            reads="own store, Sequence.fields",
+        ),
+        Definition(
+            "answered_species",
+            ocl=(
+                "t.field_answers->select(f | fields[f.field].kind = #Species)->collect(f | "
+                "f.values)->flatten()->any(true)"
+            ),
+            reads="the answer",
+        ),
     ),
     clauses=(
         Clause.precondition(
@@ -66,13 +79,18 @@ CONTRACT = Contract(
         Clause.precondition(
             "P4",
             (
-                "Every track, field, value and model that the answer names exists, and every track "
-                "belongs to the sequence (UC-02 main.3, UC-02 V1.6)."
+                "Every track, field, value, model and individual that the answer names exists, and "
+                "every track and every view that she picks belong to the sequence (UC-02 main.3, "
+                "UC-02 V1.6, UC-02 V15.2, I-66)."
             ),
             ocl=(
                 "answer.sequence = sequence and answer.track_answers->forAll(t | "
                 "a_sequence.tracks->exists(k | k.id = t.track) and t.field_answers->forAll(f | "
-                "fields[f.field]->notEmpty()))"
+                "fields[f.field]->notEmpty())) and answer.track_answers->select(t | "
+                "t.individual->notEmpty())->forAll(t | (t.individual.individual->notEmpty() "
+                "implies individuals[t.individual.individual]->notEmpty()) and "
+                "t.individual.views->forAll(m | MediaView.mediaOf(sequence)->exists(x | x.id = "
+                "m)))"
             ),
             param="answer",
         ),
@@ -91,6 +109,35 @@ CONTRACT = Contract(
             ocl=(
                 "ruleViolations(annotator, sequence, answer)->forAll(v | v.severity <> #Error and "
                 "(v.severity = #Warning implies answer.second_look_confirmed))"
+            ),
+            param=None,
+        ),
+        Clause.precondition(
+            "P7",
+            (
+                "The kind of each answer on an individual fits its parts: a catalogue individual "
+                "names one, a new individual picks views, and not identifiable names none (UC-02 "
+                "V15.2)."
+            ),
+            ocl=(
+                "answer.track_answers->select(t | t.individual->notEmpty())->forAll(t | "
+                "(t.individual.kind = #CatalogueIndividual) = t.individual.individual->notEmpty() "
+                "and (t.individual.kind = #NewIndividual implies t.individual.views->notEmpty()) "
+                "and (t.individual.kind = #NotIdentifiable implies "
+                "t.individual.individual->isEmpty()))"
+            ),
+            param=None,
+        ),
+        Clause.precondition(
+            "P8",
+            (
+                "Each track whose individual she answers carries her answer on its species, and "
+                "the individual belongs to that species (UC-02 E5.1, UC-02 V15.1, D-1114)."
+            ),
+            ocl=(
+                "answer.track_answers->select(t | t.individual->notEmpty())->forAll(t | "
+                "answered_species->notEmpty() and (t.individual.individual->notEmpty() implies "
+                "individuals[t.individual.individual].species = answered_species))"
             ),
             param=None,
         ),
@@ -120,12 +167,14 @@ CONTRACT = Contract(
             "X3",
             errors.FieldNoLongerAsked,
             (
-                "The answer names a field that the batch no longer asks, or that her roles may no "
-                "longer answer (UC-02 E15, UC-43 V5)."
+                "The answer names a field, or the individual of a track, that the batch no longer "
+                "asks or that her roles may no longer answer (UC-02 E15, UC-02 V15.2, UC-43 V5)."
             ),
             ocl=(
                 "answer.track_answers.field_answers->exists(f | not a_batch.askedFields->exists(g "
-                "| g.id = f.field)) IMPLIES raise FieldNoLongerAsked"
+                "| g.id = f.field)) or (answer.track_answers->exists(t | t.individual->notEmpty()) "
+                "and not a_batch.askedFields->exists(g | g.kind = #Individual)) IMPLIES raise "
+                "FieldNoLongerAsked"
             ),
         ),
         Clause.exception(
@@ -133,12 +182,45 @@ CONTRACT = Contract(
             errors.FieldWithoutAnswer,
             (
                 "A field that the batch asks for has neither a value, nor not visible, nor a flag, "
-                "for a track she answers (UC-02 E8)."
+                "for a track she answers; her answer on the individual counts for the individual "
+                "field (UC-02 E8, UC-02 V15.2)."
             ),
             ocl=(
                 "answer.track_answers->exists(t | a_batch.askedFields->exists(g | "
-                "t.field_answers->select(f | f.field = g.id)->isEmpty())) IMPLIES raise "
-                "FieldWithoutAnswer"
+                "t.field_answers->select(f | f.field = g.id)->isEmpty() and not (g.kind = "
+                "#Individual and t.individual->notEmpty()))) IMPLIES raise FieldWithoutAnswer"
+            ),
+        ),
+        Clause.exception(
+            "X6",
+            errors.IndividualOnTwoTracks,
+            (
+                "The answer gives the individual to two tracks of the sequence, or a current "
+                "answer of hers that this save does not replace already gives it to another track "
+                "(UC-02 V15.3, UC-02 V10.3, UC-48 E4, I-52)."
+            ),
+            ocl=(
+                "answer.track_answers->select(t | t.individual->notEmpty() and "
+                "t.individual.individual->notEmpty())->exists(t | answer.track_answers->exists(o | "
+                "o.track <> t.track and o.individual.individual = t.individual.individual) or "
+                "answers->exists(b | b.classifiedBy.id = annotator and b.state = #Current and "
+                "b.namedIndividual.id = t.individual.individual and b.fieldOfASequence.track.id <> "
+                "t.track and b.fieldOfASequence.sequence.id = sequence and not "
+                "answer.track_answers->exists(o | o.track = b.fieldOfASequence.track.id and "
+                "(o.individual->notEmpty() or o.field_answers->exists(f | f.field = "
+                "b.fieldOfASequence.field.id))))) IMPLIES raise IndividualOnTwoTracks"
+            ),
+        ),
+        Clause.exception(
+            "X7",
+            errors.IndividualMergedOrDeleted,
+            "An individual she chose is merged into another, or deleted (UC-48 E5, D-1015).",
+            ocl=(
+                "answer.track_answers->select(t | t.individual->notEmpty() and "
+                "t.individual.individual->notEmpty())->exists(t | "
+                "individuals[t.individual.individual].state = #Merged or "
+                "individuals[t.individual.individual].state = #Deleted) IMPLIES raise "
+                "IndividualMergedOrDeleted"
             ),
         ),
         Clause.postcondition(
@@ -296,6 +378,52 @@ CONTRACT = Contract(
             "The assignment records when she first worked it.",
             ocl="a_assignment^set_openedAt(TrustedClock.now())",
             guard="a_assignment.openedAt is empty",
+        ),
+        Clause.postcondition(
+            "Q26",
+            "Her answer on the individual belongs to the individual field of the animal.",
+            ocl="new_answer^add_fieldOfASequence(individual_field)",
+            guard="she answers the individual of a track (UC-02 V15.2)",
+        ),
+        Clause.postcondition(
+            "Q27",
+            "Her answer on the individual names the assignment it came through (I-19).",
+            ocl="new_answer^add_assignment(a_assignment)",
+            guard="she answers the individual of a track (UC-02 V15.2)",
+        ),
+        Clause.postcondition(
+            "Q28",
+            "A not identifiable answer is an unknown, and it is a vote (UC-02 V15.2).",
+            ocl="new_answer^set_answerKind(#Unknown)",
+            guard="she answers that the individual of a track is not identifiable",
+        ),
+        Clause.postcondition(
+            "Q29",
+            "A new individual exists, proposed and with no code yet.",
+            ocl="new_individual.new_instance_of(Individual)",
+            guard="she proposes a new individual for a track",
+        ),
+        Clause.postcondition(
+            "Q30",
+            "The proposed individual belongs to the species that she answers on the same track.",
+            ocl="new_individual^add_species(answered_species)",
+            guard="she proposes a new individual for a track",
+        ),
+        Clause.postcondition(
+            "Q31",
+            "Her answer names the individual of the catalogue, or the one it proposes.",
+            ocl=(
+                "if t.individual.kind = #NewIndividual then "
+                "new_answer^add_namedIndividual(new_individual) else "
+                "new_answer^add_namedIndividual(individuals[t.individual.individual]) endif"
+            ),
+            guard="she names an individual of the catalogue or a new one",
+        ),
+        Clause.postcondition(
+            "Q32",
+            "Her answer picks the views that show the marks best.",
+            ocl="t.individual.views->forAll(m | new_answer^add_pickedViews(m))",
+            guard="she picked views of the animal",
         ),
     ),
 )

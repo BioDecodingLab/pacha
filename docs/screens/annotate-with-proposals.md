@@ -62,7 +62,7 @@ A sequence with no track cannot be saved until the core has answered once on the
 
 ## The guide of a first sequence
 
-The screen asks `list_guide_parts` once for each assignment, and the core gives the parts and their order. The core gives none after `close_guide`, and it leaves the proposals out on a blind batch. The core also gives each part a line and a key, which the screen leaves out: she reads the texts of the Figma. The guide frames each part in turn, the tracks at their card in the panel, and its last card ends with «Empezar a anotar». A part that the footer would cover scrolls to the top of the window.
+The screen asks `list_guide_parts` once for each assignment, and the core gives the parts and their order. The screen asks with `from_help` false, so the core gives none after `close_guide`, and it leaves the proposals out on a blind batch. The core also gives each part a line and a key, which the screen leaves out: she reads the texts of the Figma. The guide frames each part in turn, the tracks at their card in the panel, and its last card ends with «Empezar a anotar». A part that the footer would cover scrolls to the top of the window.
 
 Ending, skipping or pressing Esc on the first showing calls `close_guide` once. She reopens the guide from «Atajos» with «Ver la guía de la primera vez», which calls no operation.
 

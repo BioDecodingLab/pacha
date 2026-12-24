@@ -51,11 +51,13 @@ CONTRACT = Contract(
             "P3",
             (
                 "The file cannot be restored: it is unverified or unreadable, and no backup place "
-                "holds a verified copy that counts (UC-14 E13, UC-14 E13.1, D-302)."
+                "holds a verified copy that counts; or it sits in the recycle bin or is erased "
+                "(UC-14 E13, UC-14 E13.1, D-302, UC-16 E10.2, UC-48 E8.3)."
             ),
             ocl=(
-                "(a_medium.fileState = #unverified or a_medium.fileState = #unreadable) and not "
-                "a_medium.verifiedCopy->exists(c | c.countsAsVerified)"
+                "((a_medium.fileState = #unverified or a_medium.fileState = #unreadable) and not "
+                "a_medium.verifiedCopy->exists(c | c.countsAsVerified)) or a_medium.fileState = "
+                "#inTheRecycleBin or a_medium.fileState = #erased"
             ),
             param=None,
         ),
@@ -63,19 +65,19 @@ CONTRACT = Contract(
             "Q1",
             "The medium is lost; its record and metadata stay (UC-14 E13.3; D-302).",
             ocl="a_medium^set_fileState(#lost)",
-            guard=None,
+            guard="the file is unverified or unreadable",
         ),
         Clause.postcondition(
             "Q2",
             "The medium keeps the reason she gave.",
             ocl="a_medium^set_fileStateReason(reason)",
-            guard=None,
+            guard="the file is unverified or unreadable",
         ),
         Clause.postcondition(
             "Q3",
             "The medium records when it was marked lost (D-371).",
             ocl="a_medium^set_fileStateSince(TrustedClock.now())",
-            guard=None,
+            guard="the file is unverified or unreadable",
         ),
         Clause.postcondition(
             "Q4",
@@ -83,11 +85,25 @@ CONTRACT = Contract(
                 "The sequence leaves annotation when she chose to withdraw it, or when every one "
                 "of its media is lost (UC-14 E13.2, E13.3; D-302, D-537)."
             ),
-            ocl="a_sequence^set_withdrawn(true)",
-            guard=(
-                "sequence_decision = #WithdrawFromAnnotation or a_sequence.media->forAll(m | "
-                "m.fileState = #lost)"
+            ocl=(
+                "(sequence_decision = #WithdrawFromAnnotation or a_sequence.media->forAll(m | "
+                "m.fileState = #lost)) implies a_sequence^set_withdrawn(true)"
             ),
+            guard="the file is unverified or unreadable",
+        ),
+        Clause.postcondition(
+            "Q5",
+            (
+                "The medium keeps its file state, with its reason and its time, and only the "
+                "decision about its sequence applies (UC-16 E10.2, UC-48 E8.3; D-302)."
+            ),
+            ocl=(
+                "a_medium.fileState = a_medium.fileState@pre and a_medium.fileStateReason = "
+                "a_medium.fileStateReason@pre and a_medium.fileStateSince = "
+                "a_medium.fileStateSince@pre and (sequence_decision = #WithdrawFromAnnotation "
+                "implies a_sequence^set_withdrawn(true))"
+            ),
+            guard="the file is in the recycle bin or erased",
         ),
     ),
 )

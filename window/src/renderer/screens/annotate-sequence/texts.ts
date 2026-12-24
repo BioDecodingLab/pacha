@@ -83,11 +83,13 @@ type SaveRefusal =
   | 'SequenceNoLongerInBatch'
   | 'FieldNoLongerAsked'
   | 'FieldWithoutAnswer'
+  | 'IndividualOnTwoTracks'
+  | 'IndividualMergedOrDeleted'
   | 'NoRoomForAnswers';
 
 /**
  * The texts of the confirmation «Guardada» and of a save that fails, from the Figma frame 51:2451
- * and from the exceptions of record_sequence_answers (UC-02 step 4, E4, E8, E10, E15).
+ * and from the exceptions of record_sequence_answers (UC-02 step 4, E4, E8, E10, E15; UC-48 E4 and E5 for an individual).
  */
 export const SAVE_TEXTS = {
   saved: 'Guardada',
@@ -113,6 +115,10 @@ export const SAVE_TEXTS = {
     FieldNoLongerAsked: 'La coordinación dejó de pedir un campo de este lote.',
     FieldWithoutAnswer:
       'Falta responder un campo en alguna pista. Elige un valor o «No se ve» en cada campo.',
+    IndividualOnTwoTracks:
+      'Elegiste el mismo individuo para dos animales. Un individuo va en una sola pista de la secuencia.',
+    IndividualMergedOrDeleted:
+      'Otra persona ya unió o borró el individuo que elegiste. Elige otro.',
     NoRoomForAnswers:
       'Tu computadora tiene menos de 500 MB libres. Libera espacio y guarda otra vez.',
   } satisfies Readonly<Record<SaveRefusal, string>>,

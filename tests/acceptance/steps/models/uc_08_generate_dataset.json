@@ -507,6 +507,22 @@
       ]
     },
     {
+      "line": 167,
+      "keyword": "when",
+      "text": "Alma makes a copy of the export meant for publication",
+      "realises": [
+        "V5.2"
+      ],
+      "operations": [
+        {
+          "name": "get_dataset_export",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
       "line": 174,
       "keyword": "when",
       "text": "Alma asks for a version of that deployment",

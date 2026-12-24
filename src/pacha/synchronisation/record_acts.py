@@ -145,7 +145,7 @@ def _individual(shown: Evidence) -> Writers:
     proposes = not (shown.replaces_a_record or shown.holds("code") or shown.holds("deleted_at"))
     if proposes:
         return _every("Individual")
-    return _all_but("Individual", "record_individual_answer")
+    return _all_but("Individual", "record_individual_answer", "record_sequence_answers")
 
 
 def _held_field(shown: Evidence) -> Writers:

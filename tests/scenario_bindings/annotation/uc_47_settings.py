@@ -213,6 +213,6 @@ def _figures_of(person: PersonId, value: float) -> domain.ReliabilityParts:
 
 def _waits_for_the_notice() -> bool:
     pytest.skip(
-        f"{PENDING} UC-47 V5 waits for the coordinators' notice of an accepted calibration, whose"
-        " kind the planner has yet to decide (docs/design/desktop-shell.md)"
+        f"{PENDING} UC-47 V5 waits for the coordinators' notice of an accepted calibration, which"
+        " the task A-BOX-AGREE writes with the kind FieldReopened (docs/design/desktop-shell.md)"
     )

@@ -4,7 +4,7 @@
 
 ## Overview
 
-Media, module BC5, imports the files of a camera card as media, groups them into sequences, brings an assignment's media to its holder's computer, keeps the verified backups and frees local space. The module is an active record behind a service layer: Peewee maps each row of its own SQLite file ([D-1050](../decisions.md#technology-of-the-modules)), and the Field register does the same ([D-1087](../decisions.md#design-points-fixed-before-the-code)). Rust computes the digests of media files, so each rule exists once ([D-1046](../decisions.md#technology-of-the-modules)). Each family of file formats has one reader behind one interface ([D-1048](../decisions.md#technology-of-the-modules)). This page holds the module's 44 design classes, its services and stores, the path of one command and one query, and its 84 operations by use case. [D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) lets only Media write its file. [D-1036](../decisions.md#the-model-and-how-it-is-reviewed) and [D-1094](../decisions.md#design-points-fixed-before-the-code) say how the import reads a camera's clock error, and [D-1088](../decisions.md#design-points-fixed-before-the-code) makes Media apply the reference distance that the Field register records.
+Media, module BC5, imports the files of a camera card as media, groups them into sequences, brings an assignment's media to its holder's computer, keeps the verified backups and frees local space. The module is an active record behind a service layer: Peewee maps each row of its own SQLite file ([D-1050](../decisions.md#technology-of-the-modules)), and the Field register does the same ([D-1087](../decisions.md#design-points-fixed-before-the-code)). Rust computes the digests of media files, so each rule exists once ([D-1046](../decisions.md#technology-of-the-modules)). Each family of file formats has one reader behind one interface ([D-1048](../decisions.md#technology-of-the-modules)). This page holds the module's 44 design classes, its services and stores, the path of one command and one query, and its 85 operations by use case. [D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) lets only Media write its file. [D-1036](../decisions.md#the-model-and-how-it-is-reviewed) and [D-1094](../decisions.md#design-points-fixed-before-the-code) say how the import reads a camera's clock error, and [D-1088](../decisions.md#design-points-fixed-before-the-code) makes Media apply the reference distance that the Field register records.
 
 ## Background
 
@@ -28,6 +28,7 @@ The following table defines each technical term this page relies on, with one ex
 | control photo | A photo of the camera's screen, or of a phone showing the time, taken at a visit, that lets anyone measure the camera clock's error. | `correct_clock` takes the control photo times of a card. |
 | arrival photo | The last file a camera recorded before a visit's control photo. | The import reads the clock error on arrival from it when the visit carries no answer on the clock ([D-1036](../decisions.md#the-model-and-how-it-is-reviewed)). |
 | backup | A second copy of the organisation's media and record files, verified file by file and kept where the local store cannot fail with it. | `back_up_media` copies the media of a deployment to a backup place and verifies each copy. |
+| recycle bin («Papelera») | The state of a file that a coordinator took out of use, with her reason. The file waits 30 days there, a setting, and she may restore it. | `change_file_state` sends a card's photos to «Papelera». |
 | lost medium | A medium whose file is damaged or missing with no copy left anywhere. | `mark_medium_lost` keeps its record and decides what happens to its sequence. |
 | module file (SQLite) | The SQLite file in which one module keeps its data. Only that module writes it, and the other modules read it through its views, opened read-only ([D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). | The file of Media holds the card, medium and sequence rows. |
 | local API | The address on this computer through which the Electron window calls the Python core. It has one address for each operation of the catalog ([D-1050](../decisions.md#technology-of-the-modules); S1 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). | `import_card` has its own address, and the window calls it when a coordinator confirms an import. |
@@ -367,7 +368,7 @@ The following table gives each point of UC-14 V5 and E13, UC-15 V5 and UC-36 V9 
 | RS4 | Before it reads a file, the restore compares the cloud store's SHA-256 of the file in its folder with the import's fingerprint, and a file that matches takes no read, write or room. Every other file passes the Rust digests before the cloud store takes it and checks its copy, and a damaged medium turns available, its reason cleared, once all its files pass. | A retry thus continues from the last file restored and verified, and each record leaves at once, so a cancel keeps what the restore repaired (B3; UC-15 E3.2; [D-584](../decisions.md#phase-2-requirements-september-to-november-2026), [D-1046](../decisions.md#technology-of-the-modules)). A restore stopped at photo 30,000 of 40,295 restores only the 10,295 left. |
 | RS5 | The cloud store must answer and hold the room before the list shows the restore, so a refused restore changes nothing. The room counts each file at its original's size, and the shell lists the restore as backup work. | UC-15 E1 and E7; the members' copy is smaller than its original (MB13). The shell has no task kind for a restore. |
 | RS6 | The restore restores no record files, so it calls no `restore_record_files`. | The computers hold every record file ([D-267](../decisions.md#phase-2-requirements-september-to-november-2026)), and a backup holds none yet (MB7). |
-| RS7 | `mark_medium_lost` refuses a medium that is neither unverified nor unreadable, or that a place not lost holds with a counting copy. The command writes a Sequence record only when the sequence stays in annotation and she withdraws it, or the medium was its last. | A lost mark never returns ([D-302](../decisions.md#phase-2-requirements-september-to-november-2026); UC-14 E13.3). |
+| RS7 | `mark_medium_lost` refuses a medium that is neither unverified nor unreadable, or that a place not lost holds with a counting copy. The command writes a Sequence record only when the sequence stays in annotation and she withdraws it, or the medium was its last. | A lost mark never returns ([D-302](../decisions.md#phase-2-requirements-september-to-november-2026); UC-14 E13.3). The contract also admits a medium in «Papelera» or erased, and the code refuses it until M-ERASE (#1010) writes that case (GF7). |
 | RS8 | `Sequence.incomplete` derives after each medium and sequence record: a medium of the sequence is lost, and the sequence is not withdrawn. | The contract derives it, so annotating from the remaining media needs no record ([D-302](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | RS9 | `record_backup_keeper` writes the place again with the `act` «record_backup_keeper» and checks no role, since Media holds no people. P1 belongs to the one role check of QA-5, and P3 to the window, where the coordinator picks the keeper from the coordinators (UC-36 V9.2). | The role check covers the person who acts, never a person named in an argument, so the contract gives P3 to the window ([D-862](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 
@@ -396,7 +397,7 @@ The following table gives each point of UC-02 E1 and E14, UC-16 E1 and E10, UC-4
 | ID | Point | Reason |
 |---|---|---|
 | RP1 | `send_sequence_to_repair` and `send_track_to_repair` read each available medium's file from this computer, and fetch it again from the cloud store when that copy is missing or does not decode. A file that fails in both places becomes unreadable, and every record of one act shares one `since`. | UC-02 E1.1 and [D-301](../decisions.md#phase-2-requirements-september-to-november-2026); one instant lets the shell tell each coordinator once for a sequence ([D-371](../decisions.md#records-and-trust)). |
-| RP2 | A medium in «Papelera» or erased is neither read nor fetched again and writes no record, and the act still keeps the work. An act with no such medium and no failing one refuses with `ValueError`, against P4 and P5. | The sequence's repair derives only from unreadable media, so Annotation sets nothing aside for a gone medium ([D-956](../decisions.md#phase-2-requirements-september-to-november-2026); docs/design/annotation.md). |
+| RP2 | A medium in «Papelera» or erased is neither read nor fetched again, and the act still keeps the work. The act writes no record for such a medium until M-ERASE (#1010) writes the clause of RP14, and an act with no such medium and no failing one refuses with `ValueError`, against P4 and P5. | The sequence's repair derives only from unreadable media today, so Annotation sets nothing aside for a gone medium ([D-956](../decisions.md#phase-2-requirements-september-to-november-2026); docs/design/annotation.md). |
 | RP3 | The repair keeps the work first and writes the records second, and the withdrawal writes its record first and drops the work second. A record that fails to save therefore never costs her work. | A failed save leaves her work as it was, so each act drops work only after its record is written (UC-02 E1.2, E14.2; [D-577](../decisions.md#records-and-trust)). |
 | RP4 | `LocalWorkStore` takes the member first in `keep_unsaved_work` and `keep_unsaved_choice`. | One computer serves several people, and the design's methods name none. |
 | RP5 | A member who reviews fields of the sequence keeps her `UnsavedWork` with each of those fields, set aside in the order of their identifiers. Any other member keeps a kept answer with the answers on her tracks, without box edits or a chosen value. | Annotation keeps a sequence's work as `SequenceAnswer` and a field's work as `UnsavedWork`, and only the second holds boxes (UC-16 V5.1, UC-02 V11.2). The annotator's box edits go unkept, and a new kept answer replaces an earlier one with its blank and comment, which is a design point for the planner ([D-1114](../decisions.md#how-the-coding-runs)). |
@@ -408,9 +409,34 @@ The following table gives each point of UC-02 E1 and E14, UC-16 E1 and E10, UC-4
 | RP11 | `restart_photo_transfer` accepts a cancelled upload or download that this computer's list holds, read through `CardWork.standing_of`. It writes `PhotoTransfer` with the status Running. | UC-50 V5.1 ([D-575](../decisions.md#phase-2-requirements-september-to-november-2026), [D-936](../decisions.md#phase-2-requirements-september-to-november-2026)). Once the record has arrived, Synchronisation goes on with a restarted upload and Media with a restarted download, each under its own task (MA17). |
 | RP12 | A `CardMedium` body may carry `act`, `media` and `since` beyond its columns, as the two repair acts write it. Media accepts the three together or none, and the rows keep none of them. | The shell reads the three keys to tell the coordinators (docs/design/desktop-shell.md). |
 | RP13 | The acts do not check that the unsaved work, the track or the choice belong to the sequence, since Annotation owns tracks and the window sends what is on her screen. The acts check that the sequence, the card, the medium or the task exists. | P3 of `send_sequence_to_repair` and P3 and P4 of `send_track_to_repair` name Annotation's `TrackView`, which Media never reads (UC-02 E1.2, UC-48 E7.2). |
-| RP14 | A sequence whose only damaged medium is in «Papelera» has no act that sets it aside, so UC-16 E10.2 and the notice that it promises wait. | Q1 and Q2 of `send_sequence_to_repair` write a record only for a medium that fails to open. The record that E10 waits for, one that names a sequence set aside for a gone medium, is a design point for the planner ([D-1114](../decisions.md#how-the-coding-runs)). |
+| RP14 | Q3 of both repair acts writes the `CardMedium` record of each medium in «Papelera» or erased, with its file state unchanged and the keys of RP12. No code writes that record yet: M-ERASE (#1010) does, so UC-16 E10 and UC-48 E8 wait. | The record tells every computer that a gone medium sets the sequence or the animal aside, and the shell tells the coordinators from it. The arbiter decided it on 24 December 2026, reopenable ([D-1114](../decisions.md#how-the-coding-runs)). |
 | RP15 | Between the dismissal of a failed download and Media's next run, `restart_photo_transfer` refuses the task, although her list shows it cancelled already. `TaskView.standing_of` gives the state that Media reported last, which stays Failed until that run. | UC-50 V5.1 lets her start a cancelled transfer again. The next run follows within about five minutes, and the point stays open for the planner ([D-1114](../decisions.md#how-the-coding-runs)). |
 | RP16 | A run reads each file from this computer only. When `free_space` removes a file before a run reads it, an inference run counts it as not read, and a training run stops (UC-29 E11). | UC-41 E5 asks the run to fetch each such file again from the cloud store, which no part does yet. Its scenario therefore stays pending, open for the planner ([D-1114](../decisions.md#how-the-coding-runs)). |
+
+### How a coordinator sends files to the recycle bin, restores them and erases them
+
+The command `change_file_state` takes a coordinator's signed act on a file, a card or a deployment's media (UC-10 V7 and E3). Its contract stands, and M-ERASE (#1010) writes its body, so the local API answers 501 until then. The following table gives the changes that the contract allows:
+
+| From | To | What the act is | Reason |
+|---|---|---|---|
+| available, unverified or unreadable | in the recycle bin | The file goes to «Papelera». | Required |
+| in the recycle bin | available | A restore. | None |
+| in the recycle bin | erased | She empties the bin, or a legal request erases the file at once. | Optional |
+| available, unverified or unreadable | erased | «Borrar el archivo». | Required |
+
+The arbiter decided the following points on 24 December 2026, and each is reopenable ([D-1114](../decisions.md#how-the-coding-runs)):
+
+| ID | Point | Reason |
+|---|---|---|
+| GF1 | `MediaSelection` names a set of media, one card or one deployment. Its constructor refuses a selection that names two of the three or none. | UC-10 V7.1 sends «a file, a card or a deployment's media», and no operation should guess which one she meant. |
+| GF2 | A change that the table lacks raises `ValueError`, and so does any change to retained. | No task builds the move of a file to the coordinators' folder, which «retener» needs ([D-956](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| GF3 | Each medium of the act gets a new version of its `CardMedium` record with the state, the reason or none, and the time. A restored file takes back the state that it had before the bin. | The rest of the record stays (UC-10 V7.2), and a damaged file does not turn available by a visit to the bin. |
+| GF4 | A reason on an erased file marks «Borrar el archivo», and an erased file without one left with the emptied bin. | `get_restore_result` tells the two apart by the reason (RQ5). |
+| GF5 | The computer that signed an erasure deletes the file from the cloud store in the exchange that sends the act, once the act passed the check. Every other computer deletes its copy at its next synchronisation. | UC-10 V7.2 ([D-896](../decisions.md#phase-2-requirements-september-to-november-2026), [D-956](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| GF6 | The contract refuses the act while the cloud store does not answer. While only the reserve of a full store is left, an erasure goes up and every other change is refused. | An erasure is a privacy act (UC-10 E3, [D-891](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| GF7 | `mark_medium_lost` also takes a medium in «Papelera» or erased. Such a medium keeps its state, its reason and its time, and only the coordinator's decision about the sequence applies. | She «chooses as for a lost medium» (UC-16 E10.2, UC-48 E8.3; [D-302](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+
+GF7 leaves one point open for M-ERASE (#1010). When she has the sequence answered from its remaining media, no design file says which record carries that choice, since `Sequence.incomplete` derives from lost media only (RS8).
 
 ### What the queries on media and the freeing of space decide beyond the design
 
@@ -596,18 +622,19 @@ Three queries serve the annotation screen: `get_medium`, `get_media_wait` and `c
 
 ## Operations by use case
 
-The module has 84 operations: 20 commands and 64 queries. The following table counts them by use case, and an operation that serves two use cases appears under both:
+The module has 85 operations: 21 commands and 64 queries. The following table counts them by use case, and an operation that serves two use cases appears under both:
 
 | Use case | Operations | Commands | Queries | Commands named |
 |---|---|---|---|---|
 | UC-02 Annotate sequence | 5 | 2 | 3 | `remove_sequence_from_batch`, `send_sequence_to_repair` |
 | UC-06 Partition sequences into batches | 1 | 0 | 1 | none |
 | UC-07 Assign batch | 1 | 0 | 1 | none |
+| UC-10 Synchronise | 1 | 1 | 0 | `change_file_state` |
 | UC-11 Export the dataset | 1 | 0 | 1 | none |
 | UC-13 Manage deployments | 2 | 1 | 1 | `record_card_problem` |
 | UC-14 Import media | 38 | 9 | 29 | `correct_clock`, `import_archive`, `import_card` and 6 more |
 | UC-15 Back up media | 21 | 5 | 16 | `back_up_media`, `create_backup_place`, `record_backup_place_lost` and 2 more |
-| UC-16 Review sequence | 3 | 1 | 2 | `send_sequence_to_repair` |
+| UC-16 Review sequence | 4 | 2 | 2 | `mark_medium_lost`, `send_sequence_to_repair` |
 | UC-18 Correct a final record | 1 | 0 | 1 | none |
 | UC-29 Train the model | 1 | 0 | 1 | none |
 | UC-32 Run the evaluation | 1 | 0 | 1 | none |
@@ -616,8 +643,8 @@ The module has 84 operations: 20 commands and 64 queries. The following table co
 | UC-41 Free space | 3 | 1 | 2 | `free_space` |
 | UC-43 Manage observation fields | 1 | 0 | 1 | none |
 | UC-45 Converse on a sequence | 3 | 0 | 3 | none |
-| UC-48 Identify an individual | 2 | 1 | 1 | `send_track_to_repair` |
+| UC-48 Identify an individual | 3 | 2 | 1 | `mark_medium_lost`, `send_track_to_repair` |
 | UC-50 Follow background work | 1 | 1 | 0 | `restart_photo_transfer` |
 | UC-52 Consult sequences | 2 | 0 | 2 | none |
 
-Use case UC-14 holds 38 of the 84 operations, the most of any use case of the module.
+Use case UC-14 holds 38 of the 85 operations, the most of any use case of the module.

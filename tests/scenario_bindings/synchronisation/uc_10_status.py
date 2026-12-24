@@ -72,11 +72,11 @@ _WAITING_IN_FULL_STORE: Final = 4
 _COPIES_OF_PUMA: Final = 3
 # The local API answers a command that needs the cloud with HTTP 507, Insufficient Storage.
 _INSUFFICIENT_STORAGE: Final = 507
-# The catalog holds no operation that erases a medium with «Borrar el archivo», so no task builds
-# that act of the reserve yet, and store_room.py waits for its row (UC-10 E3.1, D-891).
-_ERASE_OPERATION: Final = (
-    "an operation that erases a medium with «Borrar el archivo», which the catalog does not hold "
-    "and no issue builds"
+# change_file_state erases a medium with «Borrar el archivo» and keeps its skeleton body. M-ERASE
+# writes the body and the act's row of the reserve in store_room.py (UC-10 E3.1, D-891).
+_ERASE_TASK: Final = (
+    "task M-ERASE (#1010), which writes the body of change_file_state, the act that erases a "
+    "medium with «Borrar el archivo»"
 )
 
 
@@ -305,7 +305,7 @@ def _the_revocation_goes_into_the_reserve(world: "Uc10World", _step: Step) -> bo
 
 
 def _greta_erases_a_photo(_world: "Uc10World", step: Step) -> bool:
-    return _pending(step, _ERASE_OPERATION)
+    return _pending(step, _ERASE_TASK)
 
 
 def _operation(name: str) -> Operation:

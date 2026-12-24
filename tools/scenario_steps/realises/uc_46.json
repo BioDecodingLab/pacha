@@ -37,9 +37,9 @@
     "PACHA checks the new secret": "V3.1:get_client_check",
     "PACHA shows a new join code, which carries the new client and the same fingerprint of the founding record": "V3.2",
     "the laptop of Bruno S. starts": "UC-10 main.1",
-    "PACHA refuses Bruno S.": "UC-10 E3.1",
+    "PACHA refuses Bruno S.": "UC-10 E3.1:get_exchange_status",
     "Bruno S. pastes the new join code that Valeria Montes sends": "UC-44 main.1",
-    "Bruno S. works again": "UC-10 E3.1"
+    "Bruno S. works again": "UC-10 E3.1:get_exchange_status"
   },
   "V4": {
     "Renata Cueva reaches the client step of PACHA's guide": "V4.1",

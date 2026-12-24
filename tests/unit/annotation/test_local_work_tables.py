@@ -7,6 +7,7 @@ does.
 """
 
 import datetime as dt
+import json
 import sqlite3
 import uuid
 from collections.abc import Callable, Iterator
@@ -194,6 +195,25 @@ def test_kept_answers_open_with_the_assignment_in_the_order_she_set_them_aside(
     assert opened.set_aside == (second, first)
     assert opened.answers[second] == _answer(second, comment="two at dusk")
     assert opened.fields == {}
+
+
+def test_answers_that_an_earlier_version_kept_open_with_no_individual(
+    module_files: ModuleFiles, work: LocalWorkTables
+) -> None:
+    batch, sequence = _batch(), _sequence()
+    _hold(module_files, batch, sequence)
+    assignment = _assignment(module_files, _ALMA, batch)
+    kept = _answer(sequence, tracks=2)
+    # The version before the answer on an individual wrote each track without that part (D-1114).
+    text = json.loads(kept.model_dump_json())
+    for track in text["track_answers"]:
+        del track["individual"]
+    row = {"annotator": _ALMA, "sequence": sequence, "answer": json.dumps(text), "place": 1}
+    module_files.arrange(Module.ANNOTATION, "unsaved_answer", row)
+
+    opened = work.open_work(assignment)
+
+    assert opened.answers[sequence] == kept
 
 
 def test_answers_kept_again_replace_the_earlier_ones_and_move_to_the_end(

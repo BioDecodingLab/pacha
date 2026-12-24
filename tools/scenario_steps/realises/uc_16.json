@@ -116,6 +116,7 @@
       "main.1",
       "E10.2:send_sequence_to_repair"
     ],
-    "PACHA tells Greta and shows Olga the next doubtful field": "E10.2:get_next_doubtful_field"
+    "PACHA tells Greta and shows Olga the next doubtful field": "E10.2:get_next_doubtful_field",
+    "Greta chooses, while Olga's batch is open, to have the sequence answered from its two remaining photos, marked incomplete": "E10.2:mark_medium_lost"
   }
 }

@@ -65,7 +65,7 @@
  "Returns the frames where the detector found the animal, with their boxes, for her to check before she answers.": "The frames are those where the detector found the animal, each with its boxes.",
  "Returns the next animal whose individual field waits for an expert, with its views and its candidate individuals; none when no animal waits.": "The result is None when no animal waits.",
  "Returns the next doubtful field that waits for the person, with its sequence, media, place and reasons, and shows nothing of the earlier answers.": "",
- "Returns the parts of the annotation guide that apply to the assignment, or none once she closed it.": "The list is empty once the annotator has closed the guide.",
+ "Returns the parts of the annotation guide that apply to the assignment. Once she closed the guide, only a request from the help gives them.": "Once the annotator closed the guide, only a request from the help gives its parts.",
  "Returns the schedule on which the Clock calibrates.": "",
  "Returns the setting of the experts' check in force.": "The setting is the one in force.",
  "Returns the survey that carries the name, which is unique among the surveys that are not deleted.": "Deleted surveys do not count.",

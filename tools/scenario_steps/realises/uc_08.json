@@ -38,7 +38,8 @@
     "PACHA records \"ridge-2026-v2\", whose parent is \"ridge-2026-v1\"": "main.5"
   },
   "V5": {
-    "Alma exports \"highland-2026-v1\"": "V5.1"
+    "Alma exports \"highland-2026-v1\"": "V5.1",
+    "Alma makes a copy of the export meant for publication": "V5.2"
   },
   "E1": {
     "Alma asks for a version of that deployment": "main.1",

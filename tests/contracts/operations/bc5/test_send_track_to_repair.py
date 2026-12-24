@@ -90,6 +90,16 @@ CONTRACT = Contract(
             ocl="a_medium^set_fileStateSince(TrustedClock.now())",
             guard="a_medium.fileState = #available and not a_medium.opens",
         ),
+        Clause.postcondition(
+            "Q3",
+            (
+                "The act writes the record of the medium with the file state unchanged and the "
+                "keys act, media and since, so that PACHA sets the animal aside and tells the "
+                "coordinator (UC-48 E8.3; D-1114)."
+            ),
+            ocl="a_medium^set_fileState(a_medium.fileState@pre)",
+            guard="the view is in the recycle bin or erased",
+        ),
     ),
 )
 

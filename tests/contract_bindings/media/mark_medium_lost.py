@@ -13,6 +13,7 @@ from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import MediaId
 from tests.contracts.operations.contract import Call, Clause
 from tests.support.restores import RestoreScene, restore_scene_in
+from tests.support.waiting_clause import WaitingArguments
 
 PHOTO = "IMG_0002.JPG"
 """The second photo of the card's first sequence, which the first photo keeps company."""
@@ -29,26 +30,33 @@ class LostWorld:
         self.scene = scene
 
     def arrange(self, clause: Clause) -> Call:
-        """Damage the photo, and give the call; Q4 withdraws the sequence by the decision."""
+        """Damage the photo, or erase it for Q5, and give the call; Q4 withdraws the sequence."""
         scene = self.scene
-        scene.set_state(PHOTO, FileState.UNREADABLE, "no se abre")
+        waits = clause.identifier == "Q5"
+        if waits:
+            scene.set_state(PHOTO, FileState.ERASED, "foto antigua")
+        else:
+            scene.set_state(PHOTO, FileState.UNREADABLE, "no se abre")
         decision = (
             LostMediumSequenceDecision.WITHDRAW_FROM_ANNOTATION
             if clause.identifier == "Q4"
             else LostMediumSequenceDecision.ANNOTATE_FROM_REMAINING_MEDIA
         )
+        arguments = {
+            "coordinator": scene.world.coordinator,
+            "medium": scene.medium(PHOTO),
+            "reason": REASON,
+            "sequence_decision": decision,
+        }
         return Call(
             scene.world.service,
-            {
-                "coordinator": scene.world.coordinator,
-                "medium": scene.medium(PHOTO),
-                "reason": REASON,
-                "sequence_decision": decision,
-            },
+            WaitingArguments(arguments, "Q5 of mark_medium_lost", "M-ERASE")
+            if waits
+            else arguments,
         )
 
     def meets(self, precondition: Clause, call: Call) -> bool:
-        """Read P1 to P3: the coordinator, the medium, a damaged file without a copy."""
+        """Read P1 to P3: the coordinator, the medium, a damaged file without a copy or one gone."""
         world = self.scene.world
         medium = call.arguments["medium"]
         with world.own.bound():
@@ -58,10 +66,14 @@ class LostWorld:
             FileState.UNVERIFIED.value,
             FileState.UNREADABLE.value,
         }
+        gone = found is not None and found[1].file_state in {
+            FileState.IN_THE_RECYCLE_BIN.value,
+            FileState.ERASED.value,
+        }
         return {
             "P1": call.arguments["coordinator"] == world.coordinator,
             "P2": found is not None and found[0].id == str(medium),
-            "P3": damaged and not held,
+            "P3": gone or (damaged and not held),
         }[precondition.identifier]
 
     def holds(self, clause: Clause, call: Call, result: object) -> bool:

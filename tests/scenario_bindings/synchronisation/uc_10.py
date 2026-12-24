@@ -137,8 +137,8 @@ _FLOWS_WAITING: Final = {
         "that became Final"
     ),
     "V7": (
-        "the bin of PACHA and its act that deletes a file, for which the catalog holds no "
-        "operation (D-956)"
+        "task M-ERASE (#1010), which writes the body of change_file_state, the act that sends a "
+        "file to «Papelera» and erases it (D-956)"
     ),
     "V2": (
         "Annotation's FieldView.changed_by, still a skeleton, which get_exchange_report reads "

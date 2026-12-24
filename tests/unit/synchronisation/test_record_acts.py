@@ -35,6 +35,7 @@ _REPAIR: Final[Mapping[str, JsonValue]] = {
 _REPAIRS: Final = {"send_sequence_to_repair", "send_track_to_repair"}
 _OUT_OF_THE_BATCH: Final = {"remove_sequence_from_batch"}
 _TO_A_COLLEAGUE: Final = {"assign_batch", "reassign_assignment"}
+_INDIVIDUAL_ANSWERS: Final = {"record_individual_answer", "record_sequence_answers"}
 _USUAL_RUNS: Final = {"start_inference_run", "record_hpc_inference_run"}
 
 
@@ -116,7 +117,7 @@ def _without(key: str) -> dict[str, JsonValue]:
             pytest.param(
                 "Individual",
                 {key: value},
-                _all("Individual", but={"record_individual_answer"}),
+                _all("Individual", but=_INDIVIDUAL_ANSWERS),
                 id=f"an individual with {key} «{value}»",
             )
             # Annotation shows an individual with an empty code as confirmed, since only a missing
@@ -215,7 +216,7 @@ def test_a_record_keeps_the_operations_that_can_have_written_its_body(
     ("kind", "body", "refused"),
     [
         # A later version of a proposed individual is no answer that proposes one (UC-49).
-        pytest.param("Individual", {"code": None}, {"record_individual_answer"}, id="individual"),
+        pytest.param("Individual", {"code": None}, _INDIVIDUAL_ANSWERS, id="individual"),
         # Restoring a survey clears its deletion time, and only its deployments tell more.
         pytest.param("Survey", {"deleted_at": None}, set(), id="survey"),
         pytest.param("Survey", {"removed_deployments": [_OTHER]}, {"update_survey"}, id="regroup"),

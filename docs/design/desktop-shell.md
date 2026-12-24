@@ -249,11 +249,17 @@ The second point concerns what the audience answers. A replay hands the audience
 
 The third point concerns the author, and it is this task's own choice. `ComputerAdded`, `MediumMissingOrAltered` and `ItemsRemaining` go to every coordinator but the author, though the rows of `register_computer_key`, `make_computer_key`, the two repair commands and `record_backup_place_lost` tell every coordinator. The author made the act and knows it, so a coordinator who adds a computer, sends a medium to repair or records a lost place tells the others, and a member who finds an unreadable medium needs no notice of that find.
 
-`NoticeKind` holds no value of its own for a give-back, so it lists `HandedBackElsewhere`, the nearest. A value of its own changes one line of the reaction. Three notices wait for the planner, who decides their kinds ([D-1114](../decisions.md#how-the-coding-runs)):
+`NoticeKind` holds no value of its own for a give-back, so it lists `HandedBackElsewhere`, the nearest. A value of its own changes one line of the reaction.
 
-- The notice to every coordinator of an accepted calibration, which waits with the rule change's.
-- The notice of a message to the person it is for and to its writer (`write_message`, UC-45 V1). `DoubtAnswered` names the answered doubt of UC-45 V3, and it would not tell the two readers apart.
-- The notice to the person whose computer was revoked (`revoke_computer_key`, UC-36 V4.2). `RevokedKeyFile` names a record file signed with a revoked key.
+The arbiter decided the kinds of five notices that no reaction writes yet, each reopenable ([D-1114](../decisions.md#how-the-coding-runs)). The following table gives each kind and the task that writes it:
+
+| Notice | Kind | Told | Task |
+|---|---|---|---|
+| A message names a person (`write_message`, UC-45 V1). | `MessageNamesYou` | Each person that the message names. | A-NOTICES (#1013) |
+| An expert proposes a threat category (UC-37 V3). | `ThreatCategoryProposed` | Each coordinator. | A-NOTICES (#1013) |
+| A coordinator rejects the proposal (UC-37 V3). | `ThreatCategoryRejected` | The expert who proposed it, with the coordinator's reason. | A-NOTICES (#1013) |
+| Somebody revokes a computer (`revoke_computer_key`, UC-36 V4.2). | `ComputerRevoked` | The person whose computer it was. | A-NOTICES (#1013) |
+| A coordinator accepts a calibration (UC-47). | `FieldReopened`, as for an answer's author | Each coordinator. | A-BOX-AGREE (#1014) |
 
 The following table lists what each reaction reads from its record. The writer of the record builds its body with these keys, and `act` holds the name of its command:
 
@@ -398,10 +404,13 @@ The module has 14 operations: 6 commands and 8 queries. The following table coun
 | UC-16 Review sequence | 1 | none | `list_notices` |
 | UC-18 Correct a final record | 1 | none | `list_notices` |
 | UC-19 Escalate a sequence | 1 | none | `list_notices` |
+| UC-36 Manage people | 1 | none | `list_notices` |
+| UC-37 Configure the consensus rule | 1 | none | `list_notices` |
 | UC-44 Sign up | 1 | none | `get_required_version` |
+| UC-45 Converse on a sequence | 1 | none | `list_notices` |
 | UC-47 Calibrate the consensus rule | 1 | none | `list_notices` |
 | UC-48 Identify an individual | 1 | none | `list_notices` |
 | UC-50 Follow background work | 7 | `cancel_task`, `dismiss_task`, `recover_background_work`, `retry_task` | `get_background_task`, `get_cancel_warning`, `list_background_tasks` |
 | UC-51 Consult pending work | 4 | `mark_notices_read` | `get_pending_work`, `list_matches`, `list_notices` |
 
-`list_notices` serves seven use cases, because each of them shows the notices that concern its role.
+`list_notices` serves ten use cases, because each of them shows the notices that concern its role.

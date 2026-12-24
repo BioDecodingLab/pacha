@@ -34,6 +34,8 @@
     "weeks later Petra adds a second laptop": "V6.1:countersign_key_registration"
   },
   "V7": {
+    "Greta erases the 3 photos with «Borrar el archivo» and the reason «solicitud de la persona fotografiada»": "V7.2",
+    "Greta instead sends 3 other photos to «Papelera» as old media that nobody needs": "V7.1",
     "PACHA tells the coordinators": "V7.5"
   },
   "V8": {
@@ -50,9 +52,10 @@
   },
   "E3": {
     "Iker, an annotator, synchronises": "main.1",
-    "PACHA says the store is full and when Iker's last exchange succeeded": "E3.1",
+    "PACHA says the store is full and when Iker's last exchange succeeded": "E3.1:get_exchange_status",
     "Greta synchronises": "main.1",
-    "PACHA tells Greta that the store is full": "E3.2"
+    "PACHA tells Greta that the store is full": "E3.2",
+    "Greta erases with «Borrar el archivo» a photo that a person asked to have erased": "E3.1:change_file_state"
   },
   "E4": {
     "both answers reach the cloud store": "main.1",

@@ -153,6 +153,7 @@ RECORD_WRITERS: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType(
         ),
         "CardFailure": ("record_card_problem",),
         "CardMedium": (
+            "change_file_state",
             "correct_clock",
             "import_archive",
             "import_card",
@@ -280,6 +281,7 @@ RECORD_WRITERS: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType(
             "delete_individual",
             "merge_individuals",
             "record_individual_answer",
+            "record_sequence_answers",
             "undo_merge",
             "update_individual",
         ),
@@ -296,6 +298,7 @@ RECORD_WRITERS: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType(
             "confirm_import",
             "confirm_visit_changes",
         ),
+        "LateActsDecision": ("decide_late_acts",),
         "LineOfVersions": ("generate_dataset_version",),
         "MappedQuestion": ("save_form_mapping",),
         "Merge": (

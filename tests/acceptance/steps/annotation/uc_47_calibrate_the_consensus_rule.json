@@ -1134,6 +1134,28 @@
           "cqs": "query",
           "module": "annotation",
           "service": "Annotation"
+        },
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 154,
+      "keyword": "then",
+      "text": "PACHA tells Samuel, an annotator whom that calibration had told to check a count, that the calibration did not count",
+      "realises": [
+        "E2.1:list_notices"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
         }
       ]
     },

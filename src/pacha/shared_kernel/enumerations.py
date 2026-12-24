@@ -1098,7 +1098,7 @@ class FileState(StrEnum):
     """The values that AnimalView.file_state takes.
 
     The same values serve MediaView.state, MediumRecord.file_state, PhotoView.file_state,
-    ReferencePhotoView.file_state and 4 more.
+    ReferencePhotoView.file_state and 5 more.
 
     Nobody answers from damaged media; a sequence whose medium still fails is set aside until the
     file is repaired (D-301). A medium with no copy left is marked lost with its reason; its record
@@ -1369,6 +1369,13 @@ class KitRefusalReason(StrEnum):
     MODEL_FOR_LOCAL_USE_ONLY = "ModelForLocalUseOnly"
 
 
+class LateActsChoice(StrEnum):
+    """The values that decide_late_acts takes as choice."""
+
+    COUNT = "Count"
+    LEAVE = "Leave"
+
+
 class LeftOutKind(StrEnum):
     """The values that EffortGap.kind takes."""
 
@@ -1614,7 +1621,9 @@ class NoProposalsReason(StrEnum):
 
 
 class NotCountedReason(StrEnum):
-    """The values that Answer.not_counted_reason takes.
+    """The values that LateActsSummary.reason takes.
+
+    The same values serve Answer.not_counted_reason.
 
     Every act is checked on arrival against the state then; a failed act stays in the history, not
     counted (D-370). A coordinator may discard a Complete assignment's answers for some fields or
@@ -1693,6 +1702,10 @@ class NoticeKind(StrEnum):
     CALIBRATION_AWAITS = "CalibrationAwaits"
     DOUBT_ANSWERED = "DoubtAnswered"
     BATCH_ASSIGNED = "BatchAssigned"
+    MESSAGE_NAMES_YOU = "MessageNamesYou"
+    THREAT_CATEGORY_PROPOSED = "ThreatCategoryProposed"
+    THREAT_CATEGORY_REJECTED = "ThreatCategoryRejected"
+    COMPUTER_REVOKED = "ComputerRevoked"
 
 
 class NotReadableBecause(StrEnum):

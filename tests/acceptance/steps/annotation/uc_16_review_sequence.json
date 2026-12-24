@@ -982,6 +982,22 @@
           "service": "Annotation"
         }
       ]
+    },
+    {
+      "line": 335,
+      "keyword": "when",
+      "text": "Greta chooses, while Olga's batch is open, to have the sequence answered from its two remaining photos, marked incomplete",
+      "realises": [
+        "E10.2:mark_medium_lost"
+      ],
+      "operations": [
+        {
+          "name": "mark_medium_lost",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
     }
   ],
   "unrealised": []

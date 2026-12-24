@@ -256,7 +256,7 @@ class ListWorld:
         """Read the erased photos, which an export of the version leaves out as well."""
         del step
         export = self.world.service.get_dataset_export(
-            PRACTITIONER, self.versions["sierra-2026-v1"]
+            PRACTITIONER, self.versions["sierra-2026-v1"], for_publication=False
         )
         assert self._absent_media("sierra-2026-v1").erased == 3  # The scenario's count.
         assert export.media_left_out == 4  # The three erased photos and the retained one.

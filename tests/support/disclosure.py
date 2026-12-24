@@ -43,6 +43,15 @@ _TEXT_OF_FORMAT: Final[Mapping[str, str]] = {
     "time": "09:30:00",
     "duration": "PT0S",
 }
+SMALLEST_BY_RULE: Final[Mapping[str, Mapping[str, Json]]] = {
+    # A selection of media names exactly one of its three parts (UC-10 V7.1, D-1114).
+    "MediaSelection": {"media": [], "card": None, "deployment": None},
+}
+"""The smallest value of each object whose own rule refuses the value that its schema gives.
+
+A JSON schema gives the parts of an object and not a rule that joins them. The input's check would
+refuse the schema's value, and the call would test nothing beyond that check.
+"""
 
 
 @functools.cache
@@ -78,7 +87,8 @@ def minimal_instance(schema: Schema, definitions: Mapping[str, Schema]) -> Json:
     """Give the simplest value that a JSON schema of the OpenAPI document admits.
 
     The value keeps only the required properties, the first value of each enumeration, an
-    empty list unless the schema asks for items, and null wherever null is allowed. Every
+    empty list unless the schema asks for items, and null wherever null is allowed. An object
+    whose own rule refuses that value takes its smallest value from ``SMALLEST_BY_RULE``. Every
     identifier names nothing, so the caller replaces the ones that must name a seeded row.
 
     Args:
@@ -90,7 +100,7 @@ def minimal_instance(schema: Schema, definitions: Mapping[str, Schema]) -> Json:
         format uuid and an optional «period» gives ``{"member": "<a UUID>"}``.
     """
     if "$ref" in schema:
-        return minimal_instance(definitions[schema["$ref"].rpartition("/")[2]], definitions)
+        return _named(schema["$ref"].rpartition("/")[2], definitions)
     if "const" in schema:
         constant: Json = schema["const"]
         return constant
@@ -105,6 +115,12 @@ def minimal_instance(schema: Schema, definitions: Mapping[str, Schema]) -> Json:
     # A schema without a type, such as Any's, admits every value, null included.
     build = _BUILDERS.get(schema.get("type", "null"), _null)
     return build(schema, definitions)
+
+
+def _named(name: str, definitions: Mapping[str, Schema]) -> Json:
+    if name in SMALLEST_BY_RULE:
+        return dict(SMALLEST_BY_RULE[name])
+    return minimal_instance(definitions[name], definitions)
 
 
 def _object(schema: Schema, definitions: Mapping[str, Schema]) -> Json:

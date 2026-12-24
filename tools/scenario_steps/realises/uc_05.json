@@ -23,8 +23,9 @@
     "Petra answers that field in Review sequence": "UC-16 main.3"
   },
   "V4": {
-    "the 14 days pass": "V4.1",
-    "the laptop of Ilse comes back online": "UC-10 main.1"
+    "the 14 days pass": "V4.1:hand_back_overdue_assignments",
+    "the laptop of Ilse comes back online": "UC-10 main.1",
+    "Alma may count them": ["V4.1:list_late_acts", "V4.1:get_late_acts_effect"]
   },
   "V5": {
     "Greta hands the batch back with the reason \"a problem with the media\" and the note \"the photos of a whole card show the wrong time\"": ["main.1", "main.3"],
@@ -51,5 +52,10 @@
     "Nora asks to hand back the batch, chooses another reason and writes no note": ["main.1", "main.3"],
     "Nora writes the note \"my computer is being repaired\" and confirms": "main.3",
     "the assignment of Nora closes as Handed back with that reason and note": "main.4"
+  },
+  "unrealised": {
+    "V4": {
+      "V4.1:decide_late_acts": "The scenario says that Alma may count the 2 answers, and she does not count them; the scenarios of UC-06 V6 and UC-45 E2 make the decision."
+    }
   }
 }
