@@ -171,6 +171,11 @@ class WorkerPort(Protocol):
         Steps that call it: set_current_model 12, start_training_run 12, retry_training_run 8,
         cancel_training_run 12, start_experiment_series 11, start_evaluation 14, cancel_evaluation
         10, restart_evaluation_training 7 and 5 more.
+
+        Raises:
+            WorkerJobError: PACHA is closing, so the worker takes no other sheet (D-1060). The
+                next opening finds the run Running and interrupts it (UC-33 E10).
+            OSError: The worker's program cannot start, such as one that is missing.
         """
 
     def measure(self, sheet: JobSheet) -> float:
@@ -439,6 +444,7 @@ class InferenceLine(Protocol):
 
         Raises:
             ValueError: When no medium of the detector's sequences is on this computer.
+            UnknownIdentifierError: When this computer lacks a whole copy of the detector's files.
         """
 
     def cancel(self, run: InferenceRunId, member: PersonId) -> None:
@@ -447,14 +453,20 @@ class InferenceLine(Protocol):
         Args:
             run: A run that is queued, running, interrupted or out on an HPC.
             member: The person who cancels it, who signs the record of its end.
+
+        Raises:
+            InferenceRunNotCancellable: When the run ended, although its row does not show it yet.
         """
 
     def retry(self, run: InferenceRunId, member: PersonId) -> None:
         """Continue an Interrupted run with the media that its journal lacks (D-577).
 
         Args:
-            run: An Interrupted run of this computer.
+            run: An Interrupted run of this computer; one that already goes on stays as it is.
             member: The person who retries it, who signs the record of its new start.
+
+        Raises:
+            UnknownIdentifierError: When this computer lacks the run's detector or its whole files.
         """
 
 

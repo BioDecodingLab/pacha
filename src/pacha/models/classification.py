@@ -13,9 +13,13 @@ pacha.shared_kernel.bus).
 One long run holds the hardware at a time, so a second card's run waits Queued with its job
 sheet kept here. When the run that holds the hardware ends, this module sends the sheet of the
 run that waited longest, since it runs every heavy run of the computer (D-394, S7 of D-1061).
-The queue lives in memory until the shell's ``TaskView`` gives the next run, as D-1079 asks.
-After a restart, a waiting run therefore stays Queued and a running run stays Running, until the
-operations of UC-33 rebuild the queue through that view and retry an Interrupted run (UC-33 E10).
+
+The line lives in memory, so the first start of each launch of PACHA takes up the runs that the
+last launch left. The run that it finds Running gets an Interrupted record and waits for a
+person's retry, and the Queued runs return to the line in the order of their records (UC-33 E10,
+D-577, D-1022). One task of the list of background work shows a run through its whole life, so a
+retry from the report and one from the list continue the same task (UC-50 V2). ``RunTasks`` keeps
+that task in step with the run's records (pacha.models.run_tasks).
 
 A run writes its proposals only once the worker has finished every medium, because a cancelled
 task is discarded whole (D-570). Without a tracker, a sequence gets one proposal for each
@@ -23,81 +27,97 @@ category that the detector found in it, with every box of that category and the 
 its probability (D-130).
 
 The same line serves the runs that a person starts in UC-33 and the recompute of one sequence in
-UC-02 V16 (``start``), and her cancel and retry (``cancel``, ``retry``). A power cut loses the
-boxes that the core holds until the run ends, so the core also appends each result to a journal
-file of the run, which only a retry reads: the retried run takes the boxes back from it and scores
-the media that its journal lacks (UR7 of docs/design/models-and-datasets.md, QA-4, D-577). The
-journal is no record, since a cancelled or failed run discards it (D-570).
+UC-02 V16 (``start``), and their cancel and retry (``cancel``, ``retry``). ``RunJournals`` keeps
+each result of a run for a retry after a power cut, and ``RunRecords`` saves the records of the
+runs and reads back the latest one of each (UR7 and IR24 of docs/design/models-and-datasets.md,
+QA-4, D-577).
 """
 
 import dataclasses
-import datetime as dt
 import json
+import logging
 import queue
 import uuid
-from collections import defaultdict, deque
-from collections.abc import Iterable, Mapping, Sequence
+from collections import deque
+from collections.abc import Callable, Sequence
+from functools import partial
 from pathlib import Path
+from typing import Final
 
-from pydantic import JsonValue, ValidationError
+from pydantic import JsonValue
 
-from pacha.models.ports import ModelFilesPort, Outbox, WorkerPort
+from pacha.models.errors import InferenceRunNotCancellable
+from pacha.models.line_runs import (
+    Launch,
+    LineDetector,
+    LineRun,
+    launch_over,
+    proposals_of,
+    sheet_of,
+)
+from pacha.models.owed_work import TakenMarks, WaitLog
+from pacha.models.ports import ModelFilesPort, Outbox, RunnableModel, WorkerPort
 from pacha.models.restart_reads import (
     coming_from_other_runs,
+    lost_a_sequence,
     removed_sequences,
     sequences_holding,
     withdrawn_sequences,
 )
-from pacha.models.run_bodies import (
-    RECORD_VERSION,
-    InferenceRunBody,
-    ModelUseBody,
-    ProposalBody,
-    ProposedBox,
+from pacha.models.run_bodies import RECORD_VERSION, InferenceRunBody, ModelUseBody
+from pacha.models.run_journal import RunJournals
+from pacha.models.run_tasks import (
+    FILES_UNUSABLE,
+    RUN_ENDED,
+    RUN_NOT_FOUND,
+    RUN_NOT_RECORDED,
+    WORKER_NOT_STARTED,
+    RunTasks,
+    TaskEnd,
+    failed,
+    finished,
+    stopped,
 )
-from pacha.models.runs import RunOrder, lowest_score_for, media_to_resume, run_detector
-from pacha.models.store import ModelFacts, ModelStore
+from pacha.models.runs import ENDED_RUN_STATES, RunOrder, media_to_resume, run_detector
+from pacha.models.store import ModelStore
+from pacha.models.stored_runs import RunRecords, run_of_task, task_of_run, unfinished_runs
+from pacha.models.waiting_sequences import (
+    LineMedia,
+    a_sequence_waits,
+    owed_sequences,
+    served_sequences,
+    take_sequences,
+)
 from pacha.models.worker_messages import (
-    FROM_WORKER,
     Detected,
-    DetectedBox,
     Ended,
     FromWorker,
     JobKind,
     JobOutcome,
-    JobSheet,
     MediumUnread,
 )
 from pacha.shared_kernel.enumerations import (
     InferenceRunState,
     ModelUseRole,
     StopReason,
-    TaskKind,
 )
 from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import (
-    BatchId,
-    CardId,
     ComputerKeyId,
-    DeploymentId,
-    FieldValueId,
     InferenceRunId,
-    MediaId,
     ModelId,
-    ObservationFieldId,
-    ObservationId,
     PersonId,
     RecordId,
     SequenceId,
-    SurveyId,
     TaskId,
 )
-from pacha.shared_kernel.paths import joined
 from pacha.shared_kernel.records import Record, make_record
 from pacha.shared_kernel.services import TrustedClock
-from pacha.shared_kernel.work import BackgroundWork, HardwareUse, TaskProgress
+from pacha.shared_kernel.work import BackgroundWork
+
+_LOG: Final = logging.getLogger(__name__)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -108,7 +128,10 @@ class ClassificationPorts:
     Attributes:
         outbox: The outbox of Synchronisation and membership, which hands records to the bus.
         clock: The trusted clock, which dates each record (D-371).
-        key: This computer's key, by its full fingerprint (D-580).
+        key: Gives this computer's key in force, by its full fingerprint. The line outlives a
+            change of the key, so it reads the key at each record (D-580).
+        person_of: Gives the person of a key, who signs the runs that a restart takes up; None
+            while Synchronisation and membership knows of none.
         work: The list of background work, where the run shows as a task (D-1059, QA-9).
         worker: The models worker (D-1058).
         model_files: The weights, settings and categories of each stored model.
@@ -119,7 +142,8 @@ class ClassificationPorts:
 
     outbox: Outbox
     clock: TrustedClock
-    key: ComputerKeyId
+    key: Callable[[], ComputerKeyId]
+    person_of: Callable[[ComputerKeyId], PersonId | None]
     work: BackgroundWork
     worker: WorkerPort
     model_files: ModelFilesPort
@@ -127,77 +151,17 @@ class ClassificationPorts:
     journals: Path
 
 
-@dataclasses.dataclass(frozen=True, slots=True)
-class _Detector:
-    """The current detector of a job, as the module's file holds it."""
-
-    job: ObservationFieldId
-    model: ModelId
-    untested: bool
-    detection_threshold: float | None
-    mapping: Mapping[str, FieldValueId]
-
-
-@dataclasses.dataclass(frozen=True, slots=True)
-class _Medium:
-    """A medium that a run sends to the worker."""
-
-    id: MediaId
-    sequence: SequenceId
-    path: Path
-
-
-@dataclasses.dataclass(slots=True)
-# pylint: disable-next=too-many-instance-attributes  # A run keeps what its end record needs.
-class _Run:
-    """A run of this computer that waits for the hardware or for the worker's results."""
-
-    latest: Record
-    body: InferenceRunBody
-    detector: _Detector
-    categories: tuple[str, ...]
-    author: PersonId
-    progress: TaskProgress
-    sheet: JobSheet
-    media: dict[Path, _Medium]
-    journal: Path
-    boxes: dict[tuple[SequenceId, int], list[ProposedBox]] = dataclasses.field(
-        default_factory=lambda: defaultdict(list)
-    )
-    read: set[SequenceId] = dataclasses.field(default_factory=set)
-    done: int = 0
-    unread: int = 0
-    stopping: bool = False
-    closed: bool = False
-
-
-@dataclasses.dataclass(frozen=True, slots=True)
-# pylint: disable-next=too-many-instance-attributes  # One field for each part of a run's record.
-class _Launch:
-    """What a run needs to start, from the run after an import or from a person's order."""
-
-    author: PersonId
-    detector: _Detector
-    media: list[_Medium]
-    uses: tuple[ModelUseBody, ...]
-    cards: tuple[CardId, ...]
-    started_by: PersonId | None = None
-    batch: BatchId | None = None
-    deployments: tuple[DeploymentId, ...] = ()
-    survey: SurveyId | None = None
-    recompute: bool = False
-    brighter_copy: bool = False
-    threshold: float | None = None
-
-
+# pylint: disable-next=too-many-instance-attributes  # One per service and per part of the line.
 class CardClassifications:
     """Starts the runs and turns the worker's results into records (D-833, UC-33, UC-02 V16).
 
     Every method except ``receive`` runs on the core's thread, the one that opened the module
-    files and made the bus. PACHA's start hands ``receive`` to the worker's adapter, calls
-    ``start_owed`` once each operation of the local API returns, and calls ``deliver`` whenever
-    the worker's results wait (S9 of D-1061). The operations of UC-33 and UC-02 V16 reach the
-    line through ``start``, ``cancel`` and ``retry``, which serve the port InferenceLine.
+    files and made the bus. The core makes one line for its whole life
+    (pacha.local_api.model_lines). The core gives each result of the worker to ``receive``, and
+    calls ``deliver`` whenever results wait. ``start_owed`` runs when PACHA opens, after records
+    arrive and after each call of the window (S9 of D-1061, D-1114). The operations of UC-33 and
+    UC-02 V16 reach the line through ``start``, ``cancel`` and ``retry``, which serve the port
+    InferenceLine.
     """
 
     def __init__(self, own: OwnFile, ports: ClassificationPorts) -> None:
@@ -211,8 +175,15 @@ class CardClassifications:
         self._store = ModelStore(own)
         self._ports = ports
         self._inbox: queue.SimpleQueue[FromWorker] = queue.SimpleQueue()
-        self._runs: dict[str, _Run] = {}
-        self._queued: deque[_Run] = deque()
+        self._journals = RunJournals(ports.journals)
+        self._records = RunRecords(own, ports.outbox)
+        self._tasks = RunTasks(own, ports.work)
+        self._media = LineMedia(own, ports.media_store)
+        self._runs: dict[str, LineRun] = {}
+        self._queued: deque[LineRun] = deque()
+        self._last_launch_taken_up = False
+        self._taken = TakenMarks[SequenceId](partial(take_sequences, own))
+        self._waits = WaitLog[ModelId](_LOG)
 
     def receive(self, message: FromWorker) -> None:
         """Queue one result of the worker; safe to call from the worker's thread.
@@ -225,6 +196,12 @@ class CardClassifications:
     def start_owed(self) -> list[InferenceRunId]:
         """Start one run for each card with sequences that this computer grouped and no run took.
 
+        The first look of a launch takes up the runs that the last launch left, and every look
+        continues the runs that a person retried in the list of background work (D-1022, UC-50
+        V2). A look that finds nothing owed reads by index alone, because one follows every call
+        of the window (D-1114). Every look ends by moving the line on, so no failure of an
+        earlier step leaves a run waiting behind a free worker (UC-33 E8).
+
         A run of this line whose sequences a regrouping removed, here or on another computer,
         starts again first, over the sequences that now hold its media and still need the run
         (UC-14 V3.2, V8.2; D-833, D-835). A sequence withdrawn from annotation is left out, and
@@ -235,33 +212,204 @@ class CardClassifications:
         a later choice of model skips that import (UC-14 main.4). The one exception is an update
         that replaces the module's file while the import's Sequence records still wait: the
         replay owes those sequences again, and the detector current by then runs over them (S2
-        of D-1061).
+        of D-1061). While the detector's files are not whole on this computer, the sequences stay
+        owed, so a card imported before the weights arrive still gets its run (D-833).
 
         Returns:
-            The runs started or queued: the runs that start again, then the new ones in the order
-            of their cards.
+            The runs that start again, then the new ones in the order of their cards.
         """
-        owed = self._owed()
-        started = self._restart_regrouped(owed)
-        if not owed:
-            return started
+        try:
+            self._take_up_last_launch()
+            self._continue_retried()
+            return [*self._restart_regrouped(), *self._start_cards()]
+        finally:
+            self._go_on()
+
+    def _start_cards(self) -> list[InferenceRunId]:
+        """Start one run of the current detector for each card of the owed sequences.
+
+        The detector's files come before the owed rows. The weights may take days to arrive, a
+        season's cards may wait for them, and each call of the window waits for this look (QA-6).
+        """
+        self._taken.repeat_refused()
+        connection = self._own.connection
+        if not a_sequence_waits(connection):
+            return []
         facts = self._store.current_detector()
-        media = self._media_of(owed) if facts is not None else {}
-        self._take(owed)
         if facts is None:
-            return started
-        detector = _detector_of(facts)
+            self._taken.take(owed_sequences(connection))
+            return []
+        if not self._holds_files_of(facts.id):
+            return []
+        owed = owed_sequences(connection)
+        served = served_sequences(connection, facts.id) | self._sent_here(facts.id)
+        media = self._media.by_card(owed.keys() - served)
+        sent = {card: {medium.sequence for medium in media[card]} for card in media}
+        # A run already serves each of the others, or this computer holds no copy of its media.
+        self._taken.take(owed.keys() - set().union(*sent.values()))
+        detector = LineDetector.of(facts)
+        use = ModelUseBody(
+            model=detector.model,
+            role=ModelUseRole.CURRENT,
+            untested_when_run=detector.untested,
+            detection_threshold=detector.detection_threshold,
+        )
+        started: list[InferenceRunId] = []
         for card in sorted(media, key=str):
-            authors = {owed[medium.sequence] for medium in media[card]}
-            author = min(authors, key=str)
-            use = ModelUseBody(
-                model=detector.model,
-                role=ModelUseRole.CURRENT,
-                untested_when_run=detector.untested,
-                detection_threshold=detector.detection_threshold,
-            )
-            started.append(self._launch(_Launch(author, detector, media[card], (use,), (card,))))
+            author = min((owed[sequence] for sequence in sent[card]), key=str)
+            started.append(self._launch(Launch(author, detector, media[card], (use,), (card,))))
+            self._taken.take(sent[card])
         return started
+
+    def _sent_here(self, detector: ModelId) -> frozenset[SequenceId]:
+        """List the sequences to which a run of this line is to give a detector's usual result.
+
+        A lock on the module's file may keep back the row of such a run until the bus hands its
+        record again. The reads of the file miss that run, so a second one would give each
+        sequence the same proposals twice (D-833, D-835).
+        """
+        return frozenset(
+            sequence
+            for run in [*self._runs.values(), *self._queued]
+            if run.detector.model == detector and run.body.uses_usual_settings and not run.closed
+            for sequence in run.body.sent_sequences
+        )
+
+    def _holds_files_of(self, detector: ModelId) -> bool:
+        """Tell whether the worker could run the detector, and log once while it could not."""
+        try:
+            self._runnable(detector)
+        except UnknownIdentifierError as refusal:
+            self._waits.waits(
+                detector, logging.INFO, "The runs wait for their detector: %s", refusal
+            )
+            return False
+        self._waits.ended(detector)
+        return True
+
+    def _runnable(self, detector: ModelId) -> RunnableModel:
+        """Give what the worker needs to run a detector, or refuse the act that asks for the run.
+
+        A computer that did not import the model lacks its files until the cloud store's copy
+        arrives, whole or half copied at first. The contracts name no exception for that state,
+        so the local API answers it as a detector that this computer does not know (UR20 of
+        docs/design/models-and-datasets.md, D-1114).
+
+        Raises:
+            UnknownIdentifierError: When the detector's files are missing or damaged here.
+        """
+        try:
+            return self._ports.model_files.runnable(detector)
+        except (FileNotFoundError, ValueError) as problem:
+            message = f"the files of model {detector} are not whole on this computer: {problem}"
+            raise UnknownIdentifierError(message) from problem
+
+    def _take_up_last_launch(self) -> None:
+        """Take up, once per launch, the runs of this computer that the last launch left.
+
+        A run found Running was cut, so it gets one Interrupted record and keeps its journal for
+        a person's retry (UC-33 E10). The Queued runs return to the line in the order of their
+        records, and the end of the look starts the first one (D-1022).
+        """
+        if self._last_launch_taken_up:
+            return
+        key = self._ports.key()
+        person = self._ports.person_of(key)
+        # An Interrupted record needs its signatory, so a later look takes the runs up when the
+        # record that registers this computer has not reached it yet (D-580).
+        if person is None:
+            return
+        # A run that cannot be taken up yet, such as one whose record a full disk refuses, waits
+        # for the next look and keeps no other run and no card from this one (D-833).
+        all_taken_up = True
+        for run, state in unfinished_runs(self._own.connection, key):
+            # This launch already moved such a run on, whatever its row still says.
+            if self._held(run) is not None or self._records.are_ahead_of_file(run):
+                continue
+            take_up = self._interrupt if state is InferenceRunState.RUNNING else self._queue_again
+            if not self._on_its_own("A run of the last launch", partial(take_up, run, person)):
+                all_taken_up = False
+        self._last_launch_taken_up = all_taken_up
+
+    def _interrupt(self, run: InferenceRunId, person: PersonId) -> None:
+        latest, body = self._records.latest(run)
+        interrupted = body.model_copy(
+            update={
+                "state": InferenceRunState.INTERRUPTED,
+                "stop_reason": StopReason.CRASH_OR_SHUTDOWN,
+            }
+        )
+        self._records.save(self._record("InferenceRun", person, interrupted, superseded=latest))
+
+    def _queue_again(self, run: InferenceRunId, person: PersonId) -> None:
+        """Put a Queued run of the last launch back at the end of the line, or end it."""
+        task = task_of_run(self._own.connection, run)
+        # A person may have cancelled the waiting run in the list just before the cut (UC-50 V1.2).
+        if task is not None and self._ports.work.is_cancelled(task):
+            self._end_left(run, StopReason.CANCELLED, person)
+            return
+        latest, body = self._records.latest(run)
+        try:
+            rebuilt = self._rebuilt(latest, body, person)
+        except UnknownIdentifierError:
+            # The files were here when the run joined the line, so a removal or a damage took
+            # them, and the worker would fail the run in its turn (UC-33 E3).
+            self._end_left(run, StopReason.CANNOT_CONTINUE, person)
+            return
+        self._queued.append(rebuilt)
+        self._tasks.show(rebuilt)
+
+    def _continue_retried(self) -> None:
+        """Continue each run whose task a person retried in the list (UC-50 V2).
+
+        The list tells no module of a retry, so the look after that call finds the task. A retry
+        that a refused write stops keeps its mark in the list, so the next look finds it again.
+        """
+        # Until the take-up a run that the power cut stopped still reads Running, and its retry
+        # would tell the person that the run ended.
+        if not self._last_launch_taken_up:
+            return
+        retried = self._tasks.retried()
+        person = self._ports.person_of(self._ports.key()) if retried else None
+        if person is None:
+            return
+        for task in retried:
+            self._on_its_own("The retry of a run", partial(self._answer_retry, task, person))
+
+    def _answer_retry(self, task: TaskId, person: PersonId) -> None:
+        """Continue the run of a retried task, or end the task as its run stands."""
+        run = run_of_task(self._own.connection, task)
+        # The retry's record is out while the list has not taken the run's new state yet.
+        if run is not None and self._held(run) is not None:
+            return
+        end = self._retry_or_end(run, person)
+        if end is not None:
+            self._tasks.end_left(task, run, end)
+
+    def _retry_or_end(self, run: InferenceRunId | None, person: PersonId) -> TaskEnd | None:
+        """Continue the run of a retried task, or give the end of the task when it cannot go on."""
+        if run is None:
+            return failed(RUN_NOT_FOUND)
+        try:
+            _, body = self._records.latest(run)
+        except UnknownIdentifierError:
+            return failed(RUN_NOT_RECORDED)
+        if body.state is InferenceRunState.FINISHED:
+            # A cut came before the list took the run's end, so the task shows it now.
+            return finished
+        if body.state is not InferenceRunState.INTERRUPTED:
+            return failed(RUN_ENDED)
+        try:
+            self.retry(run, person)
+        except UnknownIdentifierError:
+            return failed(FILES_UNUSABLE)
+        return None
+
+    def _held(self, run: InferenceRunId) -> LineRun | None:
+        """Give a run that works or waits in this line, or None when the line does not hold it."""
+        working = self._runs.get(str(run))
+        waiting = (queued for queued in self._queued if queued.body.id == run)
+        return next(waiting, None) if working is None else working
 
     def readable(self, sequences: Sequence[SequenceId]) -> list[SequenceId]:
         """Keep the sequences that have a medium whose copy this computer holds.
@@ -272,7 +420,7 @@ class CardClassifications:
         Returns:
             Those that PACHA can read, in the order given.
         """
-        found = {medium.sequence for medium in self._media_for(sequences)}
+        found = {medium.sequence for medium in self._media.of(sequences)}
         return [sequence for sequence in sequences if sequence in found]
 
     def start(self, order: RunOrder) -> InferenceRunId:
@@ -291,13 +439,14 @@ class CardClassifications:
 
         Raises:
             ValueError: When no medium of the detector's sequences is on this computer.
+            UnknownIdentifierError: When the detector's files are missing or damaged here.
         """
         chosen = order.detector
-        media = self._media_for(chosen.sequences)
+        media = self._media.of(chosen.sequences)
         if chosen.sequences and not media:
             problem = "no medium of the run's sequences is on this computer"
             raise ValueError(problem)
-        detector = _detector_of(self._store.facts(chosen.model))
+        detector = LineDetector.of(self._store.facts(chosen.model))
         uses = tuple(
             ModelUseBody(
                 model=use.model,
@@ -308,7 +457,7 @@ class CardClassifications:
             for use in order.models
         )
         return self._launch(
-            _Launch(
+            Launch(
                 order.author,
                 detector,
                 media,
@@ -320,7 +469,6 @@ class CardClassifications:
                 survey=order.survey,
                 recompute=order.recompute,
                 brighter_copy=order.brighter_copy,
-                threshold=chosen.detection_threshold if order.recompute else None,
             )
         )
 
@@ -334,77 +482,88 @@ class CardClassifications:
         Args:
             run: The run.
             member: The person who cancels it, who signs the record of its end.
+
+        Raises:
+            InferenceRunNotCancellable: When the run ended, although its row does not show it yet.
         """
-        if self._end_in_line(run, StopReason.CANCELLED, member):
+        held = self._held(run)
+        if held is not None and not held.closed:
+            self._end_in_line(held, StopReason.CANCELLED, member)
             return
-        latest, body = self._stored(run)
+        _, body = self._records.latest(run)
+        # A second end would show a finished run Failed and as covering no sequence (D-835).
+        if body.state in ENDED_RUN_STATES:
+            raise InferenceRunNotCancellable
+        self._end_left(run, StopReason.CANCELLED, member)
+
+    def _end_left(self, run: InferenceRunId, reason: StopReason, member: PersonId) -> None:
+        """End a run that this line does not hold, with the task that lists it here, if any."""
+        latest, body = self._records.latest(run)
         ended = body.model_copy(
             update={
                 "state": InferenceRunState.FAILED,
                 "ended_at": self._ports.clock.now(),
-                "stop_reason": StopReason.CANCELLED,
+                "stop_reason": reason,
                 "covered_sequences": (),
             }
         )
-        self._ports.outbox.append(
-            self._record("InferenceRun", member, ended, superseded=RecordId(latest))
-        )
-        self._journal_of(run).unlink(missing_ok=True)
+        self._records.save(self._record("InferenceRun", member, ended, superseded=latest))
+        task = task_of_run(self._own.connection, run)
+        if task is not None:
+            end = stopped if reason is StopReason.CANCELLED else failed(FILES_UNUSABLE)
+            self._tasks.end_left(task, run, end)
+        self._journals.discard(run)
 
-    def _end_in_line(self, run: InferenceRunId, reason: StopReason, member: PersonId) -> bool:
-        """End a run that works or waits in this line, and tell whether the line held it.
+    def _end_in_line(self, run: LineRun, reason: StopReason, member: PersonId) -> None:
+        """End a run that works or waits in this line, once the record of its end is saved."""
+        self._records.save(self._closed(run, InferenceRunState.FAILED, reason, (), member))
+        self._let_go(run)
+
+    def _let_go(self, run: LineRun) -> None:
+        """Take out of the line a run whose end is recorded.
 
         A working run stops the worker at its next medium, and the line sends the next sheet once
-        the worker's end arrives. A waiting run leaves the line.
+        the worker's end arrives. A waiting run leaves the line at once.
         """
-        working = self._runs.get(str(run))
-        if working is not None:
-            working.stopping = True
-            working.closed = True
-            self._ports.outbox.append(
-                self._closed(working, InferenceRunState.FAILED, reason, (), member)
-            )
-            working.progress.stopped()
-            self._ports.worker.stop(run)
-            working.journal.unlink(missing_ok=True)
-            return True
-        waiting = next((queued for queued in self._queued if queued.body.id == run), None)
-        if waiting is None:
-            return False
-        self._queued.remove(waiting)
-        self._ports.outbox.append(
-            self._closed(waiting, InferenceRunState.FAILED, reason, (), member)
-        )
-        waiting.progress.stopped()
-        return True
+        if str(run.body.id) in self._runs:
+            run.stopping = True
+            run.closed = True
+            self._ports.worker.stop(run.body.id)
+        else:
+            self._queued.remove(run)
+        self._tasks.end(run, stopped)
+        # A retried run keeps the journal of its earlier work while it waits too (UR7).
+        self._journals.discard(run.body.id)
 
-    def _restart_regrouped(self, owed: dict[SequenceId, PersonId]) -> list[InferenceRunId]:
+    def _restart_regrouped(self) -> list[InferenceRunId]:
         """Start again each run of the line that a removal took sequences from.
 
-        The sequences that such a run takes from ``owed`` leave it, so no second run takes them
-        (UC-14 V3.2, V8.2; D-833).
+        The new run's record lists the new sequences, so ``_start_cards`` starts no second run
+        over them (UC-14 V3.2, V8.2; D-833).
+
+        A run whose detector lost its files on this computer goes on as it is, since no run could
+        take its place. The new sequences then stay owed, and a later look starts the run again or
+        gives them a run of the current detector once the files are back (D-833).
         """
-        # A run whose task the list shows cancelled or stopped is ending, whether the person
-        # cancelled it or a restart ended it, so nothing starts it again (UC-50 V1.2).
-        line = [
+        # Each run asks for its own sequences by index, because a look follows every call of the
+        # window while a long run works (D-1114). A run that the line closed, or whose task the
+        # list shows cancelled, is ending, so nothing starts it again (UC-50 V1.2).
+        regrouped = [
             run
             for run in [*self._runs.values(), *self._queued]
-            if not self._ports.work.is_cancelled(run.progress.task)
+            if lost_a_sequence(self._own.connection, run.body.id)
+            and not run.closed
+            and not self._tasks.is_cancelled(run)
+            and self._holds_files_of(run.detector.model)
         ]
-        removed = removed_sequences(self._own.connection) if line else frozenset()
-        restarted = [
-            self._restart(run, removed, owed)
-            for run in line
-            if removed.intersection(run.body.sent_sequences)
-        ]
-        return [run for run in restarted if run is not None]
+        restarted: list[InferenceRunId] = []
+        for run in regrouped:
+            new = self._restart(run)
+            if new is not None:
+                restarted.append(new)
+        return restarted
 
-    def _restart(
-        self,
-        run: _Run,
-        removed: frozenset[SequenceId],
-        owed: dict[SequenceId, PersonId],
-    ) -> InferenceRunId | None:
+    def _restart(self, run: LineRun) -> InferenceRunId | None:
         """End one run over removed sequences and start the run that continues it.
 
         The new run keeps the person, models and scope of the old one. It runs over the
@@ -415,39 +574,31 @@ class CardClassifications:
 
         A run with the usual settings also leaves out each sequence that holds the usual result
         of its detector (D-835), and each new one that another run is to give that result
-        (``coming_from_other_runs``).
+        (``coming_from_other_runs``, ``_sent_here``).
+
+        When another detector became the current one since the old run started, the new sequences
+        stay owed to it, and the same look starts its run over them too (``launch_over``).
         """
         connection = self._own.connection
         held = sequences_holding(connection, [medium.id for medium in run.media.values()])
-        holding = held - removed - withdrawn_sequences(connection)
-        media = self._media_for(holding)
+        holding = held - removed_sequences(connection) - withdrawn_sequences(connection)
+        media = self._media.of(holding)
         if not media:
-            self._end_in_line(run.body.id, StopReason.MEDIA_MISSING_OR_CHANGED, run.author)
+            self._end_in_line(run, StopReason.MEDIA_MISSING_OR_CHANGED, run.author)
             return None
         if run.body.uses_usual_settings:
             detector = run.detector.model
-            coming = coming_from_other_runs(connection, detector, run.body.sent_sequences)
+            sent = run.body.sent_sequences
+            coming = coming_from_other_runs(connection, detector, sent)
+            coming |= self._sent_here(detector).difference(sent)
             served = self._store.usual_results(detector) | coming
             media = [medium for medium in media if medium.sequence not in served]
-        self._end_in_line(run.body.id, StopReason.CONTINUED_BY_NEW_RUN, run.author)
         if not media:
+            self._end_in_line(run, StopReason.CONTINUED_BY_NEW_RUN, run.author)
             return None
-        # A recompute or a run of another model leaves the new sequences owed, so the current
-        # detector still gives them their usual proposals (D-833, UC-02 V16).
-        if self._gives_the_usual_proposals(run):
-            taken = [sequence for sequence in holding if sequence in owed]
-            self._take(taken)
-            for sequence in taken:
-                owed.pop(sequence)
-        return self._launch(_again(run, media))
-
-    def _gives_the_usual_proposals(self, run: _Run) -> bool:
-        current = self._store.current_detector()
-        return (
-            run.body.uses_usual_settings
-            and current is not None
-            and current.id == run.detector.model
-        )
+        choices = self._store.job_choices()
+        current = {choice.current for choice in choices if choice.current is not None}
+        return self._launch(launch_over(run, media, current), continues=run)
 
     def retry(self, run: InferenceRunId, member: PersonId) -> None:
         """Continue an Interrupted run with the media that its journal lacks (QA-4, D-577).
@@ -455,67 +606,77 @@ class CardClassifications:
         The run takes the boxes of the media it finished back from its journal, and the worker
         scores only the other media, so a medium that an import added since the cut is scored
         and a finished one never twice. A run that finds another run holding the hardware waits
-        Queued behind it (D-255).
+        Queued behind it (D-255). A second press of «Reintentar» changes nothing once the run's
+        latest record says that it goes on or ended, whatever its row still shows (D-833).
 
         Args:
             run: The Interrupted run.
             member: The person who retries it, who signs the record of its new start.
 
         Raises:
-            ValueError: When the run used no current or named detector, which the worker runs.
+            UnknownIdentifierError: When the detector was removed, or its files are missing or
+                damaged on this computer. The run then stays Interrupted for a later retry.
         """
-        latest, stored = self._stored(run)
-        detector = self._detector_of_stored(run, stored)
-        model = self._ports.model_files.runnable(detector.model)
-        media = self._media_for(stored.sent_sequences)
-        kept = self._finished_media(run, media)
-        paths = media_to_resume([medium.path for medium in media], kept)
-        waits = bool(self._runs or self._queued)
-        body = stored.model_copy(
+        latest, stored = self._records.latest(run)
+        if stored.state is not InferenceRunState.INTERRUPTED:
+            return
+        now = self._ports.clock.now()
+        waits = self._is_held()
+        continued = self._rebuilt(latest, stored, member)
+        continued.body = stored.model_copy(
             update={
                 "state": InferenceRunState.QUEUED if waits else InferenceRunState.RUNNING,
-                "started_at": None if waits else self._ports.clock.now(),
+                "started_at": None if waits else now,
                 "ended_at": None,
                 "stop_reason": None,
                 "covered_sequences": (),
-                "media_not_read": sum(
-                    isinstance(message, MediumUnread) for message in kept.values()
-                ),
+                "media_not_read": continued.unread,
             }
         )
-        record = self._record("InferenceRun", member, body, superseded=RecordId(latest))
-        self._ports.outbox.append(record)
-        started = _Run(
-            latest=record,
-            body=body,
+        record = self._record("InferenceRun", member, continued.body, superseded=latest)
+        # The record goes out before the list resumes the task, because the resume takes away the
+        # mark of the person's retry. A refused save thus leaves the mark for the next look.
+        self._records.save(record)
+        continued.latest = RecordId(record.identifier)
+        self._join(continued)
+
+    def _rebuilt(self, latest: RecordId, stored: InferenceRunBody, author: PersonId) -> LineRun:
+        """Give a run of the module's file as the line holds it, with what its journal kept.
+
+        Args:
+            latest: The run's latest record.
+            stored: The body of that record.
+            author: The person who signs the run's next records.
+
+        Returns:
+            The run, whose sheet lists only the media that the journal lacks.
+
+        Raises:
+            UnknownIdentifierError: When the detector was removed since, or its files are missing
+                or damaged on this computer.
+        """
+        run = stored.id
+        detector = self._detector_of_stored(run, stored)
+        model = self._runnable(detector.model)
+        media = {medium.path: medium for medium in self._media.of(stored.sent_sequences)}
+        kept = self._journals.finished_media(run, media)
+        rebuilt = LineRun(
+            latest=latest,
+            body=stored,
             detector=detector,
             categories=model.categories,
-            author=member,
-            progress=self._ports.work.start(
-                TaskKind.INFERENCE, member, len(media), HardwareUse.LONG_RUN
+            author=author,
+            sheet=sheet_of(
+                JobKind.RESUME, stored, detector, model, media_to_resume(list(media), kept)
             ),
-            sheet=JobSheet.create(
-                JobKind.RESUME,
-                str(run),
-                list(model.weights),
-                paths,
-                dataclasses.replace(model.settings, brighter_copy=stored.uses_brighter_copy),
-            ),
-            media={medium.path: medium for medium in media},
-            journal=self._journal_of(run),
+            media=media,
+            task=self._tasks.task_to_resume(run),
         )
-        self._keep_task(run, started.progress.task)
-        for message in kept.values():
-            if isinstance(message, Detected):
-                self._detected(started, message)
-            else:
-                self._advance(started, message.medium, read=False)
-        if waits:
-            self._queued.append(started)
-        else:
-            self._send(started)
+        for result in kept.values():
+            rebuilt.take_in(result)
+        return rebuilt
 
-    def _detector_of_stored(self, run: InferenceRunId, stored: InferenceRunBody) -> _Detector:
+    def _detector_of_stored(self, run: InferenceRunId, stored: InferenceRunBody) -> LineDetector:
         """Give the detector that a stored run ran, picked as the run picked it at its start."""
         facts = {use.model: self._store.facts(use.model) for use in stored.model_uses}
         chosen = run_detector(
@@ -524,19 +685,7 @@ class CardClassifications:
         if chosen is None:
             problem = f"run {run} used no current or named detector, the kind that the core sends"
             raise ValueError(problem)
-        return _detector_of(facts[chosen])
-
-    def _finished_media(
-        self, run: InferenceRunId, media: Sequence[_Medium]
-    ) -> dict[Path, Detected | MediumUnread]:
-        """Give the first journal result of each medium of the run that the journal holds."""
-        # The set is built once, since a run over a survey holds 100,000 media and as many lines.
-        listed = {medium.path for medium in media}
-        kept: dict[Path, Detected | MediumUnread] = {}
-        for message in self._journalled(run):
-            if message.medium in listed:
-                kept.setdefault(message.medium, message)
-        return kept
+        return LineDetector.of(facts[chosen])
 
     def deliver(self) -> None:
         """Turn every queued result of the worker into progress, and each end into records."""
@@ -550,139 +699,77 @@ class CardClassifications:
             if run is None:
                 continue
             if isinstance(message, Ended):
-                del self._runs[message.subject]
-                # A cancelled run wrote its end when the person cancelled it (D-570).
-                if not run.closed:
-                    self._end(run, message)
-                self._send_next()
+                run.ended = message
+                self._go_on()
             elif run.closed:
                 continue
-            elif isinstance(message, Detected):
-                self._journal(run, message)
-                self._detected(run, message)
-            elif isinstance(message, MediumUnread):
-                self._journal(run, message)
-                self._advance(run, message.medium, read=False)
+            elif isinstance(message, Detected | MediumUnread):
+                self._take_result(run, message)
 
-    def _owed(self) -> dict[SequenceId, PersonId]:
-        # An update that changes the module's tables replaces its file, which loses the taken
-        # marks; the replay then marks the sequences that still wait as owed again (S2 of
-        # D-1061). The replayed InferenceRun records list each sequence that a run took, so a
-        # sequence sent to a run never runs twice (D-833, C52 of D-1079). A sequence withdrawn
-        # from annotation is owed no run, whichever record came first (D-302).
-        rows = self._own.connection.execute(
-            "SELECT sequence, grouped_by FROM classification_owed WHERE taken = 0"
-            " AND sequence NOT IN (SELECT sequence FROM run_sequence)"
-            " AND sequence NOT IN (SELECT sequence FROM withdrawn_sequence)"
-        ).fetchall()
-        return {
-            SequenceId(uuid.UUID(str(sequence))): PersonId(uuid.UUID(str(author)))
-            for sequence, author in rows
-        }
+    def _launch(self, launch: Launch, continues: LineRun | None = None) -> InferenceRunId:
+        """Record a new run, then send its sheet or let it wait for its turn.
 
-    def _keep_task(self, run: InferenceRunId, task: TaskId) -> None:
-        # No record carries the shell's task of a run, so this file keeps it (UC-14 main.4).
-        with self._own.transaction() as connection:
-            connection.execute(
-                "INSERT OR REPLACE INTO run_task VALUES (?, ?)", (str(run), str(task))
-            )
+        Args:
+            launch: What the run needs.
+            continues: The run of this line that the new one takes the place of, or None.
 
-    def _take(self, owed: Iterable[SequenceId]) -> None:
-        # The sequences are taken before their run's record goes out, so a cut between the two
-        # leaves them without a result rather than with two runs; an annotator's computer then
-        # finds their proposals when she opens them (D-255).
-        with self._own.transaction() as connection:
-            connection.executemany(
-                "UPDATE classification_owed SET taken = 1 WHERE sequence = ?",
-                [(str(sequence),) for sequence in owed],
-            )
-
-    def _media_of(self, owed: Mapping[SequenceId, PersonId]) -> dict[CardId, list[_Medium]]:
-        found: dict[CardId, list[_Medium]] = defaultdict(list)
-        for medium, card in self._media_with_cards(owed):
-            found[card].append(medium)
-        return found
-
-    def _media_for(self, sequences: Iterable[SequenceId]) -> list[_Medium]:
-        return [medium for medium, _ in self._media_with_cards(sequences)]
-
-    def _media_with_cards(self, sequences: Iterable[SequenceId]) -> list[tuple[_Medium, CardId]]:
-        # The media come in the order of their paths whatever the order of the sequences, so every
-        # sheet of a run lists them in one fixed order and the worker scores them the same way each
-        # time (UR5 of docs/design/models-and-datasets.md).
-        found: list[tuple[_Medium, CardId]] = []
-        for sequence in sequences:
-            rows = self._own.connection.execute(
-                "SELECT id, card, store_path FROM imported_medium WHERE sequence = ?"
-                " ORDER BY store_path",
-                (str(sequence),),
-            ).fetchall()
-            for medium, card, store_path in rows:
-                path = joined(self._ports.media_store, str(store_path))
-                # A cancelled import removes the copies of the files it took back, so only the
-                # media whose copy stays in the store are sent (UC-14 V15).
-                if path.is_file():
-                    found.append(
-                        (
-                            _Medium(MediaId(uuid.UUID(str(medium))), sequence, path),
-                            CardId(uuid.UUID(str(card))),
-                        )
-                    )
-        return sorted(found, key=lambda item: str(item[0].path))
-
-    def _launch(self, launch: _Launch) -> InferenceRunId:
+        Returns:
+            The new run.
+        """
         if not launch.media:
             return self._end_unrun(launch)
-        model = self._ports.model_files.runnable(launch.detector.model)
+        now = self._ports.clock.now()
+        model = self._runnable(launch.detector.model)
         run = InferenceRunId(uuid.uuid4())
-        # A recompute is a quick request: the worker takes it ahead of a long run, which keeps
-        # its place, so it never waits for the hardware (S7 of D-1061).
-        hardware = HardwareUse.QUICK_REQUEST if launch.recompute else HardwareUse.LONG_RUN
-        progress = self._ports.work.start(
-            TaskKind.INFERENCE, launch.author, len(launch.media), hardware
-        )
-        self._keep_task(run, progress.task)
-        # The list shows the task Queued while another long run holds the hardware, so the run
-        # waits too, and its sheet goes out when that run ends (UC-33 E8, D-394, D-1079).
-        waits = not launch.recompute and bool(self._runs or self._queued)
-        body = self._new_body(
-            launch,
+        # A long run waits while another one holds the hardware, and its sheet goes out when that
+        # run ends (UC-33 E8, D-394, D-1079). A recompute is a quick request: the worker takes it
+        # ahead of a long run, which keeps its place, so it never waits (S7 of D-1061).
+        waits = not launch.recompute and self._is_held()
+        body = launch.first_body(
             run,
             state=InferenceRunState.QUEUED if waits else InferenceRunState.RUNNING,
-            started_at=None if waits else self._ports.clock.now(),
+            started_at=None if waits else now,
         )
         record = self._record("InferenceRun", launch.author, body)
-        self._ports.outbox.append(record)
-        settings = dataclasses.replace(
-            model.settings,
-            lowest_score=lowest_score_for(model.settings.lowest_score, launch.threshold),
-            brighter_copy=launch.brighter_copy,
-        )
-        sheet = JobSheet.create(
-            JobKind.RECOMPUTE if launch.recompute else JobKind.INFERENCE,
-            str(run),
-            list(model.weights),
-            [medium.path for medium in launch.media],
-            settings,
-        )
-        started = _Run(
-            latest=record,
-            body=body,
-            detector=launch.detector,
-            categories=model.categories,
-            author=launch.author,
-            progress=progress,
-            sheet=sheet,
-            media={medium.path: medium for medium in launch.media},
-            journal=self._journal_of(run),
-        )
-        if waits:
-            self._queued.append(started)
+        if continues is None:
+            self._records.save(record)
         else:
-            self._send(started)
+            # One act writes both records, so a refused save leaves the old run at its work and
+            # never ends it with no run in its place (UC-14 V3.2, D-833).
+            reason = StopReason.CONTINUED_BY_NEW_RUN
+            self._records.save(
+                self._closed(continues, InferenceRunState.FAILED, reason, ()), record
+            )
+        self._join(
+            LineRun(
+                latest=RecordId(record.identifier),
+                body=body,
+                detector=launch.detector,
+                categories=model.categories,
+                author=launch.author,
+                sheet=sheet_of(
+                    JobKind.RECOMPUTE if launch.recompute else JobKind.INFERENCE,
+                    body,
+                    launch.detector,
+                    model,
+                    [medium.path for medium in launch.media],
+                ),
+                media={medium.path: medium for medium in launch.media},
+            )
+        )
+        if continues is not None:
+            self._let_go(continues)
         return run
 
-    def _end_unrun(self, launch: _Launch) -> InferenceRunId:
+    def _join(self, run: LineRun) -> None:
+        """Let a run whose record is out wait for its turn, or send its sheet at once."""
+        if run.body.state is InferenceRunState.QUEUED:
+            self._queued.append(run)
+            self._tasks.show(run)
+        else:
+            self._send(run)
+
+    def _end_unrun(self, launch: Launch) -> InferenceRunId:
         """Record a run that has no medium for the worker as Finished at once, covering nothing.
 
         The core sends the worker no classifier yet, so a run whose detector holds a result
@@ -693,144 +780,135 @@ class CardClassifications:
         """
         run = InferenceRunId(uuid.uuid4())
         now = self._ports.clock.now()
-        body = self._new_body(
-            launch, run, state=InferenceRunState.FINISHED, started_at=now, ended_at=now
+        body = launch.first_body(
+            run, state=InferenceRunState.FINISHED, started_at=now, ended_at=now
         )
-        self._ports.outbox.append(self._record("InferenceRun", launch.author, body))
+        self._records.save(self._record("InferenceRun", launch.author, body))
         return run
 
-    def _new_body(
-        self,
-        launch: _Launch,
-        run: InferenceRunId,
-        *,
-        state: InferenceRunState,
-        started_at: dt.datetime | None,
-        ended_at: dt.datetime | None = None,
-    ) -> InferenceRunBody:
-        """Give the body of a new run's first record, which covers no sequence yet."""
-        return InferenceRunBody(
-            id=run,
-            state=state,
-            started_at=started_at,
-            ended_at=ended_at,
-            stop_reason=None,
-            media_not_read=0,
-            cards=launch.cards,
-            sent_sequences=tuple(sorted({medium.sequence for medium in launch.media}, key=str)),
-            covered_sequences=(),
-            started_by=launch.started_by,
-            model_uses=launch.uses,
-            batch=launch.batch,
-            deployments=launch.deployments,
-            survey=launch.survey,
-            uses_usual_settings=not launch.recompute,
-            uses_brighter_copy=launch.brighter_copy,
-        )
+    def _is_held(self) -> bool:
+        """Tell whether a new long run waits, for the run at work or for its turn in the line."""
+        return self._is_working() or bool(self._queued)
 
-    def _send(self, run: _Run) -> None:
+    def _is_working(self) -> bool:
+        return any(run.ended is None for run in self._runs.values())
+
+    def _send(self, run: LineRun) -> None:
+        """Send the sheet of a run that its record already shows Running.
+
+        A worker whose program cannot start gives no end, so the run ends here at once with its
+        reason, and the runs behind it wait for no one (UC-33 E3).
+        """
         self._runs[str(run.body.id)] = run
-        self._ports.worker.submit(run.sheet)
+        self._tasks.show(run)
+        try:
+            self._ports.worker.submit(run.sheet)
+        except OSError as problem:
+            _LOG.warning("The models worker did not start: %s", type(problem).__name__)
+            run.ended = Ended(
+                subject=run.sheet.subject, outcome=JobOutcome.FAILED, reason=WORKER_NOT_STARTED
+            )
+            self._on_its_own("The end of a run", partial(self._record_end, run))
+
+    def _go_on(self) -> None:
+        """Record each end that the worker gave, then send the next run, whatever failed before.
+
+        The worker is free once it gave a run's end. An end that cannot be saved yet, such as on
+        a full disk, therefore keeps no other run waiting, and the next look records it. The same
+        look repeats what the list of background work refused.
+        """
+        for run in list(self._runs.values()):
+            self._on_its_own("The end of a run", partial(self._record_end, run))
+        self._tasks.repeat_refused()
+        self._send_next()
+
+    @staticmethod
+    def _on_its_own(what: str, step: Callable[[], None]) -> bool:
+        """Run a step for one run, so its failure keeps no other run from its own step.
+
+        Args:
+            what: What the step does, as the log names it.
+            step: The step, which the next look takes again after a failure.
+
+        Returns:
+            Whether the step was taken.
+        """
+        try:
+            step()
+        # pylint: disable-next=broad-exception-caught  # The next look takes any failed step again.
+        except Exception as failure:  # noqa: BLE001  # The next look takes any failed step again.
+            _LOG.warning("%s waits for a later look: %s", what, type(failure).__name__)
+            return False
+        return True
+
+    def _record_end(self, run: LineRun) -> None:
+        """Take a run out of the line once the worker ended it and its records say so."""
+        if run.ended is None:
+            return
+        # A cancelled run wrote its end when the person cancelled it (D-570).
+        if not run.closed:
+            self._end(run, run.ended)
+        del self._runs[str(run.body.id)]
+        # Only now, because a run whose end was never saved needs its journal after a restart.
+        self._journals.discard(run.body.id)
 
     def _send_next(self) -> None:
         """Send the sheet of the run that waited longest, once no run holds the hardware.
 
-        Long runs keep their order of arrival in the queue of heavy tasks (S7 of D-1061).
+        Long runs keep their order of arrival in the queue of heavy tasks (S7 of D-1061). A run
+        leaves the queue only once its record is saved, so a refused save loses no run.
         """
-        while self._queued and not self._runs:
-            run = self._queued.popleft()
-            run.progress = self._ports.work.resume(run.progress.task)
+        while self._queued and not self._is_working():
+            run = self._queued[0]
             # A person may cancel a waiting run in the list. Its run then ends at once, before
-            # the worker sees its sheet, and keeps no unit (UC-50 V1.2, D-570). A retried run
-            # keeps the units that its journal gave back.
-            if not run.progress.advance(run.done):
-                self._ports.outbox.append(
-                    self._closed(run, InferenceRunState.FAILED, StopReason.CANCELLED, ())
-                )
-                run.progress.stopped()
-                run.journal.unlink(missing_ok=True)
+            # the worker sees its sheet, and keeps no unit (UC-50 V1.2, D-570).
+            if self._tasks.is_cancelled(run):
+                self._end_in_line(run, StopReason.CANCELLED, run.author)
                 continue
-            run.body = run.body.model_copy(
+            running = run.body.model_copy(
                 update={"state": InferenceRunState.RUNNING, "started_at": self._ports.clock.now()}
             )
-            run.latest = self._record(
-                "InferenceRun", run.author, run.body, superseded=RecordId(run.latest.identifier)
-            )
-            self._ports.outbox.append(run.latest)
+            record = self._record("InferenceRun", run.author, running, superseded=run.latest)
+            self._records.save(record)
+            self._queued.popleft()
+            # The run's end record copies this body, so the report keeps when it started (UC-40).
+            run.body = running
+            run.latest = RecordId(record.identifier)
             self._send(run)
 
-    def _detected(self, run: _Run, message: Detected) -> None:
-        medium = run.media.get(message.medium)
-        if medium is not None:
-            for found in message.boxes:
-                run.boxes[medium.sequence, found.category].append(_proposed(medium, found))
-        self._advance(run, message.medium, read=True)
-
-    def _advance(self, run: _Run, path: Path, *, read: bool) -> None:
-        medium = run.media.get(path)
-        if medium is None:
-            return
-        run.done += 1
-        if read:
-            run.read.add(medium.sequence)
-        else:
-            run.unread += 1
+    def _take_result(self, run: LineRun, result: Detected | MediumUnread) -> None:
+        run.take_in(result)
+        # The run keeps the result first, since a full disk may refuse the journal's line, and a
+        # retry after a cut then only scores that medium again (QA-4).
+        self._journals.append(run.body.id, result)
         # A person may cancel the task in the list; the worker then stops at its next medium,
         # and the run writes no proposal (UC-50 E2, D-570).
-        if not run.progress.advance(run.done) and not run.stopping:
+        if not run.report() and not run.stopping:
             run.stopping = True
             self._ports.worker.stop(run.body.id)
 
-    def _journal(self, run: _Run, message: Detected | MediumUnread) -> None:
-        """Append one result to the run's journal, so a power cut loses no finished medium."""
-        run.journal.parent.mkdir(parents=True, exist_ok=True)
-        with run.journal.open("a", encoding="utf-8") as journal:
-            journal.write(message.model_dump_json() + "\n")
-
-    def _journalled(self, run: InferenceRunId) -> list[Detected | MediumUnread]:
-        """Read the results that a run's journal holds, in the order the worker sent them.
-
-        A line that cannot be read ends the list: a power cut may leave the last line half
-        written, and the worker then scores that medium again (D-577).
-        """
-        journal = self._journal_of(run)
-        if not journal.is_file():
-            return []
-        found: list[Detected | MediumUnread] = []
-        for line in journal.read_text(encoding="utf-8").splitlines():
-            try:
-                message = FROM_WORKER.validate_json(line)
-            except ValidationError:
-                break
-            if isinstance(message, Detected | MediumUnread):
-                found.append(message)
-        return found
-
-    def _end(self, run: _Run, ended: Ended) -> None:
+    def _end(self, run: LineRun, ended: Ended) -> None:
         now = self._ports.clock.now()
-        run.journal.unlink(missing_ok=True)
         if ended.outcome is JobOutcome.FINISHED and not run.stopping:
             proposals = [
-                self._record("Proposal", run.author, body) for body in _proposals(run, now)
+                self._record("Proposal", run.author, body) for body in proposals_of(run, now)
             ]
             covered = tuple(sorted(run.read, key=str))
             closing = self._closed(run, InferenceRunState.FINISHED, None, covered)
-            self._ports.outbox.append(*proposals, closing)
-            run.progress.finish()
+            self._records.save(*proposals, closing)
+            self._tasks.end(run, finished)
             return
         # The record keeps the enumeration's value, which the queries of UC-33 and UC-40 read
         # back. A job that fails after its start cannot continue (UC-33 E3), and the list keeps
         # the worker's own words, where a person reads why (C8 of D-1066).
         reason = StopReason.CANCELLED if run.stopping else StopReason.CANNOT_CONTINUE
-        self._ports.outbox.append(self._closed(run, InferenceRunState.FAILED, reason, ()))
-        if run.stopping:
-            run.progress.stopped()
-        else:
-            run.progress.fail(ended.reason or str(ended.outcome))
+        self._records.save(self._closed(run, InferenceRunState.FAILED, reason, ()))
+        end = stopped if run.stopping else failed(ended.reason or str(ended.outcome))
+        self._tasks.end(run, end)
 
     def _closed(
         self,
-        run: _Run,
+        run: LineRun,
         state: InferenceRunState,
         reason: StopReason | None,
         covered: tuple[SequenceId, ...],
@@ -850,63 +928,8 @@ class CardClassifications:
             "InferenceRun",
             run.author if author is None else author,
             body,
-            superseded=RecordId(run.latest.identifier),
+            superseded=run.latest,
         )
-
-    def _stored(self, run: InferenceRunId) -> tuple[uuid.UUID, InferenceRunBody]:
-        """Read a run's latest record from the module's file, as its body and its identifier."""
-        row = self._own.connection.execute(
-            "SELECT state, period, stop_reason, uses_usual_settings, uses_brighter_copy,"
-            " media_not_read, batch, deployments, survey, cards, covered_sequences, started_by,"
-            " record FROM inference_run WHERE id = ?",
-            (str(run),),
-        ).fetchone()
-        if row is None:
-            # The caller chose the run from the runs listed (P2), so the local API answers 404.
-            message = f"no inference run {run}"
-            raise UnknownIdentifierError(message)
-        uses = self._own.connection.execute(
-            "SELECT model, role, untested_when_run, detection_threshold FROM model_use"
-            " WHERE inference_run = ? ORDER BY model",
-            (str(run),),
-        ).fetchall()
-        sent = self._own.connection.execute(
-            "SELECT sequence FROM run_sequence WHERE inference_run = ? ORDER BY sequence",
-            (str(run),),
-        ).fetchall()
-        period = None if row[1] is None else json.loads(str(row[1]))
-        body = InferenceRunBody(
-            id=run,
-            state=InferenceRunState(str(row[0])),
-            started_at=None if period is None else dt.datetime.fromisoformat(period["start"]),
-            ended_at=None
-            if period is None or period["end"] is None
-            else dt.datetime.fromisoformat(period["end"]),
-            stop_reason=None if row[2] is None else StopReason(str(row[2])),
-            media_not_read=int(row[5]),
-            cards=tuple(CardId(uuid.UUID(card)) for card in json.loads(str(row[9]))),
-            sent_sequences=tuple(SequenceId(uuid.UUID(str(seq[0]))) for seq in sent),
-            covered_sequences=tuple(SequenceId(uuid.UUID(seq)) for seq in json.loads(str(row[10]))),
-            started_by=None if row[11] is None else PersonId(uuid.UUID(str(row[11]))),
-            model_uses=tuple(
-                ModelUseBody(
-                    model=ModelId(uuid.UUID(str(model))),
-                    role=ModelUseRole(str(role)),
-                    untested_when_run=bool(untested),
-                    detection_threshold=None if threshold is None else float(threshold),
-                )
-                for model, role, untested, threshold in uses
-            ),
-            batch=None if row[6] is None else BatchId(uuid.UUID(str(row[6]))),
-            deployments=tuple(DeploymentId(uuid.UUID(d)) for d in json.loads(str(row[7]))),
-            survey=None if row[8] is None else SurveyId(uuid.UUID(str(row[8]))),
-            uses_usual_settings=bool(row[3]),
-            uses_brighter_copy=bool(row[4]),
-        )
-        return uuid.UUID(str(row[12])), body
-
-    def _journal_of(self, run: InferenceRunId) -> Path:
-        return self._ports.journals / f"{run}.jsonl"
 
     def _record(
         self,
@@ -920,79 +943,13 @@ class CardClassifications:
             record_type=record_type,
             version=RECORD_VERSION,
             author=author,
-            key=self._ports.key,
+            key=self._ports.key(),
             body=_json_body(body),
             superseded_record=superseded,
         )
-
-
-def _again(run: _Run, media: list[_Medium]) -> _Launch:
-    """Give the launch of a run that starts again over other media, with the rest as it was."""
-    body = run.body
-    recompute = not body.uses_usual_settings
-    # A recompute lists its boxes down to the threshold that its person chose, which the run's
-    # use of the detector keeps (UC-02 V16).
-    chosen = next(use for use in body.model_uses if use.model == run.detector.model)
-    return _Launch(
-        run.author,
-        run.detector,
-        media,
-        body.model_uses,
-        body.cards,
-        started_by=body.started_by,
-        batch=body.batch,
-        deployments=body.deployments,
-        survey=body.survey,
-        recompute=recompute,
-        brighter_copy=body.uses_brighter_copy,
-        threshold=chosen.detection_threshold if recompute else None,
-    )
-
-
-def _detector_of(facts: ModelFacts) -> _Detector:
-    """Give a detector of the module's file as a run reads it."""
-    return _Detector(
-        job=min(facts.jobs, key=str),
-        model=facts.id,
-        untested=facts.untested,
-        detection_threshold=facts.detection_threshold,
-        mapping=facts.mapping,
-    )
 
 
 def _json_body(body: FrozenModel) -> dict[str, JsonValue]:
     """Give a body's JSON form, which a record carries and a reading model reads back."""
     written: dict[str, JsonValue] = json.loads(body.model_dump_json())
     return written
-
-
-def _proposed(medium: _Medium, found: DetectedBox) -> ProposedBox:
-    return ProposedBox(medium=medium.id, box=found.box, score=found.score)
-
-
-def _proposals(run: _Run, now: dt.datetime) -> list[ProposalBody]:
-    """Give one proposal per sequence and category that the detector found, in a fixed order."""
-    proposals: list[ProposalBody] = []
-    for (sequence, category), boxes in sorted(
-        run.boxes.items(), key=lambda item: (str(item[0][0]), item[0][1])
-    ):
-        name = run.categories[category] if category < len(run.categories) else str(category)
-        ordered = tuple(sorted(boxes, key=lambda box: (-box.score, str(box.medium))))
-        proposals.append(
-            ProposalBody(
-                # One proposal per run, sequence and category, so its identifier follows from
-                # the three and a repeated end writes the same proposal.
-                id=ObservationId(uuid.uuid5(run.body.id, f"{sequence}/{category}")),
-                sequence=sequence,
-                field=run.detector.job,
-                value=run.detector.mapping.get(name),
-                model_category=name,
-                classification_probability=ordered[0].score,
-                classification_timestamp=now,
-                proposed_by=run.detector.model,
-                inference_run=run.body.id,
-                boxes=ordered,
-                names_sensitive_species=0,
-            )
-        )
-    return proposals

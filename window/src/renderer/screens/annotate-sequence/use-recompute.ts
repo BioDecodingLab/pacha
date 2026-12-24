@@ -226,7 +226,7 @@ export function useRecompute(
       settings,
     });
     if (result.outcome !== CallOutcome.Done) {
-      // The core answers 404 for a missing detector or missing media, which the words of the
+      // The core answers 404 without a detector, its files or the photos, which the words of the
       // canvas for 404, about a batch, would not say.
       return refuse(
         result.outcome === CallOutcome.Refused && result.refusal.status === 404

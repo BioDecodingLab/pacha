@@ -40,6 +40,17 @@ def current_detector(world: ModelsWorld, threshold: float = 0.2) -> ModelId:
     return detector
 
 
+def change_current(world: ModelsWorld, detector: ModelId) -> None:
+    """Make another detector the current one of the one job, as an expert does in UC-26.
+
+    Args:
+        world: The world of the test, which has a current detector already.
+        detector: The detector that takes its place.
+    """
+    with world.own.transaction() as connection:
+        connection.execute("UPDATE job_setting SET current_model = ?", (str(detector),))
+
+
 def request_over(imported: ImportedCard) -> InferenceRequest:
     """Ask for a run over the imported card."""
     scope = EMPTY_SCOPE.model_copy(update={"cards": frozenset({imported.card})})

@@ -185,7 +185,8 @@ export const RECOMPUTE_TEXTS = {
   cancel: 'Cancelar',
   confirm: 'Recalcular',
   refused: 'No se pudo pedir el recálculo.',
-  missing: 'No hay un detector en uso o esta computadora no tiene las fotos de esta secuencia.',
+  missing:
+    'PACHA no puede recalcular en esta computadora: no hay un detector en uso, faltan o están dañados los archivos del detector, o no están las fotos de esta secuencia.',
   running: 'Recalculando las propuestas…',
   found: 'El recálculo terminó. Cada propuesta nueva dice con qué umbral e imagen se hizo.',
   nothing: 'El recálculo terminó sin propuestas nuevas.',

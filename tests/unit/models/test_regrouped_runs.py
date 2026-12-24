@@ -6,12 +6,15 @@ in its own folder, over the real SQLite file of Models and datasets and a fake w
 
 import dataclasses
 import json
+import sqlite3
 import uuid
 from collections import defaultdict
 from pathlib import Path
 
 import pytest
 
+from pacha.desktop_shell.work import ShellTaskProgress
+from pacha.models.errors import InferenceRunNotCancellable
 from pacha.models.run_bodies import InferenceRunBody, ModelUseBody
 from pacha.models.worker_messages import Ended, JobKind, JobOutcome
 from pacha.shared_kernel.dtos import RecomputeSettings
@@ -40,6 +43,7 @@ from tests.support.classification import (
     add_current_detector,
     card_records,
 )
+from tests.support.file_lock import locked
 from tests.support.inference import (
     EMPTY_SCOPE,
     current_detector,
@@ -47,8 +51,14 @@ from tests.support.inference import (
     request_over,
     request_over_batches,
 )
-from tests.support.models import EXPERT, PRACTITIONER
+from tests.support.models import EXPERT, OBSERVATION_TYPE, PRACTITIONER, SPECIES
 from tests.support.models import ModelsWorld as VersionsWorld
+
+
+def _refuse(*_: object) -> None:
+    """Fail as a write to a full disk."""
+    message = "database or disk is full"
+    raise sqlite3.OperationalError(message)
 
 
 def _regroup(
@@ -104,6 +114,14 @@ def _task_state(world: ModelsWorld, run: uuid.UUID) -> TaskState:
     return state
 
 
+def _taken(world: ModelsWorld, sequence: SequenceId) -> bool:
+    """Tell whether the module's file marks a sequence as owed no more run."""
+    ((taken,),) = world.own.connection.execute(
+        "SELECT taken FROM classification_owed WHERE sequence = ?", (str(sequence),)
+    ).fetchall()
+    return bool(taken)
+
+
 def _ended_for(body: InferenceRunBody, reason: StopReason) -> bool:
     return (body.state, body.stop_reason) == (InferenceRunState.FAILED, reason)
 
@@ -122,10 +140,7 @@ def test_a_run_that_works_over_a_regrouped_sequence_starts_again(tmp_path: Path)
         world.classifications.start_owed()
 
         old, again, third = _runs(world).values()
-        taken = world.own.connection.execute(
-            "SELECT taken FROM classification_owed WHERE sequence = ?", (str(new),)
-        ).fetchall()
-        assert [tuple(row) for row in taken] == [(1,)]
+        assert _taken(world, new)
         assert _ended_for(old, StopReason.CONTINUED_BY_NEW_RUN)
         assert world.fake_worker.stopped == [old.id]
         assert set(again.sent_sequences) == {kept, new}
@@ -193,6 +208,156 @@ def test_a_run_whose_sequences_all_left_ends_and_no_run_takes_its_place(tmp_path
         assert _ended_for(old, StopReason.MEDIA_MISSING_OR_CHANGED)
         assert _authors(world)[old.id] == {world.author}
         assert not started
+
+
+def test_a_restart_that_a_full_disk_refuses_leaves_the_run_at_work_and_comes_at_a_later_look(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with ModelsWorld.open(tmp_path) as world:
+        add_current_detector(world.own)
+        card = world.import_here([2, 2])
+        world.classifications.start_owed()
+        kept, gone = card.sequences
+        new, records = _regroup(world, card, gone)
+        world.outbox.append(*records)
+        keep = world.outbox.append
+
+        def refuse_a_new_run(*act: Record) -> None:
+            if any(record.superseded_record is None for record in act):
+                _refuse()
+            keep(*act)
+
+        with monkeypatch.context() as disk:
+            disk.setattr(world.outbox, "append", refuse_a_new_run)
+            with pytest.raises(sqlite3.OperationalError):
+                world.classifications.start_owed()
+        assert [run.state for run in _runs(world).values()] == [InferenceRunState.RUNNING]
+        assert not world.fake_worker.stopped
+
+        world.classifications.start_owed()
+
+        old, again = _runs(world).values()
+        assert _ended_for(old, StopReason.CONTINUED_BY_NEW_RUN)
+        assert set(again.sent_sequences) == {kept, new}
+
+
+def test_a_restart_whose_row_the_file_refuses_is_the_one_run_over_the_new_sequence(
+    tmp_path: Path,
+) -> None:
+    # The new sequence still reads as owed, and no row says that a run already takes it (D-833).
+    with ModelsWorld.open(tmp_path) as world:
+        add_current_detector(world.own)
+        card = world.import_here([2])
+        world.classifications.start_owed()
+        new, records = _regroup(world, card, card.sequences[0])
+        world.outbox.append(*records)
+
+        with locked(world.own), pytest.raises(sqlite3.OperationalError):
+            world.classifications.start_owed()
+        world.classifications.start_owed()
+
+        old, again = _runs(world).values()
+        assert _ended_for(old, StopReason.CONTINUED_BY_NEW_RUN)
+        assert again.sent_sequences == (new,)
+        assert _taken(world, new)
+        # The file still shows the old run Running, so the report offers its cancel (D-835).
+        with pytest.raises(InferenceRunNotCancellable):
+            world.classifications.cancel(old.id, world.author)
+
+
+def test_two_runs_that_a_regrouping_joins_start_one_again_while_the_file_refuses_its_row(
+    tmp_path: Path,
+) -> None:
+    with ModelsWorld.open(tmp_path) as world:
+        add_current_detector(world.own)
+        cards = []
+        for _ in range(2):
+            cards.append(world.import_here([1]))
+            world.classifications.start_owed()
+        both = dataclasses.replace(cards[0], records=cards[0].records + cards[1].records)
+        new, records = _regroup(world, both, cards[0].sequences[0], cards[1].sequences[0])
+        world.outbox.append(*records)
+
+        with locked(world.own), pytest.raises(sqlite3.OperationalError):
+            world.classifications.start_owed()
+
+        assert len([run for run in _runs(world).values() if new in run.sent_sequences]) == 1
+
+
+def test_a_run_of_a_replaced_detector_starts_again_beside_a_run_of_the_one_in_use(
+    tmp_path: Path,
+) -> None:
+    # The models in use run on the regrouped sequences, and so does the run in progress (UC-14
+    # V3.2, V8.2).
+    with VersionsWorld.open(tmp_path) as world:
+        replaced = current_detector(world)
+        species, comparison = (world.classifier(replaced, name) for name in ("Andes", "Global"))
+        world.choose_current(species, job=SPECIES, comparison=comparison)
+        card = world.import_card([2])
+        world.service.start_inference_run(PRACTITIONER, request_over(card))
+        in_use = world.detector("Other detector", size="MDV6-yolov9-c")
+        with world.own.transaction() as connection:
+            connection.execute(
+                "UPDATE job_setting SET current_model = ? WHERE job = ?",
+                (str(in_use), str(OBSERVATION_TYPE)),
+            )
+        new, records = _regroup(world, card, card.sequences[0])
+
+        world.outbox.append(*records)
+        world.runs.start_owed()
+        # One look starts both runs, and a later one adds none.
+        world.runs.start_owed()
+
+        again, own = [run for run in _runs(world).values() if new in run.sent_sequences]
+        # Nobody chose the replaced detector for the new run, yet it runs in place of the current
+        # one, so the record gives it the role of a named model (CH11).
+        assert {use.model: use.role for use in again.model_uses} == {
+            replaced: ModelUseRole.NAMED,
+            species: ModelUseRole.CURRENT,
+            comparison: ModelUseRole.COMPARISON,
+        }
+        assert {use.model: use.role for use in own.model_uses} == {in_use: ModelUseRole.CURRENT}
+
+
+def test_a_regrouped_run_whose_detector_lost_its_files_starts_again_once_they_are_back(
+    tmp_path: Path,
+) -> None:
+    with ModelsWorld.open(tmp_path) as world:
+        add_current_detector(world.own)
+        card = world.import_here([2, 2])
+        world.classifications.start_owed()
+        kept, gone = card.sequences
+        new, records = _regroup(world, card, gone)
+        weights = world.files.weights.pop(DETECTOR)
+        world.outbox.append(*records)
+        assert not world.classifications.start_owed()
+        assert [run.state for run in _runs(world).values()] == [InferenceRunState.RUNNING]
+
+        world.files.weights[DETECTOR] = weights
+        world.classifications.start_owed()
+
+        old, again = _runs(world).values()
+        assert _ended_for(old, StopReason.CONTINUED_BY_NEW_RUN)
+        assert set(again.sent_sequences) == {kept, new}
+
+
+def test_a_cancelled_run_whose_task_the_list_refuses_to_end_is_not_started_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with ModelsWorld.open(tmp_path) as world:
+        add_current_detector(world.own)
+        card = world.import_here([2, 2])
+        (run,) = world.classifications.start_owed()
+        monkeypatch.setattr(ShellTaskProgress, "stopped", _refuse)
+        world.classifications.cancel(run, world.author)
+        new, records = _regroup(world, card, card.sequences[0])
+
+        world.outbox.append(*records)
+        world.classifications.start_owed()
+
+        cancelled, own = _runs(world).values()
+        assert _ended_for(cancelled, StopReason.CANCELLED)
+        assert own.sent_sequences == (new,)
 
 
 def _restarted_as_the_person_asked(world: VersionsWorld, card: ImportedCard) -> SequenceId:

@@ -13,7 +13,6 @@ from typing import NoReturn
 
 from pacha.models.datasets import DatasetSettings, ScopeContent
 from pacha.models.ports import ScopedSequences
-from pacha.models.runs import RunOrder
 from pacha.shared_kernel.dtos import (
     BackupHeld,
     DatasetRequest,
@@ -25,11 +24,9 @@ from pacha.shared_kernel.dtos import (
 from pacha.shared_kernel.enumerations import Role
 from pacha.shared_kernel.identifiers import (
     FieldValueId,
-    InferenceRunId,
     ModelId,
     ObservationFieldId,
     PersonId,
-    SequenceId,
 )
 from pacha.shared_kernel.views import OwnerFile, SearchView
 
@@ -84,9 +81,9 @@ class ModelsPartsNotBuilt:
     that build their adapters and read the views of Synchronisation and membership and of
     Annotation (D-1038). Task MD-VALUES serves ``JobValues``, task MD-HARDWARE serves
     ``HardwareFit``, and task MD-FILES serves ``CloudFiles.file_size`` with the other methods of
-    ``CloudFiles``. No task yet gives the running core the models worker that ``ModelTimings``
-    needs. Until then each call raises NotImplementedError, which the local API answers as an
-    operation that its task has not built (501).
+    ``CloudFiles``. Task MD-RUN-READS gives ``ModelTimings`` the core's worker. Until then each
+    call raises NotImplementedError, which the local API answers as an operation that its task has
+    not built (501).
     """
 
     def remove_file(self, model: ModelId) -> None:
@@ -146,7 +143,7 @@ class ModelsPartsNotBuilt:
         not_built("the values of the fields")
 
     def time(self, expert: PersonId, models: Sequence[ModelId]) -> None:
-        """Refuse to time models, since no start-up gives the core the models worker.
+        """Refuse to time models, since no start-up builds the timings over the core's worker.
 
         Args:
             expert: The expert who asks.
@@ -155,7 +152,7 @@ class ModelsPartsNotBuilt:
         Raises:
             NotImplementedError: Always.
         """
-        del expert, models  # No worker runs under the composed core yet.
+        del expert, models  # Task MD-RUN-READS builds the timings.
         not_built("the timing of models")
 
     def has_job(self, job: ObservationFieldId) -> bool:
@@ -206,56 +203,6 @@ class ModelsPartsNotBuilt:
         """
         del scope  # No view of Media, Annotation and the Field register serves the scope.
         not_built("the sequences of a run's scope")
-
-    def readable(self, sequences: Sequence[SequenceId]) -> list[SequenceId]:
-        """Refuse to tell which sequences PACHA can read, since PACHA's start builds no line yet.
-
-        Args:
-            sequences: The sequences.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del sequences  # PACHA's start wires the line of runs with the worker.
-        not_built("the line of inference runs")
-
-    def start(self, order: RunOrder) -> InferenceRunId:
-        """Refuse to start a run, since PACHA's start builds no line of runs yet.
-
-        Args:
-            order: The run.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del order  # PACHA's start wires the line of runs with the worker.
-        not_built("the line of inference runs")
-
-    def cancel(self, run: InferenceRunId, member: PersonId) -> None:
-        """Refuse to cancel a run, since PACHA's start builds no line of runs yet.
-
-        Args:
-            run: The run.
-            member: The person who cancels it.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del run, member  # PACHA's start wires the line of runs with the worker.
-        not_built("the line of inference runs")
-
-    def retry(self, run: InferenceRunId, member: PersonId) -> None:
-        """Refuse to retry a run, since PACHA's start builds no line of runs yet.
-
-        Args:
-            run: The run.
-            member: The person who retries it.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del run, member  # PACHA's start wires the line of runs with the worker.
-        not_built("the line of inference runs")
 
     def settings(self) -> DatasetSettings:
         """Refuse to read the organisation's dataset settings, since no view serves them yet.

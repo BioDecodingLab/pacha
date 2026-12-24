@@ -91,6 +91,14 @@ class SilentSecureStore:
         raise SecretStoreError(self._REFUSAL)
 
 
+NO_COMPUTER_KEY: Final = ComputerKeyId("")
+"""The key of a computer that has founded or joined no organisation, and so holds no key.
+
+A record names its computer's key by the key's fingerprint of 64 hexadecimal digits (D-580), and
+``Record`` refuses this empty text by that pattern. A module reads the trusted time before it
+makes a record, and a module composed without a key gets a clock that refuses, so an act answers
+503 before the key matters."""
+
 BEFORE_A_KEY: Final = NoTrustedTime()
 """The clock of every module but Synchronisation and membership before this computer holds a key.
 

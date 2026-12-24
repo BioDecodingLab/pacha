@@ -316,13 +316,18 @@ class FakeFiles:
     Attributes:
         folder: The folder that holds the invented weights files.
         absent: The models whose weights this computer lacks.
+        damaged: The models whose description on this computer cannot be read.
     """
 
     folder: Path
     absent: set[ModelId] = dataclasses.field(default_factory=set)
+    damaged: set[ModelId] = dataclasses.field(default_factory=set)
 
     def runnable(self, model: ModelId) -> RunnableModel:
         """Give a model's invented weights with a small input and a detector's categories."""
+        if model in self.damaged:
+            message = f"the description of model {model} is damaged"
+            raise ValueError(message)
         if model in self.absent:
             message = f"this computer holds no weights file of model {model}"
             raise FileNotFoundError(message)
@@ -427,6 +432,7 @@ class FakeSources:
 class _Fakes:
     """The fakes of one world that a test reads or arranges, each one new for the world."""
 
+    line_files: FakeFiles
     source: FakeSource = dataclasses.field(default_factory=FakeSource)
     cloud: FakeCloud = dataclasses.field(default_factory=FakeCloud)
     room: FakeRoom = dataclasses.field(default_factory=FakeRoom)
@@ -439,6 +445,9 @@ class _Fakes:
     sequence_views: FakeSequenceViews = dataclasses.field(default_factory=FakeSequenceViews)
     run_views: FakeRunViews = dataclasses.field(default_factory=FakeRunViews)
     option_views: FakeOptionViews = dataclasses.field(default_factory=FakeOptionViews)
+    signers: dict[ComputerKeyId, PersonId] = dataclasses.field(
+        default_factory=lambda: {KEY: COORDINATOR}
+    )
 
 
 def _recording(own: OwnFile, *, accepting: bool) -> tuple[History, FakeOutbox, FakeClock]:
@@ -458,10 +467,11 @@ def _line_ports(
     return ClassificationPorts(
         outbox=outbox,
         clock=clock,
-        key=KEY,
+        key=lambda: KEY,
+        person_of=fakes.signers.get,
         work=shell.work,
         worker=fakes.worker,
-        model_files=FakeFiles(folder / "weights"),
+        model_files=fakes.line_files,
         media_store=folder / "store",
         journals=folder / "journals",
     )
@@ -511,6 +521,9 @@ class ModelsWorld:
         sequence_views: The sequences, cards, batches and proposals behind the results.
         run_views: The tasks, names, media and kits behind the queries on inference runs.
         option_views: The cards, deployments, batches and fields that a person picks from.
+        timing_files: The weights files that the timings of models read.
+        line_files: The weights files that the line of runs reads.
+        signers: The person of each computer's key, who signs the runs that a restart takes up.
     """
 
     folder: Path
@@ -538,6 +551,8 @@ class ModelsWorld:
     run_views: FakeRunViews
     option_views: FakeOptionViews
     timing_files: FakeFiles
+    line_files: FakeFiles
+    signers: dict[ComputerKeyId, PersonId]
 
     @classmethod
     @contextlib.contextmanager
@@ -558,7 +573,7 @@ class ModelsWorld:
         (folder / "shell").mkdir(parents=True, exist_ok=True)
         with open_own_file(folder) as own, shell_in(folder / "shell") as shell:
             history, outbox, clock = _recording(own, accepting=accepting)
-            fakes = _Fakes()
+            fakes = _Fakes(FakeFiles(folder / "weights"))
             line_ports = _line_ports(folder, shell, fakes, outbox, clock)
             runs = CardClassifications(own, line_ports)
             people = {
@@ -617,14 +632,19 @@ class ModelsWorld:
                 fakes.run_views,
                 fakes.option_views,
                 timing_files,
+                fakes.line_files,
+                fakes.signers,
             )
 
     def restart(self) -> None:
         """Lose what the core held in memory, as a power cut does, and keep every file.
 
-        The service and the line of runs start again over the same files, so a run that was
-        working has no place in the line, and only its records and its journal remain (QA-4).
+        The service, the line of runs and the shell start again over the same files, so a run
+        that was working has no place in the line, and only its records, its journal and its task
+        remain (QA-4). The first look of the new line takes them up (``start_owed``).
         """
+        self.shell.launch_again()
+        self.line_ports = dataclasses.replace(self.line_ports, work=self.shell.work)
         self.runs = CardClassifications(self.own, self.line_ports)
         self.ports = dataclasses.replace(self.ports, runs=self.runs)
         self.service = Models(self.own, self.ports)

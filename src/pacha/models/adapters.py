@@ -44,8 +44,36 @@ from pacha.shared_kernel.identifiers import EvaluationId, InferenceRunId, Traini
 type Receiver = Callable[[FromWorker], None]
 """Takes each result of the worker, in the order the worker sent them, on the worker's thread."""
 
-WORKER_COMMAND: Final = (sys.executable, "-m", "pacha_worker")
-"""Starts the worker with this computer's Python, as the tests and a source checkout run it."""
+PACKED_WORKER: Final = "pacha-worker"
+"""The program of the worker that the installer lays beside the core's own (C46 of D-1075)."""
+
+
+def worker_command(executable: str, *, packed: bool) -> tuple[str, ...]:
+    """Give the command that starts the worker for the program that runs the core.
+
+    Args:
+        executable: The program that runs the core, as ``sys.executable`` names it.
+        packed: Whether that program is the packed ``pacha-core``, which holds no Python that
+            could run a module.
+
+    Returns:
+        The packed worker beside the packed core, or this computer's Python with the worker's
+        module, as the tests and a source checkout run it.
+    """
+    if packed:
+        core = Path(executable)
+        return (str(core.with_name(PACKED_WORKER + core.suffix)),)
+    return (executable, "-m", "pacha_worker")
+
+
+def own_worker_command() -> tuple[str, ...]:
+    """Give the command that starts the worker of the core that runs now.
+
+    Returns:
+        The command for this process's own program.
+    """
+    # PyInstaller sets ``sys.frozen`` in a packed program, and nothing else does (C46 of D-1075).
+    return worker_command(sys.executable, packed=bool(getattr(sys, "frozen", False)))
 
 
 @dataclass(slots=True)
@@ -82,19 +110,21 @@ class WorkerProcess:
     worker on leaving (C10 of D-1066).
     """
 
-    def __init__(self, receive: Receiver, command: Sequence[str] = WORKER_COMMAND) -> None:
+    def __init__(self, receive: Receiver, command: Sequence[str] | None = None) -> None:
         """Keep the receiver of the results and the command that starts the worker.
 
         Args:
             receive: Takes each result of the worker.
-            command: Starts the worker; the core's own Python runs it by default.
+            command: Starts the worker; None for the packed worker beside a packed core, or the
+                worker's module under the core's own Python.
         """
         self._receive = receive
-        self._command = tuple(command)
+        self._command = own_worker_command() if command is None else tuple(command)
         self._lock = threading.Lock()
         self._run: _Run | None = None
         self._listeners: list[threading.Thread] = []
         self._awaited: dict[str, _Awaited] = {}
+        self._closed = False
 
     @property
     def running(self) -> bool:
@@ -107,6 +137,10 @@ class WorkerProcess:
 
         Args:
             sheet: The job sheet to run.
+
+        Raises:
+            WorkerJobError: The adapter is closed, so no worker starts any more.
+            OSError: The system could not start the worker's program, such as a missing one.
         """
         with self._lock:
             self._send_sheet(sheet)
@@ -122,8 +156,9 @@ class WorkerProcess:
 
         Raises:
             ValueError: The sheet is of another kind, so no timing would come back.
-            WorkerJobError: The timing ended without a result, with the worker's reason, or a job
-                of the same subject already waits or runs, so the worker would refuse the sheet.
+            WorkerJobError: The timing ended without a result, with the worker's reason, the
+                adapter is closed, or a job of the same subject already waits or runs, so the
+                worker would refuse the sheet.
         """
         if sheet.kind is not JobKind.TIMING:
             problem = f"only a sheet of kind Timing gives a timing, not one of kind {sheet.kind}"
@@ -139,8 +174,8 @@ class WorkerProcess:
             if run_pending or sheet.subject in self._awaited:
                 problem = f"{JobOutcome.REFUSED}: a job for {sheet.subject} already waits or runs"
                 raise WorkerJobError(problem)
-            self._awaited[sheet.subject] = awaited
             self._send_sheet(sheet)
+            self._awaited[sheet.subject] = awaited
         awaited.done.wait()
         if awaited.minutes is None:
             ended = awaited.ended
@@ -178,8 +213,13 @@ class WorkerProcess:
         return not self.running and not any(listener.is_alive() for listener in listeners)
 
     def close(self) -> None:
-        """Stop the worker and wait until every result it sent has reached the receiver."""
+        """Stop the worker for good, and wait until each result it sent reached the receiver.
+
+        A timing of several models asks for the next one as soon as this close ended the one at
+        work, so no later sheet starts a worker again, and PACHA closes at once (D-1060).
+        """
         with self._lock:
+            self._closed = True
             run, self._run = self._run, None
             listeners, self._listeners = self._listeners, []
         if run is not None:
@@ -206,6 +246,9 @@ class WorkerProcess:
 
     def _send_sheet(self, sheet: JobSheet) -> None:
         """Count the sheet as owed an end, then send it; the caller holds the lock."""
+        if self._closed:
+            problem = f"the models worker is closed, so no job for {sheet.subject} starts"
+            raise WorkerJobError(problem)
         run = self._started()
         run.pending[sheet.subject] += 1
         _send(run, RunJob(sheet=sheet))

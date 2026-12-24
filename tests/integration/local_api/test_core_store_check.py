@@ -29,7 +29,6 @@ from pacha.local_api.changes import ChangeFeed
 from pacha.local_api.core import Core
 from pacha.local_api.core_thread import CoreThread
 from pacha.media.store_check import STORE_CHECK_WORK
-from pacha.media.tables import MediaRow, StoreFindingRow, open_own_file
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.enumerations import FileState, PersonStatus, Role
 from pacha.shared_kernel.files import Module
@@ -157,13 +156,16 @@ class _Outcome:
 
 
 def _kept(store: _Store) -> list[tuple[str, str]]:
-    """Read each medium's state, then each finding's problem, as Media's file holds them."""
-    with open_own_file(store.files.folder) as media, media.bound():
-        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
-        marked = [(row.id, row.file_state) for row in MediaRow.select().order_by(MediaRow.id)]
-        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
-        found = [(r.id, r.problem) for r in StoreFindingRow.select().order_by(StoreFindingRow.id)]
-    return [*marked, *found]
+    """Read each medium's state, then each finding's problem, as Media's file holds them.
+
+    The core's thread may write the file meanwhile. Peewee binds its row models for the whole
+    process, so a read through them here could take the binding from that thread; a connection of
+    its own only reads (D-1059).
+    """
+    with closing(sqlite3.connect(store.files.path(Module.MEDIA))) as media:
+        marked = media.execute("SELECT id, file_state FROM media ORDER BY id").fetchall()
+        found = media.execute("SELECT id, problem FROM store_finding ORDER BY id").fetchall()
+    return [(str(row), str(kept)) for row, kept in (*marked, *found)]
 
 
 def _listed(store: _Store) -> list[tuple[str, str]]:

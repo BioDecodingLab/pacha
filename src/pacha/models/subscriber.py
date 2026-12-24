@@ -76,6 +76,7 @@ from pacha.models.records import (
     RecordType,
 )
 from pacha.models.run_bodies import InferenceRunBody
+from pacha.models.stored_runs import holds_this_or_later
 from pacha.models.version_records import (
     PART_TABLES,
     BegunHandler,
@@ -86,7 +87,6 @@ from pacha.models.version_records import (
 )
 from pacha.shared_kernel.bus import EVERY_ROW, DerivedRows, HandlerFactory, Subscriber
 from pacha.shared_kernel.coordinators import CoordinatorsInForce, CoordinatorsInForceView
-from pacha.shared_kernel.enumerations import InferenceRunState
 from pacha.shared_kernel.files import Module, OwnFile, to_column
 from pacha.shared_kernel.identifiers import CardId, MediaId, SequenceId
 from pacha.shared_kernel.records import Record, Verdict, sequence_opened_by
@@ -266,7 +266,8 @@ class ScopedRunRecorded:
     It replaces RunRecorded, which kept every run as one over the usual settings and the media as
     taken, with no batch, deployment or survey. The class has a new name because the module's
     file names each handler's class, so the subscriber replays every record into the file at the
-    first start that finds the new name (pacha.shared_kernel.bus).
+    first start that finds the new name (pacha.shared_kernel.bus). The column ``first_key`` came
+    later and needed no new name, since a changed table replaces the whole file (S2 of D-1061).
     """
 
     def __init__(self, own: OwnFile) -> None:
@@ -308,8 +309,14 @@ class ScopedRunRecorded:
             "INSERT OR IGNORE INTO run_sequence (inference_run, sequence) VALUES (?, ?)",
             [(run, str(sequence)) for sequence in body.sent_sequences],
         )
-        if not self._holds_later(run, record, body):
+        if not holds_this_or_later(connection, record, body):
             self._write_row(run, record, body)
+        if record.superseded_record is None:
+            # Each later record of a run supersedes the one before it, so this one started the
+            # run, and its key names the computer that a restart looks for (D-1022).
+            connection.execute(
+                "UPDATE inference_run SET first_key = ? WHERE id = ?", (str(record.key), run)
+            )
         if arrival is not None:
             # Only the arrival of the record that the row holds counts, since the record that
             # started a run can arrive after the one that finished it (D-926, D-1091).
@@ -322,8 +329,10 @@ class ScopedRunRecorded:
         self._own.connection.execute(
             "INSERT OR REPLACE INTO inference_run (id, state, period, stop_reason,"
             " uses_usual_settings, uses_brighter_copy, media_not_read, batch, deployments,"
-            " survey, cards, covered_sequences, started_by, recorded_at, record)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " survey, cards, covered_sequences, started_by, recorded_at, record, first_key)"
+            # The new row takes over the key of the run's first record, which came earlier.
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
+            " (SELECT first_key FROM inference_run WHERE id = ?))",
             (
                 run,
                 body.state.value,
@@ -342,44 +351,9 @@ class ScopedRunRecorded:
                 None if body.started_by is None else str(body.started_by),
                 to_column(record.time),
                 str(record.identifier),
+                run,
             ),
         )
-
-    def _holds_later(self, run: str, record: Record, body: InferenceRunBody) -> bool:
-        """Tell whether the run's row already holds a later record than this one.
-
-        The later trusted time decides (D-371). Two records of one run may share a millisecond,
-        such as the start and the end of a small run, and the order of their identifiers is then
-        random (D-1091), so the later step of the run's life decides before the identifier. A
-        retried run goes from Interrupted back to Running or Queued, and its new record is the
-        later by its time (D-815, D-856).
-        """
-        found = self._own.connection.execute(
-            "SELECT state, recorded_at, record FROM inference_run WHERE id = ?", (run,)
-        ).fetchone()
-        if found is None:
-            return False
-        held = (str(found[1]), _STEP[InferenceRunState(str(found[0]))], str(found[2]))
-        offered = (str(to_column(record.time)), _STEP[body.state], str(record.identifier))
-        return held >= offered
-
-
-_STEP: Final = MappingProxyType(
-    {
-        InferenceRunState.QUEUED: 0,
-        InferenceRunState.RUNNING: 1,
-        InferenceRunState.WAITING_FOR_ROOM: 1,
-        InferenceRunState.OUT_ON_AN_HPC: 1,
-        InferenceRunState.INTERRUPTED: 1,
-        InferenceRunState.FINISHED: 2,
-        InferenceRunState.FAILED: 2,
-    }
-)
-"""The step of a run's life that each state of its records marks, in the order they follow.
-
-A run moves between its working states in both directions, such as from Interrupted back to
-Running (D-815, D-856), so those states share one step and their trusted times order them.
-"""
 
 
 # The map from record type to the maker of its handler. A new reaction is one handler class,

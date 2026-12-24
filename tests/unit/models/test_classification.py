@@ -6,6 +6,7 @@ the list of background work. The worker is a fake, so no model runs.
 """
 
 import json
+import logging
 import uuid
 from pathlib import Path
 from typing import Final
@@ -38,6 +39,7 @@ from pacha.shared_kernel.identifiers import (
     CardId,
     InferenceRunId,
     MediaId,
+    PersonId,
     RecordId,
     SequenceId,
     TaskId,
@@ -198,6 +200,9 @@ def test_media_without_a_copy_are_left_out_and_a_card_without_copies_gets_no_run
 
         assert not started
         assert not world.fake_worker.submitted
+        # The sequence owes no run, so no later look asks the disk for its files again (QA-6).
+        taken = world.own.connection.execute("SELECT taken FROM classification_owed").fetchall()
+        assert [tuple(row) for row in taken] == [(1,)]
 
 
 def test_a_finished_run_writes_one_proposal_per_sequence_and_category(tmp_path: Path) -> None:
@@ -238,6 +243,59 @@ def test_a_finished_run_writes_one_proposal_per_sequence_and_category(tmp_path: 
         (task,) = world.tasks()
         assert (task.state, task.progress.units_done) == (TaskState.FINISHED, 3)
         assert world.runs()[0][1] == InferenceRunState.FINISHED.value
+
+
+def test_a_card_imported_before_the_detectors_files_arrive_gets_its_run_afterwards(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # The cloud store may bring the weights after the card, first missing and then half-written.
+    with ModelsWorld.open(tmp_path) as world:
+        add_current_detector(world.own)
+        weights = world.files.weights.pop(DETECTOR)
+        world.import_here([1])
+
+        with caplog.at_level(logging.INFO, logger="pacha.models.classification"):
+            waiting = [world.classifications.start_owed()]
+            world.files.weights[DETECTOR] = weights
+            world.files.damaged.add(DETECTOR)
+            waiting.append(world.classifications.start_owed())
+        assert waiting == [[], []]
+        assert not world.tasks()
+        # A look follows every call of the window, so the log hears of the wait once (QA-5).
+        assert len(caplog.records) == 1
+
+        world.files.damaged.clear()
+        (run,) = world.classifications.start_owed()
+        assert [sheet.subject for sheet in world.fake_worker.submitted] == [str(run)]
+
+        # A later loss of the files is a new wait, so the log hears of it too.
+        del world.files.weights[DETECTOR]
+        world.import_here([1])
+        with caplog.at_level(logging.INFO, logger="pacha.models.classification"):
+            world.classifications.start_owed()
+        assert len(caplog.records) == 2
+
+
+def test_each_card_that_waited_gets_a_run_signed_by_the_person_who_grouped_it(
+    tmp_path: Path,
+) -> None:
+    # The cards of two people may wait for the weights together (IR16).
+    with ModelsWorld.open(tmp_path) as world:
+        add_current_detector(world.own)
+        weights = world.files.weights.pop(DETECTOR)
+        grouped_by = {}
+        for author in (PersonId(uuid.UUID(int=number)) for number in (1, 2)):
+            world.author = author
+            grouped_by[(world.import_here([1]).card,)] = author
+        world.files.weights[DETECTOR] = weights
+
+        world.classifications.start_owed()
+
+        signed_by = {
+            run.cards: record.author
+            for record, run in zip(world.made("InferenceRun"), _runs(world), strict=True)
+        }
+        assert signed_by == grouped_by
 
 
 def test_unread_media_count_and_leave_their_sequence_uncovered(tmp_path: Path) -> None:
@@ -456,6 +514,11 @@ def test_a_second_cards_run_waits_queued_until_the_first_run_ends(tmp_path: Path
         assert _task_states(world) == sorted([TaskState.FINISHED, TaskState.RUNNING], key=str)
         assert {row[0]: row[1] for row in world.runs()}[str(second)] == "Running"
 
+        _end(world, JobOutcome.FINISHED, sheet_at=1)
+
+        # The report of UC-40 gives a run's duration from the start that its end record keeps.
+        assert _of_run(world, second)[-1].started_at == running.started_at
+
 
 def test_a_run_cancelled_while_it_waits_ends_without_reaching_the_worker(tmp_path: Path) -> None:
     with ModelsWorld.open(tmp_path) as world:
@@ -578,7 +641,9 @@ def test_a_replaced_file_starts_no_second_run_over_a_card_already_run(tmp_path: 
 
         assert not started
         assert not worker.submitted
-        assert [str(row[0]) for row in owed] == [str(imported.sequences[0])]
+        # The replay owed the sequence again, and the first look took it back, or every later look
+        # would read it (D-1114).
+        assert owed == []
         assert [str(row[0]) for row in listed] == [str(imported.sequences[0])]
 
 
@@ -702,3 +767,25 @@ def test_a_runs_end_outranks_its_start_in_the_same_millisecond(
         world.land([second], minute=2)
 
         assert world.runs()[0][1] == InferenceRunState.FINISHED.value
+
+
+@pytest.mark.parametrize("greater_first", [True, False])
+def test_two_working_states_of_one_millisecond_show_the_one_of_the_greater_identifier(
+    tmp_path: Path, *, greater_first: bool
+) -> None:
+    # Every computer then shows the same state, in whatever order the records arrive (D-1091).
+    with ModelsWorld.open(tmp_path / "made") as made:
+        add_current_detector(made.own)
+        made.import_here([1])
+        made.classifications.start_owed()
+        (made_start,) = made.made("InferenceRun")
+    start = made_start.model_copy(update={"identifier": _HIGH})
+    stopped = {**made_start.body, "state": InferenceRunState.INTERRUPTED.value}
+    interruption = made_start.model_copy(update={"identifier": _LOW, "body": stopped})
+    with ModelsWorld.open(tmp_path / "here") as world:
+        first, second = (start, interruption) if greater_first else (interruption, start)
+
+        world.land([first], minute=1)
+        world.land([second], minute=2)
+
+        assert world.runs()[0][1] == InferenceRunState.RUNNING.value

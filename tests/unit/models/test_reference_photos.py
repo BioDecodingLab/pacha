@@ -5,6 +5,7 @@ detector would send (C12 of D-1066).
 """
 
 import logging
+import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -24,6 +25,7 @@ from pacha.shared_kernel.dtos import Box
 from pacha.shared_kernel.identifiers import ModelId
 from pacha.shared_kernel.records import Record
 from tests.support.classification import DETECTOR, FakeModelFiles, add_current_detector
+from tests.support.file_lock import locked
 from tests.support.following import photo_record
 from tests.support.models import KEY, ModelsWorld
 
@@ -38,12 +40,19 @@ def world(tmp_path: Path) -> Iterator[ModelsWorld]:
 
 
 class _ArrivingWeights:
-    """Serves the detector's weights only once the cloud store's copy has reached the computer."""
+    """Serves the detector's weights only once the cloud store's copy has reached the computer.
+
+    The copy may also be half-written for a while, which its reader refuses (``half_written``).
+    """
 
     def __init__(self) -> None:
         self.arrived = False
+        self.half_written = False
 
     def runnable(self, model: ModelId) -> RunnableModel:
+        if self.half_written:
+            message = "the detector's description is damaged"
+            raise ValueError(message)
         if not self.arrived:
             message = "this computer holds no weights file of the detector"
             raise FileNotFoundError(message)
@@ -56,7 +65,7 @@ def _checks(world: ModelsWorld, files: ModelFilesPort | None = None) -> Referenc
         PhotoPorts(
             outbox=world.outbox,
             clock=world.clock,
-            key=KEY,
+            key=lambda: KEY,
             worker=world.worker,
             model_files=files or FakeModelFiles(weights={DETECTOR: Path("detector.onnx")}),
         ),
@@ -95,9 +104,126 @@ def test_a_photo_that_an_expert_gave_sends_the_detector_one_job_on_her_file(
     assert sheet.kind is JobKind.CHECK_PHOTO
     assert sheet.media_paths == (Path("/home/expert/left-flank.jpg"),)
     assert sheet.weights == (Path("detector.onnx"),)
-    assert world.rows("SELECT taken FROM photo_owed WHERE record = ?", str(photo.identifier)) == [
-        (1,)
-    ]
+    owed = ("SELECT taken FROM photo_owed WHERE record = ?", str(photo.identifier))
+    assert world.rows(*owed) == [(0,)]
+
+
+def test_a_photo_is_taken_once_its_check_finished(world: ModelsWorld) -> None:
+    _given(world)
+    checks = _checks(world)
+    checks.start_owed()
+
+    _answer(checks, world.worker.submitted[0], [(_ANIMAL, 0.9)])
+
+    assert world.rows("SELECT taken FROM photo_owed") == [(1,)]
+    assert _checks(world).start_owed() == 0
+
+
+@pytest.mark.parametrize("ending", [None, JobOutcome.FAILED], ids=["a cut", "a failed job"])
+def test_a_photo_whose_check_did_not_finish_is_checked_again_at_the_next_launch(
+    world: ModelsWorld, ending: JobOutcome | None
+) -> None:
+    # The expert hears nothing of a check that was lost, so the photo stays owed (D-965, D-966).
+    _given(world)
+    checks = _checks(world)
+    checks.start_owed()
+    if ending is not None:
+        _answer(checks, world.worker.submitted[0], [], ending)
+    assert checks.start_owed() == 0
+
+    after_the_launch = _checks(world)
+    after_the_launch.start_owed()
+    before = len(world.outbox.waiting.made)
+    _answer(after_the_launch, world.worker.submitted[1], [(_PERSON, 0.9)])
+
+    assert [each.type for each in world.outbox.waiting.made[before:]] == ["NotPublicMark"]
+
+
+def test_a_photo_whose_mark_is_refused_is_checked_again_at_the_next_look(
+    world: ModelsWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _given(world)
+    checks = _checks(world)
+    checks.start_owed()
+
+    def refuse(*_: Record) -> None:
+        message = "database or disk is full"
+        raise sqlite3.OperationalError(message)
+
+    with monkeypatch.context() as disk:
+        disk.setattr(world.outbox, "append", refuse)
+        with pytest.raises(sqlite3.OperationalError):
+            _answer(checks, world.worker.submitted[0], [(_PERSON, 0.9)])
+
+    assert checks.start_owed() == 1
+
+
+def _marks(world: ModelsWorld) -> int:
+    return sum(record.type == "NotPublicMark" for record in world.outbox.waiting.made)
+
+
+def test_a_photo_whose_mark_a_subscriber_does_not_take_gets_one_check_and_one_mark(
+    world: ModelsWorld, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # The outbox holds the mark before the bus hands it on. A second mark, signed after a
+    # coordinator's lift, would keep the photo out of the packages again (D-966, UC-11 V5).
+    _given(world)
+    checks = _checks(world)
+    checks.start_owed()
+    keep = world.outbox.append
+
+    def fail_at_a_subscriber(*records: Record) -> None:
+        keep(*records)
+        message = "subscribers failed to handle their records"
+        raise ExceptionGroup(message, [sqlite3.OperationalError("the file is locked")])
+
+    monkeypatch.setattr(world.outbox, "append", fail_at_a_subscriber)
+    _answer(checks, world.worker.submitted[0], [(_PERSON, 0.9)])
+
+    assert checks.start_owed() == 0
+    assert (_marks(world), len(world.worker.submitted)) == (1, 1)
+    assert world.rows("SELECT taken FROM photo_owed") == [(1,)]
+    assert "did not take the records of a reference photo: OperationalError" in caplog.text
+
+
+def test_a_photo_that_the_file_refuses_to_take_gets_one_check_and_one_mark(
+    world: ModelsWorld,
+) -> None:
+    _given(world)
+    checks = _checks(world)
+    checks.start_owed()
+    with locked(world.own):
+        with pytest.raises(sqlite3.OperationalError):
+            _answer(checks, world.worker.submitted[0], [(_PERSON, 0.9)])
+        with pytest.raises(sqlite3.OperationalError):
+            checks.start_owed()
+
+    assert checks.start_owed() == 0
+    assert (_marks(world), len(world.worker.submitted)) == (1, 1)
+    assert world.rows("SELECT taken FROM photo_owed") == [(1,)]
+
+
+def test_the_photos_stay_owed_while_the_workers_program_cannot_start(
+    world: ModelsWorld, caplog: pytest.LogCaptureFixture
+) -> None:
+    # A virus scanner may take the program away while PACHA is open (UC-49 main-create.2).
+    _given(world)
+    world.outbox.append(photo_record(world, file="/home/expert/right-flank.jpg"))
+    checks = _checks(world)
+    world.worker.refusal = FileNotFoundError()
+
+    assert checks.start_owed() == 0
+    assert checks.start_owed() == 0
+    assert world.rows("SELECT DISTINCT taken FROM photo_owed") == [(0,)]
+    assert len(caplog.records) == 1
+
+    world.worker.refusal = None
+    assert checks.start_owed() == 2
+    # A later loss of the program is a new wait, so the log hears of it too.
+    world.outbox.append(photo_record(world, file="/home/expert/head.jpg"))
+    world.worker.refusal = PermissionError()
+    assert checks.start_owed() == 0
+    assert len(caplog.records) == 2
 
 
 def test_a_photo_stays_owed_while_the_detectors_weights_have_not_arrived(
@@ -110,14 +236,16 @@ def test_a_photo_stays_owed_while_the_detectors_weights_have_not_arrived(
     owed = ("SELECT taken FROM photo_owed WHERE record = ?", str(photo.identifier))
 
     with caplog.at_level(logging.INFO, logger="pacha.models.reference_photos"):
-        assert [checks.start_owed(), checks.start_owed()] == [0, 0]
+        assert checks.start_owed() == 0
+        files.half_written = True
+        assert checks.start_owed() == 0
+        files.half_written = False
     assert world.rows(*owed) == [(0,)]
     assert world.worker.submitted == []
     assert len(caplog.records) == 1
 
     files.arrived = True
     assert checks.start_owed() == 1
-    assert world.rows(*owed) == [(1,)]
 
 
 def test_a_second_loss_of_the_weights_is_told_again_once_the_first_ended(
@@ -136,6 +264,22 @@ def test_a_second_loss_of_the_weights_is_told_again_once_the_first_ended(
         checks.start_owed()
 
     assert len(caplog.records) == 2
+
+
+def test_a_missing_program_is_told_after_the_weights_arrived(
+    world: ModelsWorld, caplog: pytest.LogCaptureFixture
+) -> None:
+    _given(world)
+    files = _ArrivingWeights()
+    checks = _checks(world, files)
+
+    with caplog.at_level(logging.INFO, logger="pacha.models.reference_photos"):
+        checks.start_owed()
+        files.arrived = True
+        world.worker.refusal = FileNotFoundError()
+        checks.start_owed()
+
+    assert caplog.messages[1:] == ["The photos wait for the models worker: FileNotFoundError"]
 
 
 def test_the_job_asks_for_boxes_down_to_the_lower_of_the_threshold_and_the_models_floor(
@@ -174,7 +318,7 @@ def test_a_person_that_scores_exactly_the_threshold_counts(world: ModelsWorld) -
     assert [each.type for each in world.outbox.waiting.made[before:]] == ["NotPublicMark"]
 
 
-def test_a_photo_that_a_job_took_sends_no_second_job(world: ModelsWorld) -> None:
+def test_a_photo_in_the_workers_hands_sends_no_second_job(world: ModelsWorld) -> None:
     _given(world)
     checks = _checks(world)
     checks.start_owed()

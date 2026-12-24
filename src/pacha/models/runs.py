@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
-from pacha.shared_kernel.enumerations import ModelUseRole
+from pacha.shared_kernel.enumerations import InferenceRunState, ModelUseRole
 from pacha.shared_kernel.identifiers import (
     BatchId,
     CardId,
@@ -29,6 +29,10 @@ The worker runs one detector for each run (UR4 of docs/design/models-and-dataset
 usual result of a detector is the one that this rule picks in each Finished run. The query of
 ``ModelStore.usual_results`` states the same rule in SQL, so a change here changes it there.
 """
+
+
+ENDED_RUN_STATES: Final = frozenset({InferenceRunState.FINISHED, InferenceRunState.FAILED})
+"""The states that no act changes, so a run in one of them is neither cancelled nor continued."""
 
 
 @dataclass(frozen=True, slots=True)

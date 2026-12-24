@@ -178,7 +178,9 @@ class ShellWork:
     """Starts the background tasks of every module and lists them in the shell's file.
 
     ``ShellWork`` serves ``BackgroundWork`` of the shared kernel, which PACHA's start hands to
-    each module (C12 of D-1066). Every call runs on the thread that opened the shell's file.
+    each module (C12 of D-1066). Every call runs on the thread that opened the shell's file. The
+    core makes one for its whole life, so ``goes_on_here`` can tell the work of this launch from
+    what the last launch left (UC-50 V3.1).
     """
 
     def __init__(
@@ -194,6 +196,7 @@ class ShellWork:
         self._own = own
         self._clock = clock
         self._counter = counter
+        self._of_this_launch: set[TaskId] = set()
 
     def start(
         self,
@@ -236,17 +239,23 @@ class ShellWork:
                 units_total=units_total,
                 works_on=works_on,
             )
+        self._of_this_launch.add(task)
         return ShellTaskProgress(self._own, self._clock, self._counter, task)
 
-    def resume(self, task: TaskId) -> ShellTaskProgress:
+    def resume(self, task: TaskId, *, waits: bool = False) -> ShellTaskProgress:
         """Run a listed task again, such as one that its person retried.
 
         A module learns of a retry only when it reads the list, so the person may cancel the
         task before its module resumes it. The resume then keeps the cancel: the first
         ``advance`` answers False, and ``stopped`` ends the task Cancelled (UC-50 V1.2, E2.1).
 
+        A task whose work waits shows Queued. One that waited already keeps its place in the
+        queue, and one that had stopped goes behind the tasks that wait, so its place starts now
+        (D-1022).
+
         Args:
             task: The task.
+            waits: Whether the task's work waits for its turn, so the list shows it Queued.
 
         Returns:
             The task's progress report, which goes on from the units already done, or from 0
@@ -263,17 +272,46 @@ class ShellWork:
                 store.drop_change(connection, task)
             # The retry's reason to start again moves into the task's own row, so the list
             # still says why the task began again from its first unit (UC-50 V2.2).
+            state = TaskState.QUEUED if waits else TaskState.RUNNING
             connection.execute(
-                "UPDATE background_task SET state = ?, changed_at = ?, restart_reason = ?"
-                " WHERE id = ?",
+                "UPDATE background_task SET started_at = CASE WHEN ?1 = ?2 AND state <> ?2"
+                " THEN ?3 ELSE started_at END, state = ?1, changed_at = ?3, restart_reason = ?4"
+                " WHERE id = ?5",
                 (
-                    TaskState.RUNNING.value,
+                    state.value,
+                    TaskState.QUEUED.value,
                     to_column(at),
                     to_column(retried.restart_reason),
                     str(task),
                 ),
             )
+        self._of_this_launch.add(task)
         return ShellTaskProgress(self._own, self._clock, self._counter, task)
+
+    def retried(self, kind: TaskKind) -> list[TaskId]:
+        """List the tasks of a kind that a person retried and no module has resumed since.
+
+        Args:
+            kind: What the tasks do.
+
+        Returns:
+            The tasks, in the order of the retries.
+        """
+        return store.retried_tasks(self._own.connection, kind)
+
+    def goes_on_here(self, task: TaskId) -> bool:
+        """Tell whether a module started or resumed a task since PACHA opened.
+
+        The recovery at the opening asks it, since only the tasks that the last launch left stopped
+        with PACHA (UC-50 V3.1, D-1114).
+
+        Args:
+            task: The task.
+
+        Returns:
+            True for a task of this launch.
+        """
+        return task in self._of_this_launch
 
     def is_cancelled(self, task: TaskId) -> bool:
         """Tell whether the person cancelled a listed task, or dismissed it after a failure.

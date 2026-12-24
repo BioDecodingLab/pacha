@@ -244,16 +244,29 @@ class ScriptedWork(BackgroundWork):
         self.reports.append(report)
         return report
 
-    def resume(self, task: TaskId) -> TaskProgress:
+    def resume(self, task: TaskId, *, waits: bool = False) -> TaskProgress:
         """Refuse, since a test of the export never resumes a task.
 
         Args:
             task: The task.
+            waits: Whether its work waits.
 
         Raises:
             LookupError: Always.
         """
-        raise LookupError(task)
+        raise LookupError(task, waits)
+
+    def retried(self, kind: TaskKind) -> list[TaskId]:
+        """Give no task, since nobody retries an export in the list.
+
+        Args:
+            kind: What the tasks do.
+
+        Returns:
+            Always an empty list.
+        """
+        del kind
+        return []
 
     def is_failed(self, task: TaskId) -> bool:
         """Refuse, since only the upload of a card looks for the retry of a task.

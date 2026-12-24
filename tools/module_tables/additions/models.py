@@ -13,8 +13,10 @@ _COUNTED: Final = "bool: its record arrived and counts"
 # The run after an import reads Media's records and never Media's file (D-1056, D-1057), so the
 # models' file keeps the medium's card, sequence and path from them (D-833). The owed sequences
 # are rows of this computer's own acts, which their run marks taken; no replay clears them, so a
-# restart starts no second run for them. A withdrawn sequence keeps one row per record that
-# withdrew it, so a refused record drops only its own row and a replay rebuilds the rest.
+# restart starts no second run for them. The core looks for owed work after every call of the
+# window, so the mark «taken» of each table of owed work has an index, and a look that finds
+# nothing owed reads no row (D-1114). A withdrawn sequence keeps one row per record that withdrew
+# it, so a refused record drops only its own row and a replay rebuilds the rest.
 #
 # Models and datasets keeps each record of a model, each removal and each deletion of weights as
 # a row of its own. A refused record then removes only its own row, and the model's row follows
@@ -109,6 +111,7 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             flag("taken", "bool: a run took it, or no job had a model to run"),
         ),
         key=("sequence",),
+        indexes=(("taken",),),
     ),
     Addition(
         "dataset_version",
@@ -166,6 +169,7 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             flag("taken", "bool: a job of the filling model took the order"),
         ),
         key=("id",),
+        indexes=(("taken",),),
     ),
     Addition(
         "held_medium",
@@ -199,6 +203,16 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         "inference_run",
         "D-926 and D-1091: the earliest result is the one whose record arrived first",
         (optional("arrived_at", "TEXT", "Optional[DateTime] (D-1091): none while it waits"),),
+    ),
+    Addition(
+        "inference_run",
+        "D-1022 and D-1114: a run belongs to the computer whose key signed its first record, and "
+        "only that computer takes the run up again after a restart",
+        (
+            optional(
+                "first_key", "TEXT", "Optional[ComputerKeyId]: none until the first record came"
+            ),
+        ),
     ),
     Addition(
         "job_setting",
@@ -268,9 +282,10 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             required("author", "TEXT", "PersonId: the expert who gave the photo"),
             required("medium", "TEXT", "MediaId: the brought photo that Media keeps"),
             required("file", "TEXT", "the file she gave, on this computer"),
-            flag("taken", "bool: a job of the detector took the photo"),
+            flag("taken", "bool: its check finished, or no detector was current"),
         ),
         key=("record",),
+        indexes=(("taken",),),
     ),
     Addition(
         "removed_box",

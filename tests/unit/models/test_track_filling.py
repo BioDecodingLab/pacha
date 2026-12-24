@@ -7,6 +7,7 @@ the results that the real worker would send (C12 of D-1066).
 import dataclasses
 import datetime as dt
 import logging
+import sqlite3
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
@@ -18,6 +19,7 @@ from pacha.models.worker_messages import Ended, Filled, JobKind, JobOutcome, Job
 from pacha.shared_kernel.dtos import Box
 from pacha.shared_kernel.enumerations import BoxKind
 from pacha.shared_kernel.records import Record
+from tests.support.file_lock import locked
 from tests.support.following import (
     ANNOTATOR,
     ANSWER,
@@ -126,6 +128,48 @@ def test_a_box_alone_sends_a_job_that_follows_the_animal_both_ways(world: Models
     assert world.rows("SELECT taken FROM fill_owed WHERE id = ?", str(placed.identifier)) == [(1,)]
 
 
+def test_the_orders_stay_owed_while_the_workers_program_cannot_start(
+    world: ModelsWorld, caplog: pytest.LogCaptureFixture
+) -> None:
+    # A virus scanner may take the program away while PACHA is open (UC-33 E3).
+    first, second = _Sequence(world), _Sequence(world)
+    filling = line(world)
+    first.place(1)
+    second.place(1)
+    world.worker.refusal = FileNotFoundError()
+
+    assert filling.start_owed() == 0
+    assert filling.start_owed() == 0
+    assert world.rows("SELECT DISTINCT taken FROM fill_owed") == [(0,)]
+    assert len(caplog.records) == 1
+
+    world.worker.refusal = None
+    assert filling.start_owed() == 2
+    # A later loss of the program is a new wait, so the log hears of it too.
+    first.place(2)
+    world.worker.refusal = PermissionError()
+    assert filling.start_owed() == 0
+    assert len(caplog.records) == 2
+
+
+def test_a_missing_program_is_told_after_the_repair_of_the_filling_models_files(
+    world: ModelsWorld, caplog: pytest.LogCaptureFixture
+) -> None:
+    _Sequence(world).place(1)
+    files = FakeFilling(error=FileNotFoundError("no weights file"))
+    filling = line(world, filling=files)
+    filling.start_owed()
+
+    files.error = None
+    world.worker.refusal = FileNotFoundError()
+    filling.start_owed()
+
+    assert caplog.messages == [
+        "The filling model's files cannot be read: no weights file",
+        "The boxes wait for the models worker: FileNotFoundError",
+    ]
+
+
 def test_an_order_that_a_job_took_sends_no_second_job(world: ModelsWorld) -> None:
     sequence = _Sequence(world)
     filling = line(world)
@@ -134,6 +178,44 @@ def test_an_order_that_a_job_took_sends_no_second_job(world: ModelsWorld) -> Non
 
     assert filling.start_owed() == 0
     assert len(world.worker.submitted) == 1
+
+
+def test_an_order_whose_mark_the_file_refuses_sends_one_job(world: ModelsWorld) -> None:
+    # A second job would write each box twice, and could draw again a box that she deleted since
+    # (UC-02 V14.4). The mark reaches the file once the lock ends, so no later launch sends one.
+    sequence = _Sequence(world)
+    filling = line(world)
+    sequence.place(1)
+    with locked(world.own):
+        for _ in range(3):
+            with pytest.raises(sqlite3.OperationalError):
+                filling.start_owed()
+    (sheet,) = world.worker.submitted
+    before = len(world.outbox.waiting.made)
+    _deliver(filling, _answer(sheet, [0, 2]))
+
+    assert filling.start_owed() == 0
+
+    assert len(world.worker.submitted) == 1
+    assert [each.type for each in _written(world, before)] == ["BoundingBox", "BoundingBox"]
+    assert world.rows("SELECT taken FROM fill_owed") == [(1,)]
+
+
+def test_an_order_that_is_owed_again_runs_although_its_first_mark_was_refused(
+    world: ModelsWorld,
+) -> None:
+    sequence = _Sequence(world)
+    filling = line(world)
+    first = sequence.place(1)
+    with locked(world.own), pytest.raises(sqlite3.OperationalError):
+        filling.start_owed()
+    second = sequence.place(2)
+    _deliver(filling, _answer(world.worker.submitted[0], [0, 2]))
+
+    assert filling.start_owed() == 2
+
+    owed = world.rows("SELECT id FROM fill_owed WHERE taken = 1")
+    assert {str(order) for (order,) in owed} == {str(first.identifier), str(second.identifier)}
 
 
 def test_after_a_restart_the_subscriber_resumes_from_its_checkpoint_and_sends_no_second_job(

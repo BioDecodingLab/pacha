@@ -135,6 +135,7 @@ def test_each_report_and_command_shows_in_turn_while_the_clock_steps_back(tmp_pa
             pending_work=views.pending_work,
             search=views.search,
             releases=FakeReleases().parts(),
+            goes_on_here=work.goes_on_here,
         )
         shown: list[TaskState] = []
 
@@ -153,6 +154,7 @@ def test_a_resumed_task_runs_and_its_time_left_counts_the_time_of_every_run(
 ) -> None:
     with shell_in(tmp_path) as shell:
         progress = shell.start(units=10)
+        began = shell.task(progress.task).started_at
         shell.later(6)
         progress.advance(6)
         progress.fail("the card was removed")
@@ -166,6 +168,8 @@ def test_a_resumed_task_runs_and_its_time_left_counts_the_time_of_every_run(
         resumed.advance(8)
 
         assert state is TaskState.RUNNING
+        # Only a task whose work waits takes a new place in the queue (D-1022).
+        assert shell.task(progress.task).started_at == began
         assert resumed.progress == Progress(8, 10, dt.timedelta(minutes=8))
         assert shell.task(progress.task).progress.time_left == dt.timedelta(minutes=2)
 
@@ -188,6 +192,57 @@ def test_a_queued_retry_runs_when_its_module_resumes_it_and_holds_the_hardware(
         assert queued is TaskState.QUEUED
         assert shell.task(failed.task).state is TaskState.RUNNING
         assert shell.task(later.task).state is TaskState.QUEUED
+
+
+def test_a_resumed_task_whose_work_waits_goes_behind_the_tasks_that_wait(tmp_path: Path) -> None:
+    # The queue goes by the start of each task, so a task that had stopped starts its place anew
+    # and one that waited already keeps its place (D-1022).
+    with shell_in(tmp_path) as shell:
+        stopped = shell.start(TaskKind.INFERENCE, hardware=HardwareUse.LONG_RUN)
+        waited = shell.start(TaskKind.INFERENCE, hardware=HardwareUse.LONG_RUN)
+        waited_since = shell.task(waited.task).started_at
+        stopped.fail("the power failed")
+        shell.later()
+
+        for task in (stopped.task, waited.task):
+            shell.work.resume(task, waits=True)
+
+        assert shell.task(waited.task).started_at == waited_since
+        assert shell.task(stopped.task).started_at == shell.clock.now()
+        assert {shell.task(task).state for task in (stopped.task, waited.task)} == {
+            TaskState.QUEUED
+        }
+
+
+def test_a_module_finds_each_retry_of_its_kind_until_it_resumes_the_task(tmp_path: Path) -> None:
+    # Nothing tells a module of a retry in the list, so the module asks for them (UC-50 V2).
+    with shell_in(tmp_path) as shell:
+        kinds = (TaskKind.INFERENCE, TaskKind.TRAINING, TaskKind.INFERENCE, TaskKind.INFERENCE)
+        first, training, second, untouched = (shell.start(kind) for kind in kinds)
+        for progress in (first, training, second, untouched):
+            progress.fail("the worker stopped")
+        for progress in (second, training, first):
+            shell.later()
+            shell.service.retry_task(shell.member, progress.task)
+
+        assert shell.work.retried(TaskKind.INFERENCE) == [second.task, first.task]
+        shell.work.resume(second.task)
+        assert shell.work.retried(TaskKind.INFERENCE) == [first.task]
+
+
+def test_the_recovery_leaves_alone_the_work_of_this_launch(tmp_path: Path) -> None:
+    # The first run that waited starts before the window asks for the recovery (D-1022, UC-50
+    # V3.1), and a task that PACHA began since it opened never stopped.
+    with shell_in(tmp_path) as shell:
+        left, resumed = (shell.start(TaskKind.INFERENCE) for _ in range(2))
+        shell.launch_again()
+        shell.work.resume(resumed.task)
+        begun = shell.start(TaskKind.EXPORT)
+
+        shell.service.recover_background_work(shell.member)
+
+        states = [shell.task(progress.task).state for progress in (left, resumed, begun)]
+        assert states == [TaskState.INTERRUPTED, TaskState.RUNNING, TaskState.RUNNING]
 
 
 # A retried task that runs at once shows Stopping once cancelled, and a queued one Cancelled at

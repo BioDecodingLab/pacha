@@ -22,9 +22,18 @@ and the other messages to and from the models worker, `adapters.py` holds
 `WorkerProcess`, which serves `WorkerPort` with the worker's process, and
 `classification.py` runs the current detector over a card's sequences right
 after its import ([D-833][d-833]) and holds the line that also serves the runs
-of a person, whose pure rules live in `runs.py`. Five more files store the
-weights of each model ([S6 and S12 of D-1061][d-1061]): `model_source.py` and
-`local_models.py` serve the source of models and the folders where each model
+of a person, whose pure rules live in `runs.py`. Five files serve that line:
+`line_runs.py` holds a run as the line keeps it in memory, `run_tasks.py` shows
+each run in the list of background work, `waiting_sequences.py` reads the
+sequences that wait for a run and their media, `stored_runs.py` saves the
+records of runs and reads back the latest one of each, and `run_journal.py`
+keeps the results of each run at work for a retry after a power cut.
+`owed_work.py` serves the runs, the filled boxes and the reference photos: it
+keeps a refused write from repeating a job or a signed record, and a missing
+model or worker from repeating a line of the log.
+Five more files store
+the weights of each model ([S6 and S12 of D-1061][d-1061]): `model_source.py`
+and `local_models.py` serve the source of models and the folders where each model
 keeps its weights, and `downloads.py`, `model_reader.py` and `public_models.py`
 bring the bytes, read a model's file and list the public models of a release.
 Six more files answer the queries of the dataset screens: `previews.py` counts

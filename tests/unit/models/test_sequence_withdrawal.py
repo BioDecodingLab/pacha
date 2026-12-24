@@ -8,6 +8,7 @@ the real SQLite file of Models and datasets, and acts through the bus and ``star
 """
 
 import json
+import logging
 from collections.abc import Callable
 
 import pytest
@@ -81,6 +82,22 @@ def test_a_record_that_withdraws_a_sequence_owes_it_no_run(
         assert not world.fake_worker.submitted
         assert not world.tasks()
         assert not _owed(world)
+
+
+def test_a_withdrawn_sequence_alone_makes_no_look_wait_for_the_weights(
+    tmp_path_factory: pytest.TempPathFactory, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Its mark stays for good, so each look would tell of a wait that no run has (D-302).
+    with ModelsWorld.open(tmp_path_factory.mktemp("world")) as world:
+        add_current_detector(world.own)
+        world.files.weights.clear()
+        imported = world.import_here([1])
+        _withdraw_here(world, imported.sequences[0])
+
+        with caplog.at_level(logging.INFO, logger="pacha.models.classification"):
+            world.classifications.start_owed()
+
+        assert not caplog.records
 
 
 def test_a_sequence_record_that_keeps_its_sequence_in_annotation_still_owes_a_run(

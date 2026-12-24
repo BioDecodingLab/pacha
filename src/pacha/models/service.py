@@ -106,6 +106,7 @@ from pacha.models.run_plans import RunPlans
 from pacha.models.run_reads import RunReads
 from pacha.models.run_reports import RunReports
 from pacha.models.runs import (
+    ENDED_RUN_STATES,
     NamedModel,
     OrderedModel,
     RunOrder,
@@ -280,9 +281,6 @@ _LINE_NAME_INPUT: Final = "line_name"
 # The folder of the computer's exports where each version's files go, named by the version's hash so
 # that a renumbering on arrival never moves them (UC-08 V5.1, D-629).
 EXPORT_FOLDER: Final = "dataset-versions"
-
-# A run in one of these states has ended, so it can no longer be cancelled (UC-33 V3).
-_ENDED_RUN_STATES: Final = frozenset({InferenceRunState.FINISHED, InferenceRunState.FAILED})
 
 # Only a Rejected or Superseded model gives up its weights; one in use keeps its file, an untested
 # public model in use included (UC-27 E1, D-851, I-78).
@@ -810,7 +808,7 @@ class Models:
                 cancel_inference_run).
         """
         # A run that finishes or fails while she decides has nothing left to cancel (UC-33 V3).
-        if self._store.run_state(inference_run) in _ENDED_RUN_STATES:
+        if self._store.run_state(inference_run) in ENDED_RUN_STATES:
             raise InferenceRunNotCancellable
         self._ports.runs.cancel(inference_run, member)
 

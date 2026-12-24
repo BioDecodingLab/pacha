@@ -5,22 +5,23 @@ arbiter's ruling of 17 December 2026 under D-1114). Every such file takes a ``Co
 may not import ``core.py``, which imports them all, so the class keeps this file of its own.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from pacha.annotation.adapters import LocalWorkTables
 from pacha.desktop_shell.changes import ListChanges
 from pacha.desktop_shell.releases import Releases
+from pacha.desktop_shell.work import ShellWork
 from pacha.local_api.core_thread import ThreadsApart
 from pacha.local_api.media_stores import RcloneNames
+from pacha.local_api.model_lines import ModelLines
 from pacha.local_api.module_starts import ModuleStarts
 from pacha.shared_kernel.bus import RecordBus
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import ComputerKeyId
 from pacha.shared_kernel.services import RecordOutbox, TrustedClock
 from pacha.shared_kernel.views import PeopleView
-from pacha.shared_kernel.work import BackgroundWork
 from pacha.synchronisation.exchange_sources import ExchangeServices
 from pacha.synchronisation.ports import SecretStore, StorageProviderPort
 from pacha.synchronisation.room_ports import StoreNotices
@@ -56,6 +57,8 @@ class ComposedModule:  # pylint: disable=too-many-instance-attributes  # One fie
             repair acts keep or drop (UC-02 E1.2, E14.2).
         notices: The Desktop shell's notices about the cloud store: the room, the record files and
             the media files that the check finds (UC-10 E3.2, E27.1, E20.1, E24.1).
+        lines: The models worker and the lines that send it jobs, one set for the whole core, so
+            that the queue of runs outlives a new composition (D-1114).
         starts: Where the module's wiring adds the starts of its long work, such as Media's
             erasure at PACHA's opening; every module of one composition shares the registry,
             which the core reads when the composition is done.
@@ -71,7 +74,7 @@ class ComposedModule:  # pylint: disable=too-many-instance-attributes  # One fie
     folder: Path
     people: PeopleView
     key: ComputerKeyId
-    work: BackgroundWork
+    work: ShellWork
     exchange: ExchangeServices
     storage: StorageProviderPort
     secrets: SecretStore
@@ -79,5 +82,6 @@ class ComposedModule:  # pylint: disable=too-many-instance-attributes  # One fie
     apart: ThreadsApart
     rclone: RcloneNames | None
     unsaved_work: LocalWorkTables
-    notices: StoreNotices | None = None
-    starts: ModuleStarts = field(default_factory=ModuleStarts)
+    notices: StoreNotices
+    lines: ModelLines
+    starts: ModuleStarts

@@ -149,6 +149,28 @@ def all_tasks(connection: sqlite3.Connection) -> list[BackgroundTask]:
     return [_task(tuple(row)) for row in rows]
 
 
+def retried_tasks(connection: sqlite3.Connection, kind: TaskKind) -> list[TaskId]:
+    """Read the tasks of a kind whose kept change is a retry that no module took up yet.
+
+    A module that resumes or ends a task drops the change, so a change that says Running or
+    Queued is a retry still to answer. A module asks after every call of the window, so the read
+    starts from the index on the changes' state (D-1114).
+
+    Args:
+        connection: The shell's own file.
+        kind: What the tasks do.
+
+    Returns:
+        The tasks, in the order of the retries.
+    """
+    rows = connection.execute(
+        "SELECT c.task FROM task_change AS c JOIN background_task AS t ON t.id = c.task"
+        " WHERE c.state IN (?, ?) AND t.kind = ? ORDER BY c.changed_at, c.task",
+        (TaskState.RUNNING.value, TaskState.QUEUED.value, kind.value),
+    )
+    return [TaskId(uuid.UUID(str(task))) for (task,) in rows]
+
+
 def keep_change(connection: sqlite3.Connection, task: BackgroundTask, at: dt.datetime) -> None:
     """Keep the change that a person's command made to a task, where no replay clears it.
 

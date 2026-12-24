@@ -26,6 +26,7 @@ class FakeWorker:
         stopped: The jobs that stop received, in order.
         unmeasurable: The subjects whose timing ends without a result.
         during_measure: What happens while a timing runs, such as a cancel by the expert.
+        refusal: What the system raises while the worker's program cannot start, or None.
     """
 
     minutes_per_1000_media: float = 1.0
@@ -34,9 +35,16 @@ class FakeWorker:
     stopped: list[TrainingRunId | EvaluationId | InferenceRunId] = field(default_factory=list)
     unmeasurable: set[str] = field(default_factory=set)
     during_measure: Callable[[], None] | None = None
+    refusal: OSError | None = None
 
     def submit(self, sheet: JobSheet) -> None:
-        """Keep a job sheet as sent."""
+        """Keep a job sheet as sent, or refuse it as the system refuses a program that is gone.
+
+        Raises:
+            OSError: The refusal that the test set.
+        """
+        if self.refusal is not None:
+            raise self.refusal
         self.submitted.append(sheet)
 
     def measure(self, sheet: JobSheet) -> float:
