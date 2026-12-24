@@ -53,7 +53,7 @@ class StoredUse:
         name: The model's name.
         version: The model's version.
         job: The job that the report names, the first of the model's jobs by identifier.
-        detector: Whether the model is a detector, the only kind that the worker runs.
+        detector: Whether the model is a detector, the only kind that the core sends so far.
         role: Current, named in place of the current model, or comparison.
         untested_when_run: Whether the model was marked «sin probar» then (D-851).
         detection_threshold: A detector's threshold at the run's start (D-965).

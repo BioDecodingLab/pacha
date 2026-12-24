@@ -13,6 +13,7 @@ import numpy as np
 from PIL import Image
 
 from pacha.models.worker_messages import Crop
+from pacha.shared_kernel.dtos import Box
 from pacha_worker.detection import Pixels, open_photo
 
 if TYPE_CHECKING:
@@ -22,19 +23,18 @@ CHANNELS: Final = 3
 """The colour channels of a crop: red, green and blue."""
 
 
-def cut(photo: Image.Image, crop: Crop, size: int) -> Pixels:
+def cut(photo: Image.Image, box: Box, size: int) -> Pixels:
     """Cut one box out of its photo and resize it to the model's square input.
 
     Args:
         photo: The photo in RGB.
-        crop: The crop, whose box is relative to the photo.
+        box: The rectangle relative to the photo.
         size: The side of the model's square input, in pixels.
 
     Returns:
         The crop as an array of shape [3, size, size] with values from 0 to 1.
     """
     width, height = photo.size
-    box = crop.box
     left = min(round(box.bbox_x * width), width - 1)
     top = min(round(box.bbox_y * height), height - 1)
     # A box keeps at least one pixel, so a box that rounds to nothing still gives the model an
@@ -64,5 +64,5 @@ def cut_all(crops: Sequence[Crop], size: int) -> Pixels:
     for index, crop in enumerate(crops):
         if crop.medium not in photos:
             photos[crop.medium] = open_photo(crop.medium)
-        rows[index] = cut(photos[crop.medium], crop, size)
+        rows[index] = cut(photos[crop.medium], crop.box, size)
     return rows

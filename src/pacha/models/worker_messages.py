@@ -101,6 +101,41 @@ class LearnedField:
 
 
 @dataclass(frozen=True, slots=True)
+class BoxClassifier:
+    """One classifier that names the animals in the detector's boxes, as a species model does.
+
+    A sheet lists its classifiers in the order of their weights, which follow the detector's
+    (UC-33 V1). The worker runs each classifier on the boxes of the categories that the classifier
+    reads, and it returns every category with its probability, since no confidence threshold
+    applies (D-130). A model reads its own input size, so two sizes are two models (D-818).
+
+    Attributes:
+        input_size: The side, in pixels, of the square image that the classifier reads.
+        fields: The fields that the classifier names, in the order of its outputs.
+        detector_categories: The positions, in the detector's own list, of the categories whose
+            boxes the classifier reads, such as 0 for «animal» in MegaDetector. An empty tuple is
+            a real case, a classifier that reads no box of this detector.
+    """
+
+    input_size: int
+    fields: tuple[LearnedField, ...]
+    detector_categories: tuple[int, ...]
+
+    def __post_init__(self) -> None:
+        """Refuse an input without pixels and a classifier without fields.
+
+        Raises:
+            ValueError: The input size is not positive, or the classifier names no field.
+        """
+        if self.input_size <= 0:
+            problem = f"a model reads at least one pixel, not an input size of {self.input_size}"
+            raise ValueError(problem)
+        if not self.fields:
+            problem = "a classifier names at least one field"
+            raise ValueError(problem)
+
+
+@dataclass(frozen=True, slots=True)
 # pylint: disable-next=too-many-instance-attributes  # Step 1 of UC-29 names each setting.
 class TrainingSettings:
     """The settings of one training run that the worker needs, as step 1 of UC-29 names them.
@@ -217,8 +252,9 @@ class RunSettings:
         resume_after: The last medium that an evaluation scored, after which its retry continues
             (D-828); None for a job that starts at its first medium. An inference retry lists the
             media that its journal lacks instead (UR7 of docs/design/models-and-datasets.md).
-        brighter_copy: Whether the detector reads a brighter copy of each photo, which an annotator
-            asks for when she recomputes the proposals of a night sequence (UC-02 V16).
+        brighter_copy: Whether the detector and the classifiers read a brighter copy of each
+            photo, which an annotator may ask for when recomputing the proposals of a night
+            sequence (UC-02 V16).
     """
 
     input_size: int
@@ -296,12 +332,17 @@ class KnownBox:
 
 
 @dataclass(frozen=True, slots=True)
+# pylint: disable-next=too-many-instance-attributes  # One sheet lists all that a job reads (D-1058).
 class JobSheet:
     """The list of everything that one job of the models worker needs.
 
     The sheet names the job's kind, the run or model that the job serves, the weights, the paths of
     the media, the settings and, for a classifier, the crops with their labels. The worker reads the
     media files and never opens a database (D-1058, S6 of D-1061).
+
+    A sheet of a detector may list classifiers that name the animals in its boxes. The weights
+    then hold the detector's ONNX file first and one ONNX file for each classifier, in the order
+    of ``classifiers``.
 
     A sheet of FillTrack lists the media of one sequence in the camera's order and, in ``known``,
     the boxes in time order that the filling model starts from and ends at.
@@ -314,6 +355,7 @@ class JobSheet:
     settings: RunSettings
     crops: tuple[Crop, ...] = ()
     known: tuple[KnownBox, ...] = ()
+    classifiers: tuple[BoxClassifier, ...] = ()
 
     def __post_init__(self) -> None:
         """Refuse a sheet without its subject, since the worker reports and stops jobs by it.
@@ -362,6 +404,26 @@ class JobSheet:
         """
         return replace(self, crops=tuple(crops))
 
+    def with_classifiers(self, classifiers: list[tuple[Path, BoxClassifier]]) -> Self:
+        """Give this sheet with the classifiers that name the animals in its detector's boxes.
+
+        Each classifier comes with its weights, which this method puts after the sheet's own, so
+        the two lists cannot fall out of step (UC-33 V1).
+
+        Args:
+            classifiers: Each classifier's ONNX file with what the worker needs to run it, in the
+                order that the rankings of the result number them.
+
+        Returns:
+            A sheet equal to this one, with the classifiers after those it already lists and
+            their weights after its own weights.
+        """
+        return replace(
+            self,
+            weights=(*self.weights, *(weights for weights, _ in classifiers)),
+            classifiers=(*self.classifiers, *(classifier for _, classifier in classifiers)),
+        )
+
     def with_known(self, known: list[KnownBox]) -> Self:
         """Give this sheet with the boxes that the filling model starts from and ends at.
 
@@ -404,6 +466,34 @@ class StopJob(FrozenModel):
     subject: str
 
 
+class RankedCategory(FrozenModel):
+    """One category that a classifier gave a crop, with the model's probability.
+
+    Attributes:
+        category: The category as the model names it.
+        probability: The model's probability for the category, between 0 and 1.
+    """
+
+    category: str
+    probability: float
+
+
+class BoxRanking(FrozenModel):
+    """The categories that one classifier of a sheet gave one box, for one of its fields.
+
+    Attributes:
+        classifier: The classifier's position among the sheet's classifiers, so that the guesses
+            of the comparison model stay apart from those of the current model (UC-33 main.2).
+        field: The observation field.
+        categories: Every category of the field with its probability, the most probable first
+            (D-130).
+    """
+
+    classifier: int
+    field: ObservationFieldId
+    categories: tuple[RankedCategory, ...]
+
+
 class DetectedBox(FrozenModel):
     """One box that a detector found in one medium.
 
@@ -412,15 +502,22 @@ class DetectedBox(FrozenModel):
         category: The position of the box's category in the model's own list of categories, such
             as 0 for «animal» in MegaDetector.
         score: The model's confidence in the box, between the sheet's lowest score and 1.
+        rankings: What the sheet's classifiers that read the box's category gave it, one ranking
+            for each classifier and field; none for a box that no classifier reads.
     """
 
     box: Box
     category: int
     score: float
+    rankings: tuple[BoxRanking, ...] = ()
 
 
 class Detected(FrozenModel):
     """Gives the boxes that the job's detector found in one medium, best score first.
+
+    A box carries the rankings of its classifiers, so one line holds a medium's whole result. A
+    journal of results therefore never keeps a box without its rankings, and a retry sends again
+    each medium that the journal lacks (UC-33 E10).
 
     Attributes:
         message: The name that tells this message from the others on the pipe.
@@ -571,18 +668,6 @@ class Trained(FrozenModel):
     last_epoch: int
     stop: TrainingStop
     figures: tuple[FieldMetricFigures, ...]
-
-
-class RankedCategory(FrozenModel):
-    """One of the most probable categories of a crop, with the model's probability.
-
-    Attributes:
-        category: The category as the model names it.
-        probability: The model's probability for the category, between 0 and 1.
-    """
-
-    category: str
-    probability: float
 
 
 class CropPrediction(FrozenModel):

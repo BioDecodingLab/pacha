@@ -17,6 +17,8 @@ from pacha.models.worker_messages import (
     FROM_WORKER,
     LOWEST_KEPT_SCORE,
     TO_WORKER,
+    BoxClassifier,
+    BoxRanking,
     Checkpointed,
     Crop,
     CropPrediction,
@@ -85,6 +87,12 @@ _KNOWN = st.builds(
     box=_BOX,
     follow=st.booleans(),
 )
+_CLASSIFIERS = st.builds(
+    BoxClassifier,
+    input_size=st.integers(1, 4096),
+    fields=st.lists(_LEARNED, min_size=1, max_size=2).map(tuple),
+    detector_categories=st.lists(st.integers(0, 2), max_size=2).map(tuple),
+)
 _SHEETS = st.builds(
     JobSheet,
     kind=st.sampled_from(JobKind),
@@ -94,8 +102,22 @@ _SHEETS = st.builds(
     settings=_SETTINGS,
     crops=st.lists(_CROPS, max_size=3).map(tuple),
     known=st.lists(_KNOWN, max_size=3).map(tuple),
+    classifiers=st.lists(_CLASSIFIERS, max_size=2).map(tuple),
 )
-_BOXES = st.builds(DetectedBox, box=_BOX, category=st.integers(0, 2), score=_SHARES)
+_RANKED = st.builds(RankedCategory, category=_CATEGORIES, probability=_SHARES)
+_RANKINGS = st.builds(
+    BoxRanking,
+    classifier=st.integers(0, 3),
+    field=_FIELDS,
+    categories=st.lists(_RANKED, max_size=8).map(tuple),
+)
+_BOXES = st.builds(
+    DetectedBox,
+    box=_BOX,
+    category=st.integers(0, 2),
+    score=_SHARES,
+    rankings=st.lists(_RANKINGS, max_size=2).map(tuple),
+)
 _ENDS = st.one_of(
     st.builds(Ended, subject=_SUBJECTS, outcome=st.just(JobOutcome.FINISHED)),
     st.builds(Ended, subject=_SUBJECTS, outcome=st.just(JobOutcome.STOPPED)),
@@ -127,9 +149,7 @@ _PREDICTIONS = st.builds(
     CropPrediction,
     crop=st.builds(BoundingBoxId, st.uuids()),
     field=_FIELDS,
-    categories=st.lists(
-        st.builds(RankedCategory, category=_CATEGORIES, probability=_SHARES), max_size=5
-    ).map(tuple),
+    categories=st.lists(_RANKED, max_size=5).map(tuple),
 )
 _TRAINING_RESULTS = st.one_of(
     st.builds(
@@ -372,3 +392,30 @@ def test_a_clip_is_known_by_the_extension_of_its_file_in_any_case(name: str) -> 
 @pytest.mark.parametrize("name", ["walk.jpg", "walk"])
 def test_a_photo_is_no_clip(name: str) -> None:
     assert not is_clip(Path(name))
+
+
+@pytest.mark.parametrize(
+    ("input_size", "fields", "problem"),
+    [
+        (0, (LearnedField(ObservationFieldId(UUID(int=1)), ("puma",)),), "at least one pixel"),
+        (8, (), "names at least one field"),
+    ],
+)
+def test_a_classifier_refuses_what_it_cannot_name_boxes_with(
+    input_size: int, fields: tuple[LearnedField, ...], problem: str
+) -> None:
+    with pytest.raises(ValueError, match=problem):
+        BoxClassifier(input_size=input_size, fields=fields, detector_categories=(0,))
+
+
+def test_a_sheet_lists_the_weights_of_its_classifiers_after_the_detectors_in_their_order() -> None:
+    sheet = JobSheet.create(JobKind.INFERENCE, "run-1", [Path("detector.onnx")], [], _settings())
+    species = BoxClassifier(8, (LearnedField(ObservationFieldId(UUID(int=1)), ("puma",)),), (0,))
+    other = replace(species, input_size=16)
+
+    named = sheet.with_classifiers([(Path("species.onnx"), species)]).with_classifiers(
+        [(Path("b.onnx"), other)]
+    )
+
+    assert named.weights == (Path("detector.onnx"), Path("species.onnx"), Path("b.onnx"))
+    assert named.classifiers == (species, other)

@@ -54,18 +54,50 @@ def probabilities(logits: Scores) -> Scores:
     return result
 
 
-def ranked(row: Scores, categories: Sequence[str]) -> tuple[RankedCategory, ...]:
+def shares_by_field(
+    outputs: Scores, fields: Sequence[LearnedField], rows: int
+) -> Iterator[tuple[LearnedField, Scores]]:
+    """Give each field with the probabilities of its categories for each row of a model's outputs.
+
+    Args:
+        outputs: A classifier's outputs, one row per crop.
+        fields: The fields in the order of the model's outputs.
+        rows: The number of crops that the model read.
+
+    Yields:
+        Each field and the softmax of its slice, one row per crop.
+
+    Raises:
+        ValueError: The outputs hold another number of rows or categories than the crops and the
+            fields.
+    """
+    width = sum(len(learned.categories) for learned in fields)
+    if outputs.shape != (rows, width):
+        problem = (
+            f"the model gives outputs of {outputs.shape}, while its fields hold {width} categories"
+            f" and the count of crops is {rows}"
+        )
+        raise ValueError(problem)
+    for learned, part in field_slices(fields):
+        yield learned, probabilities(outputs[:, part])
+
+
+def ranked(
+    row: Scores, categories: Sequence[str], kept: int | None = RANKED
+) -> tuple[RankedCategory, ...]:
     """Give the most probable categories of one crop, the most probable first.
 
     Args:
         row: The probabilities of one crop for one field.
         categories: The field's categories, in the order of the row.
+        kept: How many categories to give, five for an evaluation (D-829), or None for all of
+            them, as an inference run keeps (D-130).
 
     Returns:
-        The five most probable categories, or all of them when the field has fewer; a tie keeps
+        The kept most probable categories, or all of them when the field has fewer; a tie keeps
         the model's order.
     """
-    order = np.argsort(-row, kind="stable")[:RANKED]
+    order = np.argsort(-row, kind="stable")[:kept]
     return tuple(
         RankedCategory(category=categories[index], probability=float(row[index])) for index in order
     )

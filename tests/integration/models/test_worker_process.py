@@ -18,19 +18,22 @@ from pacha.models.adapters import ADAPTERS, WorkerProcess
 from pacha.models.ports import WorkerJobError
 from pacha.models.worker_messages import (
     FROM_WORKER,
+    BoxClassifier,
     Detected,
     Ended,
     FromWorker,
     JobKind,
     JobOutcome,
     JobSheet,
+    LearnedField,
     MediumUnread,
     RunSettings,
     Timed,
 )
 from pacha.shared_kernel.enumerations import StopReason
-from pacha.shared_kernel.identifiers import InferenceRunId
+from pacha.shared_kernel.identifiers import InferenceRunId, ObservationFieldId
 from pacha_worker import TELEMETRY_SWITCH
+from tests.support.classifiers import tiny_classifier
 from tests.support.detectors import TINY_INPUT, tiny_detector, uniform_photo
 from tests.support.worker import WorkerResults
 
@@ -86,6 +89,34 @@ def test_the_worker_runs_the_tiny_detector_on_three_invented_photos_then_stops(
     assert scores[1] == pytest.approx([0.9 * grey, 0.5 * grey, 0.3 * grey], rel=1e-5)
     assert scores[2] == []
     assert worker.wait_until_stopped(_WAIT)
+
+
+def test_the_worker_names_the_detectors_boxes_with_a_classifier(
+    tmp_path: Path, worker: WorkerProcess, results: WorkerResults, photos: list[Path]
+) -> None:
+    species = ObservationFieldId(UUID("01900000-0000-7000-8000-00000000000a"))
+    # Every channel of a white photo adds 1 to the second category.
+    classifier = tiny_classifier(tmp_path / "species.onnx", [(0.0, 1.0)] * 3, TINY_INPUT)
+    sheet = _sheet(
+        JobKind.INFERENCE, str(_RUN), [tiny_detector(tmp_path / "tiny.onnx")], photos[:1]
+    ).with_classifiers(
+        [
+            (
+                classifier,
+                BoxClassifier(TINY_INPUT, (LearnedField(species, ("puma", "tapir")),), (0,)),
+            )
+        ]
+    )
+
+    worker.submit(sheet)
+
+    assert results.wait_for_ends(1) == [_finished(str(_RUN))]
+    (detected,) = [message for message in results.messages if isinstance(message, Detected)]
+    first, *others = detected.boxes
+    assert [box.rankings for box in others] == [()] * len(others)
+    (ranking,) = first.rankings
+    assert (ranking.classifier, ranking.field) == (0, species)
+    assert [each.category for each in ranking.categories] == ["tapir", "puma"]
 
 
 def test_the_worker_leaves_no_telemetry_store_in_the_users_folders(

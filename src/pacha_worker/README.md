@@ -18,6 +18,8 @@ The following files make up the package:
 - `runners.py`: the runner of each kind of job that the worker runs.
 - `detection.py`: the detector that ONNX Runtime runs, from a photo to its
   boxes.
+- `naming.py`: the classifiers of a sheet, which rank the categories of the
+  detector's boxes.
 - `pack.py`: the training pack, which alone gives the worker PyTorch.
 - `training.py`: the training of a classifier in PyTorch, its rolling
   checkpoint and its ONNX export; the worker imports it only after the pack.
@@ -27,5 +29,5 @@ The following files make up the package:
   them.
 - `scoring.py`: the scoring of an evaluation with ONNX Runtime, medium by
   medium.
-- `figures.py`: the validation figures and the five most probable categories
-  of a crop.
+- `figures.py`: the validation figures, and the ranked categories of a crop,
+  five for an evaluation and every one for a detector's box.

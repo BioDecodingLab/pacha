@@ -5414,9 +5414,10 @@ class Models:
         part where no model lacks one gets no run (D-835, UC-33 E4.1). The first run holds the
         hardware, and the others wait Queued behind it in the order of the batches. The worker
         runs the run's detector over the detector's sequences only; the species models of the
-        plan are recorded as used, and their proposals wait for the worker's classifier runner
-        (D-306, D-852). A part where only a species model lacks a result gets a run that ends at
-        once and covers no sequence, so the detector never runs twice over a sequence.
+        plan are recorded as used, and their proposals wait until the core sends those models
+        to the worker (D-306, D-852). A part where only a species model lacks a result gets a
+        run that ends at once and covers no sequence, so the detector never runs twice over a
+        sequence.
 
         Preconditions:
             P4: Without a named model, each job of the plan has a current model (UC-33 pre).

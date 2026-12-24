@@ -18,7 +18,14 @@ from typing import Final
 
 from hypothesis import strategies as st
 
-from pacha.models.worker_messages import JobSheet, LearnedField, RunSettings, TrainingSettings
+from pacha.models.worker_messages import (
+    BoxClassifier,
+    JobSheet,
+    LearnedField,
+    RunSettings,
+    TrainingSettings,
+)
+from pacha.shared_kernel.identifiers import ObservationFieldId
 
 
 @dataclass(frozen=True)
@@ -79,5 +86,18 @@ MESSAGE_STRATEGIES: Final = MessageStrategies(
         },
         # A field that a model names has at least one category.
         LearnedField: {"categories": st.lists(st.text(), min_size=1, max_size=4).map(tuple)},
+        # A classifier reads at least one pixel and names at least one field.
+        BoxClassifier: {
+            "input_size": st.integers(min_value=1),
+            "fields": st.lists(
+                st.builds(
+                    LearnedField,
+                    field=st.uuids().map(ObservationFieldId),
+                    categories=st.lists(st.text(), min_size=1, max_size=4).map(tuple),
+                ),
+                min_size=1,
+                max_size=2,
+            ).map(tuple),
+        },
     },
 )

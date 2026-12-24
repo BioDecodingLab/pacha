@@ -1,18 +1,20 @@
 """The runners of the job kinds that this worker runs, each one medium or batch per step.
 
-A sheet of Recompute, Inference or CheckPhoto finds the boxes of each of its media, and a sheet of
-Timing measures how long its model takes on them. A sheet of Training trains a classifier with
-PyTorch from the training pack, and a sheet of Evaluation scores its media with ONNX Runtime. A
-sheet of Resume continues a training run from its checkpoint, an evaluation after its last medium
-scored, or an inference run over the media that its sheet still lists. A sheet of FillTrack follows
-an animal from the boxes that a person placed and fills the track between them with the filling
-model (pacha_worker.filling). The function runners gives each kind its runner, so the task that
-adds a kind adds a runner and one line (C13 of D-1066).
+A sheet of Recompute, Inference or CheckPhoto finds the boxes of each of its media and names them
+with the sheet's classifiers (pacha_worker.naming), and a sheet of Timing measures how long its
+model takes on them. A sheet of Training trains a classifier with PyTorch from the training pack,
+and a sheet of Evaluation scores its media with ONNX Runtime. A sheet of Resume continues a
+training run from its checkpoint, an evaluation after its last medium scored, or an inference run
+over the media that its sheet still lists. A sheet of FillTrack follows an animal from the boxes
+that a person placed and fills the track between them with the filling model
+(pacha_worker.filling). The function runners gives each kind its runner, so the task that adds a
+kind adds a runner and one line (C13 of D-1066).
 """
 
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Protocol
 
@@ -32,13 +34,15 @@ from pacha_worker.detection import (
     OnnxDetector,
     brighten,
     onnx_file,
+    onnx_files,
     open_photo,
     usable_cores,
 )
 from pacha_worker.filling import Fill, Trackers
+from pacha_worker.naming import LoadedClassifier, name_boxes
 from pacha_worker.pack import InstalledPack, TrainingPack, TrainingPackError
 from pacha_worker.scheduler import JobError, Runner, Steps
-from pacha_worker.scoring import Scoring
+from pacha_worker.scoring import Classifier, ClassifierLoader, OnnxClassifier, Scoring
 
 if TYPE_CHECKING:
     # The types only: the module imports PyTorch, which loads once the training pack has.
@@ -48,6 +52,21 @@ _MEDIA_PER_TIMING: Final = 1000
 _SECONDS_PER_MINUTE: Final = 60
 _DETECTORS_KEPT: Final = 2
 """The detectors kept loaded: a long run's and a quick job's, which may use another model."""
+
+_CLASSIFIERS_KEPT: Final = 4
+"""The classifiers kept loaded: the current species model, the comparison model, the model of
+another field and one more, which a quick job may use."""
+
+
+def _kept_or_loaded[Key, Model](
+    kept: dict[Key, Model], key: Key, load: Callable[[], Model], most: int
+) -> Model:
+    """Give the kept model of a key, loading it first and dropping the oldest when full."""
+    if key not in kept:
+        if len(kept) >= most:
+            del kept[next(iter(kept))]
+        kept[key] = load()
+    return kept[key]
 
 
 class Detector(Protocol):
@@ -79,42 +98,76 @@ class Detectors:
         """Give the detector of a job sheet, loading it unless it is kept.
 
         Args:
-            sheet: A sheet whose weights hold exactly one ONNX file.
+            sheet: A sheet whose weights onnx_files accepts.
 
         Returns:
             The loaded detector.
 
         Raises:
-            ValueError: The weights hold no ONNX file, or more than one.
+            ValueError: The weights hold another number of ONNX files than the sheet's models.
         """
         key = (onnx_file(sheet), sheet.settings.input_size)
-        if key not in self._kept:
-            if len(self._kept) >= _DETECTORS_KEPT:
-                del self._kept[next(iter(self._kept))]
-            self._kept[key] = self.load(*key)
-        return self._kept[key]
+        return _kept_or_loaded(self._kept, key, partial(self.load, *key), _DETECTORS_KEPT)
+
+
+@dataclass(slots=True)
+class Classifiers:
+    """The classifiers that the worker keeps loaded, so a quick job finds its models ready.
+
+    Loading a classifier reads its whole weights file, while the boxes of the next sequence that
+    an annotator opens should show within a second (QA-6). The oldest classifier leaves first.
+
+    Attributes:
+        load: Loads a classifier that is not kept yet.
+    """
+
+    load: ClassifierLoader = OnnxClassifier
+    _kept: dict[Path, Classifier] = field(default_factory=dict)
+
+    def of(self, sheet: JobSheet) -> tuple[LoadedClassifier, ...]:
+        """Give the classifiers of a job sheet in its order, loading those not kept.
+
+        Args:
+            sheet: A sheet whose weights onnx_files accepts.
+
+        Returns:
+            Each classifier of the sheet with its loaded model.
+
+        Raises:
+            ValueError: The weights hold another number of ONNX files than the sheet's models.
+        """
+        return tuple(
+            LoadedClassifier(
+                settings,
+                _kept_or_loaded(self._kept, path, partial(self.load, path), _CLASSIFIERS_KEPT),
+            )
+            for settings, path in zip(sheet.classifiers, onnx_files(sheet)[1:], strict=True)
+        )
 
 
 @dataclass(frozen=True, slots=True)
 class Detection:
-    """Finds the boxes of each medium of a job sheet and reports them medium by medium.
+    """Finds the boxes of each medium of a job sheet, names them and reports them medium by medium.
 
     Attributes:
         detectors: The detectors kept loaded.
+        classifiers: The classifiers kept loaded.
     """
 
     detectors: Detectors
+    classifiers: Classifiers = field(default_factory=Classifiers)
 
     def __call__(self, sheet: JobSheet) -> Steps:
-        """Run the sheet's detector on each of its media.
+        """Run the sheet's detector on each of its media and its classifiers on the boxes.
 
         Args:
             sheet: The job sheet.
 
         Yields:
-            The boxes of each medium, or why the medium could not be read.
+            The boxes of each medium with their rankings, or why the medium could not be read.
         """
         detector = self.detectors.of(sheet)
+        classifiers = self.classifiers.of(sheet)
         for medium in sheet.media_paths:
             try:
                 photo = open_photo(medium)
@@ -122,11 +175,12 @@ class Detection:
                 yield MediumUnread(subject=sheet.subject, medium=medium, reason=str(error))
                 continue
             # The copy is made in memory for this job, so the stored photo never changes (UC-02
-            # V16).
-            if sheet.settings.brighter_copy:
-                photo = brighten(photo)
-            boxes = detector.detect(photo, sheet.settings.lowest_score)
-            yield Detected(subject=sheet.subject, medium=medium, boxes=boxes)
+            # V16). The classifiers read it too, because a recompute records one input for all of
+            # its proposals (UC-02 V16.2).
+            seen = brighten(photo) if sheet.settings.brighter_copy else photo
+            boxes = detector.detect(seen, sheet.settings.lowest_score)
+            named = name_boxes(seen, boxes, classifiers)
+            yield Detected(subject=sheet.subject, medium=medium, boxes=named)
 
 
 @dataclass(frozen=True, slots=True)

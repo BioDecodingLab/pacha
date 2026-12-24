@@ -102,6 +102,19 @@ def tiny_detector(
             numpy_helper.from_array(np.array([1, 1, 1], dtype=np.int64), "scalar_shape"),
         ],
     )
+    return save_model(graph, path)
+
+
+def save_model(graph: onnx.GraphProto, path: Path) -> Path:
+    """Write a tiny model's graph as an ONNX file that the worker's ONNX Runtime reads.
+
+    Args:
+        graph: The model's graph.
+        path: The file to write, inside the test's folder.
+
+    Returns:
+        The path of the written file.
+    """
     model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", _OPSET)])
     model.ir_version = _IR_VERSION
     onnx.checker.check_model(model)

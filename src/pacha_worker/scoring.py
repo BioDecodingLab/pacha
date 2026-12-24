@@ -27,7 +27,7 @@ from pacha.models.worker_messages import (
 )
 from pacha_worker.crops import cut_all
 from pacha_worker.detection import UNREADABLE, Pixels, onnx_file, usable_cores
-from pacha_worker.figures import field_slices, probabilities, ranked
+from pacha_worker.figures import ranked, shares_by_field
 from pacha_worker.scheduler import Runner, Steps
 
 
@@ -144,14 +144,8 @@ def _predictions(
     sheet: JobSheet, crops: Sequence[Crop], outputs: Pixels
 ) -> tuple[CropPrediction, ...]:
     """Give each crop's most probable categories for each field."""
-    fields = sheet.settings.fields
-    width = sum(len(learned.categories) for learned in fields)
-    if outputs.shape != (len(crops), width):
-        problem = f"the model gives outputs of {outputs.shape}, while its fields hold {width}"
-        raise ValueError(problem)
     predictions: list[CropPrediction] = []
-    for learned, part in field_slices(fields):
-        shares = probabilities(outputs[:, part])
+    for learned, shares in shares_by_field(outputs, sheet.settings.fields, len(crops)):
         predictions.extend(
             CropPrediction(
                 crop=crop.crop,

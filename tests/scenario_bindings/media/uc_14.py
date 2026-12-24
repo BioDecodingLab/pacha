@@ -113,10 +113,10 @@ _MOVE_RESULT: Final = (
 )
 _CARD_RESULT: Final = (
     "the first Then step needs the run of a species model at the end of an import (D-833), and "
-    "the worker runs no classifier yet; the estimate of its time on this computer waits for the "
-    "adapter of HardwareFit (MD-HARDWARE); the evidence level «Solo modelos» of Analyse "
-    "observations needs the files of Publication beside them; get_card_model_result itself has "
-    "its body and its contract binding (issue 213)"
+    "the core sends no species model to the worker until task MD16; the estimate of its time on "
+    "this computer waits for the adapter of HardwareFit (MD-HARDWARE); the evidence level «Solo "
+    "modelos» of Analyse observations needs the files of Publication beside them; "
+    "get_card_model_result itself has its body and its contract binding (issue 213)"
 )
 _PROVIDER_COPY: Final = (
     "the copy inside the storage provider and Drive's daily limit wait for a later task "
