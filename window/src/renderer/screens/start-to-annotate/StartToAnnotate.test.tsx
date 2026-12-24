@@ -17,6 +17,8 @@ import {
   RECOMMENDED,
 } from '../take-a-batch/fixtures.ts';
 import { PLAIN_CONTENTS, StartCore } from './fixtures.ts';
+import type { LocalApi } from '../../api/local-api.ts';
+import { answeringHandBack, handBackCore } from '../hand-back/fixtures.ts';
 import { batchOf, StartToAnnotate } from './StartToAnnotate.tsx';
 
 // Radix's slider, which the canvas holds, measures itself with ResizeObserver, which jsdom lacks.
@@ -62,7 +64,11 @@ const GIB = 1024 ** 3;
 // The screen of the row inside the application frame, as the window shows it. The row keeps its
 // place in the real table, so a change of the row's screen shows here; only the waits of the take
 // change, because the real ones take 3 s.
-function showRow(core: StartCore, instant: boolean): ReturnType<typeof userEvent.setup> {
+function showRow(
+  core: StartCore,
+  instant: boolean,
+  api: LocalApi = core,
+): ReturnType<typeof userEvent.setup> {
   const table = instant
     ? new RouteTable([
         {
@@ -77,7 +83,7 @@ function showRow(core: StartCore, instant: boolean): ReturnType<typeof userEvent
   window.location.hash = '#/anotar';
   render(
     <CurrentPersonProvider person={ANNOTATOR}>
-      <ApplicationFrame routes={table} api={core} />
+      <ApplicationFrame routes={table} api={api} />
     </CurrentPersonProvider>,
   );
   return userEvent.setup();
@@ -308,5 +314,66 @@ describe('the row «Anotar» asks who she is before anything else', () => {
     expect(await screen.findByRole('heading', { name: 'Falta saber quién eres' })).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Empezar a anotar' })).toBeNull();
     expect(core.calls).toStrictEqual([]);
+  });
+});
+
+describe('«Devolver el lote» on the canvas opens the hand-back (UC-05 step 1)', () => {
+  // She goes to her open batch, then asks to hand it back.
+  async function askToHandBack() {
+    let held: { open?: unknown } = {};
+    const core = new StartCore(
+      PLAIN_CONTENTS,
+      (setup) => {
+        setup.open = OPEN;
+        held = setup;
+      },
+      106,
+    );
+    const hand = handBackCore();
+    const user = showRow(core, true, answeringHandBack(core, hand));
+    const open = await screen.findByRole('dialog', { name: 'Ya tienes un lote abierto' });
+    await user.click(within(open).getByRole('button', { name: 'Ir a mi lote' }));
+    await user.click(await screen.findByRole('button', { name: 'Devolver el lote' }));
+    const dialog = await screen.findByRole('dialog', { name: `Devolver ${OPEN.code ?? ''}` });
+    // The core holds no open assignment for her once she handed the batch back.
+    const closeAssignment = (): void => {
+      delete held.open;
+    };
+    return { user, hand, dialog, closeAssignment };
+  }
+
+  it('names the sequence on the canvas by its place in the batch', async () => {
+    const { dialog, hand } = await askToHandBack();
+
+    expect(await within(dialog).findByText(/^La secuencia 15, que tienes abierta/u)).toBeVisible();
+    expect(hand.calls[0]?.input).toEqual({ holder: ANNOTATOR, assignment: OPEN.assignment });
+  });
+
+  it('keeps the canvas as it was when she goes on with the batch (V3)', async () => {
+    const { user, dialog, hand } = await askToHandBack();
+    await within(dialog).findByText('31 respuestas');
+
+    await user.click(within(dialog).getByRole('button', { name: 'Seguir con el lote' }));
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(canvas()).toBeVisible();
+    expect(hand.calls.map((call) => call.path)).toEqual(['/annotation/get_hand_back_preview']);
+  });
+
+  it('brings her to the choice of a batch once she handed it back', async () => {
+    const { user, dialog, closeAssignment } = await askToHandBack();
+    await user.click(await within(dialog).findByRole('radio', { name: 'No tengo tiempo' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Devolver el lote' }));
+    const done = await screen.findByRole('dialog', { name: `Devolviste ${OPEN.code ?? ''}` });
+
+    closeAssignment();
+
+    await user.click(await within(done).findByRole('button', { name: 'Elegir otro lote' }));
+
+    expect(screen.queryByRole('region', { name: TEXTS.screenLabel })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: /Devolviste/u })).toBeNull();
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { level: 1 })).toHaveFocus();
+    });
   });
 });

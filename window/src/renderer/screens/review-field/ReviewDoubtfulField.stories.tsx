@@ -56,7 +56,12 @@ function ReviewInFrame({ api }: StoryProps): ReactNode {
       new RouteTable(
         storyRows(REVIEW_ID).map((route) =>
           route.id === REVIEW_ID
-            ? { ...route, Screen: () => <ReviewDoubtfulField member={EXPERT} /> }
+            ? {
+                ...route,
+                // The row «Revisar» hands every field of her batch a hand-back (UC-05 V2); the
+                // footer draws it only while she is in a batch.
+                Screen: () => <ReviewDoubtfulField member={EXPERT} onHandBack={() => undefined} />,
+              }
             : route,
         ),
       ),

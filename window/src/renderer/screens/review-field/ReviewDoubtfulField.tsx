@@ -28,6 +28,7 @@ import { Glyph } from '../../components/icons.tsx';
 import { type ScreenBar, useScreenBar } from '../../shell/screen-bar.tsx';
 import { BatchPaws } from '../annotate-sequence/BatchPaws.tsx';
 import { SequenceCanvas } from '../annotate-sequence/Canvas.tsx';
+import type { OpenWork } from '../hand-back/hand-back-view.ts';
 import { ShortcutsDialog } from '../annotate-sequence/ShortcutsDialog.tsx';
 import { SHORTCUT_ROWS } from '../annotate-sequence/shortcuts.ts';
 import { SHORTCUT_TEXTS } from '../annotate-sequence/texts.ts';
@@ -61,6 +62,18 @@ export interface ReviewDoubtfulFieldProps {
   readonly onNoFieldWaits?: ((movedHere: boolean) => void) | undefined;
   /** Called when she closes the card of her ended batch, so that the row starts again. */
   readonly onEndedCardClosed?: (() => void) | undefined;
+  /**
+   * Opens the hand-back of the review batch she is in (UC-05 V2); the footer shows «Devolver el
+   * lote» only while she is in a batch and this is given.
+   */
+  readonly onHandBack?: ((request: ReviewHandBack) => void) | undefined;
+}
+
+/** What the hand-back of a review batch needs from the screen that the person leaves. */
+export interface ReviewHandBack {
+  readonly assignment: string;
+  readonly code: string | undefined;
+  readonly open: OpenWork;
 }
 
 // The keys of this screen's «Atajos» dialog: the two view tools and the act of the footer. The
@@ -183,6 +196,16 @@ function useReviewBar(shown: ShownField | undefined, facts: BatchFacts, tools: R
   useScreenBar(bar);
 }
 
+function handBackFrom(
+  assignment: string,
+  code: string | undefined,
+  onHandBack: (request: ReviewHandBack) => void,
+): (open: OpenWork) => void {
+  return (open) => {
+    onHandBack({ assignment, code, open });
+  };
+}
+
 /**
  * Draws the review screen.
  *
@@ -196,6 +219,7 @@ export function ReviewDoubtfulField({
   takeFocus = false,
   onNoFieldWaits,
   onEndedCardClosed,
+  onHandBack,
 }: ReviewDoubtfulFieldProps): ReactNode {
   const flow = useReviewFlow(member, given);
   // The last answered field that she saw in this visit, for «Revisar mis respuestas» (UC-16 V6.2).
@@ -308,6 +332,11 @@ export function ReviewDoubtfulField({
             noticeSlot={noticeSlot}
             onNext={moveOn}
             onAnswered={setLastAnswered}
+            onHandBack={
+              onHandBack === undefined || flow.assignment === undefined
+                ? undefined
+                : handBackFrom(flow.assignment, facts.code, onHandBack)
+            }
           />
         )}
       </aside>

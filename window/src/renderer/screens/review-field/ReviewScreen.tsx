@@ -20,7 +20,8 @@ import { EmptyState } from '../../components/EmptyState.tsx';
 import { Glyph } from '../../components/icons.tsx';
 import { PageHeader } from '../../components/PageHeader.tsx';
 import { TakeABatch, type TakeABatchProps } from '../take-a-batch/TakeABatch.tsx';
-import { ReviewDoubtfulField } from './ReviewDoubtfulField.tsx';
+import { HandBackDialog } from '../hand-back/HandBackDialog.tsx';
+import { ReviewDoubtfulField, type ReviewHandBack } from './ReviewDoubtfulField.tsx';
 import { ROUTE_TEXTS } from './review-texts.ts';
 
 /** What the row takes besides the core: the waits of the take, which tests give 0. */
@@ -71,36 +72,64 @@ function Row({
   ...waits
 }: ReviewScreenProps & { readonly person: SignedInPerson }): ReactNode {
   const [view, setView] = useState<RowView>(FIRST_VIEW);
-  if (view.kind === 'offers') {
-    const { visit, takeFocus } = view;
-    return (
-      <TakeABatch
-        {...waits}
+  const [leaving, setLeaving] = useState<ReviewHandBack | undefined>(undefined);
+  // Only the expert role takes a review batch (D-413), so a specialist gets no offers.
+  const mayChoose = person.roles.includes('expert');
+  const dialog =
+    leaving === undefined ? null : (
+      <HandBackDialog
+        holder={person.person}
+        assignment={leaving.assignment}
+        code={leaving.code}
         kind="review"
-        takeFocus={takeFocus}
-        onStart={({ assignment }) => {
-          setView({ kind: 'canvas', visit: visit + 1, assignment });
+        open={leaving.open}
+        mayChoose={mayChoose}
+        onWithdraw={() => {
+          setLeaving(undefined);
+        }}
+        onLeave={() => {
+          setLeaving(undefined);
+          setView(
+            mayChoose
+              ? { kind: 'offers', visit: view.visit, takeFocus: true }
+              : { kind: 'canvas', visit: view.visit + 1, assignment: undefined },
+          );
         }}
       />
     );
-  }
-  const { visit, assignment } = view;
-  // Only the expert role takes a review batch (D-413), so no other role gets the offers.
-  const offer = person.roles.includes('expert')
-    ? (movedHere: boolean): void => {
-        setView({ kind: 'offers', visit, takeFocus: movedHere });
-      }
-    : undefined;
+  // The row and the dialog keep their places, so a change of the row's screen leaves the dialog
+  // and its step on the page.
   return (
-    <ReviewDoubtfulField
-      key={visit}
-      member={person.person}
-      assignment={assignment}
-      takeFocus={visit > 0}
-      onNoFieldWaits={offer}
-      onEndedCardClosed={() => {
-        setView({ kind: 'canvas', visit: visit + 1, assignment: undefined });
-      }}
-    />
+    <>
+      {view.kind === 'offers' ? (
+        <TakeABatch
+          {...waits}
+          kind="review"
+          takeFocus={view.takeFocus}
+          onStart={({ assignment }) => {
+            setView({ kind: 'canvas', visit: view.visit + 1, assignment });
+          }}
+        />
+      ) : (
+        <ReviewDoubtfulField
+          key={view.visit}
+          member={person.person}
+          assignment={view.assignment}
+          takeFocus={view.visit > 0}
+          onNoFieldWaits={
+            mayChoose
+              ? (movedHere) => {
+                  setView({ kind: 'offers', visit: view.visit, takeFocus: movedHere });
+                }
+              : undefined
+          }
+          onHandBack={setLeaving}
+          onEndedCardClosed={() => {
+            setView({ kind: 'canvas', visit: view.visit + 1, assignment: undefined });
+          }}
+        />
+      )}
+      {dialog}
+    </>
   );
 }
