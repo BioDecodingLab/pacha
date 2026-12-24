@@ -21,6 +21,7 @@ from pacha.shared_kernel.dtos import Answer, BatchNaming, Doubt, NamedPerson
 from pacha.shared_kernel.enumerations import (
     AnswerKind,
     AssignmentKind,
+    AssignmentState,
     AuditModel,
     FieldKind,
     ReviewReason,
@@ -373,7 +374,7 @@ def test_a_review_batch_asks_no_answer_on_an_animal_that_nobody_doubted(
     service = review.world.service
 
     # The scene's own expert takes the batch and answers nothing.
-    review.take(offered)
+    taken = review.take(offered)
     review.take(offered, first)
     review.review(doubted, first)
     fields = service.list_batch_field_needs(coordinator, offered.batch)
@@ -394,7 +395,12 @@ def test_a_review_batch_asks_no_answer_on_an_animal_that_nobody_doubted(
     }
     assert not review.needs_offered_to(third)
     assert not review.needs_to_distribute(offered, coordinator)
-    assert (review.sequences_left(), review.shown()) == (0, [])
+    # Nothing is left for the scene's expert, so PACHA completes her assignment (UC-16 V14.1).
+    assert (
+        service.get_open_assignment(review.her.person, AssignmentKind.REVIEW),
+        review.world.rows("SELECT state FROM assignment WHERE id = ?", str(taken.assignment)),
+        review.shown(),
+    ) == (None, [(AssignmentState.COMPLETE.value,)], [])
     with pytest.raises(BatchNothingLeftForHolder):
         review.take(offered, third)
     with pytest.raises(ReviewBatchNothingLeft):

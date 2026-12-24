@@ -14,7 +14,7 @@ from typing import Final
 
 from pydantic import JsonValue
 
-from pacha.desktop_shell.audience import ReopenedField
+from pacha.desktop_shell.audience import ClosedAssignment, ReopenedField
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BackupPlaceId,
@@ -51,7 +51,7 @@ SEQUENCE_NAME: Final = "ST07_R2-0133"
 
 
 @dataclass
-class FakeAudience:
+class FakeAudience:  # pylint: disable=too-many-instance-attributes  # One per answer of the port.
     """What the other modules would say about who a notice goes to, as each test sets it.
 
     Attributes:
@@ -59,6 +59,8 @@ class FakeAudience:
         joined: The people who became coordinators later, by the stamp from which they hold it.
         escalations: The expert who issued each escalation.
         reopened: The fields that left Final through a record, by the record's identifier.
+        closed: The assignment that each closing record closed.
+        settled: The escalations that each record completed before their holder answered.
         names: The sequence name of each medium.
         uncovered: The deployments left without a verified copy by each lost place.
         asked: The arrival key that the shell handed each time it asked a question, by method
@@ -69,6 +71,8 @@ class FakeAudience:
     joined: dict[PersonId, dt.datetime] = field(default_factory=dict)
     escalations: dict[AssignmentId, PersonId] = field(default_factory=dict)
     reopened: dict[RecordId, tuple[ReopenedField, ...]] = field(default_factory=dict)
+    closed: dict[RecordId, ClosedAssignment] = field(default_factory=dict)
+    settled: dict[RecordId, tuple[ClosedAssignment, ...]] = field(default_factory=dict)
     names: dict[MediaId, str] = field(default_factory=dict)
     uncovered: dict[BackupPlaceId, int] = field(default_factory=dict)
     asked: dict[str, list[ArrivalKey | None]] = field(default_factory=dict)
@@ -86,6 +90,16 @@ class FakeAudience:
         """Name the expert that the test set for the escalation."""
         self._ask("escalating_expert")
         return self.escalations.get(escalation)
+
+    def closed_by(self, record: RecordId) -> ClosedAssignment | None:
+        """Give the assignment that the record closed."""
+        self._ask("closed_by")
+        return self.closed.get(record)
+
+    def settled_escalations(self, as_of: ArrivalKey) -> tuple[ClosedAssignment, ...]:
+        """Give the escalations that the record completed."""
+        self._ask("settled_escalations", as_of)
+        return self.settled.get(as_of.record, ())
 
     def reopened_fields(self, as_of: ArrivalKey) -> tuple[ReopenedField, ...]:
         """Give the fields that the test says the arrival's record reopened."""

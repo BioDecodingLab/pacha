@@ -1,4 +1,4 @@
-"""The scenario binding of UC-19, Escalate a sequence, for the flows E1 to E4, E6 and E8.
+"""The scenario binding of UC-19, Escalate a sequence, for main, V1 to V4, E1 to E4 and E6 to E9.
 
 Flow E8 starts from an escalation that an expert issued to a specialist, so its Given steps land
 that escalation and its When steps call ``give_back_field`` and ``record_answer``. The world wires
@@ -11,8 +11,9 @@ vote, its When steps call ``escalate_fields``, and its Then steps read ``list_re
 ``get_escalation_outcome``.
 
 Flows E1 to E4 ask who may receive a field and who holds it now; their steps are in
-``uc_19_holding.py``. Every other flow reports pending until a later task binds its steps, so a
-flow whose operations have bodies does not fail for a step that no task has written yet.
+``uc_19_holding.py``, and the steps of main, V1 to V3 and E9 are in ``uc_19_flows.py``. Those of
+V4 are in ``uc_19_nobody.py`` and those of E7 in ``uc_19_closing.py``. E5 and E10 report pending
+with their reasons from ``_WAITING``.
 """
 
 import re
@@ -30,9 +31,15 @@ from pacha.shared_kernel.dtos import Doubt, RefusedField
 from pacha.shared_kernel.enumerations import NoticeKind, RefusalReason, Role
 from pacha.shared_kernel.identifiers import AssignmentId, FieldOfASequenceId, PersonId
 from tests.acceptance.steps.scenario import PENDING, Step
+from tests.scenario_bindings.annotation.uc_19_closing import ClosingSteps
+from tests.scenario_bindings.annotation.uc_19_flows import FLOWS as FLOW_STEPS
+from tests.scenario_bindings.annotation.uc_19_flows import EscalationFlowSteps
 from tests.scenario_bindings.annotation.uc_19_holding import HoldingSteps
+from tests.scenario_bindings.annotation.uc_19_nobody import NobodySteps
 from tests.support.annotation import PartitionWorld
+from tests.support.consensus import ActivityAwareExperts
 from tests.support.give_backs import LIMIT
+from tests.support.media_world import MediaWorld
 from tests.support.review_answers import ReviewScene
 from tests.support.review_votes import seed_vote
 from tests.support.scenario_worlds import ShellBeside, digest_of, unknown_step
@@ -49,9 +56,21 @@ _GIVES_BACK: Final = re.compile(
     r'(?: "(?P<reason>[^"]+)")?'
 )
 _ANSWERS: Final = re.compile(r'"(?P<holder>\w+)" answers the second field')
-_MINE: Final = frozenset({"E1", "E2", "E3", "E4", "E6", "E8"})
+_MINE: Final = frozenset({"E1", "E2", "E3", "E4", "E6", "E7", "E8", "V4"}) | FLOW_STEPS
 """The flows whose steps this binding performs; binding another flow's steps adds it here."""
 _STEPS_WAIT: Final = "its steps wait for the task that binds the other flows of UC-19"
+_WAITING: Final = {
+    "E10": (
+        "cancel_assignment and reassign_assignment read batch assignments only, so the assignment"
+        " of an escalation is unknown to them until task A-ESC-CLOSE (#984) closes it"
+        " (docs/design/annotation.md, «Escalations»)"
+    ),
+    "E5": (
+        "hand_back_overdue_assignments reads batch assignments only, so an escalation passes its"
+        " time limit unclosed until task A-ESC-CLOSE (#984) closes it (docs/design/annotation.md,"
+        " «Escalations»)"
+    ),
+}
 _COORDINATOR_EXPERT: Final = re.compile(
     r'"(?P<name>\w+)" is a coordinator who also holds the expert role'
 )
@@ -89,6 +108,8 @@ class EscalationWorld:  # pylint: disable=too-many-instance-attributes  # One fi
         reason: The reason of the last give-back.
         refusal: The refusal that the last escalation met, or None.
         holding: The steps of E1 to E4.
+        nobody: The steps of V4.
+        closing: The steps of E7.
     """
 
     scene: ReviewScene
@@ -101,10 +122,23 @@ class EscalationWorld:  # pylint: disable=too-many-instance-attributes  # One fi
     reason: str = ""
     refusal: RecipientCannotReceive | None = None
     holding: HoldingSteps = field(init=False)
+    media: MediaWorld | None = None
+    flows: EscalationFlowSteps = field(init=False)
+    nobody: NobodySteps = field(init=False)
+    closing: ClosingSteps = field(init=False)
 
     def __post_init__(self) -> None:
         """Make the steps of E1 to E4, which open Synchronisation's computer when E1 needs it."""
         self.holding = HoldingSteps(self, self.folder / "sync", self.stack)
+        self.flows = EscalationFlowSteps(self)
+        self.nobody = NobodySteps(self)
+        self.closing = ClosingSteps(self, ActivityAwareExperts())
+
+    def open_media(self) -> MediaWorld:
+        """Open Media's world in the scenario's folder, once, when a step asks a Media query."""
+        if self.media is None:
+            self.media = self.stack.enter_context(MediaWorld.open(self.folder / "media"))
+        return self.media
 
     @classmethod
     @contextmanager
@@ -136,7 +170,10 @@ class EscalationWorld:  # pylint: disable=too-many-instance-attributes  # One fi
             step: The step to arrange.
         """
         _refuse_other_flows(step)
-        if self.holding.given(step):
+        if (own := self._own_world_steps(step.flow)) is not None:
+            own.perform(step)
+            return
+        if self.holding.given(step) or self.flows.given(step):
             return
         text = step.text
         if (one := _ESCALATED_ONE.fullmatch(text)) is not None:
@@ -163,6 +200,11 @@ class EscalationWorld:  # pylint: disable=too-many-instance-attributes  # One fi
         else:
             self._unknown(step)
 
+    def _own_world_steps(self, flow: str) -> NobodySteps | ClosingSteps | None:
+        # V4 and E7 need a rule and the experts on hand, so each opens a world of its own.
+        worlds: dict[str, NobodySteps | ClosingSteps] = {"V4": self.nobody, "E7": self.closing}
+        return worlds.get(flow)
+
     def _person(self, name: str, *roles: Role) -> PersonId:
         if name not in self.people:
             self.people[name] = self.scene.another_expert(*roles)
@@ -187,7 +229,10 @@ class EscalationWorld:  # pylint: disable=too-many-instance-attributes  # One fi
             step: The step to perform.
         """
         _refuse_other_flows(step)
-        if self.holding.when(step):
+        if (own := self._own_world_steps(step.flow)) is not None:
+            own.perform(step)
+            return
+        if self.holding.when(step) or self.flows.when(step):
             return
         text = step.text
         if (gives := _GIVES_BACK.fullmatch(text)) is not None:
@@ -244,7 +289,11 @@ class EscalationWorld:  # pylint: disable=too-many-instance-attributes  # One fi
             True when it holds.
         """
         _refuse_other_flows(step)
+        if (own := self._own_world_steps(step.flow)) is not None:
+            return bool(own.perform(step))
         held = self.holding.then(step)
+        if held is None:
+            held = self.flows.then(step)
         if held is not None:
             return held
         text = step.text
@@ -327,7 +376,8 @@ def _refuse_other_flows(step: Step) -> None:
         pytest.skip.Exception: The flow is not one of this binding's.
     """
     if step.flow not in _MINE:
-        pytest.skip(f"{PENDING} UC-19 flow {step.flow}: {_STEPS_WAIT}")
+        reason = _WAITING.get(step.flow, _STEPS_WAIT)
+        pytest.skip(f"{PENDING} UC-19 flow {step.flow}: {reason}")
 
 
 open_world = EscalationWorld.open

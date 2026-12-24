@@ -543,7 +543,8 @@ TABLES: Final = Tables(
             '  "held" INTEGER NOT NULL\n'
             '    CHECK ("held" IN (0, 1)), -- bool\n'
             '  "review_batch" TEXT NOT NULL, -- A93: ReviewBatch\n'
-            '  "field_of_a_sequence" TEXT NOT NULL -- A93: FieldOfASequence\n'
+            '  "field_of_a_sequence" TEXT NOT NULL, -- A93: FieldOfASequence\n'
+            '  "passed_by" TEXT -- Optional[PersonId]: who passed the field on\n'
             ") STRICT"
         ),
         (
@@ -1010,6 +1011,7 @@ TABLES: Final = Tables(
         ('CREATE INDEX "answer_marking_by_answer"\n  ON "answer_marking" ("answer")'),
         ('CREATE INDEX "answer_reply_opening_by_answer"\n  ON "answer_reply_opening" ("answer")'),
         ('CREATE INDEX "answer_reply_opening_by_author"\n  ON "answer_reply_opening" ("author")'),
+        ('CREATE INDEX "assignment_by_holder"\n  ON "assignment" ("holder")'),
         (
             'CREATE INDEX "assignment_closing_by_assignment"\n'
             '  ON "assignment_closing" ("assignment")'

@@ -161,6 +161,13 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         indexes=(("answer",), ("author",)),
     ),
     Addition(
+        "assignment",
+        "C52 of D-1079: the completion step reads the open escalations of the author of each "
+        "record, so a long replay reads them for every record",
+        (),
+        indexes=(("holder",),),
+    ),
+    Addition(
         "batch",
         _BATCH_LOCK,
         (
@@ -398,6 +405,12 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         "D-1091: an assignment's notice tells only a freeing that arrived after the assignment was "
         "issued, and a freeing that completed it did so at this stamp (UC-02 E10)",
         (required("arrived_stamp", "TEXT", "DateTime (D-1091): its arrival"),),
+    ),
+    Addition(
+        "held_field",
+        "D-941: a field that its holder passed to nobody is never offered to her again, and a "
+        "holding's end does not otherwise say who ended it",
+        (optional("passed_by", "TEXT", "Optional[PersonId]: who passed the field on"),),
     ),
     Addition(
         "individual",

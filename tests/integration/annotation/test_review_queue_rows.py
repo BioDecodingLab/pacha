@@ -493,9 +493,17 @@ def test_an_expert_s_answer_that_disputes_one_drawn_field_ends_the_wait_of_both(
     # She answers the list with the other value and gives the annotators' count.
     _answer(scene, [expert], value=1)
 
-    # D-935: her answer checks both fields, and the list that it reopened keeps its entry.
+    # D-935: her answer checks both fields, and the list that it reopened keeps its entry. That
+    # list then goes to another expert, so it also waits as «answers disagree» from the arrival of
+    # her answer to it (UC-16 E6.1, D-943).
+    ((answered_at,),) = scene.world.rows(
+        "SELECT MAX(o.arrived_at) FROM observation o JOIN answer a ON a.id = o.id"
+        " JOIN field_of_a_sequence f ON f.id = o.field_of_a_sequence WHERE f.field = ?",
+        str(scene.answers.listed),
+    )
+    reopened = (str(scene.answers.listed), ReviewReason.ANSWERS_DISAGREE.value, answered_at, 1)
     assert (scene.state()[0], scene.state(count=True)[0]) == ("Open", "Final")
-    assert _queue(scene) == _entries(scene, drawn_at, listed=0, number=0)
+    assert _queue(scene) == _entries(scene, drawn_at, listed=0, number=0) | {reopened}
 
 
 def test_an_expert_s_answer_after_the_draw_ends_the_wait_of_the_drawn_fields(

@@ -74,9 +74,11 @@ _ROW_COLUMNS: Final = (
     "  WHERE c.field_of_a_sequence = s.id AND c.held = 1 AND k.checked_by = :member),"
     " EXISTS (SELECT 1 FROM answer x JOIN observation xo ON xo.id = x.id"
     "  WHERE xo.field_of_a_sequence = s.id AND x.classified_by = :member"
+    "  AND (:arrived_only = 0 OR x.counted = 1)"
     "  AND x.id NOT IN (SELECT answer FROM discard_discarded_answers)),"
     " EXISTS (SELECT 1 FROM answer x JOIN observation xo ON xo.id = x.id"
     "  WHERE xo.field_of_a_sequence = s.id AND x.classified_by = :member AND x.flagged = 1"
+    "  AND (:arrived_only = 0 OR x.counted = 1)"
     "  AND x.id NOT IN (SELECT answer FROM discard_discarded_answers))"
     " OR EXISTS (SELECT 1 FROM review_queue_entry q"
     "  WHERE q.field_of_a_sequence = s.id AND q.raised_by = :member AND q.waiting = 1),"
@@ -159,7 +161,9 @@ class ReviewReads:
             raise UnknownIdentifierError(message)
         return AssignmentState(str(row[0]))
 
-    def held_rows(self, member: PersonId, only: AssignmentId | None = None) -> list[HeldRow]:
+    def held_rows(
+        self, member: PersonId, only: AssignmentId | None = None, *, arrived_only: bool = False
+    ) -> list[HeldRow]:
         """Read every row of a field that her open assignments hold, answered or not.
 
         A review batch holds a field until its holder escalates the field on, and an escalation
@@ -170,11 +174,14 @@ class ReviewReads:
         Args:
             member: The expert or specialist.
             only: Her one assignment to read, or None for each of her open assignments.
+            arrived_only: Whether to read only what every computer derives alike: her answers
+                that PACHA counted, and her later escalations whose record arrived.
 
         Returns:
             The rows of her review batches, then those of her escalations.
         """
-        named = {"member": str(member), "only": None if only is None else str(only)}
+        one = None if only is None else str(only)
+        named = {"member": str(member), "only": one, "arrived_only": int(arrived_only)}
         rows = [
             self._row(member, each[2:], assignment=each[0], batch=each[1], escalated=False)
             for each in self._connection.execute(
@@ -187,13 +194,14 @@ class ReviewReads:
                 },
             )
         ]
-        for escalation, field, holder, state in held_fields(self._connection):
+        # The completion step reads one escalation per call, for every record of its author.
+        for escalation, field, holder, state in held_fields(
+            self._connection, escalation=one, arrived_only=arrived_only
+        ):
             if holder != str(member) or state not in _WORKING:
                 continue
-            if only is not None and escalation != str(only):
-                continue
             found = self._connection.execute(
-                _ESCALATED_ROW, {"member": str(member), "row": field, "escalation": escalation}
+                _ESCALATED_ROW, {**named, "row": field, "escalation": escalation}
             ).fetchone()
             if found is None:
                 # The escalation arrived before the record that creates its field's row. She has

@@ -75,6 +75,14 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "role_start" (\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY, -- RecordId: the grant\'s record\n'
+            '  "person" TEXT NOT NULL, -- PersonId\n'
+            '  "role" TEXT NOT NULL, -- Role\n'
+            '  "started_at" TEXT NOT NULL -- DateTime (D-371): the grant\'s first instant\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "run_record" (\n'
             '  "record" TEXT NOT NULL PRIMARY KEY, -- RecordId\n'
             '  "run" TEXT NOT NULL, -- the run\'s identifier in Models and datasets\n'

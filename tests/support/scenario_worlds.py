@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import NoReturn, Self
 
+from pacha.desktop_shell.kept_acts import KeptActsReading
 from pacha.desktop_shell.subscriber import DesktopShellSubscriber
 from pacha.shared_kernel.dtos import Notice
 from pacha.shared_kernel.files import database_digest
@@ -69,12 +70,15 @@ class ShellBeside:
 
     @classmethod
     @contextmanager
-    def beside(cls, world: PartitionWorld, folder: Path) -> Iterator[Self]:
+    def beside(
+        cls, world: PartitionWorld, folder: Path, *, kept: KeptActsReading | None = None
+    ) -> Iterator[Self]:
         """Open the shell's file in a folder and subscribe the shell to the world's bus.
 
         Args:
             world: The Annotation world.
             folder: A folder for the shell's file, apart from the world's own.
+            kept: Which refused acts a coordinator may count; none when None.
 
         Yields:
             The shell, closed at the end of the block.
@@ -82,7 +86,8 @@ class ShellBeside:
         folder.mkdir(parents=True, exist_ok=True)
         with shell_in(folder) as shell:
             audience = FakeAudience()
-            world.bus.subscribe(DesktopShellSubscriber(shell.own, audience).subscriber)
+            subscriber = DesktopShellSubscriber(shell.own, audience, kept=kept)
+            world.bus.subscribe(subscriber.subscriber)
             yield cls(shell, audience)
 
     def issued_by(self, escalation: AssignmentId, expert: PersonId) -> None:

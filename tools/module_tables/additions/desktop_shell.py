@@ -69,6 +69,16 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         ),
     ),
     Addition(
+        "role_start",
+        "UC-16 E7.1: a grant that starts as a removal happens replaces the removed grant",
+        (
+            required("id", "TEXT", "RecordId: the grant's record"),
+            required("person", "TEXT", "PersonId"),
+            required("role", "TEXT", "Role"),
+            required("started_at", "TEXT", "DateTime (D-371): the grant's first instant"),
+        ),
+    ),
+    Addition(
         "run_record",
         "D-1059 and D-370: each record of a heavy run, from which its listed task follows",
         (

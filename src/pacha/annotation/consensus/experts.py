@@ -48,19 +48,37 @@ class ExpertsOnHand:
         """
         return not self.experts and not self.specialists
 
-    def who_may_answer(self, answered: Iterable[PersonId]) -> frozenset[PersonId]:
-        """Name the experts who may still answer a field, leaving out those who answered it.
+    def who_may_answer(
+        self, answered: Iterable[PersonId], passed: Iterable[PersonId] = ()
+    ) -> frozenset[PersonId]:
+        """Name the experts who may still answer a field.
 
         An expert who answered a field, as an expert or as an annotator, is not offered it again
-        (D-914), and a specialist reaches a field only by an escalation (D-270).
+        (D-914), nor is one who passed it to nobody (UC-19 V4.2, D-941). A specialist reaches a
+        field only by an escalation or by a review batch that names her (D-270, D-504).
 
         Args:
             answered: Everyone who gave a counted answer to the field.
+            passed: Everyone who passed the field to nobody.
 
         Returns:
-            The experts on hand who gave no answer to the field.
+            The experts on hand who neither answered the field nor passed it on.
         """
-        return self.experts - frozenset(answered)
+        return self.experts - frozenset(answered) - frozenset(passed)
+
+
+@dataclass(frozen=True)
+class Availability:
+    """Who could still take a doubtful field when PACHA judged it (D-941).
+
+    Attributes:
+        active: The experts and specialists who were active at the arrival of the record that made
+            PACHA judge the field.
+        passed: The experts who passed the field to nobody.
+    """
+
+    active: ExpertsOnHand
+    passed: frozenset[PersonId] = frozenset()
 
 
 class ExpertsInForce(Protocol):

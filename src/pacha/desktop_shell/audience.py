@@ -21,6 +21,7 @@ from pacha.shared_kernel.identifiers import (
     FieldOfASequenceId,
     MediaId,
     PersonId,
+    RecordId,
 )
 from pacha.shared_kernel.values import ArrivalKey
 
@@ -36,6 +37,27 @@ class ReopenedField:
 
     field: FieldOfASequenceId
     authors: frozenset[PersonId]
+
+
+@dataclass(frozen=True)
+class ClosedAssignment:
+    """An assignment that a record closed, with the people to tell (UC-16 E8, UC-19 E7, E10).
+
+    Attributes:
+        assignment: The closed assignment.
+        holder: The person who held it.
+        escalating_expert: The expert who escalated its fields, or None for a review batch.
+        fields: The escalated fields that it still held, none for a review batch.
+        successor: The assignment that replaced it, or None.
+        successor_holder: The person whom that assignment names, or None.
+    """
+
+    assignment: AssignmentId
+    holder: PersonId
+    escalating_expert: PersonId | None = None
+    fields: tuple[FieldOfASequenceId, ...] = ()
+    successor: AssignmentId | None = None
+    successor_holder: PersonId | None = None
 
 
 class NoticeAudience(Protocol):
@@ -71,12 +93,37 @@ class NoticeAudience(Protocol):
             The expert, or None when the file holds no such escalation.
         """
 
+    def closed_by(self, record: RecordId) -> ClosedAssignment | None:
+        """Give the assignment that a cancellation, a reassignment or a hand-back closed.
+
+        A closing that lost to an earlier one closed nothing, so the answer never changes and the
+        question takes no arrival key.
+
+        Args:
+            record: The closing's record.
+
+        Returns:
+            The assignment and its people, or None when the record closed none.
+        """
+
+    def settled_escalations(self, as_of: ArrivalKey) -> tuple[ClosedAssignment, ...]:
+        """List the escalations that a record completed before their holder answered.
+
+        Args:
+            as_of: The arrival key of a record that changes a field's state, or of an escalation
+                that arrived after its fields were settled.
+
+        Returns:
+            Each escalation that became Complete at that arrival (UC-19 E7.1).
+        """
+
     def reopened_fields(self, as_of: ArrivalKey) -> tuple[ReopenedField, ...]:
         """List the fields that stopped being Final because of one record.
 
         Args:
-            as_of: The arrival key of a record that excludes answers, changes the consensus
-                rule's values or undoes a merge; its record identifier names the record.
+            as_of: The arrival key of a record that adds or excludes answers, changes the
+                consensus rule's values or undoes a merge; its record identifier names the
+                record.
 
         Returns:
             Each field that left Final through it, with the authors of the answers it held at that
@@ -125,6 +172,17 @@ class NobodyKnown:
         """Know no escalation."""
         del escalation  # No view answers yet.
         return None
+
+    # pylint: disable-next=useless-return  # The protocol answers None, and mypy wants the return.
+    def closed_by(self, record: RecordId) -> ClosedAssignment | None:
+        """Know no closing."""
+        del record  # No view answers yet.
+        return None
+
+    def settled_escalations(self, as_of: ArrivalKey) -> tuple[ClosedAssignment, ...]:
+        """Know no settled escalation."""
+        del as_of  # No view answers yet.
+        return ()
 
     def reopened_fields(self, as_of: ArrivalKey) -> tuple[ReopenedField, ...]:
         """Know no reopened field."""

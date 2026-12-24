@@ -10,11 +10,10 @@ rule is a plain function that a test calls with plain values (C9 of D-1066).
 import datetime as dt
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 from pacha.annotation.answering import COUNT_ABOVE_TRACKS
 from pacha.annotation.consensus.demand import Mix
-from pacha.annotation.consensus.field_states import FieldReading
 from pacha.shared_kernel import dtos
 from pacha.shared_kernel.enumerations import (
     AnswerKind,
@@ -40,6 +39,11 @@ from pacha.shared_kernel.identifiers import (
     SequenceId,
     TrackId,
 )
+
+# The review's rows feed the judge, through the completion of emptied assignments, so the judge's
+# module is imported for the type alone, which keeps the two out of a cycle.
+if TYPE_CHECKING:
+    from pacha.annotation.consensus.field_states import FieldReading
 
 COUNT_OF_ZERO: Final = "an animal with a count of zero"
 """The name of the consistency rule that an answer of zero animals breaks (UC-16 E5.1)."""
@@ -154,6 +158,22 @@ def left_for_her(
         and not (row.answered or row.flagged or row.shown or row.in_repair)
         and (holds_here is None or holds_here(row.sequence))
     ]
+
+
+def anything_left(rows: Iterable[HeldRow]) -> bool:
+    """Tell whether an assignment still has a field for its holder to answer.
+
+    A field whose sequence is in repair counts, since it returns to her batch once its media open
+    again (UC-16 E1.2). The fields that keep a batch open after a change of the rule are those
+    that still wait (UC-16 V14.1, D-731).
+
+    Args:
+        rows: The rows that the assignment holds.
+
+    Returns:
+        True when a row still waits for her.
+    """
+    return any(row.waiting and not (row.answered or row.flagged or row.shown) for row in rows)
 
 
 def next_in_order(
@@ -313,7 +333,7 @@ def answer_mixes(mixes: Iterable[Mix]) -> tuple[dtos.AnswerMix, ...]:
     )
 
 
-def rule_standing(reading: FieldReading) -> dtos.RuleStanding:
+def rule_standing(reading: "FieldReading") -> dtos.RuleStanding:
     """Put the vote's standing into the data that names the rule in plain words (UC-16 main.4).
 
     The screen says how far the leading value is ahead, which is the gap between its points and

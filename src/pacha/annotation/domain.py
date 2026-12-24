@@ -651,10 +651,10 @@ class OpenField:
         answered_by: The people whose answer on the field stands; an answer that a coordinator
             discarded counts as no answer (D-521). A field of a review batch names only those who
             answered every animal of it that still needs an expert (UC-16 V4).
-        escalated_by: The other experts with nothing left on the field, because they escalated it to
-            nobody while it waits on the coordinators' list «necesita otro experto o un
-            especialista»; the field is no work of theirs until another expert or a specialist
-            answers it (UC-01 V1.2, D-941).
+        escalated_by: The other experts with nothing left on the field, because they passed it to
+            nobody, or escalated it to a person while it waits on the coordinators' list «necesita
+            otro experto o un especialista»; the field is no work of theirs (UC-01 V1.2,
+            UC-19 V4.2, D-941).
     """
 
     sequence: SequenceId
@@ -666,7 +666,7 @@ class OpenField:
     def waits_for(self, person: PersonId, roles: "frozenset[Role] | set[Role]") -> bool:
         """Tell whether the field is still work for the person.
 
-        She has not answered it, she did not escalate it to nobody, and her roles may answer it.
+        She has not answered it, she did not pass it on, and her roles may answer it.
 
         Args:
             person: The person who would take the batch.

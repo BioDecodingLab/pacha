@@ -1,0 +1,164 @@
+"""Completes an assignment that a record leaves with nothing for its holder to answer.
+
+Other people's answers, a new version of the rule or a calibration may end every wait that a
+review batch or an escalation holds. PACHA then completes the assignment at that record's arrival
+stamp (UC-16 V14, UC-19 E7, D-343, D-690, D-731). The judge of the fields runs the step, since only
+a judgement ends a wait. A holder's own answer or escalation never completes her review batch here,
+because it ends only by her choice (UC-16 V6, D-448): her act takes the field from her before the
+judge looks. The escalations that she holds are read before her act, since an answer, a give-back
+or an escalation on may take the last field that still waits (UC-19 E7.1). The step reads arrived
+records alone, so every computer completes the same assignments (C52 of D-1079).
+"""
+
+import json
+import sqlite3
+import uuid
+from collections.abc import Iterable
+from dataclasses import dataclass
+from typing import Final
+
+from pacha.annotation import reviewing
+from pacha.annotation.review_reads import ReviewReads
+from pacha.shared_kernel.enumerations import AssignmentState, FieldState
+from pacha.shared_kernel.files import to_column
+from pacha.shared_kernel.identifiers import AssignmentId, FieldOfASequenceId, PersonId
+from pacha.shared_kernel.records import Record
+from pacha.shared_kernel.values import ArrivalKey
+
+_OPEN: Final = (AssignmentState.ISSUED.value, AssignmentState.BEING_WORKED.value)
+# The review batches and the escalations still open that hold a field of one of these sequences.
+_HOLDING: Final = (
+    "SELECT a.id, a.holder FROM assignment a JOIN batch_assignment b ON b.id = a.id"
+    " JOIN held_field h ON h.review_batch = b.batch AND h.held = 1"
+    " JOIN field_of_a_sequence f ON f.id = h.field_of_a_sequence"
+    " WHERE a.state IN (?1, ?2) AND f.sequence IN"
+    "  (SELECT sequence FROM field_of_a_sequence WHERE id IN (SELECT value FROM json_each(?3)))"
+    " UNION SELECT a.id, a.holder FROM assignment a JOIN escalation e ON e.id = a.id"
+    " JOIN escalation_escalated_fields x ON x.escalation = e.id"
+    " JOIN field_of_a_sequence f ON f.id = x.field_of_a_sequence"
+    # An escalation that waits is on its author's computer alone, so nothing completes it there.
+    " WHERE e.arrived = 1 AND a.state IN (?1, ?2) AND f.sequence IN"
+    "  (SELECT sequence FROM field_of_a_sequence WHERE id IN (SELECT value FROM json_each(?3)))"
+)
+# The escalations still open that a person holds, once their own records arrived, as in _HOLDING.
+_HELD_BY: Final = (
+    "SELECT a.id, a.holder FROM assignment a JOIN escalation e ON e.id = a.id"
+    " WHERE a.holder = ? AND e.arrived = 1 AND a.state IN (?, ?)"
+)
+# An escalation still awaits a field whose own record has not arrived.
+_AWAITED: Final = (
+    "SELECT 1 FROM escalation_escalated_fields x WHERE x.escalation = ? AND NOT EXISTS"
+    " (SELECT 1 FROM field_of_a_sequence f WHERE f.id = x.field_of_a_sequence)"
+)
+# An escalation whose record arrives after others settled its fields was never waited for.
+_ISSUED: Final = (
+    "SELECT a.id, a.holder FROM assignment a JOIN escalation e ON e.id = a.id"
+    " WHERE a.id = ? AND a.state IN (?, ?) AND e.arrived = 1 AND NOT EXISTS"
+    " (SELECT 1 FROM escalation_escalated_fields x"
+    "  JOIN field_of_a_sequence f ON f.id = x.field_of_a_sequence"
+    # A field with no answer has no judgement yet that could have ended its doubt.
+    "  WHERE x.escalation = e.id AND f.state <> ?"
+    "  AND NOT EXISTS"
+    "   (SELECT 1 FROM observation o JOIN answer n ON n.id = o.id"
+    "    WHERE o.field_of_a_sequence = f.id))"
+)
+
+
+@dataclass(frozen=True)
+class Holding:
+    """One open assignment and the person who holds it.
+
+    Attributes:
+        assignment: The review or escalation assignment.
+        holder: Its holder.
+    """
+
+    assignment: AssignmentId
+    holder: PersonId
+
+
+class EmptiedAssignments:
+    """Completes the assignments from which a record took the last field to answer."""
+
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        """Keep the connection to the module's own file, inside the subscriber's transaction.
+
+        Args:
+            connection: The connection to Annotation's own file.
+        """
+        self._connection = connection
+
+    def with_work_left(self, fields: Iterable[FieldOfASequenceId]) -> frozenset[Holding]:
+        """Name the open assignments that hold a sequence of these fields and have work left.
+
+        Args:
+            fields: The fields about to be judged.
+
+        Returns:
+            The assignments whose holder still has a field to answer.
+        """
+        named = json.dumps([str(field) for field in fields])
+        found = self._connection.execute(_HOLDING, (*_OPEN, named))
+        return frozenset(each for each in map(_holding, found) if self._left(each))
+
+    def escalations_with_work(self, holder: PersonId) -> frozenset[Holding]:
+        """Name the open escalations of a person that have work left.
+
+        The judge reads them before her record takes a field from her, so that her act on the last
+        field that still waits completes the escalation, after another record ended the doubt of
+        the rest (UC-19 E7.1, D-174).
+
+        Args:
+            holder: The author of the record about to be handled.
+
+        Returns:
+            Her escalations that still have a field to answer.
+        """
+        found = self._connection.execute(_HELD_BY, (str(holder), *_OPEN))
+        return frozenset(each for each in map(_holding, found) if self._left(each))
+
+    def complete(self, working: Iterable[Holding], record: Record, arrival: ArrivalKey) -> None:
+        """Complete each assignment that had work before the record and has none after it.
+
+        An escalation that the record issues completes too when nothing in it waits already, so
+        the order of the two arrivals leaves no escalation open (UC-19 E7).
+
+        Args:
+            working: The assignments that had work left before the judgement.
+            record: The record judged.
+            arrival: Its arrival, whose stamp the assignment keeps as its end.
+        """
+        issued = self._connection.execute(
+            _ISSUED, (str(record.identifier), *_OPEN, FieldState.FINAL.value)
+        )
+        for each in {*working, *map(_holding, issued)}:
+            if not (self._left(each) or self._awaits(each)):
+                self._connection.execute(
+                    # The record's own handler may have closed it just now, as a give-back of
+                    # every field does, and that state and its stamp stay (UC-19 E8.2).
+                    "UPDATE assignment SET state = ?, completed_at = ?"
+                    " WHERE id = ? AND state IN (?, ?)",
+                    (
+                        AssignmentState.COMPLETE.value,
+                        to_column(arrival.stamp),
+                        str(each.assignment),
+                        *_OPEN,
+                    ),
+                )
+
+    def _awaits(self, holding: Holding) -> bool:
+        # Records arrive in any order (C52 of D-1079), so a field that no row describes yet may
+        # still wait for the holder. A review batch names no escalated field, so it awaits none.
+        awaited = self._connection.execute(_AWAITED, (str(holding.assignment),))
+        return awaited.fetchone() is not None
+
+    def _left(self, holding: Holding) -> bool:
+        rows = ReviewReads(self._connection).held_rows(
+            holding.holder, holding.assignment, arrived_only=True
+        )
+        return reviewing.anything_left(rows)
+
+
+def _holding(row: tuple[object, object]) -> Holding:
+    assignment, holder = row
+    return Holding(AssignmentId(uuid.UUID(str(assignment))), PersonId(uuid.UUID(str(holder))))

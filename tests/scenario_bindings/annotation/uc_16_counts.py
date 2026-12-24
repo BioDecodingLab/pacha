@@ -6,18 +6,27 @@ command writes yet by seeding Annotation's own rows (tests/support/review_votes.
 reports pending, with its reason, at the first step whose operation has no body on main.
 """
 
+import uuid
 from dataclasses import replace
 from typing import TYPE_CHECKING, Final, NoReturn
 
 import pytest
 
+from pacha.desktop_shell.audience import ReopenedField
 from pacha.shared_kernel.dtos import Answer, BrokenRule, FieldOutcome
-from pacha.shared_kernel.enumerations import AnswerKind, FieldState, Role, Severity
+from pacha.shared_kernel.enumerations import (
+    AnswerKind,
+    FieldState,
+    NoticeKind,
+    Role,
+    Severity,
+)
 from pacha.shared_kernel.identifiers import FieldOfASequenceId, FieldValueId, PersonId
 from tests.acceptance.steps.scenario import PENDING, Step
 from tests.scenario_bindings.annotation.uc_16_votes import points
 from tests.support.review_queries import ReviewQueue
 from tests.support.review_votes import ReviewVotes
+from tests.support.scenario_worlds import ShellBeside
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -29,10 +38,6 @@ FLOWS: Final = frozenset({"V2", "V10", "E2", "E5", "E6", "E9"})
 """The flows whose steps this module performs."""
 _ANSWERERS: Final = 5
 """The people who answered the field of E6 before Greta: Nadia, Wilma, Oskar V., Hanna and Olga."""
-_NOTICE_WAIT: Final = (
-    f"{PENDING} UC-16 flow E6: record_answer gives the Desktop shell no reaction, and the shell's"
-    " notice of a reopened field serves only excluded answers and accepted calibrations"
-)
 _CORRECTION_WAIT: Final = (
     f"{PENDING} UC-16 flow V10: her review batch does not hold the Final life stage, and"
     " record_answer raises NotImplementedError for a field that no assignment of hers holds until"
@@ -63,6 +68,8 @@ class CountSteps:  # pylint: disable=too-many-instance-attributes  # One scene o
         self.juvenile: FieldValueId | None = None
         self.draft: Answer | None = None
         self.row: FieldOfASequenceId | None = None
+        self._shell: ShellBeside | None = None
+        self._hannas_rows: list[tuple[object, ...]] = []
 
     @property
     def _queue(self) -> ReviewQueue:
@@ -331,8 +338,38 @@ class CountSteps:  # pylint: disable=too-many-instance-attributes  # One scene o
     def _olga_deer(self) -> None:
         assert self.olga is not None  # Earlier Given steps made them.
         assert self.row is not None
-        scene = self._queue.scene
-        self._answer(self.olga, scene.value_answer(value=scene.values[1]), self.row)
+        scene, world = self._queue.scene, self._world.world
+        # The shell stands beside the world before her answer arrives, so it reads the reopening.
+        shell = self._open_shell()
+        self._hannas_rows = self._rows_of_hanna()
+        world.service.record_answer(self.olga, self.row, scene.value_answer(value=scene.values[1]))
+        (answer,) = [each for each in world.outbox.appended[-1] if each.type == "Answer"]
+        shell.audience.reopened[answer.identifier] = (ReopenedField(self.row, self._authors()),)
+        self._queue.land()
+
+    def _open_shell(self) -> ShellBeside:
+        stack, folder = self._world.stack, self._world.folder
+        assert stack is not None, "the world opens with a folder and a stack"
+        assert folder is not None
+        self._shell = stack.enter_context(ShellBeside.beside(self._world.world, folder / "shell"))
+        return self._shell
+
+    def _authors(self) -> frozenset[PersonId]:
+        # Annotation's view would name everyone who answered the field.
+        found = self._world.world.rows(
+            "SELECT DISTINCT a.classified_by FROM answer a JOIN observation o ON o.id = a.id"
+            " WHERE o.field_of_a_sequence = ?",
+            str(self.row),
+        )
+        return frozenset(PersonId(uuid.UUID(str(each[0]))) for each in found)
+
+    def _rows_of_hanna(self) -> list[tuple[object, ...]]:
+        return self._world.world.rows(
+            "SELECT a.id, a.state, a.counted FROM answer a JOIN observation o ON o.id = a.id"
+            " WHERE a.classified_by = ? AND o.field_of_a_sequence = ?",
+            str(self.hanna),
+            str(self.row),
+        )
 
     def _hanna_deer(self) -> None:
         self._answer(self._queue.scene.expert, self._queue.scene.value_answer())
@@ -390,6 +427,7 @@ class CountSteps:  # pylint: disable=too-many-instance-attributes  # One scene o
             ),
             "the field goes to the other experts, Greta among them": self._goes_to_greta,
             "PACHA tells Hanna, Nadia, Wilma, Oskar V. and the coordinators": self._notice,
+            "Hanna's answer stays as it was and still counts": self._hanna_stays,
         }
         read = reads.get(step.text) if step.flow in FLOWS else None
         return None if read is None else read()
@@ -539,4 +577,30 @@ class CountSteps:  # pylint: disable=too-many-instance-attributes  # One scene o
         )
 
     def _notice(self) -> bool:
-        self._pend(_NOTICE_WAIT)
+        assert self._shell is not None
+        named = {name: person for person, name in self._world.world.people.names.items()}
+        authors = all(
+            [
+                each.field
+                for each in self._shell.notices_of(named[name])
+                if each.kind is NoticeKind.FIELD_REOPENED
+            ]
+            == [self.row]
+            for name in ("Hanna", "Nadia", "Wilma", "Oskar V.")
+        )
+        # Each coordinator reads how many fields left Final.
+        return authors and all(
+            [
+                each.text
+                for each in self._shell.notices_of(coordinator)
+                if each.kind is NoticeKind.FIELD_REOPENED
+            ]
+            == ["1"]
+            for coordinator in self._shell.audience.coordinator_set
+        )
+
+    def _hanna_stays(self) -> bool:
+        return (
+            self._rows_of_hanna() == self._hannas_rows
+            and self._outcome(self.hanna, self.row).answer.counted_as_vote
+        )
