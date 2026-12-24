@@ -1,0 +1,18 @@
+/*
+ * The pictures of the main journey leave out the rows of the sidebar, so that the row of a new
+ * screen changes no baseline of this journey (D-1114). The frame's own stories picture the rows.
+ */
+.sidebar__group,
+.sidebar__footer {
+  visibility: hidden;
+}
+
+/*
+ * On the import screen the picture masks the synchronisation pill, whose text the core's clock
+ * decides. The mask keeps one size there, whatever the pill says (D-1119).
+ */
+body:has(.import-card) .sync-pill {
+  width: 12rem;
+  overflow: hidden;
+  white-space: nowrap;
+}

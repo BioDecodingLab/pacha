@@ -12,26 +12,14 @@
 
 import { type ChildProcess, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
-import { delimiter, join } from 'node:path';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
-import AxeBuilder from '@axe-core/playwright';
-import {
-  _electron as electron,
-  type ElectronApplication,
-  expect,
-  type Locator,
-  type Page,
-  test,
-} from '@playwright/test';
+import { _electron as electron, expect, type Locator, type Page, test } from '@playwright/test';
 
-import { BridgeChannel } from '../src/shared/bridge.ts';
-
-// WCAG 2.2 at level AA, and every level below it (D-1106).
-const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa'];
+import { CORE_CAN_RUN, expectNoViolation, relayToCore } from './running-core.ts';
 
 // The core opens its seven files and starts rclone before it reports its port, and each step of
 // the founding writes through rclone to the drive. On the loaded node the whole journey may need
@@ -45,17 +33,10 @@ test.describe.configure({ timeout: JOURNEY_LIMIT_MS });
 const REPOSITORY = fileURLToPath(new URL('../..', import.meta.url));
 const WINDOW = fileURLToPath(new URL('..', import.meta.url));
 
-function onPath(program: string): boolean {
-  const suffixes = process.platform === 'win32' ? ['', '.exe'] : [''];
-  return (process.env['PATH'] ?? '')
-    .split(delimiter)
-    .some((folder) => suffixes.some((suffix) => existsSync(join(folder, `${program}${suffix}`))));
-}
-
 // The journey needs the three programs that the core's tests need: uv runs the core from the
 // source, rclone connects it to the drive and OpenSSL runs the notaries.
 test.skip(
-  !['uv', 'rclone', 'openssl'].every(onPath),
+  !CORE_CAN_RUN,
   'The journey needs uv, rclone and openssl on the PATH to run the core from the source.',
 );
 
@@ -106,50 +87,6 @@ async function startCore(folder: string, key: string): Promise<RunningCore> {
       }
     },
   };
-}
-
-// Replaces the main process's handler of the bridge's requests with a relay to the running core,
-// which sends the launch key on every call, as LocalApiClient does. A page that already asked
-// meets «no core» until the next try of the window, which is the state of a core that starts
-// after the window.
-async function relayToCore(
-  application: ElectronApplication,
-  origin: string,
-  key: string,
-): Promise<void> {
-  await application.evaluate(
-    ({ ipcMain }, relay) => {
-      ipcMain.removeHandler(relay.channel);
-      ipcMain.handle(
-        relay.channel,
-        async (_event, call: { method: string; path: string; body?: unknown }) => {
-          try {
-            const response = await fetch(`${relay.origin}${call.path}`, {
-              method: call.method,
-              headers: { Authorization: `Bearer ${relay.key}`, 'Content-Type': 'application/json' },
-              body: call.body === undefined ? null : JSON.stringify(call.body),
-            });
-            const text = await response.text();
-            return {
-              outcome: 'answered',
-              status: response.status,
-              body: text === '' ? undefined : (JSON.parse(text) as unknown),
-            };
-          } catch {
-            return { outcome: 'core-unavailable' };
-          }
-        },
-      );
-    },
-    { channel: BridgeChannel.Request, origin, key },
-  );
-}
-
-async function expectNoViolation(page: Page): Promise<void> {
-  // Electron opens no extra page for axe's last step, so axe runs in its legacy mode, inside the
-  // window's page itself, as smoke.spec.ts does.
-  const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).setLegacyMode(true).analyze();
-  expect(results.violations).toEqual([]);
 }
 
 // Presses Tab until the focus reaches the control, as a keyboard user does.
