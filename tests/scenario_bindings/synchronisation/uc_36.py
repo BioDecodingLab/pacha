@@ -7,6 +7,7 @@ still needs a part that no merged task has built, and its scenario reports pendi
 part's name, listed in ``_WAITING`` (D-1047, D-1114).
 """
 
+import json
 import re
 import uuid
 from collections.abc import Callable, Iterator
@@ -26,14 +27,27 @@ from pacha.shared_kernel.dtos import (
     RolePermissions,
 )
 from pacha.shared_kernel.enumerations import (
+    AssignmentKind,
     AssignmentState,
+    BatchDifficulty,
+    BatchState,
+    DestructiveEffect,
     FolderKind,
     InterfaceLanguage,
     PersonStatus,
     Role,
 )
-from pacha.shared_kernel.identifiers import AssignmentId, BatchId, PersonId
+from pacha.shared_kernel.errors import ContractError
+from pacha.shared_kernel.identifiers import (
+    AssignmentId,
+    BatchId,
+    ComputerId,
+    ComputerKeyId,
+    PersonId,
+)
 from pacha.synchronisation import errors
+from pacha.synchronisation.domain import COORDINATORS_FOLDER, SHARED_FOLDER
+from pacha.synchronisation.erased_person_files import ErasedPersonFiles
 from pacha.synchronisation.records import ROLE_GRANT
 from pacha.synchronisation.role_use_cases import SURVEY_DESIGN, SURVEYS_WITHOUT_DEPLOYMENTS
 from tests.acceptance.steps.scenario import PENDING, Step
@@ -49,16 +63,22 @@ from tests.support.founding import (
     access,
     founding_world,
 )
+from tests.support.notice_audience import act
 from tests.support.people import (
     LENA_ACCOUNT,
     add_person,
+    an_open_assignment,
+    blanked_by,
     deliver,
+    files_erased_by,
     founder_of,
     grant_of,
     joining_world,
     keep_arrived,
+    land_waiting,
     no_changes,
     organisation_of,
+    person_row,
     set_inactive,
     sign_up_request,
     waiting_of,
@@ -71,24 +91,24 @@ _EVA: Final = "Eva Durán"
 
 # The flows whose operations all have bodies but whose steps need a part that no merged task has
 # built, each with that part.
+_FELIX: Final = "Félix N."
+_FELIX_ADDRESS: Final = "felix.n@correo.example"
+_RUNS_UNREAD: Final = (
+    f"{PENDING} the two training runs wait for the view started_by_and_accepted_by of Models and"
+    " datasets, which counts the runs that a person started and has no body yet"
+)
+_HUGOS_BATCH: Final = "LOM25-1010-4c1d"
 _WAITING: Final = {
     "main-create": "sharing through Drive and cancelling HPC sign-ins (UC-33 V6)",
     "main-update": "Annotation's weights and the locked file of unsent answers (D-355)",
     "main-delete": "Media's view of the backups that hold a person's files (D-958)",
     "main-retrieve": "Annotation's view of every assignment a person held, Complete ones too",
-    "V1": "a withdrawal that the window makes before any call (task SW1)",
     "V2": "bindings for its steps: its first Given, «Alba Reyes signed up ...», is unbound",
     "V3": "cancelling HPC sign-ins before a share (UC-33 V6, D-990)",
     "V4": "the steps of a stolen laptop's revocation, which no binding holds yet",
     "V6": "a second organisation on the same computer (D-776)",
     "V11": "a sign-up on a network drive that waits for a role (UC-44 E3)",
     "E1": "the arrival check of two invitations of one account (CE-7, D-896)",
-    "E2": "its flow's task, SW1",
-    "E3": "its flow's task, SW1",
-    "E5": "its flow's task, SW1",
-    "E7": "its flow's task, SW1",
-    "E9": "its flow's task, SW1",
-    "E11": "its flow's task, SW1",
     "E12": "the steps of a revocation while the store is full, which no binding holds yet",
 }
 
@@ -150,6 +170,10 @@ class _Uc36:
         self._shown: PersonDetail | None = None
         self._refused: Exception | None = None
         self._edit: PersonChanges | None = None
+        self._draft: PersonData | None = None
+        self._before: tuple[bytes, int] | None = None
+        self._open_assignment: AssignmentId | None = None
+        self._notes_signed = False
 
     # -- The harness's three kinds of step ---------------------------------------------------
 
@@ -193,9 +217,9 @@ class _Uc36:
         """Pend a waiting flow, or perform the first entry of a table whose pattern matches."""
         if step.flow in _WAITING:
             pytest.skip(f"{PENDING} UC-36 flow {step.flow} waits for {_WAITING[step.flow]}")
-        for pattern, act in table:
+        for pattern, perform in table:
             if re.search(pattern, step.text):
-                act()
+                perform()
                 return
         message = f"UC-36 has no binding of «{step.text}»"
         raise AssertionError(message)
@@ -215,6 +239,13 @@ class _Uc36:
             (r"^Olga is an expert$", self._olga_signs_up),
             (r"^Eva Durán is an active annotator since 2025", self._add_first_eva),
             (r"^Nadia Ortiz was anonymised", self._add_anonymised_nadia),
+            (r"^Mario Pons is inactive since", self._add_mario),
+            (r"^Hugo holds the open assignment", self._add_hugo_with_an_assignment),
+            (r"^Hugo is an active annotator$", lambda: None),
+            (r"^Nadia Ortiz, an ML practitioner, is active and started two", self._add_nadia),
+            (r"^Nadia asks that her name not stay", lambda: None),
+            (r"^Beatriz is the organisation's only active coordinator", self._beatriz_is_expert),
+            (r"^Hugo, an annotator, works on the organisation's computer", self._hugo_signs_up),
         ]
 
     def _add(self, name: str, contact: str, *roles: Role) -> PersonId:
@@ -296,6 +327,67 @@ class _Uc36:
         world.own.connection.commit()
         set_inactive(world, self._coordinator, nadia)
 
+    def _add_mario(self) -> None:
+        mario = self._add("Mario Pons", "mario@correo.example", Role.ANNOTATOR)
+        keep_arrived(self._world.own, act("Answer", mario))
+        set_inactive(self._world, self._coordinator, mario)
+
+    def _add_hugo_with_an_assignment(self) -> None:
+        # Synchronisation's fake view and Annotation's own file hold the same assignment, since
+        # the refusal comes from the first and the list that the screen shows from the second.
+        hugo = self._add("Hugo", "hugo@correo.example", Role.ANNOTATOR)
+        held = an_open_assignment(hugo)
+        self._assignments.holders[hugo] = held
+        self._open_assignment = held.assignment
+        self._answers.world.people.give(hugo, Role.ANNOTATOR)
+        issued = self._world.clock.now().isoformat(timespec="microseconds")
+        arrived = json.dumps(
+            {"sequences": [], "arrival": {"stamp": issued, "record": str(uuid.uuid4())}}
+        )
+        with self._answers.world.own.transaction() as connection:
+            connection.execute(
+                "INSERT INTO batch (id, code, computed_difficulty, state, on_offer,"
+                " coordinators_only) VALUES (?, ?, ?, ?, 0, 0)",
+                (
+                    str(held.batch),
+                    _HUGOS_BATCH,
+                    BatchDifficulty.EASY.value,
+                    BatchState.OPEN.value,
+                ),
+            )
+            connection.execute(
+                "INSERT INTO assignment (id, issued_at, kind, state, holder, assigned_by)"
+                " VALUES (?, ?, ?, 'Issued', ?, ?)",
+                (
+                    str(held.assignment),
+                    issued,
+                    AssignmentKind.ANNOTATION.value,
+                    str(hugo),
+                    str(self._coordinator),
+                ),
+            )
+            connection.execute(
+                "INSERT INTO annotation_batch (id, blind, held_off_offer, priority, sequences,"
+                " record, recorded_fields, arrived) VALUES (?, 0, 0, NULL, '[]', NULL, '[]', 1)",
+                (str(held.batch),),
+            )
+            connection.execute(
+                "INSERT INTO batch_assignment (id, covered_sequences, batch) VALUES (?, ?, ?)",
+                (str(held.assignment), arrived, str(held.batch)),
+            )
+
+    def _add_nadia(self) -> None:
+        self._add("Nadia Ortiz", "nadia@correo.example", Role.ML_PRACTITIONER)
+
+    def _beatriz_is_expert(self) -> None:
+        changes = PersonChanges.model_validate(
+            {**no_changes(), "roles_to_grant": (grant_of(Role.EXPERT),)}
+        )
+        self._world.service.update_person(self._coordinator, self._coordinator, changes)
+
+    def _hugo_signs_up(self) -> None:
+        self._sign_up_on_laptop("Hugo", Role.ANNOTATOR)
+
     # -- Acts -----------------------------------------------------------------------------------
 
     def _whens(self) -> list[tuple[str, Callable[[], None]]]:
@@ -315,7 +407,94 @@ class _Uc36:
             (r"^Celia gives Olga the annotator role too", self._celia_gives_annotator),
             (r"^Beatriz saves$", self._save_olga),
             (r"^Beatriz changes Olga's roles again", self._give_olga_training),
+            (r"^Beatriz starts to invite Félix N\.", self._start_to_invite),
+            (r"^Beatriz withdraws, since the start date", self._withdraw),
+            (r"^Beatriz tries to delete Mario Pons", self._delete_mario),
+            (r"^Beatriz sets Hugo inactive", lambda: self._retire("Hugo")),
+            (r"^Beatriz invites Félix N\. with .* leaves the address", lambda: self._invite("")),
+            (r"^Beatriz gives felix\.n@correo", lambda: self._invite(_FELIX_ADDRESS)),
+            (r"^Beatriz anonymises Nadia Ortiz's record", self._anonymise_nadia),
+            (r"^Beatriz sets Nadia inactive and anonymises", self._retire_and_anonymise_nadia),
+            (r"^Beatriz removes her own coordinator role", self._leave_the_coordination),
+            (r"^Beatriz lists the people$", lambda: self._list(None)),
+            (r"^Hugo tries to disconnect that same computer", self._disconnect_hugos_computer),
         ]
+
+    def _attempt(self, act_of_hers: Callable[[], None]) -> None:
+        """Carry out an act and keep its refusal; None when PACHA accepted it."""
+        self._refused = None
+        try:
+            act_of_hers()
+        except (ContractError, ValueError) as refusal:
+            self._refused = refusal
+
+    def _start_to_invite(self) -> None:
+        # The window holds what she enters, and no operation runs until she saves (UC-36 V1).
+        self._before = (self._world.snapshot(), self._people_count())
+        self._draft = PersonData(
+            full_name=_FELIX, contact="", roles=frozenset({Role.ANNOTATOR}), specialty=frozenset()
+        )
+
+    def _withdraw(self) -> None:
+        self._draft = None
+
+    def _invite(self, contact: str) -> None:
+        data = PersonData(
+            full_name=_FELIX,
+            contact=contact,
+            roles=frozenset({Role.ANNOTATOR}),
+            specialty=frozenset(),
+        )
+        self._attempt(lambda: self._world.service.create_person(self._coordinator, data))
+
+    def _delete_mario(self) -> None:
+        mario = self._people["Mario Pons"]
+        self._attempt(lambda: self._world.service.delete_person(self._coordinator, mario))
+
+    def _retire(self, name: str) -> None:
+        changes = PersonChanges.model_validate({**no_changes(), "status": PersonStatus.INACTIVE})
+        person = self._people[name]
+        self._attempt(lambda: self._world.service.update_person(self._coordinator, person, changes))
+
+    def _anonymise_nadia(self) -> None:
+        nadia = self._people["Nadia Ortiz"]
+        self._attempt(lambda: self._world.service.anonymise_person(self._coordinator, nadia))
+
+    def _retire_and_anonymise_nadia(self) -> None:
+        nadia, world = self._people["Nadia Ortiz"], self._world
+        self._retire("Nadia Ortiz")
+        warning = world.service.get_anonymisation_warning(self._coordinator, nadia)
+        assert DestructiveEffect.NAME_AND_CONTACT_ERASED in warning.effects
+        self._anonymise_nadia()
+        # The next exchange brings the notes through the arrival check, then erases the files.
+        self._notes_signed = files_erased_by(world, self._coordinator, nadia)
+        land_waiting(world, world.clock.now())
+        root = next(iter(world.cloud.files)).rpartition(f"/{SHARED_FOLDER}/")[0]
+        folders = {
+            FolderKind.SHARED_FOLDER: f"{root}/{SHARED_FOLDER}",
+            FolderKind.COORDINATORS_FOLDER: f"{root}/{COORDINATORS_FOLDER}",
+        }
+        ErasedPersonFiles(world.own, world.cloud, folders, world.clock).remove(self._coordinator)
+
+    def _leave_the_coordination(self) -> None:
+        changes = PersonChanges.model_validate(
+            {**no_changes(), "roles_to_remove": frozenset({Role.COORDINATOR})}
+        )
+        self._attempt(
+            lambda: self._world.service.update_person(self._coordinator, self._coordinator, changes)
+        )
+
+    def _disconnect_hugos_computer(self) -> None:
+        hugo, own = self._people["Hugo"], self._laptop.own.connection
+        computer, key = own.execute(
+            'SELECT "computer", "computer_key" FROM "computer_key" WHERE "person" = ?', (str(hugo),)
+        ).fetchone()
+        self._before = (self._laptop.snapshot(), 0)
+        self._attempt(
+            lambda: self._laptop.service.disconnect_computer(
+                hugo, ComputerId(uuid.UUID(computer)), ComputerKeyId(key)
+            )
+        )
 
     def _list(self, role: Role | None) -> None:
         self._listing = self._world.service.get_people_listing(self._coordinator, role, None)
@@ -407,7 +586,24 @@ class _Uc36:
             (r"^PACHA records the new Eva Durán", self._second_eva_recorded),
             (r"^PACHA shares the shared folder with eva.duran", self._second_eva_invited),
             (r"^PACHA says that Celia must do it", self._celia_must),
-            (r"^nothing changes$", lambda: self._still_active(self._coordinator)),
+            (r"^nothing changes$", self._nothing_changed),
+            (r"^PACHA discards what she entered", lambda: self._draft is None),
+            (r"^Félix N\. is not in the list of people, and no folder", self._nothing_recorded),
+            (r"^PACHA says that he is retired by status", self._mario_cannot_go),
+            (r"^PACHA keeps Mario Pons", self._mario_stays),
+            (r"^PACHA lists the assignment LOM25-1010-4c1d", self._assignment_listed),
+            (r"^Hugo stays active", lambda: self._still_active(self._people["Hugo"])),
+            (r"^PACHA says that the address of Félix N\.'s", self._address_missing),
+            (r"^PACHA shows Félix N\. recorded, active", self._felix_invited),
+            (r"^PACHA says that Nadia must be set inactive first", self._nadia_must_be_inactive),
+            (r"^the two training runs of Nadia stay under", self._name_gone),
+            (r"^once the act passes the arrival check, PACHA erases", self._files_erased),
+            (r"^PACHA blanks the text of her display-name record", self._name_blanked),
+            (r"^PACHA refuses, since the organisation must keep", self._last_coordinator_refused),
+            (r"^PACHA says that she is the only active coordinator", self._only_coordinator),
+            (r"^PACHA says that it never disconnects the computer", self._says_never),
+            (r"^PACHA says that he may disconnect it from another", self._says_how),
+            (r"^the key of the organisation's computer stays valid", self._hugos_key_valid),
             (r"^Beatriz stays an active coordinator", self._beatriz_stays),
             (r"^PACHA refuses and says that Nadia", self._anonymised_refused),
             (r"stays inactive, and its two training runs", self._nadia_inactive),
@@ -578,7 +774,86 @@ class _Uc36:
     def _nadia_inactive(self) -> bool:
         nadia = self._world.service.get_person(self._coordinator, self._people["Nadia Ortiz"])
         if nadia.status is PersonStatus.INACTIVE:
-            # The training runs belong to Models and datasets, whose view no task builds yet, so
-            # the second half of this step cannot be read here.
-            pytest.skip(f"{PENDING} the two training runs live in Models and datasets, not built")
+            pytest.skip(_RUNS_UNREAD)
         return False
+
+    def _name_gone(self) -> bool:
+        # No merged code counts her runs, so this step reads only that her record holds no name.
+        # The flow's last step then reports the runs as pending.
+        nadia = self._world.service.get_person(self._coordinator, self._people["Nadia Ortiz"])
+        return nadia.full_name == ""
+
+    def _refusal_names(self, *texts: str) -> bool:
+        return isinstance(self._refused, ValueError) and all(
+            text in str(self._refused) for text in texts
+        )
+
+    def _nothing_changed(self) -> bool:
+        if "Hugo" in self._people:
+            assert self._before is not None
+            return self._laptop.snapshot() == self._before[0]
+        return self._still_active(self._coordinator)
+
+    def _nothing_recorded(self) -> bool:
+        return self._before == (self._world.snapshot(), self._people_count())
+
+    def _mario_cannot_go(self) -> bool:
+        return isinstance(self._refused, errors.PersonHoldsRecords)
+
+    def _mario_stays(self) -> bool:
+        mario = self._world.service.get_person(self._coordinator, self._people["Mario Pons"])
+        return mario.status is PersonStatus.INACTIVE and mario.full_name == "Mario Pons"
+
+    def _assignment_listed(self) -> bool:
+        listed = self._answers.world.service.list_open_assignments(
+            self._coordinator, self._people["Hugo"]
+        )
+        return isinstance(self._refused, errors.PersonHoldsOpenAssignment) and [
+            (item.assignment, item.code) for item in listed
+        ] == [(self._open_assignment, _HUGOS_BATCH)]
+
+    def _address_missing(self) -> bool:
+        return self._people_count() == 1 and self._refusal_names(f"address of {_FELIX}'s storage")
+
+    def _felix_invited(self) -> bool:
+        invited = self._world.service.get_person_invitation(self._coordinator, _FELIX_ADDRESS)
+        return (invited.full_name, invited.status, invited.roles) == (
+            _FELIX,
+            PersonStatus.ACTIVE,
+            frozenset({Role.ANNOTATOR}),
+        )
+
+    def _nadia_must_be_inactive(self) -> bool:
+        nadia = self._people["Nadia Ortiz"]
+        return self._refusal_names("must be set inactive") and self._still_active(nadia)
+
+    def _files_erased(self) -> bool:
+        name = f"/people/{self._people['Nadia Ortiz']}.json"
+        left = [path for path in self._world.cloud.files if path.endswith(name)]
+        return self._notes_signed and not left
+
+    def _name_blanked(self) -> bool:
+        nadia = self._people["Nadia Ortiz"]
+        row = person_row(self._world, nadia)
+        assert row is not None
+        if "Nadia" not in str(row) and blanked_by(self._world, self._coordinator, nadia):
+            pytest.skip(_RUNS_UNREAD)
+        return False
+
+    def _last_coordinator_refused(self) -> bool:
+        return isinstance(self._refused, errors.LastActiveCoordinator) and self._beatriz_stays()
+
+    def _only_coordinator(self) -> bool:
+        assert self._listing is not None
+        return self._listing.only_active_coordinator
+
+    def _says_never(self) -> bool:
+        return self._refusal_names("never disconnects the computer in use")
+
+    def _says_how(self) -> bool:
+        return self._refusal_names("another of your computers", "coordinator to revoke its key")
+
+    def _hugos_key_valid(self) -> bool:
+        hugo = self._people["Hugo"]
+        devices = self._laptop.service.get_person(hugo, hugo).devices
+        return [device.revoked for device in devices] == [False]

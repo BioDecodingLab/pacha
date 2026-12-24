@@ -40,6 +40,8 @@ from tests.scenario_bindings.synchronisation import (
     uc_10_blanking,
     uc_10_bundles,
     uc_10_clock,
+    uc_10_coordinators,
+    uc_10_failures,
     uc_10_refusals,
     uc_10_status,
     uc_10_store,
@@ -54,6 +56,8 @@ from tests.scenario_bindings.synchronisation.uc_10_blanking import (
 )
 from tests.scenario_bindings.synchronisation.uc_10_bundles import BUNDLE_FLOWS, BundleEpisode
 from tests.scenario_bindings.synchronisation.uc_10_clock import CLOCK_FLOWS, ClockEpisode
+from tests.scenario_bindings.synchronisation.uc_10_coordinators import COORDINATOR_FLOWS
+from tests.scenario_bindings.synchronisation.uc_10_failures import FAILURE_FLOWS
 from tests.scenario_bindings.synchronisation.uc_10_refusals import REFUSAL_FLOWS
 from tests.scenario_bindings.synchronisation.uc_10_status import STATUS_FLOWS
 from tests.scenario_bindings.synchronisation.uc_10_store import STORE_FLOWS, StoreEpisode
@@ -89,6 +93,8 @@ _FLOWS: Final = (
     | BUNDLE_FLOWS
     | BLANKING_FLOWS
     | CLOCK_FLOWS
+    | COORDINATOR_FLOWS
+    | FAILURE_FLOWS
 )
 _DAY: Final = START.replace(hour=0, minute=0)
 # Seven seconds after the world's clock, so a time read from the servers differs from it.
@@ -117,6 +123,14 @@ _FLOWS_WAITING: Final = {
     "E30": (
         "the steps of a coordinator's new laptop, which no binding holds yet; its commands "
         "register_computer_key and revoke_computer_key exist"
+    ),
+    "E7": (
+        "the record by which Media tells that the photos of a batch did not fit on a computer, "
+        "whose writer the design leaves open (QR8 of docs/design/media.md)"
+    ),
+    "E26": (
+        "an operation that corrects a person's full name, which the catalog does not hold, and a "
+        "record of the current number of her person file"
     ),
     "main": (
         "Annotation's FieldView.changed_by, still a skeleton, which step 25 reads for the species "
@@ -513,6 +527,8 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         **uc_10_access.GIVEN,
         **uc_10_status.GIVEN,
         **uc_10_refusals.GIVEN,
+        **uc_10_coordinators.GIVEN,
+        **uc_10_failures.GIVEN,
         **uc_10_tamper.GIVEN,
         **uc_10_witness.GIVEN,
         "at 10:00 Greta, a coordinator, removes Olga's expert role": (
@@ -537,6 +553,8 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         **uc_10_access.WHEN,
         **uc_10_status.WHEN,
         **uc_10_refusals.WHEN,
+        **uc_10_coordinators.WHEN,
+        **uc_10_failures.WHEN,
         **uc_10_tamper.WHEN,
         **uc_10_witness.WHEN,
         **uc_10_clock.WHEN,
@@ -573,6 +591,8 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         **uc_10_access.THEN,
         **uc_10_status.THEN,
         **uc_10_refusals.THEN,
+        **uc_10_coordinators.THEN,
+        **uc_10_failures.THEN,
         **uc_10_tamper.THEN,
         **uc_10_witness.THEN,
         **uc_10_clock.THEN,

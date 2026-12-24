@@ -73,6 +73,9 @@ class _Told(StoreNotices):
     def of(self, kind: NoticeKind) -> list[str | None]:
         return [text for (told, _), text in self.notices.items() if told is kind]
 
+    def end(self, person: PersonId, kind: NoticeKind, *, spared: str) -> None:
+        del person, kind, spared  # The witnessing ends no notice.
+
 
 @dataclass
 class _Organisation:  # pylint: disable=too-many-instance-attributes  # One field per part that a test reaches.

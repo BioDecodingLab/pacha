@@ -60,6 +60,9 @@ class _Told:
     def tell(self, person: PersonId, kind: NoticeKind, text: str | None, occasion: str) -> None:
         self.texts.setdefault((person, kind, occasion), text)
 
+    def end(self, person: PersonId, kind: NoticeKind, *, spared: str) -> None:
+        del person, kind, spared  # The reminder of the clock ends no notice itself.
+
 
 def _episodes() -> ClockEpisodes:
     return ClockEpisodes(FakeClockErrors(), FakeEpisodeStart())

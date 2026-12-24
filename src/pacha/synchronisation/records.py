@@ -33,6 +33,7 @@ from pacha.shared_kernel.identifiers import (
     ClientId,
     ComputerId,
     ComputerKeyId,
+    MediaId,
     OrganisationId,
     PersonId,
     RecordId,
@@ -81,6 +82,12 @@ CARD_UPLOAD: Final = "CardUpload"
 # and the fingerprint of every file inside (D-596). The record holds no record's content, so it
 # goes to the shared folder, where every new computer reads it.
 BUNDLE: Final = "Bundle"
+# The type of the record that names a medium or a bundle which failed its check three times, so
+# every coordinator hears of a failure that only the sending computer sees (UC-10 E29, D-971).
+UPLOAD_FAILURE: Final = "UploadFailure"
+# The type of the record that a coordinator's computer signs on a day when it has nothing else to
+# send, so every member can tell that such a computer still synchronises (UC-10 E28, D-908).
+COORDINATOR_DAY: Final = "CoordinatorDay"
 # The type of the record that remove_misplaced_copy writes (UC-10 E22, D-970). The record names a
 # copy of a record file that a coordinator's computer removed from a folder where the copy must not
 # stay.
@@ -526,6 +533,28 @@ class CardUploadBody(FrozenModel):
     """
 
     card: CardId
+
+
+class UploadFailureBody(FrozenModel):
+    """The body of an UploadFailure record: the file that a computer stopped sending (E29).
+
+    Attributes:
+        path: The file's path: a medium's inside the media folder, a bundle's in the store.
+        medium: The medium that failed; None for a weekly bundle.
+    """
+
+    path: str
+    medium: MediaId | None
+
+
+class CoordinatorDayBody(FrozenModel):
+    """The body of a CoordinatorDay record: the day on which the computer synchronised (E28).
+
+    Attributes:
+        day: The day in UTC.
+    """
+
+    day: dt.date
 
 
 def read_body[B: FrozenModel](model: type[B], record: Record) -> B:

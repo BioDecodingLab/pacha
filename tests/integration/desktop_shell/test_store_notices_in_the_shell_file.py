@@ -90,3 +90,19 @@ def test_each_kind_and_each_coordinator_of_one_episode_lists_its_own_notice(
                 (str(OTHER_COORDINATOR), NoticeKind.STORE_FULL.value),
             ]
         )
+
+
+def test_ending_a_kind_spares_the_occasion_that_lasts_and_every_other_kind(tmp_path: Path) -> None:
+    with shell_in(tmp_path) as shell:
+        notices = ShellStoreNotices(shell.own, shell.clock)
+        silent = NoticeKind.NO_COORDINATOR_SYNCHRONISED
+        notices.tell(shell.member, NoticeKind.STORE_FULL, None, FULL_SINCE)
+        for since in ("first", "second"):
+            notices.tell(shell.member, silent, since, since)
+
+        notices.end(shell.member, silent, spared="second")
+        spared = {notice.text for notice in _listed(shell) if notice.kind is silent}
+        notices.end(shell.member, silent, spared="third")
+
+        assert spared == {"second"}
+        assert [notice.kind for notice in _listed(shell)] == [NoticeKind.STORE_FULL]

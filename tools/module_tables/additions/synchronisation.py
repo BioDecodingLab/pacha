@@ -180,6 +180,18 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             optional("reason", "TEXT", "Optional[str]: why the exchange stopped"),
         ),
     ),
+    # Only the computer that sends a file sees its check fail, so the count stays here and no
+    # replay clears it (UC-10 E29).
+    Addition(
+        "failed_upload",
+        "D-971: a file that failed its check right after an upload three times goes up no "
+        "more, and the count outlives a connection lost between two tries",
+        (
+            required("path", "TEXT", "the path of a medium or of a bundle"),
+            required("failures", "INTEGER", "int: its failed checks, three at most"),
+        ),
+        key=("path",),
+    ),
     # The versions of the observation fields as their records state them. Each act that changed a
     # field's readers names the key of the computer that copies the field's answers for it.
     Addition(

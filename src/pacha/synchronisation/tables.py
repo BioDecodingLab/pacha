@@ -166,6 +166,12 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "failed_upload" (\n'
+            '  "path" TEXT NOT NULL PRIMARY KEY, -- the path of a medium or of a bundle\n'
+            '  "failures" INTEGER NOT NULL -- int: its failed checks, three at most\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "field_readers" (\n'
             "  -- RecordId: the version's ObservationField record\n"
             '  "record" TEXT NOT NULL PRIMARY KEY,\n'

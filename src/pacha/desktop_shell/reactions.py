@@ -168,6 +168,18 @@ class AccessRemovalBody(Reading):
     sharing_turned_off: tuple[FolderKind, ...]
 
 
+class UploadFailureReading(Reading):
+    """What the notice of a file that PACHA stopped sending takes from its record (UC-10 E29).
+
+    Attributes:
+        path: The file's path: a medium's inside the media folder, a bundle's in the store.
+        medium: The medium that failed; None for a weekly bundle.
+    """
+
+    path: str
+    medium: MediaId | None
+
+
 class ModelTimingBody(Reading):
     """The keys of a ModelTiming that the measurement log keeps (time_models; IFR-10).
 
@@ -712,6 +724,40 @@ class AccessRemovedNotice:
 _TIMINGS: Final = uuid.UUID("7a0d5e2c-91b4-4f63-8c27-3e6b1f4d9a58")
 
 
+class UploadFailedNotice:
+    """Tells the person and every coordinator which file PACHA stopped sending (UC-10 E29).
+
+    The record comes from the computer that sends the file, since no other computer sees the
+    failure. The file's local copy stays there (D-971).
+    """
+
+    def __init__(self, own: OwnFile, audience: NoticeAudience) -> None:
+        """Write the notices into the shell's file, and ask the audience for the coordinators.
+
+        Args:
+            own: The shell's own file.
+            audience: Who the coordinators are.
+        """
+        self._board = NoticeBoard(own)
+        self._audience = audience
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """List one notice for the author and for each coordinator at the record's arrival.
+
+        Args:
+            record: An UploadFailure record.
+            arrival: The record's arrival key, or None while the record waits.
+        """
+        body = read_body(UploadFailureReading, record)
+        if arrival is None or not counted(record, arrival) or body is None:
+            return
+        text = json.dumps(
+            body.model_dump(mode="json"), sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        )
+        for person in sorted({record.author, *self._audience.coordinators(arrival)}):
+            self._board.tell(record, arrival, person, NoticeKind.UPLOAD_FAILED, text=text)
+
+
 class ModelTimingLog:
     """Keeps each timing of a model in the measurement log of the shell's file (D-1059; IFR-10).
 
@@ -782,5 +828,6 @@ REACTIONS: Final[Mapping[str, tuple[ReactionMaker, ...]]] = MappingProxyType(
         "MisplacedCopyRemoval": (CopyRemovedNotice,),
         "FolderAccessRemoval": (AccessRemovedNotice,),
         "ModelTiming": (ModelTimingLog,),
+        "UploadFailure": (UploadFailedNotice,),
     }
 )

@@ -49,6 +49,7 @@ from pacha.synchronisation.exchange_store import (
     ExchangeStore,
     FileState,
 )
+from pacha.synchronisation.failed_uploads import FailedUploads
 from pacha.synchronisation.file_parts import (
     RECORDS_FOLDER,
     first_line_of,
@@ -72,9 +73,6 @@ from pacha.synchronisation.store import MembershipRows
 
 BUNDLES_FOLDER: Final = "bundles"
 """The folder beside «records» in each shared folder that holds the weekly bundles (D-596)."""
-
-UPLOAD_TRIES: Final = 3
-"""How many times a bundle goes up before the computer stops for this exchange (D-971)."""
 
 LARGEST_BUNDLE: Final = 512 * 1024 * 1024
 """The longest bundle, in bytes, that a receiving turn opens.
@@ -465,6 +463,7 @@ class BundleServices:  # pylint: disable=too-many-instance-attributes  # One fie
         bus: The event bus, which learns of the record once the outbox holds it.
         maker: Makes the Bundle record with this computer's key.
         clock: The trusted clock, which tells which weeks have passed (D-371).
+        failures: Counts each bundle's failed checks and stops it at the third (UC-10 E29).
         notices: Where a coordinator hears of a bundle that no longer matches; None tells no
             one.
     """
@@ -477,6 +476,7 @@ class BundleServices:  # pylint: disable=too-many-instance-attributes  # One fie
     bus: RecordBus
     maker: RecordMaker
     clock: TrustedClock
+    failures: FailedUploads
     notices: StoreNotices | None = None
 
 
@@ -533,8 +533,9 @@ class Bundling:
 
         Returns:
             The number of bundles packed. A bundle that fails its check three times gets no
-            record, so its week is packed again at the next exchange. That repetition holds
-            until the task of UC-10 E29 stops PACHA and tells the person (D-971).
+            record and goes up no more from this computer, which keeps the week's files. Every
+            coordinator hears of it, and another coordinator's computer may pack the week
+            (UC-10 E29, D-971).
 
         Raises:
             CloudStoreError: When the cloud store did not answer or refused a write.
@@ -544,7 +545,7 @@ class Bundling:
         self._remove_outdated()
         earlier = _first_records(services.own, unjudged=True)
         for (folder, week), files in self._unbundled_weeks().items():
-            body = self._store_bundle(folder, week, files)
+            body = self._store_bundle(coordinator, folder, week, files)
             if body is None:
                 continue
             replaced = earlier.get((folder.folder, week))
@@ -562,25 +563,31 @@ class Bundling:
         return packed
 
     def _store_bundle(
-        self, folder: SharedFolder, week: Week, files: Mapping[str, tuple[str, bytes]]
+        self,
+        coordinator: PersonId,
+        folder: SharedFolder,
+        week: Week,
+        files: Mapping[str, tuple[str, bytes]],
     ) -> BundleBody | None:
         """Pack one week's files, upload the bundle and give its record's body.
 
         Args:
+            coordinator: The person of this computer, who reports a bundle that fails.
             folder: The folder whose files the bundle packs.
             week: The week whose files the bundle packs.
             files: Each file's fingerprint and bytes, by its path inside the folder.
 
         Returns:
-            The body, or None when the bundle failed its check after every upload.
+            The body, or None when the bundle failed its check three times, now or before.
         """
         counts = ExchangeStore(self._services.own).blanked_counts()
-        content = pack({name: data for name, (_, data) in files.items()})
-        bundle = Bundle.create(week, folder, BundleHash.of(content))
         blanked = sum(counts.get(fingerprint, 0) for fingerprint, _ in files.values())
         path = bundle_path(folder.folder, week, self._services.maker.key, blanked)
-        if not self._upload(path, content):
-            _LOG.warning("the bundle %s failed its check %d times", path, UPLOAD_TRIES)
+        if not self._services.failures.tries_left(path):
+            return None
+        content = pack({name: data for name, (_, data) in files.items()})
+        bundle = Bundle.create(week, folder, BundleHash.of(content))
+        if not self._upload(coordinator, path, content):
             return None
         digests = FileDigests.of(content)
         return BundleBody(
@@ -714,13 +721,15 @@ class Bundling:
                     waiting.add((body.folder, Week(body.week)))
         return waiting
 
-    def _upload(self, path: str, content: bytes) -> bool:
-        """Write the bundle and check it, up to three times; True once the store holds it."""
-        for _ in range(UPLOAD_TRIES):
+    def _upload(self, coordinator: PersonId, path: str, content: bytes) -> bool:
+        """Write the bundle and check it while it has a try left; True once the store holds it."""
+        failures = self._services.failures
+        while failures.tries_left(path):
             self._services.cloud.write_file(path, content)
             if self._holds(path, content):
                 return True
             _LOG.warning("the store's copy of the bundle %s does not match", path)
+            failures.count(coordinator, path)
         return False
 
     def _holds(self, path: str, content: bytes) -> bool:

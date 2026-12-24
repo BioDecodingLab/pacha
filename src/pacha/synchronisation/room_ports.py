@@ -1,4 +1,4 @@
-"""The ports by which an exchange reads the cloud store's room and tells a coordinator of it.
+"""The ports by which an exchange reads the cloud store's room and tells people what it found.
 
 They stay apart from ``ports``, whose protocols the core composes through the table of adapters,
 because the exchange's own services carry them: ``ExchangeServices.room`` and
@@ -65,22 +65,34 @@ class StoreRoom(Protocol):
 class StoreNotices(Protocol):
     """Lists a notice for this computer's person in the Desktop shell, for what no record carries.
 
-    The notices concern the store's room, the record files that fail the arrival check and the
-    computer's clock when it is off (UC-10 E19.2). The shell keeps them in its own file (D-1059),
-    so Synchronisation and membership hands each notice over and never writes that file.
+    The notices concern the store's room, the record files that fail the arrival check, the
+    computer's clock when it is off (UC-10 E19.2) and three days without a file from any
+    coordinator's computer (UC-10 E28). The shell keeps them in its own file (D-1059), so
+    Synchronisation and membership hands each notice over and never writes that file.
     """
 
     def tell(self, person: PersonId, kind: NoticeKind, text: str | None, occasion: str) -> None:
         """List a notice once for each occasion of its kind.
 
         Args:
-            person: The coordinator whose computer found the state or the file, or the person
-                whose computer's clock is off, whatever her role.
+            person: The person of this computer: a coordinator for the room and the files, and
+                any member for the clock and the coordinators' silence.
             kind: StoreFull, RoomRunningOut or ItemsRemaining for the room; RecordFileRejected,
                 RecordFileMissing, FileNameMismatch or MisplacedFile for a file; ClockOff for
-                the clock.
+                the clock; NoCoordinatorSynchronised for the coordinators' silence.
             text: What the notice names, such as the items that remain or the clock's error in
                 whole seconds; None for nothing.
             occasion: Names what the notice is about, such as the episode of the store's state
-                or of the clock, or the file, so a second exchange lists nothing new.
+                or of the clock, the file, or the time of the coordinators' last file, so a
+                second exchange lists nothing new.
+        """
+
+    def end(self, person: PersonId, kind: NoticeKind, *, spared: str) -> None:
+        """Take a person's notices of one kind off her list, once what they name is over.
+
+        Args:
+            person: The person of this computer.
+            kind: The kind of the notices, such as NoCoordinatorSynchronised, which ends once a
+                coordinator's file arrives (UC-10 E28.2).
+            spared: The latest occasion, whose notice stays when it has one.
         """

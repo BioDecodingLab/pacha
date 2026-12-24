@@ -68,6 +68,11 @@ class KeptNotices:
         """Keep the notice, unless its occasion already listed it."""
         self.told.setdefault((person, kind, occasion), text)
 
+    def end(self, person: PersonId, kind: NoticeKind, *, spared: str) -> None:
+        """Drop the person's notices of the kind, except the one of the spared occasion."""
+        for told in [key for key in self.told if key[:2] == (person, kind) and key[2] != spared]:
+            del self.told[told]
+
     def listed(self) -> set[tuple[NoticeKind, str | None]]:
         """Give the kind and text of every notice listed."""
         return {(kind, text) for (_, kind, _), text in self.told.items()}

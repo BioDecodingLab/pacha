@@ -288,6 +288,19 @@ class ShellWork:
         found = store.find_task(self._own.connection, task)
         return found is not None and found.state in _STOP
 
+    def is_failed(self, task: TaskId) -> bool:
+        """Tell whether the list shows a task failed, so that its person may still retry it.
+
+        Args:
+            task: The task.
+
+        Returns:
+            True when the list shows the task failed; False otherwise, also for a task that the
+            list no longer holds.
+        """
+        found = store.find_task(self._own.connection, task)
+        return found is not None and found.state is TaskState.FAILED
+
     @staticmethod
     def _first_state(connection: sqlite3.Connection, hardware: HardwareUse) -> TaskState:
         # A long run waits while another holds the hardware; a quick request runs ahead of the

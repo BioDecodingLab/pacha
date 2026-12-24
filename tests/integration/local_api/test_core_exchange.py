@@ -35,7 +35,13 @@ from pacha.local_api.launch_key import LaunchKey
 from pacha.local_api.running import KeptFolderRule
 from pacha.media.adapters import MEDIA_STORE_FOLDER
 from pacha.shared_kernel.dtos import SharedFolder
-from pacha.shared_kernel.enumerations import FieldReaders, FileState, FolderKind, StorageKind
+from pacha.shared_kernel.enumerations import (
+    FieldReaders,
+    FileState,
+    FolderKind,
+    NoticeKind,
+    StorageKind,
+)
 from pacha.shared_kernel.files import Module, own_file_path
 from pacha.shared_kernel.identifiers import ComputerKeyId, OrganisationId, PersonId, RecordId
 from pacha.shared_kernel.records import Record
@@ -45,7 +51,12 @@ from pacha.synchronisation.act_check import MembershipCheck
 from pacha.synchronisation.adapters.provider_hashes import RcloneHashes
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneDaemon, RcloneStore
 from pacha.synchronisation.blanked_lines import blank_records
-from pacha.synchronisation.domain import COORDINATORS_FOLDER, SHARED_FOLDER, folder_name_of
+from pacha.synchronisation.domain import (
+    COORDINATORS_FOLDER,
+    PEOPLE_FOLDER,
+    SHARED_FOLDER,
+    folder_name_of,
+)
 from pacha.synchronisation.exchange_sources import (
     ExchangeServices,
     FolderList,
@@ -55,7 +66,13 @@ from pacha.synchronisation.exchange_sources import (
 from pacha.synchronisation.exchange_store import OTHER_FOLDER, ExchangeStore, ReceivedFile
 from pacha.synchronisation.exchange_store import FileState as ReceivedState
 from pacha.synchronisation.ports import TimeSourceError
-from pacha.synchronisation.records import MISPLACED_COPY_REMOVAL, PERSON, STATION
+from pacha.synchronisation.records import (
+    COORDINATOR_DAY,
+    MISPLACED_COPY_REMOVAL,
+    PERSON,
+    PERSON_FILE_ERASURE,
+    STATION,
+)
 from pacha.synchronisation.tables import open_own_file
 from tests.support.annotation import KEY
 from tests.support.blanked_records import FIELD, RefusesSome, StationWorld, quoted
@@ -509,6 +526,61 @@ def test_a_coordinators_core_removes_a_copy_of_the_coordinators_folder_from_the_
     assert not copy.exists()
     assert waiting == [folders_in(_ROOT)[FolderKind.COORDINATORS_FOLDER].folder]
     assert MISPLACED_COPY_REMOVAL not in shared
+
+
+def _list_a_silence(founded: _Founded) -> None:
+    """List, for the founder, the notice of an earlier silence of the coordinators' computers."""
+    with closing(sqlite3.connect(own_file_path(founded.data, Module.DESKTOP_SHELL))) as shell:
+        shell.execute(
+            "INSERT INTO notice (id, notice, person, read, kind, raised_at)"
+            " VALUES ('earlier', 'earlier', ?, 0, ?, '2030-01-04T09:30:00+00:00')",
+            (founded.founder, NoticeKind.NO_COORDINATOR_SYNCHRONISED.value),
+        )
+        shell.commit()
+
+
+def test_a_coordinators_core_signs_its_day_and_ends_the_notice_of_a_silence(
+    control: RcloneControl, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with _founded(control, tmp_path, monkeypatch, kept_folder=True) as founded:
+        founded.synchronise()
+        on_the_first_day = _sent_types(founded.remote)
+        _list_a_silence(founded)
+        founded.world.advance(24 * 60)
+
+        founded.synchronise()
+
+        sent = _sent_types(founded.remote / _ROOT / SHARED_FOLDER)
+        notices = _rows("desktop_shell", founded.data, "SELECT kind FROM notice")
+    assert COORDINATOR_DAY not in on_the_first_day
+    assert COORDINATOR_DAY in sent
+    assert (NoticeKind.NO_COORDINATOR_SYNCHRONISED.value,) not in notices
+
+
+def test_a_coordinators_core_removes_an_erased_person_file_from_both_folders(
+    control: RcloneControl, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _every_act_counts(monkeypatch)
+    with _founded(control, tmp_path, monkeypatch, kept_folder=True) as founded:
+        founded.synchronise()
+        other, erased = founded.other("other"), person_of("nadia")
+        files = [
+            founded.remote / _ROOT / folder / PEOPLE_FOLDER / f"{erased}.json"
+            for folder in (SHARED_FOLDER, COORDINATORS_FOLDER)
+        ]
+        for file in files:
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text("{}")
+        for folder in (FolderKind.SHARED_FOLDER, FolderKind.COORDINATORS_FOLDER):
+            put(other, PERSON_FILE_ERASURE, {"person": str(erased), "folder": folder.value})
+
+        _send(founded, other)
+
+        left = [file for file in files if file.exists()]
+        founders = founded.remote / _ROOT / SHARED_FOLDER / PEOPLE_FOLDER
+        kept = (founders / f"{founded.founder}.json").exists()
+    assert not left
+    assert kept
 
 
 def test_the_command_of_the_core_removes_a_copy_that_an_exchange_could_not_remove(

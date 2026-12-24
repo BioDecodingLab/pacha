@@ -66,6 +66,7 @@ from pacha.synchronisation.adapters.rclone_replies import FolderListing, FsInfo,
 from pacha.synchronisation.adapters.store_replies import error_of
 from pacha.synchronisation.domain import (
     COORDINATORS_FOLDER,
+    PEOPLE_FOLDER,
     SHARED_FOLDER,
     Bundle,
     ContactFingerprint,
@@ -103,7 +104,7 @@ def _json_bytes(content: Mapping[str, object]) -> bytes:
 
 def _person_file_path(root: str, folder: str, person: PersonId) -> str:
     """Name a person's file in one of the organisation's folders, from the store's root."""
-    return f"{root}/{folder}/people/{person}.json"
+    return f"{root}/{folder}/{PEOPLE_FOLDER}/{person}.json"
 
 
 def _fingerprint_fields(fingerprint: ContactFingerprint) -> dict[str, object]:
@@ -846,7 +847,7 @@ class RcloneStorageProvider(StorageProviderPort):
 
     def _shared_person_files(self) -> Iterator[bytes]:
         """Read the shared person files one at a time, as the caller asks for the next."""
-        shared = f"{self._root()}/{SHARED_FOLDER}/people"
+        shared = f"{self._root()}/{SHARED_FOLDER}/{PEOPLE_FOLDER}"
         for stored in self._store.list_files(shared):
             yield self._store.read_file(stored.path)
 

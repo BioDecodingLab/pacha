@@ -708,6 +708,39 @@ def test_a_kind_of_account_for_a_drive_without_accounts_answers_422(client: Test
     assert (problem["location"], problem["kind"]) == (["account_kind"], "precondition")
 
 
+def test_an_invitation_without_an_address_answers_422_and_says_what_is_missing(
+    client: TestClient,
+) -> None:
+    body = _create_person_as(COORDINATOR)
+    body["person"] = {**NEW_PERSON, "contact": " "}
+
+    response = client.post("/synchronisation/create_person", json=body, headers=HEADERS)
+
+    assert response.status_code == 422
+    (problem,) = response.json()["problems"]
+    assert problem["location"] == ["person"]
+    assert problem["message"].endswith("storage account is missing")
+
+
+def test_disconnecting_the_computer_in_use_answers_422_and_says_how_else(
+    client: TestClient, module_files: ModuleFiles
+) -> None:
+    computer = "0190f2a4-7c3e-7d1a-9b2c-3d4e5f6071c1"
+    row = {"person": str(ANNOTATOR), "computer": computer, "computer_key": KEY, "revoked": 0}
+    module_files.arrange(Module.SYNCHRONISATION, "computer_key", row)
+
+    response = client.post(
+        "/synchronisation/disconnect_computer",
+        json={"person": str(ANNOTATOR), "computer": computer, "this_computer": KEY},
+        headers=HEADERS,
+    )
+
+    assert response.status_code == 422
+    (problem,) = response.json()["problems"]
+    assert problem["location"] == ["computer"]
+    assert "disconnect it from another of your computers" in problem["message"]
+
+
 def test_a_survey_that_the_register_does_not_hold_answers_404(client: TestClient) -> None:
     missing = "0190f2a4-7c3e-7d1a-9b2c-3d4e5f6071fc"
 

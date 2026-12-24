@@ -40,6 +40,9 @@ class _NoWork:
     def is_cancelled(self, task: TaskId) -> bool:
         raise AssertionError(task)
 
+    def is_failed(self, task: TaskId) -> bool:
+        raise AssertionError(task)
+
 
 def _folder(files: FakeReleaseFiles, running: Version) -> ReleaseFolder:
     return ReleaseFolder(

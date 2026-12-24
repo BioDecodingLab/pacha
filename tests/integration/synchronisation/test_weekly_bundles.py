@@ -47,7 +47,13 @@ from pacha.synchronisation.ports import (
     StoredFile,
     StoredFileMissingError,
 )
-from pacha.synchronisation.records import BUNDLE, BundleBody, BundledFile, RecordMaker
+from pacha.synchronisation.records import (
+    BUNDLE,
+    UPLOAD_FAILURE,
+    BundleBody,
+    BundledFile,
+    RecordMaker,
+)
 from tests.support.bundles import (
     ReadingStore,
     bundle_bodies,
@@ -289,7 +295,9 @@ def test_of_two_bundles_of_one_week_the_record_with_the_earliest_stamp_counts(
     assert [body.path for body in counted.values()] == greta_packed
 
 
-def test_a_bundle_that_fails_its_check_three_times_gets_no_record(tmp_path: Path) -> None:
+def test_a_bundle_that_fails_its_check_three_times_goes_up_no_more_and_is_reported_once(
+    tmp_path: Path,
+) -> None:
     with bundle_world(tmp_path) as (world, store):
         greta = coordinator(world, "greta")
         send_days(world, greta, 7)
@@ -300,12 +308,15 @@ def test_a_bundle_that_fails_its_check_three_times_gets_no_record(tmp_path: Path
             return content + b"\0" if f"/{BUNDLES_FOLDER}/" in path else content
 
         store.read_file = spoiled  # type: ignore[method-assign]  # The test spoils each read back.
-        greta.service.pack_bundles(PERSON)
+        for _ in range(2):
+            greta.service.pack_bundles(PERSON)
         bodies = bundle_bodies(greta)
+        failed = [record.body for record in greta.waiting() if record.type == UPLOAD_FAILURE]
         checks = [path for path in store.reads if f"/{BUNDLES_FOLDER}/" in path]
-    # The store computes no hash, so each upload is read back: three tries, then no record.
+    # The store computes no hash, so each upload is read back. The second packing tries nothing.
     assert bodies == []
     assert len(checks) == 3
+    assert failed == [{"path": checks[0], "medium": None}]
 
 
 def test_a_bundle_whose_reported_hash_differs_gets_no_record(tmp_path: Path) -> None:
