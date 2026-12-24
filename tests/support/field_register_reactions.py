@@ -10,7 +10,7 @@ import contextlib
 import dataclasses
 import datetime as dt
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Final
 
@@ -119,6 +119,9 @@ DEER: Final = SpeciesId(uuid.UUID("0190f2a4-0000-7000-8000-000000008002"))
 BEFORE_THE_ACTS: Final = -1000
 """The minute at which the scene's list and its version 2 arrive, before any act of a test."""
 
+MODEL: Final = uuid.UUID("0190f2a4-0000-7000-8000-000000009001")
+"""The classifier that proposes the scenes' categories."""
+
 
 def listed(world: RegisterWorld, species: SpeciesId, minute: int = BEFORE_THE_ACTS) -> Record:
     """Make the Species record that adds a species to the list; the two share one identifier."""
@@ -190,6 +193,35 @@ def guess(
         "names_sensitive_species": flagged,
     }
     return record(world, "Proposal", body, minute)
+
+
+def guessed_by(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # A test sets any part.
+    world: RegisterWorld,
+    sequence: int,
+    minute: int,
+    category: str,
+    *,
+    value: uuid.UUID | None = None,
+    model: uuid.UUID = MODEL,
+) -> Record:
+    """Make a Proposal of one of the model's categories, as an inference run writes it."""
+    body: dict[str, JsonValue] = {
+        "id": str(ident(5000 + minute)),
+        "sequence": str(ident(sequence)),
+        "value": None if value is None else str(value),
+        "model_category": category,
+        "proposed_by": str(model),
+        "names_sensitive_species": 0,
+    }
+    return record(world, "Proposal", body, minute)
+
+
+def mapped(
+    world: RegisterWorld, mapping: Mapping[str, uuid.UUID], minute: int, *, model: uuid.UUID = MODEL
+) -> Record:
+    """Make a Model record that maps each category of a model to a value of its job."""
+    values: dict[str, JsonValue] = {category: str(value) for category, value in mapping.items()}
+    return record(world, "Model", {"id": str(model), "mapped_value": values}, minute)
 
 
 def sighting(world: RegisterWorld, sequence: int, minute: int, *, kind: str = "Answer") -> Record:

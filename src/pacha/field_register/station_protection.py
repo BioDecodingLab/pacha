@@ -1,27 +1,38 @@
 """Since when a sensitive species protects each station, derived from records alone (D-949).
 
-A naming is an answer, or a guess of the species program, that gives a sequence a species. A species
-is marked while the version of the consensus rule in force lists it as sensitive. The module's file
-keeps the namings, the marks and the merges of species, and two moments follow from them:
+A naming gives a sequence a species in one of three ways:
 
-- A naming protects from its own time, or from the start of the mark when the mark comes later. A
-  mark that ended before the naming protects nothing.
+- An answer names the species.
+- A guess of the species program carries the species as its value.
+- A mapping gives the species to the model's category of a guess, before or after the guess
+  (UC-28 V4.2).
+
+A species is marked while the version of the consensus rule in force lists it as sensitive. The
+module's file keeps the namings, the marks, the mappings and the merges of species, and two moments
+follow from them:
+
+- A naming holds from the time of its answer or guess. A naming that a mapping gives holds from the
+  later of the guess and the mapping, until a later mapping of the model arrives. A naming
+  protects from the moment it holds, or from the start of the mark when the mark comes later. A mark
+  that ended before the naming holds, or started after it stopped holding, protects nothing.
 - A station counts as protected from the first moment at which a medium that carries such a naming
   stands there. It stays protected, since no record takes a naming or a past mark away.
 
 For example, version 8 marks the paca on 3 March, and version 9 takes the mark away on 20 March. An
 answer of 1 March protects CAM06 from 3 March, an answer of 5 March protects CAM25 from that day,
-and an answer of 25 March at CAM30 protects nothing.
+and an answer of 25 March at CAM30 protects nothing. A mapping of 10 March that gives the paca to
+a category guessed on 2 March protects the station of that guess from 10 March. When the paca is
+marked only after a later mapping dropped it from the category, that guess protects nothing.
 
-An answer or a guess counts at once on the computer that made it. A version of the rule, a setting
-and a merge count from their arrival, as Annotation counts them (D-698, D-370). The reactions call
-this module inside the subscriber's transaction (pacha.field_register.reactions).
+An answer, a guess or a mapping counts at once on the computer that made it. A version of the rule,
+a setting and a merge count from their arrival, as Annotation counts them (D-698, D-370). The
+reactions call this module inside the subscriber's transaction (pacha.field_register.reactions).
 """
 
 import json
 import sqlite3
 import typing
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Iterable, Mapping
 from typing import Final
 
 import peewee
@@ -32,6 +43,7 @@ from pacha.field_register.tables import (
     MediumPlacementRow,
     RuleVersionRow,
     SensitiveSightingRow,
+    SpeciesGuessRow,
     SpeciesMarkRow,
     SpeciesNamingRow,
     SpeciesVersionRow,
@@ -40,6 +52,7 @@ from pacha.field_register.tables import (
 from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import (
     FieldValueId,
+    ModelId,
     RecordId,
     RuleVersionNumber,
     SequenceId,
@@ -76,15 +89,19 @@ WITH RECURSIVE named(given, species, since) AS (
   WHERE later.merged_into IS NOT NULL
 )
 UPDATE species_naming SET protects_from = (
-  SELECT MIN(MAX(species_naming.named_at, named.since, mark.starts))
+  SELECT MIN(MAX(species_naming.held_from, named.since, mark.starts))
   FROM named JOIN species_mark AS mark ON mark.species = named.species
   WHERE named.given = species_naming.species
     AND (mark.ends IS NULL
-         OR mark.ends > MAX(species_naming.named_at, named.since, mark.starts))
+         OR mark.ends > MAX(species_naming.held_from, named.since, mark.starts))
+    AND (species_naming.held_until IS NULL
+         OR species_naming.held_until > MAX(species_naming.held_from, named.since, mark.starts))
 )
 WHERE species IN (SELECT value FROM json_each(:species))
 """
 _OF_SEQUENCE: Final = " AND sequence = :sequence"
+_NO_MAPPING: Final = ""
+"""The mapping of a naming that an answer gives, or a guess by its value."""
 
 # The first moment from which each station holds a naming that protects. The naming's time decides
 # which media carry it: each medium in the sequence then, and each one placed there later, which
@@ -136,6 +153,49 @@ SELECT EXISTS (
 """
 
 
+# The namings that the mappings give the guesses: a guess of a category names each species that a
+# Model record gave the category, from the later of the two (UC-28 V4.2). The naming of one record
+# holds until a later record of the model arrives. That record carries the whole mapping, so it
+# names the species again when it still gives it. A value that is no species of the list names
+# nothing. The statement gives back each naming that it writes or changes.
+#
+# Every Model record maps every category of its model (UC-28 E1, E5), so the search for that later
+# record reads the rows of the same category alone. The index on model and category serves the
+# search. Its cost therefore grows with the records of the model and not with its categories,
+# of which a species classifier has thousands.
+_NAME_BY_MAPPINGS: Final = """
+INSERT INTO species_naming
+  (species, sequence, mapping, named_at, held_from, held_until, protects_from)
+SELECT mapping.value, guess.sequence, mapping.record || ' ' || mapping.category, guess.since,
+  MAX(guess.since, mapping.since),
+  (SELECT MIN(later.arrived_at) FROM model_mapping AS later
+   WHERE later.model = mapping.model AND later.category = mapping.category
+     AND (later.since, later.record) > (mapping.since, mapping.record)),
+  NULL
+FROM model_mapping AS mapping
+JOIN known_species ON known_species.species = mapping.value
+JOIN species_guess AS guess
+  ON guess.model = mapping.model AND guess.category = mapping.category
+WHERE {chosen}
+ON CONFLICT (species, sequence, mapping) DO UPDATE SET
+  named_at = excluded.named_at, held_from = excluded.held_from, held_until = excluded.held_until
+  WHERE (named_at, held_from, held_until)
+    IS NOT (excluded.named_at, excluded.held_from, excluded.held_until)
+RETURNING species
+"""
+_OF_GUESS: Final = (
+    "guess.model = :model AND guess.category = :category AND guess.sequence = :sequence"
+)
+_OF_MODEL: Final = "mapping.model = :model"
+_OF_SPECIES: Final = "mapping.value = :species"
+
+_KEEP_MAPPING: Final = """
+INSERT INTO model_mapping (record, model, category, value, since, arrived_at)
+VALUES (?, ?, ?, ?, ?, ?)
+ON CONFLICT (record, category) DO UPDATE SET arrived_at = COALESCE(arrived_at, excluded.arrived_at)
+"""
+
+
 def refresh_station_protection(database: peewee.Database, station: str | None) -> None:
     """Derive again since when a station counts as protected (D-949).
 
@@ -173,9 +233,10 @@ def carries_a_naming(database: peewee.Database, medium: str) -> bool:
 class ProtectionRows:
     """Keeps the facts that protect stations, and derives the protection again from them.
 
-    Each method keeps one record's facts, and keeps nothing the second time. The derived columns,
-    ``species_naming.protects_from`` and ``station.protected_since``, follow from the kept rows
-    alone, so a replay in arrival order ends in the same rows (S2 of D-1061, C52 of D-1079).
+    Each method keeps one record's facts, and keeps nothing the second time. The namings that
+    mappings give and the derived columns, ``species_naming.protects_from`` and
+    ``station.protected_since``, follow from the kept rows alone. A replay in arrival order
+    therefore ends in the same rows (S2 of D-1061, C52 of D-1079).
     """
 
     def __init__(self, database: peewee.Database) -> None:
@@ -187,13 +248,17 @@ class ProtectionRows:
         self._database = database
 
     def keep_species(self, species: SpeciesId) -> None:
-        """Keep a species of the organisation's list, which later answers may name.
+        """Keep a species of the organisation's list, which answers and mappings may name.
+
+        A mapping may give the species before the species arrives, so the guesses that such a
+        mapping reaches are named now.
 
         Args:
             species: The species.
         """
         # pylint: disable-next=no-value-for-parameter  # Peewee's database_required fills it.
         KnownSpeciesRow.insert(species=str(species)).on_conflict_ignore().execute()
+        self._name_by_mappings(_OF_SPECIES, {"species": str(species)})
 
     def keep_namings(
         self, sequence: SequenceId, values: Iterable[FieldValueId], named_at: str
@@ -216,31 +281,94 @@ class ProtectionRows:
         named_before = SpeciesNamingRow.select().where(
             (SpeciesNamingRow.sequence == str(sequence))
             & SpeciesNamingRow.species.in_(species)
+            & (SpeciesNamingRow.mapping == _NO_MAPPING)
             & (SpeciesNamingRow.named_at <= named_at)
         )
         # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
         earlier = {row.species for row in named_before}
         new = [each for each in species if each not in earlier]
-        if not new:
-            return
         for each in new:
             # pylint: disable-next=no-value-for-parameter  # Peewee's database_required fills it.
             SpeciesNamingRow.insert(
-                species=each, sequence=str(sequence), named_at=named_at, protects_from=None
+                species=each,
+                sequence=str(sequence),
+                mapping=_NO_MAPPING,
+                named_at=named_at,
+                held_from=named_at,
+                held_until=None,
+                protects_from=None,
             ).on_conflict(
-                conflict_target=[SpeciesNamingRow.species, SpeciesNamingRow.sequence],
-                update={SpeciesNamingRow.named_at: named_at},
+                conflict_target=[
+                    SpeciesNamingRow.species,
+                    SpeciesNamingRow.sequence,
+                    SpeciesNamingRow.mapping,
+                ],
+                update={SpeciesNamingRow.named_at: named_at, SpeciesNamingRow.held_from: named_at},
             ).execute()
-        self._execute(
-            _DERIVE_NAMINGS + _OF_SEQUENCE,
-            {"species": json.dumps(new), "sequence": str(sequence)},
+        self._protect_new_namings(sequence, new)
+
+    def keep_guess(
+        self, model: ModelId, category: str, sequence: SequenceId, guessed_at: str
+    ) -> None:
+        """Keep a guess by its model's category, which a mapping may name before or after it.
+
+        Each species that a mapping gave the category names the guess's sequence (UC-28 V4.2,
+        D-949). The earliest guess of a category in a sequence decides, since it never protects
+        less than a later one.
+
+        Args:
+            model: The model that guessed.
+            category: The category, as the model names it.
+            sequence: The sequence.
+            guessed_at: The record's trusted time, as the columns keep it.
+        """
+        # pylint: disable-next=no-value-for-parameter  # Peewee's database_required fills it.
+        SpeciesGuessRow.insert(
+            model=str(model), category=category, sequence=str(sequence), since=guessed_at
+        ).on_conflict(
+            conflict_target=[
+                SpeciesGuessRow.model,
+                SpeciesGuessRow.category,
+                SpeciesGuessRow.sequence,
+            ],
+            update={
+                SpeciesGuessRow.since: peewee.fn.MIN(SpeciesGuessRow.since, peewee.EXCLUDED.since)
+            },
+        ).execute()
+        of_guess = {"model": str(model), "category": category, "sequence": str(sequence)}
+        named = self._execute(_NAME_BY_MAPPINGS.format(chosen=_OF_GUESS), of_guess).fetchall()
+        self._protect_new_namings(sequence, sorted({species for (species,) in named}))
+
+    def keep_mapping(
+        self,
+        record: RecordId,
+        model: ModelId,
+        mapping: Mapping[str, FieldValueId],
+        *,
+        since: str,
+        arrived_at: str | None,
+    ) -> None:
+        """Keep the values that a Model record gives a model's categories, and what they name.
+
+        The record names the guesses of each category, earlier ones included, and ends from its
+        arrival the namings of the model's earlier records. A protection that one of those namings
+        gave stays, since it started before (D-949).
+
+        Args:
+            record: The Model record.
+            model: The model.
+            mapping: The value that each category maps to, as the record gives them all.
+            since: The record's trusted time, as the columns keep it.
+            arrived_at: When the record arrived, as the columns keep it, or None while it waits.
+        """
+        connection_of(self._database).executemany(
+            _KEEP_MAPPING,
+            [
+                (str(record), str(model), category, str(value), since, arrived_at)
+                for category, value in mapping.items()
+            ],
         )
-        protecting = SpeciesNamingRow.select(peewee.fn.MIN(SpeciesNamingRow.protects_from)).where(
-            (SpeciesNamingRow.sequence == str(sequence)) & SpeciesNamingRow.species.in_(new)
-        )
-        since = protecting.scalar()
-        if since is not None:
-            self._protect_stations_of(sequence, str(since))
+        self._name_by_mappings(_OF_MODEL, {"model": str(model)})
 
     def keep_marked_guess(self, sequence: SequenceId, since: str) -> None:
         """Keep a guess that its writer marks as naming a sensitive species.
@@ -373,6 +501,37 @@ class ProtectionRows:
         ).execute()
         if merged_into is not None:
             self._derive_again({merged_into})
+
+    def _protect_new_namings(self, sequence: SequenceId, species: list[str]) -> None:
+        """Derive what the new namings of a sequence protect.
+
+        Args:
+            sequence: The sequence.
+            species: The species of the new namings.
+        """
+        if not species:
+            return
+        self._execute(
+            _DERIVE_NAMINGS + _OF_SEQUENCE,
+            {"species": json.dumps(species), "sequence": str(sequence)},
+        )
+        protecting = SpeciesNamingRow.select(peewee.fn.MIN(SpeciesNamingRow.protects_from)).where(
+            (SpeciesNamingRow.sequence == str(sequence)) & SpeciesNamingRow.species.in_(species)
+        )
+        since = protecting.scalar()
+        if since is not None:
+            self._protect_stations_of(sequence, str(since))
+
+    def _name_by_mappings(self, chosen: str, of: dict[str, str]) -> None:
+        """Write the namings that the chosen mappings give, then derive what they protect.
+
+        Args:
+            chosen: The condition that picks the mappings, of a model or of a species.
+            of: The values that the condition reads.
+        """
+        written = self._execute(_NAME_BY_MAPPINGS.format(chosen=chosen), of).fetchall()
+        if written:
+            self._derive_again({species for (species,) in written})
 
     def _ruling(self) -> RuleVersionRow | None:
         """Give the version in force, or None while version 1 rules."""

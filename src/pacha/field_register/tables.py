@@ -280,6 +280,17 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "model_mapping" (\n'
+            '  "record" TEXT NOT NULL, -- RecordId: the Model record that gives it\n'
+            '  "model" TEXT NOT NULL, -- ModelId\n'
+            '  "category" TEXT NOT NULL, -- the category, as the model names it\n'
+            '  "value" TEXT NOT NULL, -- FieldValueId: the value it maps to\n'
+            '  "since" TEXT NOT NULL, -- DateTime (D-371): the record\'s time\n'
+            '  "arrived_at" TEXT, -- Optional[DateTime]: NULL while the record waits\n'
+            '  PRIMARY KEY ("record", "category")\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "owner" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the Owner\n'
             '  "name" TEXT NOT NULL, -- str\n'
@@ -327,6 +338,15 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "species_guess" (\n'
+            '  "model" TEXT NOT NULL, -- ModelId\n'
+            '  "category" TEXT NOT NULL, -- the category, as the model names it\n'
+            '  "sequence" TEXT NOT NULL, -- SequenceId\n'
+            '  "since" TEXT NOT NULL, -- DateTime (D-371): its first such guess\n'
+            '  PRIMARY KEY ("model", "category", "sequence")\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "species_mark" (\n'
             '  "record" TEXT NOT NULL, -- RecordId: the version or the setting that marks it\n'
             '  "species" TEXT NOT NULL, -- FieldValueId\n'
@@ -339,9 +359,14 @@ TABLES: Final = Tables(
             'CREATE TABLE "species_naming" (\n'
             '  "species" TEXT NOT NULL, -- FieldValueId: the species named\n'
             '  "sequence" TEXT NOT NULL, -- SequenceId\n'
-            '  "named_at" TEXT NOT NULL, -- DateTime (D-371): its first such answer or guess\n'
+            "  -- the Model record and category that give it, or empty\n"
+            '  "mapping" TEXT NOT NULL,\n'
+            "  -- DateTime (D-371): its answer or guess, for its photos\n"
+            '  "named_at" TEXT NOT NULL,\n'
+            '  "held_from" TEXT NOT NULL, -- DateTime: from when it names the species\n'
+            '  "held_until" TEXT, -- Optional[DateTime]: when another mapping arrived\n'
             '  "protects_from" TEXT, -- Optional[DateTime]: NULL while it protects nothing\n'
-            '  PRIMARY KEY ("species", "sequence")\n'
+            '  PRIMARY KEY ("species", "sequence", "mapping")\n'
             ") STRICT"
         ),
         (
@@ -449,6 +474,11 @@ TABLES: Final = Tables(
         ('CREATE INDEX "medium_placement_by_deployment"\n  ON "medium_placement" ("deployment")'),
         ('CREATE INDEX "medium_placement_by_medium"\n  ON "medium_placement" ("medium")'),
         ('CREATE INDEX "medium_placement_by_sequence"\n  ON "medium_placement" ("sequence")'),
+        (
+            'CREATE INDEX "model_mapping_by_model_category"\n'
+            '  ON "model_mapping" ("model", "category")'
+        ),
+        ('CREATE INDEX "model_mapping_by_value"\n  ON "model_mapping" ("value")'),
         ('CREATE INDEX "owner_by_name"\n  ON "owner" ("name")'),
         (
             'CREATE INDEX "period_without_work_by_deployment"\n'
@@ -855,6 +885,23 @@ class MemoryCardRow(peewee.Model):
         table_name = "memory_card"
 
 
+class ModelMappingRow(peewee.Model):
+    """One row of the table model_mapping, which keeps one value of a model's category (D-949)."""
+
+    record = peewee.TextField()
+    model = peewee.TextField()
+    category = peewee.TextField()
+    value = peewee.TextField()
+    since = peewee.TextField()
+    arrived_at = peewee.TextField(null=True)
+
+    class Meta:
+        """The table that the model maps."""
+
+        table_name = "model_mapping"
+        primary_key = peewee.CompositeKey("record", "category")
+
+
 class OwnerRow(peewee.Model):
     """One row of the table owner, which keeps one Owner."""
 
@@ -937,6 +984,21 @@ class SensitiveSightingRow(peewee.Model):
         table_name = "sensitive_sighting"
 
 
+class SpeciesGuessRow(peewee.Model):
+    """One row of the table species_guess, which keeps one guess of a model's category (D-949)."""
+
+    model = peewee.TextField()
+    category = peewee.TextField()
+    sequence = peewee.TextField()
+    since = peewee.TextField()
+
+    class Meta:
+        """The table that the model maps."""
+
+        table_name = "species_guess"
+        primary_key = peewee.CompositeKey("model", "category", "sequence")
+
+
 class SpeciesMarkRow(peewee.Model):
     """One row of the table species_mark, which keeps one period of a sensitive species (D-949)."""
 
@@ -957,14 +1019,17 @@ class SpeciesNamingRow(peewee.Model):
 
     species = peewee.TextField()
     sequence = peewee.TextField()
+    mapping = peewee.TextField()
     named_at = peewee.TextField()
+    held_from = peewee.TextField()
+    held_until = peewee.TextField(null=True)
     protects_from = peewee.TextField(null=True)
 
     class Meta:
         """The table that the model maps."""
 
         table_name = "species_naming"
-        primary_key = peewee.CompositeKey("species", "sequence")
+        primary_key = peewee.CompositeKey("species", "sequence", "mapping")
 
 
 class SpeciesVersionRow(peewee.Model):
@@ -1092,12 +1157,14 @@ ROWS: Final[tuple[type[peewee.Model], ...]] = (
     MediumCopyRow,
     MediumPlacementRow,
     MemoryCardRow,
+    ModelMappingRow,
     OwnerRow,
     PeriodWithoutWorkRow,
     PurposeRow,
     PurposeVisitsRow,
     RuleVersionRow,
     SensitiveSightingRow,
+    SpeciesGuessRow,
     SpeciesMarkRow,
     SpeciesNamingRow,
     SpeciesVersionRow,
