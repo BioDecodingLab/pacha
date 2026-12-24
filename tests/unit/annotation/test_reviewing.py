@@ -373,8 +373,8 @@ def test_a_field_nobody_voted_on_has_no_option_and_no_agreeing_people() -> None:
 def test_a_time_limit_ends_on_the_date_of_the_instant_it_reaches() -> None:
     issued = dt.datetime(2030, 1, 7, 23, 0, tzinfo=dt.UTC)
 
-    assert deadline_of(issued, 5 * 86_400 * 1_000_000) == dt.date(2030, 1, 12)
-    assert deadline_of(issued, 26 * 3_600 * 1_000_000) == dt.date(2030, 1, 9)
+    assert deadline_of(issued, dt.timedelta(days=5)) == dt.date(2030, 1, 12)
+    assert deadline_of(issued, dt.timedelta(hours=26)) == dt.date(2030, 1, 9)
     assert deadline_of(issued, None) is None
 
 

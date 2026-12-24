@@ -9,6 +9,8 @@ import datetime as dt
 import uuid
 from pathlib import Path
 
+import pytest
+
 from pacha.desktop_shell import store
 from pacha.shared_kernel.dtos import PendingItem, SearchMatch
 from pacha.shared_kernel.enumerations import (
@@ -306,15 +308,26 @@ def test_two_items_of_the_same_rank_keep_the_order_of_the_view(tmp_path: Path) -
         assert coordinator.next_thing.subject == "first"
 
 
-def test_a_role_with_no_item_names_no_next_thing(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "item",
+    [
+        _item(PendingItemKind.FIELD_NEEDING_ANOTHER_EXPERT, 3),
+        # A count by stage names its stage, which is nothing that the person opens.
+        _item(PendingItemKind.WORK_BY_STAGE, 3, "OpenBatches"),
+    ],
+    ids=["an item that names nothing", "a count by stage"],
+)
+def test_an_item_that_opens_nothing_is_never_the_next_thing(
+    tmp_path: Path, item: PendingItem
+) -> None:
     with shell_in(tmp_path) as shell:
-        shell.views.people.roles = {Role.EXPERT}
-        shell.views.pending_work.items = {Role.EXPERT: [_item(PendingItemKind.WORK_BY_STAGE, 3)]}
+        shell.views.people.roles = {Role.COORDINATOR}
+        shell.views.pending_work.items = {Role.COORDINATOR: [item]}
 
-        (expert,) = shell.service.get_pending_work(shell.member).roles
+        (coordinator,) = shell.service.get_pending_work(shell.member).roles
 
-        assert expert.next_thing is None
-        assert len(expert.items) == 1
+        assert coordinator.next_thing is None
+        assert coordinator.items == (item,)
 
 
 def test_a_member_who_holds_no_role_has_no_pending_work_of_a_role(tmp_path: Path) -> None:

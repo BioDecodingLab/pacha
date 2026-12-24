@@ -11,6 +11,7 @@ from hypothesis import strategies as st
 from pacha.annotation.answering import (
     COUNT_ABOVE_TRACKS,
     MISSING_FIELD,
+    OwnStanding,
     SequenceStanding,
     answer_counts,
     comment_readers,
@@ -58,11 +59,7 @@ def _standing(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One key
         SequenceId(uuid.uuid4()),
         confidence,
         _TIME,
-        answered,
-        complete,
-        flagged,
-        tracks,
-        in_repair=in_repair,
+        OwnStanding(answered, complete, flagged, tracks, in_repair, returned_at),
         returned_at=returned_at,
     )
 
@@ -212,7 +209,7 @@ def test_the_three_counts_add_up_to_the_sequences_she_answered(
 
     counts = answer_counts(standings)
 
-    assert counts.answered + counts.flagged + counts.blank == sum(s.answered for s in standings)
+    assert counts.answered + counts.flagged + counts.blank == sum(s.own.answered for s in standings)
 
 
 def test_forty_sequences_give_37_answered_2_flagged_and_1_blank() -> None:

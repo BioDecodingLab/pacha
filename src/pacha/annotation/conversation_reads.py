@@ -40,10 +40,12 @@ _FIELDS_OF_SEQUENCE: Final = "SELECT DISTINCT field FROM field_of_a_sequence WHE
 # each animal and the reply opens once every row she flagged is Final (D-717). A flag shows in a
 # list only while its answer is Current and no removal or discard took it away (D-521).
 _FLAGGED_FINAL: Final = (
-    "SELECT o.sequence, f.field, of.name, of.readers, EXISTS (SELECT 1 FROM message m"
+    "SELECT o.sequence, f.field, of.name, of.readers, (SELECT MIN(m.written_at) FROM message m"
     " JOIN field_of_a_sequence about ON about.id = m.field_of_a_sequence"
     " WHERE about.sequence = o.sequence AND about.field = f.field AND m.counted = 1"
-    " AND m.flagged_answer IS NULL AND m.escalation IS NULL)"
+    " AND m.flagged_answer IS NULL AND m.escalation IS NULL),"
+    " MAX(f.final_stamp), MAX(a.state = :current AND a.reply_opened_at IS NULL"
+    " AND a.id NOT IN (SELECT removed FROM removal_record))"
     " FROM answer a JOIN observation o ON o.id = a.id"
     " JOIN field_of_a_sequence f ON f.id = o.field_of_a_sequence"
     " LEFT JOIN observation_field of ON of.id = f.field"
@@ -53,6 +55,20 @@ _FLAGGED_FINAL: Final = (
     " HAVING MIN(f.state = :final) = 1 AND MAX(a.state = :current"
     " AND a.id NOT IN (SELECT removed FROM removal_record)) = 1"
 )
+# The file keeps no mark of what she read, so a message waits for her until she writes about the
+# same field of the sequence. An erased message says nothing any more, yet hers still shows that
+# she replied (D-957).
+_NAMING: Final = (
+    "SELECT f.sequence, f.field, of.readers, COUNT(*), MIN(m.written_at) FROM message m"
+    " JOIN field_of_a_sequence f ON f.id = m.field_of_a_sequence"
+    " LEFT JOIN observation_field of ON of.id = f.field"
+    " WHERE m.addressed_to = :person AND m.counted = 1 AND m.erased = 0"
+    " AND NOT EXISTS (SELECT 1 FROM message hers"
+    "  JOIN field_of_a_sequence about ON about.id = hers.field_of_a_sequence"
+    "  WHERE hers.author = :person AND hers.counted = 1 AND hers.written_at > m.written_at"
+    "  AND about.sequence = f.sequence AND about.field = f.field)"
+    " GROUP BY f.sequence, f.field ORDER BY MIN(m.written_at), f.sequence, f.field"
+)
 
 
 def _identifier(text: object) -> uuid.UUID:
@@ -61,6 +77,15 @@ def _identifier(text: object) -> uuid.UUID:
 
 def _person(text: object) -> PersonId:
     return PersonId(_identifier(text))
+
+
+def _moment(text: object) -> dt.datetime | None:
+    return None if text is None else dt.datetime.fromisoformat(str(text))
+
+
+def _readers(text: object) -> FieldReaders:
+    # A field whose record has not arrived is restricted from nobody yet (D-1091).
+    return FieldReaders.EVERY_MEMBER if text is None else FieldReaders(str(text))
 
 
 def _field_name(name: object) -> str | None:
@@ -142,15 +167,45 @@ class FlaggedField:
         field: The observation field.
         field_name: The field's name; None while the field has not arrived.
         readers: Who may read the field's values and messages (D-955).
-        replied: The field holds a reply, which is a counted message that is no flag's doubt
-            and no escalation's.
+        first_reply_at: When somebody wrote the field's first reply, which is a counted message
+            that is no flag's doubt and no escalation's; None without a reply.
+        final_at: When the last of the rows she flagged became Final, or None when the file keeps
+            no such moment.
+        unopened: Whether an answer she flagged on it still waits for her to open the reply
+            (UC-45 V3.2).
     """
 
     sequence: SequenceId
     field: ObservationFieldId
     field_name: str | None
     readers: FieldReaders
-    replied: bool
+    first_reply_at: dt.datetime | None
+    final_at: dt.datetime | None
+    unopened: bool
+
+    @property
+    def replied(self) -> bool:
+        """Tell whether the field holds a reply (UC-45 V3, E5)."""
+        return self.first_reply_at is not None
+
+
+@dataclass(frozen=True, slots=True)
+class NamingMessages:
+    """The messages about one field of a sequence that name a person and that she did not answer.
+
+    Attributes:
+        sequence: The sequence.
+        field: The observation field.
+        readers: Who may read the field's messages (D-955).
+        count: How many of them there are.
+        oldest_at: When the oldest of them was written.
+    """
+
+    sequence: SequenceId
+    field: ObservationFieldId
+    readers: FieldReaders
+    count: int
+    oldest_at: dt.datetime
 
 
 class ConversationRows:
@@ -219,12 +274,34 @@ class ConversationRows:
                 sequence=SequenceId(_identifier(sequence)),
                 field=ObservationFieldId(_identifier(field)),
                 field_name=_field_name(name),
-                readers=FieldReaders.EVERY_MEMBER
-                if readers is None
-                else FieldReaders(str(readers)),
-                replied=bool(replied),
+                readers=_readers(readers),
+                first_reply_at=_moment(first_reply),
+                final_at=_moment(final_at),
+                unopened=bool(unopened),
             )
-            for sequence, field, name, readers, replied in self._connection.execute(
-                _FLAGGED_FINAL, parameters
+            for sequence, field, name, readers, first_reply, final_at, unopened in (
+                self._connection.execute(_FLAGGED_FINAL, parameters)
+            )
+        ]
+
+    def naming(self, person: PersonId) -> list[NamingMessages]:
+        """Read the messages that name a person and that she has not answered (UC-45 V1).
+
+        Args:
+            person: The person whom the messages name.
+
+        Returns:
+            One entry for each sequence and field, the one that has waited longest first.
+        """
+        return [
+            NamingMessages(
+                sequence=SequenceId(_identifier(sequence)),
+                field=ObservationFieldId(_identifier(field)),
+                readers=_readers(readers),
+                count=int(count),
+                oldest_at=dt.datetime.fromisoformat(str(oldest)),
+            )
+            for sequence, field, readers, count, oldest in self._connection.execute(
+                _NAMING, {"person": str(person)}
             )
         ]

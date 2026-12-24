@@ -69,14 +69,10 @@ _NOTICE_OF_STATE: Final = {
 
 
 @dataclass(frozen=True, slots=True)
-# pylint: disable-next=too-many-instance-attributes  # One attribute for each thing that orders a sequence for her.
-class SequenceStanding:
-    """What one sequence of a batch means to the annotator who holds the batch.
+class OwnStanding:
+    """What Annotation's own file says of one sequence for the annotator who holds its batch.
 
     Attributes:
-        sequence: The sequence.
-        confidence: The model's confidence in the sequence, from 0 to 1, or None without a model.
-        captured_at: When the camera fired its first medium.
         answered: Whether she has a Current answer on it that a coordinator did not discard
             (D-521).
         complete: Whether every field the batch asks of it is Final (UC-02 main.1).
@@ -84,17 +80,42 @@ class SequenceStanding:
         tracks: How many tracks the sequence has; a sequence answered with none is a blank.
         in_repair: Whether a medium of the sequence is unreadable now, so nobody answers it
             (UC-02 E1.2, D-301).
+        last_returned_at: When its last repair ended, or None when it never left repair.
+    """
+
+    answered: bool
+    complete: bool
+    flagged: bool
+    tracks: int
+    in_repair: bool
+    last_returned_at: dt.datetime | None
+
+    @property
+    def is_left(self) -> bool:
+        """Tell whether the sequence still waits for her answer.
+
+        The answering screen orders the sequences left and her home counts them, so both ask this
+        rule and agree (UC-02 main.1, UC-51 main.2).
+        """
+        return not (self.answered or self.complete or self.in_repair)
+
+
+@dataclass(frozen=True, slots=True)
+class SequenceStanding:
+    """What one sequence of a batch means to the annotator who holds the batch.
+
+    Attributes:
+        sequence: The sequence.
+        confidence: The model's confidence in the sequence, from 0 to 1, or None without a model.
+        captured_at: When the camera fired its first medium.
+        own: What Annotation's own file says of it, since Media holds the two facts above.
         returned_at: When the sequence left repair during her assignment, or None when it did not.
     """
 
     sequence: SequenceId
     confidence: float | None
     captured_at: dt.datetime
-    answered: bool
-    complete: bool
-    flagged: bool
-    tracks: int
-    in_repair: bool
+    own: OwnStanding
     returned_at: dt.datetime | None
 
 
@@ -103,11 +124,10 @@ def sequences_to_answer(
 ) -> tuple[SequenceId, ...]:
     """Order the sequences that the annotator still has to answer, the next one first.
 
-    A sequence is left while she has not answered it and some field the batch asks of it is not
-    yet Final (UC-02 main.1), and none of its media is in repair (UC-02 E1.2). The model's least
-    sure sequence comes first, and a sequence without a confidence comes after every sequence with
-    one (UC-02 main.2). The sequences she set aside come next, in the order she set them aside
-    (UC-02 V11.2). A sequence that came back from repair during her assignment comes last, in the
+    The sequences left are those whose ``OwnStanding.is_left`` holds. The model's least sure
+    sequence comes first, and a sequence without a confidence comes after every sequence with one
+    (UC-02 main.2). The sequences she set aside come next, in the order she set them aside (UC-02
+    V11.2). A sequence that came back from repair during her assignment comes last, in the
     order it came back, whether or not she kept work on it, so a sequence she set aside after the
     repair comes before it (UC-02 E1.2). Two sequences that tie on the model's doubt and the
     camera's time, or that came back together, order by their identifiers, so every read gives the
@@ -124,9 +144,7 @@ def sequences_to_answer(
     Returns:
         The sequences left, in the order the screen shows them.
     """
-    left = {
-        s.sequence: s for s in standings if not s.answered and not s.complete and not s.in_repair
-    }
+    left = {s.sequence: s for s in standings if s.own.is_left}
     came_back = {s.sequence: s.returned_at for s in left.values() if s.returned_at is not None}
     # A sequence that came back leaves the first two groups even when she set it aside, so it
     # appears once, at the end (UC-02 E1.2).
@@ -182,7 +200,7 @@ def answer_counts(standings: Iterable[SequenceStanding]) -> AnswerCounts:
     Returns:
         The three counts.
     """
-    answered = [s for s in standings if s.answered]
+    answered = [s.own for s in standings if s.own.answered]
     flagged = sum(1 for s in answered if s.flagged)
     blank = sum(1 for s in answered if not s.flagged and s.tracks == 0)
     return AnswerCounts(answered=len(answered) - flagged - blank, flagged=flagged, blank=blank)

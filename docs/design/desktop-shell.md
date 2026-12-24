@@ -6,7 +6,7 @@
 
 The Desktop shell, module BC7, keeps the background work, the queue of heavy tasks, the notices and the measurement log in the Python core. They live in its own SQLite file, so PACHA recovers from one place after a power cut ([D-1059](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The Electron window only shows these lists through the local API, and installation and self-update stay in Electron ([D-1059](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). This page holds the module's 16 design classes, its services and stores, the path of one command and one query, and its 14 operations by use case. [D-1060](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) keeps PACHA in the system tray when the window closes, so long work finishes unattended. [D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) lets Models and datasets read the order of the queue through a view of the shell. [D-1097](../decisions.md#design-points-fixed-before-the-code) names the record of a new PACHA version «version record», so «release record» keeps its meaning for the export.
 
-The window installs the version that the core downloaded and checked at the next start, and waits while an exchange runs or work is not saved ([D-592](../decisions.md#phase-2-requirements-september-to-november-2026)). The code now lists every module's long work through one kernel protocol, keeps each person's change to a task or a notice apart from the rows that records give, turns a refused record of the main journey into a notice for its author, and lists a notice for the people that the acts of seven record types of other modules concern. The code also lists the heavy runs of Models and datasets from their records, downloads the training pack before a run that needs it, and keeps each model's timing ([D-1059](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1096](../decisions.md#design-points-fixed-before-the-code)).
+The window installs the version that the core downloaded and checked at the next start, and waits while an exchange runs or work is not saved ([D-592](../decisions.md#phase-2-requirements-september-to-november-2026)). The code now lists every module's long work through one kernel protocol, keeps each person's change to a task or a notice apart from the rows that records give, turns a refused record of the main journey into a notice for its author, and lists a notice for the people that the acts of seven record types of other modules concern. The code also lists the heavy runs of Models and datasets from their records, downloads the training pack before a run that needs it, and keeps each model's timing ([D-1059](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1096](../decisions.md#design-points-fixed-before-the-code)). The home now reads the work that waits for each role from the file of the module that holds it ([D-1038](../decisions.md#technology-of-the-modules)).
 
 ## Background
 
@@ -112,7 +112,48 @@ The following table lists where the module keeps and reads its data:
 | Local API | Carries each operation to `DesktopShell`; the window calls it and shows the answer. | S1 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
 | Views read by BC7 | Five views of other modules, opened read-only. The service takes four today: the roles in force, the waiting work, the searchable names and the size of the outbox, which is a file of its own. | [D-1038](../decisions.md#technology-of-the-modules) |
 | `TaskView` offered by BC7 | Models and datasets reads the queue's order and sends the next job sheet itself. | [D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
+| Waiting work | `PendingWorkOfOwners` in `local_api/pending_work.py` serves `PendingWorkView`: it asks the reads of each module over that module's file, opened read-only. Annotation's reads are `PendingReads` in `annotation/pending_reads.py`. | [D-1038](../decisions.md#technology-of-the-modules), [D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
 | Outbox | Not used: the rows of BC7 are not records of a record file, so no command appends to the outbox. | [D-1059](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
+
+### What waits for a person in Annotation's file
+
+`get_pending_work` shows a person the work that waits for her in each role ([UC-51](../use-cases/UC-51.md) main.2). The contract names no owner for a kind of item, so each kind comes from the module whose file holds its rows ([D-1114](../decisions.md#how-the-coding-runs)). The following table gives the items that Annotation's file fills today:
+
+| Item | Role | What it counts | When it leaves her home |
+|---|---|---|---|
+| `BatchSequencesLeft` | Annotator | The sequences left for her in one batch that she holds, by the rule of the answering screen, `OwnStanding.is_left`. | No sequence is left, or she no longer holds the batch. |
+| `AnswerToDoubt` | Annotator | The fields of one sequence that she flagged, that are Final and that hold a reply she has not opened. She waits since the first reply or since the field became Final, whichever came later ([D-717](../decisions.md#phase-2-requirements-september-to-november-2026)). | She opens the replies. |
+| `ReviewBatchDoubts` | Expert | The doubts left for her in one review batch that she holds, by the rule of the review screen, `left_for_her`. | No doubt is left, or she no longer holds the batch. |
+| `NamedReviewBatch` | Specialist | The same doubts, counted the same way, in a review batch assigned to her by name. | The same. |
+| `EscalatedSequence` | Expert, specialist | One sequence with fields that experts escalated to her. Of two escalations, the item shows the nearer time limit. | No escalated field of the sequence is left for her. |
+| `ConversationNamingHer` | Expert, specialist | The messages about one sequence that name her. | She writes about the same field after them, or a coordinator erases them. |
+| `IdleAssignment` | Coordinator | One assignment without an answer for the days of the notice, which are 14 until a coordinator sets others ([D-519](../decisions.md#phase-2-requirements-september-to-november-2026)). Its subject names the person and the batch. | Its holder answers, or it ends. |
+| `FieldNeedingAnotherExpert` | Coordinator | Every field that carries the mark `needs_another_expert`, in one item ([D-941](../decisions.md#phase-2-requirements-september-to-november-2026)). Its days count from the oldest entry of these fields that waits in the review queue, and the item shows no days when none of them has an entry. | No field carries the mark. |
+| `WorkByStage` | Coordinator | One item for each stage, whose subject is its name: `OpenBatches`, `DoubtsInReview` and `FinalFields`. | Never, since a stage with no work shows 0. |
+
+The code decides four points that the design leaves open, and the planner may reopen each ([D-1114](../decisions.md#how-the-coding-runs)):
+
+- **Fields answered per animal.** The two items of a review batch count a doubt once for each animal, because the review screen asks each animal in turn and counts its positions that way. Every other item that counts fields counts a field of a sequence once. One doubt on two animals therefore counts 2 on the specialist's home and 1 in the coordinator's `DoubtsInReview`.
+- **Time limit.** An item carries a limit only when the limit binds the person who reads it. An idle assignment therefore shows none, although its holder may have one.
+- **Restricted fields.** A reply or a message on a field kept from all her roles is not counted, since the count would tell her that the field holds something ([D-955](../decisions.md#privacy-and-storage)).
+- **Missing names.** A sequence takes its code from Media, and a person her name from Synchronisation and membership. While that record has not arrived, the item still counts and leaves the name out.
+
+The following kinds of UC-51 main.2 give no item yet:
+
+| Kind | Why |
+|---|---|
+| `SequencesToPrioritise` | A sequence that nobody has answered has no row in Annotation's file, and only Media lists it. No open task serves these sequences. |
+| `CorrectionAsked` | No record of the design asks an expert to correct a Final field, so no task serves it. |
+| `WorkByStage` for the cards to import and the sequences without a batch | Media holds both. No open task serves them. |
+| The kinds of Models and datasets | Task D-PENDING-M (#439) builds them. |
+| The kinds of Synchronisation and membership and of the Field register | Task D-PENDING-S (#440) builds them. |
+
+Two points stay open, and the planner decides which task takes each ([D-1114](../decisions.md#how-the-coding-runs)):
+
+- **A reply that returns.** A field may return to Open after she opened its reply, and [UC-45](../use-cases/UC-45.md) V3 tells her once more when the field is Final again. `AnswerToDoubt` does not come back then, because her answer keeps only the first opening, and an item that came back could never leave. The notice `DoubtAnswered` could tell her, but no code writes it yet.
+- **The next thing of a specialist.** `next_thing_of` puts an annotator's batch and an expert's review batch first, but not a specialist's `NamedReviewBatch`, which competes by its time limit and its wait. UC-51 main.2 puts the batch that a person holds in a role first.
+
+A module adds its items with one function and one line in `WORK_OF_OWNERS`, and changes nothing else (C13 of [D-1066](../decisions.md#rules-of-the-code)).
 
 ## What the code keeps beyond the design
 
@@ -139,7 +180,7 @@ The class diagram gives the task, the notice and the queue their attributes; the
 | What a task shows | Units, time left, speed, result and failure come from the task's rows, and the speed counts the module's own unit, so an upload that counts bytes shows bytes per second. A Cancelled or Stopping task shows the whole units it keeps, as a decimal text. | `BackgroundTask.describe` | UC-50 main.2; QA-9 |
 | Cancel warning | Only an evaluation throws finished runs away, so only an evaluation warns. The hours are the time of its finished runs, which Models and datasets gives through `ShellReadings`, since the task's own working time includes the run in progress. | `BackgroundTask.hours_of_finished_work`, `ShellReadings.time_of_finished_runs` | UC-50 V1.1, V3.1; UC-32 V1, V2 |
 | Notices | Notices come newest first by the trusted time, and two of the same instant keep one order by identifier. Without a filter, the list shows every notice, as the filter All does. The field and the assignment come from the columns that the reactions set, and the reason of a closure stays empty until a subscriber keeps one. | `store.notices_of`, `DesktopShell.list_notices` | UC-51 V2; [D-371](../decisions.md#records-and-trust) |
-| Pending work | The roles come in the order of the enumeration. The next thing of a role follows UC-51 main.2 over the items that name a subject: the batch she holds, then the nearest time limit, then the longest wait, with no time estimate. | `next_thing_of`, `DesktopShell.get_pending_work` | UC-51 main.2; [D-1038](../decisions.md#technology-of-the-modules) |
+| Pending work | The roles come in the order of the enumeration. The next thing of a role follows UC-51 main.2 over the items that name something to open, which a count by stage does not: the batch she holds, then the nearest time limit, then the longest wait, with no time estimate. | `next_thing_of`, `DesktopShell.get_pending_work` | UC-51 main.2; [D-1038](../decisions.md#technology-of-the-modules) |
 | Week and activity | Her week's figures and recent activity stay empty until the design names a view that counts them. | `DesktopShell.get_pending_work` | UC-51 main.2 |
 | Queue of heavy tasks | A long run waits while another long run runs or stops. A quick request never waits, and the waiting long runs keep their order. | `HardwareQueue` | S7 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
 | Refused acts | An arrived record that does not count lists one notice, «RecordNotCounted», for its author, whatever its type, because the bus hands the shell every refused record that no reaction takes. The notice's identifier comes from the record, so a second handing adds nothing. | `RefusedActNotice` and `RefusalNotices` in `desktop_shell/subscriber.py` | [D-370](../decisions.md#records-and-trust), C52 of [D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |

@@ -723,7 +723,7 @@ def _others_make_it_final(flows: IdentifyingFlows, step: Step, found: re.Match[s
     # individual. Later steps wait for a notice and for the coordinators' list too.
     pytest.skip(
         f"{PENDING} UC-48 flow {step.flow} waits for a way for an annotator to name an individual"
-        f" in her batch, then for {_NO_NOTICE}, and for the view behind get_pending_work"
+        f" in her batch, then for {_NO_NOTICE}, and for the task that binds the coordinators' list"
     )
 
 
@@ -969,6 +969,6 @@ def _not_offered_again(flows: IdentifyingFlows, step: Step, found: re.Match[str]
 def _listed_for_coordinators(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> bool:
     del flows, found
     pytest.skip(
-        f"{PENDING} UC-48 flow {step.flow} waits for the view behind the Desktop shell's"
-        " get_pending_work, which no task built"
+        f"{PENDING} UC-48 flow {step.flow} waits for the task that binds its list to the item"
+        " FieldNeedingAnotherExpert of the Desktop shell's get_pending_work"
     )

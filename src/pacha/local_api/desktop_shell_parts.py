@@ -15,8 +15,9 @@ from typing import TYPE_CHECKING, Final
 from pacha.desktop_shell.domain import OutsideFacts
 from pacha.desktop_shell.service import DesktopShell
 from pacha.local_api.composed_module import ComposedModule
+from pacha.local_api.pending_work import PendingWorkOfOwners
 from pacha.local_api.shell_disk_lock import ShellDiskLock
-from pacha.local_api.stand_ins import PendingWorkNotBuilt, SearchNotBuilt, not_built
+from pacha.local_api.stand_ins import SearchNotBuilt, not_built
 from pacha.shared_kernel.enumerations import RestartReason, TaskKind
 from pacha.shared_kernel.identifiers import PersonId, TaskId
 from pacha.shared_kernel.views import PeopleView
@@ -139,7 +140,7 @@ def desktop_shell_wiring(parts: ComposedModule) -> DesktopShell:
         disk_lock,
         readings,
         people=parts.people,
-        pending_work=PendingWorkNotBuilt(parts.folder),
+        pending_work=PendingWorkOfOwners(parts.folder, parts.people, parts.clock),
         search=SearchNotBuilt(parts.folder),
         releases=parts.releases,
     )

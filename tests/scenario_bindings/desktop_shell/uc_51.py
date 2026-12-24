@@ -4,9 +4,9 @@ Flow V2 runs against the shell's own file: the notices, the read mark and the fi
 opens Annotation's file beside it, since the shell tells a person that nothing awaits her and
 Annotation tells her which batch to take (D-414). Flow V1 opens a review batch of Annotation, where
 Review sequence starts, and flow E1 opens Synchronisation's file, which tells when the computer
-last synchronised. In V4 and E1 a fake view gives the pending items, since tasks #438 to #440 fill
-the real one. The flows that read those items and the matches by name report pending with the task
-they wait for (D-1038); the task that fills a view writes their steps here.
+last synchronised. In V4 and E1 a fake view gives the pending items, since tasks #439 and #440 add
+the kinds that the real one lacks. The flows that read those items and the matches by name report
+pending with the task they wait for (D-1038); the task that fills a view writes their steps here.
 """
 
 # pylint: disable=duplicate-code  # Every binding reads its steps in the same shape.
@@ -79,7 +79,7 @@ _HELD_ITEM: Final = PendingItem(
 # The flows that wait, each with the tasks of the board that build what its steps read.
 _WAITING: Final = {
     "main": (
-        "the pending items of get_pending_work, which tasks #438, #439 and #440 build, and a view"
+        "the pending items of get_pending_work that tasks #439 and #440 build, and a view"
         " that counts the week's figures and the recent activity, which the design does not name"
     ),
     "V3": "list_matches over the modules' names, which task #437 builds",
