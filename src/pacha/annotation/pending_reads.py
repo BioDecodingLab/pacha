@@ -43,6 +43,7 @@ from pacha.shared_kernel.enumerations import (
     Role,
 )
 from pacha.shared_kernel.identifiers import AssignmentId, PersonId, SequenceId
+from pacha.shared_kernel.pending_items import PendingItems
 
 
 class WorkStage(StrEnum):
@@ -109,6 +110,7 @@ class PendingReads:
         self._reader = reader
         self._names = names
         self._now = now
+        self._item = PendingItems(now).item
 
     def waiting_in(self, role: Role) -> list[PendingItem]:
         """Give what waits for her in one of her roles.
@@ -330,27 +332,6 @@ class PendingReads:
                 subject=AssignmentReads(self._connection).code_of(held.batch),
             )
         ]
-
-    def _item(
-        self,
-        kind: PendingItemKind,
-        count: int,
-        *,
-        since: dt.datetime | None = None,
-        time_limit: dt.datetime | None = None,
-        subject: str | None = None,
-    ) -> PendingItem:
-        # A time written offline is estimated and may lie ahead of this one (D-371), and no wait is
-        # negative.
-        waited = None if since is None else max((self._now - since).days, 0)
-        return PendingItem(
-            kind=kind,
-            count=count,
-            waited_days=waited,
-            time_limit=time_limit,
-            subject=subject,
-            warning=None,
-        )
 
 
 def _last_moved(held: AssignmentReading) -> dt.datetime:

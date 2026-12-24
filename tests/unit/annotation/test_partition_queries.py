@@ -14,6 +14,7 @@ import pytest
 
 from pacha.annotation.domain import MediumFacts
 from pacha.annotation.errors import NothingCanEnterBatch
+from pacha.annotation.service import FIELDS_REOPENED_BY_A_DISCARD
 from pacha.shared_kernel.dtos import (
     PartitionRequest,
     PartitionScope,
@@ -29,6 +30,7 @@ from pacha.shared_kernel.enumerations import (
     FileState,
     LeftOutReason,
     MembershipEnd,
+    NotCountedReason,
     PartitionCriterion,
     ReopenCause,
     ScopeLevel,
@@ -834,14 +836,15 @@ def test_a_reopened_field_with_a_discarded_answer_makes_a_reminder_until_a_batch
 ) -> None:
     """The field that a discard reopened shows its survey and card; an open batch ends it.
 
-    A field that stays Final does not count, though a coordinator discarded one of its answers.
+    A field that lost two answers counts once. A field that stays Final does not count, though a
+    coordinator discarded one of its answers.
     """
     assert world.service.get_reopened_fields_reminder(_ALMA) is None
     sequences = _sequences(world)
     for sequence in sequences[:2]:
-        give_discarded_answer(
-            world, sequence, give_state(world, sequence, _SPECIES, FieldState.OPEN)
-        )
+        row = give_state(world, sequence, _SPECIES, FieldState.OPEN)
+        give_discarded_answer(world, sequence, row)
+        give_discarded_answer(world, sequence, row)
     give_discarded_answer(
         world, sequences[2], give_state(world, sequences[2], _SPECIES, FieldState.FINAL)
     )
@@ -853,6 +856,33 @@ def test_a_reopened_field_with_a_discarded_answer_makes_a_reminder_until_a_batch
     assert len(reminder.surveys) == 1
     hold(world, _BRUNA, tuple(sequences[:2]), frozenset({_SPECIES}), name="again")
     assert world.service.get_reopened_fields_reminder(_ALMA) is None
+
+
+def test_an_answer_that_came_too_late_makes_no_reminder_of_reopened_fields(
+    world: PartitionWorld,
+) -> None:
+    """An answer that never counted reopened no field, so the reminder leaves its field out."""
+    sequence = _sequences(world)[0]
+    row = give_state(world, sequence, _SPECIES, FieldState.OPEN)
+    give_discarded_answer(world, sequence, row)
+    with world.own.transaction() as connection:
+        late = NotCountedReason.ASSIGNMENT_CLOSED.value
+        connection.execute("UPDATE answer SET not_counted_reason = ?", (late,))
+    assert world.service.get_reopened_fields_reminder(_ALMA) is None
+
+
+def test_the_reminder_of_reopened_fields_reads_the_discarded_answers_alone(
+    world: PartitionWorld,
+) -> None:
+    """The screen «Lotes» waits for the reminder, so its read must stay short (QA-6).
+
+    A scan of the fields would read every discarded answer again for each field that is not Final.
+    """
+    parameters = (NotCountedReason.DISCARDED_BY_A_COORDINATOR.value, FieldState.FINAL.value)
+    plan = world.rows(f"EXPLAIN QUERY PLAN {FIELDS_REOPENED_BY_A_DISCARD}", *parameters)
+    steps = [str(detail) for *_, detail in plan]
+    assert steps[0].startswith("SEARCH a USING INDEX answer_by_not_counted_reason"), steps
+    assert not [step for step in steps if step.startswith("SCAN")], steps
 
 
 def test_a_query_changes_neither_the_file_nor_the_fakes(world: PartitionWorld) -> None:

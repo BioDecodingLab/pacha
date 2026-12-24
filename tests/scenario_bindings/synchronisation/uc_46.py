@@ -11,9 +11,8 @@ names of E10, are read from the rule that the contract gives. What the founder s
 screen, such as the whole sentence of a warning, is read from the key of the warning that the
 operation returns, since the window words each key. The claims that need another module report
 «pending:» and name it, so a scenario never passes on a claim that nobody checked. V3 is one
-such: ``synchronise``, ``get_exchange_status`` and ``list_organisations_found`` are skeletons,
-and no view lists the client's expiry among the pending items of UC-51, although
-``get_pending_work`` has a body.
+such: it passes the reminder and the new secret, and waits where a second computer takes the client
+record, because this world runs no exchange between two computers.
 """
 
 # pylint: disable=duplicate-code  # Every binding reads its steps in the same shape.
@@ -51,6 +50,7 @@ from pacha.shared_kernel.enumerations import (
     ClientProblem,
     DiskLockState,
     FolderState,
+    PendingItemKind,
     PlaceKind,
     Role,
     StorageKind,
@@ -78,6 +78,7 @@ from tests.support.founding import (
 )
 from tests.support.storage_console import DRIVE_ACCESS
 from tests.support.synchronisation import FakeCloudStore
+from tests.support.waiting_work import home_opened_on
 
 _FOUNDER: Final = "Valeria Montes"
 _ORGANISATION: Final = "Fundación Páramo Vivo"
@@ -673,10 +674,15 @@ class FoundingScenario:  # pylint: disable=too-many-instance-attributes  # The s
     @_step(Keyword.THEN, r"PACHA reminds Valeria Montes among the pending items \(UC-51\)")
     def _reminds(self, found: re.Match[str]) -> None:
         del found
-        _pending(
-            "UC-46 V3 waits for a view that lists the client's expiry among the pending items"
-            " (UC-51 main.2)"
+        coordinator = founder_id(self.world)
+        home = home_opened_on(self.world.folder, self.world.clock, coordinator)
+        (reminder,) = (
+            item
+            for role in home.roles
+            for item in role.items
+            if item.kind is PendingItemKind.CLIENT_SECRET_RENEWAL
         )
+        assert reminder.time_limit == dt.datetime(2028, 12, 1, tzinfo=dt.UTC)
 
     @_step(Keyword.WHEN, r"Valeria Montes registers a new secret in the Azure portal .*")
     def _registers_a_new_secret(self, found: re.Match[str]) -> None:
@@ -735,7 +741,8 @@ class FoundingScenario:  # pylint: disable=too-many-instance-attributes  # The s
     def _other_computers_take_the_record(self, found: re.Match[str]) -> None:
         del found
         _pending(
-            "UC-46 V3 waits for synchronise, which carries the client record to other computers"
+            "UC-46 V3 waits for a world whose exchange carries the client record to a second"
+            " computer"
         )
 
     @_step(Keyword.THEN, r"nobody signs in again, since the client keeps its identifier .*")

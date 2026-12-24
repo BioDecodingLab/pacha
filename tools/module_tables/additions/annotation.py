@@ -6,7 +6,13 @@ follows the first, since its columns follow the first's.
 
 from typing import Final
 
-from tools.module_tables.additions.shared import Addition, flag, optional, required
+from tools.module_tables.additions.shared import (
+    Addition,
+    PartialIndex,
+    flag,
+    optional,
+    required,
+)
 from tools.module_tables.columns import Column
 
 # A person's unsaved work never leaves this computer and becomes a record only when she saves it
@@ -114,6 +120,9 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         "its models too, and no class diagram keeps them, so the row keeps the list that "
         "the answer's first record names",
         (required("accepted_from", "TEXT", "frozenset[ModelId]: the models she accepted"),),
+        # A coordinator's home reads the few answers that do not count each time it opens, and the
+        # reminder of reopened fields reads the discarded ones (QA-6, UC-06 V11).
+        partial_indexes=(PartialIndex(("not_counted_reason",), '"counted" = 0'),),
     ),
     Addition(
         "answer_blanking",

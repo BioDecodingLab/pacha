@@ -124,6 +124,19 @@ class ModuleFiles:
             connection.commit()
         return identifiers
 
+    def remove(self, module: Module, table: str, identifier: str) -> None:
+        """Take one row out of a module's file, as the deletion of its thing does.
+
+        Args:
+            module: The module that owns the file.
+            table: The table.
+            identifier: The row's ``id``.
+        """
+        with closing(sqlite3.connect(self.path(module))) as connection:
+            statement = f"DELETE FROM {quoted(table)} WHERE id = ?"  # noqa: S608  # The test names it.
+            connection.execute(statement, (identifier,))
+            connection.commit()
+
     def arrange_coordinator(
         self, organisation: str, coordinator: PersonId, clock_start: dt.datetime
     ) -> None:

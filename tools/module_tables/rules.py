@@ -21,9 +21,10 @@ the same tables from the same diagrams:
    which the module's subscriber keeps its checkpoint, as each subscriber class of the diagrams
    says (C52 of D-1079, D-1091), and ``subscriber_reactions``, in which it keeps the declaration
    of its reactions (C13 of D-1066).
-8. The columns and tables that a module's code keeps beyond its diagrams come from
+8. The columns, tables and indexes that a module's code keeps beyond its diagrams come from
    ``ADDITIONS`` of the additions package, one file per module, each with the decision behind
-   it, after the diagrams' own.
+   it, after the diagrams' own. An addition may name a partial index, which holds only the rows
+   that its condition selects.
 9. A mandatory column that only coordinators read admits NULL, since a computer without the
    coordinators' folder keeps the row without it; ``KEPT_FOR_COORDINATORS`` of the additions
    package names each such column with its decision.
@@ -85,10 +86,12 @@ class Index:
     Attributes:
         table: The table.
         columns: The indexed columns, in order.
+        condition: The condition of the rows that a partial index holds, or None for every row.
     """
 
     table: str
     columns: tuple[str, ...]
+    condition: str | None = None
 
     @property
     def name(self) -> str:
@@ -174,9 +177,9 @@ class _Draft:
         columns[column.name] = column
         return True
 
-    def index(self, table: str, *columns: str) -> None:
+    def index(self, table: str, *columns: str, condition: str | None = None) -> None:
         """Add an index, once."""
-        index = Index(table, columns)
+        index = Index(table, columns, condition)
         self.indexes.setdefault(index.name, index)
 
 
@@ -261,6 +264,8 @@ def _add(draft: _Draft, addition: Addition) -> None:
             raise PlanError(message)
     for columns in addition.indexes:
         draft.index(addition.table, *columns)
+    for partial in addition.partial_indexes:
+        draft.index(addition.table, *partial.columns, condition=partial.condition)
 
 
 def plan(design: ModuleDesign) -> Plan:
@@ -317,12 +322,15 @@ def statements(table_plan: Plan) -> tuple[str, ...]:
         One CREATE TABLE per table, each a STRICT table, then one CREATE INDEX per index, then
         the tables of the subscriber's checkpoint and of its reactions.
     """
-    indexes = tuple(
-        f"CREATE INDEX {quoted(index.name)}\n  ON {quoted(index.table)} ({_names(index.columns)})"
-        for index in table_plan.indexes
-    )
+    indexes = tuple(map(_create_index, table_plan.indexes))
     tables = tuple(_create_table(table) for table in table_plan.tables)
     return (*tables, *indexes, *SUBSCRIBER_STATEMENTS)
+
+
+def _create_index(index: Index) -> str:
+    rows = "" if index.condition is None else f"\n  WHERE {index.condition}"
+    head = f"CREATE INDEX {quoted(index.name)}"
+    return f"{head}\n  ON {quoted(index.table)} ({_names(index.columns)}){rows}"
 
 
 def _names(columns: Iterable[str]) -> str:

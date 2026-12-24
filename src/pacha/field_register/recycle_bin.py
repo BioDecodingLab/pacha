@@ -10,7 +10,7 @@ computer writes the same row whenever it runs.
 """
 
 import datetime as dt
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Final, cast
 
 from pacha.field_register.domain import KeptAnswer
 from pacha.field_register.ports import Organisations
@@ -23,6 +23,10 @@ from pacha.shared_kernel.services import TrustedClock
 if TYPE_CHECKING:
     import sqlite3
     from collections.abc import Callable
+
+
+OUT_OF_USE: Final = frozenset({FileState.IN_THE_RECYCLE_BIN, FileState.ERASED})
+"""The states of a kept answer that has left use already, so a yearly «no» leaves it (D-968)."""
 
 
 def erased_from_bin(kept: KeptAnswer, now: dt.datetime, days: int) -> KeptAnswer | None:

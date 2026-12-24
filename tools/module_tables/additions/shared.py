@@ -11,6 +11,27 @@ from tools.module_tables.columns import Column
 
 
 @dataclass(frozen=True)
+class PartialIndex:
+    """An index that holds only the rows that a condition selects, for a lookup of a few of many.
+
+    SQLite reads such an index only for a query that states the condition. A full index on a flag
+    could also serve a query for the common value, and that query would then read most of the table
+    through the index.
+
+    A new index can slow an older query. PACHA keeps no statistics of its tables, so SQLite expects
+    few rows for any value of an indexed column. Compare the plans of the table's other queries
+    before you add an index.
+
+    Attributes:
+        columns: The indexed columns, in order.
+        condition: The condition on the row, in SQL, such as ``"counted" = 0``.
+    """
+
+    columns: tuple[str, ...]
+    condition: str
+
+
+@dataclass(frozen=True)
 class Addition:
     """Columns added to one table, which a class diagram gives or which is new.
 
@@ -21,6 +42,7 @@ class Addition:
         columns: The added columns, in order.
         key: The primary key of a new table; a table that the diagrams give keeps its ``id``.
         indexes: The indexes that the code's lookups need, each named by its columns in order.
+        partial_indexes: The indexes of the lookups that read only a few of the table's rows.
     """
 
     table: str
@@ -28,6 +50,7 @@ class Addition:
     columns: tuple[Column, ...]
     key: tuple[str, ...] = ("id",)
     indexes: tuple[tuple[str, ...], ...] = ()
+    partial_indexes: tuple[PartialIndex, ...] = ()
 
 
 @dataclass(frozen=True)

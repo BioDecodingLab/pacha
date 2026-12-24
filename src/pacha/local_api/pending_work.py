@@ -7,19 +7,39 @@ which lies above them all, asks each owner's reads over that owner's file, opene
 (C13 of D-1066).
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 from typing import Final
 
+from pacha.annotation.defaults import FIRST_RULE_NUMBER
 from pacha.annotation.pending_reads import PendingReads, Reader
+from pacha.field_register.pending_reads import yearly_notes_line
+from pacha.field_register.records import NOTES_ANSWER
 from pacha.shared_kernel.dtos import PendingItem
 from pacha.shared_kernel.enumerations import Role
 from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import PersonId, SequenceId
-from pacha.shared_kernel.services import TrustedClock
-from pacha.shared_kernel.views import OwnerFile, PendingWorkView, PeopleView, SequenceView
+from pacha.shared_kernel.services import OUTBOX_FILE, TrustedClock
+from pacha.shared_kernel.values import UncountedAnswer
+from pacha.shared_kernel.views import (
+    AnswerView,
+    CameraView,
+    CardView,
+    ConsensusRuleView,
+    EpicollectEntryView,
+    FieldView,
+    OwnerFile,
+    PendingWorkView,
+    PeopleView,
+    SequenceView,
+)
+from pacha.synchronisation.guide import ChecklistStep
+from pacha.synchronisation.pending_reads import MembershipFiles
+from pacha.synchronisation.pending_reads import PendingReads as MembershipPendingReads
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,11 +105,108 @@ def annotation_work(asked: WaitingIn) -> list[PendingItem]:
         return reads.waiting_in(asked.role)
 
 
-WORK_OF_OWNERS: Final[tuple[Callable[[WaitingIn], list[PendingItem]], ...]] = (annotation_work,)
+def _rule_reviewed(folder: Path) -> bool:
+    """Tell whether a coordinator signed a version of the rule after the one of the founding."""
+    rule = ConsensusRuleView(OwnerFile.of(folder, Module.ANNOTATION))
+    try:
+        return rule.version() > FIRST_RULE_NUMBER
+    except UnknownIdentifierError:
+        # The founding record has not reached Annotation yet, so nobody can have reviewed the rule.
+        return False
+
+
+_STEPS_OF_OWNERS: Final[Mapping[ChecklistStep, Callable[[Path], bool]]] = MappingProxyType(
+    {
+        ChecklistStep.GIVE_SPECIES_TABLE: lambda folder: FieldView(
+            OwnerFile.of(folder, Module.ANNOTATION)
+        ).any_species(),
+        ChecklistStep.IMPORT_CAMERA_REGISTER: lambda folder: CameraView(
+            OwnerFile.of(folder, Module.FIELD_REGISTER)
+        ).any_registered(),
+        ChecklistStep.CONNECT_EPICOLLECT: lambda folder: EpicollectEntryView(
+            OwnerFile.of(folder, Module.FIELD_REGISTER)
+        ).any_connection(),
+        ChecklistStep.IMPORT_CARD_ARCHIVE: lambda folder: CardView(
+            OwnerFile.of(folder, Module.MEDIA)
+        ).any_imported(),
+        ChecklistStep.REVIEW_CONSENSUS_RULE: _rule_reviewed,
+    }
+)
+"""Whether each step of the founding checklist is done, by the file that holds its trace.
+
+Synchronisation and membership marks the other two steps from its own file (UC-46 main.4)."""
+
+
+@dataclass(frozen=True, slots=True)
+class _FilesOfOtherModules:
+    """Reads for the membership's items what the files of other modules hold.
+
+    Attributes:
+        folder: PACHA's data folder.
+    """
+
+    folder: Path
+
+    def uncounted_answers(self) -> list[UncountedAnswer]:
+        """Give every answer that Annotation keeps as not counted."""
+        return AnswerView(OwnerFile.of(self.folder, Module.ANNOTATION)).uncounted_answers()
+
+    def steps_done(self) -> frozenset[ChecklistStep]:
+        """Give the steps of the founding checklist that left a trace."""
+        return frozenset(step for step, is_done in _STEPS_OF_OWNERS.items() if is_done(self.folder))
+
+
+@contextmanager
+def _membership_files(folder: Path) -> Iterator[MembershipFiles]:
+    own, outbox = OwnerFile.of(folder, Module.SYNCHRONISATION), OwnerFile(folder / OUTBOX_FILE)
+    with own.reading() as rows, outbox.reading() as waiting:
+        yield MembershipFiles(rows, waiting)
+
+
+def membership_work(asked: WaitingIn) -> list[PendingItem]:
+    """Read what the files of Synchronisation and membership hold of the work that waits.
+
+    Args:
+        asked: The person, her role and the files.
+
+    Returns:
+        The items of that module's kinds.
+    """
+    others = _FilesOfOtherModules(asked.folder)
+    with _membership_files(asked.folder) as files:
+        reads = MembershipPendingReads(files, asked.member, others, asked.clock.now())
+        return reads.waiting_in(asked.role)
+
+
+def register_work(asked: WaitingIn) -> list[PendingItem]:
+    """Read the yearly line on the register's notes, which only coordinators answer (UC-51 V6).
+
+    The Field register writes the record of the answer and keeps no date of it, so the date comes
+    from the records, which Synchronisation and membership keeps.
+
+    Args:
+        asked: The person, her role and the files.
+
+    Returns:
+        The yearly line while it is due.
+    """
+    if asked.role is not Role.COORDINATOR:
+        return []
+    with _membership_files(asked.folder) as files:
+        answered_at = files.last_made(NOTES_ANSWER)
+    with OwnerFile.of(asked.folder, Module.FIELD_REGISTER).reading() as connection:
+        return yearly_notes_line(connection, answered_at, asked.clock.now())
+
+
+WORK_OF_OWNERS: Final[tuple[Callable[[WaitingIn], list[PendingItem]], ...]] = (
+    annotation_work,
+    membership_work,
+    register_work,
+)
 """The reads of every owner that serves its items, in the order in which the home lists them.
 
-The kinds of Models and datasets, of Synchronisation and membership and of the Field register
-wait for the tasks that write their reads, and until then the home shows none of them."""
+The kinds of Models and datasets wait for the task that writes their reads, and until then the
+home shows none of them."""
 
 
 class PendingWorkOfOwners(PendingWorkView):

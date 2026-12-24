@@ -2089,6 +2089,8 @@ The coordinators' count of fields that need another expert reads the mark `needs
 
 A message carries no mark of who read it. `ConversationRows.naming` therefore counts a message that names a person until she writes a later one about the same field of the sequence. The planner may reopen the rule ([D-1114](../decisions.md#how-the-coding-runs)).
 
+Synchronisation and membership groups the acts that arrived too late, and Annotation alone knows the batch of an answer and why the answer does not count. `AnswerView.uncounted_answers` of the shared kernel therefore gives every answer that arrived and does not count, with both facts ([D-1038](../decisions.md#technology-of-the-modules)). The index `answer_by_not_counted_reason` holds these answers alone, so the read stays short as the answers grow. The reminder of reopened fields starts at the discarded answers through the same index (UC-06 V11).
+
 ## How the export screen reads who shows and which species
 
 Two queries of [UC-11](../use-cases/UC-11.md) belong to Annotation: `count_media_showing_people` (E2.1) and `list_scope_species` (V1.1). `pacha.annotation.scope_reads` runs their two fixed statements over Annotation's own file. The second is the kernel's `FINAL_SPECIES`, which `AnswerView.species_at_final` runs too, so a survey and an export name the same species. Media's view gives the sequences and the media of the scope through `MediaReads` ([D-1038](../decisions.md#technology-of-the-modules), [D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The enforcement point lets only a coordinator call them, so neither reads a role ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026)). The code decides the following points:

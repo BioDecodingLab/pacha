@@ -213,5 +213,4 @@ The following points wait for other tasks or for the planner:
 - No operation lets the founder read the commitment she saved, so the dialog opens empty and says only that a new text replaces the saved one. A read of the saved text would let the dialog open on it.
 - The six other checklist steps stay plain text until their tasks give each an act: `stepActions` of `ReadyCard` takes one row for each step, in the core's key.
 - The baselines of the ready card and of the dialog's states wait for a reviewer's comparison with frame 935:152825, and the Figma gains the dialog when it is reconciled ([D-1117](../decisions.md#how-the-coding-runs)).
-- The reminder waits for task D-PENDING-S. Until the core lists the item `ClientSecretRenewal` among a coordinator's items, the notice keeps only its second sentence. The card reads the day from the item's `time_limit`, as a UTC day.
 - No frame draws a way into the card other than the reminder, and the home of task WS1 is not on main yet. The card opens at `#/reemplazar-cliente`, and task WS1 gives the item `ClientSecretRenewal` of its home that address.

@@ -4,18 +4,26 @@ Each handler acts on the world of uc_44_world.py. A person arrives without a joi
 with a cut one (E11), with an account that nobody invited (E4), or with a storage that refuses her
 (E10, E14). In each case PACHA records nothing, and all but V3 go on to the form once the code or
 the account is right. The window words what each query returns, and its component tests check the
-Spanish sentences (D-1047). E14 waits at the warning of the client's places.
+Spanish sentences (D-1047). E14 passes up to Google's refusal and waits where PACHA would tell her
+that the client is full.
 """
 
 import datetime as dt
 import re
+import uuid
 from typing import Final
 
 import pytest
 
-from pacha.shared_kernel.dtos import AccessReach, StorageAccess
-from pacha.shared_kernel.enumerations import ClientAudience, Role, StorageKind
-from pacha.shared_kernel.identifiers import StorageAccountId
+from pacha.shared_kernel.dtos import AccessReach, PendingItem, StorageAccess
+from pacha.shared_kernel.enumerations import (
+    ClientAudience,
+    ItemWarning,
+    PendingItemKind,
+    Role,
+    StorageKind,
+)
+from pacha.shared_kernel.identifiers import PersonId, StorageAccountId
 from pacha.synchronisation.domain import read_join_code
 from pacha.synchronisation.ports import SignInRefusedError
 from tests.acceptance.steps.scenario import Keyword
@@ -34,7 +42,10 @@ from tests.scenario_bindings.synchronisation.uc_44_world import (
     wait,
 )
 from tests.support.founding import CLIENT, NEW_CLIENT, FoundingWorld
+from tests.support.module_files import ModuleFiles
 from tests.support.storage_console import DRIVE_ACCESS, OWN_DRIVE
+from tests.support.waiting_membership import WaitingMembership
+from tests.support.waiting_work import WaitingWork, home_opened_on
 
 ACCESS: Final = Steps(frozenset({"V3", "E4", "E10", "E11", "E14"}))
 """The handlers of UC-44 V3, E4, E10, E11 and E14."""
@@ -51,11 +62,8 @@ _BLOCKED: Final = AccessReach(
 """What Google reports of an app that an organisation's administrator blocks (UC-46 E9)."""
 _CUT_LENGTH: Final = 12
 """How many characters of the join code Noa's e-mail program cuts off."""
-_THREE_SEASONS: Final = dt.timedelta(days=3 * 365)
-"""The time from the founding to the fourth season, when the organisation's client is full."""
-_CLIENT_PLACES: Final = (
-    "the item ClientPlacesUsed of get_pending_work, which task D-PENDING-S (#440) builds"
-)
+_SEASON: Final = dt.timedelta(days=365)
+"""The time from one season to the next; the first starts at the founding."""
 _FULL_CLIENT: Final = (
     "an operation that tells a full client from an access that the person declined: a refused"
     " sign-in carries no reason, and no task on the board gives it one"
@@ -350,6 +358,23 @@ def _noa_pastes_the_whole_code(world: SignUpWorld, found: re.Match[str]) -> None
 # E14: Google admits no more people through an unverified client -----------------------------
 
 
+def _places_after(world: SignUpWorld, *, newcomers: int) -> PendingItem:
+    """Register the computers of more volunteers and read the places on Celia's first screen.
+
+    A volunteer's place needs only her computer's row in Celia's file, so the step arranges the
+    rows and signs nobody up.
+    """
+    office = world.office
+    membership = WaitingMembership(WaitingWork(ModuleFiles(office.folder), office.clock))
+    for _ in range(newcomers):
+        membership.computer(PersonId(uuid.uuid4()))
+    (coordinator,) = home_opened_on(office.folder, office.clock, world.people[CELIA]).roles
+    (places,) = (
+        item for item in coordinator.items if item.kind is PendingItemKind.CLIENT_PLACES_USED
+    )
+    return places
+
+
 @ACCESS.step(
     Keyword.GIVEN,
     r"the organisation's client is not verified, and the organisation takes 30 volunteers a season",
@@ -365,8 +390,11 @@ def _the_client_is_not_verified(world: SignUpWorld, found: re.Match[str]) -> Non
     r"Celia, a coordinator, saw the warning of Consult pending work at the 80th place .*",
 )
 def _celia_saw_the_warning(world: SignUpWorld, found: re.Match[str]) -> None:
-    del world
-    wait(found, _CLIENT_PLACES)
+    del found
+    world.office.clock.advance(2 * _SEASON)
+    # Celia herself holds the first place, since she founded the organisation through the client.
+    places = _places_after(world, newcomers=79)
+    assert (places.count, places.warning) == (80, ItemWarning.CLIENT_PLACES_NEAR_LIMIT)
 
 
 @ACCESS.step(Keyword.GIVEN, r"100 people have signed up through the client by the fourth season")
@@ -374,7 +402,8 @@ def _the_client_is_full(world: SignUpWorld, found: re.Match[str]) -> None:
     del found
     # The client in force is the one of the newest record, and an identifier starts with its time.
     # Celia's clock therefore reaches the fourth season before she replaces the client.
-    world.office.clock.advance(_THREE_SEASONS)
+    world.office.clock.advance(_SEASON)
+    assert _places_after(world, newcomers=20).count == 100
     # Google keeps the count, so the scripted storage refuses the next account through the client.
     world.invite("Mía", Role.ANNOTATOR)
     world.share_with("Mía")

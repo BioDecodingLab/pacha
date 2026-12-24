@@ -1604,27 +1604,39 @@ class OwnWaitingRecords(WaitingRecords):
     def waiting(self) -> Iterable[WaitingRecord]:
         """List the waiting records, in the order this computer made them.
 
-        Each record takes the fingerprint of the line that the outbox stored, or of its line in
-        the file that waits, never of a line written again (D-1092).
-
         Returns:
             The records, each without a verdict.
         """
-        found: dict[RecordId, WaitingRecord] = {}
-        for folder in self._folders:
-            for line in self._outbox.lines_for(folder):
-                read = ReadRecord.read(line)
-                found[read.record.identifier] = WaitingRecord(read.record, read.fingerprint)
+        lines: list[bytes] = []
         for file in self._store.files_in(FileState.WAITING_FOR_STAMPS):
             if file.content is None or file.key is None:
                 continue
             if self._outbox.remembers_key(file.key):
-                for line in record_lines_of(file.content):
-                    read = ReadRecord.read(line)
-                    found.setdefault(
-                        read.record.identifier, WaitingRecord(read.record, read.fingerprint)
-                    )
-        return sorted(found.values(), key=lambda item: (item.record.time, item.record.identifier))
+                lines += record_lines_of(file.content)
+        for folder in self._folders:
+            lines += self._outbox.lines_for(folder)
+        return waiting_records_of(lines)
+
+
+def waiting_records_of(lines: Iterable[bytes]) -> list[WaitingRecord]:
+    """Read the records of this computer that wait, in the order it made them.
+
+    The exchange finds the lines through its open stores, and a person's home through files opened
+    read-only (D-1057). Both read them here, so both hold the same records in the same order.
+
+    Args:
+        lines: The records' lines as stored, those of the files that wait before those of the
+            outbox. The last line of a record counts, so the outbox's own copy does.
+
+    Returns:
+        Each record once, without a verdict. Its fingerprint is that of its line as stored, never
+        of a line written again (D-1092).
+    """
+    found = {read.record.identifier: read for read in map(ReadRecord.read, lines)}
+    return sorted(
+        (WaitingRecord(read.record, read.fingerprint) for read in found.values()),
+        key=lambda item: (item.record.time, item.record.identifier),
+    )
 
 
 def _counted(file: ReceivedFile) -> tuple[Fingerprint, dt.datetime]:
