@@ -10,7 +10,14 @@ from hypothesis.extra.numpy import arrays
 
 from pacha.models.worker_messages import LearnedField
 from pacha.shared_kernel.identifiers import ObservationFieldId
-from pacha_worker.figures import RANKED, field_figures, field_slices, probabilities, ranked
+from pacha_worker.figures import (
+    RANKED,
+    field_figures,
+    field_slices,
+    probabilities,
+    ranked,
+    shares_by_field,
+)
 
 _THREE = LearnedField(field=ObservationFieldId(UUID(int=5)), categories=("Tapir", "Puma", "Oso"))
 
@@ -64,6 +71,13 @@ def test_a_field_with_fewer_categories_than_five_ranks_them_all() -> None:
         "Hembra",
         "Macho",
     ]
+
+
+def test_outputs_of_another_number_of_rows_than_the_crops_are_refused() -> None:
+    outputs = np.zeros((2, 3), dtype=np.float32)
+
+    with pytest.raises(ValueError, match="the count of crops is 1"):
+        list(shares_by_field(outputs, [_THREE], rows=1))
 
 
 def test_each_field_reads_its_own_slice_of_the_outputs() -> None:

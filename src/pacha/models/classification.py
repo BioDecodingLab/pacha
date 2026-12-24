@@ -230,7 +230,7 @@ class CardClassifications:
         (UC-14 V3.2, V8.2; D-833, D-835). A sequence withdrawn from annotation is left out, and
         a card left with no sequence gets no run (D-302).
 
-        The run uses the current detector, the only kind of model that the worker runs so far.
+        The run uses the current detector, the only kind of model that the core sends so far.
         Without one, no job has a model to run, and the owed sequences are taken with no run, so
         a later choice of model skips that import (UC-14 main.4). The one exception is an update
         that replaces the module's file while the import's Sequence records still wait: the
@@ -279,7 +279,7 @@ class CardClassifications:
         """Record the run that a person asked for, and send its sheet unless the hardware is held.
 
         The sheet lists the media of the run's detector only: each model gets the sequences that
-        lack its own usual result, and the worker runs no other kind of model (UC-33 E4.1, D-835).
+        lack its own usual result, and the core sends no other kind of model (UC-33 E4.1, D-835).
         A run whose detector has no sequence has nothing for the worker to do, so it ends at once
         and covers no sequence, which leaves every other model without a usual result.
 
@@ -522,7 +522,7 @@ class CardClassifications:
             (use.model, use.role) for use in stored.model_uses if facts[use.model].detector
         )
         if chosen is None:
-            problem = f"run {run} used no current or named detector, the kind the worker runs"
+            problem = f"run {run} used no current or named detector, the kind that the core sends"
             raise ValueError(problem)
         return _detector_of(facts[chosen])
 
@@ -685,10 +685,10 @@ class CardClassifications:
     def _end_unrun(self, launch: _Launch) -> InferenceRunId:
         """Record a run that has no medium for the worker as Finished at once, covering nothing.
 
-        The worker runs no classifier yet, so a run whose detector holds a result for every
-        sequence has nothing to do, although a species model of the run still lacks its result.
-        The run holds neither the hardware nor a task, and it covers no sequence, so no model
-        gains a usual result and a later run finds those sequences again (UR4 of
+        The core sends the worker no classifier yet, so a run whose detector holds a result
+        for every sequence has nothing to do, although a species model of the run still lacks
+        its result. The run holds neither the hardware nor a task, and it covers no sequence,
+        so no model gains a usual result and a later run finds those sequences again (UR4 of
         docs/design/models-and-datasets.md, D-835).
         """
         run = InferenceRunId(uuid.uuid4())

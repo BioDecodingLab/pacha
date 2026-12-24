@@ -82,7 +82,7 @@ class OrderedModel:
         untested: Whether the model was still marked «sin probar» when the run started (D-851).
         detection_threshold: A detector's detection threshold at the start, the one the person
             chose for a recompute; None for a model that is no detector (D-965).
-        detector: Whether the model is a detector, the only kind that the worker runs so far.
+        detector: Whether the model is a detector, the only kind that the core sends so far.
         sequences: The sequences that the run gives this model, which are the ones that lack its
             usual result, in the order of the scope (UC-33 E4.1, D-835).
     """
@@ -137,8 +137,8 @@ class RunOrder:
             raise ValueError(problem)
         if not any(use.detector and use.role in RUNNING_ROLES for use in self.models):
             problem = (
-                "a run needs a current or named detector, the only kind of model that the worker"
-                " runs so far"
+                "a run needs a current or named detector, the only kind of model that the core"
+                " sends so far"
             )
             raise ValueError(problem)
         if self.batch is not None and (self.cards or self.deployments or self.survey is not None):

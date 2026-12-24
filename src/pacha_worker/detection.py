@@ -113,23 +113,45 @@ def usable_cores() -> int:
     return os.cpu_count() or 1
 
 
-def onnx_file(sheet: JobSheet) -> Path:
-    """Give the one ONNX file among a job sheet's weights, the model that the job runs.
+def onnx_files(sheet: JobSheet) -> tuple[Path, ...]:
+    """Give the ONNX files among a job sheet's weights: the job's model, then each classifier.
 
     Args:
-        sheet: A sheet whose weights hold exactly one ONNX file.
+        sheet: A sheet whose weights hold one ONNX file for its model and one for each of its
+            classifiers, in that order.
 
     Returns:
-        The ONNX file.
+        The ONNX files in the order of the weights.
 
     Raises:
-        ValueError: The weights hold no ONNX file, or more than one.
+        ValueError: The weights hold another number of ONNX files.
     """
-    onnx_files = [path for path in sheet.weights if path.suffix.lower() == ".onnx"]
-    if len(onnx_files) != 1:
-        problem = f"a model's job names one ONNX file among its weights, not {onnx_files}"
+    found = tuple(path for path in sheet.weights if path.suffix.lower() == ".onnx")
+    if len(found) != 1 + len(sheet.classifiers):
+        wanted = (
+            f"one ONNX file for its model and one for each of its {len(sheet.classifiers)} "
+            "classifiers"
+            if sheet.classifiers
+            else "one ONNX file among its weights"
+        )
+        problem = f"a model's job names {wanted}, not {list(found)}"
         raise ValueError(problem)
-    return onnx_files[0]
+    return found
+
+
+def onnx_file(sheet: JobSheet) -> Path:
+    """Give the ONNX file of the model that a job sheet runs, ahead of its classifiers.
+
+    Args:
+        sheet: A sheet whose weights onnx_files accepts.
+
+    Returns:
+        The model's ONNX file.
+
+    Raises:
+        ValueError: The weights hold another number of ONNX files than the sheet's models.
+    """
+    return onnx_files(sheet)[0]
 
 
 def open_photo(path: Path) -> Image.Image:
@@ -146,7 +168,7 @@ def open_photo(path: Path) -> Image.Image:
 
 
 def brighten(photo: Image.Image) -> Image.Image:
-    """Give a brighter copy of a photo, which the detector reads in place of the photo as taken.
+    """Give a brighter copy of a photo, which a run reads in place of the photo as taken.
 
     The annotator asks for the copy when a night photo shows eyes that the detector missed
     (UC-02 V16). The design gives no factor, so the factor is the code's choice: the copy doubles

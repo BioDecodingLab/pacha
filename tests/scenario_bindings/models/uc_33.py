@@ -64,18 +64,19 @@ from tests.support.models import (
 from tests.support.run_views import one_medium, record_run, use_of
 
 _REGISTRY: Final[list[tuple[Keyword, re.Pattern[str], Callable[..., None]]]] = []
-_CLASSIFIER_RUNNER: Final = (
-    "the worker's classifier runner, without which a species model proposes nothing and holds no "
-    "usual result (IR2 and UR4 of docs/design/models-and-datasets.md)"
+_SPECIES_PROPOSALS: Final = (
+    "task MD16, which sends the species models to the worker; until then a species model "
+    "proposes nothing and holds no usual result (IR2 and UR4 of "
+    "docs/design/models-and-datasets.md)"
 )
 _HPC_RESULTS: Final = "record_hpc_inference_run, which reads a run's results from its folder"
 _WAITS: Final = {
-    "main": _CLASSIFIER_RUNNER,
-    "V1": _CLASSIFIER_RUNNER,
+    "main": _SPECIES_PROPOSALS,
+    "V1": _SPECIES_PROPOSALS,
     "V7": _HPC_RESULTS,
     "E2": "a task that marks a part of a run «Waiting for room», which no code does yet",
-    "E6": _CLASSIFIER_RUNNER,
-    "E9": _CLASSIFIER_RUNNER,
+    "E6": _SPECIES_PROPOSALS,
+    "E9": _SPECIES_PROPOSALS,
     "E10": (
         "the Interrupted record that PACHA's start writes for a run it finds running (IR10 of "
         "docs/design/models-and-datasets.md)"
@@ -213,8 +214,8 @@ class RunWorld:
     def _model(self, name: str, version: str) -> ModelId:
         """Make a detector the current model under the name that the steps give.
 
-        The steps of E3 and E4 name a species program, which the worker cannot run until its
-        classifier runner exists.
+        The steps of E3 and E4 name a species program, which the core sends to no worker yet, so
+        a detector stands in.
         """
         model = self.world.import_model(declaration(name, version=version))
         self.world.choose_current(model)
@@ -513,8 +514,8 @@ class RunWorld:
     def a_card_of_400(self, card: str) -> None:
         """Import the card, with a detector under the name of PACHA-Sierra v3 as the current model.
 
-        The use case names a species program. A detector stands in until the worker's classifier
-        runner exists, so the task that builds the runner returns to this flow (D-1114).
+        The use case names a species program. A detector stands in until the core sends species
+        models to the worker, so task MD16 returns to this flow (D-1114).
         """
         self._model("PACHA-Sierra", "v3")
         self._card(card, [1] * 400)
