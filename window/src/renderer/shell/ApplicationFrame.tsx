@@ -80,7 +80,7 @@ export function ApplicationFrame({
       <AppShell
         layout={layout}
         groups={routes.navigation}
-        activeId={route?.id}
+        activeId={route?.shownUnder ?? route?.id}
         onNavigate={openScreen}
         topBar={
           route === undefined ? undefined : (

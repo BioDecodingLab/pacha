@@ -68,6 +68,7 @@ function showRow(
   core: StartCore,
   instant: boolean,
   api: LocalApi = core,
+  address = '#/anotar',
 ): ReturnType<typeof userEvent.setup> {
   const table = instant
     ? new RouteTable([
@@ -80,13 +81,18 @@ function showRow(
         },
       ])
     : new RouteTable(ROUTES);
-  window.location.hash = '#/anotar';
+  window.location.hash = address;
   render(
     <CurrentPersonProvider person={ANNOTATOR}>
       <ApplicationFrame routes={table} api={api} />
     </CurrentPersonProvider>,
   );
   return userEvent.setup();
+}
+
+// The address `#/seguir`, which «Seguir anotando» of the home opens.
+function followHome(core: StartCore): void {
+  showRow(core, false, core, '#/seguir');
 }
 
 function canvas(): HTMLElement {
@@ -141,6 +147,48 @@ describe('batchOf', () => {
       code: 'RIV25-1003-5b02',
       size: 0,
     });
+  });
+});
+
+describe('«Seguir anotando» opens the batch that she holds (UC-51 V1)', () => {
+  it('reads her annotation batch and shows its canvas under the entry «Anotar»', async () => {
+    const core = coreWithOpenBatch();
+    const read = vi.spyOn(core, 'call');
+
+    followHome(core);
+
+    expect(await screen.findByRole('region', { name: TEXTS.screenLabel })).toBeInTheDocument();
+    expect(read).toHaveBeenCalledWith('/annotation/get_open_assignment', {
+      holder: ANNOTATOR,
+      kind: 'annotation',
+    });
+    expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Anotar' })).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('says that it opens her batch, and offers none, while the core answers', async () => {
+    const core = coreWithOpenBatch();
+    const answered = core.call.bind(core);
+    // The read of her batch never ends; every other call answers as usual.
+    vi.spyOn(core, 'call').mockImplementation(async (path, input) => {
+      if (path === '/annotation/get_open_assignment') {
+        await new Promise(() => undefined);
+      }
+      return answered(path, input);
+    });
+
+    followHome(core);
+
+    expect(await screen.findByText('Abriendo tu lote…')).toBeInTheDocument();
+    expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument();
+  });
+
+  it('offers her a batch when she holds none', async () => {
+    followHome(new StartCore(PLAIN_CONTENTS));
+
+    expect(
+      await screen.findByRole('radiogroup', { name: 'Lotes que puedes tomar' }),
+    ).toBeInTheDocument();
   });
 });
 
@@ -304,17 +352,20 @@ describe('«Ir a mi lote» opens the canvas on the batch that she already holds 
 });
 
 describe('the row «Anotar» asks who she is before anything else', () => {
-  it('shows no start and no canvas while nobody has signed in', async () => {
-    const core = new StartCore(PLAIN_CONTENTS, (setup) => {
-      Object.assign(setup, mainFlowSetup());
-    });
-    window.location.hash = '#/anotar';
-    render(<ApplicationFrame routes={new RouteTable(ROUTES)} api={core} />);
+  it.each(['#/anotar', '#/seguir'])(
+    'shows no canvas at %s while nobody has signed in',
+    async (address) => {
+      const core = new StartCore(PLAIN_CONTENTS, (setup) => {
+        Object.assign(setup, mainFlowSetup());
+      });
+      window.location.hash = address;
+      render(<ApplicationFrame routes={new RouteTable(ROUTES)} api={core} />);
 
-    expect(await screen.findByRole('heading', { name: 'Falta saber quién eres' })).toBeVisible();
-    expect(screen.queryByRole('button', { name: 'Empezar a anotar' })).toBeNull();
-    expect(core.calls).toStrictEqual([]);
-  });
+      expect(await screen.findByRole('heading', { name: 'Falta saber quién eres' })).toBeVisible();
+      expect(screen.queryByRole('button', { name: 'Empezar a anotar' })).toBeNull();
+      expect(core.calls).toStrictEqual([]);
+    },
+  );
 });
 
 describe('«Devolver el lote» on the canvas opens the hand-back (UC-05 step 1)', () => {

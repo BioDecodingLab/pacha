@@ -143,6 +143,22 @@ describe('TopBar from 1024 px', () => {
     ]);
   });
 
+  it('leaves the search box out beside a screen’s own controls, where Ctrl K still searches', () => {
+    const onSearch = vi.fn();
+    render(
+      <TopBar
+        layout={WindowLayout.Wide}
+        trail={trail}
+        onSearch={onSearch}
+        screenTools={<button type="button">Atajos</button>}
+      />,
+    );
+
+    expect(screen.queryByRole('button', { name: /Buscar en PACHA/u })).not.toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    expect(onSearch).toHaveBeenCalledOnce();
+  });
+
   it('draws the screen’s status right after the crumbs and before the search', () => {
     render(
       <TopBar

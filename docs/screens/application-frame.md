@@ -37,11 +37,11 @@ The frame calls no operation of the catalog itself. Each screen reaches the core
 
 | Part | Files | Figma frame | What it does |
 | --- | --- | --- | --- |
-| Route table | `shell/routes.tsx` | «Sistema de diseño · Navegación» [73:450] | Orders the screens in the five groups «Mi trabajo», «Coordinar», «Analizar», «Modelos» and «Organización», drops empty groups and refuses two rows with one identifier. A row may set `crumb`, the last crumb of the top bar when it differs from the label, as «Modelos › Registro». |
+| Route table | `shell/routes.tsx` | «Sistema de diseño · Navegación» [73:450] | Orders the screens in the five groups «Mi trabajo», «Coordinar», «Analizar», «Modelos» and «Organización», drops empty groups and refuses two rows with one identifier. A row may set `crumb`, the last crumb of the top bar when it differs from the label, as «Modelos › Registro», and `shownUnder`, the entry that the sidebar marks for a screen without one, as `#/seguir` marks «Anotar». |
 | Rows for stories and tests | `shell/story-rows.ts`, `shell/navigation-rules.ts` | «Sistema de diseño · Navegación» [73:450] | `story-rows.ts` picks the sidebar rows of a screen's stories. `navigation-rules.ts` holds the sixteen entries of the frame for the coordinator's stories and for the test of the route table. |
 | Address | `shell/screen-route.ts` | none | Reads the screen from `#/<id>`, which one record may follow, as in `#/conversaciones/<sequence>`; an address that names no screen opens the sidebar's first screen. The skip link moves the focus to the content without changing the address. |
 | Frame | `shell/ApplicationFrame.tsx`, `App.tsx` | «Inicio · compacta 1280 × 720» [153:15532] | Draws the shell, the top bar and the screen, and names the window «Lotes · PACHA» after the screen on view. |
-| Top bar | `shell/TopBar.tsx`, `styles/shell.css` | «Navegación/Barra superior» [395:689] | Shows the breadcrumbs of the screen's group and label, the search and the screen's tools, which are the synchronisation pill ([page](synchronisation.md)), the pill of the background work and the notices bell ([page](background-work-and-notices.md)); below 1024 px the screen's name takes the place of the breadcrumbs. Ctrl K opens the search. |
+| Top bar | `shell/TopBar.tsx`, `styles/shell.css` | «Navegación/Barra superior» [395:689] | Shows the breadcrumbs of the screen's group and label, the search box, the synchronisation pill ([page](synchronisation.md)), the pill of the background work and the notices bell ([page](background-work-and-notices.md)); below 1024 px the screen's name takes the place of the breadcrumbs. Ctrl K opens the search everywhere, and a screen with controls of its own, such as the annotation canvas, has no search box, as frames [46:841] and [50:1784] draw ([D-1117](../decisions.md#how-the-coding-runs)). |
 | Screen's bar | `shell/screen-bar.tsx` | «Tipo=Anotación» of [395:689] | `useScreenBar` lets a screen add crumbs below its route, a status after the crumbs, a detail line below 1024 px and its own controls after the window's tools. The annotation canvas adds its batch, its sequence, the paws and the button «Atajos». |
 | Breadcrumbs, search, person's card | `components/Breadcrumbs.tsx`, `SearchBox.tsx`, `PersonCard.tsx` | «Navegación/Migas» [395:690], «Navegación/Buscar» [368:43778], «Navegación/Persona» [379:78676] | Draw the three parts of the Figma's navigation components. |
 | Client of the local API | `api/local-api.ts`, `api/LocalApiContext.tsx`, `api/fake-local-api.ts`, `shared/api/shell-lists.ts` | none | Calls an operation and gives a result by outcome: done, refused with its status, no core, or not sent. `useListChanges` reads a list again when the core announces it. |
@@ -89,7 +89,7 @@ The stories of a screen take their sidebar rows from `storyRows` in `shell/story
 A task that adds a screen follows these rules:
 
 1. Add one row to `ROUTES` at its place in frame 73:450, with its import.
-2. Take the rows of the screen's stories from `storyRows`. A story that mounts `App` shows the live table, so it has no visual baseline.
+2. Take the rows of the screen's stories from `storyRows`. A story that mounts `App` passes them as its `routes`, or else it shows the live table and has no visual baseline.
 3. Commit new visual baselines of the screen's own spec file alone. When a visual baseline of another screen changes, find out how the change reached that screen before you redraw it.
 4. Write the screen's page in `docs/screens/`, and leave the row `screens/` of `docs/README.md` unchanged.
 5. Leave the fixed list unchanged. Only a pull request that adds no screen may extend the list, and that pull request redraws the visual baselines.
@@ -98,8 +98,8 @@ A task that adds a screen follows these rules:
 
 The following points wait for other tasks:
 
-- Some entries of frame 73:450 have no row yet, and each arrives with its screen task. Until «Inicio» arrives, «Anotar» is the window's start screen ([take-a-batch.md](take-a-batch.md)).
-- The search box shows once the task of the search gives the frame its handler. The person's card waits for task W-CARD ([#543](https://github.com/BioDecodingLab/pacha/issues/543)), which reads the name and roles from `useSignedInPerson`.
+- Some entries of frame 73:450 have no row yet, and each arrives with its screen task. The first row of «Mi trabajo» is «Inicio», the window's start screen ([Home and search](home.md)).
+- The search box and Ctrl K show once a person has entered ([Home and search](home.md)). The person's card waits for task W-CARD ([#543](https://github.com/BioDecodingLab/pacha/issues/543)), which reads the name and roles from `useSignedInPerson`.
 - Every person sees every group of the sidebar. The rules of frame 73:450 show each role only its own groups: an annotator sees «Mi trabajo», and a coordinator sees all five. Task W-CARD ([#543](https://github.com/BioDecodingLab/pacha/issues/543)) filters the groups by the roles that `useSignedInPerson` gives.
 - The narrow frames show a group «Datos», while the navigation rules of frame 73:450 name «Analizar» and «Modelos»; the code follows the rules frame, for the Figma's reconciliation.
 

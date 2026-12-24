@@ -927,6 +927,12 @@ describe('E4: she lost the role the batch needs', () => {
     expect(
       await screen.findByRole('heading', { level: 2, name: 'Ya no puedes tomar lotes' }),
     ).toBeInTheDocument();
+    // The list was never drawn, so the focus goes to the screen's heading (D-1106).
+    await waitFor(() => {
+      expect(
+        screen.getByRole('heading', { level: 1, name: 'Elige tu próximo lote' }),
+      ).toHaveFocus();
+    });
   });
 });
 

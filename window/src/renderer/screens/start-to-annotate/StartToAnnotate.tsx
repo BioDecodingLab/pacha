@@ -3,17 +3,19 @@
  * annotation canvas on her assignment (UC-01 main flow, step 4 and E1; UC-02 step 2).
  *
  * «Empezar a anotar», on the page of her new assignment, and «Ir a mi lote», in the dialog of
- * the batch that she already holds, both give the assignment to this screen. The window keeps no
- * address for the canvas, so the canvas lives under the row «Anotar» (Figma frame 395:689 draws
- * its trail as «Anotar › Lote … › Secuencia …»). A person who leaves and returns to the row
- * meets the dialog of E1 again, which leads back to her batch. When she ends her batch, «Tomar
- * otro lote» brings her back to «Elige tu próximo lote» (UC-02 V12).
+ * the batch that she already holds, both give the assignment to this screen. The canvas lives
+ * under the row «Anotar» (Figma frame 395:689 draws its trail as «Anotar › Lote … › Secuencia
+ * …»). A person who leaves and returns to the row meets the dialog of E1 again, which leads back
+ * to her batch. «Seguir anotando» of the home opens `#/seguir` instead, which reads the batch
+ * that she holds and starts the canvas at once (UC-51 V1). When she ends her batch, «Tomar otro
+ * lote» brings her back to «Elige tu próximo lote» (UC-02 V12).
  */
 
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import type { components } from '../../../shared/api/schema.ts';
 import { type PersonId, useCurrentPerson } from '../../api/current-person.tsx';
+import { useLocalApi } from '../../api/LocalApiContext.tsx';
 import {
   AnnotateSequence,
   type BatchOfAssignment,
@@ -21,12 +23,17 @@ import {
 import { TEXTS } from '../annotate-sequence/texts.ts';
 import { HandBackDialog } from '../hand-back/HandBackDialog.tsx';
 import type { OpenWork } from '../hand-back/hand-back-view.ts';
+import { HOME } from '../home/texts.ts';
+import { readOpenAssignment } from '../take-a-batch/reading.ts';
 import { TakeABatch, type TakeABatchProps } from '../take-a-batch/TakeABatch.tsx';
 
 type Assignment = components['schemas']['AssignmentSummary'];
 
-/** What the screen takes besides the core: the waits of the take, which tests give 0. */
-export type StartToAnnotateProps = Pick<TakeABatchProps, 'settleMs' | 'retryMs'>;
+/** What the screen takes besides the core. */
+export interface StartToAnnotateProps extends Pick<TakeABatchProps, 'settleMs' | 'retryMs'> {
+  /** Whether the canvas opens at once on the batch that the person already holds. */
+  readonly resume?: boolean | undefined;
+}
 
 /**
  * Gives the batch that the canvas needs for its trail and its paws.
@@ -71,12 +78,32 @@ function Canvas({ annotator, assignment, onTakeAnother, onHandBack }: CanvasProp
 /**
  * Draws the take-a-batch screen, or the canvas once the person has started.
  *
- * @param props - The waits of the take; the window gives none.
+ * @param props - Whether to open the batch that the person holds, as `#/seguir` asks, and the
+ *     waits of the take, which the window gives none of.
  * @returns The screen that the person is on.
  */
-export function StartToAnnotate(props: StartToAnnotateProps): ReactNode {
+export function StartToAnnotate({ resume = false, ...waits }: StartToAnnotateProps): ReactNode {
   const person = useCurrentPerson();
+  const api = useLocalApi();
   const [started, setStarted] = useState<Assignment | undefined>(undefined);
+  const [resuming, setResuming] = useState(resume);
+  // A person who holds no batch, or whose batch the core could not read, meets the take screen,
+  // whose dialog of E1 still leads to a held batch.
+  useEffect(() => {
+    if (!resuming || person === undefined) {
+      return undefined;
+    }
+    let live = true;
+    void readOpenAssignment(api, person, 'annotation').then((assignment) => {
+      if (live) {
+        setStarted(assignment);
+        setResuming(false);
+      }
+    });
+    return () => {
+      live = false;
+    };
+  }, [api, person, resuming]);
   // The dialog of UC-05 stands beside the canvas, which stays as she left it until she hands
   // the batch back (V3).
   const [leaving, setLeaving] = useState<OpenWork | undefined>(undefined);
@@ -85,7 +112,7 @@ export function StartToAnnotate(props: StartToAnnotateProps): ReactNode {
   const [leftBatch, setLeftBatch] = useState(false);
   if (started !== undefined && person !== undefined) {
     // «Tomar otro lote», on the dialog that follows the end of the batch, goes back to the choice
-    // of a batch. «Volver al inicio» waits for the home, which no screen has built (task W3-LINKS).
+    // of a batch. «Volver al inicio» waits for task W3-LINKS (#578), which links it to the home.
     return (
       <>
         <Canvas
@@ -116,5 +143,17 @@ export function StartToAnnotate(props: StartToAnnotateProps): ReactNode {
       </>
     );
   }
-  return <TakeABatch {...props} takeFocus={leftBatch} onStart={setStarted} />;
+  if (resuming && person !== undefined) {
+    return <p role="status">{HOME.resuming}</p>;
+  }
+  return <TakeABatch {...waits} takeFocus={leftBatch} onStart={setStarted} />;
+}
+
+/**
+ * Draws the canvas on the batch that the person holds, the screen of `#/seguir` (UC-51 V1).
+ *
+ * @returns The screen that the person is on.
+ */
+export function ResumeToAnnotate(): ReactNode {
+  return <StartToAnnotate resume />;
 }

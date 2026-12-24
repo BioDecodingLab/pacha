@@ -107,13 +107,11 @@ interface Session {
   close(): Promise<void>;
 }
 
-// Each computer of the journey has its own window and its own data folder. A person whose list
-// of batches the core refuses gets the focus on the first screen's heading (D-1106).
+// Each computer of the journey has its own window and its own data folder.
 async function openWindow(
   folder: string,
   computer: JourneyComputer,
   withKeyboard: boolean,
-  { refused = false }: { readonly refused?: boolean } = {},
 ): Promise<Session> {
   const application = await electron.launch({
     args: ['.'],
@@ -127,14 +125,13 @@ async function openWindow(
     await page.clock.setFixedTime(WINDOW_NOW);
     await page.setViewportSize({ width: 1440, height: 900 });
     await relayToCore(application, computer.origin, computer.key);
-    // The first screen of each window is «Elige tu próximo lote», whose heading the page that
-    // waits for the core does not have. A refused list then moves the focus to the heading, and
-    // the keyboard starts only once that move is done.
-    const heading = page.getByRole('heading', { level: 1, name: 'Elige tu próximo lote' });
-    await expect(heading).toBeVisible({ timeout: CORE_WORK_MS });
-    if (refused) {
-      await expect(heading).toBeFocused({ timeout: CORE_WORK_MS });
-    }
+    // The first screen of each window is «Inicio», whose greeting the page that waits for the
+    // core does not have.
+    const greeting = page.getByRole('heading', {
+      level: 1,
+      name: /^(Hola|Buenos días|Buenas tardes|Buenas noches), /u,
+    });
+    await expect(greeting).toBeVisible({ timeout: CORE_WORK_MS });
     await expectNoViolation(page);
     return {
       page,
@@ -397,8 +394,7 @@ async function readTheFinishedExport({ page, hands }: Session): Promise<void> {
 }
 
 async function journey(folder: string, world: JourneyWorld, withKeyboard: boolean): Promise<void> {
-  // The coordinator and the expert annotate no batch, so the core refuses their list.
-  const office = await openWindow(folder, world.computers.office, withKeyboard, { refused: true });
+  const office = await openWindow(folder, world.computers.office, withKeyboard);
   try {
     await importTheCard(office, world.card);
     await world.run('cut-annotation-batch');
@@ -415,23 +411,21 @@ async function journey(folder: string, world: JourneyWorld, withKeyboard: boolea
   } finally {
     await annotator.close();
   }
-  const expert = await openWindow(folder, world.computers.expert, withKeyboard, { refused: true });
+  const expert = await openWindow(folder, world.computers.expert, withKeyboard);
   try {
     await reviewTheField(expert);
     await world.run('send-the-expert-records');
   } finally {
     await expert.close();
   }
-  const again = await openWindow(folder, world.computers.office, withKeyboard, { refused: true });
+  const again = await openWindow(folder, world.computers.office, withKeyboard);
   try {
     await exportTheDataset(again, world.export);
     await world.run('check-export');
   } finally {
     await again.close();
   }
-  const reopened = await openWindow(folder, world.computers.office, withKeyboard, {
-    refused: true,
-  });
+  const reopened = await openWindow(folder, world.computers.office, withKeyboard);
   try {
     await readTheFinishedExport(reopened);
   } finally {

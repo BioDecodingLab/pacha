@@ -182,18 +182,19 @@ test('the window learns the founder from the core and acts for her, with the key
     await foundWithTheKeyboard(page);
 
     // The founding's end made the window ask again, so her screens open without a restart: the
-    // frame's first screen shows, and it no longer asks who she is. She may take no batch, so the
-    // core refuses her list, and the screen then moves the focus to its heading for a screen
-    // reader (D-1106). The heading already shows while the list loads, so the keyboard starts only
-    // once the heading holds the focus: a later move would take the focus from the skip link.
+    // home shows, and it no longer asks who is at the computer. The core counts the stages of a
+    // coordinator's work by identifier, and the strip writes them in Spanish. The keyboard starts
+    // only once the strip shows, because until then the home is still reading and its content may
+    // move.
+    await expect(page.getByRole('heading', { level: 1, name: 'Hola, Marta' })).toBeVisible({
+      timeout: 30_000,
+    });
     await expect(
-      page.getByRole('heading', { level: 1, name: 'Elige tu próximo lote' }),
+      page.getByRole('list', { name: 'Trabajo por etapa' }).getByText('Lotes abiertos'),
     ).toBeVisible();
     await expect(page.getByText('Falta saber quién eres')).toHaveCount(0);
     await expect(page.getByRole('navigation', { name: 'Navegación principal' })).toBeVisible();
-    await expect(
-      page.getByRole('heading', { level: 1, name: 'Elige tu próximo lote' }),
-    ).toBeFocused();
+    await expectNoViolation(page);
     // Parallel journeys share one display, so the window takes the focus of the system first.
     await page.bringToFront();
     await startAtTheTop(page);
