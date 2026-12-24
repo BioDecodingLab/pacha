@@ -40,6 +40,7 @@ import type { SequenceActions } from './SequenceFooter.tsx';
 import { ACCEPT_ROW, type ShortcutRow, SHORTCUT_ROWS } from './shortcuts.ts';
 import { ShortcutsDialog } from './ShortcutsDialog.tsx';
 import { leftLabel, type SequenceToAnswer, sequencePosition } from './sequence-view.ts';
+import type { OpenWork } from '../hand-back/hand-back-view.ts';
 import { SHORTCUT_TEXTS, TEXTS } from './texts.ts';
 import { useGuide } from './use-guide.ts';
 import { useNextSequence } from './use-next-sequence.ts';
@@ -63,8 +64,13 @@ export interface BatchOfAssignment {
  */
 export interface AnnotateSequenceProps extends Omit<
   SequenceActions,
-  'onDone' | 'onDoubt' | 'onBlank'
+  'onDone' | 'onDoubt' | 'onBlank' | 'onHandBack'
 > {
+  /**
+   * Opens the hand-back of her batch (UC-05) with the sequence she has open, whose work is
+   * unsaved; the footer shows «Devolver el lote» only when the opening screen gives this.
+   */
+  readonly onHandBack?: ((open: OpenWork) => void) | undefined;
   /** The person who annotates. */
   readonly annotator: string;
   /** Her assignment on the batch. */
@@ -85,6 +91,20 @@ export interface AnnotateSequenceProps extends Omit<
 
 // One array for every render without a sequence, so the recompute sees no change of tracks.
 const NO_TRACKS: SequenceToAnswer['tracks'] = [];
+
+// What the canvas holds open: the sequence on screen with its place in the batch, or nothing.
+function openWork(
+  sequence: string | undefined,
+  size: number | undefined,
+  left: Loaded<number>,
+): OpenWork {
+  if (sequence === undefined) {
+    return { kind: 'none' };
+  }
+  const number =
+    size === undefined || left.kind !== 'ready' ? undefined : sequencePosition(size, left.value);
+  return { kind: 'sequence', sequence, number };
+}
 
 /**
  * Draws the canvas of the next sequence of her assignment.
@@ -245,7 +265,13 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
             askAgain();
           }}
           onLater={props.onLater}
-          onHandBack={props.onHandBack}
+          onHandBack={
+            props.onHandBack === undefined
+              ? undefined
+              : () => {
+                  props.onHandBack?.(openWork(shown?.sequence, props.batch?.size, left));
+                }
+          }
         />
       </aside>
       {preparing && noticeSlot !== null ? createPortal(<PreparingBand />, noticeSlot) : null}

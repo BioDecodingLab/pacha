@@ -17,6 +17,8 @@ import { EXCEPTIONS, REVIEW, TRAIL_CRUMB } from '../take-a-batch/texts.ts';
 import { EXPERT, MAIN, OPEN_REVIEW, REVIEW_ASSIGNMENT } from './fixtures.ts';
 import { END_REVIEW_TEXTS, REVIEW_TEXTS, ROUTE_TEXTS } from './review-texts.ts';
 import { ReviewScreen } from './ReviewScreen.tsx';
+import type { FakeLocalApi } from '../../api/fake-local-api.ts';
+import { answeringHandBack, handBackCore, PREVIEW } from '../hand-back/fixtures.ts';
 import { ESCALATED, ReviewRowCore, type ReviewRowSetup } from './row-fixtures.ts';
 
 // Each medium's file is a few invented bytes; jsdom decodes no image, so any bytes serve.
@@ -64,7 +66,7 @@ function RowOfTheTest(): React.ReactNode {
 }
 
 // Mounts the row as the window does, with the sign-in that names the person around the frame.
-function arrange(setup: ReviewRowSetup = {}): ReviewRowCore {
+function arrange(setup: ReviewRowSetup = {}, hand?: FakeLocalApi): ReviewRowCore {
   const core = new ReviewRowCore({ contents: CONTENTS, ...setup });
   const routes = new RouteTable([
     {
@@ -75,9 +77,10 @@ function arrange(setup: ReviewRowSetup = {}): ReviewRowCore {
       Screen: RowOfTheTest,
     },
   ]);
+  const api = hand === undefined ? core : answeringHandBack(core, hand);
   render(
-    <SignInProvider api={core}>
-      <ApplicationFrame routes={routes} api={core} />
+    <SignInProvider api={api}>
+      <ApplicationFrame routes={routes} api={api} />
     </SignInProvider>,
   );
   return core;
@@ -276,5 +279,83 @@ describe('no field waits for her (UC-01 V1)', () => {
     expect(await screen.findByRole('heading', { name: ROUTE_TEXTS.noPersonTitle })).toBeVisible();
 
     expect(core.inputsOf('/annotation/get_next_doubtful_field')).toEqual([]);
+  });
+});
+
+describe('«Devolver el lote» opens the hand-back of the review batch (UC-05 V2)', () => {
+  const button = (): Promise<HTMLElement> =>
+    screen.findByRole('button', { name: 'Devolver el lote' });
+
+  async function openDialog(): Promise<HTMLElement> {
+    await userEvent.click(await button());
+    // The batch code comes from the review screen's facts.
+    return screen.findByRole('dialog', { name: `Devolver ${OPEN_REVIEW.code ?? ''}` });
+  }
+
+  async function handBackIn(dialog: HTMLElement): Promise<void> {
+    await userEvent.click(await within(dialog).findByRole('radio', { name: 'No tengo tiempo' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Devolver el lote' }));
+  }
+
+  it('says that the field on screen is lost, and offers review batches once handed back', async () => {
+    const hand = handBackCore();
+    arrange({ waiting: [MAIN] }, hand);
+    await field();
+    const dialog = await openDialog();
+    expect(await within(dialog).findByText(/^El campo que tienes abierto/u)).toBeVisible();
+
+    await handBackIn(dialog);
+    await userEvent.click(await screen.findByRole('button', { name: 'Elegir otro lote' }));
+
+    expect(await offers()).toBeVisible();
+    expect(hand.calls[0]?.input).toEqual({ holder: EXPERT, assignment: REVIEW_ASSIGNMENT });
+  });
+
+  it('keeps the field as she left it when she goes on with the batch (V3)', async () => {
+    const core = arrange({ waiting: [MAIN] }, handBackCore());
+    await field();
+    await userEvent.click(await screen.findByRole('radio', { name: /^margay/u }));
+    const reads = core.inputsOf('/annotation/get_next_doubtful_field').length;
+    const dialog = await openDialog();
+
+    await userEvent.click(
+      await within(dialog).findByRole('button', { name: 'Seguir con el lote' }),
+    );
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    // The box holds her choice, and the list is closed because the focus left it.
+    expect(screen.getByRole('searchbox')).toHaveValue('Leopardus wiedii · margay');
+    expect(core.inputsOf('/annotation/get_next_doubtful_field')).toHaveLength(reads);
+  });
+
+  it('loses nothing on a field whose answer is saved', async () => {
+    arrange({ waiting: [MAIN] }, handBackCore({ preview: { ...PREVIEW, set_aside: [] } }));
+    await answer();
+
+    const dialog = await openDialog();
+
+    expect(await within(dialog).findByText(/^Nada:/u)).toBeVisible();
+  });
+
+  it('starts the canvas again for a specialist, who takes no batch', async () => {
+    const core = arrange({ roles: ['specialist'], waiting: [MAIN] }, handBackCore());
+    await field();
+    await handBackIn(await openDialog());
+    const reads = core.inputsOf('/annotation/get_next_doubtful_field').length;
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Entendido' }));
+
+    await waitFor(() => {
+      expect(core.inputsOf('/annotation/get_next_doubtful_field').length).toBeGreaterThan(reads);
+    });
+    expect(screen.queryByRole('radiogroup', { name: REVIEW.listName })).toBeNull();
+  });
+
+  it('shows no «Devolver el lote» on a field escalated to her with no batch', async () => {
+    arrange({ waiting: [ESCALATED] }, handBackCore());
+
+    await field();
+
+    expect(screen.queryByRole('button', { name: 'Devolver el lote' })).toBeNull();
   });
 });

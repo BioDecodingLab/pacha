@@ -16,6 +16,7 @@ import { SegmentedControl, SegmentLayout } from '../../components/SegmentedContr
 import { CheckNotice } from '../annotate-sequence/CheckNotice.tsx';
 import { SecondLookDialog } from '../annotate-sequence/SecondLookDialog.tsx';
 import { SequenceFooter } from '../annotate-sequence/SequenceFooter.tsx';
+import type { OpenWork } from '../hand-back/hand-back-view.ts';
 import { useKeys } from '../annotate-sequence/use-keys.ts';
 import {
   ConversationList,
@@ -60,6 +61,11 @@ export interface ReviewPanelProps {
   readonly onNext: () => void;
   /** Tells the screen that she answered this field, so that she can come back to it (V6.2). */
   readonly onAnswered: (shown: ShownField) => void;
+  /**
+   * Opens the hand-back of her review batch (UC-05 V2) with the field she has open; the footer
+   * shows «Devolver el lote» only when the screen gives this.
+   */
+  readonly onHandBack?: ((open: OpenWork) => void) | undefined;
 }
 
 /**
@@ -75,6 +81,7 @@ export function ReviewPanel({
   noticeSlot,
   onNext,
   onAnswered,
+  onHandBack,
 }: ReviewPanelProps): ReactNode {
   const { under, field } = shown;
   const { read, retry } = useFieldInfo(member, field.observation_field);
@@ -180,6 +187,14 @@ export function ReviewPanel({
         saving={answer.save.kind === 'saving' ? 'done' : undefined}
         onDone={facts === undefined ? undefined : act}
         onLater={revealed ? undefined : later}
+        onHandBack={
+          onHandBack === undefined
+            ? undefined
+            : () => {
+                // A field whose answer is saved is nothing that the hand-back loses.
+                onHandBack(revealed ? { kind: 'none' } : { kind: 'field', field: field.field });
+              }
+        }
       />
       {answer.save.kind === 'blocked' ? (
         <CheckNotice text={answer.save.message} slot={noticeSlot} />

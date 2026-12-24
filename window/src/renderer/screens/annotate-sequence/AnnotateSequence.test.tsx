@@ -543,6 +543,31 @@ describe('the fixed footer shows the acts that its handlers give', () => {
     expect(screen.getByRole('button', { name: /Devolver el lote/ })).toBeVisible();
   });
 
+  it.each([
+    ['the sequence without a number while its count is unread', true],
+    ['nothing open before a sequence shows', false],
+  ])('hands the hand-back %s (UC-05 step 1)', async (_case, shows) => {
+    const onHandBack = vi.fn();
+    const core = sequenceCore(CONTENTS).answer('/annotation/count_sequences_left', {
+      outcome: CallOutcome.CoreUnavailable,
+    });
+    if (!shows) {
+      core.answer('/annotation/get_next_sequence', { outcome: CallOutcome.CoreUnavailable });
+    }
+    arrange(core, { onHandBack });
+    if (shows) {
+      await screen.findByRole('img', { name: LINE_1 });
+    }
+
+    await userEvent.click(await screen.findByRole('button', { name: /Devolver el lote/u }));
+
+    expect(onHandBack).toHaveBeenCalledWith(
+      shows
+        ? { kind: 'sequence', sequence: SEQUENCE.sequence, number: undefined }
+        : { kind: 'none' },
+    );
+  });
+
   it('leaves a letter typed in a field as text', async () => {
     const core = arrange(sequenceCore(CONTENTS));
     await screen.findByRole('img', { name: LINE_1 });

@@ -1,0 +1,268 @@
+/*
+ * The hand-back dialog (D-1117). The form is frame 51:2697, 560 px wide with 18 px between its
+ * blocks; the result is frame 545:92357, 520 px and 16 px; the closed assignment is frame
+ * 737:100828, 480 px and 16 px. The states that no frame draws take the form's size. Ink that the
+ * frames draw in «Neutros/tinta 3» takes «Neutros/tinta 2», because tinta 3 reaches no 4.5:1
+ * (D-1106).
+ */
+
+.frame-dialog:has(.hand-back) {
+  width: min(560px, 100%);
+}
+
+.frame-dialog:has(.hand-back--done) {
+  width: min(520px, 100%);
+}
+
+.frame-dialog:has(.hand-back--closed) {
+  width: min(480px, 100%);
+}
+
+.frame-dialog:has(.hand-back--done, .hand-back--closed) .frame-dialog__head {
+  margin-bottom: 16px;
+}
+
+/* Frame 51:2697 inks the arrow of the tile in the warning's ink, and the result's in the ink of
+   the text, which FrameDialog gives by default. */
+.frame-dialog:has(.hand-back:not(.hand-back--done)) .frame-dialog__icon--amber {
+  --dialog-icon-ink: var(--color-estados-aviso-tinta);
+}
+
+.frame-dialog:has(.hand-back) .dialog__description:empty {
+  display: none;
+}
+
+/* Frame 545:92357 centres the title beside its tile, and draws no line above its one button. */
+.frame-dialog:has(.hand-back--done) .frame-dialog__head {
+  align-items: center;
+}
+
+.hand-back--done .hand-back__actions {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.hand-back {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.hand-back--done,
+.hand-back--closed {
+  gap: 16px;
+}
+
+.hand-back p,
+.hand-back h3,
+.hand-back dl,
+.hand-back dd {
+  margin: 0;
+}
+
+.hand-back__text {
+  font: var(--text-cuerpo-14-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.hand-back__text:empty {
+  display: none;
+}
+
+.hand-back__boxes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px;
+}
+
+.hand-back__box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+  padding: 14px;
+  border: 1px solid;
+  border-radius: 12px;
+}
+
+/* The four pale colours of the boxes of frame 51:2697, #F1F8F3, #D3E9DA, #FFF4F1 and #F6D3CA,
+   have no variable, so each one mixes two tokens that keep it pale in both modes (D-1117). */
+.hand-back__box--kept {
+  border-color: color-mix(
+    in srgb,
+    var(--color-estados-exito) 84%,
+    var(--color-estados-exito-medio)
+  );
+  background: color-mix(
+    in srgb,
+    var(--color-estados-exito-tenue) 66%,
+    var(--color-neutros-superficie)
+  );
+}
+
+.hand-back__box--lost {
+  border-color: color-mix(
+    in srgb,
+    var(--color-estados-error-suave) 90%,
+    var(--color-estados-error-tinta)
+  );
+  background: color-mix(
+    in srgb,
+    var(--color-estados-error-suave) 44%,
+    var(--color-neutros-superficie)
+  );
+}
+
+.hand-back__label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font: var(--text-etiqueta-13-negrita);
+}
+
+.hand-back__label svg {
+  width: 16px;
+  height: 16px;
+  color: var(--color-neutros-tinta);
+}
+
+.hand-back__box--kept .hand-back__label {
+  color: var(--color-estados-exito-tinta);
+}
+
+.hand-back__box--lost .hand-back__label {
+  color: var(--color-estados-error-tinta);
+}
+
+.hand-back__count {
+  font: var(--text-titulo-20-extranegrita);
+  color: var(--color-neutros-tinta);
+}
+
+.hand-back__strong {
+  font: var(--text-etiqueta-13-seminegrita);
+  color: var(--color-neutros-tinta);
+}
+
+.hand-back__small {
+  font: var(--text-etiqueta-12-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+/* Frame 51:2697 draws the link in 13 px bold on a line of 16 px. The button stays 24 px high,
+   the smallest target of WCAG 2.2, and its margins give back the difference (D-1106, D-1117). */
+.hand-back__finish .button {
+  --button-icon-size: 14px;
+
+  flex-direction: row-reverse;
+  gap: 6px;
+  min-height: 24px;
+  margin-block: -4px;
+  padding: 4px 0;
+  font: var(--text-etiqueta-13-negrita);
+  line-height: 16px;
+}
+
+.hand-back__finish .button__icon {
+  color: var(--color-neutros-tinta);
+}
+
+/* Frames 51:2697 and 545:92357 draw the icon of their warnings 18 px wide. */
+.hand-back .notice__icon,
+.hand-back__closed > svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* The box of frame 737:100828, with the line that the design system names for information. */
+.hand-back__closed {
+  display: flex;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--color-estados-informacion-linea);
+  border-radius: 12px;
+  font: var(--text-cuerpo-14-regular);
+  color: var(--color-estados-informacion-tinta);
+  background: var(--color-estados-informacion-suave);
+}
+
+.hand-back__closed > svg {
+  flex: none;
+}
+
+.hand-back--closed .hand-back__text {
+  color: var(--color-neutros-tinta);
+}
+
+.hand-back--closed .hand-back__actions {
+  justify-content: flex-start;
+}
+
+/* Frame 51:2697 sets the question, its chips and the note 12 px apart, and the label of the note
+   6 px above its field (D-1117). */
+.hand-back__reason,
+.hand-back__field {
+  display: flex;
+  flex-direction: column;
+}
+
+.hand-back__reason {
+  gap: 12px;
+}
+
+.hand-back__field {
+  gap: 6px;
+}
+
+.hand-back__question {
+  font: var(--text-etiqueta-13-seminegrita);
+  color: var(--color-neutros-tinta);
+}
+
+.hand-back__note {
+  padding: 11px 14px;
+  border: 1.5px solid var(--color-neutros-tinta-2);
+  border-radius: 12px;
+  font: var(--text-cuerpo-15-regular);
+  color: var(--color-neutros-tinta);
+  background: var(--color-neutros-superficie);
+  resize: vertical;
+}
+
+.hand-back__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: flex-end;
+  padding-top: 18px;
+  border-top: 1px solid var(--color-neutros-linea);
+}
+
+.hand-back__quit .button {
+  color: var(--color-estados-error-tinta);
+}
+
+.hand-back__figures {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.hand-back__figure {
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 2px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--color-neutros-superficie-2);
+}
+
+.hand-back__figure dd {
+  font: var(--text-titulo-20-extranegrita);
+  color: var(--color-neutros-tinta);
+}
+
+.hand-back__figure dt {
+  font: var(--text-etiqueta-12-regular);
+  color: var(--color-neutros-tinta-2);
+}

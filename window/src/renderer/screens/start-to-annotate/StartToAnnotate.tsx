@@ -19,6 +19,8 @@ import {
   type BatchOfAssignment,
 } from '../annotate-sequence/AnnotateSequence.tsx';
 import { TEXTS } from '../annotate-sequence/texts.ts';
+import { HandBackDialog } from '../hand-back/HandBackDialog.tsx';
+import type { OpenWork } from '../hand-back/hand-back-view.ts';
 import { TakeABatch, type TakeABatchProps } from '../take-a-batch/TakeABatch.tsx';
 
 type Assignment = components['schemas']['AssignmentSummary'];
@@ -41,13 +43,14 @@ interface CanvasProps {
   readonly annotator: PersonId;
   readonly assignment: Assignment;
   readonly onTakeAnother: () => void;
+  readonly onHandBack: (open: OpenWork) => void;
 }
 
 // The canvas takes the focus when it replaces the page, because the button that the person
 // pressed leaves with the page and the focus would fall to the top of the window. Her letter keys
 // then work at once, and her next Tab reaches the first control (WCAG 2.2, criterion 2.4.3).
 // The wrapper draws no box, so the canvas keeps the height that the frame gives it.
-function Canvas({ annotator, assignment, onTakeAnother }: CanvasProps): ReactNode {
+function Canvas({ annotator, assignment, onTakeAnother, onHandBack }: CanvasProps): ReactNode {
   const wrapper = useRef<HTMLDivElement>(null);
   useEffect(() => {
     wrapper.current?.querySelector<HTMLElement>(`[aria-label="${TEXTS.screenLabel}"]`)?.focus();
@@ -59,6 +62,7 @@ function Canvas({ annotator, assignment, onTakeAnother }: CanvasProps): ReactNod
         assignment={assignment.assignment}
         batch={batchOf(assignment)}
         onTakeAnother={onTakeAnother}
+        onHandBack={onHandBack}
       />
     </div>
   );
@@ -73,18 +77,44 @@ function Canvas({ annotator, assignment, onTakeAnother }: CanvasProps): ReactNod
 export function StartToAnnotate(props: StartToAnnotateProps): ReactNode {
   const person = useCurrentPerson();
   const [started, setStarted] = useState<Assignment | undefined>(undefined);
+  // The dialog of UC-05 stands beside the canvas, which stays as she left it until she hands
+  // the batch back (V3).
+  const [leaving, setLeaving] = useState<OpenWork | undefined>(undefined);
+  // After a closed assignment the canvas and the button that held the focus leave with it, so the
+  // title of the take screen takes the focus (WCAG 2.2, criterion 2.4.3).
+  const [leftBatch, setLeftBatch] = useState(false);
   if (started !== undefined && person !== undefined) {
     // «Tomar otro lote», on the dialog that follows the end of the batch, goes back to the choice
     // of a batch. «Volver al inicio» waits for the home, which no screen has built (task W3-LINKS).
     return (
-      <Canvas
-        annotator={person}
-        assignment={started}
-        onTakeAnother={() => {
-          setStarted(undefined);
-        }}
-      />
+      <>
+        <Canvas
+          annotator={person}
+          assignment={started}
+          onTakeAnother={() => {
+            setStarted(undefined);
+          }}
+          onHandBack={setLeaving}
+        />
+        {leaving === undefined ? null : (
+          <HandBackDialog
+            holder={person}
+            assignment={started.assignment}
+            code={started.code ?? undefined}
+            kind="annotation"
+            open={leaving}
+            onWithdraw={() => {
+              setLeaving(undefined);
+            }}
+            onLeave={() => {
+              setLeaving(undefined);
+              setLeftBatch(true);
+              setStarted(undefined);
+            }}
+          />
+        )}
+      </>
     );
   }
-  return <TakeABatch {...props} onStart={setStarted} />;
+  return <TakeABatch {...props} takeFocus={leftBatch} onStart={setStarted} />;
 }

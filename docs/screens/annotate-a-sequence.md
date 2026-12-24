@@ -235,7 +235,7 @@ Each tool changes only what she sees; the stored media stay as the camera took t
 | Igualar las fotos de noche | The level stretch, measured on a sample of 64 by 64 points of the shown medium. | |
 | Velocidad | A clip plays at 0,25× to 4×, and every clip she opens keeps her speed. | |
 
-Each tool of the rail says what it is for in a tooltip, which opens on keyboard focus and on hover. The screen owns «Listo, siguiente» (A), «Duda» (D) and «No hay animal» (B), which change her answer. The opening screen gives «Luego» and «Devolver el lote», and the footer shows each act only when its handler exists, since the tasks that set a sequence aside and hand the batch back come later. While a sequence is still prepared, the screen gives «Luego» itself (UC-02 E7).
+Each tool of the rail says what it is for in a tooltip, which opens on keyboard focus and on hover. The screen owns «Listo, siguiente» (A), «Duda» (D) and «No hay animal» (B), which change her answer. The opening screen gives «Luego» and «Devolver el lote», and the footer shows each act only when its handler exists. «Devolver el lote» opens [the hand-back](hand-back-a-batch.md), while «Luego» waits for the task that sets a sequence aside. While a sequence is still prepared, the screen gives «Luego» itself (UC-02 E7).
 
 The letter keys Z, C, A, D and B work only while the focus sits inside the screen, and a click anywhere on the screen puts it there. A letter pressed in the sidebar or the top bar therefore does nothing, as WCAG 2.2 criterion 2.1.4 asks of a shortcut of one letter ([D-1106](../decisions.md#rules-of-the-code)). A letter typed in a text field stays text.
 
