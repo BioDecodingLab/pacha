@@ -5190,6 +5190,43 @@ class SequenceView(ReadOnlyView):
         return readings
 
 
+GENERALISED_KM: Final = 1
+"""About how many kilometres a station's position is rounded to inside PACHA (D-672, D-874)."""
+PROTECTED_KM: Final = 11
+"""About how many kilometres a protected station's position is rounded to (D-672, D-949)."""
+
+# The stations where the media that carry a species' namings stand now. A medium carries a naming
+# when it sat in the sequence at the naming or came there later, and it stands where its latest
+# placement says. pacha.field_register.station_protection derives the protection by the same rules.
+_STATIONS_OF_A_SPECIES: Final = """
+WITH RECURSIVE leading(species) AS (
+  SELECT ?
+  UNION
+  SELECT earlier.species
+  FROM leading JOIN species_version AS earlier ON earlier.merged_into = leading.species
+)
+SELECT DISTINCT station.code, station.protected_since IS NOT NULL
+FROM species_naming AS naming
+JOIN medium_placement AS member ON member.sequence = naming.sequence
+JOIN medium_placement AS stay ON stay.medium = member.medium
+JOIN deployment ON deployment.id = stay.deployment
+JOIN station ON station.id = deployment.station
+WHERE naming.species IN (SELECT species FROM leading)
+  AND station.generalised_position IS NOT NULL
+  AND NOT EXISTS (
+    SELECT 1 FROM medium_placement AS later
+    WHERE later.medium = member.medium AND later.since <= naming.named_at
+      AND (later.since, later.record) > (member.since, member.record)
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM medium_placement AS later
+    WHERE later.medium = stay.medium
+      AND (later.since, later.record) > (stay.since, stay.record)
+  )
+ORDER BY station.code
+"""
+
+
 class StationView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
@@ -5213,11 +5250,30 @@ class StationView(ReadOnlyView):
         return frozenset(StationId(UUID(str(station))) for (station,) in rows)
 
     def positions_under(self, species: SpeciesId) -> list[StationPositionChange]:
-        """Reads data that another module offers through this read-only view.
+        """List the stations that a species would protect if its mark as sensitive started now.
+
+        The stations are those where a medium stands now whose sequence an answer or a guess gave
+        the species, or a species that a merge turned into it (D-949, UC-43 V3.2). A station
+        without a position shows none to anyone, so it stays out.
 
         Steps that call it: get_rule_preview 4.
+
+        Args:
+            species: The species.
+
+        Returns:
+            Each station by its code, in the order of the codes, with the precision of its position
+            inside PACHA now, about 1 or 11 km, and under the mark, always about 11 km.
         """
-        raise NotImplementedError
+        rows = self._owner_file.rows(_STATIONS_OF_A_SPECIES, (str(species),))
+        return [
+            StationPositionChange(
+                station=str(code),
+                from_km=PROTECTED_KM if protected else GENERALISED_KM,
+                to_km=PROTECTED_KM,
+            )
+            for code, protected in rows
+        ]
 
     def find_stations(self, scope: RetrainingScopeChoice) -> "set[StationView]":
         """Reads data that another module offers through this read-only view.

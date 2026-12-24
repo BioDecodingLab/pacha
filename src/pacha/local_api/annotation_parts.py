@@ -20,7 +20,7 @@ from pacha.local_api.handing_outbox import HandingOutbox
 from pacha.local_api.media_parts import media_view
 from pacha.media.adapters import MEDIA_STORE_FOLDER
 from pacha.shared_kernel.files import Module
-from pacha.shared_kernel.views import ModelsView, OwnerFile, TimeLimitView
+from pacha.shared_kernel.views import ModelsView, OwnerFile, StationView, TimeLimitView
 from pacha.synchronisation.adapters.lock_marks import LockMarkFiles
 
 
@@ -62,6 +62,9 @@ def annotation_wiring(parts: ComposedModule) -> Annotation:
         # The ranking reads the current models and their stored results from Models' own file,
         # opened read-only (D-868, D-1057).
         models=ModelsView(OwnerFile.of(parts.folder, Module.MODELS)),
+        # The preview of a rule's effect names the stations that a species would protect, which the
+        # Field register's file holds, opened read-only (UC-37 main.2, D-1038, D-1057).
+        stations=StationView(OwnerFile.of(parts.folder, Module.FIELD_REGISTER)),
         # The consensus rule gives a batch's limit, and the tasks that derive the state of a
         # field serve it. Until then no limit is known, so no take is refused for one (D-901).
         limits=None,

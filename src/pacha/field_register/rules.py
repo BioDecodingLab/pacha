@@ -667,12 +667,6 @@ def written_since(record: RecordId | None, restore: RecordId) -> bool:
 PROTECTED_DECIMALS: Final = 1
 """Decimal places of a protected station's position: 0.1 degree is about 11 km (D-672, D-949)."""
 
-GENERALISED_KM: Final = 1.0
-"""The precision, in kilometres, of an area drawn from generalised positions (D-672)."""
-
-PROTECTED_KM: Final = 11.0
-"""The precision, in kilometres, of an area that holds a protected station (D-672, D-949)."""
-
 RESTORED_NAME_SUFFIX: Final = " (restaurada)"
 """What a restore proposes to add to a survey's name when a live survey holds it (D-674).
 

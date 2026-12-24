@@ -221,6 +221,12 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "known_species" (\n'
+            "  -- FieldValueId: the species, a value of its field\n"
+            '  "species" TEXT NOT NULL PRIMARY KEY\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "locality" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the Locality\n'
             '  "number" INTEGER NOT NULL, -- int\n'
@@ -307,9 +313,45 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "rule_version" (\n'
+            '  "record" TEXT NOT NULL PRIMARY KEY, -- RecordId: the version\'s record\n'
+            "  -- RuleVersionNumber: the version that it replaces\n"
+            '  "replaces" INTEGER NOT NULL,\n'
+            '  "arrived_at" TEXT NOT NULL -- DateTime: when it arrived and began to rule\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "sensitive_sighting" (\n'
             '  "sequence" TEXT NOT NULL PRIMARY KEY, -- SequenceId\n'
-            '  "since" TEXT NOT NULL -- DateTime (D-371): its first such answer or guess\n'
+            '  "since" TEXT NOT NULL -- DateTime (D-371): its first such guess\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "species_mark" (\n'
+            '  "record" TEXT NOT NULL, -- RecordId: the version or the setting that marks it\n'
+            '  "species" TEXT NOT NULL, -- FieldValueId\n'
+            '  "starts" TEXT NOT NULL, -- DateTime: that record\'s arrival\n'
+            '  "ends" TEXT, -- Optional[DateTime]: the next version\'s arrival\n'
+            '  PRIMARY KEY ("record", "species")\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "species_naming" (\n'
+            '  "species" TEXT NOT NULL, -- FieldValueId: the species named\n'
+            '  "sequence" TEXT NOT NULL, -- SequenceId\n'
+            '  "named_at" TEXT NOT NULL, -- DateTime (D-371): its first such answer or guess\n'
+            '  "protects_from" TEXT, -- Optional[DateTime]: NULL while it protects nothing\n'
+            '  PRIMARY KEY ("species", "sequence")\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "species_version" (\n'
+            '  "record" TEXT NOT NULL PRIMARY KEY, -- RecordId: the version\'s record\n'
+            '  "species" TEXT NOT NULL, -- FieldValueId: the species that it changes\n'
+            '  "supersedes" TEXT NOT NULL, -- RecordId: the version that it replaces\n'
+            '  "replaced_by" TEXT NOT NULL, -- JSON: every species that replaced it so far\n'
+            '  "merged_into" TEXT, -- Optional[FieldValueId]: the one that a merge adds\n'
+            '  "arrived_at" TEXT NOT NULL -- DateTime: when it arrived\n'
             ") STRICT"
         ),
         (
@@ -415,6 +457,11 @@ TABLES: Final = Tables(
         ('CREATE INDEX "period_without_work_by_found_at"\n  ON "period_without_work" ("found_at")'),
         ('CREATE INDEX "purpose_by_name"\n  ON "purpose" ("name")'),
         ('CREATE INDEX "purpose_visits_by_visit"\n  ON "purpose_visits" ("visit")'),
+        ('CREATE INDEX "species_mark_by_species"\n  ON "species_mark" ("species")'),
+        ('CREATE INDEX "species_naming_by_protects_from"\n  ON "species_naming" ("protects_from")'),
+        ('CREATE INDEX "species_naming_by_sequence"\n  ON "species_naming" ("sequence")'),
+        ('CREATE INDEX "species_version_by_merged_into"\n  ON "species_version" ("merged_into")'),
+        ('CREATE INDEX "species_version_by_species"\n  ON "species_version" ("species")'),
         ('CREATE INDEX "station_by_habitat"\n  ON "station" ("habitat")'),
         ('CREATE INDEX "station_by_locality"\n  ON "station" ("locality")'),
         (
@@ -712,6 +759,17 @@ class KeptAnswerRow(peewee.Model):
         table_name = "kept_answer"
 
 
+class KnownSpeciesRow(peewee.Model):
+    """One row of the table known_species, which keeps one species of the list (D-949)."""
+
+    species = peewee.TextField(primary_key=True)
+
+    class Meta:
+        """The table that the model maps."""
+
+        table_name = "known_species"
+
+
 class LocalityRow(peewee.Model):
     """One row of the table locality, which keeps one Locality."""
 
@@ -854,8 +912,21 @@ class PurposeVisitsRow(peewee.Model):
         primary_key = peewee.CompositeKey("purpose", "visit")
 
 
+class RuleVersionRow(peewee.Model):
+    """One row of the table rule_version, which keeps one counted version of the rule (D-698)."""
+
+    record = peewee.TextField(primary_key=True)
+    replaces = peewee.IntegerField()
+    arrived_at = peewee.TextField()
+
+    class Meta:
+        """The table that the model maps."""
+
+        table_name = "rule_version"
+
+
 class SensitiveSightingRow(peewee.Model):
-    """One row of the table sensitive_sighting, which keeps one sensitive sighting (D-949)."""
+    """One row of the table sensitive_sighting, which keeps one guess flagged sensitive (D-949)."""
 
     sequence = peewee.TextField(primary_key=True)
     since = peewee.TextField()
@@ -864,6 +935,52 @@ class SensitiveSightingRow(peewee.Model):
         """The table that the model maps."""
 
         table_name = "sensitive_sighting"
+
+
+class SpeciesMarkRow(peewee.Model):
+    """One row of the table species_mark, which keeps one period of a sensitive species (D-949)."""
+
+    record = peewee.TextField()
+    species = peewee.TextField()
+    starts = peewee.TextField()
+    ends = peewee.TextField(null=True)
+
+    class Meta:
+        """The table that the model maps."""
+
+        table_name = "species_mark"
+        primary_key = peewee.CompositeKey("record", "species")
+
+
+class SpeciesNamingRow(peewee.Model):
+    """One row of the table species_naming, which keeps one species of a sequence (D-949)."""
+
+    species = peewee.TextField()
+    sequence = peewee.TextField()
+    named_at = peewee.TextField()
+    protects_from = peewee.TextField(null=True)
+
+    class Meta:
+        """The table that the model maps."""
+
+        table_name = "species_naming"
+        primary_key = peewee.CompositeKey("species", "sequence")
+
+
+class SpeciesVersionRow(peewee.Model):
+    """One row of the table species_version, which keeps one later version of a species (D-370)."""
+
+    record = peewee.TextField(primary_key=True)
+    species = peewee.TextField()
+    supersedes = peewee.TextField()
+    replaced_by = peewee.TextField()
+    merged_into = peewee.TextField(null=True)
+    arrived_at = peewee.TextField()
+
+    class Meta:
+        """The table that the model maps."""
+
+        table_name = "species_version"
 
 
 class StationRow(peewee.Model):
@@ -968,6 +1085,7 @@ ROWS: Final[tuple[type[peewee.Model], ...]] = (
     FailedCardRow,
     HabitatRow,
     KeptAnswerRow,
+    KnownSpeciesRow,
     LocalityRow,
     LostBackupPlaceRow,
     MappedQuestionRow,
@@ -978,7 +1096,11 @@ ROWS: Final[tuple[type[peewee.Model], ...]] = (
     PeriodWithoutWorkRow,
     PurposeRow,
     PurposeVisitsRow,
+    RuleVersionRow,
     SensitiveSightingRow,
+    SpeciesMarkRow,
+    SpeciesNamingRow,
+    SpeciesVersionRow,
     StationRow,
     SurveyRow,
     SurveyDeploymentsRow,

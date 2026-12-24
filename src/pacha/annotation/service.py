@@ -319,6 +319,7 @@ from pacha.annotation.ports import (
     Outbox,
     PartitionReads,
     PeopleReads,
+    StationReads,
     TimeLimitReads,
 )
 from pacha.annotation.private_data import refusal_for
@@ -1234,6 +1235,7 @@ class Annotation:
         backups: BackupPort | None = None,
         experts: ExpertsInForce | None = None,
         field_uses: FieldUses | None = None,
+        stations: StationReads | None = None,
     ) -> None:
         """Wire the service to the module's file and to the outside services it uses.
 
@@ -1270,6 +1272,8 @@ class Annotation:
                 waiting undoing waives an absent expert, as the subscriber does (D-273).
             field_uses: The other modules' uses of a field, which the warning before a
                 restriction (UC-43 E8) and the count of proposals (UC-43 E2) read.
+            stations: The stations that a sensitive species would protect, which the preview of a
+                rule's effect names (UC-37 main.2).
         """
         self._own = own
         self._outbox = outbox
@@ -1288,6 +1292,7 @@ class Annotation:
         self._backups = backups
         self._experts = experts
         self._field_uses = field_uses
+        self._stations = stations
         # The record of the field's version that each person read last, so that
         # update_observation_field can tell that someone else saved the field since (UC-43 E4).
         # The contract gives the operation no argument that carries the version, so the service
@@ -17836,6 +17841,7 @@ class Annotation:
                 parameters,
                 self._clock.now(),
                 self._need(self._people, "the people view").display_name_of,
+                positions_under=self._need(self._stations, "the station view").positions_under,
             ),
         )
 

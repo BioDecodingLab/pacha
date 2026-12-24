@@ -1,19 +1,21 @@
 """The scenario binding of UC-37, Configure the consensus rule.
 
-Flows V1, E1, E2 and E4 run through the queries of the rule page and the command that signs a
+Flows V1, E1, E2, E4 and E5 run through the queries of the rule page and the command that signs a
 version.
 Each other flow reports pending with the work it waits for, in the table _WAITING; the coder of
 that work replaces its entry with the flow's steps.
 
 The world founds an organisation in a file of its own, so version 1 of the rule is in force, and
 lands each signed version as the cloud store would (tests/support/rule_contract.py). Answered
-fields and held batches come from tests/support/rule_fields.py.
+fields and held batches come from tests/support/rule_fields.py. The stations of flow E5 stand in
+the Field register's own file beside Annotation's (tests/support/register_beside.py). What PACHA
+says in E5 is text of the rule page, so each step checks the fact that the text states.
 """
 
 import datetime as dt
 import re
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -21,15 +23,20 @@ from typing import Final, NoReturn, Self
 
 import pytest
 
-from pacha.annotation.errors import RuleChangedMeanwhile
+from pacha.annotation.errors import RuleChangedMeanwhile, SensitiveSpeciesStaysSensitive
+from pacha.field_register.tables import StationRow
+from pacha.publication.places import rounded
 from pacha.shared_kernel.dtos import (
     FeasibilityWarning,
     NumberFieldLimits,
+    Position,
     RangeViolation,
     RuleParameters,
     RulePreview,
+    SpeciesThreat,
+    StationPositionChange,
 )
-from pacha.shared_kernel.enumerations import FeasibilityKind, FinalityCase, Role
+from pacha.shared_kernel.enumerations import FeasibilityKind, FinalityCase, Role, ThreatCategory
 from pacha.shared_kernel.identifiers import (
     FieldValueId,
     ObservationFieldId,
@@ -38,7 +45,7 @@ from pacha.shared_kernel.identifiers import (
     SpeciesId,
 )
 from tests.acceptance.steps.scenario import PENDING, Step
-from tests.support.annotation import PartitionWorld
+from tests.support.register_beside import RegisterBeside
 from tests.support.rule_contract import RuleScene, bare_parameters
 from tests.support.rule_fields import AnsweredFields
 from tests.support.take import Scene
@@ -47,10 +54,10 @@ _WAITING: Final = {
     "main": "the boxes that a change makes appear, which the effect's boxes_changing leaves"
     " empty until a task builds the box vote, and a list in the effect of the fields that go to"
     " the experts with their reason, which RuleEffect lacks",
-    "V2": "the station view's positions_under, which gives the stations whose position changes",
+    "V2": "the coordinators' notice of the proposal, the authors' notice of the reopened fields,"
+    " and the reason «Especie sensible» in the effect, which FieldEffect lacks",
     "V3": "the coordinators' notice of a proposal, which the Desktop shell's notices give",
     "E3": "two computers of one coordinator in one exchange world, and the shell's notice",
-    "E5": "the station view's positions_under, which says which stations stay protected",
 }
 """Each flow that does not run yet, with the work it waits for."""
 
@@ -59,10 +66,11 @@ _ILSE_SIGNS_AT: Final = dt.time(9, 12)
 
 
 @dataclass
-class RuleWorld:
+class RuleWorld:  # pylint: disable=too-many-instance-attributes  # One field per part that a flow sets.
     """A founded organisation whose coordinators set the rule.
 
     Attributes:
+        beside: The Field register beside Annotation, which holds the stations of flow E5.
         scene: The founded organisation, whose founder is Greta.
         entered: The values Greta has entered and not signed.
         refused: The refusal of Greta's last confirmation, if one was refused.
@@ -70,8 +78,10 @@ class RuleWorld:
         names: Each person of the scenario by her name.
         held: The codes of the batches that the scenario's annotators hold.
         before: The digest of the state before Greta's last change was previewed.
+        bear: The Andean bear of flow E5, once the species table lists it.
     """
 
+    beside: RegisterBeside
     scene: RuleScene
     entered: RuleParameters = field(default_factory=bare_parameters)
     refused: Exception | None = None
@@ -79,6 +89,7 @@ class RuleWorld:
     names: dict[str, PersonId] = field(default_factory=dict)
     held: list[str] = field(default_factory=list)
     before: bytes = b""
+    bear: SpeciesThreat | None = None
 
     @classmethod
     @contextmanager
@@ -91,12 +102,12 @@ class RuleWorld:
         Yields:
             The world.
         """
-        with PartitionWorld.open(folder) as world:
-            scene = RuleScene.found(world)
-            world.people.names[scene.coordinator] = "Greta"
-            yield cls(scene, names={"Greta": scene.coordinator})
+        with RegisterBeside.open(folder) as beside:
+            scene = beside.rule
+            scene.world.people.names[scene.coordinator] = "Greta"
+            yield cls(beside, scene, names={"Greta": scene.coordinator})
 
-    def given(self, step: Step) -> None:  # noqa: C901  # pylint: disable=too-many-branches  # One branch per Given step of the flows.
+    def given(self, step: Step) -> None:  # noqa: C901, PLR0912  # pylint: disable=too-many-branches  # One branch per Given step of the flows.
         """Build the state that a Given step states.
 
         Args:
@@ -104,6 +115,9 @@ class RuleWorld:
         """
         self._runs(step)
         text = step.text
+        if text in self._bear_acts():
+            self._bear_acts()[text]()
+            return
         if text == "the target confidence 0.95 is in force":
             return
         if version := re.fullmatch(r"version (\d+) of the consensus rule is in force(.*)", text):
@@ -141,7 +155,7 @@ class RuleWorld:
         else:
             self._unknown(step)
 
-    def when(self, step: Step) -> None:  # noqa: C901  # pylint: disable=too-many-branches  # One branch per When step of the flows.
+    def when(self, step: Step) -> None:  # noqa: C901, PLR0912  # pylint: disable=too-many-branches  # One branch per When step of the flows.
         """Carry out the act that a When step states, through the service layer.
 
         Args:
@@ -150,7 +164,9 @@ class RuleWorld:
         self._runs(step)
         text = step.text
         service = self.scene.world.service
-        if raised := re.fullmatch(
+        if text in self._bear_acts():
+            self._bear_acts()[text]()
+        elif raised := re.fullmatch(
             r"Greta, a coordinator, raises the minimum of agreeing people (?:from 3 )?to (\d+)",
             text,
         ):
@@ -213,6 +229,8 @@ class RuleWorld:
         text = step.text
         coordinator = self.scene.coordinator
         service = self.scene.world.service
+        if step.flow == "E5":
+            return self._bear_stays(step)
         if text.startswith("PACHA says that the target must lie between"):
             return self._violation("ordinary_target") == "0.51 to 0.995"
         if text.startswith("PACHA says that the minimum must lie between"):
@@ -348,6 +366,90 @@ class RuleWorld:
         for _ in range(12):
             fields.answered((self.names["Nadia"], self.names["Iker"]))
         self._enter(sensitive_species=self.entered.sensitive_species | {self.scene.species})
+
+    def _bear_acts(self) -> dict[str, Callable[[], None]]:
+        """Give the act of each Given and When step of flow E5."""
+        return {
+            "the species table lists the Andean bear as vulnerable on the IUCN list": (
+                self._listed_bear
+            ),
+            "the Andean bear is a sensitive species": self._sensitive_bear_at_two_stations,
+            "Greta, a coordinator, tries to remove the Andean bear from the sensitive species": (
+                self._remove_the_bear
+            ),
+        }
+
+    def _listed_bear(self) -> None:
+        species, record = self.scene.species_value("Tremarctos inventus")
+        self.scene.world.arrive(record)
+        self.bear = SpeciesThreat(
+            species=species, iucn=ThreatCategory.VULNERABLE, national=None, sensitive=True
+        )
+
+    def _sensitive_bear_at_two_stations(self) -> None:
+        # Version 2 marks the bear, which an answer then names at CAM06. The answer at CAM30 names a
+        # species without a mark, as an answer about the bear would if the bear lost its own.
+        bear = self._bear()
+        self._land(
+            1,
+            self.scene.coordinator,
+            {"threat_categories": (bear,), "sensitive_species": frozenset({bear.species})},
+        )
+        self.beside.carry()
+        for code, species in (("CAM06", bear.species), ("CAM30", self.scene.species)):
+            self.beside.station(code)
+            self.beside.answer(code, species)
+        self.beside.carry()
+
+    def _remove_the_bear(self) -> None:
+        service = self.scene.world.service
+        in_force = service.get_consensus_rule(self.scene.coordinator)
+        without = in_force.parameters.model_copy(update={"sensitive_species": frozenset()})
+        try:
+            service.update_consensus_rule(self.scene.coordinator, in_force.version, without)
+        except SensitiveSpeciesStaysSensitive as refusal:
+            self.refused = refusal
+
+    def _bear_stays(self, step: Step) -> bool:
+        # Each sentence of the rule page is checked as the fact that it states (texts.ts, «stays»).
+        bear = self._bear()
+        coordinator = self.scene.coordinator
+        service, stations = self.scene.world.service, self.scene.world.stations
+        in_force = service.get_consensus_rule(coordinator)
+        exact = [row.position for row in self.beside.register.rows(StationRow)]
+        exported = {rounded(Position.model_validate_json(each)) for each in exact if each}
+        facts = {
+            "PACHA keeps the Andean bear sensitive and says why": (
+                isinstance(self.refused, SensitiveSpeciesStaysSensitive)
+                and service.get_species_threat(coordinator, bear.species) == bear
+            ),
+            "PACHA says that the bear's stations already protected stay protected": (
+                stations.positions_under(bear.species)
+                == [StationPositionChange(station="CAM06", from_km=11, to_km=11)]
+            ),
+            "PACHA says that a station where the bear is answered or guessed from now on would be"
+            " shown inside PACHA at about 1 km instead of about 11 km to members other than"
+            " coordinators": (
+                stations.positions_under(self.scene.species)
+                == [StationPositionChange(station="CAM30", from_km=1, to_km=11)]
+            ),
+            # No act shows a hidden place again, so the bear's station is still the protected one.
+            "PACHA says that a position that has leaked cannot be recalled": (
+                set(self.beside.protected()) == {"CAM06"}
+            ),
+            "every file that leaves PACHA shows every station at about 11 km": (
+                len(exact) == 2 and exported == {Position(latitude=-0.7, longitude=-78.3)}
+            ),
+            "the sensitive species do not change": (
+                (in_force.version, in_force.parameters.sensitive_species)
+                == (2, frozenset({bear.species}))
+            ),
+        }
+        return facts[step.text] if step.text in facts else self._unknown(step)
+
+    def _bear(self) -> SpeciesThreat:
+        assert self.bear is not None, "the species table lists no bear yet"
+        return self.bear
 
     def _previewed(self) -> RulePreview:
         return self.scene.world.service.get_rule_preview(self.scene.coordinator, self.entered)

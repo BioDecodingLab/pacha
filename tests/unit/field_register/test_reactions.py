@@ -12,21 +12,25 @@ import typing
 from pathlib import Path
 
 import pytest
+from pydantic import JsonValue
 
 from pacha.field_register.reactions import WorkedWithoutData, worked_without_data
-from pacha.field_register.tables import SensitiveSightingRow
+from pacha.field_register.tables import SpeciesNamingRow
 from pacha.shared_kernel.enumerations import CardProblem, DeploymentState, FileState
 from pacha.shared_kernel.identifiers import CardId
 from pacha.shared_kernel.records import Verdict
 from pacha.shared_kernel.values import Interval
 from tests.support.bus import arrival
 from tests.support.field_register_reactions import (
+    DEER,
+    PACA,
     Placed,
     Scene,
     at,
     card,
     copy,
     failure,
+    guess,
     hand,
     ident,
     ingested,
@@ -34,6 +38,7 @@ from tests.support.field_register_reactions import (
     medium,
     place_lost,
     protected_since,
+    record,
     sighting,
     state_of,
     station_corrected,
@@ -251,14 +256,32 @@ def test_station_is_protected_from_the_first_answer_or_guess(tmp_path: Path) -> 
         assert protected_since(world, world.station_of(first)) == at(20)
 
 
-def test_sighting_without_a_sensitive_species_protects_nothing(tmp_path: Path) -> None:
+def test_a_guess_flagged_as_sensitive_protects_whatever_the_rule_marks(tmp_path: Path) -> None:
+    with Scene.open(tmp_path) as scene:
+        world, first, second = scene.world, scene.first, scene.second
+        hand(world, medium(world, 1, Placed(first, sequence=40), 1))
+        hand(world, medium(world, 2, Placed(second, sequence=41), 1))
+
+        hand(world, guess(world, 40, 30, None, flagged=1), guess(world, 40, 20, DEER, flagged=1))
+        hand(world, guess(world, 41, 20, DEER))
+
+        stations = (world.station_of(first), world.station_of(second))
+        assert tuple(protected_since(world, s) for s in stations) == (at(20), None)
+
+
+@pytest.mark.parametrize(
+    "named", [{"value": str(PACA)}, {"names_sensitive_species": 1}], ids=["value", "flag"]
+)
+def test_a_guess_protects_by_the_one_key_that_its_writer_gives(
+    tmp_path: Path, named: dict[str, JsonValue]
+) -> None:
     with Scene.open(tmp_path) as scene:
         world, first = scene.world, scene.first
         hand(world, medium(world, 1, Placed(first, sequence=40), 1))
 
-        hand(world, sighting(world, 40, 20, sensitive=0))
+        hand(world, record(world, "Proposal", {"sequence": str(ident(40)), **named}, 20))
 
-        assert protected_since(world, world.station_of(first)) is None
+        assert protected_since(world, world.station_of(first)) == at(20)
 
 
 def test_moved_sequence_protects_the_target_station_from_the_move(tmp_path: Path) -> None:
@@ -281,6 +304,18 @@ def test_regrouped_medium_carries_a_guess_to_the_target_station(tmp_path: Path) 
         hand(world, medium(world, 1, Placed(second, sequence=41), 50))
 
         assert protected_since(world, world.station_of(second)) == at(50)
+
+
+def test_regrouped_medium_carries_a_flagged_guess_to_the_target_station(tmp_path: Path) -> None:
+    with Scene.open(tmp_path) as scene:
+        world, first, second = scene.world, scene.first, scene.second
+        hand(world, medium(world, 1, Placed(first, sequence=40), 1))
+        hand(world, guess(world, 40, 20, None, flagged=1))
+
+        hand(world, medium(world, 1, Placed(second, sequence=41), 50))
+
+        stations = (world.station_of(first), world.station_of(second))
+        assert tuple(protected_since(world, s) for s in stations) == (at(20), at(50))
 
 
 def test_sighting_after_a_move_protects_only_the_new_station(tmp_path: Path) -> None:
@@ -397,7 +432,7 @@ def test_refused_record_changes_nothing(tmp_path: Path) -> None:
         world.outbox.waiting.history.land(arrival(sighting(world, 40, 20), 5, Verdict.NOT_COUNTED))
         world.outbox.bus.catch_up()
 
-        assert not world.rows(SensitiveSightingRow)
+        assert not world.rows(SpeciesNamingRow)
         assert protected_since(world, world.station_of(first)) is None
 
 

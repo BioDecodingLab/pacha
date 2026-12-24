@@ -2,8 +2,9 @@
 
 # pylint: disable=duplicate-code  # The survey queries share their preconditions and readings.
 
-from pacha.field_register.rules import GENERALISED_KM, generalise
+from pacha.field_register.rules import generalise
 from pacha.shared_kernel.dtos import SurveyDetail
+from pacha.shared_kernel.views import GENERALISED_KM
 from tests.contract_bindings.field_register.queries import (
     OPEN_NIGHTS,
     QueryBinding,

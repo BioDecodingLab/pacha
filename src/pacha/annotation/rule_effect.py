@@ -1,11 +1,12 @@
-"""What a version that a coordinator is setting would change, read from Annotation's own file.
+"""What a version that a coordinator is setting would change, read before she signs it.
 
 Before a coordinator signs, the rule page shows the effect of the values she is setting (UC-37
 main.2) and warns when the active people could no longer meet them (UC-37 E4, D-697). Both judge
 every field of the organisation again as if the version she is setting arrived now, after every
 version and calibration, since a signed version judges every answer again on arrival (D-694,
 D-1095). Nothing is written: the judge returns its judgement and the stored state stays (C15 of
-D-1066).
+D-1066). The fields, the batches and the sequences come from Annotation's own file, and the
+stations from the Field register's, through its station view (D-1038, D-1057).
 
 Example: version 7 asks 3 agreeing people, and she raises the minimum to 4. A species field
 that three annotators made Final would then lead by 4.16 points with 3 people, so it leaves
@@ -16,12 +17,17 @@ The effect also names each sequence that a changed species group or accepted ran
 reopen, with its batch (D-702). For example, the answers of three annotators name one genus and two
 species. Once she accepts the genus for the group of both, the species field is Final and the
 sequence complete.
+
+The effect names the stations of each species that she adds to the sensitive ones or takes out of
+them. A station counts as protected from the first naming of a sensitive species there and stays
+protected (D-949), so a species that leaves changes no position.
 """
 
 import datetime as dt
 import sqlite3
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from functools import partial
 from typing import Final
@@ -50,6 +56,7 @@ from pacha.shared_kernel.dtos import (
     RuleEffect,
     RuleParameters,
     SequenceDoneChange,
+    StationPositionChange,
 )
 from pacha.shared_kernel.enumerations import (
     AssignmentState,
@@ -71,6 +78,7 @@ from pacha.shared_kernel.identifiers import (
     OrganisationId,
     PersonId,
     SequenceId,
+    SpeciesId,
 )
 from pacha.shared_kernel.values import ActivePerson, ArrivalKey
 
@@ -298,21 +306,25 @@ class RuleEffects:
         parameters: RuleParameters,
         now: dt.datetime,
         name_of: Callable[[PersonId], str],
+        *,
+        positions_under: Callable[[SpeciesId], Iterable[StationPositionChange]],
     ) -> RuleEffect:
-        """Give the fields, held batches and assignments that the values would change.
+        """Give the fields, held batches, assignments and stations that the values would change.
 
         Args:
             organisation: The organisation whose rule the coordinator sets.
             parameters: The values she is setting, each inside its range.
             now: The trusted time, at which the proposed version would arrive.
             name_of: Gives a person's display name.
+            positions_under: Gives the stations that a species would protect if its mark as
+                sensitive started now, which the Field register holds.
 
         Returns:
             The fields that would become Final or leave it, the held batches that would need
             more people or hold more than they need, the assignments that would become Complete,
-            and the sequences that a changed species group would complete or reopen. Boxes, number
-            fields ended by a narrowed range and stations stay empty (docs/design/annotation.md,
-            UC-37).
+            the sequences that a changed species group would complete or reopen, and the stations
+            of the species that join or leave the sensitive ones. Boxes and number fields ended by a
+            narrowed range stay empty (docs/design/annotation.md, UC-37).
 
         Raises:
             InvalidInputError: The species groups break a rule of SpeciesGroups.
@@ -342,7 +354,11 @@ class RuleEffects:
             else tuple(self._done_changing(judged, self._proposed(parameters, in_force, now))),
             boxes_changing=(),
             number_fields_leaving_final=(),
-            stations_changing=(),
+            stations_changing=_stations_changing(
+                marked=RuleReads(self._connection).sensitive_species(organisation),
+                entered=parameters.sensitive_species,
+                positions_under=positions_under,
+            ),
         )
 
     def warning(
@@ -696,6 +712,34 @@ def _field_effect(judged: _Judged, parameters: RuleParameters) -> FieldEffect:
         sureness=sureness(judged.after.lead),
         asked=asked,
     )
+
+
+def _stations_changing(
+    *,
+    marked: AbstractSet[SpeciesId],
+    entered: AbstractSet[SpeciesId],
+    positions_under: Callable[[SpeciesId], Iterable[StationPositionChange]],
+) -> tuple[StationPositionChange, ...]:
+    """Give the stations of the species that she adds to the sensitive ones or takes out of them.
+
+    A station that another species protects already changes nothing when a species joins, so only
+    the stations that go from about 1 to about 11 km are listed. A species that leaves takes no
+    protection away (D-949). Its stations are listed at about 11 km twice, because the rule page
+    names the stations that stay (UC-37 E5).
+
+    Args:
+        marked: The species that the version in force marks sensitive.
+        entered: The species that the values she is setting mark sensitive.
+        positions_under: Gives the stations that a species would protect from now on.
+
+    Returns:
+        Each station once, in the order of the codes.
+    """
+    joining = [each for species in entered - marked for each in positions_under(species)]
+    leaving = [each for species in marked - entered for each in positions_under(species)]
+    changes = {each.station: each for each in joining if each.from_km != each.to_km}
+    stays = {each.station: each for each in leaving if each.from_km == each.to_km}
+    return tuple(change for _, change in sorted({**stays, **changes}.items()))
 
 
 def count_roles(active: Iterable[ActivePerson]) -> tuple[int, int]:

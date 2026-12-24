@@ -25,7 +25,7 @@ from pacha.field_register.errors import (
     SurveyNameInUse,
     WarningNotConfirmed,
 )
-from pacha.field_register.rules import PROTECTED_KM, generalise, generalise_protected
+from pacha.field_register.rules import generalise, generalise_protected
 from pacha.field_register.tables import DeploymentRow, StationRow, SurveyDeploymentsRow
 from pacha.shared_kernel.dtos import (
     ContributorEntry,
@@ -48,6 +48,7 @@ from pacha.shared_kernel.enumerations import (
 from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import DeploymentId, PersonId, SurveyId
 from pacha.shared_kernel.values import Interval
+from pacha.shared_kernel.views import PROTECTED_KM
 from tests.acceptance.steps.scenario import Keyword, Step
 from tests.contract_bindings.field_register.surveys import EXPERT, changes, name_fix
 from tests.support.field_register import (

@@ -17,6 +17,7 @@ from pacha.local_api.changes import ChangeFeed
 from pacha.local_api.core import Core, CoreThread, KernelPorts
 from pacha.local_api.launch_key import LaunchKey
 from pacha.local_api.no_record_file_read import NoRecordFileRead
+from pacha.shared_kernel.bus import ArrivedRecords
 from pacha.shared_kernel.enumerations import Role
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import PersonId
@@ -32,13 +33,17 @@ ANNOTATOR: Final = PersonId(uuid.UUID(int=35))
 
 
 @contextmanager
-def local_api(folder: Path, launch_key: str) -> Iterator[TestClient]:
+def local_api(
+    folder: Path, launch_key: str, arrived: ArrivedRecords | None = None
+) -> Iterator[TestClient]:
     """Open the core over the test's data folder and serve the local API of its launch.
 
     Args:
         folder: The data folder that the test arranged.
         launch_key: The key that the window would hold, which every request must carry (S9 of
             D-1061).
+        arrived: The arrived records from which the test's scene derived its rows, so that the
+            core keeps those rows; None for a folder whose rows no record gave.
 
     Yields:
         A client of the app, which answers inside this process.
@@ -47,7 +52,11 @@ def local_api(folder: Path, launch_key: str) -> Iterator[TestClient]:
     changes = ChangeFeed()
     nothing_to_read = NoRecordFileRead()
     ports = KernelPorts(
-        nothing_to_read, nothing_to_read, OneFolder(SHARED_FOLDER), FakeClock(), KEY
+        nothing_to_read if arrived is None else arrived,
+        nothing_to_read,
+        OneFolder(SHARED_FOLDER),
+        FakeClock(),
+        KEY,
     )
     with (
         CoreThread(lambda: Core.open(folder, ports, changes)) as core,

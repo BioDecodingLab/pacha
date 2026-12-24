@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from pacha.field_register.rules import GENERALISED_KM, generalise
+from pacha.field_register.rules import generalise
 from pacha.field_register.tables import DeploymentRow, PurposeVisitsRow, VisitRow
 from pacha.shared_kernel.dtos import (
     CameraDetails,
@@ -24,6 +24,7 @@ from pacha.shared_kernel.enumerations import CameraListKind, DeploymentState, Ro
 from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import DeploymentId, PersonId, PurposeId, SurveyId
 from pacha.shared_kernel.values import Interval
+from pacha.shared_kernel.views import GENERALISED_KM
 from tests.contract_bindings.field_register.surveys import (
     EXPERT,
     changes,

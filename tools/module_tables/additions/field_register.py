@@ -29,9 +29,10 @@ def _restore_undo(table: str) -> Addition:
 
 # The Field register's reactions keep the few facts of Media's and Annotation's records that its
 # derived columns need, because a reaction reads records and never another module's file (D-1056,
-# D-1057). Six tables hold them: card_place, failed_card, lost_backup_place, medium_copy,
-# medium_placement and sensitive_sighting. Every row of these six follows from records alone, so
-# a replay rebuilds each of them.
+# D-1057). Eleven tables hold them: card_place, failed_card, known_species, lost_backup_place,
+# medium_copy, medium_placement, rule_version, sensitive_sighting, species_mark, species_naming
+# and species_version. Every row of these follows from records alone, so a replay rebuilds each
+# of them.
 ADDITIONS: Final[tuple[Addition, ...]] = (
     Addition(
         "camera",
@@ -102,6 +103,15 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         ),
         key=("card",),
     ),
+    # The register keeps the species that an answer names and drops its other values, since another
+    # field may be restricted and its values stay with its readers (D-360, D-955). This table tells
+    # a species from any other value.
+    Addition(
+        "known_species",
+        "species of the list (D-949)",
+        (required("species", "TEXT", "FieldValueId: the species, a value of its field"),),
+        key=("species",),
+    ),
     Addition(
         "lost_backup_place",
         "lost backup place (D-913)",
@@ -138,13 +148,61 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         indexes=(("medium",), ("sequence",), ("deployment",)),
     ),
     Addition(
+        "rule_version",
+        "counted version of the rule (D-698)",
+        (
+            required("record", "TEXT", "RecordId: the version's record"),
+            required("replaces", "INTEGER", "RuleVersionNumber: the version that it replaces"),
+            required("arrived_at", "TEXT", "DateTime: when it arrived and began to rule"),
+        ),
+        key=("record",),
+    ),
+    Addition(
         "sensitive_sighting",
-        "sensitive sighting (D-949)",
+        "guess flagged sensitive (D-949)",
         (
             required("sequence", "TEXT", "SequenceId"),
-            required("since", "TEXT", "DateTime (D-371): its first such answer or guess"),
+            required("since", "TEXT", "DateTime (D-371): its first such guess"),
         ),
         key=("sequence",),
+    ),
+    Addition(
+        "species_mark",
+        "period of a sensitive species (D-949)",
+        (
+            required("record", "TEXT", "RecordId: the version or the setting that marks it"),
+            required("species", "TEXT", "FieldValueId"),
+            required("starts", "TEXT", "DateTime: that record's arrival"),
+            optional("ends", "TEXT", "Optional[DateTime]: the next version's arrival"),
+        ),
+        key=("record", "species"),
+        indexes=(("species",),),
+    ),
+    Addition(
+        "species_naming",
+        "species of a sequence (D-949)",
+        (
+            required("species", "TEXT", "FieldValueId: the species named"),
+            required("sequence", "TEXT", "SequenceId"),
+            required("named_at", "TEXT", "DateTime (D-371): its first such answer or guess"),
+            optional("protects_from", "TEXT", "Optional[DateTime]: NULL while it protects nothing"),
+        ),
+        key=("species", "sequence"),
+        indexes=(("sequence",), ("protects_from",)),
+    ),
+    Addition(
+        "species_version",
+        "later version of a species (D-370)",
+        (
+            required("record", "TEXT", "RecordId: the version's record"),
+            required("species", "TEXT", "FieldValueId: the species that it changes"),
+            required("supersedes", "TEXT", "RecordId: the version that it replaces"),
+            required("replaced_by", "TEXT", "JSON: every species that replaced it so far"),
+            optional("merged_into", "TEXT", "Optional[FieldValueId]: the one that a merge adds"),
+            required("arrived_at", "TEXT", "DateTime: when it arrived"),
+        ),
+        key=("record",),
+        indexes=(("species",), ("merged_into",)),
     ),
     Addition(
         "survey",
