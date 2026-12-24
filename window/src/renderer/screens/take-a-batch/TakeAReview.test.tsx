@@ -581,10 +581,15 @@ describe('the exceptions of a review take', () => {
   it('E9: says that PACHA cannot yet tell, then shows her review assignment once the store confirms', async () => {
     const core = new BatchesCore();
     core.setup.takeResults = ['NeverReachedCloudStore', 'Counted'];
-    const user = show(core, { settleMs: 0, retryMs: 5 });
+    const release = core.holdLastTakeResult();
+    const user = show(core);
     await listShown();
 
     await take(user);
+    // From here the screen waits for the held answer, so nothing removes the banner.
+    await waitFor(() => {
+      expect(core.callsTo('/annotation/get_take_result')).toBe(2);
+    });
 
     expect(
       await screen.findByText(`Aún no sabemos si tu toma de ${NOBODY_CODE} contó.`),
@@ -596,6 +601,9 @@ describe('the exceptions of a review take', () => {
       'aria-busy',
       'true',
     );
+
+    release();
+
     await screen.findByRole('heading', { level: 1, name: `El lote ${NOBODY_CODE} es tuyo` });
     expect(core.callsTo('/annotation/get_take_result')).toBe(2);
     expect(
