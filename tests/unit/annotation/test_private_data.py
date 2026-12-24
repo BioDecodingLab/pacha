@@ -8,7 +8,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from pacha.annotation.private_data import holds_private_data
+from pacha.annotation.private_data import PrivateData, private_data_in
 
 _LETTERS = st.characters(categories=["Ll", "Lu"], max_codepoint=0x024F)
 _WORDS = st.lists(st.text(_LETTERS, min_size=1, max_size=9), min_size=1, max_size=8)
@@ -35,7 +35,20 @@ _WORDS = st.lists(st.text(_LETTERS, min_size=1, max_size=9), min_size=1, max_siz
     ids=lambda text: text[:24],
 )
 def test_a_text_with_private_data_is_refused(text: str) -> None:
-    assert holds_private_data(text) is True
+    assert private_data_in(text) is not None
+
+
+@pytest.mark.parametrize(
+    ("text", "kind"),
+    [
+        ("write to ana@example.org", PrivateData.EMAIL_ADDRESS),
+        # The digits of this pair also look like a phone number, and the refusal names the pair.
+        ("at -0.12345 -78.4678", PrivateData.COORDINATES),
+        ("17M 780000 9980000", PrivateData.PHONE_NUMBER),
+    ],
+)
+def test_the_check_names_the_kind_that_it_found(text: str, kind: PrivateData) -> None:
+    assert private_data_in(text) is kind
 
 
 @pytest.mark.parametrize(
@@ -54,7 +67,7 @@ def test_a_text_with_private_data_is_refused(text: str) -> None:
     ids=lambda text: text[:24] or "empty",
 )
 def test_a_text_with_station_codes_files_times_dates_and_measures_is_kept(text: str) -> None:
-    assert holds_private_data(text) is False
+    assert private_data_in(text) is None
 
 
 @pytest.mark.parametrize(
@@ -71,12 +84,14 @@ def test_a_text_with_station_codes_files_times_dates_and_measures_is_kept(text: 
         ("at 90.001, 10.000", False),  # A latitude above 90 is no latitude.
         ("at 10.000, 180.000", True),  # A longitude of 180 is the date line's.
         ("at 10.000, 180.001", False),  # A longitude above 180 is no longitude.
+        ("at 0.123, 3.456.", True),  # The full stop of a sentence may follow a position.
+        ("sums 1.234, 5.678.901", False),  # A dot before more digits makes a longer number.
     ],
 )
 def test_each_boundary_of_the_rule_falls_where_the_text_of_the_module_says(
     text: str, *, refused: bool
 ) -> None:
-    assert holds_private_data(text) is refused
+    assert (private_data_in(text) is not None) is refused
 
 
 @given(
@@ -89,30 +104,31 @@ def test_every_email_address_among_words_is_found(
 ) -> None:
     text = f"{' '.join(words)} {local}@{domain}.org {' '.join(words)}"
 
-    assert holds_private_data(text) is True
+    assert private_data_in(text) is not None
 
 
 @given(
     latitude=st.floats(min_value=-90, max_value=90),
     longitude=st.floats(min_value=-180, max_value=180),
     separator=st.sampled_from([", ", "; ", " ", ","]),
+    ending=st.sampled_from(["", ".", ",", ")", "?", " there"]),
     words=_WORDS,
 )
 def test_every_pair_of_decimal_degrees_among_words_is_found(
-    latitude: float, longitude: float, separator: str, words: list[str]
+    latitude: float, longitude: float, separator: str, ending: str, words: list[str]
 ) -> None:
-    text = f"{' '.join(words)} {latitude:.4f}{separator}{longitude:.4f}"
+    text = f"{' '.join(words)} {latitude:.4f}{separator}{longitude:.4f}{ending}"
 
-    assert holds_private_data(text) is True
+    assert private_data_in(text) is not None
 
 
 @given(digits=st.text(st.sampled_from("0123456789"), min_size=7, max_size=14), words=_WORDS)
 def test_every_phone_number_of_seven_digits_or_more_with_a_plus_sign_is_found(
     digits: str, words: list[str]
 ) -> None:
-    assert holds_private_data(f"{' '.join(words)} +{digits}") is True
+    assert private_data_in(f"{' '.join(words)} +{digits}") is not None
 
 
 @given(words=_WORDS)
 def test_words_without_digits_or_an_at_sign_hold_no_private_data(words: list[str]) -> None:
-    assert holds_private_data(" ".join(words)) is False
+    assert private_data_in(" ".join(words)) is None

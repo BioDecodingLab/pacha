@@ -17,7 +17,7 @@ import pytest
 from pacha.annotation.adapters import ConsultViews, OwnerViews
 from pacha.annotation.tables import open_own_file
 from pacha.shared_kernel.dtos import ConsultScope, InferenceScope, Position
-from pacha.shared_kernel.enumerations import FileState
+from pacha.shared_kernel.enumerations import FileState, InferenceRunState, StopReason
 from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.files import Module, OwnFile, to_column
 from pacha.shared_kernel.identifiers import (
@@ -437,3 +437,187 @@ def test_the_current_model_is_untested_only_while_a_job_names_an_untested_one_as
     assert reads.current_is_untested() is False
     arrange.model(third, untested=True)
     assert reads.current_is_untested() is True
+
+
+def _arrange_run(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # A run's row has these.
+    module_files: ModuleFiles,
+    sequence: SequenceId,
+    stop_reason: StopReason,
+    *,
+    recorded_at: str,
+    record: int,
+    state: InferenceRunState = InferenceRunState.FAILED,
+    covered: frozenset[SequenceId] = frozenset(),
+    usual_settings: bool = True,
+) -> str:
+    [run] = module_files.arrange(
+        Module.MODELS,
+        "inference_run",
+        {
+            "id": str(uuid.uuid4()),
+            "state": state.value,
+            "stop_reason": stop_reason.value,
+            "uses_usual_settings": int(usual_settings),
+            "uses_brighter_copy": 0,
+            "media_not_read": 0,
+            "deployments": "[]",
+            "cards": "[]",
+            "covered_sequences": to_column(covered),
+            "recorded_at": recorded_at,
+            "record": str(uuid.UUID(int=record)),
+        },
+    )
+    module_files.arrange(
+        Module.MODELS, "run_sequence", {"inference_run": run, "sequence": str(sequence)}
+    )
+    return run
+
+
+def test_the_runs_over_a_sequence_come_in_the_order_of_their_latest_records(
+    module_files: ModuleFiles, reads: ConsultViews
+) -> None:
+    module_files.create(Module.MODELS)
+    sequence, another = SequenceId(uuid.uuid4()), SequenceId(uuid.uuid4())
+    later, earlier = "2030-01-02T00:00:00+00:00", "2030-01-01T00:00:00+00:00"
+    _arrange_run(module_files, sequence, StopReason.CANCELLED, recorded_at=later, record=2)
+    _arrange_run(module_files, sequence, StopReason.MEDIA_ERASED, recorded_at=later, record=1)
+    _arrange_run(module_files, sequence, StopReason.HPC_JOB_FAILED, recorded_at=earlier, record=3)
+    _arrange_run(module_files, another, StopReason.WEIGHTS_DELETED, recorded_at=later, record=4)
+
+    runs = reads.runs_over(sequence)
+
+    assert [run.stop_reason for run in runs] == [
+        StopReason.HPC_JOB_FAILED,
+        StopReason.MEDIA_ERASED,
+        StopReason.CANCELLED,
+    ]
+
+
+def test_a_recompute_is_not_among_the_runs_over_a_sequence(
+    module_files: ModuleFiles, reads: ConsultViews
+) -> None:
+    sequence = SequenceId(uuid.uuid4())
+    _arrange_run(
+        module_files,
+        sequence,
+        StopReason.CANCELLED,
+        recorded_at="2030-01-01",
+        record=1,
+        usual_settings=False,
+    )
+
+    assert reads.runs_over(sequence) == []
+
+
+def _detector(module_files: ModuleFiles, *, current: bool) -> ModelId:
+    model = PartitionFiles(module_files).model(
+        ObservationFieldId(uuid.uuid4()), untested=False, current=current
+    )
+    module_files.arrange(Module.MODELS, "detector", {"id": str(model)})
+    return model
+
+
+def test_a_run_follows_an_import_only_while_a_job_has_a_current_detector(
+    module_files: ModuleFiles, reads: ConsultViews
+) -> None:
+    module_files.create(Module.MODELS)
+    PartitionFiles(module_files).model(ObservationFieldId(uuid.uuid4()), untested=False)
+    _detector(module_files, current=False)
+    assert reads.a_run_follows_an_import() is False
+
+    detector = _detector(module_files, current=True)
+    assert reads.a_run_follows_an_import() is True
+
+    # A removal takes the detector out only once its record counts (D-370).
+    waiting = {"record": str(uuid.uuid4()), "model": str(detector), "counted": 0}
+    module_files.arrange(Module.MODELS, "model_removal", waiting)
+    assert reads.a_run_follows_an_import() is True
+
+    counted = {"record": str(uuid.uuid4()), "model": str(detector), "counted": 1}
+    module_files.arrange(Module.MODELS, "model_removal", counted)
+    assert reads.a_run_follows_an_import() is False
+
+
+# The worker runs the current or named detector with the lowest identifier, so each case that
+# expects False gives that order a different reading than the right one.
+@pytest.mark.parametrize(
+    ("current", "uses", "expected"),
+    [
+        ("high", [("high", "current")], True),
+        ("low", [("high", "current"), ("low", "comparison")], False),
+        ("high", [("low", "named"), ("high", "current")], False),
+        ("high", [("species", "current"), ("high", "current")], True),
+    ],
+    ids=[
+        "ran the current detector",
+        "only compared with it",
+        "another detector ran",
+        "a species model beside it",
+    ],
+)
+def test_a_run_ran_a_model_in_use_only_when_its_running_detector_is_current(
+    module_files: ModuleFiles,
+    reads: ConsultViews,
+    current: str,
+    uses: list[tuple[str, str]],
+    *,
+    expected: bool,
+) -> None:
+    models = {name: str(uuid.UUID(int=number)) for number, name in enumerate(("low", "high"), 1)}
+    for model in models.values():
+        module_files.arrange(Module.MODELS, "model", {"id": model})
+        module_files.arrange(Module.MODELS, "detector", {"id": model})
+    # A species model judges no box, so its lower identifier must not stand for the detector.
+    models["species"] = str(uuid.UUID(int=0))
+    module_files.arrange(Module.MODELS, "model", {"id": models["species"]})
+    module_files.arrange(
+        Module.MODELS,
+        "job_setting",
+        {"job": str(uuid.uuid4()), "current_model": models[current]},
+    )
+    sequence = SequenceId(uuid.uuid4())
+    run = _arrange_run(
+        module_files, sequence, StopReason.CANCELLED, recorded_at="2030-01-01", record=1
+    )
+    module_files.arrange(
+        Module.MODELS,
+        "model_use",
+        *({"inference_run": run, "model": models[name], "role": role} for name, role in uses),
+    )
+    # The uses of another run, which the read must not take for the uses of this one.
+    neighbour = _arrange_run(
+        module_files,
+        SequenceId(uuid.uuid4()),
+        StopReason.CANCELLED,
+        recorded_at="2030-01-01",
+        record=2,
+    )
+    module_files.arrange(
+        Module.MODELS,
+        "model_use",
+        {"inference_run": neighbour, "model": models["low"], "role": "current"},
+    )
+
+    [found] = reads.runs_over(sequence)
+
+    assert found.ran_model_in_use is expected
+
+
+@pytest.mark.parametrize("read", [True, False])
+def test_a_run_covers_a_sequence_only_when_it_read_it(
+    module_files: ModuleFiles, reads: ConsultViews, *, read: bool
+) -> None:
+    sequence, another = SequenceId(uuid.uuid4()), SequenceId(uuid.uuid4())
+    _arrange_run(
+        module_files,
+        sequence,
+        StopReason.CANCELLED,
+        recorded_at="2030-01-01",
+        record=1,
+        state=InferenceRunState.FINISHED,
+        covered=frozenset({sequence if read else another}),
+    )
+
+    [found] = reads.runs_over(sequence)
+
+    assert found.covered is read

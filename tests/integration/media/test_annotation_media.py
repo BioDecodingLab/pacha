@@ -109,6 +109,26 @@ def test_a_file_in_the_recycle_bin_shows_to_a_coordinator_who_may_restore_it(
     assert shown.content
 
 
+@pytest.mark.parametrize("copy_here", [b"not a photo", None], ids=["damaged", "missing"])
+def test_a_file_in_the_recycle_bin_comes_only_from_this_computer(
+    world: MediaWorld, *, copy_here: bytes | None
+) -> None:
+    _people(world).give(world.coordinator, Role.COORDINATOR)
+    medium = _first_photo(world)
+    # A whole copy waits in the cloud store, so a fetch would show the photo.
+    world.cloud.files[medium] = world.store.read(medium)
+    if copy_here is None:
+        world.store.remove_file(medium)
+    else:
+        _damage_copy_here(world, medium)
+    _put_in_state(world, medium, FileState.IN_THE_RECYCLE_BIN)
+
+    shown = world.service.get_medium(world.coordinator, medium)
+
+    assert shown == MediaFile(medium=medium, kind=MediaKind.STILL, content=copy_here, opens=False)
+    assert medium not in world.cloud.fetched
+
+
 @pytest.mark.parametrize("store_answers", [True, False])
 def test_a_photo_that_no_store_gives_does_not_open_and_carries_no_content(
     world: MediaWorld, *, store_answers: bool

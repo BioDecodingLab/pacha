@@ -11,6 +11,7 @@ from pacha.annotation.consulting import SequenceDescription
 from pacha.shared_kernel.dtos import ConsultScope, DeploymentView, InferenceScope, Position
 from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.identifiers import DeploymentId, SequenceId
+from pacha.shared_kernel.views import CoveringRun
 
 
 @dataclass
@@ -23,6 +24,8 @@ class FakeConsult:
         descriptions: The description of each sequence.
         places: The place of each deployment; one the test did not give reads an invented place.
         untested: Whether the current model is marked untested.
+        runs: The runs that listed each sequence, the oldest first; none unless the test gave one.
+        follows_imports: Whether an import made now would start a run.
     """
 
     covered: dict[ConsultScope, frozenset[SequenceId]] = field(default_factory=dict)
@@ -30,6 +33,8 @@ class FakeConsult:
     descriptions: dict[SequenceId, SequenceDescription] = field(default_factory=dict)
     places: dict[DeploymentId, DeploymentView] = field(default_factory=dict)
     untested: bool = False
+    runs: dict[SequenceId, list[CoveringRun]] = field(default_factory=dict)
+    follows_imports: bool = True
 
     def sequences_in_scope(self, scope: ConsultScope) -> frozenset[SequenceId]:
         """Give the sequences that the test said the scope covers.
@@ -104,3 +109,22 @@ class FakeConsult:
             The test's mark.
         """
         return self.untested
+
+    def a_run_follows_an_import(self) -> bool:
+        """Say whether the test left a run that follows an import.
+
+        Returns:
+            What the test set.
+        """
+        return self.follows_imports
+
+    def runs_over(self, sequence: SequenceId) -> list[CoveringRun]:
+        """Give the runs that the test said covered the sequence.
+
+        Args:
+            sequence: The sequence.
+
+        Returns:
+            Its runs, the oldest first.
+        """
+        return self.runs.get(sequence, [])

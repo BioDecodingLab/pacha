@@ -65,6 +65,7 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.values import ArrivalKey
 from pacha.shared_kernel.views import (
     HELD_SEQUENCES,
+    CoveringRun,
     DeploymentView,
     ModelsView,
     OwnerFile,
@@ -928,6 +929,25 @@ class ConsultViews:
             empty while the station lacks an altitude or a position (UC-21 E2).
         """
         return self._views.deployments.place_of(deployment)
+
+    def a_run_follows_an_import(self) -> bool:
+        """Tell whether an import made now starts a run, through Models' view.
+
+        Returns:
+            True when a job has a current detector (D-833).
+        """
+        return self._views.models.a_run_follows_an_import()
+
+    def runs_over(self, sequence: SequenceId) -> list[CoveringRun]:
+        """Read through Models' view the usual runs that listed a sequence.
+
+        Args:
+            sequence: The sequence.
+
+        Returns:
+            The runs, the one that changed last at the end.
+        """
+        return self._views.models.runs_over(sequence)
 
     def current_is_untested(self) -> bool:
         """Tell whether the current model that proposes answers is marked untested (D-851).

@@ -81,6 +81,7 @@ from pacha.annotation.consensus.ranges import describe, dropped_sensitive, range
 from pacha.annotation.consensus.taxa import shared_group
 from pacha.annotation.consensus.validation import margin_of_error
 from pacha.annotation.consult_reads import ConsultRows, QueueRow, by_sequence
+from pacha.annotation.consult_reads import ProposalRow as ConsultProposalRow
 from pacha.annotation.consulting import (
     Listed,
     SequenceDescription,
@@ -96,6 +97,7 @@ from pacha.annotation.consulting import (
     narrowing_of_queue,
     proposal_summaries,
     uncarried_filters,
+    why_no_proposals,
 )
 from pacha.annotation.consulting import (
     matches as matches_filters,
@@ -189,8 +191,8 @@ from pacha.annotation.domain import (
     propose_batches,
     propose_review_batches,
     refuse_annotation_choices,
-    refuse_unbuilt_filters,
     refuse_unfit_merge,
+    refuse_unjudgeable_filters,
     room_check,
 )
 from pacha.annotation.doubt_reads import DoubtKey, DoubtRows, FieldRows
@@ -319,7 +321,7 @@ from pacha.annotation.ports import (
     PeopleReads,
     TimeLimitReads,
 )
-from pacha.annotation.private_data import holds_private_data
+from pacha.annotation.private_data import refusal_for
 from pacha.annotation.restricted_answers import without_restricted_answers
 from pacha.annotation.review_reads import ReviewReads
 from pacha.annotation.reviewing import AnswerRow, HeldRow, MessageRow, ProposalRow
@@ -6564,7 +6566,7 @@ class Annotation:
                 the count without it; computed (operations catalog, UC-52 main.1).
         """
         consult = self._need(self._consult, "the consult reads")
-        refuse_unbuilt_filters(filters.partition_filters)
+        refuse_unjudgeable_filters(filters.partition_filters)
         if filters.batch is not None:
             self._refuse_unknown_batch(filters.batch)
         if filters.answered_by is not None:
@@ -6712,7 +6714,9 @@ class Annotation:
         fields = reads.fields_of({sequence})
         answers = reads.answers_of({sequence})
         proposals = reads.proposals_of({sequence})
-        withheld = self._runs_withheld_from(coordinator, {each.run for each in proposals})
+        # The reason for no proposal speaks of what this reader sees, so another person's
+        # recompute neither shows nor explains the empty place (UC-02 V16.2, D-835).
+        shown = self._proposals_shown_to(coordinator, proposals)
         queue = reads.waiting_queue({sequence})
         memberships = reads.memberships_of({sequence})
         names = reads.value_names(
@@ -6737,19 +6741,22 @@ class Annotation:
                 reads.boxes_of(sequence, self._hidden_boxes(sequence, coordinator).boxes),
             ),
             deployment=consult.place_of(description.deployment),
-            proposals=tuple(
-                proposal_summaries([p for p in proposals if p.run not in withheld], names)
-            ),
+            proposals=tuple(proposal_summaries(shown, names)),
             fields=views,
             batches=holdings_of(memberships),
             doubtful_fields=doubts_of(queue),
             history=history_of(
                 description, memberships, answers, proposals, fields_with_authors(views)
             ),
-            # No view reads the runs of the models yet, so no reason can be told (UC-52 V9).
-            no_proposals_reason=None,
+            no_proposals_reason=None
+            if shown
+            else why_no_proposals(
+                consult.runs_over(sequence),
+                a_run_follows_an_import=consult.a_run_follows_an_import(),
+            ),
             # The module cannot tell whether the cloud store answers, so a sequence counts as
-            # unavailable while this computer lacks a file that can still come (UC-52 E3, D-956).
+            # unavailable while this computer lacks a file that can still come (UC-52 E3, D-956,
+            # D-968).
             media_unavailable=not self._need(self._media, "the media view").holds_here(sequence),
             current_model_untested=consult.current_is_untested(),
         )
@@ -11993,7 +12000,7 @@ class Annotation:
             AddresseeCannotRead: The person named cannot read the messages about the field (UC-45
                 E3, UC-45 V9.2).
             MessageCarriesPrivateData: The text holds a pair of coordinates, a phone number or an
-                e-mail address (UC-45 E6, D-1011).
+                e-mail address (UC-45 E6, D-1011). The refusal names the kind found.
         """
         people = self._need(self._people, "people")
         a_field = self._find_field_of_the_conversation(draft.sequence, draft.field, draft.reply_to)
@@ -12006,9 +12013,9 @@ class Annotation:
             if barrier is not None:
                 message = f"person {draft.addressed_to} cannot read the messages: {barrier.value}"
                 raise AddresseeCannotRead(message)
-        if self._holds_private_data(draft):
-            message = "the text holds coordinates, a phone number or an e-mail address"
-            raise MessageCarriesPrivateData(message)
+        refusal = refusal_for(draft.text)
+        if refusal is not None:
+            raise MessageCarriesPrivateData(refusal)
         written = a_field.write(author, draft, reading, self._clock.now())
         self._outbox.append(self._own_record(written, author, written.written_at))
 
@@ -13211,6 +13218,13 @@ class Annotation:
             return frozenset()
         found = self._need(self._models, "the models view").run_settings(asked)
         return frozenset(run for run, settings in found.items() if not settings.shows_to(person))
+
+    def _proposals_shown_to(
+        self, person: PersonId, proposals: Sequence[ConsultProposalRow]
+    ) -> list[ConsultProposalRow]:
+        """Keep the proposals that are not from another person's recompute (D-835)."""
+        withheld = self._runs_withheld_from(person, {each.run for each in proposals})
+        return [each for each in proposals if each.run not in withheld]
 
     def _spans_of_hers(
         self, annotator: PersonId, sequence: SequenceId, track: TrackId
@@ -14605,7 +14619,7 @@ class Annotation:
         """
         if request.scope.kind is BatchKind.REVIEW:
             return self._cut_review(request)
-        refuse_unbuilt_filters(request.filters)
+        refuse_unjudgeable_filters(request.filters)
         covered = sorted(self._reads.sequences_of(request.scope), key=str)
         self._refuse_small_size(request.batch_size)
         marked = self._checked_fields(request.fields)
@@ -15677,19 +15691,6 @@ class Annotation:
             if found.holds(field_of_a_sequence):
                 return found
         return None
-
-    def _holds_private_data(self, draft: MessageDraft) -> bool:
-        """Tell whether the draft's text holds coordinates, a phone number or an e-mail address.
-
-        Steps that call it: write_message 5.
-
-        Args:
-            draft: The message that she wrote.
-
-        Returns:
-            True when the text holds private data (D-1011).
-        """
-        return holds_private_data(draft.text)
 
     def _message_counts(self, message: MessageId) -> bool:
         """Tell whether the arrival check lets a message count, as far as this computer knows.

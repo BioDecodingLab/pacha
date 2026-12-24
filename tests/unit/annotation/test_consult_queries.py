@@ -20,6 +20,7 @@ from pacha.shared_kernel.dtos import (
     InferenceRequest,
     InferenceScope,
     MediumRecord,
+    PartitionFilters,
     ReviewQueue,
     SequenceList,
 )
@@ -28,12 +29,15 @@ from pacha.shared_kernel.enumerations import (
     FieldReaders,
     FieldState,
     FileState,
+    InferenceRunState,
+    NoProposalsReason,
     PartitionKind,
     ReviewHolding,
     ReviewReason,
     Role,
     SequenceOrder,
     SequenceWhere,
+    StopReason,
 )
 from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.identifiers import (
@@ -47,6 +51,7 @@ from pacha.shared_kernel.identifiers import (
     SequenceId,
     TrackId,
 )
+from pacha.shared_kernel.views import CoveringRun
 from tests.support.annotation import SEEDED_ARRIVAL
 from tests.support.annotation_models import USUAL_RUN
 from tests.support.consult_scene import (
@@ -110,9 +115,9 @@ def test_an_empty_listing_names_the_filter_that_leaves_out_the_most(scene: Consu
 def test_the_listing_refuses_a_filter_that_waits_for_the_tasks_that_record_answers(
     scene: ConsultScene,
 ) -> None:
-    inner = NO_FILTERS.partition_filters.model_copy(update={"difficulty": 0.5})
+    inner = NO_FILTERS.partition_filters.model_copy(update={"species": "deer"})
 
-    with pytest.raises(NotImplementedError, match="difficulty"):
+    with pytest.raises(NotImplementedError, match="species"):
         _listing(scene, partition_filters=inner)
 
 
@@ -144,6 +149,7 @@ def test_a_listing_and_a_view_leave_out_another_persons_recompute(scene: Consult
     listing = _listing(scene)
 
     assert view.proposals == ()
+    assert view.no_proposals_reason is NoProposalsReason.IMPORTED_BEFORE_AUTOMATIC_RUN
     assert listing.lines[0].best_proposal is None
 
 
@@ -714,3 +720,59 @@ def test_a_view_lists_the_fields_of_a_sequence_in_the_order_of_their_identifiers
     listed = [each.field for each in view.fields]
     assert listed == sorted(listed, key=str)
     assert len(listed) == 7
+
+
+def _run_of_the_model_in_use(state: InferenceRunState, stop: StopReason | None) -> CoveringRun:
+    return CoveringRun(state=state, stop_reason=stop, ran_model_in_use=True, covered=False)
+
+
+@pytest.mark.parametrize(
+    ("runs", "follows_imports", "reason"),
+    [
+        (
+            [_run_of_the_model_in_use(InferenceRunState.FAILED, StopReason.CANCELLED)],
+            True,
+            NoProposalsReason.RUN_CANCELLED,
+        ),
+        ([], False, NoProposalsReason.WAITING_FOR_NEW_CURRENT_MODEL),
+    ],
+    ids=["a cancelled run", "no run follows an import"],
+)
+def test_a_view_says_why_a_sequence_has_no_proposal(
+    scene: ConsultScene,
+    runs: list[CoveringRun],
+    *,
+    follows_imports: bool,
+    reason: NoProposalsReason,
+) -> None:
+    second = scene.sequences[1]
+    scene.world.consult.runs[second] = runs
+    scene.world.consult.follows_imports = follows_imports
+
+    view = scene.world.service.get_sequence_view(scene.coordinator, second)
+
+    assert view.no_proposals_reason is reason
+
+
+def test_a_view_gives_no_reason_to_a_sequence_that_carries_a_proposal(
+    scene: ConsultScene,
+) -> None:
+    first = scene.sequences[0]
+    scene.world.consult.runs[first] = [_run_of_the_model_in_use(InferenceRunState.RUNNING, None)]
+
+    view = scene.world.service.get_sequence_view(scene.coordinator, first)
+
+    assert view.proposals
+    assert view.no_proposals_reason is None
+
+
+def test_the_filter_by_difficulty_counts_the_doubt_of_the_model(scene: ConsultScene) -> None:
+    def difficulty(share: float) -> PartitionFilters:
+        return NO_FILTERS.partition_filters.model_copy(update={"difficulty": share})
+
+    easy = _listing(scene, partition_filters=difficulty(1 / 6))
+    medium = _listing(scene, partition_filters=difficulty(1 / 2))
+
+    # Every medium is a day one, and only the first sequence has a model's doubt, of 0.18.
+    assert [line.sequence for line in medium.lines] == [scene.sequences[0]]
+    assert easy.match_count == len(scene.sequences) - 1

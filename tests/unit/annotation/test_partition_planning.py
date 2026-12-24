@@ -7,6 +7,7 @@ run with no file (UC-06 main flow, V1 and E1; D-500, D-981, D-328).
 import datetime as dt
 import uuid
 from collections.abc import Callable
+from contextlib import nullcontext
 
 import pytest
 from hypothesis import given
@@ -22,12 +23,13 @@ from pacha.annotation.domain import (
     confidence_band,
     count_left_out,
     day_or_night,
+    difficulty_of_sequence,
     estimate_difficulty,
     left_out_reason,
     night_share,
     passes_filters,
     propose_batches,
-    refuse_unbuilt_filters,
+    refuse_unjudgeable_filters,
 )
 from pacha.shared_kernel.dtos import (
     PartitionProposal,
@@ -38,6 +40,7 @@ from pacha.shared_kernel.dtos import (
 )
 from pacha.shared_kernel.enumerations import (
     AdjustmentKind,
+    BatchDifficulty,
     BatchKind,
     ConfidenceBand,
     DayOrNight,
@@ -285,10 +288,57 @@ def test_the_period_and_the_filters_narrow_the_sequences() -> None:
     assert passes_filters(_facts(2, confidence=0.6), None, filters)
 
 
+@pytest.mark.parametrize(
+    ("night_marks", "confidence", "expected"),
+    [
+        ((False,), None, BatchDifficulty.EASY),
+        ((None,), None, BatchDifficulty.EASY),
+        ((False,), 0.50, BatchDifficulty.EASY),
+        ((False,), 0.49, BatchDifficulty.MEDIUM),
+        ((True, False, False), None, BatchDifficulty.EASY),
+        ((True, True, False), None, BatchDifficulty.MEDIUM),
+        ((True,), 0.50, BatchDifficulty.MEDIUM),
+        ((True,), 0.49, BatchDifficulty.HARD),
+    ],
+)
+def test_one_sequence_weighs_its_night_share_and_the_doubt_of_the_model(
+    night_marks: tuple[bool | None, ...], confidence: float | None, expected: BatchDifficulty
+) -> None:
+    assert difficulty_of_sequence(night_marks, confidence) is expected
+
+
+def test_the_difficulty_filter_keeps_the_sequences_of_its_class() -> None:
+    night = _facts(1, media=(_MEDIUM_NIGHT,))
+    easy = filters_of().model_copy(update={"difficulty": 1 / 6})
+    medium = filters_of().model_copy(update={"difficulty": 1 / 2})
+
+    assert not passes_filters(night, None, easy)
+    assert passes_filters(night, None, medium)
+
+
+def test_the_difficulty_filter_counts_the_doubt_of_the_model() -> None:
+    doubted = _facts(1, media=(_MEDIUM_DAY,), confidence=0.1)
+    easy = filters_of().model_copy(update={"difficulty": 1 / 6})
+    medium = filters_of().model_copy(update={"difficulty": 1 / 2})
+
+    assert not passes_filters(doubted, None, easy)
+    assert passes_filters(doubted, None, medium)
+
+
+@pytest.mark.parametrize(
+    ("share", "refused"), [(-0.01, True), (0.0, False), (1.0, False), (1.01, True)]
+)
+def test_a_difficulty_filter_is_a_share_from_0_to_1(share: float, *, refused: bool) -> None:
+    filters = filters_of().model_copy(update={"difficulty": share})
+
+    with pytest.raises(InvalidInputError) if refused else nullcontext():
+        refuse_unjudgeable_filters(filters)
+
+
 def test_a_filter_that_waits_for_the_answers_is_refused_not_ignored() -> None:
     """The species filter needs the answers' tasks, so the partition stops on it."""
     with pytest.raises(NotImplementedError, match="species"):
-        refuse_unbuilt_filters(filters_of(species="deer"))
+        refuse_unjudgeable_filters(filters_of(species="deer"))
 
 
 def test_two_hundred_sixty_sequences_at_a_size_of_one_hundred_give_100_100_60() -> None:

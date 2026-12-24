@@ -33,7 +33,9 @@ from tests.support.conversation import ConversationScene
 from tests.support.media_world import MediaWorld, burst, local
 
 _REFERENCE_FLOWS: Final = frozenset({"V5", "E4"})
-_CONVERSATION_FLOWS: Final = frozenset({"main", "V3", "V6", "V8", "E3", "E5"})
+_CONVERSATION_FLOWS: Final = frozenset(
+    {"main", "V2", "V3", "V4", "V6", "V8", "E1", "E3", "E5", "E6"}
+)
 
 _WAITS: Final[Mapping[str, str]] = {
     "V1": "a task that lists a person's unread messages and tells the person that a message names",

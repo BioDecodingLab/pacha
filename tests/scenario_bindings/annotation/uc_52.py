@@ -27,6 +27,7 @@ from pacha.shared_kernel.files import database_digest
 from pacha.shared_kernel.identifiers import AssignmentId, FieldValueId
 from tests.acceptance.steps.scenario import PENDING, Keyword, Step
 from tests.scenario_bindings.annotation.consult_flows import ConsultFlows
+from tests.scenario_bindings.annotation.uc_52_gaps import GapFlows
 from tests.scenario_bindings.annotation.uc_52_imports import ImportsFlow
 from tests.support.annotation import PartitionWorld
 from tests.support.assign_queries import give_value, seed_vote
@@ -39,12 +40,7 @@ _DIFFERING: Final = 6
 """How many of the batch's ten sequences the answer of the person differs on, as flow V8 says."""
 _NAMES: Final = ("tapir", "deer")
 _FLOWS: Final = frozenset({"main", "V2", "V3", "V4", "V5", "V6", "V7"})
-_WAITING: Final = {
-    "V9": "the view of the runs of models, which tells why a sequence has no proposal (UC-33)",
-    "E1": "the filter by difficulty, which waits for the tasks that record answers",
-    "E2": "the fetch of a medium again, which no task builds yet",
-    "E3": "the cloud store's reach, which no view reads yet",
-}
+_GAP_FLOWS: Final = frozenset({"V9", "E1", "E2", "E3"})
 
 
 @dataclass
@@ -69,6 +65,7 @@ class ReadingWorld:  # pylint: disable=too-many-instance-attributes  # One scene
     assignments: dict[str, AssignmentId] = field(default_factory=dict)
     flows: ConsultFlows | None = None
     imports: ImportsFlow | None = None
+    gaps: GapFlows | None = None
     open_media: Callable[[], MediaWorld] | None = None
 
     @classmethod
@@ -109,10 +106,24 @@ class ReadingWorld:  # pylint: disable=too-many-instance-attributes  # One scene
             self.imports = ImportsFlow(self.scene, self.open_media)
         return self.imports
 
+    def _bound_apart(self, keyword: Keyword, step: Step) -> bool:
+        """Run a step that a module of its own binds: those of flows V1, V9, E1, E2 and E3.
+
+        Returns:
+            False when no such module binds the step, so this module reads it.
+        """
+        if step.flow not in _GAP_FLOWS:
+            return step.flow == "V1" and self._imports().run(keyword, step)
+        if self.gaps is None:
+            assert self.open_media is not None, "the world was opened with Media's opener"
+            self.gaps = GapFlows(self.scene, self.open_media)
+        if not self.gaps.run(keyword, step):
+            self._unknown(step)
+        return True
+
     def _only_v8(self, step: Step) -> None:
         if step.flow != "V8":
-            reason = _WAITING.get(step.flow, "the operations of its steps")
-            pytest.skip(f"{PENDING} UC-52 flow {step.flow} waits for {reason}")
+            pytest.skip(f"{PENDING} UC-52 flow {step.flow} waits for the operations of its steps")
 
     # --- Given
 
@@ -125,7 +136,7 @@ class ReadingWorld:  # pylint: disable=too-many-instance-attributes  # One scene
         if step.flow in _FLOWS:
             self._consult().given(step)
             return
-        if step.flow == "V1" and self._imports().run(Keyword.GIVEN, step):
+        if self._bound_apart(Keyword.GIVEN, step):
             return
         self._only_v8(step)
         text = step.text
@@ -205,7 +216,7 @@ class ReadingWorld:  # pylint: disable=too-many-instance-attributes  # One scene
         if step.flow in _FLOWS:
             self._consult().when(step)
             return
-        if step.flow == "V1" and self._imports().run(Keyword.WHEN, step):
+        if self._bound_apart(Keyword.WHEN, step):
             return
         self._only_v8(step)
         text = step.text
@@ -239,7 +250,7 @@ class ReadingWorld:  # pylint: disable=too-many-instance-attributes  # One scene
         """
         if step.flow in _FLOWS:
             return self._consult().then(step)
-        if step.flow == "V1" and self._imports().run(Keyword.THEN, step):
+        if self._bound_apart(Keyword.THEN, step):
             return True
         self._only_v8(step)
         text = step.text
@@ -277,6 +288,8 @@ class ReadingWorld:  # pylint: disable=too-many-instance-attributes  # One scene
         )
         if self.imports is not None:
             digest.update(self.imports.snapshot())
+        if self.gaps is not None:
+            digest.update(self.gaps.snapshot())
         return digest.digest()
 
 

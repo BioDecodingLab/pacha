@@ -103,6 +103,7 @@ from pacha.shared_kernel.enumerations import (
     Role,
     RoleGrantState,
     SamplingDesign,
+    StopReason,
     StoreWrites,
     TaskKind,
     TaskState,
@@ -589,6 +590,25 @@ class CameraIdentity(FrozenModel):
     make: str | None
     model: str | None
     serial_number: str | None
+
+
+class CoveringRun(FrozenModel):
+    """One inference run whose job sheet listed a sequence, as the sequence's view reads it.
+
+    A sequence with no proposal says why from these runs (UC-52 V9, D-833). The class diagrams lack
+    the structure, because a sequence's view reads only these four facts of a run.
+
+    Attributes:
+        state: Where the run stands.
+        stop_reason: Why it stopped, or None when nothing stopped it.
+        ran_model_in_use: Whether the detector that the run ran is current for a job now.
+        covered: Whether the run finished and read the sequence, so its model judged it.
+    """
+
+    state: InferenceRunState
+    stop_reason: StopReason | None
+    ran_model_in_use: bool
+    covered: bool
 
 
 class DatasetVersion(FrozenModel):
@@ -3441,6 +3461,29 @@ class ModelView(ReadOnlyView):
         raise NotImplementedError
 
 
+# The current detector of each job, as the run after an import picks one; a counted removal takes
+# a model out of every list (D-127; UC-28 V1.2).
+_DETECTORS_IN_USE: Final = (
+    'SELECT "job_setting"."current_model" FROM "job_setting"'
+    ' JOIN "detector" ON "detector"."id" = "job_setting"."current_model"'
+    ' WHERE "detector"."id" NOT IN (SELECT "model" FROM "model_removal" WHERE "counted")'
+)
+# The worker runs one detector of a run, the current or named one with the lowest identifier, so a
+# comparison detector in a run's uses judged nothing (pacha.models.runs.run_detector). A finished
+# run covers only the sequences with a medium that the worker read. A recompute is left out,
+# since everyone but the person who asked for it keeps the result of the usual settings (D-835).
+_RUNS_OVER_A_SEQUENCE: Final = (
+    'SELECT r."state", r."stop_reason",'  # noqa: S608  # nosec B608  # Joins a constant only.
+    ' (SELECT MIN(u."model") FROM "model_use" u JOIN "detector" d ON d."id" = u."model"'
+    ' WHERE u."inference_run" = r."id" AND u."role" IN (\'current\', \'named\'))'
+    f" IN ({_DETECTORS_IN_USE}),"
+    ' EXISTS (SELECT 1 FROM json_each(r."covered_sequences") c WHERE c."value" = s."sequence")'
+    ' FROM "run_sequence" s JOIN "inference_run" r ON r."id" = s."inference_run"'
+    ' WHERE s."sequence" = ? AND r."uses_usual_settings" = 1'
+    ' ORDER BY r."recorded_at", r."record"'
+)
+
+
 class ModelsView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
@@ -3630,6 +3673,41 @@ class ModelsView(ReadOnlyView):
             (),
         )
         return bool(rows)
+
+    def a_run_follows_an_import(self) -> bool:
+        """Tell whether an import made now starts a run of the models in use (D-833).
+
+        The run after an import uses the current detector, the only kind of model that the worker
+        runs so far, and writes its proposals (IR2 and IR4 of docs/design/models-and-datasets.md).
+
+        Steps that call it: get_sequence_view 9, through Annotation's ConsultReads.
+
+        Returns:
+            True when a job has a current detector.
+        """
+        return bool(self._owner_file.rows(f"{_DETECTORS_IN_USE} LIMIT 1", ()))
+
+    def runs_over(self, sequence: SequenceId) -> list[CoveringRun]:
+        """Give the inference runs with the usual settings whose job sheets listed a sequence.
+
+        Steps that call it: get_sequence_view 9, through Annotation's ConsultReads.
+
+        Args:
+            sequence: The sequence.
+
+        Returns:
+            The runs, ordered by their latest records, so the run that changed last comes last.
+        """
+        rows = self._owner_file.rows(_RUNS_OVER_A_SEQUENCE, (str(sequence),))
+        return [
+            CoveringRun(
+                state=InferenceRunState(str(state)),
+                stop_reason=None if reason is None else StopReason(str(reason)),
+                ran_model_in_use=bool(in_use),
+                covered=bool(covered),
+            )
+            for state, reason, in_use, covered in rows
+        ]
 
     def current_species_model(self) -> ModelSummary | None:
         """Give the species model that the first job with a classifier has as current.

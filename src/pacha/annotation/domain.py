@@ -520,6 +520,7 @@ MERGE_INPUT: Final = "merge"
 _NO_GROUPS: Final[Mapping[GroupKey, TaxonomicGroupId]] = MappingProxyType({})
 # The input of get_adjusted_proposal whose adjustment breaks a rule of the proposal.
 _ADJUSTMENT_INPUT: Final = "adjustment"
+_DIFFICULTY_INPUT: Final = "difficulty"
 # The input of the acceptance and of the answer-ordering commands whose values break a rule.
 _ACCEPTANCE_INPUT: Final = "acceptance"
 _FIELD_INPUT: Final = "field"
@@ -878,7 +879,6 @@ _UNBUILT_FILTERS: Final = (
     "observation_type",
     "species_basis",
     "field_state",
-    "difficulty",
 )
 
 
@@ -948,7 +948,11 @@ def night_share(sequences: Iterable[SequenceFacts]) -> float:
     Returns:
         The share from 0 to 1, or 0 when no medium has a time.
     """
-    timed = [m.is_night for f in sequences for m in f.media if m.is_night is not None]
+    return _share_of_night(m.is_night for f in sequences for m in f.media)
+
+
+def _share_of_night(night_marks: Iterable[bool | None]) -> float:
+    timed = [is_night for is_night in night_marks if is_night is not None]
     return sum(timed) / len(timed) if timed else 0.0
 
 
@@ -977,21 +981,50 @@ def estimate_difficulty(sequences: list[SequenceFacts]) -> tuple[float, frozense
     return (night + unsure) / 2, frozenset(reasons)
 
 
-def refuse_unbuilt_filters(filters: PartitionFilters | None) -> None:
-    """Refuse a filter that the partition cannot judge yet.
+def difficulty_of_sequence(
+    night_marks: Iterable[bool | None], confidence: float | None
+) -> BatchDifficulty:
+    """Give the class of one sequence's difficulty, which the difficulty filter compares.
 
-    The species, the type of observation, whether the species is Final or proposed, the state of the
-    fields and the difficulty need answers that other tasks write. A filter that the code ignored
-    would show a coordinator batches that her choice excludes, so the partition stops instead.
+    The class is the one that a batch of this sequence alone would show, so the filter and the
+    batch's figure weigh the same two shares (D-328, D-329). A night sequence, one with night media
+    in half of its timed media or more, is still easy while that share stays under two thirds and
+    the model is not very unsure of it.
+
+    Example: a day sequence that the model is very unsure of is medium, and a sequence of one
+    night photo and one day photo is easy.
 
     Args:
-        filters: The filters of the request.
+        night_marks: Whether each medium was taken at night, or None for a medium with no time.
+        confidence: The model's confidence in the sequence, or None when the model has not run.
+
+    Returns:
+        Easy, medium or hard.
+    """
+    unsure = confidence_band(confidence) is ConfidenceBand.VERY_UNSURE
+    return difficulty_class((_share_of_night(night_marks) + unsure) / 2)
+
+
+def refuse_unjudgeable_filters(filters: PartitionFilters | None) -> None:
+    """Refuse a filter that no sequence can be judged by, before any sequence is judged.
+
+    The species, the type of observation, whether the species is Final or proposed and the state of
+    the fields need answers that other tasks write. A filter that the code ignored would show a
+    coordinator batches that her choice excludes, so the partition stops instead. A difficulty is
+    a share that names one of the three classes, so a number outside 0 to 1 names none.
+
+    Args:
+        filters: The filters of the listing or of the request.
 
     Raises:
-        NotImplementedError: When the request sets one of those filters.
+        InvalidInputError: When the difficulty is not a share from 0 to 1.
+        NotImplementedError: When the filters set one that is not built yet.
     """
     if filters is None:
         return
+    if filters.difficulty is not None and not 0.0 <= filters.difficulty <= 1.0:
+        message = "the filter by difficulty is a share from 0 to 1"
+        raise InvalidInputError(_DIFFICULTY_INPUT, message)
     for name in _UNBUILT_FILTERS:
         if getattr(filters, name) is not None:
             message = f"the filter {name} waits for the tasks that record answers"
@@ -1025,6 +1058,11 @@ def passes_filters(
         and (
             filters.individually_identified is None
             or facts.individually_identified is filters.individually_identified
+        )
+        and (
+            filters.difficulty is None
+            or difficulty_of_sequence((m.is_night for m in facts.media), facts.confidence)
+            is difficulty_class(filters.difficulty)
         )
     )
 
