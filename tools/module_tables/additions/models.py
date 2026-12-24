@@ -30,6 +30,17 @@ _COUNTED: Final = "bool: its record arrived and counts"
 # the version's parts from it (D-265, D-580). The class diagrams give each association class
 # its own columns, so the link to its version and to its other end is the planner's ruling.
 ADDITIONS: Final[tuple[Addition, ...]] = (
+    # The class diagram draws the link of a category to its acceptance and names no field for its
+    # value, yet Annotation asks which categories a current model automated (D-839).
+    Addition(
+        "accepted_category",
+        "A135 and C65: the acceptance that keeps the category, and the value that it is",
+        (
+            required("acceptance", "TEXT", "A135: Acceptance"),
+            required("category", "TEXT", "FieldValueId"),
+        ),
+        indexes=(("acceptance",),),
+    ),
     Addition(
         "accepted_proposal",
         "UC-34: each acceptance of a model's proposals, which the correction summary counts",

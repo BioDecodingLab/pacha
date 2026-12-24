@@ -30,6 +30,7 @@ from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BatchId,
     FieldOfASequenceId,
+    InferenceRunId,
     MediaId,
     MessageId,
     ModelId,
@@ -93,11 +94,13 @@ class ProposalRow:
         model: The model that made it.
         value: The value it proposed, by the text of the value's identifier.
         probability: How sure the model was, from 0 to 1.
+        run: The inference run that made it.
     """
 
     model: ModelId
     value: str
     probability: float
+    run: InferenceRunId
 
 
 @dataclass(frozen=True, slots=True)

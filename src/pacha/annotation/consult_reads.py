@@ -483,11 +483,14 @@ class ConsultRows:
             )
         }
 
-    def boxes_of(self, sequence: SequenceId) -> dict[MediaId, list[tuple[BoundingBoxId, TrackId]]]:
+    def boxes_of(
+        self, sequence: SequenceId, hidden: Collection[BoundingBoxId]
+    ) -> dict[MediaId, list[tuple[BoundingBoxId, TrackId]]]:
         """Read the boxes of the detector and the people on each medium of a sequence.
 
         Args:
             sequence: The sequence.
+            hidden: The boxes that the screen leaves out, by their identifiers (D-965, D-835).
 
         Returns:
             For each medium, its boxes with the track each belongs to.
@@ -495,8 +498,9 @@ class ConsultRows:
         boxes: dict[MediaId, list[tuple[BoundingBoxId, TrackId]]] = defaultdict(list)
         for medium, box, track in self._connection.execute(
             "SELECT b.medium, b.id, b.track FROM bounding_box b JOIN track t ON t.id = b.track"
-            " WHERE t.sequence = ? ORDER BY b.instant, b.id",
-            (str(sequence),),
+            " WHERE t.sequence = ? AND b.id NOT IN (SELECT value FROM json_each(?))"
+            " ORDER BY b.instant, b.id",
+            (str(sequence), _listed(hidden)),
         ):
             boxes[MediaId(_uuid(medium))].append((BoundingBoxId(_uuid(box)), TrackId(_uuid(track))))
         return boxes

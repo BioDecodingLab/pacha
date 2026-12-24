@@ -40,6 +40,7 @@ from pacha.shared_kernel.identifiers import (
     BatchId,
     BoundingBoxId,
     FieldOfASequenceId,
+    InferenceRunId,
     MediaId,
     ObservationFieldId,
     PersonId,
@@ -47,6 +48,7 @@ from pacha.shared_kernel.identifiers import (
     TrackId,
 )
 from tests.support.annotation import SEEDED_ARRIVAL
+from tests.support.annotation_models import USUAL_RUN
 from tests.support.consult_scene import (
     CAMERA,
     DEPLOYMENT,
@@ -130,6 +132,32 @@ def test_the_listing_marks_the_untested_model_and_shows_the_best_proposal(
     assert listing.lines[0].best_proposal is not None
     assert listing.lines[0].best_proposal.confidence == pytest.approx(0.18)
     assert all(line.best_proposal is None for line in listing.lines[1:])
+
+
+def test_a_listing_and_a_view_leave_out_another_persons_recompute(scene: ConsultScene) -> None:
+    for (run,) in scene.world.rows("SELECT inference_run FROM proposal"):
+        scene.world.models.runs[InferenceRunId(uuid.UUID(str(run)))] = replace(
+            USUAL_RUN, usual_settings=False, started_by=PersonId(uuid.uuid4())
+        )
+
+    view = scene.world.service.get_sequence_view(scene.coordinator, scene.sequences[0])
+    listing = _listing(scene)
+
+    assert view.proposals == ()
+    assert listing.lines[0].best_proposal is None
+
+
+def test_a_listing_and_a_view_keep_the_coordinators_own_recompute(scene: ConsultScene) -> None:
+    for (run,) in scene.world.rows("SELECT inference_run FROM proposal"):
+        scene.world.models.runs[InferenceRunId(uuid.UUID(str(run)))] = replace(
+            USUAL_RUN, usual_settings=False, started_by=scene.coordinator
+        )
+
+    view = scene.world.service.get_sequence_view(scene.coordinator, scene.sequences[0])
+    listing = _listing(scene)
+
+    assert view.proposals
+    assert listing.lines[0].best_proposal is not None
 
 
 def _queue(

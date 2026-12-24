@@ -8,17 +8,26 @@ import datetime as dt
 import json
 import uuid
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from pacha.annotation.errors import AssignmentNoLongerOpen
 from pacha.shared_kernel.dtos import ProposalAcceptance
-from pacha.shared_kernel.enumerations import AcceptanceScope, AnswerOrigin
+from pacha.shared_kernel.enumerations import AcceptanceScope, AnswerOrigin, BoxKind
 from pacha.shared_kernel.errors import InvalidInputError, UnknownIdentifierError
-from pacha.shared_kernel.identifiers import ModelId, ObservationFieldId, PersonId, TrackId
+from pacha.shared_kernel.identifiers import (
+    InferenceRunId,
+    ModelId,
+    ObservationFieldId,
+    PersonId,
+    TrackId,
+)
 from tests.support.annotation import PartitionWorld
+from tests.support.annotation_models import USUAL_RUN
 from tests.support.answers import AnswerScene, accepted_value
+from tests.support.track_queries import seed_box
 
 _SPECIES_MODEL = ModelId(uuid.UUID(int=101))
 _COMPARISON_MODEL = ModelId(uuid.UUID(int=102))
@@ -163,6 +172,63 @@ def test_the_models_that_agree_on_one_animal_are_accepted_and_the_ones_that_disa
     assert len(_answers_on(scene, scene.track)) == 1
     assert _answers_on(scene, animal_2) == []
     assert _answers_on(scene, animal_3) == []
+
+
+def test_an_acceptance_takes_nothing_of_an_animal_that_her_screen_leaves_out(
+    scene: AnswerScene,
+) -> None:
+    """UC-02 V5.3 with UC-26 V3: she accepts only the proposals that her screen shows."""
+    faint = scene.add_track()
+    scene.propose(scene.values[0], 0.9, _SPECIES_MODEL)
+    unseen = scene.propose(scene.values[0], 0.9, _SPECIES_MODEL, track=faint)
+    seed_box(scene, BoxKind.DETECTED, observation=unseen, track=faint, score=0.1)
+
+    _accept(scene, AcceptanceScope.AGREED_VALUES)
+
+    assert len(_answers_on(scene, scene.track)) == 1
+    assert _answers_on(scene, faint) == []
+
+
+def test_an_acceptance_still_takes_an_animal_that_she_answered(scene: AnswerScene) -> None:
+    """The animal that she answered stays on her screen when the threshold hides its boxes."""
+    faint = scene.add_track()
+    proposed = scene.propose(scene.values[0], 0.9, _SPECIES_MODEL, track=faint)
+    _one_value(scene, track=faint)
+    seed_box(scene, BoxKind.DETECTED, observation=proposed, track=faint, score=0.1)
+
+    # An acceptance of one value that takes nothing is refused, so this one took the proposal.
+    _one_value(scene, track=faint)
+
+    assert len(_answers_on(scene, faint)) == 2
+
+
+def test_an_acceptance_takes_no_proposal_of_another_persons_recompute(scene: AnswerScene) -> None:
+    """UC-02 V16.2: another person's recompute shows to them alone (D-835)."""
+    proposed = scene.propose(scene.values[0], 0.9, _SPECIES_MODEL)
+    ((run,),) = scene.world.rows("SELECT inference_run FROM proposal WHERE id = ?", proposed)
+    scene.world.models.runs[InferenceRunId(uuid.UUID(str(run)))] = replace(
+        USUAL_RUN, usual_settings=False, started_by=PersonId(uuid.uuid4())
+    )
+
+    _accept(scene, AcceptanceScope.AGREED_VALUES)
+
+    assert _answers_on(scene, scene.track) == []
+
+
+def test_an_acceptance_takes_the_animal_that_her_own_recompute_found(scene: AnswerScene) -> None:
+    """UC-02 V16.2: her recompute shows to her, so she accepts what it found (D-835)."""
+    found = scene.add_track()
+    proposed = scene.propose(scene.values[0], 0.9, _SPECIES_MODEL, track=found)
+    # Under the usual threshold, and above the one that her recompute ran at.
+    seed_box(scene, BoxKind.DETECTED, observation=proposed, track=found, score=0.15)
+    ((run,),) = scene.world.rows("SELECT inference_run FROM proposal WHERE id = ?", proposed)
+    scene.world.models.runs[InferenceRunId(uuid.UUID(str(run)))] = replace(
+        USUAL_RUN, usual_settings=False, started_by=scene.holder, detection_threshold=0.1
+    )
+
+    _accept(scene, AcceptanceScope.AGREED_VALUES)
+
+    assert len(_answers_on(scene, found)) == 1
 
 
 def test_an_acceptance_leaves_out_an_animal_that_she_removed(scene: AnswerScene) -> None:

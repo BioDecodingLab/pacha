@@ -18,7 +18,6 @@ from hypothesis import strategies as st
 
 from pacha.publication.levels import (
     NO_AUTOMATION,
-    AutomatedCategories,
     FieldReading,
     Outcome,
     ProposedLabel,
@@ -34,6 +33,7 @@ from pacha.shared_kernel.identifiers import (
     SequenceId,
     TrackId,
 )
+from pacha.shared_kernel.model_results import AutomatedCategories
 from tests.support.publication_facts import field_facts, value_facts
 
 EXPERTS = EvidenceLevel.FINAL_FIELDS_AND_EXPERT_ANSWERS

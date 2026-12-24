@@ -44,13 +44,7 @@ from pacha.shared_kernel.identifiers import (
     SequenceId,
     TrackId,
 )
-
-type AutomatedCategories = Mapping[ModelId, Mapping[FieldValueId, float]]
-"""The categories that each accepted model labels by itself, each with its threshold.
-
-The acceptance fixes a species model's threshold (D-837), and the expert sets a detector's
-(D-965). A label counts only when its proposal's probability is at or above the threshold.
-"""
+from pacha.shared_kernel.model_results import AutomatedCategories, agreed_labels
 
 NO_AUTOMATION: Final[AutomatedCategories] = MappingProxyType({})
 """The categories of no model, which the level «models only» reads as nothing to take."""
@@ -195,6 +189,13 @@ class ProposedLabel:  # pylint: disable=too-many-instance-attributes  # One prop
     values: tuple[ValueFacts, ...]
     probability: float | None
 
+    @property
+    def named_values(self) -> frozenset[FieldValueId]:
+        """The proposed values without a blank, since automatic blanks wait (D-939)."""
+        return frozenset(
+            value.id for value in self.values if value.term != ObservationType.BLANK.value
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class ModelLabels:
@@ -216,19 +217,10 @@ type _FieldKey = tuple[SequenceId, TrackId | None, ObservationFieldId]
 def model_labels(proposals: Iterable[ProposedLabel], automated: AutomatedCategories) -> ModelLabels:
     """Pick the labels that accepted models give in their automated categories alone.
 
-    The rules follow, each for one field of one sequence:
-
-    1. Each model counts by its latest proposal, so a later run replaces the model's earlier one.
-    2. A proposal labels the values in categories that its model automated, and only when its
-       probability is at or above the category's threshold. A value that says the sequence is
-       blank never labels, since automatic blanks wait for PACHA to measure the detector's misses
-       (D-939). The label of any other category counts only once a person checks it (D-316,
-       D-837, D-839).
-    3. The models agree, as UC-21 V12 asks of the models that cover a category. A model covers a
-       value when it automated that value. The field counts only when every model that covers a
-       labelled value labels exactly the labelled values. A model that covers one but proposes
-       another value, or stays below its threshold, therefore leaves the field to a person, and
-       a model that covers none takes no part.
+    ``agreed_labels`` of the shared kernel holds the rules of which proposals count on one field
+    of a sequence, since Annotation counts the same level (UC-21 E1.1). A value that says the
+    sequence is blank never labels, since automatic blanks wait for PACHA to measure the
+    detector's misses (D-939).
 
     Every label comes out classified by a machine (D-204). A sequence that a proposal covers and
     that no label classifies comes out as unclassified (UC-11 main.1), in any of the following
@@ -250,12 +242,9 @@ def model_labels(proposals: Iterable[ProposedLabel], automated: AutomatedCategor
     Returns:
         The fields that give labels, and the sequences that go out as unclassified.
     """
-    latest: dict[tuple[_FieldKey, ModelId], ProposedLabel] = {}
-    for item in sorted(proposals, key=lambda found: (found.made_at, str(found.proposal))):
-        latest[(_key(item), item.model)] = item
     on_field: dict[_FieldKey, list[ProposedLabel]] = defaultdict(list)
-    for (key, _), item in latest.items():
-        on_field[key].append(item)
+    for item in proposals:
+        on_field[_key(item)].append(item)
     labels = [
         label
         for key, items in sorted(on_field.items(), key=lambda found: _order(found[0]))
@@ -264,25 +253,19 @@ def model_labels(proposals: Iterable[ProposedLabel], automated: AutomatedCategor
     classified = {label.sequence for label in labels}
     return ModelLabels(
         fields=tuple(labels),
-        unclassified=frozenset(item.sequence for item in latest.values()) - classified,
+        unclassified=frozenset(sequence for sequence, _, _ in on_field) - classified,
     )
 
 
 def _agreed(items: Sequence[ProposedLabel], automated: AutomatedCategories) -> FieldValues | None:
-    """Give the label of one field when the models that cover its values agree, or None.
-
-    The items are the latest proposals of the models that proposed on the field.
-    """
-    thresholds = {item.model: automated.get(item.model, {}) for item in items}
-    labelled = [(item, _labelled(item, thresholds[item.model])) for item in items]
-    named = {value.id for _, values in labelled for value in values}
-    for item, values in labelled:
-        # A model that automated a labelled value must label exactly the labelled values: if it
-        # proposed another value or stayed under its threshold, UC-21 V12 lists the field apart.
-        covers_one = bool(thresholds[item.model].keys() & named)
-        if covers_one and {value.id for value in values} != named:
-            return None
-    return next((_label(item, values) for item, values in labelled if values), None)
+    """Give the label of one field when the models that cover its values agree, or None."""
+    return next(
+        (
+            _label(item, tuple(value for value in item.values if value.id in named))
+            for item, named in agreed_labels(items, automated)
+        ),
+        None,
+    )
 
 
 def _key(item: ProposedLabel) -> _FieldKey:
@@ -293,26 +276,6 @@ def _order(key: _FieldKey) -> tuple[str, str, str]:
     """Order the fields by sequence, then by track with the whole sequence first, then by field."""
     sequence, track, field = key
     return (str(sequence), "" if track is None else str(track), str(field))
-
-
-def _labelled(
-    item: ProposedLabel, thresholds: Mapping[FieldValueId, float]
-) -> tuple[ValueFacts, ...]:
-    """Give the values of a proposal that count by themselves.
-
-    A value counts in a category that the model automated, when the proposal's probability is at or
-    above the category's threshold, and never as a blank.
-    """
-    probability = item.probability
-    if probability is None:
-        return ()
-    return tuple(
-        value
-        for value in item.values
-        if value.id in thresholds
-        and probability >= thresholds[value.id]
-        and value.term != ObservationType.BLANK.value
-    )
 
 
 def _label(item: ProposedLabel, values: tuple[ValueFacts, ...]) -> FieldValues:

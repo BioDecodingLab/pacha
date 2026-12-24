@@ -1037,7 +1037,7 @@ The code decides the following points that the design leaves open. The planner m
 | The lead asked | `retirement_threshold` is the lead that the version in force now asks, in millionths, and `agreeing_people` counts the people on the leader ([D-691](../decisions.md#phase-2-requirements-september-to-november-2026), [D-1095](../decisions.md#design-points-fixed-before-the-code)). |
 | Final when she answered | The field is replayed with the answers and the versions of the rule that arrived before hers, in the order every computer shares. While her record still waits for its notary stamp, every answer that arrived came before it, so the replay keeps them all ([D-694](../decisions.md#phase-2-requirements-september-to-november-2026), [D-1095](../decisions.md#design-points-fixed-before-the-code), E6). |
 | Her answer | `AnswerView.rank` stays empty, since the file keeps no rank. An answer that kept no role shows as an annotator's. |
-| Proposals | `detection_threshold` stays empty and `untested` false, since Annotation's file keeps neither. |
+| Proposals | Each proposal carries its model's «sin probar» mark and the detector's threshold at the start of the run that made it, 0.2 while no expert had set one ([D-851](../decisions.md#phase-2-requirements-september-to-november-2026), [D-965](../decisions.md#consensus-and-review)). Another person's recompute stays out ([D-835](../decisions.md#phase-2-requirements-september-to-november-2026), UC-16 main.4). |
 | The conversation | A message addressed to another person stays hidden from her unless she wrote it, and a message that arrived refused stays out ([UC-45 E2](../use-cases/UC-45.md)). `MessageView.field` stays empty and `waiting_to_be_sent` false. |
 | What an escalation waits for | The person named while she still holds the field, the coordinators' list while the field needs another expert, else the next review batch. A person who cannot receive a field leaves it with her, with the first reason of `refusal_for`. |
 | Progress | The count reads every holding of the batch, ended ones too, since her escalation ends the holding of a field. |
@@ -1670,7 +1670,7 @@ Fifteen queries read an animal's tracks, the guide, the known individuals, an es
 
 | Point | What the code does |
 | --- | --- |
-| Boxes of a track | `list_tracks` shows the boxes of her own answers and the models' proposals, which a blind batch hides, and never another annotator's. A box that a removal ended stays out, and `get_next_sequence` still shows every box of a track. |
+| Boxes of a track | `list_tracks` shows the boxes of her own answers and the models' proposals, which a blind batch hides, and never another annotator's, while `get_next_sequence` shows every box of a track. Both leave out what [Which boxes of the models a screen shows](#which-boxes-of-the-models-a-screen-shows) hides, and only `list_tracks` leaves out a box that a removal ended. |
 | Spans and individual of a track | `list_tracks` gives the behaviour spans of her current answers as offsets from the sequence's first moment, the earliest first. The query names the individual that her current answer gives the animal, by its code, and gives no progress of the following, since nothing keeps that state. |
 | Preview of an animal | `get_animal_preview` gives the boxes that the detector found and no box that a person placed or a model filled. A track that is no track of the sequence answers 404. |
 | People in a sequence | `get_people_in_sequence` counts the person tracks and lists the media whose mark nobody lifted, as `get_people_and_vehicles` does for a review field. |
@@ -1687,7 +1687,7 @@ Fifteen queries read an animal's tracks, the guide, the known individuals, an es
 | Who may receive | `list_refused_fields` gives the first reason that applies, in the order inactive, role missing, field not visible, already flagged, already answered. `list_escalation_candidates` lists a person once for each expert or specialist role in force when she may take every field. |
 | History | `list_escalation_history` lists the escalations that named the field, the earliest first, with the words of the doubt that the sender wrote for this field. An erased doubt shows no words. |
 | Fields leaving Final | `list_fields_leaving_final` replays the rule over the Final fields where the person has a counted answer in the role, without those answers ([D-914](../decisions.md#phase-2-requirements-september-to-november-2026)). A field that other answers keep Final stays out. |
-| Sequences by level | The first level counts the sequences with a Final field, the second adds those with an expert answer, and the third every answer that no coordinator discarded. The level of models alone counts none: no view gives the models' labels, and Models and datasets keeps no link from an automated category to its model, as `publication/sources.py` notes. |
+| Sequences by level | The first level counts the sequences with a Final field, the second adds those with an expert answer, and the third every answer that no coordinator discarded. The level of models alone counts each sequence where a current model's label stands, by [the rules below](#which-labels-count-at-the-level-of-models-alone). |
 | Scope of the levels | `list_sequence_counts_by_level` narrows by the survey, the deployments and the period of the filters. A filter on the cameras, the cards or the deployment groups narrows nothing until a Media view serves it. |
 | Filter on the individual | A track names its individual, so that filter could narrow the scope now. The planner decides when ([D-1114](../decisions.md#how-the-coding-runs)). |
 | Answer that holds a person | `get_answer_holding_person_or_vehicle` names the answer that stops the lift of a mark, with the value it chose or, for a box on a person's track, the kind of track. `lift_not_public_mark` refuses by the same read. |
@@ -1705,7 +1705,7 @@ The following flows wait, each for the reason that its binding under `tests/scen
 | UC-02 V15 | `record_individual_answer`, which refuses one individual on two tracks. |
 | UC-11 V5, first example | The blank answer, which no operation records yet. |
 | UC-18 main | `get_sequence_listing`. |
-| UC-21 E1 | `get_model_only_analysis`, and a link from a model's automated category to its model, which Models and datasets keeps nowhere yet. |
+| UC-21 E1 | `get_model_only_analysis`. |
 
 ## What an ML practitioner reads of a job's field (UC-28)
 
@@ -2072,6 +2072,57 @@ Two queries of [UC-11](../use-cases/UC-11.md) belong to Annotation: `count_media
 | Media that never leave | A medium in «Papelera» or erased puts no sequence in the scope and counts none ([D-956](../decisions.md#phase-2-requirements-september-to-november-2026), [D-968](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | The species | A species counts once a species field of a sequence of the scope is Final on it, and each species comes once, in the alphabetical order of its scientific name, with the mark that its row holds. |
 | New reads of Media's view | `MediaView.sequences_in_scope` and `count_in_scope` are built, and `DeploymentView.offsets_in_scope` gives the deployments of the scope with their clocks' offsets; a deployment or a survey that a coordinator deleted stays out ([D-390](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+
+## What Annotation reads of the models
+
+Annotation reads the models' settings through `ModelsView`, which opens the file of Models and datasets read-only, so no worker need run ([D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1058](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). A change of a setting therefore writes nothing in Annotation. The following table gives what each act of Models and datasets changes here:
+
+| Act | What Annotation does |
+| --- | --- |
+| `set_current_model`, `set_comparison_model` | The ranking and the «sin probar» mark read the models that hold each job. The count of automated labels reads both, and a comparison model can only block a label. |
+| `set_detection_threshold` | On a sequence with no answer, the screens show the detected boxes at or above the new threshold. An answered sequence keeps the threshold of its first answer for the boxes that it held then (UC-26 V3.4). |
+| `update_category_mappings` | A proposal already carries the value of the organisation, so a new mapping needs no reaction. |
+| `accept_model`, `withdraw_category_automation` | The count reads each model's automated categories with their thresholds, without the withdrawn ones ([D-839](../decisions.md#phase-2-requirements-september-to-november-2026)). The accepted threshold of a category that stays a suggestion is not applied yet, so every suggestion shows whatever its probability (UC-25 V7.2 and V8, [D-130](../decisions.md#phase-11-the-business-model-august-to-september-2026)). |
+| `doubt_model_label` | The entry of the doubt waits for no review batch, so the annotators are still asked the field and no answer changes ([D-943](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+
+The record of a doubted model label is a `ReviewQueueEntry`, the type that `doubt_field` also writes. Its body names the field and `model_label`, the prediction that the expert doubted, and that key tells the two doubts apart. An entry of a model label stays in the queue's table with `waiting` at 0, because a waiting entry would send the field to the experts and take it from the annotators ([D-692](../decisions.md#phase-2-requirements-september-to-november-2026)). A field that is already Final is not asked again. Three reads leave that entry out, so the doubt takes no work from the expert who raised it:
+
+- the flagged mark of a row under review (UC-16 E2);
+- the reason that a review batch shows for a field;
+- the rule that keeps an animal in a review batch while no animal of its field entered the queue (UC-06 V5).
+
+### Which boxes of the models a screen shows
+
+The detector's stored result keeps every box down to a low score, and `hidden_boxes` in `shown_boxes.py` picks the boxes that a screen leaves out ([D-130](../decisions.md#phase-11-the-business-model-august-to-september-2026), [D-965](../decisions.md#consensus-and-review)). A box that a model filled, or one with no score, meets no threshold. The following table gives the rule in each case:
+
+| Box of a model | When a screen shows the box |
+| --- | --- |
+| Any box of another person's recompute | Never, whatever the score, but for the case of the expert's review told below. The recompute's proposals stay off the screens too, and `accept_proposals` takes none of them (UC-02 V16.2, [D-835](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| A detected box of the viewer's own recompute | At or above the threshold of that run ([D-835](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| A detected box, on a sequence with no answer that counts | At or above the detector's threshold in force, 0.2 while no expert set one. |
+| A detected box that an answered sequence held at its first answer | At or above the threshold in force when that answer arrived, or when the person gave a waiting one (UC-26 V3.4, [D-1091](../decisions.md#design-points-fixed-before-the-code)). The sequence held a box whose proposal arrived no later than that answer. |
+| A detected box of a run after the first answer | At or above the threshold in force, since the detector may be new (UC-33 main, [D-247](../decisions.md#phase-2-requirements-september-to-november-2026), [D-836](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+
+The rule serves the annotator's screens, the animal's preview, the expert's review, the blank sweep and the consultation of a sequence. An animal that loses every box this way leaves the answering screen with its proposals, and `accept_proposals` answers nothing on such an animal. The animal stays on the annotator's screen while an answer of the annotator names the animal. The consultation drops the boxes and the track of such an animal and keeps its proposals, since the contract gives each proposal on a field of the sequence. No threshold hides a box that a person placed.
+
+The expert's review also drops an animal that loses every box, unless one of its doubtful fields names that animal. Such an animal keeps its track and every box, since the expert must see which animal the field asks about (UC-16 main.2). The review gives no proposal before the answer, so the recompute's proposals stay off it.
+
+Two points are open:
+
+- The progress of a batch still counts an animal that the annotators' screens hide, so a sequence whose shown animals are all Final stays incomplete. The rebuild of the tracks, which SM9 of [Models and datasets](models-and-datasets.md) leaves for a later task, should remove an animal that the threshold hides. The rebuild must keep an animal of a recompute that its annotator answered, because its field holds a counted vote.
+- A box that an annotator places on an animal that her own recompute found (UC-02 V14.1) brings the animal to the other annotators. `get_next_sequence` gives them the animal with that box and `list_tracks` gives it with no box, while the recompute's boxes and proposals stay hidden (UC-02 V16.2).
+
+### Which labels count at the level of models alone
+
+`list_sequence_counts_by_level` counts a sequence when one of its fields holds a label by the following rules:
+
+1. The proposal arrived, and its run finished with the organisation's usual settings, so no recompute counts ([D-370](../decisions.md#records-and-trust), [D-570](../decisions.md#phase-2-requirements-september-to-november-2026), [D-835](../decisions.md#phase-2-requirements-september-to-november-2026)).
+2. Each model counts by its latest proposal, and a blank never counts ([D-939](../decisions.md#phase-2-requirements-september-to-november-2026)).
+3. The probability reaches the threshold of a category that the model automated. A proposal with no probability reaches none ([D-316](../decisions.md#phase-2-requirements-september-to-november-2026), [D-837](../decisions.md#phase-2-requirements-september-to-november-2026)).
+4. Every current or comparison model that automated a labelled value labels exactly the labelled values (UC-21 V12.1).
+5. A current model is among the models that agree, since the contract counts what the current model automated.
+
+`agreed_labels` in the shared kernel holds rules 2 to 4, and Publication labels its export with the same function. Neither module may import the other ([C14 of D-1066](../decisions.md#rules-of-the-code)).
 
 ## How a query travels
 

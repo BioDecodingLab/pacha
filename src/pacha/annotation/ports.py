@@ -4,7 +4,7 @@ A test plugs a fake in behind each protocol, and an adapter serves it in PACHA (
 """
 
 import datetime as dt
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from typing import Protocol
 
 from pacha.annotation.consulting import SequenceDescription
@@ -33,6 +33,8 @@ from pacha.shared_kernel.identifiers import (
     ComputerKeyId,
     DeploymentId,
     FieldOfASequenceId,
+    FieldValueId,
+    InferenceRunId,
     MediaId,
     MessageId,
     ModelId,
@@ -45,6 +47,7 @@ from pacha.shared_kernel.identifiers import (
     SurveyId,
     TrackId,
 )
+from pacha.shared_kernel.model_results import RunSettings
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.values import ActivePerson, ArrivalKey, PersonReading, RoleHolder
 
@@ -796,6 +799,63 @@ class ModelReads(Protocol):
 
         Returns:
             Its summary, or None when none is set (D-965).
+        """
+
+    def is_untested(self, model: ModelId) -> bool:
+        """Tell whether a model is marked untested, so that the screens say «sin probar».
+
+        Steps that call it: the result of get_answered_field, for each proposal.
+
+        Args:
+            model: The model that made a proposal.
+
+        Returns:
+            True when the model carries the mark (D-851).
+        """
+
+    def automated_categories(self) -> dict[ModelId, dict[FieldValueId, float]]:
+        """Give the categories that each current model labels by itself, with their thresholds.
+
+        Steps that call it: list_sequence_counts_by_level, for the level of models alone.
+
+        Returns:
+            The threshold of each automated category, by current model. A category that an
+            expert withdrew is left out (D-839).
+        """
+
+    def comparison_automated_categories(self) -> dict[ModelId, dict[FieldValueId, float]]:
+        """Give the categories that each comparison model automated, with their thresholds.
+
+        Steps that call it: list_sequence_counts_by_level, for the level of models alone.
+
+        Returns:
+            The threshold of each automated category, by comparison model (UC-21 V12.1).
+        """
+
+    def run_settings(self, runs: Iterable[InferenceRunId]) -> dict[InferenceRunId, RunSettings]:
+        """Give how each inference run was made.
+
+        Steps that call it: get_answered_field, list_sequence_counts_by_level, accept_proposals,
+        get_sequence_listing, and every read that shows the detector's boxes.
+
+        Args:
+            runs: The runs that proposals name.
+
+        Returns:
+            The settings of each run that Models and datasets holds; an unknown run is left out.
+        """
+
+    def detection_threshold_at(self, detector: ModelId, at: dt.datetime | None) -> float | None:
+        """Give the detection threshold that was in force for a detector at a moment.
+
+        Steps that call it: every read that shows the detector's boxes (UC-26 V3.4).
+
+        Args:
+            detector: The detector.
+            at: The moment, or None for the threshold in force now.
+
+        Returns:
+            The threshold, or None while no expert had set one.
         """
 
     def usual_detection_threshold(self) -> float | None:

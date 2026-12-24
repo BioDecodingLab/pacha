@@ -9,13 +9,14 @@ import datetime as dt
 import json
 import sqlite3
 import uuid
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from types import MappingProxyType
 from typing import Final
 
 from pacha.annotation.answering import returned_during
 from pacha.annotation.escalation_records import held_fields
 from pacha.annotation.reviewing import AnswerRow, FieldFacts, HeldRow, MessageRow, ProposalRow
+from pacha.annotation.shown_boxes import HiddenBoxes
 from pacha.shared_kernel import dtos
 from pacha.shared_kernel.enumerations import (
     AnswerKind,
@@ -34,7 +35,9 @@ from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BatchId,
+    BoundingBoxId,
     FieldOfASequenceId,
+    InferenceRunId,
     MediaId,
     MessageId,
     ModelId,
@@ -44,6 +47,7 @@ from pacha.shared_kernel.identifiers import (
     SequenceId,
     TrackId,
 )
+from pacha.shared_kernel.views import identifier_list
 
 _WORKING: Final = (AssignmentState.ISSUED.value, AssignmentState.BEING_WORKED.value)
 """The states of an assignment that still holds fields for its holder."""
@@ -59,7 +63,8 @@ _BOX_ORIGINS: Final = MappingProxyType(
 
 # The columns that describe one row of a field for one person, with the statements that tell what
 # she did with it. A discarded answer counts as no answer (D-521). The doubt of a queue entry that
-# she raised, or an answer of hers that flags the field, makes it flagged (UC-16 E2).
+# she raised, or an answer of hers that flags the field, makes it flagged (UC-16 E2). Her doubt of
+# a model's label waits for no review batch, so it takes no work from her (UC-21 V16.2, D-943).
 _ROW_COLUMNS: Final = (
     "s.id, s.sequence, s.lead, s.shown_by,"
     " EXISTS (SELECT 1 FROM review_queue_entry q"
@@ -74,7 +79,7 @@ _ROW_COLUMNS: Final = (
     "  WHERE xo.field_of_a_sequence = s.id AND x.classified_by = :member AND x.flagged = 1"
     "  AND x.id NOT IN (SELECT answer FROM discard_discarded_answers))"
     " OR EXISTS (SELECT 1 FROM review_queue_entry q"
-    "  WHERE q.field_of_a_sequence = s.id AND q.raised_by = :member),"
+    "  WHERE q.field_of_a_sequence = s.id AND q.raised_by = :member AND q.waiting = 1),"
     " EXISTS (SELECT 1 FROM sequence_repair r WHERE r.sequence = s.sequence AND r.in_repair = 1),"
     " (SELECT r.returned_at FROM sequence_repair r WHERE r.sequence = s.sequence)"
 )
@@ -415,14 +420,21 @@ class ReviewReads:
             for identifier, issuer, issued, limit in rows
         ]
 
-    def tracks_of(self, sequence: SequenceId) -> tuple[dtos.TrackSummary, ...]:
+    def tracks_of(
+        self, sequence: SequenceId, hidden: HiddenBoxes, asked_about: Collection[TrackId]
+    ) -> tuple[dtos.TrackSummary, ...]:
         """Give the tracks of a sequence with the detector's class and the boxes on each.
 
         A track that a give or a join ended stays out, as the answering screen leaves it out
-        (UC-02 V7.4). The review shows the tracks from the start (UC-16 main.2).
+        (UC-02 V7.4). The review shows the tracks from the start (UC-16 main.2). A track that
+        loses every box to the hiding rule stays out too (UC-26 V3), unless a doubtful field asks
+        about its animal. Such a track shows every box, or the expert could not tell which animal
+        the field means.
 
         Args:
             sequence: The sequence.
+            hidden: The boxes and the tracks that the screen leaves out.
+            asked_about: The animals that the screen's doubtful fields name.
 
         Returns:
             The tracks in the order of their numbers.
@@ -432,24 +444,35 @@ class ReviewReads:
             " AND id NOT IN (SELECT removed FROM removal_record) ORDER BY number, id",
             (str(sequence),),
         ).fetchall()
-        return tuple(
-            dtos.TrackSummary(
-                track=TrackId(uuid.UUID(str(identifier))),
-                number=int(str(number)),
-                kind=TrackKind(str(kind)),
-                boxes=self._boxes_of(str(identifier)),
+        shown: list[dtos.TrackSummary] = []
+        for identifier, number, kind in tracks:
+            track = TrackId(uuid.UUID(str(identifier)))
+            emptied = track in hidden.emptied
+            if emptied and track not in asked_about:
+                continue
+            shown.append(
+                dtos.TrackSummary(
+                    track=track,
+                    number=int(str(number)),
+                    kind=TrackKind(str(kind)),
+                    boxes=self._boxes_of(str(identifier), () if emptied else hidden.boxes),
+                )
             )
-            for identifier, number, kind in tracks
-        )
+        return tuple(shown)
 
-    def _boxes_of(self, track: str) -> tuple[dtos.BoxSummary, ...]:
+    def _boxes_of(
+        self, track: str, hidden: Collection[BoundingBoxId]
+    ) -> tuple[dtos.BoxSummary, ...]:
         rows = self._connection.execute(
-            "SELECT medium, box, kind FROM bounding_box WHERE track = ? ORDER BY instant, rowid",
-            (track,),
+            "SELECT medium, box, kind FROM bounding_box WHERE track = ?"
+            " AND id NOT IN (SELECT value FROM json_each(?)) ORDER BY instant, rowid",
+            (track, identifier_list(hidden)),
         )
         return tuple(box_summary(row) for row in rows)
 
-    def detected_boxes(self, sequence: SequenceId) -> list[tuple[dtos.BoxSummary, float]]:
+    def detected_boxes(
+        self, sequence: SequenceId, hidden: Collection[BoundingBoxId]
+    ) -> list[tuple[dtos.BoxSummary, float]]:
         """Give the boxes that the detector drew on a sequence, with its score for each.
 
         The blank sweep shows them to the expert, since a blank answer overrode them (UC-16 V7.1,
@@ -457,6 +480,7 @@ class ReviewReads:
 
         Args:
             sequence: The sequence.
+            hidden: The boxes that the screen leaves out, by their identifiers (D-965, D-835).
 
         Returns:
             The boxes with their scores, the surest first; a box with no score has none.
@@ -464,8 +488,9 @@ class ReviewReads:
         rows = self._connection.execute(
             "SELECT b.medium, b.box, b.kind, b.score FROM bounding_box b"
             " JOIN track t ON t.id = b.track WHERE t.sequence = ? AND b.kind = ?"
-            " AND b.score IS NOT NULL ORDER BY b.score DESC, b.rowid",
-            (str(sequence), BoxKind.DETECTED.value),
+            " AND b.score IS NOT NULL AND b.id NOT IN (SELECT value FROM json_each(?))"
+            " ORDER BY b.score DESC, b.rowid",
+            (str(sequence), BoxKind.DETECTED.value, identifier_list(hidden)),
         )
         return [(box_summary(row[:3]), float(row[3])) for row in rows]
 
@@ -625,10 +650,10 @@ class ReviewReads:
             field: The row.
 
         Returns:
-            One row for each proposal: its model, its value and its probability.
+            One row for each proposal: its model, its value, its probability and its run.
         """
         rows = self._connection.execute(
-            "SELECT p.proposed_by, v.field_value, p.classification_probability"
+            "SELECT p.proposed_by, v.field_value, p.classification_probability, p.inference_run"
             " FROM proposal p JOIN observation o ON o.id = p.id"
             " JOIN observation_values v ON v.observation = o.id"
             " WHERE o.field_of_a_sequence = ?"
@@ -640,8 +665,9 @@ class ReviewReads:
                 model=ModelId(uuid.UUID(str(model))),
                 value=str(value),
                 probability=float(str(probability)),
+                run=InferenceRunId(uuid.UUID(str(run))),
             )
-            for model, value, probability in rows
+            for model, value, probability, run in rows
         ]
 
     def messages_on(self, field: FieldOfASequenceId, member: PersonId) -> list[MessageRow]:
