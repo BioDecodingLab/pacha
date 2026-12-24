@@ -240,6 +240,8 @@ describe('FilterMenu', () => {
       />,
     );
     const trigger = screen.getByRole('button', { name: 'Estado · 1' });
+    // Only a button whose label names its value takes the dark fill of a set filter.
+    expect(trigger).not.toHaveAttribute('data-set');
 
     fireEvent.keyDown(trigger, { key: 'Enter' });
     await userEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'En curso' }));

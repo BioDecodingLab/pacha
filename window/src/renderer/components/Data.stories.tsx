@@ -308,6 +308,19 @@ export const ManyPages: Story = {
   },
 };
 
+/** A filter whose label names the value that is set, which takes the dark fill (D-1106). */
+export const FilterThatNamesItsValue: Story = {
+  render: () => (
+    <FilterMenu
+      label="Estado: Completo"
+      namesChoice
+      options={STATES}
+      selected={['completo']}
+      onSelectedChange={fn()}
+    />
+  ),
+};
+
 /** The search, the filter and the pages change the rows and the count together. */
 export const SearchFilterAndPages: Story = {
   render: () => <BatchTable />,

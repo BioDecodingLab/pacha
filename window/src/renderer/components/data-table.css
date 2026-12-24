@@ -285,6 +285,20 @@
   cursor: pointer;
 }
 
+/*
+ * A set filter takes the frames' dark fill (975:186454). Its label names the value, so the fill is
+ * not the only cue (D-1106). The ink turns pale in the dark mode, as the chosen chip does.
+ */
+.filter-button[data-set] {
+  border-color: var(--color-neutros-tinta);
+  color: var(--color-neutros-superficie);
+  background: var(--color-neutros-tinta);
+}
+
+.filter-button[data-set] .filter-button__caret {
+  color: inherit;
+}
+
 .filter-button__icon {
   display: inline-flex;
   width: 16px;

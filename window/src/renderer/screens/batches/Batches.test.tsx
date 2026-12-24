@@ -13,6 +13,7 @@ import {
   type OperationResult,
 } from '../../api/local-api.ts';
 import { Batches, type BatchesProps } from './Batches.tsx';
+import { handOverPartition } from './handover.ts';
 import {
   BATCHES,
   COORDINATOR,
@@ -183,6 +184,22 @@ describe('the page «Lotes»', () => {
     window.location.hash = '';
     await userEvent.click(screen.getByRole('button', { name: 'Partir en lotes' }));
     expect(await screen.findByRole('heading', { name: 'Partir en lotes' })).toBeInTheDocument();
+  });
+
+  it('opens the partition with the sentence that «Secuencias» hands over, once (UC-52 V3)', async () => {
+    handOverPartition(DRAFT);
+    const api = partitionApi();
+
+    const first = show(api);
+
+    await waitFor(() => {
+      expect(JSON.stringify(inputsOf(api, '/annotation/get_partition_proposal'))).toContain(
+        String(DRAFT.stations[1]),
+      );
+    });
+    first.unmount();
+    show(partitionApi());
+    expect(await screen.findByText('Todavía no hay lotes')).toBeInTheDocument();
   });
 
   it('words a failure and reads again', async () => {

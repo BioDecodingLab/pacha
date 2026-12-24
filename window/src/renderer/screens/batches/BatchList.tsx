@@ -69,6 +69,8 @@ interface Opened {
 }
 
 export interface BatchListProps {
+  /** The text that the search starts with, such as the code of the batch she came for. */
+  readonly initialSearch?: string | undefined;
   readonly coordinator: PersonId;
   readonly data: FollowData;
   /** How often the lock of a change is marked alive. */
@@ -92,7 +94,10 @@ export function BatchList(props: BatchListProps): ReactNode {
   const api = useLocalApi();
   const layout = useWindowLayout();
   const narrow = layout === WindowLayout.Narrow;
-  const [filters, setFilters] = useState<RowFilters>(NO_ROW_FILTERS);
+  const [filters, setFilters] = useState<RowFilters>(() => ({
+    ...NO_ROW_FILTERS,
+    search: props.initialSearch ?? '',
+  }));
   const [page, setPage] = useState(1);
   const [opened, setOpened] = useState<Opened>();
   const row = data.rows.find((item) => item.summary.batch === opened?.batch);

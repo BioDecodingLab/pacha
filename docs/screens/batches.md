@@ -42,6 +42,13 @@ at least one open batch, the page shows the reminders and the list. With none,
 the page says that no batch exists yet. The button «Partir en lotes» opens the
 sentence, and the breadcrumb then reads «Coordinar, Lotes, Partir en lotes».
 
+The screen «Secuencias» opens «Lotes» in two more ways
+([UC-52](../use-cases/UC-52.md) V3 and V6). A partition that «Secuencias» hands
+over opens the sentence with its scope and filters filled in. The address
+`#/lotes/<batch>` opens the list with that batch's code in the search. A batch
+that is no longer open shows the notice «Ese lote ya no está abierto, y la lista
+solo tiene los abiertos.».
+
 The following table lists what the screen shows in each state:
 
 | State | What the screen shows |
