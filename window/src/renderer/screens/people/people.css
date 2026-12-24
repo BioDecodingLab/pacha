@@ -1,0 +1,377 @@
+/*
+ * The screen «Personas» of the Figma frames 53:2871, 53:3183 and 134:13675, and its dialogs of
+ * frames 61:6174 to 929:158733 (D-1117). Every colour is a token of the design system, so the
+ * dark mode follows by itself.
+ */
+
+.people {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 20px;
+  padding: 30px 32px 40px;
+}
+
+/* The page takes the focus only from the code, so it draws no ring of its own. */
+.people:focus {
+  outline: none;
+}
+
+/* A button alone on its line, such as the way back, keeps its own width. */
+.people > button {
+  align-self: flex-start;
+}
+
+/* The narrow window of D-403 keeps one column with the Figma's 16 px margins. */
+@media (width < 1024px) {
+  .people {
+    padding: 20px 16px 32px;
+  }
+}
+
+.people__counts,
+.people__card {
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: var(--radius-card);
+  background: var(--color-neutros-superficie);
+  box-shadow: var(--shadow-sombra-tarjeta);
+}
+
+.people__counts {
+  display: grid;
+  /* Frame 53:2871 lays the figures in equal columns of about 160 px, seven on one row. */
+  grid-template-columns: repeat(auto-fill, minmax(min(45%, 150px), 1fr));
+  gap: 16px 0;
+  margin: 0;
+  padding: 14px 18px;
+  list-style: none;
+}
+
+.people__counts li {
+  display: flex;
+  flex-direction: column;
+  font: var(--text-etiqueta-12-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.people__counts strong {
+  font-size: 22px;
+  font-weight: 800;
+  color: var(--color-neutros-tinta);
+}
+
+.people__tools {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 12px;
+}
+
+.people__who {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.people__who > div {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.people__name {
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  color: var(--color-neutros-tinta);
+  cursor: pointer;
+}
+
+.people__badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.people__pages {
+  display: flex;
+  /* The frame puts the page buttons at the card's right edge. */
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.people__columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  align-items: start;
+  gap: 20px;
+}
+
+.people__column {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.people__card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 20px;
+}
+
+.people__card p {
+  margin: 0;
+}
+
+.people__data {
+  display: grid;
+  grid-template-columns: minmax(120px, auto) 1fr;
+  gap: 8px 16px;
+  margin: 0;
+}
+
+.people__data dd {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.people__data dt,
+.people__sub {
+  display: block;
+  font: var(--text-etiqueta-12-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.people__role {
+  /* Keeps the switch's hidden label inside the row, so it never stretches the page. */
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.people__role-name {
+  font-weight: 600;
+}
+
+.people__limits {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.people__danger {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.people__items {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.people__items li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: var(--radius-card);
+}
+
+.people__items li > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.people__matrix {
+  overflow-x: auto;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: var(--radius-card);
+  background: var(--color-neutros-superficie);
+}
+
+.people__matrix table {
+  width: 100%;
+  min-width: 760px;
+  border-collapse: collapse;
+}
+
+.people__matrix th,
+.people__matrix td {
+  /* Keeps each mark's hidden words inside its cell, so they never stretch the page. */
+  position: relative;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--color-neutros-linea);
+  text-align: left;
+}
+
+.people__group th {
+  background: var(--color-neutros-fondo);
+  color: var(--color-marca-bosque-texto);
+}
+
+.people__yes,
+.people__no {
+  display: inline-flex;
+  color: var(--color-neutros-tinta-2);
+}
+
+/* The frame's white tick on a filled green square; 3:1 holds for the tick and the square. */
+.people__yes {
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--color-marca-hoja);
+  color: var(--color-neutros-tinta-inversa);
+}
+
+.people__part {
+  /* «En parte» stays whole in a narrow column of the matrix. */
+  white-space: nowrap;
+  display: block;
+}
+
+.people__hidden {
+  position: absolute;
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.people-dialog {
+  overflow-y: auto;
+  max-height: calc(100vh - 48px);
+}
+
+.people-dialog__head {
+  display: flex;
+  gap: 16px;
+}
+
+.people-dialog__form,
+.people-dialog__keeper,
+.people-dialog__list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.people-dialog p {
+  margin: 0;
+}
+
+.people-dialog__code,
+.people-dialog__choices,
+.people-dialog__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.people-dialog__code > :first-child {
+  flex: 1;
+}
+
+.people-dialog__foot {
+  justify-content: flex-end;
+  padding-top: 16px;
+  border-top: 1px solid var(--color-neutros-linea);
+}
+
+.people-dialog__items {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.people-dialog__items li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 600;
+}
+
+/* A glyph fills its box, so each list states the box. */
+.people__items li > svg,
+.people-dialog__items li > svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+
+.people__yes svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* The frame writes the role's name once, left of its switch, so the switch hides its own. */
+.people__role .switch__label {
+  position: absolute;
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The frame draws the acts that take something away in red: «Desactivar», «Anonimizar»,
+   «Borrar» and «Revocar». The ink of the error state reaches 4.5:1 on a card (D-1106). */
+.people__danger button:enabled,
+.people__items button,
+.people .page-header__actions .people__leave button {
+  color: var(--color-estados-error-tinta);
+}
+
+/* The frames leave 16 px between the parts of a dialog, and draw its plain icon in green. */
+.people-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.dialog--plain .people-dialog__icon {
+  background: var(--color-estados-exito-tenue);
+  color: var(--color-estados-exito-tinta);
+}
+
+.dialog--plain.people-dialog--warning .people-dialog__icon {
+  background: var(--color-estados-aviso);
+  color: var(--color-estados-aviso-tinta);
+}
+
+/* The search field holds its whole hint and stays on the filters' line, as frame 53:2871
+   draws it. A percentage here would not count when the bar sizes its tools. */
+.people__tools .search-field {
+  min-width: 280px;
+}
+
+/* The open load wraps under the status at 1024 px, where one line would cut it. */
+.people__load {
+  white-space: normal;
+}
