@@ -23,6 +23,7 @@ import {
 import { BackgroundWorkTools } from './screens/background-work/BackgroundWorkTools.tsx';
 import { FoundOrganisation } from './screens/founding/FoundOrganisation.tsx';
 import { ReplaceClient } from './screens/founding/ReplaceClient.tsx';
+import { SearchDialog } from './screens/home/SearchDialog.tsx';
 import { FollowUps } from './screens/sign-up/FollowUps.tsx';
 import { SignUp } from './screens/sign-up/SignUp.tsx';
 import { SIGN_UP_TEXTS } from './screens/sign-up/texts.ts';
@@ -35,7 +36,7 @@ import { holdFor } from './shell/SignInHold.tsx';
 
 // The table checks its rows once, when the window loads, so a duplicate identifier stops the
 // window at its start, where every test sees it.
-const routes = new RouteTable(ROUTES);
+const ALL_SCREENS = new RouteTable(ROUTES);
 
 // While nobody has signed in, the synchronisation pill hides, so it needs no roles.
 const NO_ROLES: readonly Role[] = [];
@@ -77,6 +78,11 @@ export interface AppProps {
    * bridge's function by default, and a spy or nothing in a story.
    */
   readonly onHeavyWorkChange?: ((runs: boolean) => void) | undefined;
+  /**
+   * The screens of the sidebar; every screen by default. A story with a visual baseline gives
+   * the rows of storyRows, so the row of a new screen changes no baseline (D-1114).
+   */
+  readonly routes?: RouteTable | undefined;
 }
 
 /**
@@ -86,7 +92,7 @@ export interface AppProps {
  * @returns The founding or sign-up screens when the address names them, otherwise the frame
  *     with the screen that the address names.
  */
-export function App({ api: given, onHeavyWorkChange }: AppProps): ReactNode {
+export function App({ api: given, onHeavyWorkChange, routes = ALL_SCREENS }: AppProps): ReactNode {
   // The client is made once per window; the bridge exists before any page script runs.
   const [api] = useState(() => given ?? bridgeLocalApi(window.pacha));
   const keepAwake =
@@ -96,7 +102,7 @@ export function App({ api: given, onHeavyWorkChange }: AppProps): ReactNode {
     });
   return (
     <SignInProvider api={api}>
-      <Screens api={api} onHeavyWorkChange={keepAwake} />
+      <Screens api={api} onHeavyWorkChange={keepAwake} routes={routes} />
     </SignInProvider>
   );
 }
@@ -104,9 +110,10 @@ export function App({ api: given, onHeavyWorkChange }: AppProps): ReactNode {
 interface ScreensProps {
   readonly api: LocalApi;
   readonly onHeavyWorkChange: (runs: boolean) => void;
+  readonly routes: RouteTable;
 }
 
-function Screens({ api, onHeavyWorkChange }: ScreensProps): ReactNode {
+function Screens({ api, onHeavyWorkChange, routes }: ScreensProps): ReactNode {
   const [addressed] = useScreenAddress();
   const refreshSignIn = useRefreshSignIn();
   const signIn = useSignInState();
@@ -116,6 +123,7 @@ function Screens({ api, onHeavyWorkChange }: ScreensProps): ReactNode {
   // whatever screen she visits. FollowUps leaves with the frame on some screens, so the answer
   // lives here (UC-44 V6.1).
   const [offerAnswered, setOfferAnswered] = useState(false);
+  const [searching, setSearching] = useState(false);
   const signingUp = addressed === SIGN_UP_SCREEN;
   const founding = addressed === FOUNDING_SCREEN;
   const replacing = addressed === REPLACE_CLIENT_SCREEN;
@@ -173,6 +181,14 @@ function Screens({ api, onHeavyWorkChange }: ScreensProps): ReactNode {
       routes={routes}
       api={api}
       holding={holdFor(signIn)}
+      // Without a person there is nobody whose roles bound the search (UC-51 V3).
+      onSearch={
+        person === undefined
+          ? undefined
+          : () => {
+              setSearching(true);
+            }
+      }
       tools={
         <>
           <SynchronisationTools roles={roles} />
@@ -196,6 +212,14 @@ function Screens({ api, onHeavyWorkChange }: ScreensProps): ReactNode {
       >
         {frame}
       </FollowUps>
+      {searching && person !== undefined ? (
+        <SearchDialog
+          person={person}
+          onClose={() => {
+            setSearching(false);
+          }}
+        />
+      ) : null}
     </LocalApiProvider>
   );
 }

@@ -4,7 +4,7 @@
 
 ## Overview
 
-The dialog lets a person return a batch she cannot finish ([UC-05](../use-cases/UC-05.md)). The dialog has no route of its own, because it opens over the canvas at the addresses `#/anotar` and `#/revisar`. There the person reads what the hand-back keeps and loses, gives a reason, hands the batch back and sees the result.
+The dialog lets a person return a batch she cannot finish ([UC-05](../use-cases/UC-05.md)). The dialog has no route of its own, because it opens over the screen at the addresses `#/anotar`, `#/revisar` and `#/inicio`. There the person reads what the hand-back keeps and loses, gives a reason, hands the batch back and sees the result.
 
 The dialog also says how an assignment that already closed was closed. Three decisions shape it: only answers that reached the cloud store count ([D-903](../decisions.md#phase-2-requirements-september-to-november-2026)), PACHA warns her of unsaved work ([D-483](../decisions.md#phase-2-requirements-september-to-november-2026)), and an expert hands back a review batch the same way ([D-484](../decisions.md#phase-2-requirements-september-to-november-2026)).
 
@@ -27,6 +27,7 @@ The following table gives each way into the dialog:
 | Screen | Control | What the screen hands to the dialog |
 | --- | --- | --- |
 | «Anotar», on the canvas (`StartToAnnotate`) | «Devolver el lote» in the footer | Her assignment, the batch code and the sequence on the canvas with its place in the batch. |
+| «Inicio», on the batch of an annotator (`Home`) | «Devolver el lote» under «Seguir anotando», once the core names the open assignment. Leaving the batch opens «Anotar». | Her assignment and the batch code, and no open sequence. |
 | «Revisar», on a field of her review batch (`ReviewScreen`) | «Devolver el lote» in the footer. A field escalated to her outside any batch shows none. | Her assignment, the batch code and the field on screen until her answer is saved. |
 
 The button «Devolver mi lote» of the screen [take a batch](take-a-batch.md) waits for task W3-LINKS (#578), which renders `HandBackDialog` for the open assignment. The component is in `window/src/renderer/screens/hand-back/`.
@@ -63,7 +64,7 @@ The following table gives each state, what shows and how she leaves it:
 | Form | The boxes «Se queda» and «Se pierde», the outbox warning, the reasons and the note (main.2) | «Devolver el lote», «Seguir con el lote», the link back to the work at risk (V3) |
 | No reason | The form with «Devolver siempre lleva su motivo, y «Otro motivo» su nota.» (E3) | As the form |
 | Offline | «Devolver necesita la nube: el lote sigue siendo tuyo.» (V1) | «Entendido» |
-| Waiting | «Tu devolución quedó guardada»: PACHA does not yet confirm that it reached the cloud store. The assignment closes when it arrives. | «Entendido», back to the canvas |
+| Waiting | «Tu devolución quedó guardada»: PACHA does not yet confirm that it reached the cloud store. The assignment closes when it arrives. | «Entendido», back to the screen under the dialog |
 | Complete | «No hay nada que devolver; volver a anotar es cosa de la coordinación.» (E1) | «Entendido» |
 | Closed | How it closed, when and why (E2, V4) | «Entendido», «Ver los lotes que puedes tomar»; both leave the batch |
 | Handed back | The sequences or fields she answered, the state «Devuelta», whether the batch is on offer and the room freed (main.4, V2, V5) | «Elegir otro lote», or «Entendido» for a person who takes no batch |
@@ -104,11 +105,11 @@ The following table gives each part of UC-05 that the dialog does not cover, and
 
 | Gap | Who closes it |
 | --- | --- |
-| Frames [734:100348], [735:100480] and [736:101065] show V4 on the homes: the coordinator's before and after the time limit, and the specialist's with the notice «Se acabó tu plazo». | Task #254 draws the home of each role and places the notices panel. No open task names these frames or words that notice, and the task that built the panel (#102) is closed. |
-| The notices of V5 to the coordinators, in [398:88234], are not the dialog's. | Task #254, which places the notices panel. |
+| Frames [734:100348], [735:100480] and [736:101065] show V4 on the homes: the coordinator's before and after the time limit, and the specialist's with the notice «Se acabó tu plazo». | The [home](home.md#refinements-of-the-figma-with-their-reasons) shows each notice with the core's text and records what it leaves out. Task [#1011](https://github.com/BioDecodingLab/pacha/issues/1011) words the notice of V4, which its scenario demands. |
+| The notices of V5 to the coordinators, in [398:88234], are not the dialog's. | The [home](home.md) shows each notice with the core's text. Task [#1009](https://github.com/BioDecodingLab/pacha/issues/1009) words these notices, which its scenario demands. |
 | A batch handed back for a media problem stays on offer, so the result can say so above the warning that it stays off. | Task #1009, which writes the hold of a media problem. |
 | The core saves a hand-back without a connection, so the dialog guards V1 with an exchange. | Task #556. |
 
 ## Tests
 
-Stories show every state, and `window/e2e/hand-back.spec.ts` checks them with axe in both modes, compares them at 1440, 1024 and 640 px wide, and hands a batch back with the keyboard alone. The stories of the review screen show its footer with «Devolver el lote». A reviewer compares each screenshot with its frame before it becomes a baseline. The component tests of `HandBackDialog`, `StartToAnnotate`, `ReviewScreen` and `AnnotateSequence` run against fake cores, and cover Escape and the other ways out.
+Stories show every state, and `window/e2e/hand-back.spec.ts` checks them with axe in both modes, compares them at 1440, 1024 and 640 px wide, and hands a batch back with the keyboard alone. The stories of the review screen show its footer with «Devolver el lote». A reviewer compares each screenshot with its frame before it becomes a baseline. The component tests of `HandBackDialog`, `StartToAnnotate`, `ReviewScreen`, `AnnotateSequence` and `Home` run against fake cores, and cover Escape and the other ways out.

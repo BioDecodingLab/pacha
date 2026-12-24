@@ -3,8 +3,8 @@
  * many doubtful fields wait for her and the button that starts the review.
  *
  * The frame also draws «Descargando…» with a bar and «Volver al inicio». The bar needs how much
- * of the batch's media arrived, which only the annotator role may read (`get_media_wait`), and the
- * home screen does not exist yet, so the page leaves both out (D-1117).
+ * of the batch's media arrived, which only the annotator role may read (`get_media_wait`), and
+ * the link to the home waits for task W3-LINKS (#578), so the page leaves both out (D-1117).
  */
 
 import type { ReactNode } from 'react';

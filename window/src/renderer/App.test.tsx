@@ -67,7 +67,7 @@ describe('App with the bridge of the window', () => {
       }),
     ).toBeVisible();
     expect(screen.queryByText('Falta saber quién eres')).not.toBeInTheDocument();
-    expect(document.title).toBe('Anotar · PACHA');
+    expect(document.title).toBe('Inicio · PACHA');
     // Every top bar shows the bell, and without a person it hides the pill of the background work.
     expect(screen.getByRole('link', { name: 'Avisos' })).toBeVisible();
     expect(
@@ -140,7 +140,7 @@ describe('App, the four states of the reading of the person', () => {
     expect(screen.getByRole('status')).toHaveTextContent('PACHA lee quién usa esta computadora.');
     expect(screen.getByRole('navigation', { name: 'Navegación principal' })).toBeVisible();
     expect(screen.queryByText('Falta saber quién eres')).not.toBeInTheDocument();
-    expect(document.title).toBe('Anotar · PACHA');
+    expect(document.title).toBe('Inicio · PACHA');
     api.answer(done(null));
     await settle();
     expect(screen.queryByText('Buscando quién usa PACHA')).not.toBeInTheDocument();
@@ -153,8 +153,7 @@ describe('App, the four states of the reading of the person', () => {
     await settle();
 
     const main = within(screen.getByRole('main'));
-    expect(main.getByRole('heading', { level: 1, name: 'Elige tu próximo lote' })).toBeVisible();
-    expect(main.getByText('Falta saber quién eres')).toBeVisible();
+    expect(main.getByRole('heading', { level: 1, name: 'Falta saber quién eres' })).toBeVisible();
     expect(screen.getByRole('link', { name: 'Avisos' })).toBeVisible();
     expect(
       screen.queryByRole('button', { name: /Lo que PACHA está haciendo/u }),

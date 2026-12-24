@@ -24,6 +24,8 @@ import { Conversations } from '../screens/conversation/Conversations.tsx';
 import { TEXTS as CONVERSATION } from '../screens/conversation/texts.ts';
 import { CampaignsScreen } from '../screens/deployments/CampaignsScreen.tsx';
 import { ExportPackageScreen } from '../screens/export-package/ExportPackage.tsx';
+import { HomeScreen } from '../screens/home/Home.tsx';
+import { HOME_LABEL } from '../screens/home/texts.ts';
 import { ImportCardScreen } from '../screens/import-card/ImportCardScreen.tsx';
 import { DatasetVersionsScreen } from '../screens/dataset-versions/DatasetVersions.tsx';
 import { IndividualsScreen } from '../screens/individuals/Individuals.tsx';
@@ -31,7 +33,11 @@ import { ModelsScreen } from '../screens/models/Models.tsx';
 import { People } from '../screens/people/People.tsx';
 import { ReviewScreen } from '../screens/review-field/ReviewScreen.tsx';
 import { ROUTE_TEXTS as REVIEW_ROUTE } from '../screens/review-field/review-texts.ts';
-import { StartToAnnotate } from '../screens/start-to-annotate/StartToAnnotate.tsx';
+import { RESUME_SCREEN } from '../screens/start-to-annotate/address.ts';
+import {
+  ResumeToAnnotate,
+  StartToAnnotate,
+} from '../screens/start-to-annotate/StartToAnnotate.tsx';
 import { ROUTE_LABEL } from '../screens/take-a-batch/texts.ts';
 import { type NavigationGroup, type ScreenId, screenId } from './navigation.ts';
 
@@ -78,10 +84,21 @@ export interface ScreenRoute {
    * the notices behind the bell, sets false and never becomes the start screen.
    */
   readonly listed?: boolean | undefined;
+  /** The entry that the sidebar marks while a screen without one of its own is on view. */
+  readonly shownUnder?: ScreenId | undefined;
 }
 
 /** The screens that exist; each screen task adds its row here. */
 export const ROUTES: readonly ScreenRoute[] = [
+  // The first row of the sidebar is the screen the window opens at its start, so a volunteer
+  // sees the next step with no click (UC-51, QA-1).
+  {
+    id: screenId('inicio'),
+    group: ScreenGroup.MyWork,
+    label: HOME_LABEL,
+    icon: <Glyph name="house" />,
+    Screen: HomeScreen,
+  },
   {
     id: screenId('anotar'),
     group: ScreenGroup.MyWork,
@@ -176,6 +193,16 @@ export const ROUTES: readonly ScreenRoute[] = [
     crumb: 'Individuos',
     icon: <Glyph name="fingerprint" />,
     Screen: IndividualsScreen,
+  },
+  // «Seguir anotando» of the home opens the canvas on the held batch, under the row «Anotar».
+  {
+    id: RESUME_SCREEN,
+    group: ScreenGroup.MyWork,
+    label: ROUTE_LABEL,
+    icon: null,
+    Screen: ResumeToAnnotate,
+    listed: false,
+    shownUnder: screenId('anotar'),
   },
   // The bell of the top bar opens the notices, and the Figma's sidebar has no entry for them
   // (frame 128:13338).

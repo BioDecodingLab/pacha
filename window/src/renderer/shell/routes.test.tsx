@@ -87,9 +87,12 @@ describe('ROUTES', () => {
   it('gives each row that frame 73:450 names its identifier, label and group, in its order', () => {
     // Two rows of one group that stand outside the fixed list of storyRows, such as «Entrenar y
     // evaluar» and «Inferencia», share no picture, so only this test holds their order (D-1119).
-    // A row that the frame does not name, such as «Regla de consenso», is left out.
-    const named = ROUTES.filter((live) =>
-      NAVIGATION_RULES.some((rule) => rule.id === live.id || rule.label === live.label),
+    // A row that the frame does not name, such as «Regla de consenso», is left out, and so is a
+    // row that the sidebar never shows, such as `#/seguir`, which shares the label «Anotar».
+    const named = ROUTES.filter(
+      (live) =>
+        live.listed !== false &&
+        NAVIGATION_RULES.some((rule) => rule.id === live.id || rule.label === live.label),
     );
 
     const rules = NAVIGATION_RULES.filter((rule) => named.some(({ id }) => id === rule.id));
