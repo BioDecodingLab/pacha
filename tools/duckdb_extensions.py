@@ -4,8 +4,8 @@ Publication and analysis reads the modules' SQLite files with DuckDB, through Du
 extension (D-1050). PACHA loads that extension only from a folder of its own and never downloads
 it while it runs, since PACHA loads no outside code at run time (C17 of D-1066). scripts/check.sh
 fills build/duckdb-extensions once, before the tests start, so no test reaches the network
-(D-1119). The command installs nothing when the folder already holds the extension of the locked
-DuckDB.
+(D-1119). scripts/installer.sh fills the folder that each installer carries for its own system.
+The command installs nothing when the folder already holds the extension of the locked DuckDB.
 """
 
 import sys

@@ -80,7 +80,7 @@ jobs:
           bash scripts/installer.sh build/installer/reports
       # The installers stay a day, for a person to try; the release milestone publishes them
       # (D-1074). GitHub bills artifact storage by the hour against the account's 500 MB, averaged
-      # over the month: the three installers, about 775 MB for one day, use about 19 of the 372
+      # over the month: the three installers, about 900 MB for one day, use about 22 of the 372
       # GB-hours that 500 MB give in a 31-day month. An installer is already compressed.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

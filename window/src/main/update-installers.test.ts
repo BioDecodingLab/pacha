@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -351,8 +352,8 @@ describe('DiskImageInstaller', () => {
   let relaunched: number;
   let stderr: MockInstance<typeof process.stderr.write>;
 
-  // A stand-in for hdiutil and ditto: attach makes the mount point hold an app that carries the
-  // new version's marker, and ditto copies the folder, as the real programs would.
+  // A stand-in for hdiutil, ditto and rm: attach makes the mount point hold an app that carries
+  // the new version's marker, ditto copies the folder and rm removes it, as the real programs do.
   const run: RunProgram = async (program, args) => {
     if (program === 'hdiutil' && args[0] === 'attach') {
       const mount = args[args.indexOf('-mountpoint') + 1] ?? '';
@@ -366,6 +367,8 @@ describe('DiskImageInstaller', () => {
         join(to, 'Contents', 'marker'),
         await readFile(join(from, 'Contents', 'marker')),
       );
+    } else if (program === 'rm') {
+      await rm(args.at(-1) ?? '', { recursive: true, force: true });
     }
     return '';
   };
@@ -405,6 +408,25 @@ describe('DiskImageInstaller', () => {
     await installer().install(update);
 
     expect(await readdir(join(folder, 'Applications'))).toEqual(['PACHA.app']);
+  });
+
+  // Electron's fs reads the archive app.asar inside an app as a folder, so it cannot remove an
+  // app. Vitest runs outside Electron, so the test checks which program removes each one: the
+  // copy of an earlier attempt, an earlier old app, the old app after the swap and the copy again.
+  it('removes every app with the rm of the system, never with the fs of Electron', async () => {
+    const removals: string[] = [];
+    const recording: RunProgram = (program, args, env) => {
+      if (program === 'rm') {
+        removals.push(args.join(' '));
+      }
+      return run(program, args, env);
+    };
+
+    await installer(recording).install(update);
+
+    const copy = `-rf ${bundle}.new`;
+    const old = `-rf ${bundle}.previous`;
+    expect(removals).toEqual([copy, old, old, copy]);
   });
 
   it('detaches the disk image that it attached', async () => {
@@ -465,6 +487,60 @@ describe('DiskImageInstaller', () => {
     expect(programs).toContain('hdiutil detach');
     expect(relaunched).toBe(0);
   });
+
+  // A stand-in for an app that this person may rename and may not delete, as a second
+  // administrator of a Mac finds an app that the first one copied: rm refuses `app` once a
+  // folder stands there, and finds nothing to remove before that.
+  function refusingRemove(app: string, rest: RunProgram = run): RunProgram {
+    return (program, args, env) =>
+      program === 'rm' && args.at(-1) === app && existsSync(app)
+        ? Promise.reject(new Error('Permission denied'))
+        : rest(program, args, env);
+  }
+
+  it('starts the new app when the old one cannot be removed after the swap, and says why', async () => {
+    await installer(refusingRemove(`${bundle}.previous`)).install(update);
+
+    expect(await readFile(join(bundle, 'Contents', 'marker'), 'utf8')).toBe('new');
+    expect(relaunched).toBe(1);
+    expect(stderr).toHaveBeenCalledWith(expect.stringContaining('Permission denied'));
+  });
+
+  it('throws the copy error and detaches the image when the half-made copy cannot be removed', async () => {
+    const programs: string[] = [];
+    const copyFails: RunProgram = async (program, args, env) => {
+      programs.push(`${program} ${args[0] ?? ''}`);
+      if (program === 'ditto') {
+        await mkdir(args[1] ?? '', { recursive: true });
+        throw new Error('no room');
+      }
+      return run(program, args, env);
+    };
+
+    await expect(
+      installer(refusingRemove(`${bundle}.new`, copyFails)).install(update),
+    ).rejects.toThrow('no room');
+
+    expect(programs).toContain('hdiutil detach');
+    expect(relaunched).toBe(0);
+    expect(stderr).toHaveBeenCalledWith(expect.stringContaining('Permission denied'));
+  });
+
+  // A leftover of an earlier attempt that stays would mix into the new copy, so this remove is no
+  // cleanup.
+  it.each(['new', 'previous'])(
+    'keeps the old app and starts nothing when a leftover PACHA.app.%s cannot be removed',
+    async (leftover) => {
+      await mkdir(`${bundle}.${leftover}`);
+
+      await expect(
+        installer(refusingRemove(`${bundle}.${leftover}`)).install(update),
+      ).rejects.toThrow('Permission denied');
+
+      expect(await readFile(join(bundle, 'Contents', 'marker'), 'utf8')).toBe('old');
+      expect(relaunched).toBe(0);
+    },
+  );
 
   it('puts the old app back, detaches the image and starts nothing when the swap fails', async () => {
     const programs: string[] = [];

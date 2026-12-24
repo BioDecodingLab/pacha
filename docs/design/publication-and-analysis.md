@@ -223,7 +223,8 @@ The design leaves the following points of `export_package` open, and the code de
 | The mark | The folder takes the suffix «-interno-personas» or «-interno-coordenadas-exactas», since a colon is no character of a Windows name. Its sidecar `pacha-package.json` names the mark in words. |
 | The cloud store | The command checks no store. The window synchronises before a package for publication, and the local API refuses an act while the store does not answer ([D-370](../decisions.md#records-and-trust)). |
 | Two exports of one request | The staging folder also refuses a second export of one request that still runs, as invalid input. The destination finds the packages by the request alone, so two exports of it would write each other's packages. |
-| The wiring | `local_api/publication_parts.py` composes the staging folder `export-staging`, the destination, DuckDB's extension folder `duckdb-extensions` of the data folder and the core's runner of work apart. The core test `test_core_export.py` exports a season through them. |
+| The wiring | `local_api/publication_parts.py` composes the staging folder `export-staging`, the destination, the folder of DuckDB's sqlite extension and the core's runner of work apart. The core test `test_core_export.py` exports a season through them. |
+| DuckDB's sqlite extension | An installed window names the installer's `resources/duckdb-extensions` in `PACHA_DUCKDB_EXTENSIONS`, and without the variable the core reads `duckdb-extensions` of the data folder. An update replaces the installed folder whole with the program, while the data folder outlives an uninstall ([D-1074](../decisions.md#repository-release-and-documents), C50 of [D-1075](../decisions.md#repository-release-and-documents)). |
 
 ## What each built query decides beyond the design
 
@@ -262,7 +263,7 @@ The design leaves the following points of the preview and of the problems open, 
 
 ## Left for later tasks
 
-P1-SPLIT adds the splits of a deployment at the periods without work and around a lost card, and the comments of «hora no recuperable». P1-NAMES adds the people's names to `classifiedBy` and `setupBy` of an internal package, and the names of contributors who are members. P1-CLIPS adds the copy of a clip without its sound. P1-DUCKDB puts DuckDB's sqlite extension into the installers, and until then the core looks for it in `duckdb-extensions` of the data folder. The queries of UC-11 are built; the writer of the files for R (issue #209) gives `get_analysis_inputs` something to read.
+P1-SPLIT adds the splits of a deployment at the periods without work and around a lost card, and the comments of «hora no recuperable». P1-NAMES adds the people's names to `classifiedBy` and `setupBy` of an internal package, and the names of contributors who are members. P1-CLIPS adds the copy of a clip without its sound. The queries of UC-11 are built; the writer of the files for R (issue #209) gives `get_analysis_inputs` something to read.
 
 No task covers the following four points, and the planner schedules them ([D-1114](../decisions.md#how-the-coding-runs)):
 

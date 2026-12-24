@@ -1,5 +1,6 @@
-# electron-builder packs one installer per system from the built window, the packed core and
-# rclone (D-1050, D-263). scripts/installer.sh builds the parts under build/installer first.
+# electron-builder packs one installer per system from the built window, the packed core, rclone
+# and DuckDB's sqlite extension (D-1050, D-263). scripts/installer.sh builds the parts under
+# build/installer first.
 appId: app.pacha.desktop
 productName: PACHA
 artifactName: PACHA-${version}-${arch}.${ext}
@@ -16,12 +17,19 @@ extraResources:
   # rclone's program with its README, which carries its MIT licence notice (D-263).
   - from: ../build/installer/parts/rclone
     to: rclone
+  # DuckDB's sqlite extension, with which the export reads the modules' files. It travels with the
+  # program, so each update replaces it whole, and PACHA never downloads it (C17 of D-1066).
+  - from: ../build/installer/duckdb-extensions
+    to: duckdb-extensions
   # The LGPL asks that the licences of the libraries under it travel with them: FFmpeg's, and
-  # those of libheif and libde265, which pi-heif bundles and the core carries.
+  # those of libheif and libde265, which pi-heif bundles and the core carries. The MIT licence
+  # asks the same of DuckDB's sqlite extension.
   - from: ../build/installer/parts/ffmpeg/LICENSE.txt
     to: licences/FFmpeg.txt
   - from: ../build/installer/licences/pi-heif
     to: licences/pi-heif
+  - from: ../build/installer/licences/DuckDB.txt
+    to: licences/DuckDB.txt
   # The release key's public half, which the window hands the core at each launch so that the core
   # checks a version's signature before it installs it (C50 of D-1075, D-592).
   # scripts/installer.sh writes the file.
@@ -59,6 +67,10 @@ nsis:
 mac:
   target: dmg
   identity: '-'
+  # DuckDB appends a signature of its own to each extension and checks it when it loads the
+  # extension. electron-builder would sign that file as any other binary, which could break
+  # DuckDB's signature, so the signing skips the extension's folder.
+  signIgnore: '/duckdb-extensions/'
   # ONNX Runtime's wheel for Apple silicon needs macOS 14, and scripts/installer.sh compiles the
   # core's other libraries for macOS 14 too. macOS itself then refuses to open PACHA on an older
   # system, where the core would fail.

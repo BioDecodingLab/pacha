@@ -5,7 +5,8 @@
  * PACHA_VERSION and the launch key as the first line of the core's standard input, where no other
  * program can read it. The core answers
  * with `{"port": <port>}` on its first line of output, and it stops once its input ends (S9 of
- * D-1061). An installed PACHA carries the packed core and rclone among its resources.
+ * D-1061). An installed PACHA carries the packed core, rclone and DuckDB's sqlite extension among
+ * its resources.
  */
 
 import { type ChildProcess, spawn } from 'node:child_process';
@@ -22,28 +23,32 @@ export interface Command {
   readonly args: readonly string[];
 }
 
-/** What the core needs from an installed PACHA: its program, the bundled rclone and the key. */
+/** What the core needs from an installed PACHA: its program, rclone, an extension and the key. */
 export interface InstalledParts {
   /** The packed core. */
   readonly core: Command;
   /** rclone's program, PACHA's one connection to the cloud store (D-263). */
   readonly rclone: string;
+  /** The folder of DuckDB's sqlite extension, with which the export reads the files (D-1050). */
+  readonly duckdbExtensions: string;
   /** The file that holds the release key's public half, which the installer carries. */
   readonly releaseKey: string;
 }
 
 /**
- * Finds the packed core and rclone among an installed PACHA's resources.
+ * Finds the packed core and what it needs among an installed PACHA's resources.
  *
  * @param resourcesPath - Electron's `process.resourcesPath` of the installed PACHA.
  * @param platform - The system, since Windows names its programs with `.exe`.
- * @returns The parts that electron-builder placed in the folders `core` and `rclone`.
+ * @returns The parts that electron-builder placed in the folders `core`, `rclone`,
+ *   `duckdb-extensions` and `release`.
  */
 export function installedParts(resourcesPath: string, platform: NodeJS.Platform): InstalledParts {
   const suffix = platform === 'win32' ? '.exe' : '';
   return {
     core: { program: join(resourcesPath, 'core', `pacha-core${suffix}`), args: [] },
     rclone: join(resourcesPath, 'rclone', `rclone${suffix}`),
+    duckdbExtensions: join(resourcesPath, 'duckdb-extensions'),
     releaseKey: join(resourcesPath, 'release', 'public-half.txt'),
   };
 }
@@ -77,6 +82,13 @@ export const DATA_FOLDER_VARIABLE = 'PACHA_DATA_DIR';
 export const RCLONE_VARIABLE = 'PACHA_RCLONE';
 
 /**
+ * The environment variable in which the window names the installer's folder of DuckDB's sqlite
+ * extension. The core loads the extension only from the folder that it is given and never
+ * downloads it (C17 of D-1066). A core that runs from the source looks in its data folder.
+ */
+export const DUCKDB_EXTENSIONS_VARIABLE = 'PACHA_DUCKDB_EXTENSIONS';
+
+/**
  * The environment variable in which the window hands the core the version of PACHA that runs. The
  * installer's version comes from a version tag and reaches only the window's package, so the core
  * learns it here, at each launch, as it learns its key (S9 of D-1061).
@@ -99,6 +111,8 @@ export interface CoreSettings {
   readonly version: string;
   /** The bundled rclone's program. */
   readonly rclone: string;
+  /** The folder of DuckDB's sqlite extension. */
+  readonly duckdbExtensions: string;
   /** The base64 text of the release key's public half, or empty when the installer carries none. */
   readonly releasePublicHalf: string;
 }
@@ -108,7 +122,7 @@ export interface CoreSettings {
  *
  * @param inherited - The window's environment, which the core keeps.
  * @param settings - What the window hands the core.
- * @returns The inherited variables with the settings' four, which replace any inherited value.
+ * @returns The inherited variables with the settings' five, which replace any inherited value.
  */
 export function coreEnvironment(
   inherited: NodeJS.ProcessEnv,
@@ -119,6 +133,7 @@ export function coreEnvironment(
     [DATA_FOLDER_VARIABLE]: settings.dataFolder,
     [VERSION_VARIABLE]: settings.version,
     [RCLONE_VARIABLE]: settings.rclone,
+    [DUCKDB_EXTENSIONS_VARIABLE]: settings.duckdbExtensions,
     [RELEASE_PUBLIC_HALF_VARIABLE]: settings.releasePublicHalf,
   };
 }

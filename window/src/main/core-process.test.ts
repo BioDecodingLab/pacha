@@ -10,6 +10,7 @@ import {
   CoreProcess,
   coreEnvironment,
   CoreStartError,
+  DUCKDB_EXTENSIONS_VARIABLE,
   installedParts,
   readPublicHalf,
   RELEASE_PUBLIC_HALF_VARIABLE,
@@ -187,10 +188,11 @@ describe('CoreProcess', () => {
 });
 
 describe('installedParts', () => {
-  it('finds the packed core, rclone and the release key in the resources that electron-builder fills', () => {
+  it('finds the packed core and what it needs in the resources that electron-builder fills', () => {
     expect(installedParts('/opt/PACHA/resources', 'linux')).toEqual({
       core: { program: join('/opt/PACHA/resources', 'core', 'pacha-core'), args: [] },
       rclone: join('/opt/PACHA/resources', 'rclone', 'rclone'),
+      duckdbExtensions: join('/opt/PACHA/resources', 'duckdb-extensions'),
       releaseKey: join('/opt/PACHA/resources', 'release', 'public-half.txt'),
     });
   });
@@ -208,6 +210,7 @@ describe('coreEnvironment', () => {
     dataFolder: '/home/ana/core',
     version: '1.1.0',
     rclone: '/opt/PACHA/rclone',
+    duckdbExtensions: '/opt/PACHA/duckdb-extensions',
     releasePublicHalf: 'MCowBQYDK2VwAyEA',
   };
 
@@ -219,6 +222,7 @@ describe('coreEnvironment', () => {
       PACHA_DATA_DIR: '/home/ana/core',
       PACHA_VERSION: '1.1.0',
       PACHA_RCLONE: '/opt/PACHA/rclone',
+      PACHA_DUCKDB_EXTENSIONS: '/opt/PACHA/duckdb-extensions',
       PACHA_RELEASE_PUBLIC_HALF: 'MCowBQYDK2VwAyEA',
     });
     expect(VERSION_VARIABLE).toBe('PACHA_VERSION');
@@ -228,6 +232,16 @@ describe('coreEnvironment', () => {
     const environment = coreEnvironment({ PACHA_VERSION: '9.9' }, settings);
 
     expect(environment[VERSION_VARIABLE]).toBe('1.1.0');
+  });
+
+  it('replaces a folder of DuckDB extensions that the window inherited', () => {
+    const environment = coreEnvironment(
+      { [DUCKDB_EXTENSIONS_VARIABLE]: '/home/ana/.duckdb/extensions' },
+      settings,
+    );
+
+    // DuckDB loads the folder's files as code, so only the installer's folder counts (D-1066).
+    expect(environment[DUCKDB_EXTENSIONS_VARIABLE]).toBe('/opt/PACHA/duckdb-extensions');
   });
 
   it('replaces a public half that the window inherited, even when the installer carries none', () => {
