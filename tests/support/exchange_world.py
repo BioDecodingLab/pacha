@@ -96,6 +96,7 @@ from pacha.synchronisation.service import Collaborators, Synchronisation
 from pacha.synchronisation.store_silence import StoreSilence
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
 from pacha.synchronisation.tables import open_own_file
+from pacha.synchronisation.waiting_keys import WaitingKeyNotices
 from pacha.synchronisation.witnesses import (
     CoordinatorRoles,
     NotaryWatch,
@@ -655,7 +656,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
             author: The person whose records the computer makes.
             room: The room reading that the exchange watches; None sends every record.
             notices: Where the exchange tells the computer's coordinator of the files that
-                fail the arrival check; None tells no one.
+                fail the arrival check and of the new keys that wait; None tells no one.
             kinds: The kind of each folder by its text, which lets the computer remove the
                 misplaced copies that it finds; None removes none.
             bundles: Whether the computer receives past weeks from their weekly bundles and,
@@ -798,6 +799,9 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
             if room is None
             else RoomWatch(own, room=room.room, folders=plan, clock=clock, notices=room.notices),
             findings=None if notices is None else FileFindings(own, clock=clock, notices=notices),
+            new_keys=None
+            if notices is None
+            else WaitingKeyNotices(own, clock=clock, notices=notices),
             copies=None
             if kinds is None
             else CopyRemoval(

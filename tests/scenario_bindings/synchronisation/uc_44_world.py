@@ -30,6 +30,7 @@ import pytest
 from pacha.shared_kernel.dtos import (
     FoundingDetails,
     NetworkDriveLogin,
+    Notice,
     OrganisationFound,
     PersonData,
     SharedFolder,
@@ -72,7 +73,11 @@ from pacha.synchronisation.records import (
 )
 from pacha.synchronisation.store import MembershipRows
 from tests.acceptance.steps.scenario import PENDING, Keyword, Step
-from tests.scenario_bindings.synchronisation.uc_44_exchange import StampedFiles, WorldExchange
+from tests.scenario_bindings.synchronisation.uc_44_exchange import (
+    StampedFiles,
+    WorldExchange,
+    notices_of_waiting_keys,
+)
 from tests.support.computers import arrive
 from tests.support.founding import CLIENT, PLACE, SHARED, FoundingWorld, founding_world
 from tests.support.key_registrations import keep_arrived_in_file, keep_waiting_records
@@ -260,6 +265,8 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
         rows: Each person's row in her own computer's file just after her sign-up.
         state_before_stamp: The state that the member's computer gave each new key before
             Celia's countersignature arrived there.
+        told_before_stamp: The notices of the coordinator whose computer stamped each new key,
+            listed while the key still waited there.
         signing: The first name of the person who signed up last.
         refused: The refusal that each person met last, by her first name.
         notices: The notices that the exchanges of Celia's computer hand to the shell.
@@ -290,6 +297,7 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
         self.results: dict[str, SignUpResult] = {}
         self.rows: dict[str, dict[str, object] | None] = {}
         self.state_before_stamp: dict[str, KeyState] = {}
+        self.told_before_stamp: dict[str, list[Notice]] = {}
         self.signing = ""
         self.refused: dict[str, Exception] = {}
         self.notices = KeptNotices()
@@ -686,6 +694,7 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
         held = key_of(laptop, self.people[name])
         registration = [record for record in made if record.type == COMPUTER_KEY_REGISTRATION]
         keep_waiting_records(coordinator.own, held, registration, coordinator.clock)
+        self.told_before_stamp[name] = notices_of_waiting_keys(coordinator, self.people[by])
         key, signer = held.computer_key, self._key_here(by)
         coordinator.service.countersign_key_registration(signer, key)
         self.state_before_stamp[name] = member.service.get_computer_key_state(key)

@@ -66,14 +66,21 @@ class ExclusionBody(Reading):
 
 
 class ComputerAddedBody(Reading):
-    """The key of a ComputerKeyRegistration that tells a new computer from a first sign-up.
+    """The keys of a ComputerKeyRegistration that the coordinators' notice names.
 
     A sign-up also writes the registration of the person's first key, and its row asks for another
     notice, so only the two commands that add a computer to a person who has a key list this one
     (UC-44 V4.1, UC-10 E12.3).
+
+    Attributes:
+        act: The command that wrote the registration.
+        person: The person whose computer the key belongs to.
+        computer_key: The new key's fingerprint.
     """
 
     act: Literal["register_computer_key", "make_computer_key"]
+    person: PersonId
+    computer_key: KeyFingerprint
 
 
 class RepairBody(Reading):
@@ -554,14 +561,26 @@ class CalibrationAwaitsNotice:
             self._board.tell(record, arrival, coordinator, NoticeKind.CALIBRATION_AWAITS)
 
 
+# The class once named its notice by the record and gave the person alone as its text. A file of
+# that time would keep the old notice beside the new one, so the reaction's name says what names
+# the notice now, and the shell replays every record at its next start (C52 of D-1079).
+_NAMED_BY_THE_NEW_KEY: Final = f"{__name__}.ComputerAddedNotice named by the new key"
+
+
 class ComputerAddedNotice:
     """Tells the coordinators that a person added a computer (UC-44 V4.1, UC-10 E12.3).
 
-    A new computer's key counts once a coordinator's computer countersigns it (D-954). The notice
-    names the person by her identifier. The person who added the computer needs no notice of her
-    own act, so a coordinator who adds one tells the others. A person's first key, which her
-    sign-up writes, lists no such notice: the row of that command alerts the coordinators that a
-    member awaits a role, which another task lists.
+    A new computer's key counts once a coordinator's computer countersigns it (D-954). Until then
+    the exchange of each coordinator's computer that received the registration hands her the same
+    notice through ``ShellStoreNotices``. This reaction tells the coordinators whose computers
+    never saw the registration wait. Both paths name the notice by the new key and write one text,
+    so a coordinator has one notice for each key, which stays read once she read it.
+
+    The text names the person and the command, so the window tells a new key from a second
+    computer. The person who added the computer needs no notice of her own act, so a coordinator
+    who adds one tells the others. A person's first key, which her sign-up writes, lists no such
+    notice: the row of that command alerts the coordinators that a member awaits a role, which
+    another task lists.
     """
 
     def __init__(self, own: OwnFile, audience: NoticeAudience) -> None:
@@ -574,6 +593,11 @@ class ComputerAddedNotice:
         self._board = NoticeBoard(own)
         self._audience = audience
 
+    @property
+    def reaction(self) -> str:
+        """The name of the reaction, which says that the new key names its notice."""
+        return _NAMED_BY_THE_NEW_KEY
+
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
         """List one notice for each coordinator other than the author.
 
@@ -585,13 +609,16 @@ class ComputerAddedNotice:
         body = read_body(ComputerAddedBody, record)
         if arrival is None or not counted(record, arrival) or body is None:
             return
+        named = body.model_dump(mode="json", include={"person", "act"})
+        text = json.dumps(named, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
         for coordinator in sorted(self._audience.coordinators(arrival) - {record.author}):
             self._board.tell(
                 record,
                 arrival,
                 coordinator,
                 NoticeKind.COMPUTER_ADDED,
-                text=str(record.author),
+                text=text,
+                occasion=body.computer_key,
             )
 
 

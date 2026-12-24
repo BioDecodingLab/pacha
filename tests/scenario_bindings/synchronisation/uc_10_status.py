@@ -6,9 +6,9 @@ that the step table gives an operation calls it: get_exchange_status reads how t
 ended, when one last succeeded and what waits in the outbox (UC-10 E1.1, E2.1, E3.1, E12.1), and
 the Desktop shell's list_notices what Greta's computer told her (E3.2). E3 watches the store's
 room through a fake reading. E12 restores Iker's laptop from a copy of its files taken at 19:00,
-then reopens them under the key that make_computer_key made, whose registration waits on the
-coordinators' computers until a coordinator countersigns it. The handlers serve ``Uc10World`` of
-``uc_10``.
+then reopens them under the key that make_computer_key made. The key's registration waits on the
+coordinators' computers, where list_notices shows it to Greta, until her computer calls
+countersign_key_registration. The handlers serve ``Uc10World`` of ``uc_10``.
 """
 
 import datetime as dt
@@ -33,8 +33,9 @@ from pacha.shared_kernel.enumerations import (
 from pacha.shared_kernel.files import Module, own_file_path
 from pacha.shared_kernel.identifiers import ComputerKeyId, RecordId
 from pacha.shared_kernel.record_files import Ed25519Signer
-from pacha.shared_kernel.records import decode_record
+from pacha.shared_kernel.records import Verdict, decode_record
 from pacha.synchronisation.errors import KeyFilesNotRemembered
+from pacha.synchronisation.exchange_store import FileState
 from pacha.synchronisation.file_parts import record_lines_of, sent_file_of
 from pacha.synchronisation.key_trust import waiting_registrations
 from pacha.synchronisation.records import (
@@ -67,17 +68,12 @@ _TWO_DAYS: Final = dt.timedelta(days=2)
 _REQUEST: Final = SynchronisationTrigger.REQUEST
 _ANSWERS: Final = 23
 _WAITING_IN_FULL_STORE: Final = 4
+# File 0002, its copy under another path, and the file of the second restored laptop.
+_COPIES_OF_PUMA: Final = 3
 # The local API answers a command that needs the cloud with HTTP 507, Insufficient Storage.
 _INSUFFICIENT_STORAGE: Final = 507
 # The catalog holds no operation that erases a medium with «Borrar el archivo», so no task builds
 # that act of the reserve yet, and store_room.py waits for its row (UC-10 E3.1, D-891).
-# UC-10 E12.3 tells the coordinators of the new key before a coordinator countersigns it, and no
-# part gives that notice: the Desktop shell lists ComputerAdded only once the countersignature
-# makes the registration count (UC-10 V6.1, D-954).
-_WAITING_KEY_NOTICE: Final = (
-    "a notice to the coordinators of a new key whose registration waits for a countersignature, "
-    "which no task builds"
-)
 _ERASE_OPERATION: Final = (
     "an operation that erases a medium with «Borrar el archivo», which the catalog does not hold "
     "and no issue builds"
@@ -344,7 +340,11 @@ def _windows_backup_copies_the_laptop(world: "Uc10World", _step: Step) -> bool:
 
 def _puma_goes_up_at_1905(world: "Uc10World", _step: Step) -> bool:
     advance_to(world, _at(19, 5))
+    files = world.world.store.files
+    before = set(files)
     world.computers["iker"].synchronise(SynchronisationTrigger.CLOCK)
+    (path,) = set(files) - before
+    world.originals = {path: files[path]}
     return True
 
 
@@ -398,16 +398,17 @@ def _iker_confirms(world: "Uc10World", _step: Step) -> bool:
         signer=Ed25519Signer(private),
         author=restored.author,
         reacts=True,
+        countersigned=True,
         backup=back_up(restored, world.world.root / "restored-1030"),
     )
     world.computers["renewed"] = renewed
     renewed.synchronise(_REQUEST)
     world.world.advance()
-    world.computers["greta"].synchronise(_REQUEST)
+    _synchronise(world, "greta", "nadia")
     return True
 
 
-def _the_new_key_is_registered_and_the_coordinators_told(world: "Uc10World", step: Step) -> bool:
+def _the_new_key_is_registered_and_the_coordinators_told(world: "Uc10World", _step: Step) -> bool:
     greta, renewed = world.computers["greta"], world.computers["renewed"]
     # Greta's computer keeps the new key's file unapplied until a coordinator countersigns the
     # registration, so the step reads the registration from the file that the store holds.
@@ -421,7 +422,132 @@ def _the_new_key_is_registered_and_the_coordinators_told(world: "Uc10World", ste
     person = read_body(ComputerKeyRegistrationBody, registration).person
     if person != renewed.author or renewed.key not in waiting_registrations(greta.own):
         return False
-    return _pending(step, _WAITING_KEY_NOTICE)
+    # The notice names the command too, so that the window tells a restored computer from a
+    # second one (UC-10 E12.3, V6.1).
+    told = [
+        json.loads(notice.text or "{}")
+        for notice in world.shell.service.list_notices(PERSON, None)
+        if notice.kind is NoticeKind.COMPUTER_ADDED
+    ]
+    return told == [{"act": "make_computer_key", "person": str(person_of("iker"))}]
+
+
+def _the_restored_laptop_receives_everything(world: "Uc10World", _step: Step) -> bool:
+    # The store held these files before the laptop asked for its new key, file 0002 with puma
+    # among them, which the old key signed and the laptop had forgotten.
+    stored = {
+        record for path in world.sent_paths for record in _records_of(world.world.store.files[path])
+    }
+    arrived = {arrival.record.identifier for arrival in world.computers["renewed"].arrived()}
+    return world.sent["puma"][0].identifier in stored and stored <= arrived
+
+
+def _puma_leaves_the_outbox_and_the_rest_goes_up(world: "Uc10World", _step: Step) -> bool:
+    renewed = world.computers["renewed"]
+    new_files = _files_of(world, renewed.key)
+    puma = world.sent["puma"][0].identifier
+    return (
+        renewed.outbox.records_for(SHARED) == []
+        and [number for number, _ in new_files] == [1]
+        and all(puma not in _records_of(content) for _, content in new_files)
+    )
+
+
+def _greta_countersigns_at_1040(world: "Uc10World", _step: Step) -> bool:
+    advance_to(world, _tuesday(10, 40))
+    greta, renewed = world.computers["greta"], world.computers["renewed"]
+    # The exchange world signs files apart from the service, so the store of private keys of
+    # Greta's computer receives the key that founded the organisation here.
+    greta.secrets.keep_private_key(greta.signer.private)
+    greta.service.countersign_key_registration(greta.key, renewed.key)
+    greta.synchronise(_REQUEST)
+    world.world.advance()
+    world.sent["later"] = renewed.append()
+    _synchronise(world, "renewed", "greta", "nadia")
+    return True
+
+
+def _every_computer_applies_the_new_keys_files(world: "Uc10World", _step: Step) -> bool:
+    key = world.computers["renewed"].key
+    # File 0001 waited with the registration, and file 0002 went up after the countersignature.
+    files = _files_of(world, key)
+    records = {record for _, content in files for record in _records_of(content)}
+    later = {record.identifier for record in world.sent["later"]}
+    if [number for number, _ in files] != [1, 2] or not later < records:
+        return False
+    for name in ("greta", "nadia", "renewed"):
+        verdicts = {
+            arrival.record.identifier: arrival.record.verdict
+            for arrival in world.computers[name].arrived()
+            if arrival.record.identifier in records
+        }
+        if verdicts != dict.fromkeys(records, Verdict.COUNTS):
+            return False
+    return True
+
+
+def _a_second_copy_of_puma_reaches_the_store(world: "Uc10World", _step: Step) -> bool:
+    # Puma reaches the store again in the two ways that it can. A second laptop restored from
+    # Monday's backup sends the record in a file of its own key, since the store lists file 0002
+    # late, and a restore of the store writes file 0002 under a new path (UC-10 E17).
+    store = world.world.store
+    ((puma_file, held),) = world.originals.items()
+    del store.files[puma_file]
+    world.world.advance()
+    late = world.world.computer(
+        "iker-restored-again",
+        author=world.computers["iker"].author,
+        reacts=True,
+        countersigned=True,
+        backup=world.backup,
+    )
+    late.synchronise(_REQUEST)
+    store.files[puma_file] = held
+    world.forged_path = puma_file.replace(".jsonl", " (1).jsonl")
+    store.write_file(world.forged_path, held)
+    world.world.advance()
+    _synchronise(world, "greta", "nadia")
+    return True
+
+
+def _the_copy_of_monday_counts(world: "Uc10World", _step: Step) -> bool:
+    (puma,) = world.sent["puma"]
+    (path,) = world.originals
+    copies = [
+        content
+        for content in world.world.store.files.values()
+        if puma.identifier in _records_of(content)
+    ]
+    # The second laptop's file carries puma with a stamp of Tuesday, so counting any copy but
+    # Monday's would show here as a later arrival.
+    if len(copies) != _COPIES_OF_PUMA:
+        return False
+    for name in ("greta", "nadia"):
+        monday = world.computers[name].store.file_at(path)
+        counted = [
+            (arrival.key.stamp, arrival.record.verdict)
+            for arrival in world.computers[name].arrived()
+            if arrival.record.identifier == puma.identifier
+        ]
+        if monday is None or counted != [(monday.arrived_at, Verdict.COUNTS)]:
+            return False
+        if counted[0][0].replace(second=0, microsecond=0) != _at(19, 5):
+            return False
+    return True
+
+
+def _the_other_copy_is_kept_repeated(world: "Uc10World", _step: Step) -> bool:
+    # PACHA marks a repeated file. A record that a later file repeats has no mark of its own: it
+    # stays in that file and adds no arrival, as the step before this one checks (D-601).
+    rows = [world.computers[name].store.file_at(world.forged_path) for name in ("greta", "nadia")]
+    return world.forged_path in world.world.store.files and all(
+        row is not None and row.state is FileState.REPEATED for row in rows
+    )
+
+
+def _synchronise(world: "Uc10World", *names: str) -> None:
+    for name in names:
+        world.computers[name].synchronise(_REQUEST)
 
 
 def _files_of(world: "Uc10World", key: ComputerKeyId) -> list[tuple[int, bytes]]:
@@ -477,6 +603,10 @@ WHEN: Final[Mapping[str, Handler]] = {
         _the_first_automatic_exchange_starts
     ),
     "Iker confirms": _iker_confirms,
+    "at 10:40 the computer of Greta, a coordinator, countersigns the new key's registration": (
+        _greta_countersigns_at_1040
+    ),
+    "a second copy of puma still reaches the cloud store": _a_second_copy_of_puma_reaches_the_store,
 }
 THEN: Final[Mapping[str, Handler]] = {
     "PACHA says the computer is not connected and that it last synchronised at 8:12": (
@@ -501,4 +631,13 @@ THEN: Final[Mapping[str, Handler]] = {
     "PACHA makes the new key, registered under Iker's record, and tells the coordinators": (
         _the_new_key_is_registered_and_the_coordinators_told
     ),
+    "PACHA receives everything": _the_restored_laptop_receives_everything,
+    "PACHA removes puma from the outbox, because the cloud already has it, and sends the rest": (
+        _puma_leaves_the_outbox_and_the_rest_goes_up
+    ),
+    "every computer applies the files of the new key from then on": (
+        _every_computer_applies_the_new_keys_files
+    ),
+    "the copy of Monday 19:05 counts, since it has the earliest stamp": _the_copy_of_monday_counts,
+    "the other copy is kept, marked repeated": _the_other_copy_is_kept_repeated,
 }

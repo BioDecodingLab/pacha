@@ -63,28 +63,32 @@ class StoreRoom(Protocol):
 
 
 class StoreNotices(Protocol):
-    """Lists a notice for this computer's person in the Desktop shell, for what no record carries.
+    """Lists a notice for this computer's person in the shell, for what no counted record carries.
 
     The notices concern the store's room, the record files that fail the arrival check, the
     computer's clock when it is off (UC-10 E19.2) and three days without a file from any
-    coordinator's computer (UC-10 E28). The shell keeps them in its own file (D-1059), so
-    Synchronisation and membership hands each notice over and never writes that file.
+    coordinator's computer (UC-10 E28). They also concern a new computer key whose registration
+    waits for a coordinator's countersignature (UC-10 E12.3, D-954). The shell keeps them in its
+    own file (D-1059), so Synchronisation and membership hands each notice over and never writes
+    that file.
     """
 
     def tell(self, person: PersonId, kind: NoticeKind, text: str | None, occasion: str) -> None:
         """List a notice once for each occasion of its kind.
 
         Args:
-            person: The person of this computer: a coordinator for the room and the files, and
-                any member for the clock and the coordinators' silence.
+            person: The person of this computer: a coordinator for the room, the files and a new
+                computer key, and any member for the clock and the coordinators' silence.
             kind: StoreFull, RoomRunningOut or ItemsRemaining for the room; RecordFileRejected,
-                RecordFileMissing, FileNameMismatch or MisplacedFile for a file; ClockOff for
-                the clock; NoCoordinatorSynchronised for the coordinators' silence.
-            text: What the notice names, such as the items that remain or the clock's error in
-                whole seconds; None for nothing.
+                RecordFileMissing, FileNameMismatch or MisplacedFile for a file; ComputerAdded
+                for a new computer key whose registration waits; ClockOff for the clock;
+                NoCoordinatorSynchronised for the coordinators' silence.
+            text: What the notice names, such as the items that remain, the clock's error in
+                whole seconds, or the person of a new key with the command that made it; None for
+                nothing.
             occasion: Names what the notice is about, such as the episode of the store's state
-                or of the clock, the file, or the time of the coordinators' last file, so a
-                second exchange lists nothing new.
+                or of the clock, the file, the time of the coordinators' last file, or the new
+                key's fingerprint, so a second exchange lists nothing new.
         """
 
     def end(self, person: PersonId, kind: NoticeKind, *, spared: str) -> None:
