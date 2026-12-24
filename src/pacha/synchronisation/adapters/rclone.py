@@ -75,6 +75,7 @@ from pacha.synchronisation.domain import (
     RecordFile,
     folder_name_of,
 )
+from pacha.synchronisation.founder_files import commitment_in
 from pacha.synchronisation.ports import (
     CloudStore,
     CloudStoreError,
@@ -682,7 +683,9 @@ class RcloneStore(CloudStore):
 
 @dataclass(frozen=True, slots=True)
 class _EnteredFolder:
-    """The organisation's folder that a sign-up entered, which ``write_person_file`` keeps.
+    """The organisation's folder that the form of a sign-up, or the sign-up itself, entered.
+
+    ``write_person_file`` keeps it for a later start, so a form that she leaves keeps nothing.
 
     Attributes:
         root: The path of «PACHA · name» from the store's root.
@@ -721,9 +724,9 @@ class RcloneStorageProvider(StorageProviderPort):
             folders: The organisation's folders that this computer synchronises, each by the
                 text that the storage gives it (D-354, D-955).
             organisation_root: The path, from the store's root, of the folder «PACHA · name» that
-                holds the organisation's two folders. A founding on this computer sets it, and a
-                sign-up sets it through ``enter_shared_folder``. A person file without it has no
-                place to go.
+                holds the organisation's two folders. A founding on this computer sets it, and the
+                form of a sign-up and the sign-up set it through ``enter_shared_folder``. A person
+                file without it has no place to go.
             drives: The network drives of this computer; the operating system's by default.
             kept: Where the folder's path and storage outlive a restart; None keeps the path in
                 memory only.
@@ -753,8 +756,8 @@ class RcloneStorageProvider(StorageProviderPort):
         """Take the organisation's folder from its shared folder, for a computer that joins.
 
         The folder, its storage and the key stay in memory until ``write_person_file`` keeps them,
-        so a sign-up that PACHA refuses, such as one with a display name in use, leaves no folder
-        for a later start (UC-44 E6, D-361).
+        so a form that she leaves, or a sign-up that PACHA refuses, such as one with a display
+        name in use, leaves no folder for a later start (UC-44 V2, E6, D-361).
 
         Args:
             shared: The organisation's shared folder, whose path from the store's root ends in
@@ -925,7 +928,7 @@ class RcloneStorageProvider(StorageProviderPort):
             self._kept.keep(root, storage)
 
     def _found_in(self, root: str) -> None:
-        """Take the folder of a founding, in place of one that a refused sign-up had entered."""
+        """Take the folder of a founding, in place of one that a form or a sign-up had entered."""
         self._organisation_root = root
         self._entered = None
 
@@ -994,6 +997,12 @@ class RcloneStorageProvider(StorageProviderPort):
     def folder_at(self, drive_folder: DriveFolder) -> SharedFolderReading | None:
         """Open the organisation's folder on a network drive through ``drive_folder_reading``."""
         return drive_folder_reading(self._store, self._network, drive_folder)
+
+    def commitment_text_in(
+        self, shared: SharedFolder, organisation: OrganisationId, founder_key: bytes
+    ) -> str:
+        """Read the commitment from the founder's first record files through ``commitment_in``."""
+        return commitment_in(self._store, shared.folder, organisation, founder_key)
 
     def check_client(self, storage: StorageKind, client: StorageClient) -> ClientCheck:
         """Waits for the console adapters of Google Drive and OneDrive.

@@ -81,7 +81,6 @@ def _nuria_has_a_computer(world: SignUpWorld, found: re.Match[str]) -> None:
     for name, role in (("Óscar", Role.COORDINATOR), ("Nuria", Role.EXPERT)):
         world.invite(name, role)
         world.share_with(name)
-        world.copy_records(name)
         world.sign_up(name, INVITEES[name].display_name)
         world.countersign(name)
     # Óscar's computer stamps with his key, which it must trust first (P1 of
@@ -113,7 +112,9 @@ def _nuria_signs_in_on_the_new_laptop(world: SignUpWorld, found: re.Match[str]) 
     laptop = world.new_laptop("Nuria")
     account = laptop.console.accounts[CLIENT.client_id]
     world.found["Nuria"] = laptop.service.list_organisations_found(account, {world.join_code})
-    world.copy_records("Nuria", laptop=laptop)
+    # register_computer_key looks for no shared folder, so the new laptop needs the records of the
+    # organisation before it registers its key (an open point of the design page).
+    world.copy_records(laptop, of="Nuria")
     # She already has a record, so PACHA registers the laptop's key instead of a sign-up, and
     # Óscar's computer is the first coordinator's computer to receive it (UC-44 V4.1).
     laptop.service.register_computer_key(account, world.organisation, None)
@@ -298,7 +299,6 @@ def _each_sharer_shows(world: SignUpWorld, found: re.Match[str]) -> None:
 )
 def _adrian_joins_both(world: SignUpWorld, found: re.Match[str]) -> None:
     del found
-    world.copy_records("Adrián")
     world.sign_up("Adrián", INVITEES["Adrián"].display_name)
     world.join_other("Adrián", "Adrián")
 
@@ -365,7 +365,6 @@ def _alba_signed_up(world: SignUpWorld, found: re.Match[str]) -> None:
     assert found[1] == ORGANISATION
     world.invite("Alba", Role.ANNOTATOR)
     world.share_with("Alba")
-    world.copy_records("Alba")
     world.sign_up("Alba", INVITEES["Alba"].display_name)
     world.computer("Alba").clock.advance(dt.timedelta(days=30))
 

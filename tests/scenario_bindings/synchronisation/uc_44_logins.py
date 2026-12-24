@@ -78,7 +78,6 @@ def _hugo_uses_the_computer(world: SignUpWorld, found: re.Match[str]) -> None:
     for name in ("Hugo", "Alba"):
         world.invite(name, Role.ANNOTATOR)
         world.share_with(name)
-    world.copy_records("Hugo")
     world.sign_up("Hugo", INVITEES["Hugo"].display_name)
 
 
@@ -121,7 +120,6 @@ def _nothing_recorded_for_alba(world: SignUpWorld, found: re.Match[str]) -> None
 @LOGINS.step(Keyword.WHEN, r"Alba signs up under her own login")
 def _alba_uses_her_login(world: SignUpWorld, found: re.Match[str]) -> None:
     del found
-    world.copy_records("Alba")
     world.sign_up("Alba", INVITEES["Alba"].display_name)
 
 

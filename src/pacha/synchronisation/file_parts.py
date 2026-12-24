@@ -26,7 +26,7 @@ _KEY_PREFIX: Final = 16
 _MINIMUM_LINES: Final = 3
 # The upload's time, the start of the key and the file's number, as ``store_path`` writes them.
 _FILE_NAME: Final = re.compile(
-    rf"\d{{6}}-(?P<key>[^/]{{{_KEY_PREFIX}}})-\d{{4,}}{re.escape(FILE_SUFFIX)}"
+    rf"\d{{6}}-(?P<key>[^/]{{{_KEY_PREFIX}}})-(?P<number>\d{{4,}}){re.escape(FILE_SUFFIX)}"
 )
 
 
@@ -234,6 +234,19 @@ def key_start_in_name(path: str) -> str | None:
     """
     named = _FILE_NAME.fullmatch(path.rpartition("/")[2])
     return None if named is None else named.group("key")
+
+
+def number_in_name(path: str) -> int | None:
+    """Read from a record file's name the file's number in its key's series (D-582).
+
+    Args:
+        path: The file's path in the cloud store.
+
+    Returns:
+        The number, or None for a name of another form.
+    """
+    named = _FILE_NAME.fullmatch(path.rpartition("/")[2])
+    return None if named is None else int(named.group("number"))
 
 
 def folder_of_path(path: str) -> str:

@@ -2,13 +2,15 @@
 
 A coordinator writes the text as the first step of the founding checklist and accepts it by
 writing it (UC-46 main.4, D-992). The act writes a ConfidentialityCommitment record to the shared
-folder, which a person who signs up reads before she has a role. The module's file keeps one row
-per such record, and the handler keeps each row in one of the following states:
+folder, which a person who signs up reads before she has a role. Her computer holds no row yet, so
+``founder_files.py`` reads the text from the shared folder. The module's file keeps one row per
+such record, and the handler keeps each row in one of the following states:
 
 - A record that waits in the outbox keeps a row without a place in the arrival order, so the
   founding checklist marks its step as soon as the coordinator saves the text (D-813).
 - A record that arrives and counts takes its arrival stamp. The latest such record gives the text
-  that ``get_sign_up_prefill`` returns, on every computer and after every replay (D-694).
+  that ``get_sign_up_prefill`` returns, on every computer that holds the organisation and after
+  every replay (D-694).
 - A record that the arrival check refuses keeps its row, marked refused, so its text never
   reaches a member and its row marks no step (D-370).
 """

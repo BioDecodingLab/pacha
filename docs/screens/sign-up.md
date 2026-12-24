@@ -120,7 +120,7 @@ Each departure keeps the design system ([D-1117](../decisions.md#how-the-coding-
 
 Below 1440 px the panel narrows, and below 1024 px it becomes a band above the card, as in the founding.
 
-## Ten points are left open
+## Nine points are left open
 
 The following points need the planner or a later task:
 
@@ -131,9 +131,8 @@ The following points need the planner or a later task:
 5. After a sign-in to Google Drive or OneDrive, the first step still ends in a refusal of the core, since PACHA lists the folders that the storage shares with her only from issue #1024 on.
 6. [UC-44](../use-cases/UC-44.md) asks for English and a language switch on the first screen ([D-775](../decisions.md#phase-2-requirements-september-to-november-2026)). PACHA has no English screen texts yet.
 7. On a network drive the core's `register_computer_key` refuses every person, since no record keeps her PACHA user name. The button of V4 therefore ends in a refusal there, as the [design of the module](../design/synchronisation-and-membership.md) records.
-8. The core's `get_sign_up_prefill` answers 404 on a new computer until the organisation's records arrive, as the [design of the module](../design/synchronisation-and-membership.md) records. A first sign-up therefore stops at «Unirme», or at «Seguir» on a network drive, with «PACHA falló y no pudo confirmar la operación».
-9. Each local store holds one organisation until issue #545. The second organisation of V5 and the offer of V6 therefore end in a refusal.
-10. A dialog is drawn outside the part of the window that a start-up question hides. A dialog that she opened before a late question therefore stays over the card.
+8. Each local store holds one organisation until issue #545. The second organisation of V5 and the offer of V6 therefore end in a refusal.
+9. A dialog is drawn outside the part of the window that a start-up question hides. A dialog that she opened before a late question therefore stays over the card.
 
 ## Tests
 

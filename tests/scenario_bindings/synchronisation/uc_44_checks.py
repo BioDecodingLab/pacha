@@ -94,7 +94,7 @@ def assert_nothing_recorded(laptop: FoundingWorld) -> None:
 def assert_form_opens(world: SignUpWorld, name: str, *, recorded: bool = True) -> None:
     """Check that the sign-up goes on: PACHA found the organisation, and its form opens.
 
-    The form reads Celia's records, so the world lands them first with ``copy_records``.
+    Her computer holds no record of the organisation yet, so the form reads the shared folder.
 
     Args:
         world: The world.

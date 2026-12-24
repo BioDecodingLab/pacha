@@ -1715,12 +1715,22 @@ class Synchronisation:
             commitment_text: the text of the confidentiality commitment that the organisation wrote
                 (D-959).
         """
-        joined = self._find_joined_organisation(organisation)
+        if self._holds_an_organisation():
+            joined = self._find_joined_organisation(organisation)
+            text = self._commitment_text(organisation)
+        else:
+            # The records reach this computer only after the sign-up, so she reads the text from
+            # the folder that she confirmed (UC-44 main.3, D-959).
+            joining = self._enter_confirmed_folder(storage_account, organisation)
+            joined = Organisation(joining.shown.organisation, joining.shown.name)
+            text = self._collaborators.storage.commitment_text_in(
+                joining.folder, organisation, joining.founder_key
+            )
         a_person = self._find_person_by_account(storage_account, joined)
         return SignUpPrefill(
             suggested_full_name=None if a_person is None else a_person.full_name,
             recorded_by_coordinator=a_person is not None,
-            commitment_text=self._commitment_text(organisation),
+            commitment_text=text,
         )
 
     def get_sign_up_result(
@@ -3593,15 +3603,45 @@ class Synchronisation:
                 shared with her names this one.
             CloudStoreError: When the storage did not answer.
         """
-        with self._own.transaction() as connection:
-            held = MembershipRows(connection).organisation()
-        if held is not None:
+        if self._holds_an_organisation():
             return self._find_joined_organisation(organisation)
+        joining = self._enter_confirmed_folder(storage_account, organisation)
+        return Organisation(joining.shown.organisation, joining.shown.name)
+
+    def _holds_an_organisation(self) -> bool:
+        """Tell whether this store holds an organisation, founded here or joined.
+
+        Steps that call it: get_sign_up_prefill 3 and sign_up 5 (through ``_join_organisation``).
+        """
+        with self._own.transaction() as connection:
+            return MembershipRows(connection).organisation() is not None
+
+    def _enter_confirmed_folder(
+        self, storage_account: StorageAccountId | None, organisation: OrganisationId
+    ) -> JoinableFolder:
+        """Hand the storage the folder that a person confirmed, on a computer new to it.
+
+        Steps that call it: get_sign_up_prefill 3 and sign_up 5 (through ``_join_organisation``).
+
+        The storage keeps the folder in memory until a sign-up writes her person file, so a person
+        who leaves the form leaves nothing on this computer (UC-44 V2).
+
+        Args:
+            storage_account: The account that the storage confirmed, or None on a network drive.
+            organisation: The organisation that she confirmed.
+
+        Returns:
+            The folder, with the organisation and the founder's key of its founding record.
+
+        Raises:
+            UnknownIdentifierError: When no folder she can reach names the organisation.
+            CloudStoreError: When the storage did not answer.
+        """
         joining = self._folders_to_join.folder_of(storage_account, organisation)
         self._collaborators.storage.enter_shared_folder(
             joining.folder, joining.storage, joining.founder_key
         )
-        return Organisation(joining.shown.organisation, joining.shown.name)
+        return joining
 
     def _run_first_exchange(self, member: PersonId) -> None:
         """Send a sign-up's records and receive the organisation's (UC-44 main.4, UC-10 V2).
@@ -3651,7 +3691,7 @@ class Synchronisation:
     def _commitment_text(self, organisation: OrganisationId) -> str:
         """Give the text of the confidentiality commitment that the organisation wrote (D-959).
 
-        Steps that call it: get_sign_up_prefill 3.
+        Steps that call it: get_sign_up_prefill 3, on a computer that holds the organisation.
 
         The design reads the text through ``OrganisationView``. This module owns the file, so the
         step runs the view's statement on its own connection, and both give the same text.

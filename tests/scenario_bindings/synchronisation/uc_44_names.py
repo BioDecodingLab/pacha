@@ -94,10 +94,9 @@ def _twelve_volunteers(world: SignUpWorld, found: re.Match[str]) -> None:
 )
 def _each_computer_exchanged_last_at_the_start(world: SignUpWorld, found: re.Match[str]) -> None:
     del found
-    # The last exchange of each computer brought Celia's records. No sign-up has reached any
-    # computer since, by its record or by its person file.
+    # Each computer reads its copy of the shared folder from that time, which holds the person
+    # files that Celia wrote. No sign-up has reached any computer, by its record or by its file.
     for name in (_FIRST, _SECOND):
-        world.copy_records(name)
         assert _counted_holder(world.computer(name), INVITEES[name].display_name) is None
 
 

@@ -3,8 +3,9 @@
 A person joins through the shared folder whose founding record names the organisation and carries
 its founder's valid signature (D-268). ``SignUpRequest`` names the organisation alone, while a
 forged folder may name the same organisation under a founder's key of its own (UC-44 E12). The
-queries of the sign-up screens therefore note here each folder that they showed her, and
-``sign_up`` joins through the folder whose organisation she confirmed.
+queries of the sign-up screens therefore note here each folder that they showed her. The form
+reads the commitment from the folder whose organisation she confirmed, and ``sign_up`` joins
+through it.
 """
 
 from collections.abc import Iterable

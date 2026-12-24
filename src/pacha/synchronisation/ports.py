@@ -694,7 +694,8 @@ class StorageProviderPort(Protocol):
     ) -> None:
         """Take the shared folder through which this computer joins its organisation.
 
-        Steps that call it: sign_up 5, before the first read of a person file.
+        Steps that call it: get_sign_up_prefill 3 and sign_up 5, before the first read of a person
+        file.
 
         The design draws no message for it. A computer that founds learns its folder from
         ``create_folders``, and a computer that joins learns it here, since no record carries
@@ -880,6 +881,37 @@ class StorageProviderPort(Protocol):
 
         Raises:
             CloudStoreError: When the drive did not answer.
+        """
+
+    def commitment_text_in(
+        self, shared: SharedFolder, organisation: OrganisationId, founder_key: bytes
+    ) -> str:
+        """Read the commitment that a shared folder holds, for a person who has not joined yet.
+
+        Steps that call it: get_sign_up_prefill 3, on a computer that holds no organisation.
+
+        The design reads the text from this computer's rows, which the first exchange fills only
+        after the sign-up. The record files hold the text before that, and only the storage side
+        reads them (UC-44 main.3, D-959).
+
+        Args:
+            shared: The organisation's shared folder, as ``folders_shared_with`` or ``folder_at``
+                gave it.
+            organisation: The organisation that the person confirmed.
+            founder_key: The public part of the first trusted key that the folder's founding
+                record carries, whose files alone count (D-954).
+
+        Returns:
+            The founder's latest text among her first files; empty when they hold none.
+
+        Raises:
+            CloudStoreError: When the storage did not answer, or when the reading finds no text
+                and notices that a founder's file is damaged, edited or missing. The reading
+                cannot notice that the founder's last file was removed or renamed, or that someone
+                rewrote the text's line as a blanked record of another type. The answer is then
+                the last text that is left, or the empty one. A computer that holds a removed or
+                rewritten file sends the file again (UC-10 E13, E14). No computer sends a renamed
+                file again (UC-10 E21), so someone must give the file its name back.
         """
 
     def check_client(self, storage: StorageKind, client: StorageClient) -> ClientCheck:

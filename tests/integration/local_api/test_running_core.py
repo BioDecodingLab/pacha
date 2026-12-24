@@ -834,3 +834,68 @@ def test_a_person_joins_through_the_folder_that_she_opens_on_a_network_drive(
     assert set(_languages(lias.data)) == {"Marta Q.", "Lia I."}
     lines = _record_lines(world.organisation_folder / SHARED_FOLDER)
     assert len([line for line in lines if "Lia I." in line]) == 1
+
+
+_COMMITMENT: Final = "Guardo en reserva a las personas que vea en las fotos."
+
+
+def _nothing_of_the_organisation(data: Path, secrets: InMemoryKeyring) -> None:
+    """Check that a data folder and a secure store hold nothing of any organisation."""
+    for query in (
+        "SELECT id FROM organisation",
+        "SELECT id FROM person",
+        "SELECT * FROM record",
+        "SELECT * FROM organisation_folder",
+    ):
+        assert _rows(data, Module.SYNCHRONISATION, query) == [], query
+    assert _outbox(data) == []
+    assert secrets.passwords == {}
+    # The core keeps SQLite files and its own locks; none holds the text or the name.
+    for path in (each for each in data.rglob("*") if each.is_file()):
+        content = path.read_bytes()
+        assert _COMMITMENT.encode() not in content, path
+        assert _NAME.encode() not in content, path
+
+
+@pytest.mark.usefixtures("closed_folders")
+def test_a_person_reads_the_commitment_on_an_empty_computer_leaves_and_signs_up_later(
+    world: _World, lias: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    replies: list[str] = []
+    with served_core(_LAUNCH, world.data, world.outside) as core:
+        calls = _Calls(core, replies)
+        _found(calls, world.place)
+        founder = _founder(world.data)
+        # The founding goes up first, so the text travels in the founder's second file.
+        _synchronise(calls, founder)
+        calls.act(
+            "/synchronisation/write_confidentiality_commitment",
+            {"coordinator": founder, "text": _COMMITMENT},
+        )
+        _synchronise(calls, founder)
+    ((organisation,),) = _rows(world.data, Module.SYNCHRONISATION, "SELECT id FROM organisation")
+    folder = {"drive_folder": world.organisation_folder.as_posix()}
+    form = {"storage_account": None, "organisation": organisation}
+    hers = InMemoryKeyring()
+    monkeypatch.setattr(keyring, "get_keyring", lambda: hers)
+
+    with served_core(_LAUNCH, lias.data, lias.outside) as core:
+        calls = _Calls(core, replies)
+        calls.act("/synchronisation/get_organisation_in_folder", folder)
+        read = calls.act("/synchronisation/get_sign_up_prefill", form)
+    # She leaves the form, and PACHA stops.
+    _nothing_of_the_organisation(lias.data, hers)
+    with served_core(_LAUNCH, lias.data, lias.outside) as core:
+        calls = _Calls(core, replies)
+        calls.act("/synchronisation/get_organisation_in_folder", folder)
+        read_again = calls.act("/synchronisation/get_sign_up_prefill", form)
+        request = {"storage_account": None, "request": _sign_up_request(organisation)}
+        calls.act("/synchronisation/sign_up", request)
+
+    assert read == {
+        "suggested_full_name": None,
+        "recorded_by_coordinator": False,
+        "commitment_text": _COMMITMENT,
+    }
+    assert read_again == read
+    assert set(_languages(lias.data)) == {"Marta Q.", "Lia I."}
