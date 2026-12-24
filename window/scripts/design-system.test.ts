@@ -376,6 +376,13 @@ const PAIR_ROWS: readonly Pair[] = [
   ['table header', 'Neutros/tinta 2', 'Neutros/superficie 2', TEXT_CONTRAST],
   ['table cell', 'Neutros/tinta', 'Neutros/superficie', TEXT_CONTRAST],
   ['menu row under the keyboard', 'Neutros/tinta', 'Neutros/botón secundario', TEXT_CONTRAST],
+  ['danger menu row', 'Estados/error tinta', 'Neutros/superficie', TEXT_CONTRAST],
+  [
+    'danger menu row under the keyboard',
+    'Estados/error tinta',
+    'Neutros/botón secundario',
+    TEXT_CONTRAST,
+  ],
   ['menu tick', 'Estados/éxito tinta', 'Neutros/superficie', GRAPHIC_CONTRAST],
   ['empty state icon', 'Estados/éxito tinta', 'Estados/éxito', GRAPHIC_CONTRAST],
   ['dialog title', 'Neutros/tinta', 'Neutros/superficie', TEXT_CONTRAST],

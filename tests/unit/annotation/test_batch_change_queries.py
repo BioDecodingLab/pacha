@@ -1,5 +1,6 @@
 """The queries that read what a batch change did and what it would do (UC-06 V2, V6, V9, V10)."""
 
+import datetime as dt
 import json
 import uuid
 from collections.abc import Iterator
@@ -9,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from pacha.shared_kernel.enumerations import AnswerDisposition, BatchState, ChangeKind
-from pacha.shared_kernel.identifiers import PersonId
+from pacha.shared_kernel.identifiers import BatchId, PersonId
 from tests.support.annotation import PartitionWorld
 from tests.support.answers import give_facts
 from tests.support.assignment_acts import AssignmentActScene
@@ -260,6 +261,98 @@ def test_a_batch_that_a_later_change_deleted_is_no_batch_that_the_split_made(
             )
         again = world.service.get_batch_change_result(act.coordinator, act.offer.batch).batches
         assert [each.batch for each in again] == [made[1].batch]
+
+
+def a_minute_later(world: PartitionWorld) -> None:
+    """Move the trusted time on, so that the next act starts at an instant of its own."""
+    world.clock.advance(dt.timedelta(minutes=1))
+
+
+def test_a_deletion_reports_the_batch_alone_although_others_held_its_sequences(
+    tmp_path: Path,
+) -> None:
+    """The deletion made no batch, so neither the cancelled one nor a later cut is its work."""
+    with PartitionWorld.open(tmp_path) as world:
+        act = ActScene.cut(world, sequences=3)
+        give_facts(world, act.offer.sequences)
+        world.service.cancel_batch(act.coordinator, act.offer.batch, REASON, AnswerDisposition.KEEP)
+        act.land()
+        a_minute_later(world)
+        act.cuts_again(set(act.offer.sequences), act.offer.fields)
+        act.land()
+        [(second, _)] = act.open_batches()
+        deleted = BatchId(uuid.UUID(second))
+        a_minute_later(world)
+        world.service.delete_batch(act.coordinator, deleted)
+        act.land()
+        a_minute_later(world)
+        act.cuts_again(set(act.offer.sequences), act.offer.fields)
+        act.land()
+        result = world.service.get_batch_change_result(act.coordinator, deleted)
+        assert [(each.batch, each.state) for each in result.batches] == [
+            (deleted, BatchState.DELETED)
+        ]
+
+
+def test_a_merge_after_a_move_reports_the_merged_batch_alone(tmp_path: Path) -> None:
+    """The batch that took the moved sequence holds it since the move, and not since the merge.
+
+    A batch of other sequences is cut at the very instant of the merge, which did not make it.
+    """
+    with PartitionWorld.open(tmp_path) as world:
+        act = ActScene.cut(world, sequences=3)
+        target = act.another_batch()
+        third = act.another_batch()
+        give_facts(world, (*act.offer.sequences, *target.sequences, *third.sequences))
+        lock = act.lock(act.offer, target, third)
+        a_minute_later(world)
+        move = batch_change(
+            ChangeKind.MOVE,
+            (act.offer.batch, target.batch),
+            sequences=act.offer.sequences[:1],
+            reason="a card",
+        )
+        world.service.change_batch(act.coordinator, lock, move)
+        act.land()
+        a_minute_later(world)
+        act.another_batch()
+        merge = batch_change(ChangeKind.MERGE, (act.offer.batch, third.batch))
+        world.service.change_batch(act.coordinator, lock, merge)
+        act.land()
+        result = world.service.get_batch_change_result(act.coordinator, act.offer.batch)
+        assert [each.sequences for each in result.batches] == [4]
+
+
+def test_a_split_and_a_merge_of_a_review_batch_report_the_batches_that_each_made(
+    tmp_path: Path,
+) -> None:
+    """A review batch holds doubtful fields where an annotation batch holds sequences (UC-06 V9).
+
+    A review batch of other fields is cut at the very instant of the split, which did not make it.
+    """
+    with PartitionWorld.open(tmp_path) as world:
+        act = ActScene.cut(world)
+        review = act.scene.review_batch(doubts=4)
+        act.land()
+        give_facts(world, review.sequences)
+        lock = act.lock(review)
+        a_minute_later(world)
+        act.scene.review_batch()
+        split = batch_change(
+            ChangeKind.SPLIT, (review.batch,), parts=(review.sequences[:2], review.sequences[2:])
+        )
+        world.service.change_batch(act.coordinator, lock, split)
+        act.land()
+        parts = world.service.get_batch_change_result(act.coordinator, review.batch).batches
+        assert [each.sequences for each in parts] == [2, 2]
+        a_minute_later(world)
+        first, second = (each.batch for each in parts)
+        world.service.change_batch(
+            act.coordinator, lock, batch_change(ChangeKind.MERGE, (first, second))
+        )
+        act.land()
+        [merged] = world.service.get_batch_change_result(act.coordinator, first).batches
+        assert (merged.sequences, merged.state) == (4, BatchState.OPEN)
 
 
 def test_an_act_that_lost_reports_the_batch_that_it_named_and_not_the_batches_that_another_made(

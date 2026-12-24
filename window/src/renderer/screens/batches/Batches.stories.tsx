@@ -4,6 +4,7 @@
  */
 
 import type { Meta, StoryObj } from '@storybook/react-vite';
+import { userEvent, within } from 'storybook/test';
 import { type ReactNode, useState } from 'react';
 
 import { AvatarTone } from '../../components/Avatar.tsx';
@@ -14,6 +15,8 @@ import { screenId } from '../../shell/navigation.ts';
 import { ROUTES, RouteTable } from '../../shell/routes.tsx';
 import { Batches, type BatchesProps } from './Batches.tsx';
 import {
+  SPECIES,
+  HOLDER,
   COORDINATOR,
   DRAFT,
   HELD,
@@ -27,8 +30,11 @@ import {
   SURVEY,
   TakenLevelApi,
   uuid,
+  done,
+  must,
 } from './fixtures.ts';
-import { NO_FILTERS } from './partition-view.ts';
+import { FOLLOWED, FollowCore, REVIEW_PROPOSAL } from './follow-fixtures.ts';
+import { EMPTY_DRAFT, NO_FILTERS } from './partition-view.ts';
 import { CallOutcome } from '../../api/local-api.ts';
 
 type Scope = components['schemas']['PartitionScope'];
@@ -98,19 +104,164 @@ const LOCKED_SCOPE: Scope = {
   batches: [],
 };
 
-const openBatches = (): FakeLocalApi =>
-  partitionApi().answer('/annotation/list_batches_to_distribute', {
-    outcome: CallOutcome.Done,
-    answer: [{}, {}] as never,
-  });
-
 export const Loading: Story = {
   args: { api: new HoldingApi(['/annotation/list_batches_to_distribute']) },
 };
 
 export const Empty: Story = {};
 
-export const OpenBatches: Story = { args: { api: openBatches() } };
+// Rows with a priority, mostly night media, a silent assignment and a field that waits for
+// others, which the frame 52:2737 draws.
+const listedCore = (): FollowCore => {
+  const core = new FollowCore(
+    FOLLOWED.map((batch, index) =>
+      index === 1
+        ? { ...batch, priority: 2 }
+        : index === 2
+          ? { ...batch, night_share: 0.91 }
+          : batch,
+    ),
+  );
+  core.figures.set(must(FOLLOWED[0]).batch, {
+    silent_assignments: [
+      {
+        assignment: uuid(12, 1),
+        batch: must(FOLLOWED[0]).batch,
+        person: HOLDER,
+        since: '2026-09-28',
+      },
+    ],
+  });
+  core.figures.set(must(FOLLOWED[3]).batch, { open_fields: [SPECIES] });
+  return core;
+};
+
+export const List: Story = { args: { api: listedCore() } };
+
+// The reminders of UC-06 V5 and V11 stand above the list (frames 237:23053 and 925:141288).
+const remindedCore = (): FollowCore => {
+  const core = new FollowCore();
+  core.inner
+    .answer('/annotation/get_review_reminder', done({ fields_waiting: 59, longest_wait: 'P4DT2H' }))
+    .answer(
+      '/annotation/get_reopened_fields_reminder',
+      done({ cards: [], surveys: [SURVEY], cause: 'AnswersDiscarded', fields_waiting: 120 }),
+    );
+  return core;
+};
+
+export const Reminders: Story = { args: { api: remindedCore() } };
+
+// Opens the menu of a batch and, when an act is named, picks it.
+const opening =
+  (number: number, act?: RegExp): NonNullable<Story['play']> =>
+  async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(
+      await canvas.findByRole('button', { name: `Acciones de MON25-1002-000${String(number)}` }),
+    );
+    if (act !== undefined) {
+      await userEvent.click(await within(document.body).findByRole('menuitem', { name: act }));
+      await within(document.body).findByRole('dialog');
+    }
+  };
+
+export const Menu: Story = { args: { api: new FollowCore() }, play: opening(2) };
+
+export const DeleteBatch: Story = { args: { api: new FollowCore() }, play: opening(3, /^Borrar/) };
+
+export const CancelBatch: Story = {
+  args: { api: new FollowCore() },
+  play: opening(1, /^Cancelar/),
+};
+
+export const DiscardAnswers: Story = {
+  args: { api: new FollowCore() },
+  play: opening(6, /^Descartar/),
+};
+
+export const ChangeBatch: Story = {
+  args: { api: new FollowCore() },
+  play: async (context) => {
+    await opening(3, /^Cambiar/)(context);
+    await within(document.body).findByText('Lote nuevo 1 · RIV03_R1');
+  },
+};
+
+export const TakeOut: Story = {
+  args: { api: new FollowCore() },
+  play: async (context) => {
+    await opening(3, /^Cambiar/)(context);
+    const page = within(document.body);
+    await userEvent.click(await page.findByRole('radio', { name: /Sacar secuencias/ }));
+    await userEvent.click(page.getByRole('button', { name: 'Elegir las secuencias' }));
+    // The first checkbox marks every sequence, so the second one marks the first sequence.
+    await userEvent.click((await page.findAllByRole('checkbox'))[1] ?? document.body);
+  },
+};
+
+// UC-06 V8: a holder answered not long ago, so the dialog warns about what arrives late.
+const answeringCore = (): FollowCore => {
+  const core = new FollowCore();
+  core.assignments = core.assignments.map((row, index) =>
+    index === 0 ? { ...row, last_answer_on: '2025-06-01' } : row,
+  );
+  return core;
+};
+
+export const FreeSequences: Story = {
+  args: { api: answeringCore() },
+  play: async (context) => {
+    await opening(1, /^Cancelar/)(context);
+    const page = within(document.body);
+    await userEvent.click(await page.findByRole('radio', { name: /nadie ha respondido/ }));
+    await page.findByRole('alert');
+  },
+};
+
+export const MoveBetween: Story = {
+  args: { api: new FollowCore() },
+  play: async (context) => {
+    await opening(3, /^Cambiar/)(context);
+    const page = within(document.body);
+    await userEvent.click(await page.findByRole('radio', { name: /Mover secuencias/ }));
+    await userEvent.click(await page.findByRole('checkbox', { name: /RIV03_R1-001/ }));
+    await page.findByRole('region', { name: 'Así quedan' });
+  },
+};
+
+export const Merge: Story = {
+  args: { api: new FollowCore() },
+  play: async (context) => {
+    await opening(3, /^Cambiar/)(context);
+    const page = within(document.body);
+    await userEvent.click(await page.findByRole('radio', { name: /Unirlo/ }));
+    await page.findByRole('region', { name: 'Así quedan' });
+  },
+};
+
+export const ActDone: Story = {
+  args: { api: new FollowCore() },
+  play: async (context) => {
+    await opening(3, /^Borrar/)(context);
+    const page = within(document.body);
+    await userEvent.click(await page.findByRole('button', { name: 'Borrar el lote' }));
+    await page.findByText(/borrado\. Sus 4 secuencias/);
+  },
+};
+
+const reviewCore = (): FakeLocalApi =>
+  partitionApi()
+    .answer('/annotation/get_last_batch_size', done(30))
+    .answer('/annotation/get_partition_proposal', done(REVIEW_PROPOSAL));
+
+export const ReviewPartition: Story = {
+  args: {
+    api: reviewCore(),
+    page: 'partition',
+    draft: { ...EMPTY_DRAFT, survey: SURVEY, kind: 'Review', criterion: 'BySpeciesGroup' },
+  },
+};
 
 export const CoreUnavailable: Story = {
   args: {

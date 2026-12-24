@@ -1,18 +1,15 @@
 /**
  * The screen «Lotes» of the Figma: its loading and first-time states (frames 143:14309 and
- * 136:13449), and the way into the partition of UC-06.
- *
- * The list of batches and what happens to them belong to the screens of UC-07 and of the
- * batch follow-up, so this screen only says how many are open.
+ * 136:13449), the list of batches (frame 52:2737) with the reminders of UC-06 V5 and V11, and
+ * the way into the partition of UC-06.
  */
 
 import { type ReactNode, useMemo, useState } from 'react';
 
 import type { PersonId } from '../../api/current-person.tsx';
 import { useCurrentPerson } from '../../api/current-person.tsx';
-import { CallOutcome } from '../../api/local-api.ts';
 import { useLocalApi } from '../../api/LocalApiContext.tsx';
-import { type Loaded, useLoaded } from '../../api/loaded.ts';
+import { useLoaded } from '../../api/loaded.ts';
 import { Banner, BannerTone } from '../../components/Banner.tsx';
 import { Button, ButtonVariant } from '../../components/Button.tsx';
 import { EmptyState } from '../../components/EmptyState.tsx';
@@ -20,12 +17,21 @@ import { Glyph } from '../../components/icons.tsx';
 import { IconTile, TileSize, TileTone } from '../../components/IconTile.tsx';
 import { PageHeader } from '../../components/PageHeader.tsx';
 import { type ScreenBar, useScreenBar } from '../../shell/screen-bar.tsx';
-import { failureText } from './calls.ts';
+import { BatchList, OutcomeBanners } from './BatchList.tsx';
+import { FOLLOW } from './follow-texts.ts';
 import { Partition } from './Partition.tsx';
-import type { PartitionDraft } from './partition-view.ts';
-import { LANDING, PHRASE } from './texts.ts';
+import { EMPTY_DRAFT, type PartitionDraft } from './partition-view.ts';
+import { LANDING, listWords, PHRASE } from './texts.ts';
+import { type FollowData, readFollow } from './use-follow.ts';
 import { LOCK_TIMING, type LockTiming } from './use-partition.ts';
+import { useVerdicts, type Verdicts } from './verdicts.ts';
 import './batches.css';
+
+/** How the partition starts when a reminder of the list opens it. */
+interface PartitionEntry {
+  readonly draft?: PartitionDraft;
+  readonly reminded?: number;
+}
 
 /** Whom the screen serves and where it starts. */
 export interface BatchesProps {
@@ -61,11 +67,15 @@ export function Batches({
   draft,
 }: BatchesProps): ReactNode {
   const [page, setPage] = useState(firstPage);
+  // The sentence that a reminder of the list opens, and the figure it counted.
+  const [entry, setEntry] = useState<PartitionEntry>({});
   const bar = useMemo<ScreenBar | undefined>(
     () => (page === 'partition' ? { crumbs: [{ label: PHRASE.title }] } : undefined),
     [page],
   );
   useScreenBar(bar);
+  // Kept above both pages, so that an act still waiting is judged while she partitions.
+  const verdicts = useVerdicts(coordinator, timing.heartbeatMs);
   if (coordinator === undefined) {
     return (
       <div className="batches">
@@ -79,7 +89,8 @@ export function Batches({
         <Partition
           coordinator={coordinator}
           timing={timing}
-          draft={draft}
+          draft={entry.draft ?? draft}
+          reminded={entry.reminded}
           onDone={() => {
             setPage('landing');
           }}
@@ -87,7 +98,10 @@ export function Batches({
       ) : (
         <Landing
           coordinator={coordinator}
-          onPartition={() => {
+          timing={timing}
+          verdicts={verdicts}
+          onPartition={(chosen) => {
+            setEntry(chosen);
             setPage('partition');
           }}
         />
@@ -111,25 +125,90 @@ function Skeleton(): ReactNode {
   );
 }
 
+// The reminders of UC-06 V5 and V11, each with the way into the partition that answers it.
+function Reminders({
+  data,
+  onPartition,
+}: {
+  readonly data: FollowData;
+  readonly onPartition: (entry: PartitionEntry) => void;
+}): ReactNode {
+  const { review, reopened } = data;
+  const reminder = (text: string, action: string, entry: PartitionEntry): ReactNode => (
+    <Banner tone={BannerTone.Warning} icon={<Glyph name="warning" />} role="status">
+      <div className="batches-notice">
+        <span>{text}</span>
+        <Button
+          variant={ButtonVariant.Soft}
+          onClick={() => {
+            onPartition(entry);
+          }}
+        >
+          {action}
+        </Button>
+      </div>
+    </Banner>
+  );
+  const surveys = listWords(
+    (reopened?.surveys ?? []).map((id) => data.surveys.get(id) ?? id.slice(0, 8)),
+  );
+  return (
+    <>
+      {data.unread > 0 ? (
+        <Banner tone={BannerTone.Error} icon={<Glyph name="warning" />} role="alert">
+          {FOLLOW.unreadRows(data.unread)}
+        </Banner>
+      ) : null}
+      {data.remindersFailed ? (
+        <Banner tone={BannerTone.Error} icon={<Glyph name="warning" />} role="alert">
+          {FOLLOW.reminderFailed}
+        </Banner>
+      ) : null}
+      {review === null
+        ? null
+        : reminder(
+            FOLLOW.reviewReminder(review.fields_waiting, review.longest_wait),
+            FOLLOW.makeReview,
+            {
+              draft: { ...EMPTY_DRAFT, kind: 'Review', criterion: 'BySpeciesGroup' },
+              reminded: review.fields_waiting,
+            },
+          )}
+      {reopened === null
+        ? null
+        : reminder(
+            FOLLOW.reopenedReminder(reopened.fields_waiting, surveys, reopened.cause),
+            FOLLOW.cutReopened,
+            { draft: { ...EMPTY_DRAFT, survey: reopened.surveys[0] } },
+          )}
+    </>
+  );
+}
+
 function Landing({
   coordinator,
+  timing,
+  verdicts,
   onPartition,
 }: {
   readonly coordinator: PersonId;
-  readonly onPartition: () => void;
+  readonly timing: LockTiming;
+  readonly verdicts: Verdicts;
+  readonly onPartition: (entry: PartitionEntry) => void;
 }): ReactNode {
   const api = useLocalApi();
   const [attempt, setAttempt] = useState(0);
-  const open = useLoaded(
-    async (): Promise<Loaded<number>> => {
-      const listed = await api.call('/annotation/list_batches_to_distribute', { coordinator });
-      return listed.outcome === CallOutcome.Done
-        ? { kind: 'ready', value: listed.answer.length }
-        : { kind: 'failed', message: failureText(listed) };
-    },
-    `${coordinator} ${String(attempt)}`,
+  // useLoaded keeps the last answer while a new key loads, so the rows stay on the screen while
+  // the list is read again after an act.
+  const read = useLoaded(
+    () => readFollow(api, coordinator),
+    `${coordinator} ${String(attempt)} ${String(verdicts.version)}`,
   );
-  if (open.kind === 'loading') {
+  const reload = (): void => {
+    setAttempt(attempt + 1);
+  };
+  const shown = read.kind === 'ready' ? read.value : undefined;
+  if (read.kind === 'loading') {
     return (
       <div role="status" aria-label={LANDING.loadingLabel}>
         <PageHeader title={LANDING.title} description={LANDING.loading} />
@@ -141,41 +220,57 @@ function Landing({
       </div>
     );
   }
-  const partition = (
-    <Button variant={ButtonVariant.Primary} icon={<Glyph name="plus" />} onClick={onPartition}>
-      {LANDING.partition}
-    </Button>
-  );
-  if (open.kind === 'failed') {
+  const word = <OutcomeBanners followed={verdicts.followed} onClose={verdicts.dismiss} />;
+  if (shown === undefined) {
     return (
       <>
         <PageHeader title={LANDING.title} description={LANDING.subtitle} />
+        {word}
         <Banner tone={BannerTone.Error} icon={<Glyph name="warning" />} role="alert">
-          {open.message}
+          {read.kind === 'failed' ? read.message : null}
         </Banner>
-        <Button
-          variant={ButtonVariant.Soft}
-          onClick={() => {
-            setAttempt(attempt + 1);
-          }}
-        >
+        <Button variant={ButtonVariant.Soft} onClick={reload}>
           {LANDING.retry}
         </Button>
       </>
     );
   }
-  if (open.value > 0) {
+  const partition = (
+    <Button
+      variant={ButtonVariant.Primary}
+      icon={<Glyph name="plus" />}
+      onClick={() => {
+        onPartition({});
+      }}
+    >
+      {LANDING.partition}
+    </Button>
+  );
+  const reminders = <Reminders data={shown} onPartition={onPartition} />;
+  if (shown.rows.length > 0) {
     return (
-      <PageHeader
-        title={LANDING.title}
-        description={LANDING.open(open.value)}
-        actions={partition}
+      <BatchList
+        coordinator={coordinator}
+        data={shown}
+        heartbeatMs={timing.heartbeatMs}
+        notices={
+          <>
+            {word}
+            {reminders}
+          </>
+        }
+        onSent={verdicts.follow}
+        onPartition={() => {
+          onPartition({});
+        }}
       />
     );
   }
   return (
     <>
       <PageHeader title={LANDING.title} description={LANDING.subtitle} />
+      {word}
+      {reminders}
       <div className="batches-empty">
         <EmptyState
           title={LANDING.emptyTitle}

@@ -1,0 +1,413 @@
+/* The list of batches, its menus and its dialogs (frames 52:2737, 61:6076 and 578:92755). */
+
+.batch-list__filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.batch-list__search {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--color-neutros-tinta-3);
+  border-radius: var(--radius-field);
+}
+
+.batch-list__search:focus-within {
+  outline: 2px solid var(--color-marca-hoja-texto);
+  outline-offset: 2px;
+}
+
+.batch-list__search input {
+  width: 200px;
+  border: 0;
+  outline: 0;
+  font: var(--text-cuerpo-15-regular);
+  color: var(--color-neutros-tinta);
+  background: transparent;
+}
+
+.batch-list__attention,
+.batch-list__menu {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--color-neutros-tinta-3);
+  border-radius: var(--radius-pill);
+  color: var(--color-neutros-tinta);
+  background: var(--color-neutros-superficie);
+  cursor: pointer;
+}
+
+.batch-list__attention[aria-pressed='true'] {
+  border-color: var(--color-estados-aviso-tinta);
+  color: var(--color-estados-aviso-tinta);
+  background: var(--color-estados-aviso);
+}
+
+.batch-list__menu {
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0;
+  justify-content: center;
+  border-color: transparent;
+  background: transparent;
+  font-size: 20px;
+}
+
+.batch-list__waits {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  color: var(--color-estados-aviso-tinta);
+}
+
+/* A cell's lines wrap instead of running into the next column (frame 153:15151). The code and
+   the pills keep their words together. */
+.batch-list .data-cell__main,
+.batch-list .data-cell__sub,
+.batch-card .data-cell__main,
+.batch-card .data-cell__sub {
+  overflow: visible;
+  white-space: normal;
+}
+
+.batch-list__code {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+}
+
+.batch-list__code > span:last-child,
+.batch-list .badge {
+  white-space: nowrap;
+}
+
+.batch-list__progress {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+}
+
+.batch-list__progress > div {
+  display: grid;
+  grid-template-columns: minmax(0, 90px) minmax(40px, 1fr);
+  gap: 8px;
+  align-items: center;
+}
+
+.batch-list__progress dt,
+.batch-list__progress dd {
+  margin: 0;
+  font: var(--text-etiqueta-12-regular);
+}
+
+.batch-list__footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.batch-menu__item {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  max-width: 340px;
+}
+
+.batch-menu__item svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+
+.batch-menu__words {
+  display: flex;
+  flex-direction: column;
+}
+
+/* The narrow cards of frame 157:15150: the dots at the top right, one line per group of
+   figures and the progress of the fields side by side. */
+.batch-card {
+  display: grid;
+  gap: 8px;
+}
+
+.batch-card__head {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.batch-card__line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  align-items: center;
+  margin: 0;
+  font: var(--text-etiqueta-13-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.batch-card__line strong {
+  color: var(--color-neutros-tinta);
+}
+
+/* The words of who holds the batch wrap beside the person's glyph, not under it. */
+.batch-card__line--held > span {
+  flex: 1;
+  min-width: 0;
+}
+
+.batch-card .batch-list__progress {
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 10px 14px;
+}
+
+.batch-card .batch-list__progress > div {
+  grid-template-columns: 1fr;
+  gap: 4px;
+}
+
+/* Below 1024 px each batch is a card of its own on the page's mist, as frame 157:15150 draws it,
+   so the card of the table around the list steps back (D-1117). */
+@media (width < 1024px) {
+  .batch-list .data-table {
+    overflow: visible;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+  }
+
+  .batch-list .data-table__bar,
+  .batch-list .data-table__foot {
+    padding-inline: 0;
+  }
+
+  /* The light borders of the card fall under 3:1 on the mist, so they take the darker ink. */
+  .batch-list__search,
+  .batch-list__attention[aria-pressed='false'] {
+    border-color: var(--color-neutros-tinta-2);
+  }
+
+  .batch-list__search {
+    background: var(--color-neutros-superficie);
+  }
+
+  .batch-list .data-cards {
+    display: grid;
+    gap: 12px;
+    border: 0;
+  }
+
+  .batch-list .data-card {
+    padding: 14px 16px;
+    border: 1px solid var(--color-neutros-linea);
+    border-radius: var(--radius-card);
+    background: var(--color-neutros-superficie);
+  }
+}
+
+/* The floating «Partir en lotes» of frame 157:15150. */
+.batch-list__float {
+  position: sticky;
+  bottom: 16px;
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* The medium columns are narrow, so the cells leave less space between them (D-403). */
+@media (width < 1440px) {
+  .batch-list .data-table__cell {
+    padding-inline-end: 8px;
+  }
+}
+
+.batch-menu__item[data-disabled] {
+  color: var(--color-neutros-tinta-2);
+  cursor: default;
+}
+
+.batch-menu__hint {
+  font: var(--text-etiqueta-12-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+/* The frame 52:2737 draws «Cancelar…» in red below a line, apart from the other acts. */
+.menu__item.batch-menu__item--danger {
+  color: var(--color-estados-error-tinta);
+}
+
+.batch-menu__separator {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--color-neutros-linea);
+}
+
+.follow-question {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.follow-question legend {
+  margin-block-end: 8px;
+  font-weight: 700;
+}
+
+.follow-question label {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  min-height: 24px;
+}
+
+.follow-question input {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  accent-color: var(--color-marca-hoja-texto);
+}
+
+.follow-reason {
+  display: grid;
+  gap: 6px;
+}
+
+.follow-reason label {
+  font-weight: 700;
+}
+
+.follow-reason textarea,
+.follow-reason select {
+  padding: 10px 12px;
+  border: 1px solid var(--color-neutros-tinta-3);
+  border-radius: var(--radius-field);
+  font: var(--text-cuerpo-15-regular);
+  color: var(--color-neutros-tinta);
+  background: var(--color-neutros-superficie);
+}
+
+.follow-reason p,
+.follow-note {
+  margin: 0;
+  font: var(--text-etiqueta-12-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.follow-problem {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+  color: var(--color-estados-error-tinta);
+}
+
+.follow-effects {
+  margin: 0;
+  padding-inline-start: 20px;
+}
+
+.follow-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: space-between;
+  padding-block-start: 18px;
+  border-block-start: 1px solid var(--color-neutros-linea);
+}
+
+/* The frames 578:92755 and 603:93057 draw the icon of a change in green. */
+.dialog.follow-change {
+  --dialog-icon-fill: var(--color-estados-exito);
+  --dialog-icon-ink: var(--color-estados-exito-tinta);
+
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+}
+
+.follow-actions--end {
+  justify-content: flex-end;
+}
+
+.follow-choice__icon {
+  display: inline-flex;
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+
+.follow-after h3 {
+  margin: 0 0 8px;
+  font: var(--text-cuerpo-15-regular);
+  font-weight: 700;
+}
+
+.follow-after dl {
+  margin: 0 0 8px;
+  padding: 10px 16px;
+  border-radius: var(--radius-field);
+  background: var(--color-neutros-superficie-2);
+}
+
+.follow-after dl div {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.follow-after dt {
+  font-weight: 700;
+}
+
+.follow-after dd {
+  margin: 0;
+}
+
+/* The list takes the look of the move dialog's list; the frame 603:93057 counts the marked
+   sequences in amber ink and draws a day in amber. */
+.follow-picker .move-list__head {
+  align-items: center;
+}
+
+.follow-picker__count {
+  color: var(--color-estados-aviso-tinta);
+}
+
+.move-list__time.follow-picker__sun {
+  background: var(--color-estados-aviso);
+  color: var(--color-estados-aviso-tinta);
+}
+
+/* The glyphs beside a line of text take the text's size (frame 52:2737). */
+.batch-list__search svg,
+.batch-list__attention svg,
+.batch-list__waits svg,
+.batch-card__line svg,
+.follow-problem svg,
+.follow-note svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.follow-note svg {
+  vertical-align: text-bottom;
+}
+
+/* Each choice of a change puts its note under its name (frame 578:92755). */
+.follow-change .follow-question strong {
+  display: block;
+}

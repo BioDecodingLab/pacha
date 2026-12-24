@@ -519,16 +519,22 @@ export function usePartition(
  *
  * @param coordinator - The person who uses PACHA.
  * @param survey - The survey she picked, or undefined.
+ * @param kind - The kind of her request, since the two kinds never block each other (D-516).
  * @param everyMs - How often to read.
- * @returns The others' locks that share sequences with the survey.
+ * @returns The others' locks of that kind that share sequences with the survey.
  */
 export function useOtherLocks(
   coordinator: PersonId,
   survey: string | undefined,
+  kind: Schemas['BatchKind'],
   everyMs: number,
 ): readonly Schemas['LockConflict'][] {
   const api = useLocalApi();
-  const [locks, setLocks] = useState<readonly Schemas['LockConflict'][]>([]);
+  // Each read is kept with its kind, so that the locks of the other kind never show.
+  const [read, setRead] = useState<{
+    readonly kind: Schemas['BatchKind'];
+    readonly locks: readonly Schemas['LockConflict'][];
+  }>({ kind, locks: [] });
   useEffect(() => {
     if (survey === undefined) {
       return undefined;
@@ -538,7 +544,7 @@ export function useOtherLocks(
       const listed = await api.call('/annotation/list_scope_locks', {
         coordinator,
         scope: {
-          kind: 'Annotation',
+          kind,
           level: 'Survey',
           survey,
           stations: [],
@@ -548,7 +554,7 @@ export function useOtherLocks(
         },
       });
       if (current && listed.outcome === CallOutcome.Done) {
-        setLocks(listed.answer.filter((held) => held.holder !== coordinator));
+        setRead({ kind, locks: listed.answer.filter((held) => held.holder !== coordinator) });
       }
     };
     void read();
@@ -557,6 +563,6 @@ export function useOtherLocks(
       current = false;
       clearInterval(timer);
     };
-  }, [api, coordinator, survey, everyMs]);
-  return survey === undefined ? [] : locks;
+  }, [api, coordinator, survey, kind, everyMs]);
+  return survey === undefined || read.kind !== kind ? [] : read.locks;
 }

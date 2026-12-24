@@ -37,7 +37,7 @@ import {
 import { LockedBanner, NoticeBanner } from './LockBanners.tsx';
 import { PhraseCard } from './PhraseCard.tsx';
 import { ProposalTable } from './ProposalTable.tsx';
-import { BAD_SIZE, FAILURES, LANDING, NOTHING, PHRASE, TABLE } from './texts.ts';
+import { BAD_SIZE, FAILURES, LANDING, NOTHING, NOTHING_REVIEW, PHRASE, TABLE } from './texts.ts';
 import { type LockTiming, usePartition, useOtherLocks } from './use-partition.ts';
 
 /** Who partitions, how the lock is kept, and where the page leads. */
@@ -46,6 +46,8 @@ export interface PartitionProps {
   readonly timing: LockTiming;
   /** The sentence at the start, which the stories fill. */
   readonly draft?: PartitionDraft | undefined;
+  /** The doubtful fields that the reminder of UC-06 V5 counted, when she came from it. */
+  readonly reminded?: number | undefined;
   /** Back to the page «Lotes». */
   readonly onDone: () => void;
 }
@@ -96,13 +98,17 @@ function PartitionForm({
   coordinator,
   timing,
   draft: first = EMPTY_DRAFT,
+  reminded,
   onDone,
   choices,
 }: PartitionProps & { readonly choices: Choices }): ReactNode {
   const api = useLocalApi();
   const [draft, setDraft] = useState<PartitionDraft>(() => ({
     ...first,
-    size: first.size === '' ? String(choices.lastSize) : first.size,
+    size:
+      first.size === ''
+        ? String(first.kind === 'Review' ? choices.lastReviewSize : choices.lastSize)
+        : first.size,
     survey: first.survey ?? (choices.surveys.length === 1 ? choices.surveys[0]?.survey : undefined),
   }));
   const [change, setChange] = useState<Change>();
@@ -123,18 +129,25 @@ function PartitionForm({
     () => readLeftOut(api, coordinator, shut, choices.fields),
     JSON.stringify(shut ?? null),
   );
-  // A field that the new scope refuses, such as one Final everywhere, is no longer asked.
-  const refused = new Set(offered.filter((f) => f.refusal !== null).map((f) => f.field));
+  // A field that the new scope refuses, such as one Final everywhere, is no longer asked. A
+  // review request keeps a field that is Final everywhere, which may still hold doubts.
+  const review = draft.kind === 'Review';
+  const refused = new Set(
+    offered
+      .filter((f) => (review ? f.refusal === 'Restricted' : f.refusal !== null))
+      .map((f) => f.field),
+  );
   const level = JSON.stringify(scope ?? null);
   const limit = useLoaded(() => readSizeLimit(api, coordinator, scope), level);
   // While the core has not answered for this level, the limit of the level before does not count.
   const largest = limit.kind === 'ready' && limit.value.level === level ? limit.value : undefined;
-  const sizeError = largest?.max === undefined ? undefined : sizeProblem(draft.size, largest.max);
+  const sizeError =
+    largest?.max === undefined ? undefined : sizeProblem(draft.size, largest.max, draft.kind);
   const asked = { ...draft, fields: draft.fields.filter((field) => !refused.has(field)) };
   // A size out of range asks for nothing, so no level is reserved for it (UC-06 E4).
   const request = largest === undefined || sizeError !== undefined ? undefined : requestOf(asked);
   const partition = usePartition(coordinator, request, timing);
-  const otherLocks = useOtherLocks(coordinator, draft.survey, timing.heartbeatMs);
+  const otherLocks = useOtherLocks(coordinator, draft.survey, draft.kind, timing.heartbeatMs);
   const { state } = partition;
   // A size out of range and a level that another holds have no proposal, so what stays out of
   // them is counted apart (UC-06 E3 and E4).
@@ -194,7 +207,11 @@ function PartitionForm({
     figures = uncounted(largest.max - out, [...counts]);
   }
   const nothingEnters = isShut || proposed?.proposal.sequences_entering === 0;
-  const filtered = Object.values(draft.filters).some((value) => value !== null);
+  // The reason and the field of the doubt are the filters of a review request (UC-06 V5.2).
+  const filtered =
+    Object.values(draft.filters).some((value) => value !== null) ||
+    (review && (draft.reasons.length > 0 || draft.fields.length > 0));
+  const nothing = review ? NOTHING_REVIEW : NOTHING;
   const adjust = (kind: 'Merge' | 'OverrideDifficulty', keys: string[], share: number | null) =>
     void partition.adjust({
       kind,
@@ -223,6 +240,7 @@ function PartitionForm({
         figures={figures}
         scopeOpen={scopeOpen}
         onScopeOpen={setScopeOpen}
+        reminded={reminded}
       />
       {/* While another holds her level, the banner of that lock speaks for a lapsed one, unless
           the core could not say whose lock it is. */}
@@ -278,17 +296,21 @@ function PartitionForm({
           <span className="batches-card__disc">
             <Glyph name="funnel" />
           </span>
-          <h2>{NOTHING.title}</h2>
-          <p>{NOTHING.text}</p>
+          <h2>{nothing.title}</h2>
+          <p>{nothing.text}</p>
           {filtered ? (
             <Button
               variant={ButtonVariant.Soft}
               icon={<Glyph name="close" />}
               onClick={() => {
-                setDraft({ ...draft, filters: NO_FILTERS });
+                setDraft({
+                  ...draft,
+                  filters: NO_FILTERS,
+                  ...(review ? { reasons: [], fields: [] } : {}),
+                });
               }}
             >
-              {NOTHING.clear}
+              {nothing.clear}
             </Button>
           ) : null}
         </div>
@@ -299,6 +321,7 @@ function PartitionForm({
           request={proposed.request}
           places={known}
           cameras={choices.cameras}
+          survey={choices.surveys.find((item) => item.survey === draft.survey)?.name ?? ''}
           fields={new Map(choices.fields.map((field) => [field.field, field.name]))}
           markedAt={partition.markedAt}
           clock={timing.clock}

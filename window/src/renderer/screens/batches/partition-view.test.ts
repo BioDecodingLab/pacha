@@ -244,7 +244,7 @@ describe('the level of a sentence', () => {
 
 describe('the words of a lock', () => {
   it.each([
-    [[], false, 'Todo el estudio queda reservado'],
+    [[], false, 'Toda la campaña queda reservada'],
     [[], true, 'El conjunto priorizado queda reservado'],
     [['RIV03'], false, 'RIV03 queda reservada'],
     [['RIV03', 'RIV04'], false, 'RIV03 y RIV04 quedan reservadas'],

@@ -166,7 +166,13 @@ export const DRAFT: PartitionDraft = {
 /** A clock that stands still, so the countdown of the lock never changes in a picture. */
 export const STILL: LockTiming = { heartbeatMs: 60_000, clock: () => Date.UTC(2026, 10, 2, 15) };
 
-function done<P extends OperationPath>(answer: unknown): OperationResult<P> {
+/**
+ * An answer of the core to an operation that succeeded.
+ *
+ * @param answer - The answer.
+ * @returns The result of the call.
+ */
+export function done<P extends OperationPath>(answer: unknown): OperationResult<P> {
   return { outcome: CallOutcome.Done, answer } as OperationResult<P>;
 }
 
@@ -395,7 +401,9 @@ export function partitionApi(): FakeLocalApi {
         { sequence: uuid(101, 1), waiting_fields: [SPECIES] },
       ]),
     )
-    .answer('/annotation/list_batches_to_distribute', done([]));
+    .answer('/annotation/list_batches_to_distribute', done([]))
+    .answer('/annotation/get_review_reminder', done(null))
+    .answer('/annotation/get_reopened_fields_reminder', done(null));
 }
 
 /**

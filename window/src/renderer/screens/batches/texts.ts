@@ -60,7 +60,7 @@ export const fewWords = (items: readonly string[]): string =>
 
 /** The words of the levels that a lock holds (UC-06 E3). */
 export const LEVELS = {
-  survey: 'el estudio',
+  survey: 'la campaña',
   station: { one: 'la estación', many: 'las estaciones' },
   deployment: { one: 'el despliegue', many: 'los despliegues' },
 };
@@ -138,7 +138,6 @@ export const LANDING = {
     'Un lote reúne secuencias para que alguien las anote. Primero importa una tarjeta; luego parte sus secuencias en lotes.',
   partition: 'Partir en lotes',
   importCard: 'Importar una tarjeta',
-  open: (count: number): string => `${batchesCount(count)} por repartir o en anotación.`,
   signIn: 'Entra con tu cuenta para partir secuencias en lotes.',
   retry: 'Volver a intentar',
 };
@@ -153,10 +152,10 @@ export const PHRASE = {
   of: 'de',
   by: ', por',
   end: '.',
-  surveyLabel: 'Estudio',
-  surveyPrompt: 'elige un estudio',
+  surveyLabel: 'Campaña',
+  surveyPrompt: 'elige una campaña',
   scopeLabel: 'Alcance',
-  wholeSurvey: 'todo el estudio',
+  wholeSurvey: 'toda la campaña',
   stations: 'Estaciones',
   deployments: 'Despliegues',
   prioritised: 'El conjunto priorizado por las expertas',
@@ -189,7 +188,6 @@ export const PHRASE = {
   kindLabel: 'Tipo de lote',
   annotation: 'De anotación',
   review: 'De revisión',
-  reviewNote: 'Esta pantalla todavía no arma lotes de revisión.',
   fieldsTitle: 'Campos que piden los lotes',
   fieldsHelp: 'Marca al menos un campo.',
   finalIn: (count: number, scope: number | undefined): string => {
@@ -208,7 +206,7 @@ export const PHRASE = {
     `${names}: un campo restringido solo lo ve y lo responde la coordinación, y las expertas y los especialistas cuando ella lo permite. El que la coordinación se reserva solo puede ir en un lote propio, que esta pantalla todavía no arma.`,
   dependencies:
     'Un campo trae consigo los campos de los que depende, donde aún no son Final, y los de esos a su vez. Conteo, sexo, etapa de vida e individuo traen la especie.',
-  noFields: 'Elige el estudio para ver los campos que puedes pedir.',
+  noFields: 'Elige la campaña para ver los campos que puedes pedir.',
   removeFilter: (name: string): string => `Quitar el filtro ${name}`,
   addFilter: (name: string): string => `+ ${name}`,
 };
@@ -306,9 +304,11 @@ export const TABLE = {
   unproven:
     'El modelo actual está «sin probar»: toma con cautela la confianza, el orden y la dificultad.',
   reservedFor: (levels: readonly string[], set: boolean, left: string): Reservation => {
-    const whole = set ? 'El conjunto priorizado' : 'Todo el estudio';
+    const whole = set
+      ? 'El conjunto priorizado queda reservado'
+      : 'Toda la campaña queda reservada';
     const several = levels.length > 1;
-    let lead = `${whole} queda reservado para ti`;
+    let lead = `${whole} para ti`;
     let covered = set ? ', sean cuales sean los filtros' : '';
     if (levels.length > 0) {
       lead = `${listWords(levels)} ${several ? 'quedan reservadas' : 'queda reservada'} para ti`;
@@ -423,7 +423,7 @@ export const LOCKED = {
 export const NOTICES = {
   // Shown while PACHA asks for the lock again, and beside a lock that the core cannot describe.
   lapsed: 'Tu reserva se venció y no se creó ningún lote.',
-  // Spanish contracts «de el» to «del», as in «del estudio».
+  // Spanish contracts «de el» to «del», as in «del despliegue».
   takenTitle: (hers: string): string =>
     `Tu reserva ${hers.startsWith('el ') ? `del ${hers.slice(3)}` : `de ${hers}`} venció`,
   taken: (
@@ -467,6 +467,13 @@ export const NOTHING = {
   clear: 'Quitar los filtros',
 };
 
+/** The same card for a review request, which counts doubtful fields (UC-06 E1.1). */
+export const NOTHING_REVIEW = {
+  title: 'Ninguna duda entra',
+  text: 'No hay campos dudosos que partir con este alcance y estos filtros.',
+  clear: 'Quitar los filtros',
+};
+
 /** The card of a batch size that does not fit (UC-06 E4, frame 237:23962). */
 export const BAD_SIZE = 'Corrige el tamaño para ver la propuesta.';
 
@@ -480,7 +487,7 @@ export const CREATED = {
   notCounted:
     'Otra coordinadora llegó primero al almacén: estos lotes quedan en el historial, sin contar.',
   earlier: (act: string): string => `Antes: ${act}.`,
-  code: 'Lote y estudio',
+  code: 'Lote y campaña',
   card: 'Tarjeta y cámaras',
   period: 'Periodo y secuencias',
   asks: 'Campos y propuestas',

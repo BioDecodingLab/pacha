@@ -35,7 +35,7 @@ import {
 } from './fixtures.ts';
 import { failureText } from './calls.ts';
 import { hourOf } from './locks.ts';
-import { CREATED as CREATED_TEXTS, ENTERING, FAILURES, LANDING, TABLE } from './texts.ts';
+import { CREATED as CREATED_TEXTS, ENTERING, FAILURES, TABLE } from './texts.ts';
 import type { LockTiming } from './use-partition.ts';
 
 // jsdom lacks the pointer and scroll methods that the Radix select calls.
@@ -183,23 +183,6 @@ describe('the page «Lotes»', () => {
     window.location.hash = '';
     await userEvent.click(screen.getByRole('button', { name: 'Partir en lotes' }));
     expect(await screen.findByRole('heading', { name: 'Partir en lotes' })).toBeInTheDocument();
-  });
-
-  it('counts the open batches', async () => {
-    const api = partitionApi().answer(
-      '/annotation/list_batches_to_distribute',
-      done([{}, {}] as never),
-    );
-
-    show(api);
-
-    expect(await screen.findByText('2 lotes por repartir o en anotación.')).toBeInTheDocument();
-  });
-
-  it('counts one open batch in the singular', async () => {
-    show(partitionApi().answer('/annotation/list_batches_to_distribute', done([{}] as never)));
-
-    expect(await screen.findByText(LANDING.open(1))).toBeInTheDocument();
   });
 
   it('words a failure and reads again', async () => {
@@ -937,7 +920,7 @@ describe('what the sentence asks', () => {
     partition(partitionApi(), { draft: { ...DRAFT, survey: undefined, size: '' } });
 
     expect(
-      await screen.findByRole('button', { name: 'Estudio: Monitoreo 2025' }),
+      await screen.findByRole('button', { name: 'Campaña: Monitoreo 2025' }),
     ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Tamaño: 40 secuencias' })).toBeInTheDocument();
   });
@@ -985,14 +968,14 @@ describe('what the sentence asks', () => {
     partition(api);
     await proposal();
 
-    await userEvent.click(screen.getByRole('button', { name: /^Estudio/ }));
+    await userEvent.click(screen.getByRole('button', { name: /^Campaña/ }));
     await userEvent.click(screen.getByRole('radio', { name: 'Monitoreo 2026' }));
 
     expect(
       await screen.findByRole('button', { name: 'Alcance: elige el alcance' }),
     ).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: /^Alcance/ }));
-    await userEvent.click(screen.getByRole('radio', { name: 'todo el estudio' }));
+    await userEvent.click(screen.getByRole('radio', { name: 'toda la campaña' }));
     expect(await screen.findByRole('checkbox', { name: /Especie/ })).not.toBeChecked();
   });
 

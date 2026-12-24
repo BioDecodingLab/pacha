@@ -37,6 +37,7 @@ import {
   STATION_4,
   uuid,
 } from './fixtures.ts';
+import { REVIEW_PROPOSAL } from './follow-fixtures.ts';
 import { hourOf } from './locks.ts';
 import { NO_FILTERS, type PartitionDraft } from './partition-view.ts';
 import { type LockTiming, LOCK_TIMING } from './use-partition.ts';
@@ -507,7 +508,82 @@ describe('what the sentence sends', () => {
 
     await click('Volver a intentar');
 
-    expect(await screen.findByRole('button', { name: /^Estudio/ })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /^Campaña/ })).toBeInTheDocument();
+  });
+});
+
+describe('what a review request offers and sends (UC-06 V5)', () => {
+  const review = (api: Scripted, draft: Partial<PartitionDraft> = {}) =>
+    partition(api, { kind: 'Review', fields: [], ...draft });
+
+  it('offers no prioritised set, which holds sequences and no doubts', async () => {
+    const api = new Scripted();
+    api.inner.answer(
+      '/annotation/get_latest_prioritised_set',
+      done({
+        set: uuid(11, 1),
+        count: 500,
+        released_by: 'Iris',
+        released_on: '2026-10-01',
+      } as never),
+    );
+    review(api);
+
+    await userEvent.click(await screen.findByRole('button', { name: /^Alcance/ }));
+
+    expect(screen.getByRole('radio', { name: 'Despliegues' })).toBeInTheDocument();
+    expect(screen.queryByRole('radio', { name: /conjunto priorizado/ })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['an annotation', 'Annotation', [SPECIES]],
+    ['a review', 'Review', [SPECIES, BEHAVIOUR]],
+  ] as const)('drops from %s request the fields it cannot ask', async (_case, kind, kept) => {
+    const api = new Scripted();
+    api.inner.answer(
+      '/annotation/list_askable_fields',
+      done([
+        { field: SPECIES, final_in: 0, refusal: null },
+        { field: BEHAVIOUR, final_in: 40, refusal: 'FinalEverywhere' },
+        { field: COUNT, final_in: 0, refusal: 'Restricted' },
+      ] as const) as never,
+    );
+    partition(api, { kind, fields: [SPECIES, COUNT, BEHAVIOUR] });
+
+    await waitFor(() => {
+      expect([...(requests(api).at(-1)?.fields ?? [])].sort()).toEqual([...kept].sort());
+    });
+  });
+
+  it.each<[string, Partial<PartitionDraft>]>([
+    ['a reason', { reasons: ['flag'] }],
+    ['a field', { fields: [SPECIES] }],
+  ])('offers to take off the filters when %s alone is chosen', async (_case, draft) => {
+    const api = new Scripted();
+    api.inner.answer(
+      '/annotation/get_partition_proposal',
+      done({
+        ...PROPOSAL,
+        batches: [],
+        sequences_entering: 0,
+        left_out: [{ reason: 'FiltersLeaveOut', count: 4 }],
+      }),
+    );
+
+    review(api, draft);
+
+    expect(await screen.findByRole('button', { name: 'Quitar los filtros' })).toBeInTheDocument();
+  });
+
+  it('names the stations that the request reserves', async () => {
+    const api = new Scripted();
+    api.inner.answer('/annotation/get_partition_proposal', done(REVIEW_PROPOSAL));
+
+    review(api);
+
+    expect(
+      await screen.findByText('Las dudas de RIV03 y RIV04 quedan reservadas para ti'),
+    ).toBeInTheDocument();
   });
 });
 
@@ -1174,13 +1250,13 @@ describe('the lock that lapsed (UC-06 E6)', () => {
       );
     });
     expect(alert).toHaveTextContent(`Aceptaste a las ${hourOf(11 * MINUTE)}`);
-    expect(alert).toHaveTextContent('Tu reserva del estudio venció');
+    expect(alert).toHaveTextContent('Tu reserva de la campaña venció');
     expect(alert).toHaveTextContent(
       /reservó las estaciones RIV03 y RIV04 a las .*: los dos pedidos comparten la estación RIV04\./,
     );
     expect(screen.queryByRole('button', { name: /Pedir solo/ })).not.toBeInTheDocument();
     await click('Cambiar el alcance');
-    expect(await screen.findByRole('radio', { name: 'todo el estudio' })).toBeInTheDocument();
+    expect(await screen.findByRole('radio', { name: 'toda la campaña' })).toBeInTheDocument();
     await userEvent.keyboard('{Escape}');
 
     taken = false;
@@ -1191,6 +1267,24 @@ describe('the lock that lapsed (UC-06 E6)', () => {
     ).toBeInTheDocument();
     expect(screen.getByText('Tu reserva venció y la propuesta es la misma')).toBeInTheDocument();
     expect(screen.queryByText(/Tu reserva se venció/)).not.toBeInTheDocument();
+  });
+
+  it('opens the scope of a review sentence too, after her lock lapsed', async () => {
+    let now = 0;
+    let taken = false;
+    partition(
+      takenWhile(() => taken),
+      { kind: 'Review', fields: [] },
+      { timing: { heartbeatMs: 600_000, clock: () => now } },
+    );
+    await proposal();
+    taken = true;
+    now = 11 * MINUTE;
+    await click('Aceptar la partición');
+
+    await click('Cambiar el alcance');
+
+    expect(await screen.findByRole('radio', { name: 'Despliegues' })).toBeInTheDocument();
   });
 
   it('says nothing of the lost proposal once she changes the sentence', async () => {
