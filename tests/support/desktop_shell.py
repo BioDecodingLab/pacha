@@ -251,6 +251,15 @@ class ShellSetup:  # pylint: disable=too-many-instance-attributes  # A test reac
         """
         self.service = self._service_over(releases)
 
+    def launch_again(self) -> None:
+        """Open the shell again over the same file, as the start after a power cut does.
+
+        The new launch started none of the tasks that the file lists, so the recovery takes them
+        for work of the last launch (UC-50 V3.1).
+        """
+        self.work = ShellWork(self.own, self.clock, counter=lambda: self._seconds)
+        self.service = self._service_over(self.releases.parts(), self.work.goes_on_here)
+
     def home_over(self, folder: Path) -> DesktopShell:
         """Give the shell of a computer whose home reads the real files of its data folder.
 
@@ -273,9 +282,12 @@ class ShellSetup:  # pylint: disable=too-many-instance-attributes  # A test reac
             pending_work=PendingWorkOfOwners(folder, people, self.clock),
             search=self.views.search,
             releases=self.releases.parts(),
+            goes_on_here=self.work.goes_on_here,
         )
 
-    def _service_over(self, releases: Releases) -> DesktopShell:
+    def _service_over(
+        self, releases: Releases, goes_on_here: Callable[[TaskId], bool] = lambda _: False
+    ) -> DesktopShell:
         return DesktopShell(
             self.own,
             self.clock,
@@ -285,6 +297,7 @@ class ShellSetup:  # pylint: disable=too-many-instance-attributes  # A test reac
             pending_work=self.views.pending_work,
             search=self.views.search,
             releases=releases,
+            goes_on_here=goes_on_here,
         )
 
     def later(self, minutes: int = 1) -> None:

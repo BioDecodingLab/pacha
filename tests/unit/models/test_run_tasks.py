@@ -41,18 +41,20 @@ def test_the_run_after_an_import_names_the_task_that_lists_it(tmp_path: Path) ->
         )
 
 
-def test_a_retried_run_keeps_the_new_task_that_lists_it(tmp_path: Path) -> None:
+def test_a_retried_run_keeps_the_task_that_lists_it(tmp_path: Path) -> None:
+    # One task shows a run through its whole life, so the list and the report agree (D-1114).
     with ModelsWorld.open(tmp_path) as world:
         current_detector(world)
         world.service.start_inference_run(PRACTITIONER, request_over(world.import_card([1, 1])))
         run = only_run(world)
         (first,) = world.tasks()
-        kept = world.rows("SELECT task FROM run_task WHERE run = ?", str(run))
         interrupt(world, run)
         world.restart()
 
         world.service.retry_inference_run(PRACTITIONER, run)
 
-        (retried,) = [task.task for task in world.tasks() if task.task != first.task]
-        assert kept == [(str(first.task),)]
-        assert world.rows("SELECT task FROM run_task WHERE run = ?", str(run)) == [(str(retried),)]
+        (retried,) = world.tasks()
+        assert retried.task == first.task
+        assert world.rows("SELECT task FROM run_task WHERE run = ?", str(run)) == [
+            (str(first.task),)
+        ]

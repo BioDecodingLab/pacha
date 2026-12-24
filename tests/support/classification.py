@@ -67,14 +67,27 @@ class FakeModelFiles:
         weights: The weights file of each model.
         categories: The categories that every model gives.
         input_size: The input size of every model.
+        damaged: The models whose description on this computer cannot be read.
     """
 
     weights: dict[ModelId, Path] = dataclasses.field(default_factory=dict)
     categories: tuple[str, ...] = CATEGORIES
     input_size: int = 32
+    damaged: set[ModelId] = dataclasses.field(default_factory=set)
 
     def runnable(self, model: ModelId) -> RunnableModel:
-        """Give the model's weights, with the fake's settings and categories."""
+        """Give the model's weights, with the fake's settings and categories.
+
+        Raises:
+            FileNotFoundError: When the test arranged no weights, as before they arrive.
+            ValueError: When the test damaged the model's description.
+        """
+        if model in self.damaged:
+            message = f"the description of model {model} is damaged"
+            raise ValueError(message)
+        if model not in self.weights:
+            message = f"this computer holds no weights file of model {model}"
+            raise FileNotFoundError(message)
         return RunnableModel(
             weights=(self.weights[model],),
             settings=RunSettings(input_size=self.input_size),
@@ -254,7 +267,8 @@ class ModelsWorld:
             ports = ClassificationPorts(
                 outbox=outbox,
                 clock=shell.clock,
-                key=KEY,
+                key=lambda: KEY,
+                person_of={KEY: shell.member}.get,
                 work=shell.work,
                 worker=used,
                 model_files=files,
@@ -296,7 +310,8 @@ class ModelsWorld:
             ports = ClassificationPorts(
                 outbox=FakeOutbox(self.outbox.waiting, bus),
                 clock=self.shell.clock,
-                key=KEY,
+                key=lambda: KEY,
+                person_of={KEY: self.author}.get,
                 work=self.shell.work,
                 worker=fake,
                 model_files=self.files,

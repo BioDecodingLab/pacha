@@ -321,11 +321,12 @@ class RecordingWork(BackgroundWork):
         self.tasks.append(task)
         return _Progress(task)
 
-    def resume(self, task: TaskId) -> TaskProgress:
+    def resume(self, task: TaskId, *, waits: bool = False) -> TaskProgress:
         """Run a listed task again, as the upload of a card does after a failure.
 
         Args:
             task: The task.
+            waits: Unused; no work of an exchange waits for its turn.
 
         Returns:
             The task's progress report.
@@ -333,11 +334,24 @@ class RecordingWork(BackgroundWork):
         Raises:
             LookupError: When the list holds no such task.
         """
+        del waits  # The upload of a card sends its files at once.
         found = next((listed for listed in self.tasks if listed.task == task), None)
         if found is None:
             raise LookupError(task)
         found.state = "running"
         return _Progress(found)
+
+    def retried(self, kind: TaskKind) -> list[TaskId]:
+        """Give no task, since the upload asks ``is_failed`` after its own tasks.
+
+        Args:
+            kind: What the tasks do.
+
+        Returns:
+            Always an empty list.
+        """
+        del kind
+        return []
 
     def is_cancelled(self, task: TaskId) -> bool:
         """Answer no, since no test of this list cancels a task.

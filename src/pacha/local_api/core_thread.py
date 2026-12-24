@@ -356,6 +356,9 @@ class CoreThread:
         try:
             answer = self._core.call(operation, checked)
         finally:
+            # The look for owed work comes before the exchange, so an imported card gets its run
+            # as soon as the call returned, however long the cloud store then takes (D-833).
+            self._thread.submit(log_failure, "the starts after a call", self._core.start_after_call)
             # The act's records are already in the outbox, so its exchange may follow the reply;
             # the person sees the act at once (D-577) and the next call waits behind the exchange.
             # A call that fails in a subscriber still saved its records, so it owes the exchange

@@ -1,13 +1,14 @@
 """The packed core inside the installer's folder, which scripts/installer.sh names.
 
 The core refuses every call without the launch key and answers the right key from the Desktop
-shell's file (S9 of D-1061). Its folder carries FFmpeg under the LGPL, no GPL encoder and no
-training pack (C49 of D-1075, TC-2), and leaves out the module of Pillow that holds a flaw
-(D-1114). The licences of the LGPL libraries travel beside it, and rclone runs beside it
-(D-263), as does DuckDB's sqlite extension, which the core loads to read the modules' files
-(D-1050). The script sets PACHA_PACKED_CORE; the other test runs leave these tests out by their
-marker. The same tests run on Linux, Windows and macOS, wherever a version tag builds an
-installer (D-1104).
+shell's file (S9 of D-1061). The models worker packed beside the core runs a job sheet, started by
+the command that ``worker_command`` gives for that core (C46 of D-1075). Their folder carries
+FFmpeg under the LGPL, no GPL encoder and no training pack (C49 of D-1075, TC-2), and leaves out
+the module of Pillow that holds a flaw (D-1114). The licences of the LGPL libraries travel beside
+it, and rclone runs beside it (D-263), as does DuckDB's sqlite extension, which the core loads to
+read the modules' files (D-1050). The script sets PACHA_PACKED_CORE; the other test runs leave
+these tests out by their marker. The same tests run on Linux, Windows and macOS, wherever a version
+tag builds an installer (D-1104).
 """
 
 import json
@@ -24,9 +25,13 @@ from pathlib import Path
 import pytest
 import requests
 
+from pacha.models.adapters import WorkerProcess, worker_command
+from pacha.models.worker_messages import Detected, JobKind, JobOutcome, JobSheet, RunSettings
+from tests.support.detectors import TINY_INPUT, tiny_detector, uniform_photo
 from tests.support.export_fakes import plain_request
 from tests.support.packed_core import names_gpl_library
 from tests.support.publication import SEASON_COORDINATOR, arrange_season_folder
+from tests.support.worker import WorkerResults
 
 pytestmark = pytest.mark.installer
 
@@ -118,6 +123,31 @@ def test_the_packed_core_refuses_a_wrong_key_and_answers_the_launch_key(
 
     assert wrong.status_code == 401
     assert (right.status_code, right.json()) == (404, {"exception": "UnknownIdentifier"})
+
+
+def test_the_worker_packed_beside_the_core_runs_a_job_sheet(
+    packed_core: Path, tmp_path: Path
+) -> None:
+    photo = uniform_photo(tmp_path / "white.png", 255)
+    weights = [tiny_detector(tmp_path / "tiny.onnx")]
+    sheet = JobSheet.create(
+        JobKind.INFERENCE,
+        str(uuid.UUID(int=3)),
+        weights,
+        [photo],
+        RunSettings(input_size=TINY_INPUT),
+    )
+    results = WorkerResults(_START_SECONDS)
+
+    with WorkerProcess(results, worker_command(str(packed_core), packed=True)) as worker:
+        worker.submit(sheet)
+        (end,) = results.wait_for_ends(1)
+
+    assert (end.subject, end.outcome) == (sheet.subject, JobOutcome.FINISHED)
+    # The tiny detector always finds boxes on a white photo, so the worker read and scored it.
+    (found,) = [message for message in results.messages if isinstance(message, Detected)]
+    assert found.medium == photo
+    assert found.boxes
 
 
 def test_the_packed_core_carries_no_gpl_library_no_training_pack_and_no_build_tool(

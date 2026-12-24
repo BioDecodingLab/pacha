@@ -277,14 +277,20 @@ class UploadWork(BackgroundWork):
         self.tasks.append(task)
         return self._report(task)
 
-    def resume(self, task: TaskId) -> TaskProgress:
+    def resume(self, task: TaskId, *, waits: bool = False) -> TaskProgress:
         """Go on with a listed task, as the shell's list does after a failure or a stop."""
+        assert not waits  # Media's tasks wait for no hardware.
         found = next((kept for kept in self.tasks if kept.task == task), None)
         if found is None:
             raise LookupError(task)
         found.state = "running"
         found.resumed += 1
         return self._report(found)
+
+    def retried(self, kind: TaskKind) -> list[TaskId]:
+        """Give no task, since no test of Media's uploads retries one in the list."""
+        del kind
+        return []
 
     def is_cancelled(self, task: TaskId) -> bool:
         """Tell whether a task stopped after a cancel or was dismissed, as the shell lists it."""

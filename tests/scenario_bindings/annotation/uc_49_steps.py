@@ -352,7 +352,7 @@ class CatalogueFlows:  # pylint: disable=too-many-instance-attributes,too-many-p
                 PhotoPorts(
                     outbox=models.outbox,
                     clock=models.clock,
-                    key=MODELS_KEY,
+                    key=lambda: MODELS_KEY,
                     worker=models.worker,
                     model_files=FakeModelFiles(weights={DETECTOR: Path("detector.onnx")}),
                 ),

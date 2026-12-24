@@ -17,6 +17,10 @@ import onnx
 from onnx import TensorProto, helper, numpy_helper
 from PIL import Image
 
+from pacha.models.local_models import MODELS_FOLDER, ModelFolders
+from pacha.models.model_reader import ModelDescription
+from pacha.shared_kernel.identifiers import ModelId
+
 TINY_INPUT: Final = 32
 """The side, in pixels, of the tiny detector's square input."""
 
@@ -135,3 +139,20 @@ def uniform_photo(path: Path, grey: int, size: tuple[int, int] = (TINY_INPUT, TI
     """
     Image.new("RGB", size, (grey, grey, grey)).save(path, format="PNG")
     return path
+
+
+def place_tiny_detector(folder: Path, model: ModelId, categories: tuple[str, ...]) -> None:
+    """Put the tiny detector's files where the cloud store's copy of a model arrives (S6).
+
+    Args:
+        folder: PACHA's data folder.
+        model: The stored model that the files belong to.
+        categories: The names of the detector's categories, in their order.
+    """
+    ModelFolders(folder / MODELS_FOLDER).place(
+        model,
+        tiny_detector(folder / "tiny.onnx"),
+        "weights.onnx",
+        ModelDescription(input_size=TINY_INPUT, categories=categories),
+        copy=True,
+    )

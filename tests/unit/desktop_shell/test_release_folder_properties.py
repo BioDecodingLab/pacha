@@ -34,8 +34,11 @@ class _NoWork:
     ) -> TaskProgress:
         raise AssertionError(kind, person, units_total, hardware, works_on)
 
-    def resume(self, task: TaskId) -> TaskProgress:
-        raise AssertionError(task)
+    def resume(self, task: TaskId, *, waits: bool = False) -> TaskProgress:
+        raise AssertionError(task, waits)
+
+    def retried(self, kind: TaskKind) -> list[TaskId]:
+        raise AssertionError(kind)
 
     def is_cancelled(self, task: TaskId) -> bool:
         raise AssertionError(task)

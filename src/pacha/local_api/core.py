@@ -50,7 +50,9 @@ from pacha.local_api.enforcement import (
     ThisComputersStore,
 )
 from pacha.local_api.field_register_parts import field_register_wiring
+from pacha.local_api.handing_outbox import HandingOutbox
 from pacha.local_api.key_in_force import (
+    NO_COMPUTER_KEY,
     FixedKey,
     KeyInForce,
     KeyRead,
@@ -59,6 +61,7 @@ from pacha.local_api.key_in_force import (
 )
 from pacha.local_api.media_parts import media_wiring
 from pacha.local_api.media_stores import RcloneNames
+from pacha.local_api.model_lines import LineParts, ModelLines, model_lines
 from pacha.local_api.models_parts import models_wiring
 from pacha.local_api.module_starts import ModuleStarts, Start, StartMoment
 from pacha.local_api.no_record_file_read import NoRecordFileRead
@@ -92,7 +95,6 @@ from pacha.shared_kernel.services import (
     TypeFolderRule,
 )
 from pacha.shared_kernel.views import OwnerFile, PeopleView, RefusedActView, StoreRoomView
-from pacha.shared_kernel.work import BackgroundWork
 from pacha.synchronisation.adapters import ADAPTERS as SYNCHRONISATION_ADAPTERS
 from pacha.synchronisation.adapters.clock import MonotonicStopwatch
 from pacha.synchronisation.adapters.notaries import PACHA_NOTARIES, NotaryList, Rfc3161StampChecker
@@ -281,14 +283,6 @@ class KernelPorts:
     key: ComputerKeyId
 
 
-NO_COMPUTER_KEY: Final = ComputerKeyId("")
-"""The key of a computer that has founded or joined no organisation, and so holds no key.
-
-A record names its computer's key by the key's fingerprint of 64 hexadecimal digits (D-580), and
-``Record`` refuses this empty text by that pattern. A module reads the trusted time before it
-makes a record, and a module composed without a key gets a clock that refuses, so an act answers
-503 before the key matters."""
-
 BEFORE_SYNCHRONISATION: Final = KernelPorts(
     None, None, NoRecordFileRead(), NoTrustedTime(), NO_COMPUTER_KEY
 )
@@ -371,10 +365,11 @@ class _Shared:  # pylint: disable=too-many-instance-attributes  # One field per 
     changes: ListChanges
     folder: Path
     people: PeopleView
-    work: BackgroundWork
+    work: ShellWork
     signed: SignedInParts
     releases: Releases
-    apart: ThreadsApart = field(default_factory=ThreadsApart)
+    lines: ModelLines
+    apart: ThreadsApart
 
     def services(self, key: KeyRead) -> "Composed":
         """Make each module's service with what the core read of this computer's key.
@@ -388,6 +383,9 @@ class _Shared:  # pylint: disable=too-many-instance-attributes  # One field per 
         """
         signed = self.signed
         others = clock_of_others(key, signed.ports.clock)
+        # The lines of the models worker keep their queue across compositions, so they take the
+        # key of this one for their next record (D-580, D-1114).
+        self.lines.signing.follow(key)
         made: dict[Module, object] = {}
         starts = ModuleStarts()
         for module, wiring in WIRING.items():
@@ -412,6 +410,7 @@ class _Shared:  # pylint: disable=too-many-instance-attributes  # One field per 
                     signed.rclone,
                     LocalWorkTables(self.files[Module.ANNOTATION]),
                     ShellStoreNotices(self.files[Module.DESKTOP_SHELL], signed.ports.clock),
+                    self.lines,
                     starts,
                 )
             )
@@ -543,6 +542,8 @@ class Core:  # pylint: disable=too-many-instance-attributes  # One per part that
         )
         """The exchanges that the clock, an urgent act and the closing start (D-565)."""
         self._updates: Final = UpdateLook(shared.signed.ports.clock)
+        self.lines: Final = shared.lines
+        """The models worker and its three lines, which outlive each composition (D-1114)."""
         self.apart: Final = shared.apart
         """The threads of long work, whose steps ``CoreThread`` runs on the core's thread."""
 
@@ -609,6 +610,7 @@ class Core:  # pylint: disable=too-many-instance-attributes  # One per part that
             # Every module lists its long work through the shell's file, which only the shell's
             # code writes, so every file opens before the first service is made (D-1057, D-1059).
             work = ShellWork(files[Module.DESKTOP_SHELL], signed.ports.clock)
+            apart = ThreadsApart()
             shared = _Shared(
                 files,
                 outbox,
@@ -619,11 +621,25 @@ class Core:  # pylint: disable=too-many-instance-attributes  # One per part that
                 work,
                 signed,
                 releases_while(closing, folder, work, running, signed.release_files),
+                model_lines(
+                    LineParts(
+                        files[Module.MODELS],
+                        HandingOutbox(outbox, bus),
+                        work,
+                        folder,
+                        signed.ports.clock,
+                        apart,
+                    )
+                ),
+                apart,
             )
             # The threads of long work stop before the files close, since their steps write them,
             # and the conclusions of work that changed something outside PACHA's files run
             # here, while the files are open (D-1059).
-            closing.callback(shared.apart.close)
+            closing.callback(apart.close)
+            # The worker stops before those threads do, because a timing waits on one of them for
+            # the worker's answer and would hold the close until its model has run (UC-26 E4).
+            closing.callback(shared.lines.close)
             bus.catch_up()
             # The reminder follows the catch-up, whose replay would clear it, since no record
             # carries it (C52 of D-1079).
@@ -698,11 +714,25 @@ class Core:  # pylint: disable=too-many-instance-attributes  # One per part that
         """
         self._start(StartMoment.COMPLETED_EXCHANGE)
 
+    def start_after_call(self) -> None:
+        """Start the work that each module owes after a call of the window has returned.
+
+        The core's thread calls it after every call, also after one that failed, since its
+        records may be saved all the same. The run over an imported card therefore starts right
+        behind the import (UC-14 main.4, D-833).
+        """
+        # The call read the key when it began, so this look asks the secure store nothing. A key
+        # that the call itself made signs from the next moment on, and no work waits for it yet.
+        self._run_starts(StartMoment.CALL)
+
     def _start(self, moment: StartMoment) -> None:
         # A founding or a sign-up that made the key, or a secure store that answers again, leaves
         # the composition without it, and the composition holds the starts, so the call refreshes
         # it first (D-580, D-885).
         self._services_in_force()
+        self._run_starts(moment)
+
+    def _run_starts(self, moment: StartMoment) -> None:
         for start in self._composed.starts[moment]:
             # One module's failure must not keep the others from their work.
             log_failure(f"a start of the moment {moment.name}", start)

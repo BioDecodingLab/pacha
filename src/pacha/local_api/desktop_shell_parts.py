@@ -143,4 +143,5 @@ def desktop_shell_wiring(parts: ComposedModule) -> DesktopShell:
         pending_work=PendingWorkOfOwners(parts.folder, parts.people, parts.clock),
         search=SearchNotBuilt(parts.folder),
         releases=parts.releases,
+        goes_on_here=parts.work.goes_on_here,
     )

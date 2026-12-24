@@ -91,6 +91,9 @@ class _Core:
         self.arrivals: list[list[str]] = []
         self.opening_fails = False
         self.arrival_fails = False
+        # The jobs that came before each look for owed work after a call.
+        self.call_starts: list[list[str]] = []
+        self.call_start_fails = False
         self.owes_exchange = True
         self.apart = ThreadsApart()
 
@@ -124,6 +127,14 @@ class _Core:
         self.arrivals.append(list(self.jobs))
         self.exchanges.threads.append(threading.current_thread().name)
         if self.arrival_fails:
+            message = "the module's file refused the start"
+            raise sqlite3.OperationalError(message)
+
+    def start_after_call(self) -> None:
+        self.exchanges.wait_for_the_answer("start_after_call")
+        self.call_starts.append(list(self.jobs))
+        self.exchanges.threads.append(threading.current_thread().name)
+        if self.call_start_fails:
             message = "the module's file refused the start"
             raise sqlite3.OperationalError(message)
 
@@ -358,6 +369,47 @@ def test_an_exchange_that_a_person_asks_for_answers_before_its_starts_go_on() ->
 
     assert answer == "saved"
     assert core.arrivals == [["call"]]
+
+
+def test_the_look_for_owed_work_follows_the_answer_and_comes_before_the_exchange() -> None:
+    # An import answers at once, and its card gets its run however long the cloud store then
+    # takes (UC-14 main.17, D-833).
+    core = _Core()
+    answered = threading.Event()
+    core.exchanges.answered = answered
+    with _opened(core) as thread:
+        answer = _call(thread)
+        answered.set()
+
+    assert answer == "saved"
+    assert core.call_starts == [["call"]]
+    assert core.jobs[:2] == ["call", "after_act"]
+    assert _pool(core.exchanges.threads) == {"pacha-core"}
+
+
+def test_the_look_for_owed_work_follows_a_call_whose_subscriber_failed() -> None:
+    # The act's records are saved all the same, so the card they imported still owes its run.
+    core = _Core()
+    core.subscriber_fails = True
+    with _opened(core) as thread, pytest.raises(ExceptionGroup):
+        _call(thread)
+
+    assert core.call_starts == [["call"]]
+
+
+def test_a_failing_look_after_a_call_leaves_a_log_line_and_the_exchange_still_runs(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    core = _Core()
+    core.call_start_fails = True
+    with caplog.at_level(logging.WARNING), _opened(core) as thread:
+        answer = _call(thread)
+
+    assert answer == "saved"
+    assert core.jobs == ["call", "after_act", "closing", "close"]
+    assert [record.getMessage() for record in caplog.records] == [
+        "the starts after a call stopped: OperationalError"
+    ]
 
 
 def test_no_start_after_an_arrival_runs_without_an_exchange() -> None:

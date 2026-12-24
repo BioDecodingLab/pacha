@@ -14,6 +14,7 @@ write leaves the task as it was (B1 of each contract; D-577).
 # pylint: disable=duplicate-code  # Every skeleton has the same body until its task fills it.
 
 import datetime as dt
+from collections.abc import Callable
 from typing import Final
 
 from pacha.desktop_shell import domain, store
@@ -60,6 +61,7 @@ class DesktopShell:  # pylint: disable=too-many-instance-attributes  # One per v
         pending_work: PendingWorkView,
         search: SearchView,
         releases: Releases,
+        goes_on_here: Callable[[TaskId], bool],
     ) -> None:
         """Wire the service to the shell's own file and to what it asks outside.
 
@@ -73,6 +75,8 @@ class DesktopShell:  # pylint: disable=too-many-instance-attributes  # One per v
             search: The view of the names that a person's roles let her find (D-1038).
             releases: What the shell needs to offer and download a version of PACHA: the folder
                 of releases, the release key, the outbox's view and the running version (D-592).
+            goes_on_here: Tells whether a module started or resumed a task since PACHA opened, as
+                ``ShellWork`` remembers it.
         """
         self._own = own
         self._clock = clock
@@ -82,6 +86,7 @@ class DesktopShell:  # pylint: disable=too-many-instance-attributes  # One per v
         self._pending_work = pending_work
         self._search = search
         self._releases = releases
+        self._goes_on_here = goes_on_here
         # The record that the last look checked: a retry of its download needs it to start the
         # copy, and no network call belongs in a retry (UC-50 V2.2).
         self._offered: VersionRecord | None = None
@@ -522,7 +527,13 @@ class DesktopShell:  # pylint: disable=too-many-instance-attributes  # One per v
         # The disk lock is checked when PACHA opens, before she asks anything (UC-50 V3.1,
         # D-959); the port acts on what it finds, and the tasks below do not depend on it.
         self._disk_lock.check_lock()
-        unfinished = self._find_unfinished_tasks()
+        # Work that a module began since PACHA opened, such as the run that waited first in the
+        # line, goes on whenever the window calls the recovery (UC-50 V3.1, D-1022, D-1114).
+        unfinished = {
+            a_task
+            for a_task in self._find_unfinished_tasks()
+            if not self._goes_on_here(a_task.task)
+        }
         for a_task in unfinished:
             goes_on = a_task.is_network_task() and a_task.access_still_allows(
                 member, self._readings

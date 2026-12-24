@@ -21,13 +21,13 @@ from pathlib import Path
 from pacha.desktop_shell.changes import ListChanges
 from pacha.desktop_shell.domain import Version
 from pacha.local_api.core import (
-    NO_COMPUTER_KEY,
     Core,
     KernelPorts,
     PartsOf,
     SignedInParts,
     folder_rule_of,
 )
+from pacha.local_api.key_in_force import NO_COMPUTER_KEY
 from pacha.local_api.no_record_file_read import OrganisationFolderUnknownError
 from pacha.local_api.outside import OutsideServices
 from pacha.local_api.release_files import StoreReleaseFiles

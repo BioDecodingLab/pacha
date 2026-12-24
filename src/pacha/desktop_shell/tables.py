@@ -113,6 +113,7 @@ TABLES: Final = Tables(
             '  PRIMARY KEY ("task", "works_on")\n'
             ") STRICT"
         ),
+        ('CREATE INDEX "task_change_by_state"\n  ON "task_change" ("state")'),
         ('CREATE INDEX "task_works_on_by_works_on"\n  ON "task_works_on" ("works_on")'),
         (
             'CREATE TABLE "subscriber_checkpoint" (\n'

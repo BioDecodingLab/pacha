@@ -50,6 +50,7 @@ from pacha.shared_kernel.identifiers import (
     SequenceId,
     SurveyId,
 )
+from pacha.shared_kernel.work import HardwareUse
 from tests.support.classification import ImportedCard
 from tests.support.inference import (
     EMPTY_SCOPE,
@@ -64,6 +65,7 @@ from tests.support.inference import (
     uses_of,
 )
 from tests.support.models import EXPERT, PRACTITIONER, SPECIES, ModelsWorld
+from tests.support.run_line import current_model, task_of
 
 if TYPE_CHECKING:
     from pydantic import JsonValue
@@ -427,6 +429,8 @@ def test_cancelling_a_running_run_stops_the_worker_and_writes_no_proposal(tmp_pa
 
         world.service.cancel_inference_run(PRACTITIONER, run)
         _detect(world, sheet, 1)
+        # The medium that the worker had in hand counts no more, so no file keeps its boxes.
+        assert not _journal(world, run).exists()
         _end(world, sheet, JobOutcome.STOPPED)
 
         assert world.worker.stopped == [run]
@@ -435,7 +439,6 @@ def test_cancelling_a_running_run_stops_the_worker_and_writes_no_proposal(tmp_pa
             (StopReason.CANCELLED, ())
         ]
         assert not _proposals(world)
-        assert not _journal(world, run).exists()
         assert run_column(world, run, "state") == "Failed"
         (task,) = world.tasks()
         assert task.state is TaskState.CANCELLED
@@ -587,11 +590,18 @@ def test_a_retry_without_a_journal_starts_at_the_first_medium(tmp_path: Path) ->
         assert resumed.settings.resume_after is None
 
 
-def test_a_retry_stops_at_a_half_written_line_of_the_journal(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "half_line",
+    [b'{"message": "detected", "subj', '{"message": "detected", "medium": "/José'.encode()[:-1]],
+    ids=["between characters", "inside a character"],
+)
+def test_a_retry_stops_at_a_half_written_line_of_the_journal(
+    tmp_path: Path, half_line: bytes
+) -> None:
     with ModelsWorld.open(tmp_path) as world:
         run = _interrupted_after(world, [1, 1, 1], finished=2)
-        with _journal(world, run).open("a", encoding="utf-8") as journal:
-            journal.write('{"message": "detected", "subj')
+        with _journal(world, run).open("ab") as journal:
+            journal.write(half_line)
 
         world.service.retry_inference_run(PRACTITIONER, run)
 
@@ -730,6 +740,18 @@ def test_a_recompute_runs_ahead_of_the_run_that_holds_the_hardware(tmp_path: Pat
         assert run_column(world, recompute, "started_by") == str(EXPERT)
         assert run_column(world, recompute, "uses_usual_settings") == 0
         assert run_column(world, holder, "uses_usual_settings") == 1
+        assert [task_of(world, run).hardware for run in (holder, recompute)] == [
+            HardwareUse.LONG_RUN,
+            HardwareUse.QUICK_REQUEST,
+        ]
+
+        _detect(world, quick, 0)
+        _end(world, quick)
+
+        # The recompute ends while the long run still works (S7 of D-1061).
+        assert run_column(world, recompute, "state") == "Finished"
+        assert task_of(world, recompute).state is TaskState.FINISHED
+        assert run_column(world, holder, "state") == "Running"
 
 
 @pytest.mark.parametrize(
@@ -750,6 +772,37 @@ def test_a_recompute_asks_the_worker_for_every_box_down_to_its_threshold(
         )
 
         assert world.worker.submitted[0].settings.lowest_score == pytest.approx(lowest)
+
+
+def test_a_run_with_the_usual_settings_keeps_the_models_own_floor(tmp_path: Path) -> None:
+    # Only a recompute asks for boxes under the model's floor of 0.05 (UC-02 V16); the
+    # detector's threshold of 0.01 then decides which boxes of a usual run become proposals.
+    with ModelsWorld.open(tmp_path) as world:
+        current_detector(world, threshold=0.01)
+
+        world.service.start_inference_run(PRACTITIONER, request_over(world.import_card([1])))
+
+        assert world.worker.submitted[0].settings.lowest_score == pytest.approx(0.05)
+
+
+def test_a_retried_recompute_asks_the_worker_down_to_the_same_threshold(tmp_path: Path) -> None:
+    # A retry under the usual floor would drop the boxes that the person asked to see (UC-02 V16).
+    with ModelsWorld.open(tmp_path) as world:
+        current_detector(world)
+        imported = world.import_card([1])
+        world.service.recompute_proposals(
+            PRACTITIONER,
+            imported.sequences[0],
+            RecomputeSettings(detection_threshold=0.01, brighter_copy=True),
+        )
+        run = only_run(world)
+        interrupt(world, run)
+        world.restart()
+
+        world.service.retry_inference_run(PRACTITIONER, run)
+
+        asked, resumed = (sheet.settings for sheet in world.worker.submitted)
+        assert (resumed.lowest_score, resumed.brighter_copy) == (asked.lowest_score, True)
 
 
 def test_a_recompute_keeps_the_threshold_it_was_asked_with_or_the_detectors_own(
@@ -811,6 +864,58 @@ def test_a_recompute_of_a_sequence_with_no_copy_here_is_refused(tmp_path: Path) 
             )
 
         assert world.snapshot() == before
+
+
+def _lose_the_files(world: ModelsWorld) -> None:
+    world.line_files.absent.add(current_model(world))
+
+
+def _damage_the_files(world: ModelsWorld) -> None:
+    world.line_files.damaged.add(current_model(world))
+
+
+_WITHOUT_WHOLE_FILES = pytest.mark.parametrize(
+    "break_the_files", [_lose_the_files, _damage_the_files], ids=["missing", "damaged"]
+)
+
+
+@_WITHOUT_WHOLE_FILES
+def test_a_recompute_without_the_detectors_whole_files_is_refused_and_starts_nothing(
+    tmp_path: Path, break_the_files: Callable[[ModelsWorld], None]
+) -> None:
+    # A computer that did not import the model lacks its files until the cloud brings them.
+    with ModelsWorld.open(tmp_path) as world:
+        current_detector(world)
+        imported = world.import_card([1])
+        break_the_files(world)
+        before = world.snapshot()
+
+        with pytest.raises(UnknownIdentifierError, match="files of model"):
+            world.service.recompute_proposals(
+                PRACTITIONER,
+                imported.sequences[0],
+                RecomputeSettings(detection_threshold=None, brighter_copy=False),
+            )
+
+        assert world.snapshot() == before
+        assert not world.tasks()
+
+
+@_WITHOUT_WHOLE_FILES
+def test_a_retry_without_the_detectors_whole_files_is_refused_and_changes_nothing(
+    tmp_path: Path, break_the_files: Callable[[ModelsWorld], None]
+) -> None:
+    with ModelsWorld.open(tmp_path) as world:
+        run = _interrupted_after(world, [1, 1], finished=1)
+        break_the_files(world)
+        before = (world.snapshot(), [(task.task, task.state) for task in world.tasks()])
+
+        with pytest.raises(UnknownIdentifierError, match="files of model"):
+            world.service.retry_inference_run(PRACTITIONER, run)
+
+        after = (world.snapshot(), [(task.task, task.state) for task in world.tasks()])
+        assert after == before
+        assert _journal(world, run).exists()
 
 
 def test_a_recompute_needs_a_current_detector(tmp_path: Path) -> None:

@@ -1,15 +1,16 @@
 """Service tests of the main journey's first steps through the composed core and the local API.
 
 A coordinator registers a survey, a camera, a deployment and its retrieval by hand, previews the
-card that the retrieval took out, imports it alone or in an archive, reads the import's result,
-and follows the import in the list of background work (D-1071, UC-13, UC-14, UC-50). The core
-gives the Field register and Media the views of each other's files and of Synchronisation's file,
-so every read goes to a real file opened read-only (D-1038, D-1057), and each record reaches the
-other module through the bus (D-1056).
+card that the retrieval took out, and imports it alone or in an archive. She then reads the
+import's result and follows the import and the run over the card in the list of background work
+(D-1071, UC-13, UC-14, UC-33, UC-50). The core gives the Field register and Media the views of each
+other's files and of Synchronisation's file, so every read goes to a real file opened read-only
+(D-1038, D-1057), and each record reaches the other module through the bus (D-1056).
 """
 
 import datetime as dt
 import sqlite3
+import time
 from collections.abc import Iterator
 from contextlib import closing
 from dataclasses import dataclass
@@ -28,6 +29,7 @@ from pacha.local_api.launch_key import LaunchKey
 from pacha.local_api.no_record_file_read import NoRecordFileRead
 from pacha.media.adapters import ADAPTERS as MEDIA_ADAPTERS
 from pacha.media.adapters import MEDIA_STORE_FOLDER
+from pacha.models.tables import open_own_file
 from pacha.shared_kernel.dtos import (
     ArchiveConfirmation,
     ArchiveSource,
@@ -57,7 +59,9 @@ from pacha.shared_kernel.records import card_named
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
 from tests.support.annotation import KEY, SHARED_FOLDER
 from tests.support.card_queries import plain_request
+from tests.support.classification import CATEGORIES, DETECTOR, add_current_detector
 from tests.support.clock import START, FakeClock
+from tests.support.detectors import place_tiny_detector
 from tests.support.field_register import camera_details, new_deployment, new_visit
 from tests.support.media_samples import exif, photo
 from tests.support.media_world import plain_confirmation
@@ -73,6 +77,8 @@ COORDINATOR: Final = PersonId(UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f6071a1"))
 PLACED: Final = dt.datetime(2029, 12, 1, 15, 0, tzinfo=dt.UTC)
 RETRIEVED: Final = dt.datetime(2030, 1, 5, 15, 0, tzinfo=dt.UTC)
 CARD_LABEL: Final = "ST22_R1"
+# A models worker on a busy node may take some seconds to start, so the wait allows a minute.
+WORKER_WAIT: Final = 60.0
 # The camera wrote its own clock time, in UTC-5, into three photos ten seconds apart.
 PHOTO_TIMES: Final = ("2029:12:20 06:00:00", "2029:12:20 06:00:10", "2029:12:20 06:00:20")
 
@@ -379,6 +385,52 @@ def test_the_result_of_a_card_s_first_import_names_its_task_and_counts_no_repeat
     # replaced no file and added none to an earlier import (UC-14 main.4; MQ16 of media.md).
     assert (result["import_task"], result["media_recorded"]) == (listed, 3)
     assert (result["replaced_files"], result["added_files"]) == (0, 0)
+
+
+def _wait_for_the_run(journey: Journey) -> dict[str, object]:
+    """Give the task of the one inference run once it ended, asking the list as the window does."""
+    deadline = time.monotonic() + WORKER_WAIT
+    while True:
+        listed = journey.client.post(
+            "/desktop_shell/list_background_tasks",
+            json={"member": str(COORDINATOR)},
+            headers=HEADERS,
+        )
+        (task,) = [task for task in listed.json() if task["kind"] == TaskKind.INFERENCE]
+        if task["state"] != TaskState.RUNNING or time.monotonic() > deadline:
+            return dict(task)
+        time.sleep(0.05)
+
+
+def test_an_imported_card_gets_one_run_that_ends_with_its_proposals(journey: Journey) -> None:
+    # The run starts behind the import's own call, with no second look of anybody's (D-833).
+    folder = journey.files.folder
+    with open_own_file(folder) as own:
+        add_current_detector(own)
+    place_tiny_detector(folder, DETECTOR, CATEGORIES)
+    _, visit = _register_the_retrieval(journey)
+    card = _card_of_three_photos(journey)
+
+    status = journey.act("/media/import_card", confirmation=_confirmation(card, visit))
+    task = _wait_for_the_run(journey)
+
+    result = journey.client.post(
+        "/media/get_card_import_result",
+        json={"coordinator": str(COORDINATOR), "card_label": CARD_LABEL, "visit": str(visit)},
+        headers=HEADERS,
+    ).json()
+    with RecordOutbox(folder / OUTBOX_FILE, OneFolder(SHARED_FOLDER)) as outbox:
+        made = outbox.records_for(SHARED_FOLDER)
+    runs = [record.body for record in made if record.type == "InferenceRun"]
+    proposed = {record.body["sequence"] for record in made if record.type == "Proposal"}
+    assert status == 204
+    assert (task["state"], task["task"]) == (
+        TaskState.FINISHED,
+        result["classification"]["task"],
+    )
+    assert [run["state"] for run in runs] == ["Running", "Finished"]
+    assert runs[0]["id"] == runs[1]["id"]
+    assert proposed == {record.body["id"] for record in made if record.type == "Sequence"}
 
 
 def test_the_result_of_an_archive_s_import_names_its_task_and_the_card_it_grouped(

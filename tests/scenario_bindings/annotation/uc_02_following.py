@@ -240,7 +240,7 @@ class FollowingSteps:  # pylint: disable=too-many-instance-attributes  # One scr
             FollowingPorts(
                 outbox=world.world.outbox,
                 clock=world.world.clock,
-                key=world.world.key,
+                key=lambda: world.world.key,
                 worker=self.worker,
                 filling=_Filling(tiny_tracker(folder / "filling.onnx", 16)),
                 media_store=store,

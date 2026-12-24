@@ -5,6 +5,7 @@ runs the tiny detector that tests/support/detectors.py writes into the test's fo
 photos (C23 of D-1066).
 """
 
+import subprocess
 import sys
 import threading
 from collections.abc import Iterator
@@ -14,7 +15,7 @@ from uuid import UUID
 
 import pytest
 
-from pacha.models.adapters import ADAPTERS, WorkerProcess
+from pacha.models.adapters import ADAPTERS, PACKED_WORKER, WorkerProcess, worker_command
 from pacha.models.ports import WorkerJobError
 from pacha.models.worker_messages import (
     FROM_WORKER,
@@ -196,6 +197,57 @@ def test_the_next_job_after_a_stop_starts_the_worker_again(
     worker.submit(_sheet(JobKind.RECOMPUTE, "run-2", [weights], photos[:1]))
 
     assert [end.subject for end in results.wait_for_ends(2)] == ["run-1", "run-2"]
+
+
+def test_a_closed_worker_takes_no_other_sheet(
+    results: WorkerResults, photos: list[Path], tmp_path: Path
+) -> None:
+    # A timing of several models asks for the next one after PACHA began to close (D-1060).
+    weights = [tiny_detector(tmp_path / "tiny.onnx")]
+    adapter = WorkerProcess(results)
+    adapter.close()
+
+    with pytest.raises(WorkerJobError, match="closed"):
+        adapter.submit(_sheet(JobKind.INFERENCE, str(_RUN), weights, photos))
+    with pytest.raises(WorkerJobError, match="closed"):
+        adapter.measure(_sheet(JobKind.TIMING, str(_RUN), weights, photos))
+
+    assert not results.ends()
+
+
+@pytest.mark.parametrize("core", ["pacha-core", "pacha-core.exe"])
+def test_a_packed_core_starts_the_worker_packed_beside_it(tmp_path: Path, core: str) -> None:
+    program = tmp_path / core
+
+    beside = tmp_path / (PACKED_WORKER + program.suffix)
+    assert worker_command(str(program), packed=True) == (str(beside),)
+    assert worker_command(sys.executable, packed=False) == (sys.executable, "-m", "pacha_worker")
+
+
+def test_an_installed_core_starts_the_packed_worker_with_no_command_given(
+    tmp_path: Path,
+    results: WorkerResults,
+    photos: list[Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # PyInstaller marks the program of an installation as frozen, and that program runs no module.
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "pacha-core"))
+    asked: list[tuple[str, ...]] = []
+
+    def refuse(command: tuple[str, ...], **_: object) -> None:
+        asked.append(command)
+        raise FileNotFoundError(command[0])
+
+    monkeypatch.setattr(subprocess, "Popen", refuse)
+    adapter = WorkerProcess(results)
+
+    with pytest.raises(FileNotFoundError):
+        adapter.submit(
+            _sheet(JobKind.INFERENCE, str(_RUN), [tiny_detector(tmp_path / "tiny.onnx")], photos)
+        )
+
+    assert asked == [(str(tmp_path / PACKED_WORKER),)]
 
 
 def test_a_second_sheet_of_a_running_subject_is_refused_and_the_first_job_ends_finished(

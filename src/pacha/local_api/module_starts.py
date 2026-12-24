@@ -23,6 +23,10 @@ class StartMoment(Enum):
     ARRIVAL = auto()
     """After each exchange, once the bus handed the arrived records to the subscribers."""
 
+    CALL = auto()
+    """After each call of the window has returned. A start of this moment that finds nothing owed
+    reads by index alone, since the next call waits behind it (D-1114)."""
+
     COMPLETED_EXCHANGE = auto()
     """After each exchange of the clock that completed, so the cloud store answers."""
 

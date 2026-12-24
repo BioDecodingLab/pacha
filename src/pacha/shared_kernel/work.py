@@ -200,11 +200,13 @@ class BackgroundWork(Protocol):
             The task's progress report.
         """
 
-    def resume(self, task: TaskId) -> TaskProgress:
+    def resume(self, task: TaskId, *, waits: bool = False) -> TaskProgress:
         """Run a listed task again, such as one that its person retried, and report on it.
 
         Args:
             task: The task, which the list holds.
+            waits: Whether the task's work waits for its turn behind other work of the module, so
+                the list shows the task Queued until its module resumes it again (D-1022).
 
         Returns:
             The task's progress report. Its ``progress`` keeps the units already done, or
@@ -213,6 +215,19 @@ class BackgroundWork(Protocol):
 
         Raises:
             LookupError: When the list holds no such task.
+        """
+
+    def retried(self, kind: TaskKind) -> list[TaskId]:
+        """List the tasks of a kind that a person retried and no module has resumed since.
+
+        The list tells no module of a retry, so the module asks after each call of the window and
+        resumes each task that it finds (UC-50 V2, D-1114).
+
+        Args:
+            kind: What the tasks do.
+
+        Returns:
+            The tasks, in the order of the retries.
         """
 
     def is_cancelled(self, task: TaskId) -> bool:

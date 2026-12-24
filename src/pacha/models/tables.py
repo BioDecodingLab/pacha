@@ -359,7 +359,8 @@ TABLES: Final = Tables(
             '  "started_by" TEXT, -- Optional[PersonId]\n'
             '  "recorded_at" TEXT NOT NULL, -- DateTime (D-371): its latest record\n'
             '  "record" TEXT NOT NULL, -- RecordId: that record, which breaks a tie of times\n'
-            '  "arrived_at" TEXT -- Optional[DateTime] (D-1091): none while it waits\n'
+            '  "arrived_at" TEXT, -- Optional[DateTime] (D-1091): none while it waits\n'
+            '  "first_key" TEXT -- Optional[ComputerKeyId]: none until the first record came\n'
             ") STRICT"
         ),
         (
@@ -472,8 +473,9 @@ TABLES: Final = Tables(
             '  "author" TEXT NOT NULL, -- PersonId: the expert who gave the photo\n'
             '  "medium" TEXT NOT NULL, -- MediaId: the brought photo that Media keeps\n'
             '  "file" TEXT NOT NULL, -- the file she gave, on this computer\n'
+            "  -- bool: its check finished, or no detector was current\n"
             '  "taken" INTEGER NOT NULL\n'
-            '    CHECK ("taken" IN (0, 1)) -- bool: a job of the detector took the photo\n'
+            '    CHECK ("taken" IN (0, 1))\n'
             ") STRICT"
         ),
         (
@@ -707,6 +709,7 @@ TABLES: Final = Tables(
             'CREATE INDEX "category_decision_by_dataset_version"\n'
             '  ON "category_decision" ("dataset_version")'
         ),
+        ('CREATE INDEX "classification_owed_by_taken"\n  ON "classification_owed" ("taken")'),
         ('CREATE INDEX "classifier_by_reads_detector"\n  ON "classifier" ("reads_detector")'),
         (
             'CREATE INDEX "dataset_version_by_line_number"\n'
@@ -733,6 +736,7 @@ TABLES: Final = Tables(
             'CREATE INDEX "excluded_medium_by_dataset_version"\n'
             '  ON "excluded_medium" ("dataset_version")'
         ),
+        ('CREATE INDEX "fill_owed_by_taken"\n  ON "fill_owed" ("taken")'),
         ('CREATE INDEX "held_medium_by_dataset_version"\n  ON "held_medium" ("dataset_version")'),
         ('CREATE INDEX "imported_medium_by_sequence"\n  ON "imported_medium" ("sequence")'),
         (
@@ -749,6 +753,7 @@ TABLES: Final = Tables(
         ('CREATE INDEX "model_use_by_inference_run"\n  ON "model_use" ("inference_run")'),
         ('CREATE INDEX "model_use_by_model"\n  ON "model_use" ("model")'),
         ('CREATE INDEX "moved_medium_by_medium"\n  ON "moved_medium" ("medium")'),
+        ('CREATE INDEX "photo_owed_by_taken"\n  ON "photo_owed" ("taken")'),
         (
             'CREATE INDEX "predicted_category_by_prediction"\n'
             '  ON "predicted_category" ("prediction")'

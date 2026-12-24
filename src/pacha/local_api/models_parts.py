@@ -9,6 +9,7 @@ from pacha.local_api.composed_module import ComposedModule
 from pacha.local_api.handing_outbox import HandingOutbox
 from pacha.local_api.media_parts import media_view
 from pacha.local_api.models_stand_ins import ModelsViewsNotBuilt, RunViewsNotBuilt
+from pacha.local_api.module_starts import StartMoment
 from pacha.local_api.stand_ins import ModelsPartsNotBuilt
 from pacha.models.adapters import ADAPTERS as MODELS_ADAPTERS
 from pacha.models.local_models import MODELS_FOLDER
@@ -41,7 +42,7 @@ def models_wiring(parts: ComposedModule) -> Models:
         room=media_view(parts.folder),
         cloud_files=unbuilt,
         scopes=unbuilt,
-        runs=unbuilt,
+        runs=parts.lines.runs,
         values=unbuilt,
         hardware=unbuilt,
         people=parts.people,
@@ -54,4 +55,8 @@ def models_wiring(parts: ComposedModule) -> Models:
         job_kits=run_views,
         timings=unbuilt,
     )
+    # The lines look for owed work when PACHA opens, once records arrived and after each call, so
+    # an imported card gets its run and a retry in the list is found (D-833, UC-50 V2).
+    for moment in (StartMoment.OPENING, StartMoment.ARRIVAL, StartMoment.CALL):
+        parts.starts.add(moment, parts.lines.start_owed)
     return Models(parts.own, ports)

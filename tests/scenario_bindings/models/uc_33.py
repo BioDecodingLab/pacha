@@ -1,4 +1,4 @@
-"""The scenario binding of UC-33, Run inference: flows V2, V3, V5, E1, E3, E4, E5 and E7.
+"""The scenario binding of UC-33, Run inference: flows V2, V3, V5, E1, E3, E4, E5, E7 and E10.
 
 Flow E5 opens a second world, Media's, beside Models', since Media names the missing media
 (D-1038). The flows that wait for parts no task has built report pending with their reason
@@ -20,7 +20,7 @@ from typing import Final
 import pytest
 
 from pacha.models.errors import NothingLeftToClassify
-from pacha.models.ports import ScopeMedium
+from pacha.models.ports import ScopeMedium, ShellRun
 from pacha.models.run_bodies import ProposalBody
 from pacha.models.worker_messages import Detected, DetectedBox, Ended, JobOutcome
 from pacha.shared_kernel.dtos import (
@@ -34,6 +34,7 @@ from pacha.shared_kernel.enumerations import (
     InferenceRunState,
     LeftOutReason,
     StopReason,
+    TaskState,
 )
 from pacha.shared_kernel.identifiers import (
     BatchId,
@@ -77,10 +78,6 @@ _WAITS: Final = {
     "E2": "a task that marks a part of a run «Waiting for room», which no code does yet",
     "E6": _SPECIES_PROPOSALS,
     "E9": _SPECIES_PROPOSALS,
-    "E10": (
-        "the Interrupted record that PACHA's start writes for a run it finds running (IR10 of "
-        "docs/design/models-and-datasets.md)"
-    ),
     "E13": _HPC_RESULTS,
 }
 _PUMA: Final = FieldValueId(uuid.uuid4())  # The species list's value of Puma concolor.
@@ -687,6 +684,75 @@ class RunWorld:
             self.request.scope.batches,
         )
         assert len(self.world.worker.submitted[-1].media_paths) == 900
+
+    @_step(
+        Keyword.GIVEN,
+        r"run (?P<run>inf-35) over card (?P<card>\w+) has finished 260 of the card's 400 sequences",
+    )
+    def a_run_two_thirds_done(self, run: str, card: str) -> None:
+        """Start the run over the card and let the worker finish 260 of its media."""
+        current_detector(self.world)
+        self._card(card, [1] * 400)
+        self._start(COORDINATOR)
+        self.runs[run] = only_run(self.world)
+        self._detect(260)
+        # The report asks a view of the shell which computer runs a run, and here a fake answers
+        # it, as in the binding of UC-40.
+        self.world.run_views.shell[self.runs[run]] = ShellRun(
+            computer=KEY,
+            computer_name="the coordinator's laptop",
+            sequences_done=260,
+            estimated_end=None,
+            queued_behind=None,
+        )
+
+    @_step(Keyword.WHEN, r"a power cut stops run inf-35 at \d\d:\d\d")
+    def the_power_fails(self) -> None:
+        """Lose what the core held in memory, and keep the files."""
+        self.world.restart()
+
+    @_step(Keyword.WHEN, r"the laptop starts again")
+    def the_laptop_starts(self) -> None:
+        """Open PACHA: its first look for owed work, then the recovery of the list."""
+        self.world.runs.start_owed()
+        self.world.shell.service.recover_background_work(COORDINATOR)
+
+    @_step(
+        Keyword.THEN,
+        r"PACHA shows run inf-35 Interrupted, with the reason and «Reintentar»",
+    )
+    def the_run_shows_interrupted(self) -> None:
+        """Read the run's state and reason, and the task that the list lets a person retry."""
+        summary = self.world.service.get_inference_run(COORDINATOR, self.runs["inf-35"])
+        assert summary is not None
+        assert (summary.state, summary.stop_reason) == (
+            InferenceRunState.INTERRUPTED,
+            StopReason.CRASH_OR_SHUTDOWN,
+        )
+        (row,) = self.world.service.list_inference_runs(
+            COORDINATOR, KEY, None, None, None, failed_included=True
+        )
+        assert row.retry_offered
+        (task,) = self.world.tasks()
+        assert task.state is TaskState.INTERRUPTED
+
+    @_step(Keyword.WHEN, r"(?P<name>\w+) retries run (?P<run>inf-35)")
+    def the_run_is_retried(self, name: str, run: str) -> None:
+        """Retry the run from its report."""
+        self.world.service.retry_inference_run(self.people[name], self.runs[run])
+
+    @_step(Keyword.THEN, r"run inf-35 continues from sequence 261")
+    def the_run_continues(self) -> None:
+        """Read the running run, whose sheet lists the 140 media that no result came for."""
+        (run,) = self._active()
+        assert (run.inference_run, run.state) == (
+            self.runs["inf-35"],
+            InferenceRunState.RUNNING,
+        )
+        first, resumed = self.world.worker.submitted
+        assert resumed.media_paths == first.media_paths[260:]
+        (task,) = self.world.tasks()
+        assert (task.state, task.progress.units_done) == (TaskState.RUNNING, 260)
 
 
 @contextlib.contextmanager

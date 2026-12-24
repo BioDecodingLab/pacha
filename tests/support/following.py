@@ -9,7 +9,7 @@ import datetime as dt
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, Protocol
 
 import av
 import numpy as np
@@ -29,6 +29,16 @@ from tests.support.models import ModelsWorld
 
 if TYPE_CHECKING:
     from pydantic import JsonValue
+
+
+class RecordMaker(Protocol):
+    """A world that makes the records of a person, dated by its own clock."""
+
+    def record(
+        self, record_type: str, body: "dict[str, JsonValue]", *, author: PersonId = ...
+    ) -> Record:
+        """Make a record of the author's, or of the world's own person."""
+
 
 ANNOTATOR: Final = PersonId(uuid.UUID("8c2d4f10-3b6a-4e87-9d15-a07b3c8e2f64"))
 """The annotator whose boxes the tests place."""
@@ -90,7 +100,7 @@ def line(world: ModelsWorld, *, filling: FakeFilling | None = None) -> TrackFill
         FollowingPorts(
             outbox=world.outbox,
             clock=world.clock,
-            key=KEY,
+            key=lambda: KEY,
             worker=world.worker,
             filling=FakeFilling() if filling is None else filling,
             media_store=world.store,
@@ -111,7 +121,7 @@ def land(world: ModelsWorld, *records: Record) -> None:
 
 
 def box_record(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # A box has these parts.
-    world: ModelsWorld,
+    world: RecordMaker,
     sequence: SequenceId,
     medium: MediaId,
     *,
@@ -202,7 +212,7 @@ def refill_record(
     return world.record("StretchRefill", body, author=author)
 
 
-def photo_record(world: ModelsWorld, *, file: str | None) -> Record:
+def photo_record(world: RecordMaker, *, file: str | None) -> Record:
     """Make the ReferencePhoto record of a photo that an expert gave, or of a later version.
 
     Args:

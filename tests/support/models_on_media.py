@@ -35,7 +35,8 @@ def models_on(
         ports = ClassificationPorts(
             outbox=world.outbox,
             clock=world.shell.clock,
-            key=KEY,
+            key=lambda: KEY,
+            person_of=lambda _: None,
             work=world.shell.work,
             worker=worker,
             model_files=FakeModelFiles({DETECTOR: folder / "detector.onnx"}),

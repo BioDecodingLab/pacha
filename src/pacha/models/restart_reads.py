@@ -7,7 +7,7 @@ from collections.abc import Iterable
 
 from pacha.models.runs import run_detector
 from pacha.shared_kernel.enumerations import InferenceRunState, ModelUseRole
-from pacha.shared_kernel.identifiers import MediaId, ModelId, SequenceId
+from pacha.shared_kernel.identifiers import InferenceRunId, MediaId, ModelId, SequenceId
 
 
 def sequences_holding(
@@ -40,6 +40,28 @@ def removed_sequences(connection: sqlite3.Connection) -> frozenset[SequenceId]:
         The sequences.
     """
     return _sequences(connection.execute("SELECT sequence FROM removed_sequence"))
+
+
+def lost_a_sequence(connection: sqlite3.Connection, run: InferenceRunId) -> bool:
+    """Tell whether a regrouping removed a sequence that a run was sent.
+
+    The core asks after every call of the window while the run works, so the read goes from the
+    run's own sequences to the removed ones by index. The words CROSS JOIN keep SQLite to that
+    order, since the removed sequences grow with the store (D-1114).
+
+    Args:
+        connection: The module's own file.
+        run: The run.
+
+    Returns:
+        True when a record removed at least one of them, whichever computer made it (D-833).
+    """
+    found = connection.execute(
+        "SELECT 1 FROM run_sequence AS sent CROSS JOIN removed_sequence AS gone"
+        " WHERE sent.inference_run = ? AND gone.sequence = sent.sequence LIMIT 1",
+        (str(run),),
+    ).fetchone()
+    return found is not None
 
 
 def withdrawn_sequences(connection: sqlite3.Connection) -> frozenset[SequenceId]:
@@ -82,7 +104,9 @@ def coming_from_other_runs(
         (InferenceRunState.FINISHED.value, InferenceRunState.FAILED.value),
     ).fetchall()
     sending = [
-        str(run) for (run,) in unfinished if _detector_of_run(connection, str(run)) == detector
+        str(run)
+        for (run,) in unfinished
+        if run_detector(detectors_of_run(connection, str(run))) == detector
     ]
     rows = connection.execute(
         "SELECT sequence FROM run_sequence WHERE inference_run IN (SELECT value FROM json_each(?))",
@@ -91,13 +115,24 @@ def coming_from_other_runs(
     return _sequences(rows).difference(sent)
 
 
-def _detector_of_run(connection: sqlite3.Connection, run: str) -> ModelId | None:
+def detectors_of_run(
+    connection: sqlite3.Connection, run: str
+) -> list[tuple[ModelId, ModelUseRole]]:
+    """Give the detectors that a run lists, without its species models.
+
+    Args:
+        connection: The module's own file.
+        run: The run's identifier, as the file writes it.
+
+    Returns:
+        Each detector with its role, of which ``run_detector`` picks the one that runs.
+    """
     rows = connection.execute(
         "SELECT model_use.model, model_use.role FROM model_use"
         " JOIN detector ON detector.id = model_use.model WHERE model_use.inference_run = ?",
         (run,),
     )
-    return run_detector((ModelId(uuid.UUID(str(row[0]))), ModelUseRole(row[1])) for row in rows)
+    return [(ModelId(uuid.UUID(str(model))), ModelUseRole(str(role))) for model, role in rows]
 
 
 def _sequences(rows: Iterable[tuple[object, ...]]) -> frozenset[SequenceId]:

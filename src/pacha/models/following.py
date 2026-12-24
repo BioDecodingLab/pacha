@@ -23,7 +23,7 @@ import dataclasses
 import datetime as dt
 import logging
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Final
 
@@ -38,6 +38,7 @@ from pacha.models.following_rules import (
     stretch_plan,
 )
 from pacha.models.inbox import Inbox
+from pacha.models.owed_work import TakenMarks, WaitCause, WaitLog
 from pacha.models.ports import FillingModelPort, Outbox, RunnableModel, WorkerPort
 from pacha.models.worker_messages import (
     Filled,
@@ -88,7 +89,8 @@ class FollowingPorts:
     Attributes:
         outbox: The outbox of Synchronisation and membership, which hands records to the bus.
         clock: The trusted clock, which dates each record (D-371).
-        key: This computer's key, by its full fingerprint (D-580).
+        key: Gives this computer's key in force, by its full fingerprint. The line outlives a
+            change of the key, so it reads the key at each record (D-580).
         worker: The models worker (D-1058).
         filling: The filling model's files, which a release ships (D-469).
         media_store: The folder of Media's local store, which holds one folder per card (TC-11).
@@ -96,7 +98,7 @@ class FollowingPorts:
 
     outbox: Outbox
     clock: TrustedClock
-    key: ComputerKeyId
+    key: Callable[[], ComputerKeyId]
     worker: WorkerPort
     filling: FillingModelPort
     media_store: Path
@@ -183,7 +185,8 @@ class TrackFilling:
         self._ports = ports
         self._inbox = Inbox()
         self._orders: dict[str, _Order] = {}
-        self._model_unreadable = False
+        self._taken = TakenMarks[RecordId](self._mark_taken)
+        self._waits = WaitLog[WaitCause](_LOG)
 
     def receive(self, message: FromWorker) -> None:
         """Queue one result of the worker; safe to call from the worker's thread.
@@ -196,14 +199,16 @@ class TrackFilling:
     def start_owed(self) -> int:
         """Send one job for each placed box or stretch that this computer owes the model.
 
-        Each order is taken before its sheet goes out, so a cut between the two leaves the track
-        as it is rather than filled twice. With no filling model on this computer, or when the
-        box no longer counts, the order is taken with no job (UC-02 V1.3). A model whose files
-        cannot be read leaves the orders owed, so they start once the release repairs them (FF8).
+        Each order is taken once its sheet went out, and an order whose mark the file refuses sends
+        no second job, which could draw again a box that she deleted since (UC-02 V14.4). With no
+        filling model on this computer, or when the box no longer counts, the order is taken with
+        no job (UC-02 V1.3). A model whose files cannot be read, or a worker whose program cannot
+        start, leaves the orders owed, so a look after the repair starts them (FF8).
 
         Returns:
             The jobs sent.
         """
+        self._taken.repeat_refused()
         owed = [
             _Owed.read(row)
             for row in self._own.connection.execute(
@@ -218,16 +223,36 @@ class TrackFilling:
         except (FileNotFoundError, ValueError) as error:
             # A damaged or half-copied folder of the filling model must not stop PACHA's start at
             # each call, so the line tells the log once and leaves the orders owed (FF8).
-            if not self._model_unreadable:
-                _LOG.warning("The filling model's files cannot be read: %s", error)
-            self._model_unreadable = True
+            self._waits.waits(
+                WaitCause.MODEL_FILES,
+                logging.WARNING,
+                "The filling model's files cannot be read: %s",
+                error,
+            )
             return 0
-        self._model_unreadable = False
+        self._waits.ended(WaitCause.MODEL_FILES)
+        sent = 0
+        for each in owed:
+            try:
+                sent += model is not None and self._send(model, each)
+            except OSError as problem:
+                # A virus scanner may take the worker's program away while PACHA is open (UC-33 E3).
+                self._waits.waits(
+                    WaitCause.WORKER,
+                    logging.WARNING,
+                    "The boxes wait for the models worker: %s",
+                    type(problem).__name__,
+                )
+                return sent
+            self._taken.take([each.id])
+        self._waits.ended(WaitCause.WORKER)
+        return sent
+
+    def _mark_taken(self, orders: Collection[RecordId]) -> None:
         with self._own.transaction() as connection:
             connection.executemany(
-                "UPDATE fill_owed SET taken = 1 WHERE id = ?", [(str(each.id),) for each in owed]
+                "UPDATE fill_owed SET taken = 1 WHERE id = ?", [(str(order),) for order in orders]
             )
-        return sum(model is not None and self._send(model, each) for each in owed)
 
     def deliver(self) -> None:
         """Turn each queued result into a box, and each end of a finished job into records."""
@@ -262,6 +287,8 @@ class TrackFilling:
             [paths[medium] for medium in course.media],
             dataclasses.replace(model.settings, lowest_score=FOLLOW_LOWEST_SCORE),
         ).with_known(known)
+        # This thread also delivers the results, so none reaches the line before the order's entry.
+        self._ports.worker.submit(sheet)
         self._orders[subject] = _Order(
             owed,
             plan,
@@ -269,7 +296,6 @@ class TrackFilling:
             {path: medium for medium, path in paths.items()},
             lambda: self._plan(course, owed),
         )
-        self._ports.worker.submit(sheet)
         return True
 
     def _course(self, sequence: SequenceId) -> tuple[Course, dict[MediaId, Path]]:
@@ -352,6 +378,7 @@ class TrackFilling:
         if plan is None:
             return
         if plan.span != order.plan.span:
+            self._taken.owe_again(order.owed.id)
             with self._own.transaction() as connection:
                 connection.execute(
                     "UPDATE fill_owed SET taken = 0 WHERE id = ?", (str(order.owed.id),)
@@ -379,7 +406,7 @@ class TrackFilling:
             record_type=record_type,
             author=author,
             version=RECORD_VERSION,
-            key=self._ports.key,
+            key=self._ports.key(),
             body=body,
         )
 

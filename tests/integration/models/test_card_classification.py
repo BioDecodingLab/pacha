@@ -42,7 +42,8 @@ def test_an_imported_cards_sequences_get_the_detectors_proposals(tmp_path: Path)
         ports = ClassificationPorts(
             outbox=media.outbox,
             clock=media.shell.clock,
-            key=KEY,
+            key=lambda: KEY,
+            person_of=lambda _: None,
             work=media.shell.work,
             worker=worker,
             model_files=files,

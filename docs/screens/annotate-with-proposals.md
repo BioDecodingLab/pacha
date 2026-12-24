@@ -136,7 +136,7 @@ The planner may decide each of the following points ([D-1114](../decisions.md#ho
 - No operation lets her hide the comparison model's proposals (UC-02 E6.2).
 - No operation undoes an acceptance, so «Otra» replaces the value instead.
 - A box that PACHA only suggests cannot be confirmed on this screen yet.
-- The running core answers `recompute_proposals` with 501 until a task builds the parts that send a run, or with 404 while no detector is current. The dialog gives the reason.
+- The running core answers `recompute_proposals` with 204 once the run starts. It answers 404 while no detector is current, while the detector's files are missing or damaged on her computer, and when the photos of the sequence are not there. The dialog then names these three causes together, since the answer does not tell which one holds.
 - No subscriber of Annotation keeps the proposals of a recompute, and no view serves `list_recomputed_proposals` for a finished run, so the core needs a task before an accepted value can name its model.
 - No operation tells an annotator the detector's threshold. If an expert lowered it below 0,20, some positions of the slider raise it, against UC-02 V16.
 - No operation links a task to a sequence. Another run started at the same moment therefore delays the line of a recompute that finds nothing, and a sequence that she left shows no line for its run. If she comes back and asks again while the first run goes, a new result of that run makes the line say that the recompute ended. The line then stays, also when the second run fails or finds nothing. Any inference task of hers on this computer also holds wide acceptances to one value at a time.

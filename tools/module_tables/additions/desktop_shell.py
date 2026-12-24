@@ -107,6 +107,9 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             required("changed_at", "TEXT", "DateTime (D-371): the change"),
         ),
         key=("task",),
+        # Models and datasets asks for the runs that a person retried in the list after every
+        # call of the window, so the state has an index (D-1114).
+        indexes=(("state",),),
     ),
     # The import's result names the task of the card's import, and an archive's import
     # copies each of its cards under one task, so the list keeps what each task works
