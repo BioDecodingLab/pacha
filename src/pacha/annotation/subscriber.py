@@ -1523,12 +1523,16 @@ def _time_limit(value: object) -> int | None:
     return None if value is None else int(str(value))
 
 
-def _answer_handler(coordinators: CoordinatorsInForce | None = None) -> HandlerFactory[OwnFile]:
+def _answer_handler(
+    coordinators: CoordinatorsInForce | None = None, people: RolesOnArrival | None = None
+) -> HandlerFactory[OwnFile]:
     # The answer's handler is the one that reads the coordinators, since a blanking counts only
     # from an author who was a coordinator at its arrival (UC-43 E8). The table below and the
     # composition of its entries both take the handler from here, so one edit changes both
     # (C13 of D-1066).
-    return partial(RoleAtArrival.over, partial(AnswerHandler, coordinators=coordinators))
+    return partial(
+        RoleAtArrival.over, partial(AnswerHandler, coordinators=coordinators, people=people)
+    )
 
 
 # The record types whose handling changes what the consensus rule reads, each with the handler of
@@ -1564,7 +1568,9 @@ JUDGED: Final[Mapping[str, tuple[HandlerFactory[OwnFile], TouchedFields]]] = Map
 
 
 def judged_handlers(
-    experts: ExpertsInForce | None, coordinators: CoordinatorsInForce | None = None
+    experts: ExpertsInForce | None,
+    coordinators: CoordinatorsInForce | None = None,
+    people: RolesOnArrival | None = None,
 ) -> dict[str, HandlerFactory[OwnFile]]:
     """Compose each handler of ``JUDGED`` with the consensus rule.
 
@@ -1573,19 +1579,21 @@ def judged_handlers(
             absent expert needs (D-273, D-947); None where no reader is wired.
         coordinators: Tells whether the author of a blanking of answers was a coordinator at its
             arrival (UC-43 E8); None where no reader is wired, and then no blanking counts.
+        people: Reads who held a role when each record arrived, which tells whether the author of
+            an answer may still answer a restricted field (UC-02 E15); None where no reader is
+            wired, and then no restriction stops an answer.
 
     Returns:
         One factory per record type of ``JUDGED``.
     """
-    # The answer's entry gets the reader of the coordinators, and every other entry comes from the
-    # table as it is (C12 of D-1066).
+    # Two entries read a role at an arrival, so they get their readers here, and every other
+    # entry comes from the table as it is (C12 of D-1066).
+    wired: dict[str, HandlerFactory[OwnFile]] = {
+        ANSWER: _answer_handler(coordinators, people),
+        FIELD_OF_A_SEQUENCE: partial(FieldOfASequenceHandler, people=people),
+    }
     return {
-        kind: partial(
-            FieldJudge.over,
-            _answer_handler(coordinators) if kind == ANSWER else factory,
-            touched,
-            experts=experts,
-        )
+        kind: partial(FieldJudge.over, wired.get(kind, factory), touched, experts=experts)
         for kind, (factory, touched) in JUDGED.items()
     }
 
@@ -1756,11 +1764,13 @@ class AnnotationSubscriber:
             experts: Reads the experts on hand at an answer's arrival, for the consensus rule's
                 waiver of an absent expert; None when no reader is wired, and then no expert is
                 waived.
-            people: Reads the coordinators of the proposal's organisation at a rejection's
-                arrival, for the handler of the threat category proposals; None when no reader
-                is wired, and then no rejection counts at its arrival. A rejection counts only
-                from a coordinator of its proposal's organisation (UC-37 P1), so this reader
-                takes the organisation and stays apart from ``coordinators``.
+            people: Reads who held a role in an organisation at a record's arrival. The handler
+                of the threat category proposals counts a rejection only from a coordinator of
+                its proposal's organisation (UC-37 P1), and the handlers of the answers stop
+                counting one on a field restricted from its author (UC-02 E15). None when no
+                reader is wired: no rejection then counts at its arrival, and no restriction
+                stops an answer. The reader takes the organisation, so it stays apart from
+                ``coordinators``.
             coordinators: Tells whether the author of a lift of the not-public mark was a
                 coordinator of her own organisation at its arrival; None when no reader is wired,
                 and then no lift counts. A lift asks only about its author (UC-11 V5), so this
@@ -1774,11 +1784,12 @@ class AnnotationSubscriber:
         # - the records by which an expert joins or leaves, which may start the experts' check;
         # - the records of FOLLOW_UPS, whose arrival may make such a check due;
         # - the threat category proposals;
-        # - the lifts of the not-public mark.
+        # - the lifts of the not-public mark;
+        # - the answers and the field rows, which read the author's roles for a restriction.
         # Every other handler comes from the table as it is.
         factories: dict[str, HandlerFactory[OwnFile]] = {
             **HANDLERS,
-            **judged_handlers(experts, coordinators),
+            **judged_handlers(experts, coordinators, people),
             BatchAssignment.record_type: partial(assignment_handler, limits=limits),
             REASSIGNMENT: partial(reassignment_handler, limits=limits),
             ThreatCategoryProposal.record_type: partial(

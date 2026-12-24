@@ -394,6 +394,12 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         indexes=(("sequence",),),
     ),
     Addition(
+        "freeing",
+        "D-1091: an assignment's notice tells only a freeing that arrived after the assignment was "
+        "issued, and a freeing that completed it did so at this stamp (UC-02 E10)",
+        (required("arrived_stamp", "TEXT", "DateTime (D-1091): its arrival"),),
+    ),
+    Addition(
         "individual",
         _CATALOGUE_VERSIONS,
         (

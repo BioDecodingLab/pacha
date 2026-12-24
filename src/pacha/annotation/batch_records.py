@@ -505,8 +505,9 @@ class FreeingHandler(_ActHandler):
             return
         freeing = str(record.identifier)
         self._connection.execute(
-            "INSERT OR IGNORE INTO freeing (id, freed_at, reason) VALUES (?, ?, ?)",
-            (freeing, to_column(body.freed_at), body.reason),
+            "INSERT OR IGNORE INTO freeing (id, freed_at, reason, arrived_stamp)"
+            " VALUES (?, ?, ?, ?)",
+            (freeing, to_column(body.freed_at), body.reason, to_column(arrival.stamp)),
         )
         for membership in body.memberships:
             self._end(str(membership), str(body.batch), freeing, to_column(body.freed_at))

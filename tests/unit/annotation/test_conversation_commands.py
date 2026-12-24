@@ -30,6 +30,7 @@ from pacha.shared_kernel.records import new_record_id
 from tests.support.annotation import SEEDED_ARRIVAL, PartitionWorld
 from tests.support.bus import stamp_at
 from tests.support.conversation import ConversationScene
+from tests.support.seeded_escalations import seed_escalation
 
 
 def _records(scene: ConversationScene) -> int:
@@ -99,21 +100,7 @@ def _answer_on(scene: ConversationScene, person: PersonId, row: FieldOfASequence
 
 def _escalate_on(scene: ConversationScene, holder: PersonId, row: FieldOfASequenceId) -> None:
     """Seed an escalation of one row to its holder, as the task of the escalations writes it."""
-    escalation = str(uuid.uuid4())
-    with scene.world.own.transaction() as connection:
-        connection.execute(
-            "INSERT INTO assignment (id, issued_at, opened_at, time_limit, kind, last_answer_at,"
-            " completed_at, state, holder, assigned_by)"
-            " VALUES (?, '2030-01-07T09:30:00.000000+00:00', NULL, NULL, 'escalation', NULL, NULL,"
-            " 'Issued', ?, ?)",
-            (escalation, str(holder), str(scene.expert)),
-        )
-        connection.execute("INSERT INTO escalation (id, arrived) VALUES (?, 1)", (escalation,))
-        connection.execute(
-            "INSERT INTO escalation_escalated_fields (escalation, field_of_a_sequence)"
-            " VALUES (?, ?)",
-            (escalation, str(row)),
-        )
+    seed_escalation(scene.world.own, holder=holder, sender=scene.expert, field=row)
 
 
 def _row_of(scene: ConversationScene, message: MessageId) -> str:

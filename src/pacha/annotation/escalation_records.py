@@ -205,6 +205,24 @@ def settle_escalation_of_answer(connection: sqlite3.Connection, assignment: str)
         settle_escalation(connection, assignment)
 
 
+def settle_escalations_of_field(connection: sqlite3.Connection, field: str) -> None:
+    """Derive the state of each escalation through which someone answered the field.
+
+    The handler of the field's row calls the function, since an answer that arrives before the row
+    settles nothing until the row tells which field it answers (UC-19 E8.2, D-1091).
+
+    Args:
+        connection: The connection to Annotation's own file, inside the subscriber's transaction.
+        field: The field of a sequence.
+    """
+    for (assignment,) in connection.execute(
+        "SELECT DISTINCT a.assignment FROM answer a JOIN observation o ON o.id = a.id"
+        " WHERE o.field_of_a_sequence = ?",
+        (field,),
+    ).fetchall():
+        settle_escalation_of_answer(connection, str(assignment))
+
+
 def fields_handed_on(connection: sqlite3.Connection, escalation: str) -> frozenset[str]:
     """Give the fields of an escalation that its holder escalated on or gave back.
 

@@ -285,6 +285,7 @@ from pacha.annotation.individual_reads import HELD_BY_MERGES, IndividualReads, K
 from pacha.annotation.job_values import job_values
 from pacha.annotation.kind_reads import read_answers_on_final_fields
 from pacha.annotation.merges import individual_kept
+from pacha.annotation.notice_changes import last_change
 from pacha.annotation.offers import (
     Candidate,
     JudgedAnswer,
@@ -319,6 +320,7 @@ from pacha.annotation.ports import (
     TimeLimitReads,
 )
 from pacha.annotation.private_data import holds_private_data
+from pacha.annotation.restricted_answers import without_restricted_answers
 from pacha.annotation.review_reads import ReviewReads
 from pacha.annotation.reviewing import AnswerRow, HeldRow, MessageRow, ProposalRow
 from pacha.annotation.rule_effect import RuleEffects
@@ -4045,15 +4047,11 @@ class Annotation:
         a_assignment = self._find_assignment(assignment)
         connection = self._own.connection
         left = len(self._left_for(a_assignment, annotator))
-        freeings = connection.execute(
-            "SELECT f.reason FROM batch_membership m JOIN freeing f ON f.id = m.freeing"
-            " WHERE m.batch = ? ORDER BY f.freed_at DESC",
-            (str(a_assignment.batch),),
-        ).fetchall()
+        change = last_change(connection, a_assignment, self._roles_of(annotator))
         kind = notice_kind(
             a_assignment.state,
             batch_cancelled=a_assignment.batch_cancelled,
-            freed=bool(freeings),
+            changed=None if change is None else change.kind,
             left=left,
         )
         if kind is None:
@@ -4066,7 +4064,11 @@ class Annotation:
         return AssignmentNotice(
             assignment=assignment,
             kind=kind,
-            reason=self._closing_reason(a_assignment, freeings),
+            reason=(
+                change.reason
+                if change is not None and change.kind is kind
+                else self._closing_reason(a_assignment)
+            ),
             sequences_left=left,
             answers_counted=discarded is None,
         )
@@ -5758,7 +5760,10 @@ class Annotation:
     ) -> SequenceToAnswer | None:
         """Returns the next sequence of the assignment that the annotator has to answer.
 
-        Use-case steps: UC-02 main.1, UC-02 V11.1, UC-02 E1.2.
+        It is the first sequence left for her whose media are on this computer, or else the first
+        one left, whose missing media the screen shows. It is None once nothing is left.
+
+        Use-case steps: UC-02 main.1, UC-02 V11.1, UC-02 E1.2, UC-02 E3.1, UC-02 E11.1.
 
         Args:
             annotator: A person with this identifier exists in the organisation (UC-02 pre).
@@ -5783,7 +5788,11 @@ class Annotation:
         left = self._left_for(a_assignment, annotator)
         if not left:
             return None
-        return self._to_answer(a_assignment, annotator, left[0], len(left))
+        media = self._need(self._media, "the media view")
+        # The photos of some sequences may still be on their way, or wait for room on this
+        # computer, so a sequence whose photos are here comes first (UC-02 E3, E11).
+        first = next((sequence for sequence in left if media.holds_here(sequence)), left[0])
+        return self._to_answer(a_assignment, annotator, first, len(left))
 
     def get_observation_field(
         self, member: PersonId, field: ObservationFieldId
@@ -6739,8 +6748,8 @@ class Annotation:
             ),
             # No view reads the runs of the models yet, so no reason can be told (UC-52 V9).
             no_proposals_reason=None,
-            # The module cannot tell whether the cloud store answers, so a sequence with a file
-            # missing on this computer counts as unavailable (UC-52 E3).
+            # The module cannot tell whether the cloud store answers, so a sequence counts as
+            # unavailable while this computer lacks a file that can still come (UC-52 E3, D-956).
             media_unavailable=not self._need(self._media, "the media view").holds_here(sequence),
             current_model_untested=consult.current_is_untested(),
         )
@@ -9778,18 +9787,20 @@ class Annotation:
             individual: the code of the individual her answer names (A87, C46.code).
             following_progress: the progress of the background following of the animal; screen state
                 that nothing keeps (operations catalog, UC-02 main.1), empty when none runs.
+
+            The answers, the spans and the individual leave out each field restricted from her
+            roles (UC-02 E15.1, UC-43 V5.2, D-955).
         """
         answer = self.get_current_answer(annotator, sequence)
         given = {} if answer is None else {each.track: each for each in answer.track_answers}
         media = tuple(self._need(self._media, "the media view").get_media(sequence))
+        tracks = self._track_views(
+            sequence, given, media, hidden=self._hidden_boxes(sequence, annotator), viewer=annotator
+        )
+        # The window replaces the tracks of the open sequence with these, so a value of a field
+        # restricted from her stays out here too (UC-02 E15.1).
         return list(
-            self._track_views(
-                sequence,
-                given,
-                media,
-                hidden=self._hidden_boxes(sequence, annotator),
-                viewer=annotator,
-            )
+            without_restricted_answers(self._own.connection, tracks, self._roles_of(annotator))
         )
 
     def list_uncarried_filters(
@@ -13057,7 +13068,7 @@ class Annotation:
         given = self._her_track_answers(a_assignment, annotator, sequence)
         media = tuple(self._need(self._media, "the media view").get_media(sequence))
         fact = self._reads.facts_of([sequence])[sequence]
-        roles = self._need(self._people, "the people view").get_person(annotator).roles_in_force
+        roles = self._roles_of(annotator)
         (blind,) = self._own.connection.execute(
             "SELECT blind FROM annotation_batch WHERE id = ?", (str(a_assignment.batch),)
         ).fetchone()
@@ -13068,7 +13079,7 @@ class Annotation:
         return SequenceToAnswer(
             sequence=sequence,
             media=media,
-            tracks=tracks,
+            tracks=without_restricted_answers(self._own.connection, tracks, roles),
             deployment=SequencePlace(
                 station_code=fact.station_code,
                 date=fact.captured_at.date(),
@@ -13078,7 +13089,7 @@ class Annotation:
             proposals=tuple(
                 each for each in self._proposals_of(sequence, annotator) if each.track in shown
             ),
-            fields=self._field_statuses(a_assignment, annotator, sequence, frozenset(roles), given),
+            fields=self._field_statuses(a_assignment, annotator, sequence, roles, given),
             sequences_left=left,
             blind=bool(blind),
         )
@@ -13230,16 +13241,24 @@ class Annotation:
         )
 
     def _named_by(self, annotator: PersonId, track: TrackId) -> str | None:
-        """Give the code of the individual that her current answer names on the track (A87)."""
+        """Give the code of the individual that her current answer names on the track (A87).
+
+        A coordinator may restrict the individual's field, and a person whom the restriction
+        leaves out reads no individual, although her saved answer names one (UC-02 E15.1, D-955).
+        """
         row = self._own.connection.execute(
-            "SELECT i.code FROM answer a JOIN observation o ON o.id = a.id"
+            "SELECT i.code, d.readers FROM answer a JOIN observation o ON o.id = a.id"
             " JOIN field_of_a_sequence s ON s.id = o.field_of_a_sequence"
+            " JOIN observation_field d ON d.id = s.field"
             " JOIN individual i ON i.id = o.named_individual"
             " WHERE a.classified_by = ? AND s.track = ? AND a.state = ?"
             " ORDER BY o.classification_timestamp DESC, a.id DESC LIMIT 1",
             (str(annotator), str(track), AnswerState.CURRENT.value),
         ).fetchone()
-        return None if row is None or row[0] is None else str(row[0])
+        if row is None or row[0] is None:
+            return None
+        admitted = may_answer(FieldReaders(str(row[1])), self._roles_of(annotator))
+        return str(row[0]) if admitted else None
 
     def _blind_for(self, annotator: PersonId, sequence: SequenceId) -> bool:
         """Tell whether the batch that gives her the sequence hides the models' proposals.
@@ -13493,26 +13512,22 @@ class Annotation:
             for text in texts
         ]
 
-    def _closing_reason(
-        self, a_assignment: BatchAssignment, freeings: list[tuple[object, ...]]
-    ) -> str | None:
-        """Give the reason of the closing, or of the latest freeing of the batch (A201, A233)."""
+    def _closing_reason(self, a_assignment: BatchAssignment) -> str | None:
+        """Give the reason of the cancellation or of the closing of the assignment (A201)."""
         connection = self._own.connection
         if a_assignment.batch_cancelled:
             row = connection.execute(
                 "SELECT cancel_reason FROM batch WHERE id = ?", (str(a_assignment.batch),)
             ).fetchone()
-            return None if row is None or row[0] is None else str(row[0])
-        row = connection.execute(
-            "SELECT COALESCE(r.reason, c.reason, h.reason) FROM assignment_closing x"
-            " LEFT JOIN reassignment r ON r.id = x.id LEFT JOIN cancellation c ON c.id = x.id"
-            " LEFT JOIN hand_back h ON h.id = x.id WHERE x.assignment = ?"
-            " ORDER BY x.closed_at DESC",
-            (str(a_assignment.id),),
-        ).fetchone()
-        if row is not None and row[0] is not None:
-            return str(row[0])
-        return str(freeings[0][0]) if freeings and freeings[0][0] is not None else None
+        else:
+            row = connection.execute(
+                "SELECT COALESCE(r.reason, c.reason, h.reason) FROM assignment_closing x"
+                " LEFT JOIN reassignment r ON r.id = x.id LEFT JOIN cancellation c ON c.id = x.id"
+                " LEFT JOIN hand_back h ON h.id = x.id WHERE x.assignment = ?"
+                " ORDER BY x.closed_at DESC",
+                (str(a_assignment.id),),
+            ).fetchone()
+        return None if row is None or row[0] is None else str(row[0])
 
     def _answers_on(
         self, a_assignment: BatchAssignment, discarded_fields: set[ObservationFieldId]

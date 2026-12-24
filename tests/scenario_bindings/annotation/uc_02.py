@@ -74,9 +74,12 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import Record
 from tests.acceptance.steps.scenario import PENDING, Step
+from tests.scenario_bindings.annotation import uc_02_changes, uc_02_offline
+from tests.scenario_bindings.annotation.uc_02_changes import ChangeSteps
 from tests.scenario_bindings.annotation.uc_02_complete import SEQUENCES, CompleteSteps
 from tests.scenario_bindings.annotation.uc_02_following import FollowingSteps
 from tests.scenario_bindings.annotation.uc_02_guide import GuideSteps
+from tests.scenario_bindings.annotation.uc_02_offline import OfflineSteps
 from tests.scenario_bindings.annotation.uc_02_proposals import ProposalSteps
 from tests.scenario_bindings.annotation.uc_02_ranks import RankSteps
 from tests.scenario_bindings.annotation.uc_02_recompute import RecomputeSteps
@@ -88,6 +91,7 @@ from tests.support.annotation import PartitionWorld, wording_of
 from tests.support.annotation_founding import founding_record
 from tests.support.answers import START, AnswerScene, given_value, unseen
 from tests.support.consensus import FakeExperts
+from tests.support.coordinators import FakeCoordinators
 from tests.support.media_beside import snapshot_of
 
 _BAND: Final = HeightBand(from_metres=3500, to_metres=4000)
@@ -110,7 +114,14 @@ _MINE: Final = frozenset(
         "V19",
         "V20",
         "E1",
+        "E3",
+        "E4",
         "E5",
+        "E9",
+        "E10",
+        "E11",
+        "E13",
+        "E15",
         "E8",
         "E12",
         "E14",
@@ -125,7 +136,14 @@ _CONNECT_TIME: Final = dt.datetime(2030, 1, 8, 12, 0, tzinfo=dt.UTC)
 _AN_HOUR: Final = dt.timedelta(hours=1)
 # The batch of the main flow holds the answered sequence and the 105 left after it (UC-02 main.4),
 # and V11's batch holds the clip and one sequence after it (UC-02 V11.1).
-_SEQUENCES: Final = {"main": 106, "V11": 2, "V19": SEQUENCES, **REPAIR_SEQUENCES}
+_SEQUENCES: Final = {
+    "main": 106,
+    "V11": 2,
+    "V19": SEQUENCES,
+    **REPAIR_SEQUENCES,
+    **uc_02_changes.SIZES,
+    **uc_02_offline.SIZES,
+}
 _DEFINITION: Final = "Se desplaza paso a paso, sin prisa"
 """The invented one-line definition of the behaviour «Camina» (UC-02 main.2)."""
 # The extra fields that a background names, with the Camtrap DP column each fills (D-083).
@@ -177,6 +195,7 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
     folder: Path | None = None
     stack: ExitStack | None = None
     experts: FakeExperts = field(default_factory=FakeExperts)
+    coordinators: FakeCoordinators = field(default_factory=FakeCoordinators)
     guides: GuideSteps = field(init=False)
     stretch: StretchSteps = field(init=False)
     following: FollowingSteps = field(init=False)
@@ -185,6 +204,8 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
     repair: RepairSteps = field(init=False)
     ranks: RankSteps = field(init=False)
     recompute: RecomputeSteps = field(init=False)
+    changes: ChangeSteps = field(init=False)
+    offline: OfflineSteps = field(init=False)
 
     def __post_init__(self) -> None:
         """Make the steps of the flows that have a module of their own, over this world."""
@@ -196,6 +217,8 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
         self.stretch = StretchSteps(self)
         self.following = FollowingSteps(self)
         self.ranks = RankSteps(self, self.experts)
+        self.changes = ChangeSteps(self)
+        self.offline = OfflineSteps(self, self.changes)
 
     @classmethod
     @contextmanager
@@ -208,10 +231,13 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
         Yields:
             The world.
         """
-        experts = FakeExperts()
+        experts, coordinators = FakeExperts(), FakeCoordinators()
         experts.grant(Role.EXPERT, START)
-        with PartitionWorld.open(folder, experts=experts) as world, ExitStack() as stack:
-            yield cls(world, folder=folder, stack=stack, experts=experts)
+        with (
+            PartitionWorld.open(folder, experts=experts, coordinators=coordinators) as world,
+            ExitStack() as stack,
+        ):
+            yield cls(world, folder=folder, stack=stack, experts=experts, coordinators=coordinators)
 
     @property
     def _scene(self) -> AnswerScene:
@@ -270,6 +296,8 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
         """
         _refuse_other_flows(step)
         parts = (
+            self.changes,
+            self.offline,
             self.complete,
             self.repair,
             self.proposals,
@@ -321,6 +349,9 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
     def _identify(self, step: Step) -> None:
         assert self.folder is not None, "the world opens in a folder of the scenario's own"
         held, media = self.repair.open_media(step.flow, self.folder)
+        if step.flow in uc_02_changes.ON_THE_LAPTOP:
+            assert self.stack is not None
+            held = self.changes.open_laptop(self.stack, self.folder, step.flow)
         self.scene = AnswerScene.take(
             self.world, sequences=_SEQUENCES.get(step.flow, 1), held=held, media=media
         )
@@ -517,6 +548,8 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
         """
         _refuse_other_flows(step)
         parts = (
+            self.changes,
+            self.offline,
             self.complete,
             self.repair,
             self.guides,
@@ -713,6 +746,8 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
         """
         _refuse_other_flows(step)
         for steps in (
+            self.changes,
+            self.offline,
             self.complete,
             self.guides,
             self.stretch,

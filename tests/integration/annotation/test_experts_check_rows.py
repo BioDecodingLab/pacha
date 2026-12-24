@@ -32,7 +32,7 @@ from pacha.shared_kernel.values import ArrivalKey
 from tests.support.annotation_records import created_field
 from tests.support.bus import stamp_at
 from tests.support.consensus import FakeExperts
-from tests.support.experts_check_scene import CheckComputer, CheckRecords
+from tests.support.experts_check_scene import ANNOTATORS, CheckComputer, CheckRecords
 
 SEX, LIFE_STAGE, KIND = "Sexo", "Etapa de desarrollo", "Tipo de observación"
 FIRST, SECOND, THIRD, FOURTH, FIFTH = (SequenceId(uuid.UUID(int=n)) for n in range(501, 506))
@@ -258,6 +258,11 @@ def test_a_lifted_restriction_brings_the_field_back_into_the_check(tmp_path: Pat
         open_to_all = records.restriction(sex, FieldReaders.EVERY_MEMBER)
         kept = records.restriction(sex, FieldReaders.COORDINATORS_ONLY, after=open_to_all)
         computer.land(open_to_all, kept)
+        # Only an answer from a person who may answer the restricted field counts (UC-02 E15),
+        # so the three who answer it are coordinators too.
+        for person in ANNOTATORS:
+            computer.world.people.give(person, Role.ANNOTATOR, Role.COORDINATOR)
+        computer.world.people.organisation = records.organisation
         for sequence in (FIRST, SECOND):
             computer.make_final(records, sequence, SEX)
         # The third sequence is Final only while the restriction leaves its open field out.

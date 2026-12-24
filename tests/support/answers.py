@@ -8,12 +8,14 @@ tests/unit/annotation/test_first_answers.py covers; a seeded row spares the othe
 """
 
 import datetime as dt
+import json
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final, Self
 
 from pacha.annotation.domain import Answer, SequenceFacts
+from pacha.annotation.field_reads import FieldReads
 from pacha.annotation.sequence_fields import field_identifier
 from pacha.shared_kernel.dtos import BehaviourSpanView, FieldAnswer, SequenceAnswer, TrackAnswer
 from pacha.shared_kernel.enumerations import AnswerKind, AnswerOrigin, Role
@@ -35,6 +37,7 @@ from pacha.shared_kernel.identifiers import (
     SurveyId,
     TrackId,
 )
+from pacha.shared_kernel.records import new_record_id
 from tests.support.annotation import SEEDED_ARRIVAL, PartitionWorld, wording_of
 from tests.support.take import Offer, Scene
 
@@ -512,6 +515,26 @@ def written_at(made_at: dt.datetime, *, number: int) -> Answer:
         accepted_from=frozenset(),
         holds_people=False,
     )
+
+
+def give_field_record(world: PartitionWorld, field: ObservationFieldId) -> None:
+    """Give a seeded field the version that created it, which every member reads.
+
+    A field of an organisation comes from a record of its own, which a restriction supersedes
+    (D-265, D-580), and the version's arrival tells which readers the field had when.
+
+    Args:
+        world: The wired module, which holds the seeded field.
+        field: The field.
+    """
+    with world.own.transaction() as connection:
+        seeded = FieldReads(connection).find(field)
+        assert seeded is not None, "the field is seeded before its record"
+        connection.execute(
+            "INSERT INTO field_version (id, entity, record_type, number, supersedes, body,"
+            " arrived_stamp, counts) VALUES (?, ?, 'ObservationField', 1, NULL, ?, ?, 1)",
+            (str(new_record_id(START)), str(field), json.dumps(seeded.body()), SEEDED_ARRIVAL),
+        )
 
 
 def give_facts(world: PartitionWorld, sequences: Sequence[SequenceId]) -> None:
