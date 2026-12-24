@@ -4161,11 +4161,11 @@ class PendingWorkView(ReadOnlyView):
 
 
 class StoreRoomView(ReadOnlyView):
-    """Synchronisation and membership's view of whether the cloud store takes the writes.
+    """Synchronisation and membership's view of whether the cloud store takes writes and answers.
 
-    The local API's enforcement point reads it before every act. While the store refuses writes
-    or counts as full, the point refuses every command that the table of acts ``STORE_ACTS`` does
-    not let through, and saves nothing for it (D-594, D-891, D-1057).
+    The local API's enforcement point reads it before every act. While the store refuses writes,
+    counts as full or does not answer, the point refuses every act that the table of acts
+    ``STORE_ACTS`` does not let through, and saves nothing for it (CE-4, D-594, D-891, D-1057).
     """
 
     def writes(self) -> StoreWrites:
@@ -4176,6 +4176,20 @@ class StoreRoomView(ReadOnlyView):
         """
         rows = self._owner_file.rows('SELECT "writes" FROM "store_room"')
         return StoreWrites.ACCEPTED if not rows else StoreWrites(str(rows[0][0]))
+
+    def answers(self, key: ComputerKeyId) -> bool:
+        """Tell whether the cloud store answered the last exchange of a key (CE-4, D-583).
+
+        Args:
+            key: This computer's key in force.
+
+        Returns:
+            False once an exchange of the key met a store that does not answer, until a later one
+            finds that it does; True before the key's first exchange.
+        """
+        return not self._owner_file.rows(
+            'SELECT 1 FROM "store_silence" WHERE "computer_key" = ?', (key,)
+        )
 
 
 # The acts of one author and one arrival stamp that a coordinator may count, asked by one of them.

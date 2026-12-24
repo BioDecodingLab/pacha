@@ -396,6 +396,18 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             optional("items_high_since", "TEXT", "Optional[DateTime] (D-890): told"),
         ),
     ),
+    # Each computer finds a silent store at its own exchanges, so no record gives the row, and no
+    # replay clears it.
+    Addition(
+        "store_silence",
+        "CE-4 and D-370: the enforcement point reads whether the cloud store answered",
+        (
+            required("id", "INTEGER", "int: always 1, since a computer has one store"),
+            # Only an exchange of the same key ends the silence, so the row counts for no other
+            # key (UC-10 E12).
+            required("computer_key", "TEXT", "ComputerKeyId: the key whose exchange met it"),
+        ),
+    ),
     # The first act in arrival order that admits experts and specialists to a field and that
     # Annotation counts names the computer that makes the third folder. The rows stay through a
     # replay, so that computer makes the folder once (C52 of D-1079).

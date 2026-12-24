@@ -17,7 +17,8 @@ A failure of the cloud store ends the exchange without an error for the caller, 
 keeps its outcome: the records still wait in the outbox, and the next exchange sends them whole
 (D-590, D-591). A store that refuses the computer or is full ends the exchange in the same way.
 ``RoomWatch`` reads the store's room before the exchange sends and keeps the state that the local
-API's enforcement point reads (D-594). Next, the exchange makes the third folder when this
+API's enforcement point reads (D-594). ``StoreSilence`` keeps whether the store answered, which the
+point reads too (CE-4). Next, the exchange makes the third folder when this
 computer signed the first act that admits experts and specialists to a field
 (``restricted_fields``, D-955). The exchange then writes the answer copies that a change of a
 field's readers asks for, and sends them before an act that takes readers away (``answer_moves``,
@@ -95,6 +96,7 @@ from pacha.synchronisation.restricted_fields import ThirdFolderMaker
 from pacha.synchronisation.room_watch import RoomWatch
 from pacha.synchronisation.schedule import ExchangePolicy
 from pacha.synchronisation.shared_folder_watch import SharedFolderWatch
+from pacha.synchronisation.store_silence import StoreSilence, is_silence
 from pacha.synchronisation.witnesses import Witnessing
 
 _KEY_PREFIX = 16
@@ -107,6 +109,7 @@ class _Tally:
 
     ``held_back`` names the records that the last send left in the outbox (``AnswerMover``), and
     ``blanked`` counts the records that lost their body before the modules ran (``Blankings``).
+    ``silent`` tells whether the store stopped answering (``StoreSilence``).
     """
 
     sent_files: int = 0
@@ -114,6 +117,7 @@ class _Tally:
     received: Received = field(default_factory=Received)
     held_back: frozenset[RecordId] = frozenset()
     blanked: int = 0
+    silent: bool = False
 
 
 class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange shares each service with its two halves.
@@ -134,6 +138,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         bus: RecordBus,
         work: BackgroundWork,
         clock: TrustedClock,
+        silence: StoreSilence,
         policy: ExchangePolicy | None = None,
         room: RoomWatch | None = None,
         findings: FileFindings | None = None,
@@ -167,6 +172,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             bus: The event bus, which hands the arrived records to the modules (D-1056).
             work: The list of background work, kept by the Desktop shell (D-1059).
             clock: The trusted clock (D-371).
+            silence: Where the exchange keeps whether the store answered it (CE-4).
             policy: The intervals of the exchange; the intervals of D-583 when None.
             room: The watch over the store's room; None sends every record and keeps no state.
             findings: The notices of the files that failed the arrival check; None tells no one.
@@ -203,6 +209,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         self._bus = bus
         self._work = work
         self._clock = clock
+        self._silence = silence
         self._policy = ExchangePolicy() if policy is None else policy
         self._room = room
         self._findings = findings
@@ -297,7 +304,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             # leaves it marked for the next exchange (D-590, D-891, UC-10 E13).
             self._listing.settle(received.changed - still_altered)
         except CloudStoreError as error:
-            outcome, reason = _outcome_of(error, reached=reached), str(error)
+            outcome, reason = _ended_by(error, tally, reached=reached)
         # A file judged here may change the arrival order without a new record: a copy that
         # reuses an identifier joins it, and an earlier copy vacates the place of a later one.
         # Every subscriber must hear of both (UC-10 E17.2, C52 of D-1079).
@@ -326,7 +333,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         # exchange as well, since an extra access must leave at once (D-877).
         if self._access is not None:
             self._access.run(member)
-        outcome, reason = self._watch_bundles(member, (outcome, reason))
+        outcome, reason = self._watch_bundles(member, tally, (outcome, reason))
         self._tell(
             member=member,
             progress=progress,
@@ -517,7 +524,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         except CloudStoreError as error:
             # The exchange reached the store before this send, so a lost connection stops the send
             # halfway.
-            return _outcome_of(error, reached=True), str(error)
+            return _ended_by(error, tally, reached=True)
         return ended
 
     def _mend(self, member: PersonId, received: Received, tally: _Tally) -> frozenset[str]:
@@ -595,7 +602,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         return self._send_again(started, tally, ended)
 
     def _watch_bundles(
-        self, member: PersonId, ended: tuple[ExchangeOutcome, str | None]
+        self, member: PersonId, tally: _Tally, ended: tuple[ExchangeOutcome, str | None]
     ) -> tuple[ExchangeOutcome, str | None]:
         """Tell a coordinator of each bundle that no longer matches, once the exchange completed.
 
@@ -608,7 +615,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         except CloudStoreError as error:
             # The exchange reached the store before the watch, so a lost connection stops it
             # halfway (UC-10 E2.1).
-            return _outcome_of(error, reached=True), str(error)
+            return _ended_by(error, tally, reached=True)
         return ended
 
     def _drop_stored_records(self, tally: _Tally) -> None:
@@ -636,6 +643,10 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         """Raise when the store holds a file of this computer's key that it did not send."""
         found = self._files_of_key()
         if not self._outbox.remembers_sending(found):
+            # The store has just listed its files. Without this line, a silence that an earlier
+            # exchange kept would also refuse the new key that this computer must now ask for,
+            # and no exchange could end the silence before that (UC-10 E12, CE-4).
+            self._silence.keep(silent=False)
             message = (
                 "the cloud store holds a record file of this computer's key that this computer "
                 "does not remember sending"
@@ -742,6 +753,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         ended: tuple[ExchangeOutcome, str | None],
     ) -> None:
         outcome, reason = ended
+        self._silence.keep(silent=tally.silent)
         self._store.log(
             ExchangeEntry(
                 key=self._computer.key,
@@ -808,6 +820,18 @@ def _every_file(records: Sequence[Record]) -> bool:
     # Without a watch over the room, the repair uploads every held file that the store lost.
     del records
     return True
+
+
+def _ended_by(
+    error: CloudStoreError, tally: _Tally, *, reached: bool
+) -> tuple[ExchangeOutcome, str]:
+    """Give the outcome and reason of an exchange that the store ended, and tally a silence.
+
+    A failed exchange may still remove a misplaced copy and send again, so it may fail twice. The
+    last failure then says whether the store is silent, because it is the newer finding.
+    """
+    tally.silent = is_silence(error)
+    return _outcome_of(error, reached=reached), str(error)
 
 
 def _outcome_of(error: CloudStoreError, *, reached: bool) -> ExchangeOutcome:

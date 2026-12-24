@@ -150,8 +150,8 @@ class UnavailableRefusal(FrozenModel):
             - ``CoreNotStarted``: the application runs without a core.
             - ``TrustedTimeUnknown``: the act must date something and no source states the
               trusted time, as before this computer joins an organisation (D-371).
-            - ``CloudStoreUnavailable``: the cloud store does not answer, so the act cannot be
-              recorded (B1 of create_person, sign_up and update_person).
+            - ``CloudStoreUnavailable``: the cloud store does not answer, so an act that needs
+              it saves nothing (CE-4, the table of acts ``STORE_ACTS``).
             - ``SecureStoreUnavailable``: the operating system's secure store refuses to keep,
               give or forget a key (D-885) or the Epicollect5 client app (D-677).
             - ``EpicollectUnavailable``: Epicollect5 refuses the client app or does not

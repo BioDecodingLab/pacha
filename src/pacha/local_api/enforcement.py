@@ -11,18 +11,26 @@ before it saves anything, every command that the table of acts ``STORE_ACTS`` do
 through. Answers, messages, the acts of the reserve and the acts without a record still save, and
 queries still answer. Synchronisation and membership owns that table, and the point reads the
 store's state through the module's view (D-594, D-891, D-1057).
+
+While the store does not answer, the point refuses in the same way each operation that needs the
+store, an act of the reserve and the query of offered batches included (CE-4). The point reads how
+the last exchange of this computer's key ended and asks the store nothing itself, so no act holds
+the window while the store is silent.
 """
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Final, Protocol
 
+from pacha.local_api.key_in_force import KeyRead
 from pacha.shared_kernel.enumerations import Role, StoreWrites
 from pacha.shared_kernel.identifiers import PersonId
+from pacha.shared_kernel.views import StoreRoomView
 from pacha.synchronisation.domain import RoleMatrix
-from pacha.synchronisation.store_room import refuses_while
+from pacha.synchronisation.ports import CloudStoreUnreachableError
+from pacha.synchronisation.store_room import refuses_while, refuses_while_silent
 
 if TYPE_CHECKING:
     from collections.abc import Set as AbstractSet
@@ -57,7 +65,7 @@ class CloudNeeded(Exception):  # noqa: N818  # The window shows the Spanish text
 
 
 class StoreState(Protocol):
-    """Gives whether the cloud store takes this computer's writes; StoreRoomView serves it."""
+    """Gives whether the cloud store answers and takes writes; ThisComputersStore serves it."""
 
     def writes(self) -> StoreWrites:
         """Read the state that this computer's last exchange found.
@@ -65,6 +73,53 @@ class StoreState(Protocol):
         Returns:
             The state.
         """
+
+    def answers(self) -> bool:
+        """Tell whether the store answered this computer's last exchange.
+
+        Returns:
+            False while the store does not answer.
+        """
+
+
+class ThisComputersStore(StoreState):
+    """The cloud store's state as the exchanges of this computer's key in force found it.
+
+    Only an exchange ends a silence, and no exchange runs without the computer's key. On a computer
+    whose key is gone, such as a copied data folder on another computer, a silence that still
+    counted would never end, and the point would refuse the act that makes the new key (UC-10
+    E12). No silence therefore counts there, and one of an earlier key does not count for the new
+    one, whose first exchange finds out anew.
+    """
+
+    def __init__(self, room: StoreRoomView, key: Callable[[], KeyRead]) -> None:
+        """Keep where the state and the key are read.
+
+        Args:
+            room: The view of what the exchanges kept in Synchronisation and membership's file.
+            key: Gives what the core last read of this computer's key.
+        """
+        self._room = room
+        self._key = key
+
+    def writes(self) -> StoreWrites:
+        """Read the state of the writes that this computer's last exchange found.
+
+        Returns:
+            The state.
+        """
+        return self._room.writes()
+
+    def answers(self) -> bool:
+        """Tell whether the store answered the last exchange of the key in force.
+
+        Returns:
+            False while a silence of that key lasts; True before its first exchange, without a key
+            and while the secure store gives none, whose acts meet the secure store's own refusal
+            (D-885).
+        """
+        key = self._key()
+        return not isinstance(key, str) or self._room.answers(key)
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,10 +229,16 @@ class EnforcementPoint:
             ActOutsideRole: When the act asks for a role that the actor does not hold in force.
             CloudNeeded: When the store refuses writes or counts as full and the table of acts
                 ``STORE_ACTS`` does not let the command through (D-594, D-891).
+            CloudStoreUnreachableError: When the store did not answer the last exchange and the
+                act needs it (CE-4).
         """
         self._admit_role(action, actor)
         if self._store is None:
             return
+        # The silence comes first, since what the store said of its room before it is out of date.
+        if refuses_while_silent(action) and not self._store.answers():
+            message = f"{action} needs the cloud store, which did not answer the last exchange"
+            raise CloudStoreUnreachableError(message)
         writes = self._store.writes()
         if refuses_while(writes, action, arguments):
             raise CloudNeeded(action, writes)

@@ -55,7 +55,7 @@ from tests.support.exchange_world import (
 )
 from tests.support.misplaced_copy import copies_of
 from tests.support.moved_answers import FOLDERS, FieldMoves, FieldRows, KindPlan
-from tests.support.store_room import grant_role
+from tests.support.store_room import answers_of, grant_role
 from tests.support.synchronisation import FakeNotary
 
 _REQUEST: Final = SynchronisationTrigger.REQUEST
@@ -786,10 +786,13 @@ def test_a_store_that_fails_during_the_second_send_leaves_the_answer_to_the_next
         _fail_in(patch, group.world, "write_file", _COORDINATORS)
         group.exchange(greta)
     ended = greta.store.last_outcome(greta.key)
+    answered = answers_of(greta.folder, greta.key)
     sent_before = [record.identifier for _, record, _ in group.sent()]
     group.exchange(greta)
 
     assert (ended, sent_before) == (ExchangeOutcome.STOPPED, [act.identifier])
+    # The store fell silent during the second send, so an act that needs it is refused (CE-4).
+    assert not answered
     assert answer.identifier in {record.identifier for _, record, _ in group.sent()}
     assert greta.store.last_outcome(greta.key) is ExchangeOutcome.COMPLETED
 

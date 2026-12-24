@@ -43,7 +43,7 @@ from tests.support.exchange_world import SHARED
 from tests.support.founded_upload import FoundedUploader, founded_uploader
 from tests.support.media_upload import FakeMediaFiles, InlineApart
 from tests.support.network_drive import FakeNetworkDrives
-from tests.support.store_room import ROOMY, FakeRoom, writes_of
+from tests.support.store_room import ROOMY, FakeRoom, answers_of, keep_silence, writes_of
 from tests.support.synchronisation import FakeCloudStore
 
 
@@ -85,11 +85,15 @@ def _exchange(computer: _Computer) -> ExchangeOutcome:
     return ExchangeOutcome(outcome)
 
 
-def _has_lost_access(computer: _Computer, folder: Path) -> bool:
+def _key_of(computer: _Computer) -> ComputerKeyId:
     (key,) = computer.own.connection.execute(
         'SELECT "computer_key" FROM "founding_record"'
     ).fetchone()
-    return _view(folder).has_lost_access(ComputerKeyId(key))
+    return ComputerKeyId(key)
+
+
+def _has_lost_access(computer: _Computer, folder: Path) -> bool:
+    return _view(folder).has_lost_access(_key_of(computer))
 
 
 def _view(folder: Path) -> ComputerView:
@@ -105,12 +109,15 @@ def test_a_refused_folder_ends_the_exchange_before_it_sends_and_takes_her_access
 ) -> None:
     waiting = computer.outbox.every_line()
     folders = set(computer.store.folders)
+    keep_silence(tmp_path, _key_of(computer))
     _withdraw(computer)
 
     outcome = _exchange(computer)
 
     assert outcome is ExchangeOutcome.REFUSED
     assert writes_of(tmp_path) is StoreWrites.REFUSED
+    # A refusal is an answer, so it ends the silence that the exchange before it met (CE-4).
+    assert answers_of(tmp_path, _key_of(computer))
     assert _has_lost_access(computer, tmp_path)
     # The failed task shows her the reason that the log keeps (UC-10 E3.1).
     (reason,) = computer.own.connection.execute("SELECT reason FROM exchange_log").fetchone()

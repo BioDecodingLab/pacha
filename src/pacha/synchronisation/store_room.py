@@ -1,4 +1,4 @@
-"""What each act does while the cloud store refuses writes or keeps only its reserve.
+"""What each act does while the cloud store refuses writes, keeps only its reserve or is silent.
 
 The cloud store may refuse this computer's writes, or fill up (UC-10 E3, D-591). PACHA leaves a
 reserve of room and of items in the store for the security and privacy acts, and counts the store
@@ -12,13 +12,19 @@ writes or counts as full, the following holds (D-594):
 - Every other command says that it needs the cloud and saves nothing.
 - Every query answers, so reading goes on.
 
-The local API's enforcement point asks ``refuses_while``, and the exchange packs only the records
-that ``goes_into_reserve`` accepts while the store counts as full, with the stamps that the files
-of these records need (``RoomWatch``). While only the reserve is left, the exchange sends only the
-local files that hold such a record. A new act enters as one row of ``STORE_ACTS`` or
-``RESERVE_RECORDS`` (C13 of D-1066).
+While the store is silent, that is, does not answer, an operation whose contract needs the store
+says so and saves nothing, and so does every act of the reserve (CE-4). Answers and messages save
+here too, and so does an import, whose records wait in the outbox.
+
+The local API's enforcement point asks ``refuses_while`` and ``refuses_while_silent``, and the
+exchange packs only the records that ``goes_into_reserve`` accepts while the store counts as full,
+with the stamps that the files of these records need (``RoomWatch``). While only the reserve is
+left, the exchange sends only the local files that hold such a record. A new act enters as one row
+of ``_WHILE_STORE_REFUSES`` or ``RESERVE_RECORDS``, and tools/silent_store writes the rows of a
+silent store (C13 of D-1066).
 """
 
+import dataclasses
 import datetime as dt
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -30,6 +36,8 @@ from pacha.shared_kernel.dtos import PersonChanges
 from pacha.shared_kernel.enumerations import FieldReaders, PersonStatus, StoreWrites
 from pacha.shared_kernel.records import Record
 from pacha.synchronisation.room_ports import Room
+from pacha.synchronisation.silent_store_acts import SILENT_STORE_ACTS
+from pacha.synchronisation.store_silence import ActWhileStoreSilent
 
 QUERY_PREFIXES: Final = ("get_", "list_", "count_")
 """The catalog names every query with one of these prefixes, and no command (S1 of D-1061)."""
@@ -75,18 +83,22 @@ def _blanks_earlier_answers(arguments: Mapping[str, object]) -> bool:
 
 @dataclass(frozen=True, slots=True)
 class StoreAct:
-    """One command whose behaviour differs from the default while the store refuses writes.
+    """What one operation does while the store refuses writes, and while it is silent.
 
     Attributes:
-        behaviour: What the command does while its condition holds.
+        behaviour: What the operation does while the store refuses writes and the row's condition
+            holds.
         source: The use-case step or decision that gives the behaviour.
         applies: Says whether a call's arguments meet the row's condition; a call that does not
             needs the cloud.
+        while_silent: What the operation does while the store does not answer, whatever its
+            arguments; None when it runs as at any other time.
     """
 
     behaviour: ActWhileStoreRefuses
     source: str
     applies: Callable[[Mapping[str, object]], bool] = _always
+    while_silent: ActWhileStoreSilent | None = None
 
 
 _WAITS: Final = ActWhileStoreRefuses.WAITS
@@ -94,7 +106,7 @@ _RESERVE: Final = ActWhileStoreRefuses.RESERVE
 _GOES_ON: Final = ActWhileStoreRefuses.GOES_ON
 _NO_RECORD: Final = "its contract writes only rows of this computer, never a record"
 
-STORE_ACTS: Final[Mapping[str, StoreAct]] = MappingProxyType(
+_WHILE_STORE_REFUSES: Final[Mapping[str, StoreAct]] = MappingProxyType(
     {
         "record_answer": StoreAct(_WAITS, "UC-10 E3.1, D-594"),
         "record_sequence_answers": StoreAct(_WAITS, "UC-10 E3.1, D-594"),
@@ -131,9 +143,10 @@ STORE_ACTS: Final[Mapping[str, StoreAct]] = MappingProxyType(
 )
 """The commands that do not need the cloud while the store refuses writes, by operation.
 
-Every other command needs the cloud. Erasing a medium with «Borrar el archivo» is an act of the
-reserve too, and its task adds its row here, since the catalog holds no operation for it yet. The
-exchange signs a ``RecordBlanking`` by itself, so that act has no command and no row.
+Every other command needs the cloud. ``STORE_ACTS`` joins these rows with those of a silent store.
+Erasing a medium with «Borrar el archivo» is an act of the reserve too, and its task adds its row
+here, since the catalog holds no operation for it yet. The exchange signs a ``RecordBlanking`` by
+itself, so that act has no command and no row.
 
 ``RESERVE_RECORDS`` already takes ``BlankingAct``, so only «Borrar el archivo» adds a row there
 too.
@@ -150,6 +163,42 @@ def is_query(operation: str) -> bool:
         True for a query, whose name starts with get_, list_ or count_.
     """
     return operation.startswith(QUERY_PREFIXES)
+
+
+# What the kind of an act while the store refuses writes decides for a silent store, whatever the
+# act's contract says. CE-4 and D-370 let every answer wait, so the decision wins over the contract
+# of ``record_individual_answer``, which says that the act cannot be recorded. The reserve is room
+# in a store that is full, so its acts need a store that answers; the contract of
+# ``erase_message_text`` names no failure of the store.
+_SILENT_WHATEVER_THE_CONTRACT: Final[Mapping[ActWhileStoreRefuses, ActWhileStoreSilent]] = (
+    MappingProxyType(
+        {
+            ActWhileStoreRefuses.WAITS: ActWhileStoreSilent.WAITS,
+            ActWhileStoreRefuses.RESERVE: ActWhileStoreSilent.REFUSES,
+        }
+    )
+)
+
+_QUERY: Final = StoreAct(_GOES_ON, "D-594: a query saves nothing, so reading goes on")
+_OTHER_COMMAND: Final = StoreAct(
+    ActWhileStoreRefuses.NEEDS_THE_CLOUD, "CE-4, D-594: every other act needs the cloud"
+)
+
+
+def _joined(operation: str) -> StoreAct:
+    """Join the two rows of an operation, for a store that refuses writes and for a silent one."""
+    default = _QUERY if is_query(operation) else _OTHER_COMMAND
+    row = _WHILE_STORE_REFUSES.get(operation, default)
+    silent = _SILENT_WHATEVER_THE_CONTRACT.get(row.behaviour, SILENT_STORE_ACTS.get(operation))
+    return dataclasses.replace(row, while_silent=silent)
+
+
+STORE_ACTS: Final[Mapping[str, StoreAct]] = MappingProxyType(
+    {name: _joined(name) for name in sorted({*_WHILE_STORE_REFUSES, *SILENT_STORE_ACTS})}
+)
+"""What each operation does while the store takes no writes, by operation: the one table that the
+enforcement point reads. A command without a row needs the cloud while the store refuses writes, and
+an operation without a row runs while the store is silent."""
 
 
 def act_while_store_refuses(
@@ -184,6 +233,21 @@ def refuses_while(writes: StoreWrites, operation: str, arguments: Mapping[str, o
     if writes is StoreWrites.ACCEPTED or is_query(operation):
         return False
     return act_while_store_refuses(operation, arguments) is ActWhileStoreRefuses.NEEDS_THE_CLOUD
+
+
+def refuses_while_silent(operation: str) -> bool:
+    """Tell whether a call must say that the cloud store does not answer and save nothing (CE-4).
+
+    Args:
+        operation: The catalog's name of the operation.
+
+    Returns:
+        True for each operation whose contract needs the store, a query that offers batches
+        included, and for each act of the reserve; False for the acts that wait, the queries that
+        answer and every operation without a row.
+    """
+    row = STORE_ACTS.get(operation)
+    return row is not None and row.while_silent is ActWhileStoreSilent.REFUSES
 
 
 def _removes_role(record: Record) -> bool:

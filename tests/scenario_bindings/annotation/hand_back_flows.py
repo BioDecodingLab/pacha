@@ -108,14 +108,19 @@ class HandBackMain:  # pylint: disable=too-many-instance-attributes  # One world
                 connection.execute("UPDATE batch SET code = ?", (holds["code"],))
             self.world.media.local[self.scene.act.offer.batch] = SPACE
         elif (answers := _ANSWERS.fullmatch(text)) is not None:
-            self._answer_and_set_aside(
+            self.answer_and_set_aside(
                 int(answers["open"]) - 1, int(answers["first"]) - 1, int(answers["second"]) - 1
             )
         else:
             self._unknown(step)
 
-    def _answer_and_set_aside(self, window: int, *aside: int) -> None:
-        """Seed an answer on every sequence but the open one and the two that she set aside."""
+    def answer_and_set_aside(self, window: int, *aside: int) -> None:
+        """Seed an answer on every sequence but the open one and those that she set aside.
+
+        Args:
+            window: The place of the sequence open in her window, from 0.
+            *aside: The places of the sequences that she set aside, from 0.
+        """
         sequences = self.scene.act.offer.sequences
         for place, sequence in enumerate(sequences):
             if place not in {window, *aside}:
@@ -139,7 +144,7 @@ class HandBackMain:  # pylint: disable=too-many-instance-attributes  # One world
         """
         service, holder, assignment = self.world.service, self.scene.holder, self.scene.assignment
         if _ASKS.fullmatch(step.text) is not None:
-            self.preview = service.get_hand_back_preview(holder, assignment)
+            self.ask()
         elif _ANOTHER.fullmatch(step.text) is not None:
             self.preview = service.get_hand_back_preview(holder, assignment)
             self.written = len(self.world.outbox.appended)
@@ -155,11 +160,23 @@ class HandBackMain:  # pylint: disable=too-many-instance-attributes  # One world
             )
             self.scene.act.land()
         elif _GIVES.fullmatch(step.text) is not None:
-            self.written = len(self.world.outbox.appended)
-            service.hand_back_assignment(holder, assignment, HandBackReason.NO_TIME, None)
-            self.scene.act.land()
+            self.hand_back()
         else:
             self._unknown(step)
+
+    def ask(self) -> None:
+        """Let her ask to hand back the batch, which shows her the preview."""
+        self.preview = self.world.service.get_hand_back_preview(
+            self.scene.holder, self.scene.assignment
+        )
+
+    def hand_back(self) -> None:
+        """Let her hand the batch back for lack of time, and land her record."""
+        self.written = len(self.world.outbox.appended)
+        self.world.service.hand_back_assignment(
+            self.scene.holder, self.scene.assignment, HandBackReason.NO_TIME, None
+        )
+        self.scene.act.land()
 
     def then(self, step: Step) -> bool:
         """Tell whether what a Then step states holds, reading the state through rows only.
@@ -173,7 +190,7 @@ class HandBackMain:  # pylint: disable=too-many-instance-attributes  # One world
         checks: list[tuple[re.Pattern[str], Callable[[re.Match[str]], bool]]] = [
             (_ANSWERED, lambda m: self._preview().answered == int(m["done"])),
             (_NOT_COUNTED, self._work_does_not_count),
-            (_CLOSED, lambda _: self._closed_as_handed_back()),
+            (_CLOSED, lambda _: self.closed_as_handed_back()),
             (_UNCHANGED, lambda m: self._answers_kept(int(m["done"]))),
         ]
         for pattern, check in checks:
@@ -228,7 +245,8 @@ class HandBackMain:  # pylint: disable=too-many-instance-attributes  # One world
             sequences[int(shown["second"]) - 1],
         )
 
-    def _closed_as_handed_back(self) -> bool:
+    def closed_as_handed_back(self) -> bool:
+        """Tell whether the hand-back closed her assignment with the reason she gave."""
         result = self._result()
         closing = self.world.service.get_assignment_closing(
             self.scene.holder, self.scene.assignment

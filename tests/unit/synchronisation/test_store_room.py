@@ -1,8 +1,9 @@
-"""The rule that decides which acts save while the cloud store refuses writes (D-594, D-891).
+"""The rule that decides which acts save while the store refuses writes or is silent (CE-4, D-594).
 
 The tests read the table of acts, the room's boundaries around the reserve, the count's timing
 and rclone's replies of each storage. A property runs every operation of the catalog through the
-rule in every state of the store.
+rule in every state of the store. The test of every operation over a silent store runs through the
+enforcement point, in tests/unit/local_api/test_enforcement.py.
 """
 
 import datetime as dt
@@ -27,6 +28,7 @@ from pacha.synchronisation.ports import (
     CloudStoreRefusedError,
 )
 from pacha.synchronisation.room_ports import Room
+from pacha.synchronisation.silent_store_acts import SILENT_STORE_ACTS
 from pacha.synchronisation.store_room import (
     STORE_ACTS,
     ActWhileStoreRefuses,
@@ -35,7 +37,9 @@ from pacha.synchronisation.store_room import (
     goes_into_reserve,
     is_query,
     refuses_while,
+    refuses_while_silent,
 )
+from pacha.synchronisation.store_silence import ActWhileStoreSilent
 from tests.support.clock import FakeClock
 from tests.support.exchange_world import PERSON
 from tests.support.people import grant_of, no_changes
@@ -118,14 +122,57 @@ def test_a_store_that_takes_no_write_refuses_exactly_the_commands_outside_the_ta
 
     # These two commands go into the reserve only for some values of their parameters.
     conditional = {"update_person", "restrict_observation_field"}
-    outside = operation not in STORE_ACTS or operation in conditional
+    row = STORE_ACTS.get(operation)
+    needs = row is None or row.behaviour is ActWhileStoreRefuses.NEEDS_THE_CLOUD
+    outside = needs or operation in conditional
     assert refused == (writes is not StoreWrites.ACCEPTED and not is_query(operation) and outside)
 
 
-def test_every_row_of_the_table_names_a_command_of_the_catalog() -> None:
-    commands = {name for name in OPERATIONS if not is_query(name)}
+def test_every_row_of_the_table_names_an_operation_of_the_catalog() -> None:
+    assert set(STORE_ACTS) <= set(OPERATIONS)
 
-    assert set(STORE_ACTS) <= commands
+
+def test_a_query_with_a_row_answers_while_the_store_refuses_writes() -> None:
+    queries = {STORE_ACTS[name].behaviour for name in STORE_ACTS if is_query(name)}
+
+    assert queries == {ActWhileStoreRefuses.GOES_ON}
+
+
+@pytest.mark.parametrize(
+    ("operation", "behaviour"),
+    [
+        ("take_batch", ActWhileStoreSilent.REFUSES),
+        ("list_offered_batches", ActWhileStoreSilent.REFUSES),
+        ("import_card", ActWhileStoreSilent.WAITS),
+        ("import_archive", ActWhileStoreSilent.WAITS),
+        ("get_medium", ActWhileStoreSilent.ANSWERS),
+        # The six acts of the reserve, which serves a full store alone. The contract of
+        # erase_message_text names no failure of the store, and the act refuses all the same.
+        ("update_person", ActWhileStoreSilent.REFUSES),
+        ("revoke_computer_key", ActWhileStoreSilent.REFUSES),
+        ("disconnect_computer", ActWhileStoreSilent.REFUSES),
+        ("erase_message_text", ActWhileStoreSilent.REFUSES),
+        ("restrict_observation_field", ActWhileStoreSilent.REFUSES),
+        ("remove_misplaced_copy", ActWhileStoreSilent.REFUSES),
+    ],
+)
+def test_each_operation_of_a_silent_store_refuses_waits_or_answers(
+    operation: str, behaviour: ActWhileStoreSilent
+) -> None:
+    assert STORE_ACTS[operation].while_silent is behaviour
+
+
+def test_an_answer_waits_while_the_store_is_silent_whatever_its_contract_says() -> None:
+    waiting = {
+        name for name, row in STORE_ACTS.items() if row.behaviour is ActWhileStoreRefuses.WAITS
+    }
+
+    # The contract of this answer alone lists the failure of an act that cannot be recorded.
+    contradicted = {
+        name for name in waiting if SILENT_STORE_ACTS.get(name) is ActWhileStoreSilent.REFUSES
+    }
+    assert contradicted == {"record_individual_answer"}
+    assert not any(refuses_while_silent(name) for name in waiting)
 
 
 def test_the_query_rule_agrees_with_the_contract_test_of_every_operation() -> None:

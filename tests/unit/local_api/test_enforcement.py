@@ -1,6 +1,7 @@
-"""Tests of the one enforcement point and of the role matrix it reads (D-190, QA-5)."""
+"""Tests of the one enforcement point: the role matrix and the store's state (D-190, CE-4)."""
 
 import logging
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Final
@@ -17,10 +18,13 @@ from pacha.local_api.enforcement import (
     RefusedAct,
 )
 from pacha.local_api.operations import catalog_operations
-from pacha.shared_kernel.enumerations import Role
+from pacha.shared_kernel.enumerations import Role, StoreWrites
 from pacha.shared_kernel.identifiers import PersonId
 from pacha.synchronisation.domain import RoleMatrix
+from pacha.synchronisation.ports import CloudStoreUnreachableError
 from pacha.synchronisation.role_matrix import ROLE_MATRIX
+from pacha.synchronisation.store_room import STORE_ACTS
+from pacha.synchronisation.store_silence import ActWhileStoreSilent
 
 PERSON: Final = PersonId(UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f607182"))
 COORDINATORS: Final = frozenset({Role.COORDINATOR})
@@ -59,9 +63,37 @@ class FakeRefusals:
         self.kept.append(refused)
 
 
+@dataclass(frozen=True)
+class FakeStore:
+    """Gives a set state of the cloud store."""
+
+    silent: bool
+    state: StoreWrites = StoreWrites.ACCEPTED
+
+    def writes(self) -> StoreWrites:
+        """Give the set state of the writes."""
+        return self.state
+
+    def answers(self) -> bool:
+        """Tell whether the store answers, as the test set."""
+        return not self.silent
+
+
 def _point(held: set[Role]) -> tuple[EnforcementPoint, FakeRoles, FakeRefusals]:
     roles, refusals = FakeRoles(held), FakeRefusals()
     return EnforcementPoint(MATRIX, roles, refusals), roles, refusals
+
+
+def _refused_for_silence(operations: Iterable[str], store: FakeStore) -> set[str]:
+    no_roles = RoleMatrix(MappingProxyType({}))
+    point = EnforcementPoint(no_roles, FakeRoles(), FakeRefusals(), store)
+    refused = set()
+    for operation in operations:
+        try:
+            point.admit(operation, PERSON)
+        except CloudStoreUnreachableError:
+            refused.add(operation)
+    return refused
 
 
 def test_an_act_without_a_row_passes_without_reading_roles() -> None:
@@ -105,6 +137,35 @@ def test_an_act_with_a_row_and_no_person_is_refused() -> None:
         point.admit("create_person", None)
 
     assert roles.reads == 0
+
+
+def test_only_a_silent_store_refuses_each_operation_that_needs_it_and_no_other() -> None:
+    # The catalog is a finite list, so the test asks for every operation of it and samples none.
+    catalog = [operation.name for operation in catalog_operations()]
+    needs = {
+        name for name, row in STORE_ACTS.items() if row.while_silent is ActWhileStoreSilent.REFUSES
+    }
+
+    assert _refused_for_silence(catalog, FakeStore(silent=True)) == needs
+    assert _refused_for_silence(catalog, FakeStore(silent=False)) == set()
+
+
+def test_a_silent_store_is_named_before_the_room_that_it_last_reported() -> None:
+    store = FakeStore(silent=True, state=StoreWrites.FULL)
+    point = EnforcementPoint(MATRIX, FakeRoles({Role.COORDINATOR}), FakeRefusals(), store)
+
+    with pytest.raises(CloudStoreUnreachableError):
+        point.admit("create_person", PERSON)
+
+
+def test_an_act_outside_a_role_is_refused_for_the_role_while_the_store_is_silent() -> None:
+    refusals = FakeRefusals()
+    point = EnforcementPoint(MATRIX, FakeRoles({Role.ANNOTATOR}), refusals, FakeStore(silent=True))
+
+    with pytest.raises(ActOutsideRole):
+        point.admit("create_person", PERSON)
+
+    assert [kept.action for kept in refusals.kept] == ["create_person"]
 
 
 @given(

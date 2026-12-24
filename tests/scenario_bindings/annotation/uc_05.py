@@ -1,12 +1,14 @@
 """The scenario binding of UC-05, Hand back a batch.
 
-Three worlds run, each in a folder of its own, and each wires the real service, outbox, bus and
+Five worlds run, each in a folder of its own, and each wires the real service, outbox, bus and
 subscriber over a file, and plays the cloud store, which receives each record that the people sign
 (tests/acceptance/steps/scenario.py):
 
 - The main flow and E3, in ``HandBackMain``: an annotator hands back a batch for lack of time, and
   the preview and the result read her answers, her open sequence and the sequences she set aside;
   in E3 another reason needs its note.
+- V1, in ``HandBackOffline``: the hand-back waits for the connection, and PACHA records nothing.
+- V3, in ``HandBackWithdrawn``: she withdraws the hand-back and finishes the open sequence first.
 - V4, in ``HandBackWorld``: PACHA hands back a specialist's review batch at her time limit. Its
   third Given has the specialist answer doubtful fields of a review batch, and this world does not
   arrange those answers, so V4 reports pending at that step.
@@ -14,7 +16,7 @@ subscriber over a file, and plays the cloud store, which receives each record th
   annotation batch, and a hand-back meets an assignment that closed another way. V5 reports pending
   at the hold, which no merged operation writes.
 
-E1 waits for the summary of an annotator's answers (task Q-A6, #161). V1 and V3 have no world yet.
+E1 waits for the summary of an annotator's answers (task Q-A6, #161).
 """
 
 import datetime as dt
@@ -33,6 +35,7 @@ from pacha.shared_kernel.enumerations import Role
 from pacha.shared_kernel.files import database_digest
 from tests.acceptance.steps.scenario import PENDING, Step
 from tests.scenario_bindings.annotation.hand_back_flows import HandBackMain
+from tests.scenario_bindings.annotation.hand_back_offline import HandBackOffline
 from tests.scenario_bindings.annotation.hand_back_others import HandBackOthers
 from tests.scenario_bindings.annotation.hand_back_withdraw import HandBackWithdrawn
 from tests.support.annotation import PartitionWorld
@@ -54,9 +57,6 @@ _WAITING: Final = {
 _OTHERS: Final = frozenset({"V2", "V5", "E2"})
 _WAITS: Final = {
     "E1": "get_answer_summary and list_person_answers of task Q-A6 (#161)",
-    "V1": "the refusal of a hand-back while the cloud store does not answer, which the contract of"
-    " hand_back_assignment gives to the outbox and the local API (boundary failure B1) and task"
-    " S-OFFLINE (#556) builds",
 }
 _NOT_WRITTEN: Final = "its world is not written"
 
@@ -158,18 +158,26 @@ class HandBackWorld:
         raise AssertionError(message)
 
 
+type _FlowWorld = (
+    HandBackMain | HandBackOffline | HandBackWithdrawn | HandBackWorld | HandBackOthers
+)
+"""The world of one flow, which performs that flow's steps."""
+
+
 @dataclass
 class HandBackWorlds:
     """The worlds of the flows that run, each in a folder of its own.
 
     Attributes:
         main: The world of the main flow.
+        offline: The world of V1.
         withdrawn: The world of V3.
         time_limit: The world of V4.
         others: The world of V2, V5 and E2.
     """
 
     main: HandBackMain
+    offline: HandBackOffline
     withdrawn: HandBackWithdrawn
     time_limit: HandBackWorld
     others: HandBackOthers
@@ -177,7 +185,7 @@ class HandBackWorlds:
     @classmethod
     @contextmanager
     def open(cls, folder: Path) -> Iterator[Self]:
-        """Open both worlds, and close their files at the end of the with block.
+        """Open the worlds, and close their files at the end of the with block.
 
         Args:
             folder: A folder of the scenario's own.
@@ -185,28 +193,32 @@ class HandBackWorlds:
         Yields:
             The worlds.
         """
-        for name in ("main", "v3", "v4", "others"):
+        for name in ("main", "v1", "v3", "v4", "others"):
             (folder / name).mkdir()
         with (
             HandBackMain.open(folder / "main") as main,
+            HandBackOffline.open(folder / "v1") as offline,
             HandBackMain.open(folder / "v3") as held,
             HandBackWorld.open(folder / "v4") as time_limit,
             PartitionWorld.open(folder / "others") as world,
         ):
-            yield cls(main, HandBackWithdrawn(held), time_limit, HandBackOthers(world))
+            yield cls(main, offline, HandBackWithdrawn(held), time_limit, HandBackOthers(world))
 
-    def _world(
-        self, step: Step
-    ) -> HandBackMain | HandBackWorld | HandBackOthers | HandBackWithdrawn:
+    def _world(self, step: Step) -> _FlowWorld:
         if step.flow in _WAITS:
             pytest.skip(f"{PENDING} UC-05 flow {step.flow} waits for {_WAITS[step.flow]}")
-        if step.flow not in {"main", "E3", "V3", "V4", *_OTHERS}:
-            pytest.skip(f"{PENDING} UC-05 flow {step.flow}: {_NOT_WRITTEN}")
         if step.flow in _OTHERS:
             return self.others
-        if step.flow == "V3":
-            return self.withdrawn
-        return self.time_limit if step.flow == "V4" else self.main
+        worlds: dict[str, _FlowWorld] = {
+            "main": self.main,
+            "V1": self.offline,
+            "V3": self.withdrawn,
+            "V4": self.time_limit,
+            "E3": self.main,
+        }
+        if step.flow not in worlds:
+            pytest.skip(f"{PENDING} UC-05 flow {step.flow}: {_NOT_WRITTEN}")
+        return worlds[step.flow]
 
     def given(self, step: Step) -> None:
         """Build the state that a Given step states, in the world of the step's flow.
@@ -236,9 +248,10 @@ class HandBackWorlds:
         return self._world(step).then(step)
 
     def snapshot(self) -> bytes:
-        """Digest the state of both worlds."""
+        """Digest the state of every world."""
         return hashlib.sha256(
             self.main.snapshot()
+            + self.offline.snapshot()
             + self.withdrawn.snapshot()
             + self.time_limit.snapshot()
             + self.others.snapshot()

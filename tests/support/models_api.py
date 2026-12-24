@@ -1,4 +1,4 @@
-"""The core and the local API that the service tests of the queries of Models share.
+"""The local API that service tests share, and the roles that the queries of Models meet.
 
 Each test opens the core over its own data folder, as a launch does, and the roles come from
 Synchronisation's file, as in a running PACHA. Every person and number here is invented (D-1082).

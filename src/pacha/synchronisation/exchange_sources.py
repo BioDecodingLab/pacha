@@ -79,6 +79,7 @@ from pacha.synchronisation.restricted_fields import (
 from pacha.synchronisation.room_ports import StoreNotices, StoreRoom
 from pacha.synchronisation.room_watch import RoomWatch
 from pacha.synchronisation.shared_folder_watch import SharedFolderWatch
+from pacha.synchronisation.store_silence import StoreSilence
 from pacha.synchronisation.witnesses import NotaryWatch, RoleRows, Witnessing
 
 
@@ -684,6 +685,7 @@ class FoundedExchange(ExchangeRun):
             bus=parts.bus,
             work=parts.work,
             clock=parts.clock,
+            silence=StoreSilence(parts.own, computer.key),
             room=RoomWatch(
                 parts.own,
                 room=services.room,
