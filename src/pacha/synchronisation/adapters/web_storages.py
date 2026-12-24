@@ -1,0 +1,211 @@
+"""What PACHA knows of each web storage at a sign-in: one row for Google Drive, one for OneDrive.
+
+Each row holds the settings of rclone's remote, the storage's question for the account, the drives
+where an organisation's folder may lie, and the storage's own words. The storage's API answers
+with the token that rclone keeps, and ``requests`` makes the calls (D-1051). Google's shared
+drives come from rclone, whose Drive backend lists them page by page. A new web storage adds one
+row to ``WEB_STORAGES`` and changes no working code (C13 of D-1066).
+
+The words and the codes come from the storages' public documents, read on 24 December 2026:
+
+- developers.google.com/workspace/drive/api/guides/api-specific-auth describes the scope «drive»,
+  and its guide of errors names «domainPolicy».
+- developers.google.com/identity/protocols/oauth2/native-app names «admin_policy_enforced» and
+  «org_internal».
+- learn.microsoft.com/graph/permissions-reference describes «Files.ReadWrite.All», whose Spanish
+  text Microsoft publishes in github.com/microsoftgraph/microsoft-graph-devx-content.
+- learn.microsoft.com/entra/identity-platform/reference-error-codes names each «AADSTS» code.
+"""
+
+import hashlib
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import Final
+
+from pydantic import ValidationError
+
+from pacha.shared_kernel.dtos import StorageClient, StoragePlace
+from pacha.shared_kernel.enumerations import PlaceKind, StorageKind
+from pacha.shared_kernel.identifiers import StorageAccountId, StoragePlaceId
+from pacha.synchronisation.adapters.provider_replies import (
+    DriveAbout,
+    DriveRootFolder,
+    GraphDrive,
+    GraphPerson,
+)
+from pacha.synchronisation.adapters.rclone_replies import SharedDrives
+from pacha.synchronisation.adapters.store_changes import (
+    DRIVE_API,
+    GRAPH_API,
+    ApiReply,
+    ProviderApi,
+    RcloneCalls,
+    read_reply,
+)
+from pacha.synchronisation.ports import CloudStoreError
+
+_ONE_DRIVE_NAME: Final = "OneDrive"
+
+
+@dataclass(frozen=True, slots=True)
+class SignedInRemote:
+    """The remote of a signed-in account, reached through rclone and through the storage's API.
+
+    Attributes:
+        name: rclone's name of the remote, without the colon.
+        control: The running rclone's remote control.
+        api: The storage's API, with the token that rclone keeps for the remote.
+    """
+
+    name: str
+    control: RcloneCalls
+    api: ProviderApi
+
+
+@dataclass(frozen=True, slots=True)
+class WebStorage:  # pylint: disable=too-many-instance-attributes  # One field per difference.
+    """What differs between one web storage and another at a sign-in.
+
+    Attributes:
+        remote_type: rclone's name of the storage's kind.
+        remote_prefix: How the names of the storage's remotes start.
+        settings: The settings of rclone's remote beside the client, such as the access to ask.
+        account_address: The address of the storage's API that names the account of a token. The
+            storage also answers there without a token, with a refusal, so the connection's test
+            asks the same address.
+        account_fields: The query's parameters of that address.
+        account_in: Reads the account from the answer.
+        drive_settings: The settings of the remote that only the signed-in account gives.
+        places: Lists the drives in which the organisation's folder may lie.
+        access_wording: What the access reaches, in the storage's own Spanish words.
+        blocks: The codes with which the storage says that an administrator blocks the access.
+    """
+
+    remote_type: str
+    remote_prefix: str
+    settings: Mapping[str, str]
+    account_address: str
+    account_fields: Mapping[str, str]
+    account_in: Callable[[ApiReply], StorageAccountId]
+    drive_settings: Callable[[ProviderApi], Mapping[str, str]]
+    places: Callable[[SignedInRemote], list[StoragePlace]]
+    access_wording: str
+    blocks: frozenset[str]
+
+    def sign_in_settings(self, client: StorageClient) -> dict[str, str]:
+        """Give the settings of rclone's remote with the organisation's own client (D-772).
+
+        Args:
+            client: The client. Without a secret, rclone sends the storage an empty one.
+
+        Returns:
+            The settings.
+        """
+        return {
+            **self.settings,
+            "client_id": client.client_id,
+            "client_secret": client.secret or "",
+        }
+
+    def remote_of(self, account: StorageAccountId) -> str:
+        """Name the remote that keeps an account's sign-in.
+
+        A path of the store starts with the remote's name and reaches logs, so the name carries a
+        digest in place of the account, which is a person's address (QA-0).
+
+        Args:
+            account: The account, as the storage reports it.
+
+        Returns:
+            The remote's name, the same at each sign-in of the account.
+        """
+        digest = hashlib.sha256(account.encode()).hexdigest()[:16]
+        return f"{self.remote_prefix}-{digest}"
+
+
+def _place(remote: SignedInRemote, drive: str, name: str, kind: PlaceKind) -> StoragePlace:
+    """Name a drive by its remote and the storage's identifier, which outlives a new name."""
+    return StoragePlace(place=StoragePlaceId(f"{remote.name}/{drive}"), name=name, kind=kind)
+
+
+def _google_account(reply: ApiReply) -> StorageAccountId:
+    return StorageAccountId(read_reply(DriveAbout, reply).user.email)
+
+
+def _google_places(remote: SignedInRemote) -> list[StoragePlace]:
+    """List the account's own drive, then each shared drive."""
+    reply = remote.api.get(f"{DRIVE_API}files/root", {"fields": "id,name"})
+    own = read_reply(DriveRootFolder, reply)
+    asked = {"command": "drives", "fs": f"{remote.name}:"}
+    try:
+        shared = SharedDrives.model_validate(remote.control.call("backend/command", asked))
+    except ValidationError as error:
+        message = f"rclone listed the shared drives in a form PACHA does not read: {error}"
+        raise CloudStoreError(message) from error
+    return [
+        _place(remote, own.folder, own.name, PlaceKind.OWN_DRIVE),
+        *(
+            _place(remote, drive.drive, drive.name, PlaceKind.SHARED_DRIVE)
+            for drive in shared.drives or ()
+        ),
+    ]
+
+
+def _microsoft_account(reply: ApiReply) -> StorageAccountId:
+    person = read_reply(GraphPerson, reply)
+    return StorageAccountId(person.mail or person.principal)
+
+
+def _own_one_drive(api: ProviderApi) -> GraphDrive:
+    fields = {"$select": "id,name,driveType"}
+    return read_reply(GraphDrive, api.get(f"{GRAPH_API}me/drive", fields))
+
+
+def _one_drive_settings(api: ProviderApi) -> Mapping[str, str]:
+    """Name the drive and its kind, without which rclone opens no OneDrive remote."""
+    drive = _own_one_drive(api)
+    return {"drive_id": drive.drive, "drive_type": drive.kind}
+
+
+def _one_drive_places(remote: SignedInRemote) -> list[StoragePlace]:
+    drive = _own_one_drive(remote.api)
+    return [_place(remote, drive.drive, drive.name or _ONE_DRIVE_NAME, PlaceKind.OWN_DRIVE)]
+
+
+WEB_STORAGES: Final[Mapping[StorageKind, WebStorage]] = {
+    StorageKind.GOOGLE_DRIVE: WebStorage(
+        remote_type="drive",
+        remote_prefix="pacha-drive",
+        # The narrower scope «drive.file» opens only the files that this client made, and a
+        # person's folder came from another computer.
+        settings={"scope": "drive"},
+        account_address=f"{DRIVE_API}about",
+        account_fields={"fields": "user(emailAddress)"},
+        account_in=_google_account,
+        drive_settings=lambda _: {},
+        places=_google_places,
+        access_wording="Permite ver y administrar todos tus archivos de Drive",
+        blocks=frozenset({"admin_policy_enforced", "org_internal", "domainPolicy"}),
+    ),
+    StorageKind.ONE_DRIVE: WebStorage(
+        remote_type="onedrive",
+        remote_prefix="pacha-onedrive",
+        # «User.Read» opens the account's address, and «offline_access» lets rclone renew the
+        # token. rclone's default also asks for the sites of SharePoint, which PACHA never reads.
+        settings={"access_scopes": "Files.ReadWrite.All User.Read offline_access"},
+        account_address=f"{GRAPH_API}me",
+        account_fields={"$select": "mail,userPrincipalName"},
+        account_in=_microsoft_account,
+        drive_settings=_one_drive_settings,
+        places=_one_drive_places,
+        access_wording=(
+            "Permite que la aplicación lea, cree, actualice y elimine todos los archivos a los "
+            "que puede tener acceso"
+        ),
+        # The first two codes say that an administrator must consent first, the third that nobody
+        # assigned the person to the client, and the last that a rule of conditional access
+        # refuses her.
+        blocks=frozenset({"AADSTS90094", "AADSTS90095", "AADSTS50105", "AADSTS53003"}),
+    ),
+}
+"""Each web storage that PACHA signs in to (D-264)."""

@@ -1,0 +1,294 @@
+"""The accounts of Google Drive and OneDrive on this computer: sign-in, places and connection.
+
+``RcloneStorageProvider`` hands ``WebAccounts`` each method of the port that needs a web storage's
+account: the sign-in, its removal, the places, the access and the connection. A sign-in runs on a
+trial remote, and an account that the storage confirms then receives a remote of its own in rclone's
+configuration file, in the data folder. The token lives in that file alone: no answer, log line or
+error here holds it (QA-0).
+"""
+
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from http import HTTPStatus
+from json import dumps
+from typing import Final
+
+import requests
+
+from pacha.shared_kernel.dtos import AccessReach, ConnectionState, StorageClient, StoragePlace
+from pacha.shared_kernel.enumerations import StorageKind
+from pacha.shared_kernel.identifiers import StorageAccountId
+from pacha.synchronisation.adapters.browser import Browser, SystemBrowser
+from pacha.synchronisation.adapters.clock import MonotonicStopwatch
+from pacha.synchronisation.adapters.rclone_sign_in import (
+    AccessBlockedError,
+    RcloneSignIn,
+    names_block,
+)
+from pacha.synchronisation.adapters.store_changes import (
+    ProviderApi,
+    RcloneCalls,
+    RcloneToken,
+    RequestsApi,
+)
+from pacha.synchronisation.adapters.web_storages import WEB_STORAGES, SignedInRemote, WebStorage
+from pacha.synchronisation.ports import CloudStoreError, CloudStoreUnreachableError, Stopwatch
+
+ANSWER_SECONDS: Final = 10.0
+"""How long an address may stay silent before it counts as one that does not answer.
+
+The core runs one call at a time, so each second of this wait holds the window's other calls."""
+
+type ApiOf = Callable[[RcloneCalls, str], ProviderApi]
+"""Gives the storage's API with the token that rclone keeps for a remote of that name."""
+
+type StatusOf = Callable[[str], int | None]
+"""Asks an address and gives the HTTP status of the answer, or None when nothing answered."""
+
+
+def api_of(control: RcloneCalls, remote: str) -> ProviderApi:
+    """Give a storage's API with the token that rclone keeps for a remote.
+
+    Args:
+        control: The running rclone's remote control.
+        remote: rclone's name of the remote, without the colon.
+
+    Returns:
+        The API.
+    """
+    return RequestsApi(RcloneToken(control, f"{remote}:"))
+
+
+def status_of(address: str, seconds: float = ANSWER_SECONDS) -> int | None:
+    """Ask an address without a token and give the status of its answer.
+
+    Args:
+        address: The address.
+        seconds: How long to wait for the connection, and then for the answer.
+
+    Returns:
+        The HTTP status, that of a refusal or a redirect included; None when nothing answered in
+        time.
+    """
+    try:
+        # An office's web filter may redirect the address to a page of its own, which would then
+        # answer in the storage's place.
+        answer = requests.get(address, timeout=seconds, allow_redirects=False)
+    except requests.RequestException:
+        return None
+    return answer.status_code
+
+
+@dataclass(frozen=True, slots=True)
+class WebServices:
+    """What a sign-in meets outside PACHA, each replaced by a fake in a test (C12 of D-1066).
+
+    Attributes:
+        browser: The person's browser.
+        stopwatch: The counter that ends a sign-in which nobody finishes.
+        pause: Waits for the seconds given between two looks at a sign-in.
+        api: Gives the API of a remote's storage.
+        status: Asks an address without a token.
+        storages: What PACHA knows of each web storage.
+    """
+
+    browser: Browser = field(default_factory=SystemBrowser)
+    stopwatch: Stopwatch = field(default_factory=MonotonicStopwatch)
+    pause: Callable[[float], None] = time.sleep
+    api: ApiOf = api_of
+    status: StatusOf = status_of
+    storages: Mapping[StorageKind, WebStorage] = field(default_factory=lambda: WEB_STORAGES)
+
+
+class WebAccounts:
+    """Signs people in to the web storages and reads what each account reaches."""
+
+    def __init__(self, control: RcloneCalls | None, outside: WebServices | None = None) -> None:
+        """Serve the web storages through a running rclone.
+
+        Args:
+            control: The control of the rclone that runs with the core; None when none runs, and
+                then nobody signs in, while the connection still answers.
+            outside: The services outside PACHA; this computer's by default.
+        """
+        self._control = control
+        self._outside = WebServices() if outside is None else outside
+        self._blocked: set[StorageKind] = set()
+
+    def signed_in_account(self, storage: StorageKind, client: StorageClient) -> StorageAccountId:
+        """Sign the person in through her browser and keep the sign-in under her account.
+
+        Args:
+            storage: The web storage.
+            client: The organisation's own client (D-772).
+
+        Returns:
+            The account, as the storage reports it (D-361).
+
+        Raises:
+            SignInRefusedError: When the person declines the access or leaves the page open, or an
+                administrator blocks the access (UC-46 E9).
+            CloudStoreUnreachableError: When the storage does not answer (UC-46 E3). A storage
+                that is silent from the start opens no page.
+            CloudStoreError: When rclone did not answer, or the storage refuses the client.
+        """
+        control, web = self._running(), self._web(storage)
+        outside = self._outside
+        sign_in = RcloneSignIn(control, outside.browser, outside.stopwatch, outside.pause)
+        # An administrator may have lifted the block since the last sign-in.
+        self._blocked.discard(storage)
+        # Her browser could load no page of a silent storage, and the wait for her would end after
+        # four minutes as a declined access, which hides the connection from her (UC-46 E3).
+        if not _storage_answered(outside.status(web.account_address)):
+            message = "the storage does not answer, so PACHA opened no sign-in page"
+            raise CloudStoreUnreachableError(message)
+        try:
+            with sign_in.trial(web.remote_type, web.sign_in_settings(client), web.blocks) as trial:
+                api = outside.api(control, trial)
+                account = _account_of(web, api)
+                _keep(control, web, trial, web.remote_of(account), web.drive_settings(api))
+        except AccessBlockedError:
+            self._blocked.add(storage)
+            raise
+        return account
+
+    def forget_account(self, storage: StorageKind, account: StorageAccountId) -> None:
+        """Remove an account's sign-in from rclone's configuration.
+
+        Args:
+            storage: The web storage.
+            account: The account, as the storage reported it.
+
+        Raises:
+            CloudStoreError: When rclone did not answer.
+        """
+        remote = self._web(storage).remote_of(account)
+        self._running().call("config/delete", {"name": remote})
+
+    def places_for(
+        self, storage: StorageKind, account: StorageAccountId | None
+    ) -> list[StoragePlace]:
+        """List the drives of a signed-in account where the organisation's folder may lie.
+
+        Args:
+            storage: The web storage.
+            account: The account; None before a sign-in.
+
+        Returns:
+            Each drive, its place written as the remote's name and the storage's identifier of
+            the drive.
+
+        Raises:
+            CloudStoreError: When nobody signed in with the account on this computer, or rclone or
+                the storage did not answer (UC-46 E3).
+        """
+        control, web = self._running(), self._web(storage)
+        if account is None:
+            message = "nobody signed in to the storage, so PACHA lists none of its places"
+            raise CloudStoreError(message)
+        remote = web.remote_of(account)
+        return web.places(SignedInRemote(remote, control, self._outside.api(control, remote)))
+
+    def access_reach(self, storage: StorageKind) -> AccessReach:
+        """Give the storage's words for the access, and whether the last sign-in met a block.
+
+        Args:
+            storage: The web storage.
+
+        Returns:
+            The words and the block (UC-46 E9.1).
+
+        Raises:
+            CloudStoreError: When the storage is a network drive, which asks for no access.
+        """
+        return AccessReach(
+            wording=self._web(storage).access_wording,
+            blocked_by_administrator=storage in self._blocked,
+        )
+
+    def connection_state(self, storage: StorageKind) -> ConnectionState:
+        """Test the network and the storage's service apart, without a sign-in (UC-46 E3).
+
+        When the storage stays silent, an answer of another web storage shows that the network
+        itself works.
+
+        Args:
+            storage: The web storage.
+
+        Returns:
+            Whether each of the two answers.
+
+        Raises:
+            CloudStoreError: When the storage is a network drive, which has no service.
+        """
+        web = self._web(storage)
+        status = self._outside.status(web.account_address)
+        if status is not None:
+            return ConnectionState(network_answers=True, storage_answers=_storage_answered(status))
+        others = (other for kind, other in self._outside.storages.items() if kind is not storage)
+        network = any(self._outside.status(other.account_address) is not None for other in others)
+        return ConnectionState(network_answers=network, storage_answers=False)
+
+    def _running(self) -> RcloneCalls:
+        if self._control is None:
+            message = "PACHA runs no rclone on this computer, so nobody can sign in to a storage"
+            raise CloudStoreError(message)
+        return self._control
+
+    def _web(self, storage: StorageKind) -> WebStorage:
+        web = self._outside.storages.get(storage)
+        if web is None:
+            message = f"{storage.value} has no accounts, so nobody signs in to it"
+            raise CloudStoreError(message)
+        return web
+
+
+def _storage_answered(status: int | None) -> bool:
+    """Tell whether the status of a request without a token comes from a storage that works.
+
+    A service that refuses the request still answers, and one that reports its own failure, with a
+    status of 500 or more, does not. A redirect comes from the network, such as an office's web
+    filter, since the storages' APIs send none to these addresses.
+    """
+    if status is None:
+        return False
+    redirected = HTTPStatus.MULTIPLE_CHOICES <= status < HTTPStatus.BAD_REQUEST
+    return status < HTTPStatus.INTERNAL_SERVER_ERROR and not redirected
+
+
+def _account_of(web: WebStorage, api: ProviderApi) -> StorageAccountId:
+    """Ask the storage whose token this is.
+
+    An organisation may let its people sign in and still close the storage's API to every client,
+    which the storage says only here.
+    """
+    reply = api.get(web.account_address, web.account_fields)
+    if reply.status == HTTPStatus.FORBIDDEN and names_block(dumps(dict(reply.body)), web.blocks):
+        message = "an administrator of the storage account closes its API to PACHA"
+        raise AccessBlockedError(message)
+    return web.account_in(reply)
+
+
+def _keep(
+    control: RcloneCalls,
+    web: WebStorage,
+    trial: str,
+    remote: str,
+    drive_settings: Mapping[str, str],
+) -> None:
+    """Copy the trial remote, with its token, to the account's own remote.
+
+    rclone replaces a remote of the same name, so a new sign-in of the account renews its token.
+    """
+    settings = control.call("config/get", {"name": trial})
+    control.call(
+        "config/create",
+        {
+            "name": remote,
+            "type": web.remote_type,
+            "parameters": {**settings, **drive_settings},
+            # rclone would ask in a terminal whether to renew the token that it just received.
+            "opt": {"nonInteractive": True},
+        },
+    )

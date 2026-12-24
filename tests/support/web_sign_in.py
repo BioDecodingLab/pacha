@@ -1,0 +1,358 @@
+"""A fake rclone, browser and storage API that play a sign-in to Google Drive or OneDrive.
+
+The agents hold no account of Google or Microsoft (choice 6 of the test strategy), so each part
+answers as the real one does. rclone v1.76.0 gave the replies of its remote control on the node,
+and the storages' public documentation gives the form of theirs. Every value is invented.
+"""
+
+import json
+import socket
+import sqlite3
+import tempfile
+from collections.abc import Iterator, Mapping
+from contextlib import closing, contextmanager
+from dataclasses import dataclass, field
+from http import HTTPStatus
+from io import BytesIO
+from pathlib import Path
+from typing import Final
+from urllib.parse import parse_qsl, urlsplit, urlunsplit
+
+import requests
+
+from pacha.shared_kernel.dtos import StorageClient
+from pacha.shared_kernel.enumerations import ClientAudience, StorageKind
+from pacha.shared_kernel.identifiers import ClientId
+from pacha.synchronisation.adapters.browser import Browser
+from pacha.synchronisation.adapters.store_changes import (
+    DRIVE_API,
+    GRAPH_API,
+    ApiReply,
+    ProviderApi,
+    RcloneCalls,
+)
+from pacha.synchronisation.adapters.web_accounts import WebServices
+from pacha.synchronisation.adapters.web_storages import WEB_STORAGES
+from pacha.synchronisation.ports import CloudStoreError
+from tests.support.synchronisation import FakeStopwatch
+
+TOKEN: Final = "invented-access-token"  # noqa: S105  # An invented value of a fake storage.
+"""The token that the fake storage hands out, which no log line and no error may hold."""
+
+RENEWED_TOKEN: Final = f"{TOKEN}-renewed"
+"""The token that rclone keeps once it renewed the first one."""
+
+PAGE_PORT: Final = 53682
+"""The one port at which every rclone opens its own page of a sign-in."""
+
+PAGE: Final = f"http://127.0.0.1:{PAGE_PORT}/auth?state=invented"
+"""The address of rclone's own page, as «config/oauthstatus» gives it."""
+
+JOB: Final = 7
+WEB_CLIENT: Final = StorageClient(
+    client_id=ClientId("invented-client.example.org"),
+    secret="invented-client-secret",  # noqa: S106  # An invented value of a fake storage.
+    secret_expiry=None,
+    audience=ClientAudience.EXTERNAL,
+    published_confirmed=True,
+)
+
+DECLINED: Final = (
+    'config failed to refresh token: Error: Auth Error\nCode: ""\n'
+    "Description: No code returned by remote server: access_denied\nHelp: "
+)
+"""The words with which rclone ends a sign-in that the person declined."""
+
+ACCOUNTS: Final[Mapping[StorageKind, str]] = {
+    StorageKind.GOOGLE_DRIVE: "lia@example.org",
+    StorageKind.ONE_DRIVE: "lia@office.example.org",
+}
+"""The account that each storage reports for the token."""
+
+
+TURN_SECONDS: Final = 600.0
+"""How long a test waits for its turn at the page, ten minutes.
+
+One run of the suite holds the page for about 20 seconds in all, and up to 16 runs share the
+node, so the last test in the queue can wait for over five minutes."""
+
+
+@contextmanager
+def alone_at_rclone_page(port: int = PAGE_PORT, seconds: float = TURN_SECONDS) -> Iterator[None]:
+    """Hold the lock that lets one test at a time open the page of a real rclone.
+
+    The page has one fixed port on a computer, so a test takes its turn by locking one file in
+    the system's temporary folder, the one file that parallel tests share. The lock holds between
+    the workers of pytest and between two runs on one computer. SQLite's lock works on the three
+    systems, and the system frees it when a test's process dies (D-1119).
+
+    Args:
+        port: The page's port, which only a test of this turn changes.
+        seconds: How long to wait for the turn.
+
+    Raises:
+        AssertionError: When a program outside the tests' turns holds the port.
+        sqlite3.OperationalError: When another test still holds the page at the end of the wait.
+    """
+    path = Path(tempfile.gettempdir()) / "pacha-tests-rclone-page.sqlite3"
+    with closing(sqlite3.connect(path, timeout=seconds, isolation_level=None)) as lock:
+        lock.execute("BEGIN EXCLUSIVE")
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            held = probe.connect_ex(("127.0.0.1", port)) == 0
+        assert not held, f"an rclone that a killed run left behind holds port {port}"
+        yield
+
+
+def token_text(token: str) -> str:
+    """Write a token as rclone's configuration file keeps it, in JSON."""
+    return json.dumps({"access_token": token, "token_type": "Bearer"})
+
+
+def refused_with(words: str) -> str:
+    """Give rclone's words for a storage's page that sent back an error with a description."""
+    return f"{DECLINED.removesuffix('Help: ').rstrip()}: {words}\nHelp: "
+
+
+@dataclass
+class SignInRclone(RcloneCalls):  # pylint: disable=too-many-instance-attributes  # One field per thing it plays.
+    """Plays rclone's remote control, with the remotes of its configuration file.
+
+    Attributes:
+        failure: rclone's words for a sign-in that ends without a token; empty when it succeeds.
+        answered: Whether the person finished the storage's page; the fake browser sets it.
+        looks_before_page: How many times «config/oauthstatus» still answers without a page.
+        asks: The setting for which rclone asks first; None when it asks for none.
+        silent_on: The command that rclone stops answering.
+        odd: Answers in a form that rclone does not document, each in place of its command's own.
+        shared_drives: The shared drives of the account; None when it has none.
+        remotes: The settings of each remote, by its name.
+        calls: Each command, in order.
+        answer: The answer that PACHA gave to rclone's question, with its parameters.
+    """
+
+    failure: str = ""
+    answered: bool = False
+    looks_before_page: int = 1
+    asks: str | None = "config_is_local"
+    silent_on: str = ""
+    odd: Mapping[str, dict[str, object]] = field(default_factory=dict)
+    shared_drives: list[dict[str, str]] | None = None
+    remotes: dict[str, dict[str, object]] = field(default_factory=dict)
+    calls: list[str] = field(default_factory=list)
+    answer: Mapping[str, object] = field(default_factory=dict)
+
+    def call(self, command: str, params: Mapping[str, object]) -> dict[str, object]:
+        """Answer one command as rclone v1.76.0 does."""
+        self.calls.append(command)
+        if command == self.silent_on:
+            message = f"rclone stopped answering at {command}"
+            raise CloudStoreError(message)
+        return self.odd[command] if command in self.odd else self._answer(command, params)
+
+    def _answer(self, command: str, params: Mapping[str, object]) -> dict[str, object]:
+        name = str(params.get("name", ""))
+        match command:
+            case "config/create":
+                return self._create(name, params)
+            case "config/oauthstatus":
+                self.looks_before_page -= 1
+                waits = self.looks_before_page < 0
+                return {"status": "running", "authUrl": PAGE} if waits else {"status": "stopped"}
+            case "job/status":
+                return self._job()
+            case "config/get":
+                return dict(self.remotes.get(name, {}))
+            case "config/delete":
+                self.remotes.pop(name, None)
+            case "backend/command":
+                return self._run_on_drive(str(params["command"]), str(params["fs"]))
+            case "operations/about":
+                # rclone renews the token of a remote whenever it reaches the storage.
+                self._opened(str(params["fs"]))["token"] = token_text(RENEWED_TOKEN)
+        return {}
+
+    def _opened(self, fs: str) -> dict[str, object]:
+        """Open a remote by its name and a colon.
+
+        rclone reads a name without the colon as a folder of this computer.
+        """
+        name, colon, _ = fs.partition(":")
+        if not colon or name not in self.remotes:
+            message = f"rclone opens no remote at {fs!r}: directory not found"
+            raise CloudStoreError(message)
+        return self.remotes[name]
+
+    def _run_on_drive(self, command: str, fs: str) -> dict[str, object]:
+        """Run a command of the Drive backend, of which PACHA needs «drives» alone."""
+        self._opened(fs)
+        if command != "drives":
+            message = f'command "{command}" failed: command not found'
+            raise CloudStoreError(message)
+        return {"result": self.shared_drives}
+
+    def _create(self, name: str, params: Mapping[str, object]) -> dict[str, object]:
+        given, opt = params["parameters"], params["opt"]
+        assert isinstance(given, dict)
+        assert isinstance(opt, dict)
+        # Without this option rclone would ask in a terminal, which the core does not have.
+        assert opt["nonInteractive"] is True
+        if opt.get("continue"):
+            # Without this option rclone would answer only after the person finished the page.
+            assert params["_async"] is True
+            self.answer = params
+            return {"jobid": JOB}
+        # rclone starts a remote of the same name afresh.
+        self.remotes[name] = {"type": params["type"], **given}
+        option = None if self.asks is None else {"Name": self.asks}
+        return {"State": "*oauth-islocal,,,", "Option": option, "Error": ""}
+
+    def _job(self) -> dict[str, object]:
+        finished = self.answered or "config/oauthstop" in self.calls
+        if finished and not self.failure:
+            self.remotes["pacha-sign-in"]["token"] = token_text(TOKEN)
+        return {
+            "finished": finished,
+            "success": finished and not self.failure,
+            "error": self.failure if finished else "",
+        }
+
+
+@dataclass
+class PersonAtBrowser(Browser):
+    """The person, who finishes the storage's page as soon as she sees it, unless she is away.
+
+    Attributes:
+        rclone: The rclone whose page she answers.
+        away: True for a person who leaves the page open.
+        pages: Each page that PACHA opened.
+    """
+
+    rclone: SignInRclone
+    away: bool = False
+    pages: list[str] = field(default_factory=list)
+
+    def open(self, address: str) -> None:
+        """Take the page, and finish it unless she is away."""
+        self.pages.append(address)
+        self.rclone.answered = not self.away
+
+
+def documented_replies() -> dict[str, ApiReply]:
+    """Give the storages' answers in the form of their documentation, by address."""
+    return {
+        f"{DRIVE_API}about": ApiReply(
+            200, {"user": {"emailAddress": ACCOUNTS[StorageKind.GOOGLE_DRIVE]}}
+        ),
+        f"{DRIVE_API}files/root": ApiReply(200, {"id": "0Aroot", "name": "Mi unidad"}),
+        f"{GRAPH_API}me": ApiReply(
+            200,
+            {
+                "mail": ACCOUNTS[StorageKind.ONE_DRIVE],
+                "userPrincipalName": "lia_principal@office.example.org",
+            },
+        ),
+        f"{GRAPH_API}me/drive": ApiReply(
+            200, {"id": "b!drive", "driveType": "business", "name": "Archivos de Lia"}
+        ),
+    }
+
+
+def reply_with_fields(
+    replies: Mapping[str, ApiReply], url: str, params: Mapping[str, str]
+) -> ApiReply:
+    """Answer an address with the fields asked and no other.
+
+    Drive takes the list of fields as «fields», an object's own in brackets, and Graph takes it as
+    «$select». Drive refuses «about» without its list. The stand-in refuses every address without
+    one, since PACHA asks a storage for nothing about a person that it does not read.
+    """
+    asked = params.get("$select" if url.startswith(GRAPH_API) else "fields")
+    if asked is None:
+        return ApiReply(400, {"error": {"code": 400, "errors": [{"reason": "required"}]}})
+    reply = replies[url]
+    if reply.status != HTTPStatus.OK:
+        return reply
+    named = asked.replace("(", ",").split(",")
+    return ApiReply(
+        reply.status, {name: value for name, value in reply.body.items() if name in named}
+    )
+
+
+@dataclass
+class DocumentedApi(ProviderApi):
+    """The API of one remote, which answers only while rclone keeps a token for that remote."""
+
+    rclone: SignInRclone
+    remote: str
+    replies: Mapping[str, ApiReply]
+
+    def get(self, url: str, params: Mapping[str, str]) -> ApiReply:
+        """Answer the address from the invented replies."""
+        if "token" not in self.rclone.remotes.get(self.remote, {}):
+            message = f"rclone keeps no readable token for {self.remote!r}"
+            raise CloudStoreError(message)
+        return reply_with_fields(self.replies, url, params)
+
+
+@dataclass
+class StorageServers:
+    """The storages' servers, which answer whatever ``requests`` sends them.
+
+    Attributes:
+        accepted: The token that opens the API; a request without it gets 401.
+        replies: The answers by address.
+    """
+
+    accepted: str = TOKEN
+    replies: Mapping[str, ApiReply] = field(default_factory=documented_replies)
+
+    def send(self, request: requests.PreparedRequest) -> requests.Response:
+        """Answer a request in place of ``requests.Session.send``."""
+        address = urlsplit(str(request.url))
+        url = urlunsplit(address._replace(query=""))
+        opens = request.headers.get("Authorization") == f"Bearer {self.accepted}"
+        params = dict(parse_qsl(address.query))
+        reply = reply_with_fields(self.replies, url, params) if opens else ApiReply(401, {})
+        answer = requests.Response()
+        answer.status_code = reply.status
+        answer.raw = BytesIO(json.dumps(reply.body).encode())
+        return answer
+
+
+def refusals_without_a_token() -> dict[str, int]:
+    """Give the status with which each storage refuses its account's address without a token."""
+    return {web.account_address: 401 for web in WEB_STORAGES.values()}
+
+
+@dataclass
+class SignInWorld:
+    """The parts outside PACHA of one sign-in, joined.
+
+    Attributes:
+        rclone: The fake rclone.
+        person: The person at her browser.
+        stopwatch: The time, which only a pause moves.
+        replies: The storages' answers by address, which a test may replace.
+        statuses: The status that each address gives without a token, the documented refusal unless
+            a test changes it; a missing one is silent.
+    """
+
+    rclone: SignInRclone = field(default_factory=SignInRclone)
+    stopwatch: FakeStopwatch = field(default_factory=FakeStopwatch)
+    replies: dict[str, ApiReply] = field(default_factory=documented_replies)
+    statuses: dict[str, int] = field(default_factory=refusals_without_a_token)
+    person: PersonAtBrowser = field(init=False)
+
+    def __post_init__(self) -> None:
+        """Seat the person before the browser of this rclone."""
+        self.person = PersonAtBrowser(self.rclone)
+
+    def services(self) -> WebServices:
+        """Give the parts as ``WebAccounts`` takes them."""
+        return WebServices(
+            browser=self.person,
+            stopwatch=self.stopwatch,
+            pause=self.stopwatch.advance,
+            api=lambda _, remote: DocumentedApi(self.rclone, remote, self.replies),
+            status=self.statuses.get,
+        )

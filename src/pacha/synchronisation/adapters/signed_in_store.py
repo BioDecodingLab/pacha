@@ -50,10 +50,10 @@ class SignedInStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges):
     account (D-812), so a path inside a drive goes to rclone's local backend, at the root of the
     file system that holds the drive. That root is «/» on Linux and macOS, and the drive's own
     root, such as «Z:\», on Windows (``DriveRoot``). Every other path belongs to a web storage,
-    whose remote the person's sign-in configures; task S19 builds that sign-in. Until then such
-    a call raises CloudStoreError, so an act writes nothing outside PACHA's files (D-591). A
-    drive that is not mounted lists no folder, so no write reaches the empty folder where the
-    drive would be.
+    whose remote the person's sign-in configures (``web_accounts``). Until issue #1024 sends such
+    a path to its remote, the call raises CloudStoreError, so an act writes nothing outside
+    PACHA's files (D-591). A drive that is not mounted lists no folder, so no write reaches the
+    empty folder where the drive would be.
     """
 
     def __init__(self, control: RcloneControl | None, drives: NetworkDrives) -> None:
@@ -294,7 +294,7 @@ class SignedInStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges):
         """List every file under a folder, with its time, through the storage that holds it.
 
         A network drive keeps no list of changes, so the listing has no mark. Google Drive and
-        OneDrive give theirs once task S19 signs a person in to them (``store_changes``).
+        OneDrive give theirs once issue #1024 sends their paths here (``store_changes``).
 
         Args:
             folder: The folder's path from the store's root.

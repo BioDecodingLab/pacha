@@ -96,9 +96,11 @@ class SecretStoreError(Exception):
 class SignInRefusedError(Exception):
     """The storage gave PACHA no account, since the person declined the access or it is blocked.
 
-    An administrator of her organisation's storage account may block the access (UC-46 E9).
-    Nothing is recorded. The founder reads what the access reaches with ``access_reach`` and
-    signs in again, and PACHA keeps the client she pasted.
+    An administrator of her organisation's storage account may block the access (UC-46 E9). A
+    person who leaves the storage's page open gives no account either, and PACHA then ends the
+    sign-in, although the page stays in her browser. Nothing is recorded. The founder reads what
+    the access reaches with ``access_reach`` and signs in again, and PACHA keeps the client she
+    pasted.
     """
 
 
@@ -896,8 +898,20 @@ class StorageProviderPort(Protocol):
         Steps that call it: get_storage_account 2.
 
         Raises:
-            SignInRefusedError: When the person declines the access or an administrator blocks it.
+            SignInRefusedError: When the person declines the access or leaves its page open, or an
+                administrator blocks it.
             CloudStoreError: When the storage did not answer (UC-46 E3).
+        """
+
+    def forget_account(self, storage: StorageKind, account: StorageAccountId) -> None:
+        """Removes the sign-in of an account that this computer login may not use (UC-46 E13).
+
+        Steps that call it: get_storage_account 2, for an account that it refuses. The design
+        names no such step. The sign-in of the port already keeps the account's access on this
+        computer, and E13 leaves nothing of a second account there (D-933).
+
+        Raises:
+            CloudStoreError: When the storage adapter could not remove it.
         """
 
     def places_for(self, access: StorageAccess) -> list[StoragePlace]:
@@ -913,6 +927,9 @@ class StorageProviderPort(Protocol):
         """Gives what the access PACHA asks reaches, in the storage's words.
 
         Steps that call it: get_access_reach 2.
+
+        Raises:
+            CloudStoreError: When the storage asks for no access, as a network drive.
         """
 
     def connection_state(self, storage: StorageKind) -> ConnectionState:

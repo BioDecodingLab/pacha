@@ -728,7 +728,7 @@ def _stating_the_present(computer: _World) -> _World:
 
 
 def _share_the_folder_with_every_account(world: _World, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Play the one answer that waits for the sign-in of a web storage (task S19)."""
+    """Play the one answer that waits for the folders of a web storage (issue #1024)."""
 
     def shared_with(
         provider: RcloneStorageProvider, _account: StorageAccountId

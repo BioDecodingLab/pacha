@@ -1,7 +1,9 @@
-"""The forms of the Drive API's and Microsoft Graph's answers that ``store_changes`` reads.
+"""The forms of the Drive API's and Microsoft Graph's answers that PACHA reads.
+
+``store_changes`` reads the lists of changes, and ``web_storages`` the account and its drives.
 
 Pydantic checks each answer at the boundary in strict mode (D-1047), so an answer in a form that
-PACHA does not read fails there instead of inside the listing's rules. Each form names only the
+PACHA does not read fails there instead of inside PACHA's rules. Each form names only the
 fields that PACHA asks for and ignores the others, which each API may add.
 """
 
@@ -134,3 +136,47 @@ class GraphDeltaStart(BaseModel):
     model_config = _STRICT
 
     delta_link: str = Field(alias="@odata.deltaLink")
+
+
+class DriveUser(BaseModel):
+    """The person whom Drive names as the user of the token."""
+
+    model_config = _STRICT
+
+    email: str = Field(alias="emailAddress", min_length=1)
+
+
+class DriveAbout(BaseModel):
+    """The answer of Drive's «about», of which PACHA asks for the user alone."""
+
+    model_config = _STRICT
+
+    user: DriveUser
+
+
+class DriveRootFolder(BaseModel):
+    """The root folder of the account's own drive, by the name that Drive shows for it."""
+
+    model_config = _STRICT
+
+    folder: str = Field(alias="id", min_length=1)
+    name: str
+
+
+class GraphPerson(BaseModel):
+    """The person of the token, from Graph's «me»; a personal account may have no «mail»."""
+
+    model_config = _STRICT
+
+    mail: str | None = None
+    principal: str = Field(alias="userPrincipalName", min_length=1)
+
+
+class GraphDrive(BaseModel):
+    """The account's own OneDrive, from Graph's «me/drive»; Graph may leave out its name."""
+
+    model_config = _STRICT
+
+    drive: str = Field(alias="id", min_length=1)
+    kind: str = Field(alias="driveType", min_length=1)
+    name: str | None = None

@@ -31,7 +31,8 @@ from pacha.synchronisation.adapters.notaries import (
 )
 from pacha.synchronisation.domain import StampAnswer
 from pacha.synchronisation.ports import NotaryError
-from tests.support.synchronisation import FakeStopwatch, LocalNotary, Reply, local_notary
+from tests.support.synchronisation import FakeStopwatch, LocalNotary, local_notary
+from tests.support.web_server import Reply
 
 FINGERPRINT = Fingerprint(hashlib.sha256(b"an invented record file").hexdigest())
 NAME = "Invented notary"

@@ -17,7 +17,7 @@ from pacha.synchronisation.ports import (
     CloudStoreUnreachableError,
     StoredFileMissingError,
 )
-from tests.support.synchronisation import Reply, serve_http
+from tests.support.web_server import Reply, serve_http
 
 
 def _answer(status: int, body: bytes) -> Reply:
@@ -43,6 +43,37 @@ def test_an_answer_that_is_not_json_raises() -> None:
             store.list_files("shared")
         with pytest.raises(CloudStoreError, match="not JSON"):
             store.remove_file("shared/a.jsonl")
+
+
+@pytest.mark.parametrize(
+    ("status", "answer", "shown"),
+    [
+        (200, b'token = {"access_token": "invented-token"}', "an answer left out here"),
+        (200, b'["invented-token"]', "an answer left out here"),
+        (500, b"invented-token", "status 500: an answer left out here"),
+        (502, b'["invented-token"]', "status 502: an answer left out here"),
+        (500, b'{"input": {"token": "invented-token"}}', "status 500: an answer left out here"),
+        (500, b'{"error": "no such type", "input": "invented-token"}', "500: no such type"),
+    ],
+    ids=[
+        "not JSON",
+        "not an object",
+        "a refusal that is not JSON",
+        "a refusal that is not an object",
+        "a refusal without rclone's words",
+        "a refusal with rclone's words",
+    ],
+)
+def test_an_answer_about_a_remote_s_settings_stays_out_of_the_error(
+    status: int, answer: bytes, shown: str
+) -> None:
+    with serve_http("POST", _answer(status, answer)) as address:
+        control = RcloneControl(address, "password")
+
+        with pytest.raises(CloudStoreError, match=shown) as caught:
+            control.call("config/create", {"name": "pacha-drive-1"})
+
+    assert "invented-token" not in str(caught.value)
 
 
 def test_a_listing_in_an_undocumented_form_raises() -> None:

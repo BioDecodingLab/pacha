@@ -242,8 +242,10 @@ class CoreThread:
     """Runs every call of the local API and every automatic exchange on the thread of the core.
 
     Calls therefore run one at a time. A long act returns once it has listed its background work,
-    which runs apart, so one call never holds the others for long (D-1059). A call that saved an
-    urgent act returns first, and its exchange runs next on the same thread (D-565, D-583).
+    which runs apart, so the act never holds the other calls for long (D-1059). A sign-in to Google
+    Drive or OneDrive is the exception: it holds them until the person finishes the storage's
+    page, for at most four minutes. A call that saved an urgent act returns first, and its
+    exchange runs next on the same thread (D-565, D-583).
     """
 
     def __init__(self, open_core: Callable[[], "Core"], ticks: dt.timedelta | None = None) -> None:

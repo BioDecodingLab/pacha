@@ -129,14 +129,6 @@ def test_the_only_drive_that_went_away_fails_the_listing() -> None:
         _provider(FakeCloudStore(), _OFFICE).places_for(_ACCESS)
 
 
-@pytest.mark.parametrize("storage", [StorageKind.GOOGLE_DRIVE, StorageKind.ONE_DRIVE])
-def test_the_places_of_a_web_storage_wait_for_its_sign_in(storage: StorageKind) -> None:
-    access = _ACCESS.model_copy(update={"storage": storage, "login": None})
-
-    with pytest.raises(NotImplementedError, match="S19"):
-        _provider(FakeCloudStore(), _OFFICE).places_for(access)
-
-
 # connection_state -------------------------------------------------------------------------------
 
 
@@ -171,12 +163,6 @@ def test_without_an_answer_neither_the_network_nor_the_drive_answers(
     state = _provider(store, *drives).connection_state(StorageKind.NETWORK_DRIVE)
 
     assert state == ConnectionState(network_answers=False, storage_answers=False)
-
-
-@pytest.mark.parametrize("storage", [StorageKind.GOOGLE_DRIVE, StorageKind.ONE_DRIVE])
-def test_the_connection_of_a_web_storage_waits_for_its_sign_in(storage: StorageKind) -> None:
-    with pytest.raises(NotImplementedError, match="S19"):
-        _provider(FakeCloudStore(), _OFFICE).connection_state(storage)
 
 
 # sharing_lock_of --------------------------------------------------------------------------------
