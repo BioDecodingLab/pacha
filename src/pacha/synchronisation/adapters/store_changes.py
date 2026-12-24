@@ -19,7 +19,7 @@ Pydantic reads every answer of rclone and of each API in strict mode (D-1047).
 
 Graph's delta of the account's own drive never names the files of a folder that another person
 shared, since that folder lies in the other person's drive. Such a folder keeps no mark, so each
-look lists it whole until task S19 asks that drive's own delta.
+look lists it whole until issue #1024 asks that drive's own delta.
 """
 
 from collections.abc import Mapping
@@ -327,7 +327,7 @@ class GoogleDriveChanges(StoreChanges):
             CloudStoreError: When the API or rclone did not answer as documented.
         """
         reply = self._api.get(f"{DRIVE_API}changes/startPageToken", {"supportsAllDrives": "true"})
-        mark = ListingMark(_read(DriveStartToken, reply).start_page_token)
+        mark = ListingMark(read_reply(DriveStartToken, reply).start_page_token)
         return WholeList(listed=self.list_folder(folder), mark=mark)
 
     def list_folder(self, folder: str) -> FolderItems:
@@ -384,7 +384,7 @@ class GoogleDriveChanges(StoreChanges):
             if reply.status in _MARK_REFUSED:
                 message = f"Drive refused the page token {token!r}"
                 raise ListingMarkRefusedError(message)
-            page = _read(DriveChangesPage, reply)
+            page = read_reply(DriveChangesPage, reply)
             changes.extend(filter(None, map(_drive_change, page.changes)))
             if page.new_start_page_token is not None:
                 return ChangeList(
@@ -424,7 +424,7 @@ class OneDriveChanges(StoreChanges):
         # Graph's «token» names where the delta starts, here now; it is no secret.
         latest = {"token": "latest"}  # nosec B105  # A starting point of the delta, no password.
         reply = self._api.get(f"{GRAPH_API}me/drive/root/delta", latest)
-        mark = ListingMark(_graph_link(_read(GraphDeltaStart, reply).delta_link))
+        mark = ListingMark(_graph_link(read_reply(GraphDeltaStart, reply).delta_link))
         listed = self.list_folder(folder)
         return WholeList(listed=listed, mark=mark if self._in_own_drive(listed.root) else None)
 
@@ -478,7 +478,7 @@ class OneDriveChanges(StoreChanges):
             if reply.status in _MARK_REFUSED:
                 message = "Microsoft Graph refused the delta link"
                 raise ListingMarkRefusedError(message)
-            page = _read(GraphDeltaPage, reply)
+            page = read_reply(GraphDeltaPage, reply)
             changes.extend(_graph_change(item) for item in page.items)
             if page.delta_link is not None:
                 return ChangeList(
@@ -604,8 +604,19 @@ def _identifier(item: TimedItem) -> StoreItemId:
     return StoreItemId(item.item_id)
 
 
-def _read[Reply: BaseModel](form: type[Reply], reply: ApiReply) -> Reply:
-    """Read an answer of 200 in its documented form; any other answer is the store's failure."""
+def read_reply[Reply: BaseModel](form: type[Reply], reply: ApiReply) -> Reply:
+    """Read an answer of 200 in its documented form; any other answer is the store's failure.
+
+    Args:
+        form: The answer's documented form.
+        reply: The answer of the provider's API.
+
+    Returns:
+        The answer in that form.
+
+    Raises:
+        CloudStoreError: When the API answered with another status or in another form.
+    """
     if reply.status != _OK:
         message = f"the provider's API answered {reply.status}: {dict(reply.body)!r}"
         raise CloudStoreError(message)

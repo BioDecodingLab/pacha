@@ -65,6 +65,7 @@ class ConsoleScript:  # pylint: disable=too-many-instance-attributes  # One fiel
     Attributes:
         accounts: The account that each client signs in with.
         refused: The clients whose sign-in the person declines.
+        forgotten: The accounts whose sign-in PACHA removed from this computer, in order.
         problems: The problems that the console finds with each client; a client with none
             passes. The page to open is the console's address for the first problem.
         places: The places of each storage.
@@ -83,13 +84,14 @@ class ConsoleScript:  # pylint: disable=too-many-instance-attributes  # One fiel
         kept: The accesses, by the storage's name, that the storage does not let PACHA remove.
         editors_can_share: The folders, by path, whose «editors can share» is on.
         read: The folders whose accesses PACHA read, by path, in the order it read them.
-        silent_on: The accesses, by the storage's identifier, and the folders, by path, on whose
-            removal or setting the storage falls silent.
+        silent_on: The accesses, by the storage's identifier, the folders, by path, and the
+            accounts on whose removal or setting the storage falls silent.
         to_receive: What a first exchange would download, with the time it would take.
     """
 
     accounts: dict[ClientId, StorageAccountId] = field(default_factory=dict)
     refused: set[ClientId] = field(default_factory=set)
+    forgotten: list[tuple[StorageKind, StorageAccountId]] = field(default_factory=list)
     problems: dict[ClientId, frozenset[ClientProblem]] = field(default_factory=dict)
     places: dict[StorageKind, list[StoragePlace]] = field(
         default_factory=lambda: {
@@ -163,6 +165,13 @@ class ScriptedStorage(RcloneStorageProvider):
             message = f"the person declined the access for client {client.client_id}"
             raise SignInRefusedError(message)
         return self.script.accounts[client.client_id]
+
+    def forget_account(self, storage: StorageKind, account: StorageAccountId) -> None:
+        """Note the account whose sign-in PACHA removes, unless the script falls silent on it."""
+        if account in self.script.silent_on:
+            message = "rclone stopped answering"
+            raise CloudStoreUnreachableError(message)
+        self.script.forgotten.append((storage, account))
 
     def places_for(self, access: StorageAccess) -> list[StoragePlace]:
         """Give the places that the script holds for the storage."""

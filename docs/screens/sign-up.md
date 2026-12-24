@@ -128,7 +128,7 @@ The following points need the planner or a later task:
 2. The core gives no signal for a full client (E14) and alerts no coordinator from this screen.
 3. No operation says whether a member signed up before. `register_computer_key` also accepts a person whom a coordinator recorded and who never signed up, so the button of V4 relies on her answer and could skip the commitment.
 4. Nothing in the window leads a person without an organisation to `#/registrarse`, as nothing leads to `#/fundar`.
-5. The sign-in of Google Drive and OneDrive is not built yet, so today the first step ends in a refusal of the core.
+5. After a sign-in to Google Drive or OneDrive, the first step still ends in a refusal of the core, since PACHA lists the folders that the storage shares with her only from issue #1024 on.
 6. [UC-44](../use-cases/UC-44.md) asks for English and a language switch on the first screen ([D-775](../decisions.md#phase-2-requirements-september-to-november-2026)). PACHA has no English screen texts yet.
 7. On a network drive the core's `register_computer_key` refuses every person, since no record keeps her PACHA user name. The button of V4 therefore ends in a refusal there, as the [design of the module](../design/synchronisation-and-membership.md) records.
 8. The core's `get_sign_up_prefill` answers 404 on a new computer until the organisation's records arrive, as the [design of the module](../design/synchronisation-and-membership.md) records. A first sign-up therefore stops at «Unirme», or at «Seguir» on a network drive, with «PACHA falló y no pudo confirmar la operación».

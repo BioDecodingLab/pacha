@@ -15,8 +15,8 @@ The storage gives one of the following answers:
   renamed the folder, and each computer that holds its files then uploads them again (UC-10 E14,
   UC-15 V5.4, D-267).
 
-A web storage hides a withdrawn folder and does not deny it, so task S19, which signs in to one,
-decides there which reply the store reports as the refusal.
+A web storage hides a withdrawn folder and does not deny it, so the task that opens its folders to
+the exchange decides which of its replies the store reports as the refusal.
 """
 
 from typing import Final

@@ -1829,6 +1829,8 @@ class Synchronisation:
 
         Effects outside PACHA's files:
             Signs in through the client and reads the account (UC-46 main.1, D-361).
+            Removes the sign-in of an account that this computer login may not use (UC-46 E13,
+            D-933).
 
         Args:
             storage: The contract states no precondition on this argument.
@@ -1847,7 +1849,16 @@ class Synchronisation:
         login = LocalLogin.of_account(collaborators.secrets.login_account())
         if login.holds_another(account):
             message = f"this computer login already uses another storage account than {account}"
-            raise ComputerLoginInUse(message)
+            refusal = ComputerLoginInUse(message)
+            # Two people share this computer login, so the first one's login must not keep a
+            # sign-in that opens the second one's storage (D-933).
+            try:
+                collaborators.storage.forget_account(storage, account)
+            except CloudStoreError as error:
+                # An rclone that fails here changes nothing about the login, and the person must
+                # still read that she needs a login of her own (UC-46 E13.1).
+                raise refusal from error
+            raise refusal
         return account
 
     def get_storage_client(self, coordinator: PersonId) -> ClientInForce | None:

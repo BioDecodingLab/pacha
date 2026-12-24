@@ -82,9 +82,8 @@ class StoreReleaseFiles(ReleaseFilesPort):
 
         The account picks no folder of its own yet, so every call reads the folder that this
         computer keeps. A joining computer keeps it once its sign-up wrote the person file, so
-        a call before the sign-up finds none (UC-44 E1). Listing the folders that are shared with
-        an account waits for the sign-in of task S19, and the planner names the task that builds
-        ``folders_shared_with`` and gives this read its account (D-1114).
+        a call before the sign-up finds none (UC-44 E1). Issue #1024 lists the folders that a web
+        storage shares with an account, and a later task gives this read its account (D-1114).
 
         Args:
             account: The storage account whose folder to read, or None for the organisation's.

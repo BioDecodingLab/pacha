@@ -52,6 +52,7 @@ from pacha.synchronisation.adapters.organisation_folder import (
 )
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneStorageProvider
 from pacha.synchronisation.adapters.signed_in_store import SignedInStore
+from pacha.synchronisation.adapters.web_accounts import WebAccounts
 from pacha.synchronisation.clock_rule import CheckedClockError, ClockEpisodes
 from pacha.synchronisation.exchange_sources import (
     ExchangeServices,
@@ -141,7 +142,12 @@ def running_parts(outside: OutsideServices, control: RcloneControl | None, folde
         # The core hands the storage adapter the kept folder at every start, so a person keeps
         # her session after a restart without a new sign-in (D-361).
         storage = RcloneStorageProvider(
-            store, (), organisation_root=kept.last(), drives=outside.drives, kept=kept
+            store,
+            (),
+            organisation_root=kept.last(),
+            drives=outside.drives,
+            kept=kept,
+            web=WebAccounts(control),
         )
         # The folder rule reads each field's readers from Annotation's file, opened read-only,
         # since only Annotation writes its fields (D-1038, D-1057).

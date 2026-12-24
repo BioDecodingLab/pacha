@@ -5,6 +5,8 @@ an answer in a form that PACHA does not read fails there instead of inside the s
 rclone adds fields that PACHA does not read, so each form ignores the fields it does not name.
 """
 
+from typing import Final
+
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -130,10 +132,16 @@ class TimedStat(BaseModel):
     item: TimedItem | None
 
 
+# Each form below reads an answer about a web storage's account, some of which hold its token.
+# Pydantic would repeat a value that it refuses in the error's text, and an error may reach a log,
+# which never holds a token (QA-0).
+_OF_ACCOUNT: Final = ConfigDict(strict=True, frozen=True, extra="ignore", hide_input_in_errors=True)
+
+
 class RemoteToken(BaseModel):
     """The part of rclone's «config/get» that holds a web storage's token, as JSON text."""
 
-    model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
+    model_config = _OF_ACCOUNT
 
     token: str
 
@@ -141,6 +149,66 @@ class RemoteToken(BaseModel):
 class AccessToken(BaseModel):
     """The token that rclone keeps for a remote, as its JSON text holds it."""
 
-    model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
+    model_config = _OF_ACCOUNT
 
     access_token: str = Field(min_length=1)
+
+
+class AskedOption(BaseModel):
+    """The setting that rclone asks for while it configures a remote."""
+
+    model_config = _OF_ACCOUNT
+
+    name: str = Field(alias="Name")
+
+
+class RcloneQuestion(BaseModel):
+    """A question of rclone's «config/create», with the state that its answer must repeat."""
+
+    model_config = _OF_ACCOUNT
+
+    state: str = Field(alias="State")
+    option: AskedOption | None = Field(alias="Option")
+
+
+class StartedJob(BaseModel):
+    """The number of a command that rclone runs in the background."""
+
+    model_config = _OF_ACCOUNT
+
+    job: int = Field(alias="jobid")
+
+
+class JobStatus(BaseModel):
+    """How far a command in the background is, from rclone's «job/status»."""
+
+    model_config = _OF_ACCOUNT
+
+    finished: bool
+    success: bool
+    error: str
+
+
+class SignInPage(BaseModel):
+    """The page of a sign-in that waits for the person, from rclone's «config/oauthstatus»."""
+
+    model_config = _OF_ACCOUNT
+
+    address: str | None = Field(default=None, alias="authUrl")
+
+
+class SharedDrive(BaseModel):
+    """One shared drive of a Google account, from rclone's backend command «drives»."""
+
+    model_config = _OF_ACCOUNT
+
+    drive: str = Field(alias="id", min_length=1)
+    name: str
+
+
+class SharedDrives(BaseModel):
+    """The shared drives of a Google account; rclone gives null for an account with none."""
+
+    model_config = _OF_ACCOUNT
+
+    drives: list[SharedDrive] | None = Field(alias="result")

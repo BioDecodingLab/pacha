@@ -111,6 +111,7 @@ def test_the_account_is_the_one_that_the_sign_in_reports(tmp_path: Path) -> None
         account = world.service.get_storage_account(StorageKind.GOOGLE_DRIVE, CLIENT)
 
         assert account == ACCOUNT
+        assert not world.console.forgotten
         assert world.snapshot() == before
 
 
@@ -122,7 +123,7 @@ def test_a_login_that_already_uses_the_same_account_is_no_other_login(tmp_path: 
         assert world.service.get_storage_account(StorageKind.GOOGLE_DRIVE, CLIENT) == ACCOUNT
 
 
-def test_a_login_that_uses_another_account_refuses_the_sign_in_and_records_nothing(
+def test_a_login_that_uses_another_account_refuses_the_sign_in_and_keeps_nothing_of_it(
     tmp_path: Path,
 ) -> None:
     with founding_world(tmp_path) as world:
@@ -133,7 +134,22 @@ def test_a_login_that_uses_another_account_refuses_the_sign_in_and_records_nothi
         with pytest.raises(ComputerLoginInUse):
             world.service.get_storage_account(StorageKind.GOOGLE_DRIVE, CLIENT)
 
+        assert world.console.forgotten == [(StorageKind.GOOGLE_DRIVE, ACCOUNT)]
         assert world.snapshot() == before
+
+
+def test_a_login_in_use_is_the_reason_given_when_rclone_fails_to_remove_the_sign_in(
+    tmp_path: Path,
+) -> None:
+    with founding_world(tmp_path) as world:
+        _signed_in(world)
+        world.secrets.account_of_login = OTHER_ACCOUNT
+        world.console.silent_on.add(ACCOUNT)
+
+        with pytest.raises(ComputerLoginInUse) as refusal:
+            world.service.get_storage_account(StorageKind.GOOGLE_DRIVE, CLIENT)
+
+        assert isinstance(refusal.value.__cause__, CloudStoreUnreachableError)
 
 
 def test_after_a_founding_the_login_refuses_another_storage_account(tmp_path: Path) -> None:

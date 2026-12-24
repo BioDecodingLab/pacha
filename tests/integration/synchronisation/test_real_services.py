@@ -32,6 +32,8 @@ from pacha.synchronisation.adapters.notaries import (
     Rfc3161StampChecker,
     RootSource,
 )
+from pacha.synchronisation.adapters.web_accounts import status_of
+from pacha.synchronisation.adapters.web_storages import WEB_STORAGES
 from tests.support.synchronisation import FakeClockErrors
 
 pytestmark = pytest.mark.network
@@ -62,6 +64,13 @@ def test_a_web_storage_and_the_three_time_servers_agree(storage: StorageKind) ->
 
     assert checked.mark is TimeMark.CHECKED
     assert errors.kept is not None
+
+
+@pytest.mark.parametrize("storage", sorted(WEB_STORAGES))
+def test_a_web_storage_refuses_a_request_without_a_token_and_so_answers(
+    storage: StorageKind,
+) -> None:
+    assert status_of(WEB_STORAGES[storage].account_address) == 401
 
 
 ROOT_PAGES = {"FreeTSA": "https://freetsa.org/files/cacert.pem"}

@@ -64,6 +64,7 @@ from pacha.synchronisation.adapters.network_drives import (
 )
 from pacha.synchronisation.adapters.rclone_replies import FolderListing, FsInfo, Listing
 from pacha.synchronisation.adapters.store_replies import error_of
+from pacha.synchronisation.adapters.web_accounts import WebAccounts
 from pacha.synchronisation.domain import (
     COORDINATORS_FOLDER,
     PEOPLE_FOLDER,
@@ -195,13 +196,14 @@ _HOME_VARIABLES: Final = frozenset({"XDG_CONFIG_HOME", "XDG_CACHE_HOME"})
 # rclone logs this line once its remote control listens; the port is the one the system chose.
 _LISTENING: Final = re.compile(r"Serving remote control on (http://127\.0\.0\.1:\d+/)")
 _NOT_FOUND: Final = 404
+_LEFT_OUT: Final = "an answer left out here"
 # One mebibyte keeps a large file out of memory and still reports a copy's progress often.
 _DOWNLOAD_CHUNK: Final = 1_048_576
 # rclone's name for «editors can share» in the metadata of a Google Drive folder. A storage that
 # lists the name among its writable metadata allows PACHA to switch the setting off (D-357).
 _EDITORS_CAN_SHARE: Final = "writers-can-share"
-_WAITS_FOR_SIGN_IN: Final = (
-    "the places and the service of a web storage wait for the sign-in of S19"
+_WAITS_FOR_SHARED_FOLDERS: Final = (
+    "the folders that a web storage shares with a person wait for issue #1024"
 )
 _WAITS_FOR_SHARING: Final = "the sharing setting of a web storage waits for task S20"
 _WAITS_FOR_ACCESS: Final = (
@@ -256,16 +258,17 @@ class RcloneControl:
             StoredFileMissingError: When rclone finds no file or folder at the path given.
             CloudStoreError: When rclone reports any other failure.
         """
-        answer = self._send("POST", self._address + command, json=dict(params))
+        answer = self._send("POST", command, json=dict(params))
         try:
             reply: object = answer.json()
         except requests.JSONDecodeError as error:
             # A proxy or another program on rclone's port answers in its own form, which must
             # reach the caller as the cloud store's failure, as the port promises (D-263).
-            message = f"rclone answered {command} with a body that is not JSON: {answer.text!r}"
+            shown = _shown(command, answer.text)
+            message = f"rclone answered {command} with a body that is not JSON: {shown}"
             raise CloudStoreError(message) from error
         if not isinstance(reply, dict):
-            message = f"rclone answered {command} with {reply!r}, not a JSON object"
+            message = f"rclone answered {command} with {_shown(command, reply)}, not a JSON object"
             raise CloudStoreError(message)
         return reply
 
@@ -284,7 +287,7 @@ class RcloneControl:
         """
         self._send(
             "POST",
-            self._address + "operations/uploadfile",
+            "operations/uploadfile",
             params={"fs": fs, "remote": folder},
             files={"file0": (name, content)},
         )
@@ -304,7 +307,7 @@ class RcloneControl:
             StoredFileMissingError: When no file lies at the path.
             CloudStoreError: When rclone reports another failure.
         """
-        return self._send("GET", self._served(fs, path)).content
+        return self._send("GET", _served(fs, path)).content
 
     @contextlib.contextmanager
     def downloading(self, fs: str, path: str) -> Iterator[Iterator[bytes]]:
@@ -327,14 +330,9 @@ class RcloneControl:
             StoredFileMissingError: When no file lies at the path.
             CloudStoreError: When rclone reports another failure.
         """
-        answer = self._send("GET", self._served(fs, path), stream=True)
+        answer = self._send("GET", _served(fs, path), stream=True)
         with contextlib.closing(answer):
             yield self._chunks_of(answer)
-
-    def _served(self, fs: str, path: str) -> str:
-        # The daemon serves a remote's files at /[fs]/path; quoting keeps a «#» or a space of a
-        # name inside the path, and rclone decodes it back.
-        return f"{self._address}{quote(f'[{fs}]', safe='')}/{quote(path)}"
 
     def _chunks_of(self, answer: requests.Response) -> Iterator[bytes]:
         # A connection that breaks between two chunks reaches the caller as the store's failure,
@@ -348,13 +346,14 @@ class RcloneControl:
     def _send(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One per HTTP request part.
         self,
         method: str,
-        url: str,
+        resource: str,
         *,
         json: dict[str, object] | None = None,
         params: dict[str, str] | None = None,
         files: dict[str, tuple[str, bytes]] | None = None,
         stream: bool = False,
     ) -> requests.Response:
+        url = self._address + resource
         try:
             answer = self._session.request(
                 method,
@@ -370,7 +369,7 @@ class RcloneControl:
             raise CloudStoreUnreachableError(message) from error
         if answer.ok:
             return answer
-        text = _error_text(answer)
+        text = _error_text(resource, answer)
         if answer.status_code == _NOT_FOUND:
             raise StoredFileMissingError(text)
         message = f"rclone refused {method} {url} with status {answer.status_code}: {text}"
@@ -696,7 +695,7 @@ class _EnteredFolder:
     founder_key: bytes
 
 
-# pylint: disable-next=too-many-public-methods  # The adapter serves each method of its port.
+# pylint: disable-next=too-many-public-methods,too-many-instance-attributes  # The adapter serves each method of its port, each with its own part.
 class RcloneStorageProvider(StorageProviderPort):
     """Serves StorageProviderPort over the cloud store's files, as its anticorruption layer.
 
@@ -705,7 +704,7 @@ class RcloneStorageProvider(StorageProviderPort):
     an operation gives its step's method a body; a method without one raises.
     """
 
-    def __init__(
+    def __init__(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One argument for each part it serves from.
         self,
         store: CloudStore,
         folders: Sequence[str],
@@ -713,6 +712,7 @@ class RcloneStorageProvider(StorageProviderPort):
         organisation_root: str | None = None,
         drives: NetworkDrives | None = None,
         kept: OrganisationFolderStore | None = None,
+        web: WebAccounts | None = None,
     ) -> None:
         """Serve the port over a store.
 
@@ -727,6 +727,8 @@ class RcloneStorageProvider(StorageProviderPort):
             drives: The network drives of this computer; the operating system's by default.
             kept: Where the folder's path and storage outlive a restart; None keeps the path in
                 memory only.
+            web: The accounts of Google Drive and OneDrive; None on a computer without rclone,
+                where nobody signs in to them.
         """
         self._store = store
         self._folders = tuple(folders)
@@ -735,6 +737,7 @@ class RcloneStorageProvider(StorageProviderPort):
         self._entered: _EnteredFolder | None = None
         self._network = DrivePlaces(store, SystemNetworkDrives() if drives is None else drives)
         self._permissions = DrivePermissions()
+        self._web = WebAccounts(None) if web is None else web
 
     def files_of_key(self, this_key: ComputerKeyId) -> list[SentFile]:
         """Waits for the task of synchronise, step 2.
@@ -985,8 +988,8 @@ class RcloneStorageProvider(StorageProviderPort):
         raise NotImplementedError
 
     def folders_shared_with(self, storage_account: StorageAccountId) -> list[SharedFolderReading]:
-        """Waits for the sign-in adapters of Google Drive and OneDrive, which list the folders."""
-        raise NotImplementedError(_WAITS_FOR_SIGN_IN)
+        """Waits for issue #1024, which asks each web storage for the folders shared with her."""
+        raise NotImplementedError(_WAITS_FOR_SHARED_FOLDERS)
 
     def folder_at(self, drive_folder: DriveFolder) -> SharedFolderReading | None:
         """Open the organisation's folder on a network drive through ``drive_folder_reading``."""
@@ -1002,54 +1005,82 @@ class RcloneStorageProvider(StorageProviderPort):
         raise NotImplementedError
 
     def signed_in_account(self, storage: StorageKind, client: StorageClient) -> StorageAccountId:
-        """Waits for the sign-in adapters of Google Drive and OneDrive.
+        """Sign the person in to Google Drive or OneDrive, as ``WebAccounts`` does.
 
-        The sign-in opens the provider's consent page in the person's browser and reads the
-        account from the token that comes back; it needs a real client and a real account.
+        Args:
+            storage: The storage; a network drive has no accounts (TC-9).
+            client: The organisation's own client (D-772).
+
+        Returns:
+            The account, as the storage reports it (D-361).
+
+        Raises:
+            SignInRefusedError: When the storage gives no account (UC-46 E9).
+            CloudStoreError: When the storage did not answer, or refuses the client.
         """
-        raise NotImplementedError
+        return self._web.signed_in_account(storage, client)
+
+    def forget_account(self, storage: StorageKind, account: StorageAccountId) -> None:
+        """Remove the account's sign-in from this computer, as ``WebAccounts`` does.
+
+        Args:
+            storage: The storage.
+            account: The account whose sign-in PACHA refused (UC-46 E13).
+
+        Raises:
+            CloudStoreError: When rclone did not answer.
+        """
+        self._web.forget_account(storage, account)
 
     def places_for(self, access: StorageAccess) -> list[StoragePlace]:
-        """List the folders inside each network drive of this computer, as ``DrivePlaces`` reads.
+        """List the drives of a signed-in account, or the folders inside each network drive.
 
         The login of the access is PACHA's own user name and password for a storage without
         accounts (TC-9). The drive never asks for it, so it reaches no call of rclone, no log and
         no file (D-812).
 
         Args:
-            access: The storage and the login that the founder gave.
+            access: The storage, with the account or the login that the founder gave.
 
         Returns:
-            Each folder inside a drive, by its path.
+            Each drive of the account, as ``WebAccounts`` lists it, or each folder inside a
+            network drive by its path, as ``DrivePlaces`` reads it.
 
         Raises:
-            CloudStoreError: When the computer has network drives and none answers (UC-46 E3).
-            NotImplementedError: For Google Drive and OneDrive, whose places wait for task S19.
+            CloudStoreError: When the storage did not answer, nobody signed in with the account,
+                or the computer has network drives and none answers (UC-46 E3).
         """
-        if access.storage is not StorageKind.NETWORK_DRIVE:
-            raise NotImplementedError(_WAITS_FOR_SIGN_IN)
-        return self._network.places()
+        if access.storage is StorageKind.NETWORK_DRIVE:
+            return self._network.places()
+        return self._web.places_for(access.storage, access.account)
 
     def access_reach(self, storage: StorageKind) -> AccessReach:
-        """Waits for the sign-in adapters, which hold the provider's wording of the access."""
-        raise NotImplementedError
+        """Give the storage's own words for the access that PACHA asks (UC-46 E9.1).
+
+        Args:
+            storage: Google Drive or OneDrive.
+
+        Returns:
+            The words, and whether an administrator blocked the last sign-in.
+
+        Raises:
+            CloudStoreError: When the storage is a network drive, which asks for no access.
+        """
+        return self._web.access_reach(storage)
 
     def connection_state(self, storage: StorageKind) -> ConnectionState:
-        """Tell whether a network drive answers a listing, as ``DrivePlaces`` reads it (UC-46 E3).
+        """Test the network and the storage's service (UC-46 E3).
 
         Args:
             storage: The storage to test.
 
         Returns:
-            The same answer for the network and for the drive.
-
-        Raises:
-            NotImplementedError: For Google Drive and OneDrive, whose service addresses wait for
-                task S19.
+            Each of the two apart for a web storage, as ``WebAccounts`` tests them. For a network
+            drive, the same answer for both, as ``DrivePlaces`` reads it.
         """
-        if storage is not StorageKind.NETWORK_DRIVE:
-            raise NotImplementedError(_WAITS_FOR_SIGN_IN)
-        return self._network.connection_state()
+        if storage is StorageKind.NETWORK_DRIVE:
+            return self._network.connection_state()
+        return self._web.connection_state(storage)
 
     def folder_named(self, place: StoragePlaceId, organisation_name: str) -> FolderFound | None:
         """Find «PACHA · name» in the place and read the founding record of its shared folder.
@@ -1188,11 +1219,35 @@ def _read_lines(stream: IO[str] | None, lines: "queue.Queue[str | None]") -> Non
     lines.put(None)
 
 
-def _error_text(answer: requests.Response) -> str:
+def _served(fs: str, path: str) -> str:
+    """Name a remote's file among the resources that the daemon serves, at «[fs]/path».
+
+    Quoting keeps a «#» or a space of a name inside the path, and rclone decodes it back.
+    """
+    return f"{quote(f'[{fs}]', safe='')}/{quote(path)}"
+
+
+def _may_hold_token(resource: str) -> bool:
+    """Tell whether an answer may hold a remote's token, which no error repeats (QA-0)."""
+    return resource.startswith("config/")
+
+
+def _shown(command: str, answer: object) -> str:
+    """Write an answer for an error's text, unless it may hold a remote's token."""
+    return _LEFT_OUT if _may_hold_token(command) else repr(answer)
+
+
+def _error_text(resource: str, answer: requests.Response) -> str:
+    """Give rclone's own words for a refusal, or else the answer's body.
+
+    rclone repeats the command's input beside its words, and the input of «config/create» holds the
+    token, so only the words of a refused configuration command reach an error.
+    """
+    body = _LEFT_OUT if _may_hold_token(resource) else answer.text
     try:
         reply: object = answer.json()
     except requests.JSONDecodeError:
-        return answer.text
+        return body
     if isinstance(reply, dict) and isinstance(reply.get("error"), str):
         return str(reply["error"])
-    return answer.text
+    return body

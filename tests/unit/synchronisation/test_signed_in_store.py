@@ -1,8 +1,8 @@
 """The running core's store refuses every path that no signed-in storage holds (D-591).
 
-A network drive needs no sign-in (D-812), and a web storage's sign-in waits for task S19, so a
-path outside every drive raises CloudStoreError before rclone hears of it. The address of the
-control below answers nothing, so a call that reached rclone would fail otherwise.
+A network drive needs no sign-in (D-812), and the store sends no path to a web storage before
+issue #1024, so a path outside every drive raises CloudStoreError before rclone hears of it. The
+address of the control below answers nothing, so a call that reached rclone would fail otherwise.
 """
 
 from collections.abc import Callable

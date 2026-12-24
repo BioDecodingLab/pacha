@@ -44,6 +44,7 @@ from pacha.local_api.outside import OutsideServices, ReplacedServicesError, outs
 from pacha.local_api.running import open_running_core
 from pacha.local_api.shell_releases import UNBUILT, UPDATES_FOLDER
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneDaemon
+from pacha.synchronisation.adapters.rclone_sign_in import stop_open_sign_in
 from pacha.synchronisation.ports import CloudStoreUnreachableError
 
 STARTS: Final = logging.getLogger("pacha.local_api.start")
@@ -61,6 +62,7 @@ RCLONE_CONFIG: Final = "rclone.conf"
 _LOG_SIZE: Final = 1_000_000
 _LOG_COPIES: Final = 3
 _USAGE_ERROR: Final = 2
+_STOP_AGAIN_SECONDS: Final = 0.5
 
 
 class StartError(RuntimeError):
@@ -191,7 +193,11 @@ def serve(  # noqa: PLR0913, PLR0917  # pylint: disable=too-many-arguments,too-m
             ws="websockets-sansio",
         )
         server = uvicorn.Server(config)
-        threading.Thread(target=_stop_at_end, args=(window_in, server), daemon=True).start()
+        ended = threading.Event()
+        running.callback(ended.set)
+        threading.Thread(
+            target=_stop_at_end, args=(window_in, server, control, ended), daemon=True
+        ).start()
         # The window calls as soon as it reads the port, so the socket listens first; its
         # backlog holds those calls until the server accepts them.
         bound.listen(socket.SOMAXCONN)
@@ -218,11 +224,25 @@ def _start_rclone(running: ExitStack, program: Path | None, config: Path) -> Rcl
         return None
 
 
-def _stop_at_end(window_in: TextIO, server: uvicorn.Server) -> None:
+def _stop_at_end(
+    window_in: TextIO,
+    server: uvicorn.Server,
+    control: RcloneControl | None,
+    ended: threading.Event,
+) -> None:
     # The window never writes again after the key, so the read returns only at the end.
     while window_in.read(1):
         pass
     server.should_exit = True
+    if control is None:
+        return
+    # The server lets the calls that it took finish, and a sign-in would wait up to four minutes
+    # for a person who has quit. The window ends the core after ten seconds. A sign-in that waits
+    # behind another call, or whose page rclone still prepares, has nothing to stop yet, so the
+    # stop repeats until the server has ended.
+    stop_open_sign_in(control)
+    while not ended.wait(_STOP_AGAIN_SECONDS):
+        stop_open_sign_in(control)
 
 
 def ready_update(environment: Mapping[str, str], out: TextIO) -> int:

@@ -14,11 +14,10 @@ import socket
 import subprocess
 import sys
 import threading
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from email.utils import format_datetime
-from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Final, Protocol
 
@@ -30,7 +29,6 @@ from keyring.backend import KeyringBackend
 from keyring.backends import fail
 from keyring.errors import PasswordDeleteError
 
-from pacha.local_api.loopback import bind_loopback_socket
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.enumerations import (
     DiskLockAdvice,
@@ -59,6 +57,7 @@ from pacha.synchronisation.ports import (
     TimeSourceError,
     TimeStampAuthority,
 )
+from tests.support.web_server import Reply, serve_http
 
 FAKE_ANSWER_PREFIX: Final = b"fake stamp of "
 
@@ -590,10 +589,6 @@ class LocalNotary:
     carried: tuple[bytes, ...]
 
 
-type Reply = Callable[[bytes], tuple[int, bytes]]
-"""Turns a request's body into a status and a body to answer."""
-
-
 @contextmanager
 def local_notary(
     folder: Path, reply: Reply | None = None, *, chain: bool = False
@@ -776,53 +771,6 @@ def http_date(instant: dt.datetime) -> str:
         The header's text, in GMT.
     """
     return format_datetime(instant.astimezone(dt.UTC), usegmt=True)
-
-
-@contextmanager
-def serve_http(method: str, reply: Reply, date: str | None = None) -> Iterator[str]:
-    """Run a web server on the loopback address that answers one method with a reply function.
-
-    Args:
-        method: The HTTP method to answer, such as «POST»; the server refuses the others.
-        reply: The function that turns a request's body into a status and a body.
-        date: The text of a «Date» header to send, or None for no header.
-
-    Yields:
-        The server's address, ending in «/».
-    """
-
-    class _Handler(BaseHTTPRequestHandler):
-        def answer(self) -> None:
-            size = int(self.headers.get("Content-Length", "0"))
-            status, body = reply(self.rfile.read(size))
-            self.send_response_only(status)
-            if date is not None:
-                self.send_header("Date", date)
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            if self.command != "HEAD":
-                self.wfile.write(body)
-
-        def log_message(self, format: str, *args: object) -> None:  # noqa: A002  # pylint: disable=redefined-builtin  # http.server names it.
-            # The tests read the answers, not the server's log.
-            del format, args
-
-    # http.server finds the handler of a method by its name, such as do_POST.
-    setattr(_Handler, f"do_{method}", _Handler.answer)
-    bound = bind_loopback_socket()
-    server = HTTPServer(bound.getsockname(), _Handler, bind_and_activate=False)
-    server.socket.close()
-    server.socket = bound
-    server.server_activate()
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    host, port = bound.getsockname()[:2]
-    try:
-        yield f"http://{host}:{port}/"
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join()
 
 
 def _write_notary_files(folder: Path, *, chain: bool) -> tuple[x509.Certificate, tuple[bytes, ...]]:

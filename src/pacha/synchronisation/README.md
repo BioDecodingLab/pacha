@@ -29,7 +29,9 @@ disk lock, the language of the interface, the trusted clock, the kept place of
 the organisation's folder and the person's Documents folder. The `ADAPTERS`
 table of `adapters/__init__.py` names the adapter of each port for the core's
 start-up. `signed_in_store.py` is the running core's one store, which sends a
-network drive's paths to rclone's local backend. `PACHA_NOTARIES` in
+network drive's paths to rclone's local backend. `web_accounts.py` signs a
+person in to Google Drive or OneDrive through rclone and her browser, and
+`web_storages.py` holds what differs between the two. `PACHA_NOTARIES` in
 `notaries.py` lists the six notaries of this version, and `notary_roots.py`
 holds the trust root of each, which the release carries. `lock_marks.py` serves
 Annotation's `LockHeartbeats` over the cloud store: one file per partition lock

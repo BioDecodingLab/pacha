@@ -1,0 +1,226 @@
+"""The sign-in to a web storage that rclone runs, question by question (D-264, D-772).
+
+rclone v1.76.0 configures a remote through «config/create», which gives back a question instead of
+asking it in a terminal when «nonInteractive» is set. The following steps make one sign-in:
+
+1. PACHA creates a trial remote with the organisation's client. rclone asks whether this computer
+   has a browser, its question «config_is_local».
+2. PACHA answers yes in a background job, and rclone waits at a page of its own, whose address
+   «config/oauthstatus» gives. That page leads to the storage's consent page.
+3. PACHA opens the page in the person's browser and looks at the job until it ends.
+4. rclone writes the token into the trial remote, or the job ends with the storage's refusal.
+
+The trial remote goes at the end, whatever happened, so a refused sign-in never replaces a remote
+that works (UC-46 E9). rclone's questions after the token, such as the kind of OneDrive, stay
+unanswered: ``WebAccounts`` gives those settings itself.
+
+rclone's words about a failure come from the exchange of the token, so no error here repeats them
+(QA-0). Each error names only a code that OAuth 2.0 documents.
+"""
+
+import contextlib
+import time
+from collections.abc import Callable, Iterator, Mapping
+from typing import Final
+
+from pydantic import BaseModel, ValidationError
+
+from pacha.synchronisation.adapters.browser import Browser
+from pacha.synchronisation.adapters.rclone_replies import (
+    JobStatus,
+    RcloneQuestion,
+    SignInPage,
+    StartedJob,
+)
+from pacha.synchronisation.adapters.store_changes import RcloneCalls
+from pacha.synchronisation.ports import CloudStoreError, SignInRefusedError, Stopwatch
+
+TRIAL_REMOTE: Final = "pacha-sign-in"
+"""The remote that lasts as long as one sign-in; the core signs in one person at a time."""
+
+SIGN_IN_SECONDS: Final = 240.0
+"""How long a sign-in waits for the person, four minutes.
+
+The core runs one call at a time, so a page that she forgot must end. The window's own request
+gives up after five minutes, and she then would never read why the sign-in ended."""
+
+_LOOK_SECONDS: Final = 0.5
+_HAS_BROWSER: Final = "config_is_local"
+_NO_TERMINAL: Final = {"nonInteractive": True}
+# rclone v1.76.0 ends a sign-in with these words after «config/oauthstop».
+_STOPPED: Final = "oauth authentication was cancelled"
+# The code of OAuth 2.0 for a person who declines (RFC 6749, 4.1.2.1).
+_DECLINED: Final = "access_denied"
+# The codes of OAuth 2.0 (RFC 6749, 5.2) with which a storage refuses the client itself.
+_CLIENT_REFUSED: Final = (
+    "invalid_client",
+    "invalid_grant",
+    "unauthorized_client",
+    "invalid_scope",
+    "invalid_request",
+)
+
+
+class AccessBlockedError(SignInRefusedError):
+    """An administrator of the organisation's storage account blocks PACHA's access (UC-46 E9)."""
+
+
+class RcloneSignIn:
+    """Signs a person in through rclone and her browser, on a remote that lasts one with block."""
+
+    def __init__(
+        self,
+        control: RcloneCalls,
+        browser: Browser,
+        stopwatch: Stopwatch,
+        pause: Callable[[float], None] = time.sleep,
+    ) -> None:
+        """Sign in through a running rclone.
+
+        Args:
+            control: The running rclone's remote control.
+            browser: The person's browser.
+            stopwatch: The counter that ends a sign-in which nobody finishes.
+            pause: Waits for the seconds given between two looks at the sign-in.
+        """
+        self._control = control
+        self._browser = browser
+        self._stopwatch = stopwatch
+        self._pause = pause
+
+    @contextlib.contextmanager
+    def trial(
+        self, remote_type: str, settings: Mapping[str, str], blocks: frozenset[str]
+    ) -> Iterator[str]:
+        """Sign the person in, and keep the token on a trial remote until the with block ends.
+
+        Args:
+            remote_type: rclone's name of the storage's kind, such as «drive».
+            settings: The remote's settings, with the organisation's client.
+            blocks: The codes with which the storage says that an administrator blocks the access.
+
+        Yields:
+            The trial remote's name, whose configuration holds the token.
+
+        Raises:
+            AccessBlockedError: When an administrator blocks the access.
+            SignInRefusedError: When the person declines the access, or leaves the page open for
+                ``SIGN_IN_SECONDS``.
+            CloudStoreError: When rclone or the storage did not answer, the storage refuses the
+                client, or this computer has no browser.
+        """
+        try:
+            self._sign_in(remote_type, settings, blocks)
+            yield TRIAL_REMOTE
+        finally:
+            # An rclone that stopped answering keeps the trial until the next sign-in replaces it,
+            # and the reason why the sign-in ended matters more to the caller.
+            with contextlib.suppress(CloudStoreError):
+                self._control.call("config/delete", {"name": TRIAL_REMOTE})
+
+    def _sign_in(
+        self, remote_type: str, settings: Mapping[str, str], blocks: frozenset[str]
+    ) -> None:
+        job = self._start(remote_type, settings)
+        try:
+            ended = self._wait_for_person(job)
+        except BaseException:
+            # rclone keeps its page, and the one port that the page has, until somebody stops it.
+            stop_open_sign_in(self._control)
+            raise
+        if not ended.success:
+            raise _refusal_of(ended.error, blocks)
+
+    def _start(self, remote_type: str, settings: Mapping[str, str]) -> int:
+        """Create the trial remote and answer that this computer has a browser."""
+        remote = {"name": TRIAL_REMOTE, "type": remote_type}
+        question = self._ask(
+            RcloneQuestion,
+            "config/create",
+            {**remote, "parameters": dict(settings), "opt": _NO_TERMINAL},
+        )
+        if question.option is None or question.option.name != _HAS_BROWSER:
+            message = f"rclone asked another question than {_HAS_BROWSER} at the sign-in"
+            raise CloudStoreError(message)
+        answer = {
+            **remote,
+            # rclone's own opening of the page would start the browser in PACHA's data folder. A
+            # name that starts with «config_» reaches this question only and is never stored.
+            "parameters": {"config_auth_no_browser": "true"},
+            "opt": {**_NO_TERMINAL, "continue": True, "state": question.state, "result": "true"},
+            "_async": True,
+        }
+        return self._ask(StartedJob, "config/create", answer).job
+
+    def _wait_for_person(self, job: int) -> JobStatus:
+        """Open the page once rclone has it, then look at the job until it ends."""
+        deadline = self._stopwatch.seconds() + SIGN_IN_SECONDS
+        opened = False
+        while not (status := self._ask(JobStatus, "job/status", {"jobid": job})).finished:
+            if self._stopwatch.seconds() >= deadline:
+                message = "the person left the storage's sign-in page open"
+                raise SignInRefusedError(message)
+            opened = opened or self._open_page()
+            self._pause(_LOOK_SECONDS)
+        return status
+
+    def _open_page(self) -> bool:
+        """Show the page to the person; False while rclone still prepares it."""
+        page = self._ask(SignInPage, "config/oauthstatus", {})
+        if page.address is None:
+            return False
+        self._browser.open(page.address)
+        return True
+
+    def _ask[Reply: BaseModel](
+        self, form: type[Reply], command: str, params: Mapping[str, object]
+    ) -> Reply:
+        """Run a command of rclone and read its answer in the documented form."""
+        try:
+            return form.model_validate(self._control.call(command, params))
+        except ValidationError as error:
+            message = f"rclone answered {command} in a form PACHA does not read: {error}"
+            raise CloudStoreError(message) from error
+
+
+def stop_open_sign_in(control: RcloneCalls) -> None:
+    """End the sign-in whose page is still open, if there is one, so its wait ends too.
+
+    rclone's page has one fixed port on the computer. A core that ended without closing the page
+    could leave rclone behind on that port, and no later sign-in could open its own.
+
+    Args:
+        control: The running rclone's remote control.
+    """
+    # rclone reports a failure when no sign-in is open, which is what this call wants.
+    with contextlib.suppress(CloudStoreError):
+        control.call("config/oauthstop", {})
+
+
+def names_block(reply: str, blocks: frozenset[str]) -> bool:
+    """Tell whether a storage's words hold a code by which it names an administrator's block.
+
+    Args:
+        reply: The storage's words, as rclone or the storage's API passes them on.
+        blocks: The storage's documented codes.
+
+    Returns:
+        True when one of the codes occurs in the words.
+    """
+    return any(code in reply for code in blocks)
+
+
+def _refusal_of(reply: str, blocks: frozenset[str]) -> Exception:
+    """Give the error for the words with which rclone ended a sign-in that gave no token.
+
+    An administrator's block comes first, since Microsoft sends its code beside «access_denied».
+    """
+    if names_block(reply, blocks):
+        return AccessBlockedError("an administrator of the storage account blocks the access")
+    if _DECLINED in reply:
+        return SignInRefusedError("the person declined the access that PACHA asks for")
+    if _STOPPED in reply:
+        return SignInRefusedError("the sign-in was stopped before the person finished it")
+    named = next((code for code in _CLIENT_REFUSED if code in reply), None)
+    reason = "for a reason that names no code" if named is None else f"with {named}"
+    return CloudStoreError(f"the storage gave no token at the sign-in, {reason}")

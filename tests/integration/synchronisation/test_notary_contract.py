@@ -28,9 +28,9 @@ from tests.support.synchronisation import (
     FakeNotary,
     FakeStopwatch,
     LocalNotary,
-    Reply,
     local_notary,
 )
+from tests.support.web_server import Reply
 
 FINGERPRINT = Fingerprint(hashlib.sha256(b"an invented record file").hexdigest())
 OTHER_FINGERPRINT = Fingerprint(hashlib.sha256(b"another record file").hexdigest())
