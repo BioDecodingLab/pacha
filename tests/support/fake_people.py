@@ -97,6 +97,17 @@ class FakePeople:  # pylint: disable=too-many-instance-attributes  # One table f
             raise UnknownIdentifierError(message)
         return self.readings[person]
 
+    def roles_in_force(self, person: PersonId) -> set[Role]:
+        """Give the roles that the test gave a person, as the enforcement point reads them.
+
+        Args:
+            person: The person.
+
+        Returns:
+            Her roles in force.
+        """
+        return set(self.get_person(person).roles_in_force)
+
     def organisation_of(self, person: PersonId) -> OrganisationId:
         """Give the organisation of a person the test gave.
 

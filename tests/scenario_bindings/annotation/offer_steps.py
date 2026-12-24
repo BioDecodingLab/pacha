@@ -33,6 +33,7 @@ from tests.acceptance.steps.scenario import PENDING, Step
 from tests.scenario_bindings.annotation.offer_review import ReviewOfferSteps
 from tests.support.annotation import PartitionWorld
 from tests.support.offer_scene import OfferScene
+from tests.support.store_connection import StoreConnection
 from tests.support.take import Offer
 
 _CODE: Final = r"(?P<code>CAM\d{2}-\d{4}-[0-9a-f]{4})"
@@ -47,9 +48,9 @@ _LOST_TAKE_WAIT: Final = (
     " VerdictView.get_verdict is still a skeleton, and no reaction drops the rows of a take that"
     " never reached the store, so the take keeps refusing her list (UC-01 E9.3, E9.4)"
 )
-_OUTAGE_WAIT: Final = (
-    f"{PENDING} the refusal while the cloud store does not answer belongs to the local API and"
-    " the outbox of Synchronisation and membership, which no merged task builds (UC-01 E6, D-370)"
+_UNSENT_WAIT: Final = (
+    f"{PENDING} the refusal of a take whose connection drops before her record leaves her computer"
+    " waits for task S-UNSENT (#557) (UC-01 E6)"
 )
 _FILTERS: Final = {
     "the day batches only": BatchFilter.DAY,
@@ -87,6 +88,9 @@ class OfferSteps:  # pylint: disable=too-many-instance-attributes  # One scenari
         flow: The flow of the scenario, which tells whether a take reaches the cloud store.
         asked_review: Whether the last list asked for was the list of review batches.
         review: The steps of V1, which arrange the review batches, once a step needs them.
+        dropped: Nadia's connection, once a step drops it (E6).
+        needs_store: Whether the enforcement point refused her last request for the batches,
+            because the cloud store does not answer.
     """
 
     offers: OfferScene
@@ -102,6 +106,8 @@ class OfferSteps:  # pylint: disable=too-many-instance-attributes  # One scenari
     flow: str = ""
     asked_review: bool = False
     review: ReviewOfferSteps | None = None
+    dropped: StoreConnection | None = None
+    needs_store: bool = False
 
     @property
     def _world(self) -> PartitionWorld:
@@ -179,7 +185,8 @@ class OfferSteps:  # pylint: disable=too-many-instance-attributes  # One scenari
             ),
             (rf"the media of batch {_CODE} need (?P<gb>[\d.]+) GB", self._media_size),
             (r"Nadia's computer has (?P<gb>[\d.]+) GB free", self._free),
-            (r"Nadia's internet connection is down", _nothing),
+            (r"Nadia's internet connection is down", self._connection_down),
+            (r"Nadia's connection is back", _unsent),
             (rf"batch {_CODE} has (?:one|a) place left", self._one_place),
         ]
         return _dispatch(table, step)
@@ -317,6 +324,11 @@ class OfferSteps:  # pylint: disable=too-many-instance-attributes  # One scenari
     def _free(self, found: re.Match[str]) -> None:
         self._world.store.free = round(float(found["gb"]) * _GIB)
 
+    def _connection_down(self, _: re.Match[str]) -> None:
+        self.batches["CAM26-0625-a71f"] = self.offers.batch()
+        self.dropped = StoreConnection(self._world.folder, self._world.people)
+        self.dropped.drop()
+
     def _one_place(self, found: re.Match[str]) -> None:
         offer = self.batches[found["code"]] = self.offers.batch()
         self._world.limits.allowed[offer.batch] = 1
@@ -359,7 +371,10 @@ class OfferSteps:  # pylint: disable=too-many-instance-attributes  # One scenari
         return _dispatch(table, step)
 
     def _ask(self, found: re.Match[str]) -> None:
-        self._list(self.person(found["name"]), BatchFilter.ALL)
+        person = self.person(found["name"])
+        if self.dropped is not None:
+            self.needs_store = self.dropped.refuses("list_offered_batches", person)
+        self._list(person, BatchFilter.ALL)
 
     def _list(self, person: PersonId, choice: BatchFilter) -> None:
         self.refused, self.asked_review = None, False
@@ -494,7 +509,10 @@ class OfferSteps:  # pylint: disable=too-many-instance-attributes  # One scenari
                 r"PACHA (?P<smaller>offers her no smaller batch|lets her take a smaller .*)",
                 self._smaller,
             ),
-            (r"PACHA says that she can take a batch only while the cloud store answers", _outage),
+            (
+                r"PACHA says that she can take a batch only while the cloud store answers",
+                self._only_the_store_refused,
+            ),
             (r"PACHA issues Nadia the assignment", lambda _: self._counted("Nadia", None)),
             (r"PACHA tells Kurt that another person's take .*", self._kurt_lost),
             (r"PACHA issues Kurt nothing and sends no media to his computer", self._kurt_nothing),
@@ -642,6 +660,12 @@ class OfferSteps:  # pylint: disable=too-many-instance-attributes  # One scenari
             return free == 0
         return free == 1.0
 
+    def _only_the_store_refused(self, _: re.Match[str]) -> bool:
+        # The service below the enforcement point still lists the batch, so the silent store
+        # alone keeps it from her.
+        offered = {offer.batch for offer in self.shown}
+        return self.needs_store and self.batches["CAM26-0625-a71f"].batch in offered
+
     def _kurt_lost(self, _: re.Match[str]) -> bool:
         offer = self.batches["CAM26-0625-a71f"]
         result = self._world.service.get_take_result(self.person("Kurt"), offer.batch)
@@ -747,5 +771,5 @@ def _nothing(_: re.Match[str]) -> None:
     """Arrange nothing: the rows already show what the step says."""
 
 
-def _outage(_: re.Match[str]) -> bool:
-    pytest.skip(_OUTAGE_WAIT)
+def _unsent(_: re.Match[str]) -> None:
+    pytest.skip(_UNSENT_WAIT)

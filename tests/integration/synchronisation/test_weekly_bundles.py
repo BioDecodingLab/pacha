@@ -65,7 +65,7 @@ from tests.support.bundles import (
 from tests.support.exchange_world import PERSON, SHARED, Computer, World
 from tests.support.founded_upload import founded_uploader
 from tests.support.media_upload import FakeMediaFiles, InlineApart, StoreHashes
-from tests.support.store_room import KeptNotices, grant_role
+from tests.support.store_room import KeptNotices, answers_of, grant_role
 
 REQUEST = SynchronisationTrigger.REQUEST
 FIRST_WEEK: Final = Week(dt.date(2030, 1, 7))
@@ -396,8 +396,11 @@ def test_a_store_that_stops_answering_during_the_watch_stops_the_exchange_halfwa
         world.advance()
         greta.synchronise(REQUEST)
         outcome = greta.store.last_outcome(greta.key)
+        answered = answers_of(greta.folder, greta.key)
     # The exchange had reached the store before the watch (UC-10 E2.1).
     assert outcome is ExchangeOutcome.STOPPED
+    # The store fell silent all the same, so an act that needs it is refused (CE-4).
+    assert not answered
 
 
 def test_a_coordinator_hears_of_an_altered_bundle_only_after_a_completed_exchange(

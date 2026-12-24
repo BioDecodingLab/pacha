@@ -465,6 +465,13 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "store_silence" (\n'
+            "  -- int: always 1, since a computer has one store\n"
+            '  "id" INTEGER NOT NULL PRIMARY KEY,\n'
+            '  "computer_key" TEXT NOT NULL -- ComputerKeyId: the key whose exchange met it\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "third_folder_act" (\n'
             "  -- RecordId: an act that admits experts and specialists\n"
             '  "record" TEXT NOT NULL PRIMARY KEY,\n'

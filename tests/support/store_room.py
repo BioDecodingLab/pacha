@@ -1,19 +1,21 @@
-"""Fakes and helpers for the tests of a refusing or full cloud store (C12 of D-1066).
+"""Fakes and helpers for the tests of a refusing, full or silent cloud store (C12 of D-1066).
 
 No test can fill a disk, so ``FakeRoom`` gives the room and the items that a test sets. The
 shell's file lists a store notice once for each person, kind and episode and keeps the first
 text, so ``KeptNotices`` keeps the notices by the same key (UC-10 E3.2, E27.1). The watch tells
 only a coordinator, so ``make_coordinator`` grants that role and ``grant_role`` any other.
-``writes_of`` reads the state that the enforcement point reads.
+``writes_of`` and ``answers_of`` read the state that the enforcement point reads, and
+``keep_silence`` leaves a silent store as an exchange leaves it.
 """
 
+import sqlite3
 import uuid
 from pathlib import Path
 from typing import Final
 
 from pacha.shared_kernel.enumerations import NoticeKind, Role, RoleGrantState, StoreWrites
-from pacha.shared_kernel.files import Module, OwnFile, to_column
-from pacha.shared_kernel.identifiers import PersonId
+from pacha.shared_kernel.files import Module, OwnFile, own_file_path, to_column
+from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId
 from pacha.shared_kernel.views import OwnerFile, StoreRoomView
 from pacha.synchronisation.room_ports import Room
 from pacha.synchronisation.store_room import RoomPolicy
@@ -80,6 +82,18 @@ class KeptNotices:
     def episodes(self, kind: NoticeKind) -> set[str]:
         """Give the episodes of every notice of the kind."""
         return {episode for (_, told, episode) in self.told if told is kind}
+
+
+def answers_of(folder: Path, key: ComputerKeyId) -> bool:
+    """Tell whether the store answered a key's last exchange, as the enforcement point reads it."""
+    return StoreRoomView(OwnerFile.of(folder, Module.SYNCHRONISATION)).answers(key)
+
+
+def keep_silence(folder: Path, key: ComputerKeyId) -> None:
+    """Keep in Synchronisation's file under a data folder that the store did not answer a key."""
+    with sqlite3.connect(own_file_path(folder, Module.SYNCHRONISATION)) as connection:
+        connection.execute("INSERT INTO store_silence (id, computer_key) VALUES (1, ?)", (key,))
+    connection.close()
 
 
 def writes_of(folder: Path) -> StoreWrites:

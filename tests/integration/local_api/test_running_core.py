@@ -11,7 +11,9 @@ backs up an imported card to a folder of the test through the same rclone, and a
 drive holds the organisation's folder answers 503 (UC-15 main.4, D-591). A second core, with a data
 folder and a secure store of its own, joins the organisation that the first one founded and keeps
 its folder after a restart (UC-44 main.2 to main.4, D-361). The core reminds its person of a clock
-that is off when it opens and at each exchange (UC-10 E19.2).
+that is off when it opens and at each exchange (UC-10 E19.2). An exchange that finds the drive gone
+makes the core refuse the acts that need the store, and a computer without its key still makes a
+new one (CE-4, UC-10 E12).
 """
 
 import datetime as dt
@@ -248,6 +250,59 @@ def test_the_served_core_founds_on_a_network_drive_and_sends_the_founding(
     assert _TOKEN not in seen
     assert _RCLONE_REMOTE.splitlines()[0] not in seen
     assert PASSWORD not in seen
+
+
+@pytest.mark.usefixtures("closed_folders")
+def test_an_exchange_that_finds_the_drive_gone_refuses_acts_until_one_finds_it_again(
+    world: _World,
+) -> None:
+    unplugged = world.drive.with_name("unplugged drive")
+    surveys = "SELECT id FROM survey"
+    with served_core(_LAUNCH, world.data, world.outside) as core:
+        calls = _Calls(core, [])
+        _found(calls, world.place)
+        founder = _founder(world.data)
+        survey = {"coordinator": founder, "survey": _SURVEY}
+        # The drive goes away under the running core, as when the office's server stops (CE-4).
+        world.drive.rename(unplugged)
+        _synchronise(calls, founder)
+        refused = calls.post("/field_register/create_survey", survey)
+        written = _rows(world.data, Module.FIELD_REGISTER, surveys)
+        unplugged.rename(world.drive)
+        _synchronise(calls, founder)
+        admitted = calls.post("/field_register/create_survey", survey)
+
+    assert (refused.status_code, refused.json()) == (503, {"exception": "CloudStoreUnavailable"})
+    assert written == []
+    assert admitted.status_code == 204
+    assert len(_rows(world.data, Module.FIELD_REGISTER, surveys)) == 1
+
+
+@pytest.mark.usefixtures("closed_folders")
+def test_a_computer_without_its_key_makes_a_new_one_after_an_exchange_met_a_silent_store(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    unplugged = world.drive.with_name("unplugged drive")
+    with served_core(_LAUNCH, world.data, world.outside) as core:
+        calls = _Calls(core, [])
+        _found(calls, world.place)
+        founder = _founder(world.data)
+        world.drive.rename(unplugged)
+        _synchronise(calls, founder)
+    unplugged.rename(world.drive)
+    # The data folder now lies on another computer, whose secure store holds no key, so no
+    # exchange runs there and none can end the silence (UC-10 E12).
+    empty_store = InMemoryKeyring()
+    monkeypatch.setattr(keyring, "get_keyring", lambda: empty_store)
+
+    with served_core(_LAUNCH, world.data, world.outside) as core:
+        calls = _Calls(core, [])
+        made = calls.post("/synchronisation/make_computer_key", {"member": founder})
+        # The new key has met no silence, so the next act needs no exchange first.
+        survey = {"coordinator": founder, "survey": _SURVEY}
+        created = calls.post("/field_register/create_survey", survey)
+
+    assert (made.status_code, created.status_code) == (204, 204)
 
 
 @pytest.mark.usefixtures("closed_folders")

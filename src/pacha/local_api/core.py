@@ -43,7 +43,12 @@ from pacha.local_api.annotation_parts import annotation_wiring
 from pacha.local_api.composed_module import ComposedModule
 from pacha.local_api.core_thread import CoreThread, ThreadsApart, log_failure
 from pacha.local_api.desktop_shell_parts import desktop_shell_wiring
-from pacha.local_api.enforcement import CloudNeeded, EnforcementPoint, LoggedRefusals
+from pacha.local_api.enforcement import (
+    CloudNeeded,
+    EnforcementPoint,
+    LoggedRefusals,
+    ThisComputersStore,
+)
 from pacha.local_api.field_register_parts import field_register_wiring
 from pacha.local_api.key_in_force import (
     FixedKey,
@@ -506,22 +511,31 @@ class Core:  # pylint: disable=too-many-instance-attributes  # One per part that
         self,
         shared: _Shared,
         composed: Composed,
-        enforcement: EnforcementPoint,
         recycle_bin: RecycleBin,
         closing: ExitStack,
     ) -> None:
-        """Keep the parts that ``Core.compose`` makes, and make the automatic exchanges over them.
+        """Keep the parts that ``Core.compose`` makes, and make the rest of the core over them.
 
         Args:
             shared: What every composition of the services shares.
             composed: The services of the key in force at the start.
-            enforcement: The one enforcement point (D-190).
             recycle_bin: The register's «Papelera», which erases the kept answers past its days.
             closing: What closes the module files and the outbox.
         """
         self._shared = shared
         self._composed = composed
-        self._enforcement = enforcement
+        # The point reads the store's state from Synchronisation's file, opened read-only, so that a
+        # full or silent store refuses an act before it saves (CE-4, D-594, D-1057). Every caller
+        # of the point refreshes the composition first, so its key is the one in force.
+        self._enforcement: Final = EnforcementPoint(
+            ROLE_MATRIX,
+            shared.people,
+            LoggedRefusals(),
+            ThisComputersStore(
+                StoreRoomView(OwnerFile.of(shared.folder, Module.SYNCHRONISATION)),
+                lambda: self._composed.key,
+            ),
+        )
         self._closing = closing
         self._recycle_bin = recycle_bin
         self.exchanges: Final = _exchanges_of(
@@ -619,14 +633,6 @@ class Core:  # pylint: disable=too-many-instance-attributes  # One per part that
                 shared,
                 # The key comes after the catch-up, which may replay the founding records it reads.
                 shared.services(key_in_force(signed.keys, None)),
-                # The point reads the store's state from Synchronisation's file, opened
-                # read-only, so that a full store refuses an act before it saves (D-594, D-1057).
-                EnforcementPoint(
-                    ROLE_MATRIX,
-                    people,
-                    LoggedRefusals(),
-                    StoreRoomView(OwnerFile.of(folder, Module.SYNCHRONISATION)),
-                ),
                 # The bin needs no key, since its erasure writes no record (D-580, D-1056).
                 started_bin(folder, files[Module.FIELD_REGISTER], signed.ports.clock),
                 closing.pop_all(),
