@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { components } from '../../../shared/api/schema.ts';
 import { LocalApiProvider } from '../../api/LocalApiContext.tsx';
 import { CallOutcome, type OperationPath } from '../../api/local-api.ts';
+import { renderWithAnswers } from '../../testing/render-with-answers.ts';
 import { ConsensusRule, timeText } from '../consensus-rule/ConsensusRule.tsx';
 import { greta, IDS, refused } from '../consensus-rule/fixtures.ts';
 import { TEXTS as RULE_TEXTS } from '../consensus-rule/texts.ts';
@@ -60,18 +61,24 @@ interface Page {
   readonly user: UserEvent;
 }
 
-function arrange(
+// Opens the page with the core's answers on it, so that no test waits for the opening. The page
+// renders whole at each answer. On one processor of the loaded node, its first opening took 1.2 to
+// 1.6 s and its second up to 1.1 s, past the 1 s of a wait (rule 12 of docs/testing.md, D-1119).
+// The first two tests read the card without a wait, so they fail if a timed opening returns here.
+async function arrange(
   change: (api: CalibrationCore) => void = () => undefined,
   retryMs = 20,
   roles: readonly components['schemas']['Role'][] = ['coordinator', 'expert'],
-): Page {
+): Promise<Page> {
   const api = new CalibrationCore();
   change(api);
-  render(
-    <LocalApiProvider api={api}>
-      <ConsensusRule person={greta(roles)} retryMs={retryMs} />
-    </LocalApiProvider>,
-  );
+  await renderWithAnswers(() => {
+    render(
+      <LocalApiProvider api={api}>
+        <ConsensusRule person={greta(roles)} retryMs={retryMs} />
+      </LocalApiProvider>,
+    );
+  });
   return { api, user: userEvent.setup({ delay: null }) };
 }
 
@@ -127,26 +134,31 @@ const answerReport = (
   });
 };
 
-describe('the card before she calibrates', () => {
-  it('says who calibrated last and when', async () => {
-    arrange();
+// The walks of this file type a target, sign it or go through the dialogs, and the page renders
+// whole at each key. The longest take 0.8 to 1.0 s alone, so rule 10 of docs/testing.md gives each
+// test up to 20 s. The waits keep testing-library's 1 s, and a walk that hangs still fails (D-1119).
+const WALK = { timeout: 20_000 };
 
-    expect(await screen.findByText('Calibrada el 1 oct por Nora Salcedo')).toBeVisible();
+describe('the card before she calibrates', WALK, () => {
+  it('says who calibrated last and when', async () => {
+    await arrange();
+
+    expect(screen.getByText('Calibrada el 1 oct por Nora Salcedo')).toBeVisible();
     expect(within(card()).getByText(TEXTS.card.intro)).toBeVisible();
   });
 
   it('says that the starting values rule while no calibration counts', async () => {
-    arrange((api) => {
+    await arrange((api) => {
       api.counted = null;
     });
 
-    expect(await screen.findByText(TEXTS.card.startingValues)).toBeVisible();
+    expect(screen.getByText(TEXTS.card.startingValues)).toBeVisible();
   });
 });
 
-describe('the main flow', () => {
+describe('the main flow', WALK, () => {
   it('shows what the answers teach in the dialog and the two tables', async () => {
-    const page = arrange();
+    const page = await arrange();
 
     const dialog = await calibrate(page);
 
@@ -165,7 +177,7 @@ describe('the main flow', () => {
   });
 
   it('counts the fields that would move each way', async () => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       api.preview = {
         ...PREVIEW,
         become_final: [...PREVIEW.become_final, ...PREVIEW.stop_being_final],
@@ -179,7 +191,7 @@ describe('the main flow', () => {
   });
 
   it('lists each person for each group and field, the flagged and the changes', async () => {
-    const page = arrange();
+    const page = await arrange();
 
     await calibrate(page);
     await page.user.keyboard('{Escape}');
@@ -219,7 +231,7 @@ describe('the main flow', () => {
   });
 
   it('writes a drawing weight, 1 ÷ the average miss, rounded for reading', async () => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       api.preview = {
         ...PREVIEW,
         drawing_weights: [{ person: PEOPLE_IDS.ilse, box_weight: 1 / 0.033, span_weight: 2.5 }],
@@ -234,7 +246,7 @@ describe('the main flow', () => {
   });
 
   it('never writes the target for a field just under it', async () => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       api.preview = {
         ...PREVIEW,
         stop_being_final: [
@@ -251,7 +263,7 @@ describe('the main flow', () => {
   });
 
   it('names a model once in the dialog and lists each of its categories on the card', async () => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       api.preview = {
         ...PREVIEW,
         model_precisions: [
@@ -274,7 +286,7 @@ describe('the main flow', () => {
   });
 
   it('names the hierarchical model when it is the surest', async () => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       api.preview = {
         ...PREVIEW,
         audit: PREVIEW.audit.map((each) => ({ ...each, found_by: 'hierarchical Dawid–Skene' })),
@@ -290,7 +302,7 @@ describe('the main flow', () => {
   });
 
   it('shows no audit value while PACHA records that she saw the fields', async () => {
-    const page = arrange();
+    const page = await arrange();
     const release = hold(page.api, '/annotation/open_field_answers');
 
     await calibrate(page);
@@ -303,7 +315,7 @@ describe('the main flow', () => {
   });
 
   it('says that PACHA computes, with its button busy', async () => {
-    const page = arrange();
+    const page = await arrange();
     const release = hold(page.api, '/annotation/get_calibration_preview');
 
     await page.user.click(await screen.findByRole('button', { name: TEXTS.calibrate }));
@@ -319,7 +331,7 @@ describe('the main flow', () => {
   });
 
   it('hides the audit values when PACHA cannot record that she saw the fields', async () => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       api.answer('/annotation/open_field_answers', refused(507));
     });
 
@@ -331,7 +343,7 @@ describe('the main flow', () => {
   });
 
   it('hides the values of a new audit until PACHA records that she saw its fields', async () => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       api.fate = 'answersChanged';
     });
     const dialog = await calibrate(page);
@@ -353,7 +365,7 @@ describe('the main flow', () => {
   });
 
   it('keeps the values of a new audit when the record of an older one arrives late', async () => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       api.fate = 'answersChanged';
     });
     const release = hold(page.api, '/annotation/open_field_answers', 1);
@@ -371,7 +383,7 @@ describe('the main flow', () => {
   });
 
   it('opens the dialog again without computing again once she closes it', async () => {
-    const page = arrange();
+    const page = await arrange();
     await calibrate(page);
     await page.user.click(screen.getByRole('button', { name: TEXTS.close }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -386,7 +398,7 @@ describe('the main flow', () => {
   });
 
   it('saves the values she reviewed and shows what was judged again', async () => {
-    const page = arrange();
+    const page = await arrange();
 
     await accept(page);
 
@@ -407,7 +419,7 @@ describe('the main flow', () => {
   });
 
   it('rounds down the sureness of a field that became Final', async () => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       api.result = {
         ...RESULT,
         became_final: [{ field: ROWS.becomes, sureness: 0.9996, asked: 0.95, earlier_changes: 0 }],
@@ -421,7 +433,7 @@ describe('the main flow', () => {
   });
 
   it('lists a field that only stopped being Final', async () => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       api.result = { ...RESULT, became_final: [] };
     });
 
@@ -437,7 +449,7 @@ describe('the main flow', () => {
     [['coordinator', 'specialist'], 1],
     [['coordinator'], 0],
   ])('as %s, says %s times that the fields miss her batches (D-782)', async (roles, times) => {
-    const page = arrange(undefined, 20, roles);
+    const page = await arrange(undefined, 20, roles);
 
     await accept(page);
 
@@ -446,7 +458,7 @@ describe('the main flow', () => {
   });
 
   it('promises nothing about her batches when PACHA could not record what she saw', async () => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       api.answer('/annotation/open_field_answers', refused(507));
     });
 
@@ -458,7 +470,7 @@ describe('the main flow', () => {
   });
 
   it('writes the audit line of the rule on the saved page', async () => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       api.version = {
         ...api.version,
         parameters: { ...api.version.parameters, audit_line: 0.6 },
@@ -473,7 +485,7 @@ describe('the main flow', () => {
   });
 
   it('returns to the rule page from the saved calibration with the new card', async () => {
-    const page = arrange();
+    const page = await arrange();
     await accept(page);
 
     await page.user.click(await screen.findByRole('button', { name: TEXTS.understood }));
@@ -485,7 +497,7 @@ describe('the main flow', () => {
   });
 
   it('waits for the cloud until the calibration counts', async () => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       api.fate = 'waits';
     });
     await accept(page);
@@ -507,7 +519,7 @@ describe('the main flow', () => {
   });
 
   it('reads again when she asks while the cloud has not registered it', async () => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       api.fate = 'waits';
     }, 60_000);
     await accept(page);
@@ -525,7 +537,7 @@ describe('the main flow', () => {
   });
 
   it('leaves her calibration counted when a synchronisation lands between the reads', async () => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       api.fate = 'waits';
     }, 60_000);
     const dialog = await calibrate(page);
@@ -556,7 +568,7 @@ describe('the main flow', () => {
   });
 
   it('says that it could not read the state when the result cannot be read', async () => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       api.unavailable.add('/annotation/get_calibration_result');
     });
 
@@ -566,7 +578,7 @@ describe('the main flow', () => {
   });
 
   it('says nothing of her calibration when the counted one cannot be read', async () => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       api.fate = 'ruleFirst';
     });
     const dialog = await calibrate(page);
@@ -582,7 +594,7 @@ describe('the main flow', () => {
     ['offline', TEXTS.failures.accept.needsCloud],
     ['silent', TEXTS.failures.accept.unconfirmed],
   ])('keeps the dialog with the reason when accepting fails as %s', async (fate, message) => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       api.fate = fate;
     });
 
@@ -593,7 +605,7 @@ describe('the main flow', () => {
   });
 
   it('says why the calibration could not be computed', async () => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       api.unavailable.add('/annotation/get_calibration_preview');
     });
 
@@ -604,9 +616,9 @@ describe('the main flow', () => {
   });
 });
 
-describe('V2, the validation report', () => {
+describe('V2, the validation report', WALK, () => {
   it('gives the figures of each method over the whole period', async () => {
-    const page = arrange();
+    const page = await arrange();
 
     const accuracy = await openReport(page);
 
@@ -623,7 +635,7 @@ describe('V2, the validation report', () => {
   });
 
   it('gives each method month by month, in the order of the months', async () => {
-    const page = arrange();
+    const page = await arrange();
 
     const accuracy = await openReport(page);
 
@@ -634,7 +646,7 @@ describe('V2, the validation report', () => {
   });
 
   it('gives the recall of each species by method, with the method in plain words', async () => {
-    const page = arrange();
+    const page = await arrange();
 
     const accuracy = await openReport(page);
 
@@ -648,7 +660,7 @@ describe('V2, the validation report', () => {
   });
 
   it('draws no table of species when the checked fields name none', async () => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       answerReport(api, {
         methods: REPORT.methods.map((each) => ({ ...each, recall_per_species: [] })),
       });
@@ -662,7 +674,7 @@ describe('V2, the validation report', () => {
   });
 
   it('gives each share of confirmations with its interval', async () => {
-    const page = arrange();
+    const page = await arrange();
 
     const accuracy = await openReport(page);
 
@@ -675,7 +687,7 @@ describe('V2, the validation report', () => {
   });
 
   it('gives the experts, the detector, the strict rule and the size', async () => {
-    const page = arrange();
+    const page = await arrange();
     await screen.findByRole('button', { name: TEXTS.card.report });
     // Another coordinator's version arrives after the page opened, and the report follows it.
     page.api.version = {
@@ -699,7 +711,7 @@ describe('V2, the validation report', () => {
   });
 
   it('gives two experts their agreement only and no size warning when large', async () => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       answerReport(api, {
         sequences: 1,
         below_validation_size: false,
@@ -716,7 +728,7 @@ describe('V2, the validation report', () => {
   });
 
   it('says that no expert error is measured while no experts were compared', async () => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       answerReport(api, { expert_agreement: [] });
     });
 
@@ -730,7 +742,7 @@ describe('V2, the validation report', () => {
   });
 
   it('says that no sequence was checked at random, without empty figures', async () => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       answerReport(api, {
         sequences: 0,
         methods: [],
@@ -752,7 +764,7 @@ describe('V2, the validation report', () => {
     ['accepted_proposal', TEXTS.report.confirmed.noAccepted],
     ['chosen_by_people', TEXTS.report.confirmed.noChosen],
   ] as const)('writes a sentence for a missing share of %s', async (kind, sentence) => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       answerReport(api, {
         confirmation_by_kind: { ...REPORT.confirmation_by_kind, [kind]: null },
       });
@@ -767,7 +779,7 @@ describe('V2, the validation report', () => {
     ['/annotation/get_validation_report'],
     ['/annotation/get_consensus_rule'],
   ])('shows why the report cannot be read when %s fails', async (path) => {
-    const page = arrange();
+    const page = await arrange();
     await screen.findByRole('button', { name: TEXTS.card.report });
     page.api.answer(path, refused(503));
     page.api.unreadable = true;
@@ -778,7 +790,7 @@ describe('V2, the validation report', () => {
   });
 
   it('returns to the card, on the link that she used', async () => {
-    const page = arrange();
+    const page = await arrange();
     await page.user.click(await screen.findByRole('button', { name: TEXTS.card.report }));
 
     await page.user.click(await screen.findByRole('button', { name: TEXTS.report.back }));
@@ -789,9 +801,9 @@ describe('V2, the validation report', () => {
   });
 });
 
-describe('V3, keeping the values in use', () => {
+describe('V3, keeping the values in use', WALK, () => {
   it('declines the calibration and says what still happens', async () => {
-    const page = arrange();
+    const page = await arrange();
     const dialog = await calibrate(page);
 
     await page.user.click(within(dialog).getByRole('button', { name: TEXTS.dialog.keep }));
@@ -813,7 +825,7 @@ describe('V3, keeping the values in use', () => {
       TEXTS.failures.decline.unconfirmed,
     ],
   ])('words a failed decline %s as the audit that it saves', async (_case, result, message) => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       api.answer('/annotation/decline_calibration', result);
     });
     const dialog = await calibrate(page);
@@ -825,9 +837,9 @@ describe('V3, keeping the values in use', () => {
   });
 });
 
-describe('the exceptions', () => {
+describe('the exceptions', WALK, () => {
   it('E1: keeps the values when no expert has confirmed an answer', async () => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       api.nothingToLearn = true;
     });
 
@@ -839,7 +851,7 @@ describe('the exceptions', () => {
   });
 
   it('E2: says whose calibration counted and reviews the values again', async () => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       api.fate = 'anotherFirst';
     });
     await accept(page);
@@ -855,7 +867,7 @@ describe('the exceptions', () => {
   });
 
   it('E2: keeps her on the page with the counted calibration once she closes', async () => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       api.fate = 'anotherFirst';
     });
     await accept(page);
@@ -867,7 +879,7 @@ describe('the exceptions', () => {
   });
 
   it('E3: names who changed the rule and computes again before she accepts', async () => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       api.fate = 'ruleChanged';
     });
 
@@ -897,7 +909,7 @@ describe('the exceptions', () => {
     ['/annotation/get_latest_rule_change'],
     ['/annotation/get_consensus_rule'],
   ])('E3: says why it cannot compute again when %s fails', async (path) => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       api.fate = 'ruleChanged';
     });
     const dialog = await calibrate(page);
@@ -914,7 +926,7 @@ describe('the exceptions', () => {
   });
 
   it('E6: says why when the calibration that arrived cannot be read', async () => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       api.fate = 'arrived';
     });
     const dialog = await calibrate(page);
@@ -927,7 +939,7 @@ describe('the exceptions', () => {
   });
 
   it('E6: computes nothing when she closes the notice, and shows the new card', async () => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       api.fate = 'arrived';
     });
     await accept(page);
@@ -941,7 +953,7 @@ describe('the exceptions', () => {
   });
 
   it('E5: counts from the first values of the review through every recomputation', async () => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       api.fate = 'ruleChanged';
     });
     const dialog = await calibrate(page);
@@ -964,7 +976,7 @@ describe('the exceptions', () => {
   });
 
   it('E5: says only that answers arrived when the core gives no summary', async () => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       api.fate = 'answersChanged';
       api.since = null;
     });
@@ -976,7 +988,7 @@ describe('the exceptions', () => {
   });
 
   it('E5: says what arrived since the values were computed', async () => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       api.fate = 'answersChanged';
     });
 
@@ -994,7 +1006,7 @@ describe('the exceptions', () => {
   });
 
   it('E6: shows the calibration that reached her computer and saves nothing of hers', async () => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       api.fate = 'arrived';
     });
 
@@ -1011,7 +1023,7 @@ describe('the exceptions', () => {
   });
 
   it('E7: says that a newer rule reached the cloud first', async () => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       api.fate = 'ruleFirst';
     });
 
@@ -1036,7 +1048,7 @@ describe('the exceptions', () => {
   });
 
   it('keeps the dialog open while the acceptance is under way', async () => {
-    const page = arrange();
+    const page = await arrange();
     const release = hold(page.api, '/annotation/accept_calibration');
     await accept(page);
 
@@ -1084,9 +1096,9 @@ function arrives(
   api.preview = { ...PREVIEW, rule_version: version };
 }
 
-describe('the rule page when the calibration meets a newer version', () => {
+describe('the rule page when the calibration meets a newer version', WALK, () => {
   it('drops the effect that she saw over the older one', async () => {
-    const page = arrange();
+    const page = await arrange();
     await seeTargetEffect(page);
     // The other coordinator signed the very change that she was looking at.
     arrives(page.api, 8, { ordinary_target: 0.975 });
@@ -1098,7 +1110,7 @@ describe('the rule page when the calibration meets a newer version', () => {
   });
 
   it('leaves behind the card of her own confirmed change', async () => {
-    const page = arrange();
+    const page = await arrange();
     await seeTargetEffect(page);
     await confirmChange(page);
     await screen.findByRole('region', { name: RULE_TEXTS.confirmedTitle });
@@ -1113,7 +1125,7 @@ describe('the rule page when the calibration meets a newer version', () => {
   });
 
   it('moves on from a change of hers that did not count', async () => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       api.store = 'superseded';
     });
     await seeTargetEffect(page);
@@ -1130,7 +1142,7 @@ describe('the rule page when the calibration meets a newer version', () => {
   });
 
   it('keeps a target that she typed and had not signed (UC-47 E3)', async () => {
-    const page = arrange();
+    const page = await arrange();
     const target = await screen.findByRole('textbox', { name: 'Confianza objetivo' });
     await page.user.clear(target);
     await page.user.type(target, '0,975');
@@ -1145,7 +1157,7 @@ describe('the rule page when the calibration meets a newer version', () => {
   });
 
   it('keeps a target that she types while PACHA reads the newer version', async () => {
-    const page = arrange();
+    const page = await arrange();
     const target = await screen.findByRole('textbox', { name: 'Confianza objetivo' });
     arrives(page.api, 8, {});
     const release = hold(page.api, '/annotation/list_rule_parameters');
@@ -1161,7 +1173,7 @@ describe('the rule page when the calibration meets a newer version', () => {
   });
 
   it('keeps the notice of a change that did not count for values of its version', async () => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       api.store = 'superseded';
     });
     await seeTargetEffect(page);
@@ -1176,7 +1188,7 @@ describe('the rule page when the calibration meets a newer version', () => {
   });
 
   it('leaves a change that she signed to settle by itself', async () => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       api.store = 'waits';
     }, 200);
     await seeTargetEffect(page);
@@ -1192,9 +1204,9 @@ describe('the rule page when the calibration meets a newer version', () => {
   });
 });
 
-describe('a calibration that changes nothing', () => {
+describe('a calibration that changes nothing', WALK, () => {
   it('says that no field would change and that the audit found none', async () => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       const same = <Row extends { reliability: number }>(row: Row): Row => ({
         ...row,
         in_use: row.reliability,
@@ -1227,7 +1239,7 @@ describe('a calibration that changes nothing', () => {
   });
 
   it('lists the model in the dialog when only its precision is new', async () => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       api.preview = { ...PREVIEW, group_reliabilities: [], field_reliabilities: [] };
     });
 
@@ -1241,7 +1253,7 @@ describe('a calibration that changes nothing', () => {
   });
 
   it('says so once it is saved, as the first calibration', async () => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       api.result = {
         ...RESULT,
         replaces: null,
@@ -1259,9 +1271,9 @@ describe('a calibration that changes nothing', () => {
   });
 });
 
-describe('the reads that the page words', () => {
+describe('the reads that the page words', WALK, () => {
   it('says why the counted calibration cannot be read', async () => {
-    arrange((api) => {
+    await arrange((api) => {
       api.unavailable.add('/annotation/get_counted_calibration');
     });
 
@@ -1273,7 +1285,7 @@ describe('the reads that the page words', () => {
   });
 
   it('waits while the latest change of the rule cannot be read', async () => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       api.unavailable.add('/annotation/get_latest_rule_change');
     });
 
@@ -1284,7 +1296,7 @@ describe('the reads that the page words', () => {
   });
 
   it('words a field where the two models prefer different values', async () => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       api.preview = {
         ...PREVIEW,
         audit: PREVIEW.audit.map((each) => ({
@@ -1303,9 +1315,9 @@ describe('the reads that the page words', () => {
   });
 });
 
-describe('a newer rule that beats the first calibration', () => {
+describe('a newer rule that beats the first calibration', WALK, () => {
   it('judges again with the starting value of each role (UC-47 E7)', async () => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       api.counted = null;
       api.preview = { ...PREVIEW, replaces: null };
       api.fate = 'ruleFirst';
@@ -1317,9 +1329,9 @@ describe('a newer rule that beats the first calibration', () => {
   });
 });
 
-describe('a dialog that takes the place of another', () => {
+describe('a dialog that takes the place of another', WALK, () => {
   it('keeps the focus inside the new dialog', async () => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       api.fate = 'arrived';
     });
 
@@ -1331,9 +1343,9 @@ describe('a dialog that takes the place of another', () => {
   });
 });
 
-describe('what no read names', () => {
+describe('what no read names', WALK, () => {
   it('is written by the tail of its identifier', async () => {
-    const page = arrange((api) => {
+    const page = await arrange((api) => {
       api.answer('/synchronisation/get_people_listing', refused(503));
       api.version = {
         ...api.version,

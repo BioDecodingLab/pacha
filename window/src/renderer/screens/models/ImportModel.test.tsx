@@ -43,7 +43,14 @@ import { Models } from './Models.tsx';
 
 installBrowserStandIns();
 
-describe('opening the import (UC-28 main step 1)', () => {
+// The walks of this file fill the import's dialog, read a file and send it. The longest takes 0.7 to
+// 0.9 s alone, and on 24 December 2026 the node's parallel checks cut it and eight more tests at
+// vitest's default of 5 s. Rule 10 of docs/testing.md therefore gives each test up to 20 s, so the
+// file's next walk has the limit too. The waits keep testing-library's 1 s, and a walk that hangs
+// still fails (D-1119).
+const WALK = { timeout: 20_000 };
+
+describe('opening the import (UC-28 main step 1)', WALK, () => {
   it('opens from the header button, and gives the focus back to it when she cancels', async () => {
     const { user } = arrange();
 
@@ -115,7 +122,7 @@ describe('opening the import (UC-28 main step 1)', () => {
   });
 });
 
-describe('the first model of an organisation', () => {
+describe('the first model of an organisation', WALK, () => {
   it('gives the focus to the header button, which appears when the list reads the new model', async () => {
     const api = importApi().answer('/models/list_registered_models', done([]));
     const { user } = arrange(api);
@@ -135,7 +142,7 @@ describe('the first model of an organisation', () => {
   });
 });
 
-describe('importing a public detector (UC-28 main flow)', () => {
+describe('importing a public detector (UC-28 main flow)', WALK, () => {
   it('fills the model from the table, proposes each category, and sends the declaration', async () => {
     const { api, user } = arrange();
     const dialog = await openDialog(user);
@@ -423,7 +430,7 @@ describe('importing a public detector (UC-28 main flow)', () => {
   });
 });
 
-describe('the field that the model fills', () => {
+describe('the field that the model fills', WALK, () => {
   it('takes the only field that the organisation offers', async () => {
     const { user } = arrange();
     const dialog = await openDialog(user);
@@ -452,7 +459,7 @@ describe('the field that the model fills', () => {
   });
 });
 
-describe('a change of field', () => {
+describe('a change of field', WALK, () => {
   it('forgets her corrections, since the values belong to the field', async () => {
     const { user } = arrange(importApi(TARGET_FIELDS));
     const dialog = await openDialog(user);
@@ -469,7 +476,7 @@ describe('a change of field', () => {
   });
 });
 
-describe('a read that her new choice starts', () => {
+describe('a read that her new choice starts', WALK, () => {
   it('shows no line of the earlier field while the values of the new field are read', async () => {
     const api = importApi(TARGET_FIELDS);
     const release = holdRead(
@@ -546,7 +553,7 @@ describe('a read that her new choice starts', () => {
   });
 });
 
-describe('a classifier that names its detector (UC-28 V2)', () => {
+describe('a classifier that names its detector (UC-28 V2)', WALK, () => {
   it('lists the registered detectors only, and sends the classifier with the detector it reads', async () => {
     const { api, user } = arrange();
     const dialog = await openDialog(user);
@@ -665,7 +672,7 @@ describe('a classifier that names its detector (UC-28 V2)', () => {
   });
 });
 
-describe('what the model learned from the organisation’s photos (UC-28 V3)', () => {
+describe('what the model learned from the organisation’s photos (UC-28 V3)', WALK, () => {
   it('starts with «No» chosen, as frame 61:6711 draws it, and reads no dataset version', async () => {
     const { api, user } = arrange();
     const dialog = await openDialog(user);
@@ -806,7 +813,7 @@ describe('what the model learned from the organisation’s photos (UC-28 V3)', (
   });
 });
 
-describe('a model registered already (UC-28 E2)', () => {
+describe('a model registered already (UC-28 E2)', WALK, () => {
   it('names the model, the day and the state, and changes nothing', async () => {
     const { api, user } = arrange(
       importApi()
@@ -940,7 +947,7 @@ describe('a model registered already (UC-28 E2)', () => {
   });
 });
 
-describe('a file of weights (UC-28 main step 1, D-920)', () => {
+describe('a file of weights (UC-28 main step 1, D-920)', WALK, () => {
   async function readFile(user: UserEvent, dialog: HTMLElement, path: string): Promise<void> {
     await user.click(within(dialog).getByRole('radio', { name: IMPORT_TEXTS.sourceFile }));
     await user.type(within(dialog).getByRole('textbox', { name: IMPORT_TEXTS.file }), path);
@@ -1088,7 +1095,7 @@ describe('a file of weights (UC-28 main step 1, D-920)', () => {
   });
 });
 
-describe('reads that fail and refusals of the import', () => {
+describe('reads that fail and refusals of the import', WALK, () => {
   it('words a failed read of the fields and reads again when she asks', async () => {
     const api = importApi().answer('/annotation/list_target_fields', refusal(403));
     const { user } = arrange(api);
@@ -1195,7 +1202,7 @@ describe('reads that fail and refusals of the import', () => {
   });
 });
 
-describe('while the import runs', () => {
+describe('while the import runs', WALK, () => {
   it('sends once, keeps the dialog open and turns off «Cancelar» until the core answers', async () => {
     const api = importApi();
     let release: () => void = () => undefined;
@@ -1226,7 +1233,7 @@ describe('while the import runs', () => {
   });
 });
 
-describe('an organisation without a field for a model', () => {
+describe('an organisation without a field for a model', WALK, () => {
   it('says that no field exists, and still lets her cancel', async () => {
     const { user } = arrange(importApi().answer('/annotation/list_target_fields', done([])));
     const dialog = await openDialog(user);

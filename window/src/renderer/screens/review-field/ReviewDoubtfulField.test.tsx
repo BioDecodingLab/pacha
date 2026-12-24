@@ -1,6 +1,6 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { CallOutcome, type OperationPath } from '../../api/local-api.ts';
 import { MEDIA, required } from '../annotate-sequence/fixtures.ts';
@@ -8,6 +8,7 @@ import { TEXTS } from '../annotate-sequence/texts.ts';
 import { ApplicationFrame } from '../../shell/ApplicationFrame.tsx';
 import { screenId } from '../../shell/navigation.ts';
 import { RouteTable, ScreenGroup } from '../../shell/routes.tsx';
+import { renderWithAnswers } from '../../testing/render-with-answers.ts';
 import {
   BLOCKING_RULE,
   COUNT,
@@ -100,8 +101,9 @@ function callsTo(core: ReviewCore, path: OperationPath): readonly { readonly inp
   return core.calls.filter((call) => call.path === path);
 }
 
-const shown = (): Promise<HTMLElement> =>
-  screen.findByRole('region', { name: 'Campo con duda: especie' });
+const MAIN_FIELD = { name: 'Campo con duda: especie' } as const;
+
+const shown = (): Promise<HTMLElement> => screen.findByRole('region', MAIN_FIELD);
 
 // Chooses a species by its row in the list that the search shows.
 async function choose(name: RegExp): Promise<void> {
@@ -118,6 +120,22 @@ async function answerMargay(core: ReviewCore): Promise<void> {
   await screen.findByText(/Tu respuesta quedó guardada/u);
   expect(core.received).toHaveLength(1);
 }
+
+// With four runs to a processor, the file's first opening of the canvas took longer than a wait's
+// 1 s. One opening before the tests pays that cost without a timed wait, and the later openings take
+// well under 1 s (rule 12 of docs/testing.md, D-1119).
+beforeAll(async () => {
+  await renderWithAnswers(() => {
+    arrange();
+  });
+  // The query also pays the first look by role and name, and it fails here if the opening ends
+  // before the field is on screen.
+  screen.getByRole('region', MAIN_FIELD);
+  // vitest.setup.ts unmounts only after each test, and the first test would read a canvas left here
+  // as its own.
+  cleanup();
+  expect(document.body).toBeEmptyDOMElement();
+});
 
 describe('the field that waits for her, blind (UC-16 steps 1 and 2)', () => {
   it('asks for her next field and shows why it is here, who flagged it and what it needs', async () => {

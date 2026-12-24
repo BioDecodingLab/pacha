@@ -147,7 +147,13 @@ const save = async (): Promise<void> => {
   await userEvent.click(screen.getByRole('button', { name: 'Guardar el despliegue' }));
 };
 
-describe('UC-13 main-list: the list of deployments', () => {
+// The walks of this file fill the form of a new deployment and answer its warnings. The longest take
+// 0.8 s alone, and the node's parallel checks cut one at vitest's default of 5 s. Rule 10 of
+// docs/testing.md therefore gives each test up to 20 s, so the file's next walk has the limit too.
+// The waits keep testing-library's 1 s, and a walk that hangs still fails (D-1119).
+const WALK = { timeout: 20_000 };
+
+describe('UC-13 main-list: the list of deployments', WALK, () => {
   it('shows a coordinator each deployment at its exact position, with the figures above', async () => {
     const api = arrange();
 
@@ -290,7 +296,7 @@ function emptyFilters(): NonNullable<DeploymentsProps['filters']> {
   return { survey: 'any', camera: 'any', state: 'any', periodKind: 'any', from: '', to: '' };
 }
 
-describe('UC-13 main-list: what each role reads', () => {
+describe('UC-13 main-list: what each role reads', WALK, () => {
   it('keeps the place of a station and its habitat from an expert even when an answer carries them', async () => {
     const reader = deploymentsApi(true);
     const exact = deploymentsApi();
@@ -333,7 +339,7 @@ describe('UC-13 main-list: what each role reads', () => {
   });
 });
 
-describe('UC-13 main-retrieve: the page of one deployment', () => {
+describe('UC-13 main-retrieve: the page of one deployment', WALK, () => {
   it('shows a coordinator the first deployment with its place, surveys, group and history', async () => {
     const api = arrange();
 
@@ -710,7 +716,7 @@ describe('UC-13 main-retrieve: the page of one deployment', () => {
   });
 });
 
-describe('UC-13: what the screen shows before it can list', () => {
+describe('UC-13: what the screen shows before it can list', WALK, () => {
   it('asks a person without an account to enter', () => {
     arrange(deploymentsApi(), { member: undefined });
     expect(screen.getByText('Entra con tu cuenta para ver los despliegues.')).toBeVisible();
@@ -737,7 +743,7 @@ describe('UC-13: what the screen shows before it can list', () => {
   });
 });
 
-describe('UC-13 V3: she cancels before saving', () => {
+describe('UC-13 V3: she cancels before saving', WALK, () => {
   it('discards what she typed and sends no act', async () => {
     const api = await openForm();
     typeIn('Captura', '3 fotos');
@@ -752,7 +758,7 @@ describe('UC-13 V3: she cancels before saving', () => {
   });
 });
 
-describe('UC-13 main-create: a new deployment', () => {
+describe('UC-13 main-create: a new deployment', WALK, () => {
   it('checks the dates and the nights, creates the deployment and shows it Active', async () => {
     const api = await openForm();
     await fillListed(/RIV 205/, /ST04 · Quebrada seca/);
@@ -1008,7 +1014,7 @@ describe('UC-13 main-create: a new deployment', () => {
   });
 });
 
-describe('UC-13 V1: a camera placed where the last deployment ended', () => {
+describe('UC-13 V1: a camera placed where the last deployment ended', WALK, () => {
   it('proposes the deployment that ended last and joins the two in one group', async () => {
     const listed = await deploymentsApi().call('/field_register/list_deployments', {
       member: MEMBER,
@@ -1134,7 +1140,7 @@ describe('UC-13 V1: a camera placed where the last deployment ended', () => {
   });
 });
 
-describe('UC-13 V4: the camera is not registered yet', () => {
+describe('UC-13 V4: the camera is not registered yet', WALK, () => {
   it('opens the screen of the cameras', async () => {
     await openForm();
 
@@ -1173,7 +1179,7 @@ describe('UC-13 V4: the camera is not registered yet', () => {
   });
 });
 
-describe('UC-13 E1: the camera is not available', () => {
+describe('UC-13 E1: the camera is not available', WALK, () => {
   it('says the state and the station of a camera that is deployed elsewhere', async () => {
     await openForm();
 
@@ -1261,7 +1267,7 @@ describe('UC-13 E1: the camera is not available', () => {
   });
 });
 
-describe('UC-13 E2: the dates conflict', () => {
+describe('UC-13 E2: the dates conflict', WALK, () => {
   it('names the deployment that the period overlaps and gives the form back', async () => {
     const api = await openForm();
     await fillListed(/RIV 207/, /ST03/, '2026-03-10T09:30');
@@ -1327,7 +1333,7 @@ describe('UC-13 E2: the dates conflict', () => {
   });
 });
 
-describe('UC-13 E4: the coordinates are missing, invalid or far', () => {
+describe('UC-13 E4: the coordinates are missing, invalid or far', WALK, () => {
   it('names a longitude that the core calls invalid, and creates nothing', async () => {
     const api = await openForm();
     await fillNewStation('-0,4291', '300');
@@ -1440,7 +1446,7 @@ describe('UC-13 E4: the coordinates are missing, invalid or far', () => {
   });
 });
 
-describe('UC-13 E5: the dates fall outside the periods of the surveys', () => {
+describe('UC-13 E5: the dates fall outside the periods of the surveys', WALK, () => {
   it('warns how many nights count in no survey and creates only after she confirms', async () => {
     const api = await openForm();
     await fillListed(/RIV 218/, /ST04/, '2026-01-08T10:00');
@@ -1495,7 +1501,7 @@ describe('UC-13 E5: the dates fall outside the periods of the surveys', () => {
   });
 });
 
-describe('«Campañas y despliegues»: the tabs', () => {
+describe('«Campañas y despliegues»: the tabs', WALK, () => {
   function arrangeTabs(tab: (typeof CampaignTab)[keyof typeof CampaignTab]): DeploymentsCore {
     const api = deploymentsApi();
     render(
@@ -1540,7 +1546,7 @@ describe('«Campañas y despliegues»: the tabs', () => {
   });
 });
 
-describe('UC-13 E15: a placement that is registered or waits in Epicollect', () => {
+describe('UC-13 E15: a placement that is registered or waits in Epicollect', WALK, () => {
   const COLLEAGUE = '10000000-0000-4000-8000-000000000002';
 
   // A placement typed by hand at a station that holds deployments, since a new one holds no visit.
