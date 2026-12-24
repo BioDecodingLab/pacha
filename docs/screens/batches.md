@@ -151,8 +151,8 @@ The following points stay open, and each one is reopenable ([D-1114](../decision
 
 - The core cuts no prioritised set. The screen offers the set only when
   `get_latest_prioritised_set` answers, which today it does for experts only.
-- The core applies no filter by species or type, by field state or by
-  difficulty. The screen then shows the core's refusal in plain words.
+- The core applies no filter by species or type or by field state. The screen
+  then shows the core's refusal in plain words.
 - `list_askable_fields` answers `Restricted` both for a restricted field and for
   a field kept to the coordinators. The screen disables both, so a coordinator
   cannot ask the second in a batch of its own, which UC-06 main.1 and

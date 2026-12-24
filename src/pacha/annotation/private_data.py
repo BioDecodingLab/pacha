@@ -19,6 +19,7 @@ date are not private data, and the message may carry them.
 """
 
 import re
+from enum import Enum
 from typing import Final
 
 # A date has digits and hyphens as a phone number does, so it leaves the text before the phone
@@ -29,8 +30,10 @@ _EMAIL: Final = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 
 # Decimal degrees with three decimals or more: a measure such as 2.5 or 1.25 is no position.
 _DEGREES_NUMBER: Final = r"[-+]?\d{1,3}\.\d{3,}"
+# The full stop that ends a sentence may follow the pair; a dot before more digits may not, since
+# "1.234.567" is a number with thousands, not a position.
 _DECIMAL_PAIR: Final = re.compile(
-    rf"(?<![\w.])(?P<first>{_DEGREES_NUMBER})\s*[,;]?\s*(?P<second>{_DEGREES_NUMBER})(?![\w.])"
+    rf"(?<![\w.])(?P<first>{_DEGREES_NUMBER})\s*[,;]?\s*(?P<second>{_DEGREES_NUMBER})(?!\w|\.\d)"
 )
 _LATITUDE_LIMIT: Final = 90.0
 _LONGITUDE_LIMIT: Final = 180.0
@@ -51,23 +54,53 @@ _PHONE_DIGITS: Final = 7
 _PLAIN_PHONE_DIGITS: Final = 9
 
 
-def holds_private_data(text: str) -> bool:
-    """Tell whether a message's text holds coordinates, a phone number or an e-mail address.
+class PrivateData(Enum):
+    """A kind of data that a message may not carry. The value names the kind in the refusal."""
 
-    Example: "I saw it at -0.1807, -78.4678" holds a pair of coordinates, and "I saw it at
-    station RIO16 at 0:07" holds none.
+    EMAIL_ADDRESS = "an e-mail address"
+    COORDINATES = "a pair of coordinates"
+    PHONE_NUMBER = "a phone number or a UTM position"
+
+
+def refusal_for(text: str) -> str | None:
+    """Word the refusal of a message's text, so that its author knows what to remove (UC-45 E6).
 
     Args:
         text: The words that the author wrote.
 
     Returns:
-        True when the text holds any of the three kinds of data.
+        The refusal, which names the kind of data found, or None for a text that PACHA may save.
     """
+    found = private_data_in(text)
+    if found is None:
+        return None
     return (
-        _EMAIL.search(text) is not None
-        or _holds_coordinates(text)
-        or _holds_phone_number(_DATE.sub(" ", text))
+        f"the text holds {found.value}, and every member reads a message in the shared folder, "
+        "so remove it"
     )
+
+
+def private_data_in(text: str) -> PrivateData | None:
+    """Find the kind of private data that a message's text holds.
+
+    The phone rule runs last, because the digits of two coordinates can look like a phone number.
+
+    Example: "I saw it at -0.1807, -78.4678" holds a pair of coordinates, and "I saw it at
+    station RIO16 at 0:07" holds none of the three kinds.
+
+    Args:
+        text: The words that the author wrote.
+
+    Returns:
+        The kind found, or None when the text holds none of the three.
+    """
+    if _EMAIL.search(text) is not None:
+        return PrivateData.EMAIL_ADDRESS
+    if _holds_coordinates(text):
+        return PrivateData.COORDINATES
+    if _holds_phone_number(_DATE.sub(" ", text)):
+        return PrivateData.PHONE_NUMBER
+    return None
 
 
 def _holds_coordinates(text: str) -> bool:

@@ -182,6 +182,7 @@ class ConversationScene:  # pylint: disable=too-many-instance-attributes  # One 
         *,
         field: ObservationFieldId | None = None,
         row: FieldOfASequenceId | None = None,
+        doubt: str = "two or three?",
     ) -> str:
         """Seed an annotator's flagged answer on a field and the doubt that her flag wrote.
 
@@ -191,6 +192,7 @@ class ConversationScene:  # pylint: disable=too-many-instance-attributes  # One 
                 scene's own by default.
             row: The row of a field answered per animal that her answer and her doubt lie on;
                 the first row of the field by default.
+            doubt: The words of the doubt that her flag wrote.
 
         Returns:
             The identifier of her answer.
@@ -218,9 +220,17 @@ class ConversationScene:  # pylint: disable=too-many-instance-attributes  # One 
             connection.execute(
                 "INSERT INTO message (id, text, written_at, author_role, instant, erased,"
                 " sequence, author, addressed_to, points_to, replies_to, flagged_answer,"
-                " escalation, field_of_a_sequence, counted) VALUES (?, 'two or three?', ?,"
+                " escalation, field_of_a_sequence, counted) VALUES (?, ?, ?,"
                 " 'annotator', NULL, 0, ?, ?, NULL, NULL, NULL, ?, NULL, ?, 1)",
-                (str(uuid.uuid4()), _FLAG_TIME, str(self.sequence), str(person), answer, on_row),
+                (
+                    str(uuid.uuid4()),
+                    doubt,
+                    _FLAG_TIME,
+                    str(self.sequence),
+                    str(person),
+                    answer,
+                    on_row,
+                ),
             )
         return answer
 

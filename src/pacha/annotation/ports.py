@@ -3,8 +3,10 @@
 A test plugs a fake in behind each protocol, and an adapter serves it in PACHA (C12 of D-1066).
 """
 
+# pylint: disable=too-many-lines  # One protocol for each outside service keeps the ports in one file (C12 of D-1066).
+
 import datetime as dt
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import Protocol
 
 from pacha.annotation.consulting import SequenceDescription
@@ -50,6 +52,7 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.model_results import RunSettings
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.values import ActivePerson, ArrivalKey, PersonReading, RoleHolder
+from pacha.shared_kernel.views import CoveringRun
 
 
 class LocalStore(Protocol):
@@ -434,6 +437,27 @@ class ConsultReads(Protocol):
 
         Returns:
             True while that model is marked «sin probar» (D-851).
+        """
+
+    def a_run_follows_an_import(self) -> bool:
+        """Tell whether an import made now starts a run of the models in use.
+
+        Steps that call it: get_sequence_view 9.
+
+        Returns:
+            True when a job has a current detector (D-833).
+        """
+
+    def runs_over(self, sequence: SequenceId) -> Sequence[CoveringRun]:
+        """Give the inference runs with the usual settings whose job sheets listed a sequence.
+
+        Steps that call it: get_sequence_view 9.
+
+        Args:
+            sequence: The sequence.
+
+        Returns:
+            The runs, the one that changed last at the end.
         """
 
 

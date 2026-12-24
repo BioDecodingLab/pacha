@@ -1,4 +1,4 @@
-"""The flows of UC-45 that read a conversation: main, V3, V6, V8, E3 and E5.
+"""The flows of UC-45 that read a conversation: main, V2, V3, V4, V6, V8, E1, E3, E5 and E6.
 
 Every message goes through write_message, and every answer of the screen through a query, so the
 rows come from the records (D-1056). The scene seeds what another use case writes: the flag of an
@@ -12,7 +12,11 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import partial
 
-from pacha.annotation.errors import AddresseeCannotRead, ConversationNotReadable
+from pacha.annotation.errors import (
+    AddresseeCannotRead,
+    ConversationNotReadable,
+    MessageCarriesPrivateData,
+)
 from pacha.shared_kernel.dtos import Answer, ConversationView, MessageDraft, MessageView
 from pacha.shared_kernel.enumerations import (
     AnswerKind,
@@ -36,6 +40,9 @@ from tests.support.conversation import ConversationScene
 from tests.support.take import COORDINATOR
 
 _STATION = "RIO03"
+# An invented spot, far from any station, for the message that carries coordinates (UC-45 E6).
+_SPOT = "-0.18070, -78.46780"
+_NAMES_A_STATION = "Maybe the same animal as at station RIO16."
 _LOCALITY = "Loma Verde"
 
 
@@ -58,6 +65,7 @@ class ConversationFlows:  # pylint: disable=too-many-instance-attributes  # What
     before: tuple[object, ...] = ()
     celias_message: MessageId | None = None
     later_message: MessageId | None = None
+    refusal_words: str = ""
 
     def given(self, step: Step) -> None:
         """Arrange the people, the fields and the messages that the step names."""
@@ -185,6 +193,10 @@ class ConversationFlows:  # pylint: disable=too-many-instance-attributes  # What
             (r"^no coordinator has named Sara", lambda _: None),
             (r"has answered the species of RIO03_R1-0412$", self._irene_answered),
             (r"^Hugo, an annotator, flagged a doubt on the sex", self._hugo_flags),
+            (r"flagged the count of sequence RIO04_R2-0087", self._alba_flags_the_count),
+            (r"^Celia, a coordinator, begins a message", self._celia_begins),
+            (r"^Nuria, an expert, has answered no field", self._nuria_answered_nothing),
+            (r"^Irene, an expert, once saw a bear", self._irene_knows_the_spot),
         ]
 
     def _place(self) -> None:
@@ -268,7 +280,70 @@ class ConversationFlows:  # pylint: disable=too-many-instance-attributes  # What
             (r"answers the sex as female without writing", self._irene_answers_the_sex),
             (r"^the sex becomes Final$", lambda _: self._make_final("sex")),
             (r"^Irene later writes a message about the sex$", self._irene_writes_the_sex),
+            (r"^Celia, a coordinator, opens the conversation", self._celia_opens),
+            (r"^Celia writes the first reply", self._celia_replies_first),
+            # A draft lives in the window until she sends it, so discarding it calls no operation.
+            (r"discards the message$", lambda _: None),
+            (r"^Nuria opens the conversation", self._nuria_opens),
+            (r"^Irene starts a message .* with the coordinates", self._irene_sends_the_spot),
+            (r"^Irene names station RIO16 instead$", self._irene_names_the_station),
         ]
+
+    def _alba_flags_the_count(self, step: Step) -> None:
+        del step
+        self._field("count")
+        self.scene.flag(self._person("Alba", Role.ANNOTATOR), doubt="two or three guans?")
+
+    def _celia_begins(self, step: Step) -> None:
+        del step
+        self._write(self._person("Nuria", Role.EXPERT), "species", "a bear, or a tapir?")
+        self.before = (self._records(), self._open(self._celia()))
+
+    def _nuria_answered_nothing(self, step: Step) -> None:
+        del step
+        self._write(self._celia(), "species", "a peccary, I think")
+        self._person("Nuria", Role.EXPERT)
+        self.before = (self._records(),)
+
+    def _irene_knows_the_spot(self, step: Step) -> None:
+        del step
+        irene = self._person("Irene", Role.EXPERT)
+        self.scene.answer(irene, self._field("species"))
+
+    def _celia_opens(self, step: Step) -> None:
+        del step
+        self._open(self._celia())
+
+    def _celia_replies_first(self, step: Step) -> None:
+        del step
+        self.celias_message = self._write(
+            self._celia(),
+            "count",
+            "I see two guans in photo 2",
+            reply_to=self.scene.last_message(),
+        )
+
+    def _nuria_opens(self, step: Step) -> None:
+        del step
+        try:
+            self._open(self.people["Nuria"])
+        except ConversationNotReadable as error:
+            self.refusal_words = str(error)
+
+    def _irene_sends_the_spot(self, step: Step) -> None:
+        del step
+        self.before = (self._records(),)
+        try:
+            self._write(self.people["Irene"], "species", f"The bear I saw at {_SPOT}.")
+        except MessageCarriesPrivateData as error:
+            self.refusal_words = str(error)
+
+    def _irene_names_the_station(self, step: Step) -> None:
+        del step
+        self._write(self.people["Irene"], "species", _NAMES_A_STATION)
+
+    def _records(self) -> int:
+        return sum(len(act) for act in self.scene.world.outbox.appended)
 
     def _celia_writes(self, step: Step) -> None:
         self.before = self._unchanging()
@@ -402,6 +477,15 @@ class ConversationFlows:  # pylint: disable=too-many-instance-attributes  # What
             (r"^PACHA shows no message and records nothing$", self._hugo_reads_nothing),
             (r"^Hugo's answers on the sequence stay open$", self._hugo_stays_open),
             (r"^PACHA tells Hugo that his doubt was answered$", self._hugo_is_told),
+            (r"^PACHA shows that doubt as the conversation's first", self._doubt_comes_first),
+            (r"^PACHA shows the reply saved after the doubt", self._reply_follows_the_doubt),
+            (r"^PACHA records nothing$", lambda _: self._records() == self.before[0]),
+            (r"^the conversation does not change$", self._conversation_is_the_same),
+            (r"only after answering that field herself$", self._says_answer_first),
+            (r"^PACHA shows none of its messages and opens nothing$", self._nothing_opens),
+            (r"^PACHA says that it found a pair of coordinates", self._says_coordinates),
+            (r"^PACHA saves nothing$", lambda _: self._records() == self.before[0]),
+            (r"^PACHA saves the message$", self._station_message_is_saved),
         ]
 
     def _every_field(self, step: Step) -> bool:
@@ -587,3 +671,51 @@ class ConversationFlows:  # pylint: disable=too-many-instance-attributes  # What
         del step
         told = self.scene.world.service.list_answered_doubts(self.people["Hugo"])
         return [(each.sequence, each.field) for each in told] == [(self.scene.sequence, "sex")]
+
+    def _doubt_comes_first(self, step: Step) -> bool:
+        del step
+        assert self.view is not None
+        first = self.view.messages[0]
+        return (
+            len(self.view.messages) == 1
+            and first.text == "two or three guans?"
+            and first.author == "Alba"
+            and first.field == "count"
+        )
+
+    def _reply_follows_the_doubt(self, step: Step) -> bool:
+        del step
+        reply = self.scene.world.service.get_last_message(self._celia(), self.scene.sequence)
+        return (
+            [message.author for message in self._open(self._celia()).messages] == ["Alba", "Celia"]
+            and reply.message == self.celias_message
+            and reply.text == "I see two guans in photo 2"
+            and reply.written_at == self.scene.world.clock.now()
+        )
+
+    def _conversation_is_the_same(self, step: Step) -> bool:
+        del step
+        return self._open(self._celia()) == self.before[1]
+
+    def _says_answer_first(self, step: Step) -> bool:
+        del step
+        return (
+            "an expert or a specialist reads the messages about a field only after answering it"
+            in self.refusal_words
+        )
+
+    def _nothing_opens(self, step: Step) -> bool:
+        del step
+        return self.view is None and self._records() == self.before[0]
+
+    def _says_coordinates(self, step: Step) -> bool:
+        del step
+        return (
+            "a pair of coordinates" in self.refusal_words
+            and "every member reads a message in the shared folder" in self.refusal_words
+        )
+
+    def _station_message_is_saved(self, step: Step) -> bool:
+        del step
+        last = self.scene.world.service.get_last_message(self.people["Irene"], self.scene.sequence)
+        return last.text == _NAMES_A_STATION

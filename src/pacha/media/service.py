@@ -2312,6 +2312,8 @@ class MediaService:
             store when this computer holds none (UC-02 E1.1).
             Fetches the file again from the cloud store when this computer's copy does not open
             (UC-02 E1.1).
+            A file in the recycle bin is never fetched: a coordinator sees the copy of this
+            computer or none (UC-52 E2).
 
         Args:
             member: A person with this identifier exists in the organisation (UC-02 pre).
@@ -2347,6 +2349,12 @@ class MediaService:
         ):
             return MediaFile(medium=medium, kind=None, content=None, opens=False)
         kind = MediaKind(found[1].kind)
+        # A file in «Papelera» was removed from use, so only the copy that this computer still
+        # holds shows, and nothing is fetched again (UC-52 E2; D-968, D-1012).
+        if state is FileState.IN_THE_RECYCLE_BIN:
+            here = self._local_copy(medium)
+            opens = here is not None and decodes(here, kind)
+            return MediaFile(medium=medium, kind=kind, content=here, opens=opens)
         try:
             return self._file_to_show(medium, kind)
         except ConnectionError:

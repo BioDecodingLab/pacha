@@ -50,6 +50,36 @@ _SCOPE: Final = ConsultScope(
 _MINUTE: Final = 60
 
 
+def describe_what_media_holds(media: MediaWorld) -> dict[SequenceId, SequenceDescription]:
+    """Describe each sequence of Media's file as Media's view does for Annotation's consult."""
+    described: dict[SequenceId, list[tuple[CardMediumRow, MediaRow]]] = defaultdict(list)
+    by_id = {row.id: row for row in media.media()}
+    for row in media.card_media():
+        described[SequenceId(uuid.UUID(row.sequence))].append((row, by_id[row.id]))
+    descriptions = {}
+    for sequence, rows in described.items():
+        first, first_media = min(rows, key=lambda pair: pair[0].timestamp)
+        descriptions[sequence] = SequenceDescription(
+            sequence=sequence,
+            code=f"{first.file_name}",
+            station=STATION,
+            camera=CAMERA,
+            deployment=media.reads.visit.deployment,
+            card=CardId(uuid.UUID(first.card)),
+            captured_at=dt.datetime.fromisoformat(first.timestamp),
+            media=tuple(
+                MediumDescription(
+                    MediaId(uuid.UUID(row.id)), FileState(medium.file_state), is_night=False
+                )
+                for row, medium in sorted(rows, key=lambda pair: pair[0].timestamp)
+            ),
+            confidence=None,
+            imported_at=dt.datetime.fromisoformat(first_media.imported_at),
+            imported_by=PersonId(uuid.UUID(first_media.imported_by)),
+        )
+    return descriptions
+
+
 @dataclasses.dataclass
 class ImportsFlow:  # pylint: disable=too-many-instance-attributes  # One scene of flow V1.
     """One scenario of flow V1, over the Media that imported the cards and the wired Annotation.
@@ -142,7 +172,7 @@ class ImportsFlow:  # pylint: disable=too-many-instance-attributes  # One scene 
     def open_the_cards_sequences(self, found: re.Match[str]) -> None:
         """Open the sequences of the card, which Annotation lists from what Media describes."""
         assert found["label"] == _THE_CARD
-        self._describe_what_media_holds()
+        self.scene.world.consult.descriptions.update(describe_what_media_holds(self._media()))
         self.scene.world.consult.covered[_SCOPE] = frozenset(self.scene.world.consult.descriptions)
         self.listing = self._read_sequences()
 
@@ -151,34 +181,6 @@ class ImportsFlow:  # pylint: disable=too-many-instance-attributes  # One scene 
         return self.scene.world.service.get_sequence_listing(
             self._asking(), _SCOPE, filters, SequenceOrder.CAMERA_ORDER
         )
-
-    def _describe_what_media_holds(self) -> None:
-        """Describe each sequence of Media's file as Media's view does for Annotation's consult."""
-        media = self._media()
-        described: dict[SequenceId, list[tuple[CardMediumRow, MediaRow]]] = defaultdict(list)
-        by_id = {row.id: row for row in media.media()}
-        for row in media.card_media():
-            described[SequenceId(uuid.UUID(row.sequence))].append((row, by_id[row.id]))
-        for sequence, rows in described.items():
-            first, first_media = min(rows, key=lambda pair: pair[0].timestamp)
-            self.scene.world.consult.descriptions[sequence] = SequenceDescription(
-                sequence=sequence,
-                code=f"{first.file_name}",
-                station=STATION,
-                camera=CAMERA,
-                deployment=media.reads.visit.deployment,
-                card=CardId(uuid.UUID(first.card)),
-                captured_at=dt.datetime.fromisoformat(first.timestamp),
-                media=tuple(
-                    MediumDescription(
-                        MediaId(uuid.UUID(row.id)), FileState(medium.file_state), is_night=False
-                    )
-                    for row, medium in rows
-                ),
-                confidence=None,
-                imported_at=dt.datetime.fromisoformat(first_media.imported_at),
-                imported_by=PersonId(uuid.UUID(first_media.imported_by)),
-            )
 
     # --- Then
 
@@ -261,4 +263,4 @@ _STEPS: Final[
     ),
 ]
 
-__all__ = ["ImportsFlow"]
+__all__ = ["ImportsFlow", "describe_what_media_holds"]

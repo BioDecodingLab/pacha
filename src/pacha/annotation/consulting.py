@@ -18,7 +18,12 @@ from pacha.annotation.consult_reads import (
     SequenceField,
 )
 from pacha.annotation.distribution import readable
-from pacha.annotation.domain import confidence_band, night_class
+from pacha.annotation.domain import (
+    confidence_band,
+    difficulty_class,
+    difficulty_of_sequence,
+    night_class,
+)
 from pacha.shared_kernel.dtos import (
     AnswerLine,
     BatchHolding,
@@ -35,11 +40,14 @@ from pacha.shared_kernel.enumerations import (
     FieldState,
     FileState,
     HistoryEvent,
+    InferenceRunState,
+    NoProposalsReason,
     PartitionKind,
     ReviewHolding,
     ReviewReason,
     SequenceOrder,
     SequenceWhere,
+    StopReason,
 )
 from pacha.shared_kernel.identifiers import (
     BatchId,
@@ -55,6 +63,7 @@ from pacha.shared_kernel.identifiers import (
     SequenceId,
     StationId,
 )
+from pacha.shared_kernel.views import CoveringRun
 
 SCOPE_ITSELF: Final = "scope"
 """What ``NothingMatches`` names when no filter, taken away alone, brings a sequence back."""
@@ -64,6 +73,7 @@ _NEVER_CARRIED: Final = ("code", "card", "batch")
 _FILTER_NAMES: Final = (
     "camera",
     "day_or_night",
+    "difficulty",
     "confidence_band",
     "individually_identified",
     "card",
@@ -209,6 +219,13 @@ def _tests() -> dict[str, Callable[[SequenceFilters, Listed], bool]]:
             night_class(medium.is_night for medium in s.description.media)
             is f.partition_filters.day_or_night
         ),
+        "difficulty": lambda f, s: (
+            f.partition_filters.difficulty is not None
+            and difficulty_of_sequence(
+                (medium.is_night for medium in s.description.media), s.description.confidence
+            )
+            is difficulty_class(f.partition_filters.difficulty)
+        ),
         "confidence_band": lambda f, s: (
             confidence_band(s.description.confidence) is f.partition_filters.confidence_band
         ),
@@ -230,6 +247,7 @@ def _is_set(filters: SequenceFilters, name: str) -> bool:
     return {
         "camera": inner.camera,
         "day_or_night": inner.day_or_night,
+        "difficulty": inner.difficulty,
         "confidence_band": inner.confidence_band,
         "individually_identified": inner.individually_identified,
         "card": filters.card,
@@ -327,6 +345,43 @@ def best_proposal(proposals: Iterable[ProposalSummary]) -> ProposalSummary | Non
         identifier, then the smaller value. None when the sequence has no proposal.
     """
     return min(proposals, key=lambda p: (-p.confidence, str(p.model), p.value), default=None)
+
+
+def why_no_proposals(
+    runs: Sequence[CoveringRun], *, a_run_follows_an_import: bool
+) -> NoProposalsReason | None:
+    """Say why the current model gave no proposal to a sequence that shows none (UC-52 V9, D-833).
+
+    PACHA runs the models in use over every card right after its import. A sequence that no run
+    listed came before that rule, or it waits for a current model when an import would start no
+    run now. A sequence that only an earlier model ran over waits for the new current model, and a
+    run of the current model that read the sequence gives no reason, since that model found
+    nothing in it.
+
+    Example: a new detector becomes current after the old one found nothing in a sequence, so the
+    sequence reads ``WaitingForNewCurrentModel``.
+
+    Args:
+        runs: The runs with the usual settings that listed the sequence, the one that changed
+            last at the end.
+        a_run_follows_an_import: Whether an import made now starts a run.
+
+    Returns:
+        The reason, or None when a run of the current model covered the sequence.
+    """
+    current = [run for run in runs if run.ran_model_in_use]
+    if not current:
+        if not runs and a_run_follows_an_import:
+            return NoProposalsReason.IMPORTED_BEFORE_AUTOMATIC_RUN
+        return NoProposalsReason.WAITING_FOR_NEW_CURRENT_MODEL
+    if any(run.covered for run in current):
+        return None
+    # A run that failed for another cause than a cancellation, and a finished run that could not
+    # read the sequence, also left its work undone, so each reads as not finished (UC-33).
+    every_run_failed = all(run.state is InferenceRunState.FAILED for run in current)
+    if every_run_failed and current[-1].stop_reason is StopReason.CANCELLED:
+        return NoProposalsReason.RUN_CANCELLED
+    return NoProposalsReason.RUN_NOT_FINISHED
 
 
 def merged_state(states: Collection[FieldState]) -> FieldState:
