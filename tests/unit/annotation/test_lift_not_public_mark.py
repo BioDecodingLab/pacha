@@ -299,7 +299,7 @@ def test_an_answer_that_set_a_mark_keeps_it_until_the_answer_changes(marked: Mar
 
 
 def test_a_lift_from_an_author_who_was_no_coordinator_changes_no_row(marked: MarkScene) -> None:
-    """The arrival check admits the type from every role that writes it (UC-11 V5, QA-5)."""
+    """The handler reads the role itself, as a guard behind the arrival check (UC-11 V5, QA-5)."""
     marked.coordinators.coordinators.clear()
 
     marked.lift()

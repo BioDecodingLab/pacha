@@ -60,7 +60,7 @@ from tests.support.exchange_world import (
     World,
     world_in,
 )
-from tests.support.fields import COORDINATOR, FieldScene, draft, value_row
+from tests.support.fields import COORDINATOR, EXPERT, FieldScene, draft, value_row
 from tests.support.moved_answers import FOLDERS, FieldMoves, KindPlan
 from tests.support.synchronisation import FakeNotary
 
@@ -259,6 +259,26 @@ def _nadias_version(
             "key": both.nadia.key,
             "superseded_record": before.identifier,
             "body": {**before.body, "version": number, **changed},
+        }
+    )
+
+
+def _experts_version(
+    both: _Coordinators,
+    computer: Computer,
+    like: Record,
+    *,
+    replaces: RecordId | None,
+    **changed: JsonValue,
+) -> Record:
+    """Make an expert's version of the field from another one, not saved yet."""
+    return like.model_copy(
+        update={
+            "identifier": new_record_id(both.world.clock.now()),
+            "author": EXPERT,
+            "key": computer.key,
+            "superseded_record": replaces,
+            "body": {**like.body, **changed},
         }
     )
 
@@ -500,6 +520,39 @@ def test_a_version_that_arrived_before_the_one_it_replaces_loses_with_it(tmp_pat
         assert _folders_of(both.world, ANSWER) == [FOLDERS[_COORDINATORS].folder]
         assert _folders_of(both.world, ANSWER_COPY) == []
         assert both.nadia.outbox.records_for(FOLDERS[_THIRD]) == []
+
+
+def test_an_expert_who_creates_a_restricted_field_again_stops_no_copy_of_a_late_answer(
+    tmp_path: Path,
+) -> None:
+    with _coordinators(tmp_path) as both, _computer(both.world, "iker") as (iker, _):
+        both.exchange(both.greta, both.nadia)
+        # Nadia answers before the restriction, and no notary stamps her file until after it.
+        both.world.silence_notaries()
+        late = both.answer(both.nadia)
+        both.exchange(both.nadia)
+        both.world.silence_notaries(silent=False)
+        _save(both.greta, both.restriction)
+        both.exchange(both.greta)
+        # The arrival check of acts counts both forged records. An expert may create a field, and
+        # the later version keeps the readers of the one that it replaces.
+        name = wording_to_json(wording_of("Uso del comedero"))
+        first = both.scene.acts_from()[0]
+        again = _experts_version(both, iker, first, replaces=None, version=1, name=name)
+        opening = _experts_version(both, iker, again, replaces=again.identifier, version=2)
+        for forged in (again, opening):
+            iker.outbox.append(forged)
+        both.exchange(iker)
+
+        both.exchange(both.nadia, both.nadia, both.greta, both.greta)
+
+        placed = [each.record.identifier for each in both.greta.arrived()]
+        assert placed.index(opening.identifier) < placed.index(late.identifier)
+        view = both.view_of(both.greta)
+        assert [view.version_counts(each.identifier) for each in (again, opening)] == [False] * 2
+        # Only a coordinator lifts a restriction (UC-43 V7), so Greta's still moves the answer.
+        assert _folders_of(both.world, ANSWER) == [FOLDERS[_SHARED].folder]
+        assert _folders_of(both.world, ANSWER_COPY) == [FOLDERS[_COORDINATORS].folder]
 
 
 def test_a_restriction_that_arrives_before_the_rename_it_replaces_lets_no_act_copy_the_answer(

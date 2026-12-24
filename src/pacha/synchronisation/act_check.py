@@ -11,9 +11,22 @@ The check reads the following, each as the records that arrived before the act l
 - the key that signed the act's file: revoked, or held by another person; the key that the act's
   envelope names must also be its author's, since the sender writes the envelope;
 - the author's access: removed from the organisation, or set inactive;
-- her roles in force: one operation that writes the record's type must admit them;
+- her roles in force: one operation that can have written the record must admit them;
 - whether PACHA can read the act: a type that no operation writes, a membership body that does
   not read, or an answer copy whose line does not match its fingerprint.
+
+A record names its type and never the operation that wrote it (D-580), and one operation may admit
+a role that another operation of the same type refuses. ``record_acts`` therefore reads from the
+record which operations can have written it. For example, an annotator may send a photo to repair
+and only a coordinator may mark it lost, and both acts write a «CardMedium». The check counts the
+annotator's first record and refuses her second. What only another module's rows show, such as
+who holds an assignment, stays with that module (CE-7).
+
+One verdict can wait for a later arrival. Only a coordinator changes who may read an observation
+field (UC-43 V5), and the version that a new one replaces shows whether the new one does. A version
+may arrive first, for example when no notary answered for the file before it (UC-10 E11). It then
+waits, and the check judges it once the replaced version is judged (UC-10 E5). Its author's key,
+access and roles still count as they were at its own arrival.
 
 A coordinator may later count an act that arrived too late: its author's access, or a role that
 allowed the act, ended before the act arrived (CE-7, UC-10 E9). No coordinator can count an act
@@ -23,7 +36,8 @@ held no role that allows the grant, so the grant stays among the acts that nobod
 """
 
 import datetime as dt
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections import deque
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Final, Protocol
@@ -32,12 +46,13 @@ from pacha.shared_kernel.bus import Arrival
 from pacha.shared_kernel.enumerations import PersonStatus, RefusedActReason, Role
 from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId, RecordId
-from pacha.shared_kernel.records import Record
+from pacha.shared_kernel.records import Record, Verdict
 from pacha.synchronisation import records
 from pacha.synchronisation.answer_copies import ANSWER_COPY, AnswerCopyBody
 from pacha.synchronisation.domain import points_beyond_sign_up
+from pacha.synchronisation.record_acts import FieldVersions, writers_of
+from pacha.synchronisation.restricted_fields import OBSERVATION_FIELD
 from pacha.synchronisation.role_matrix import ROLE_MATRIX
-from pacha.synchronisation.writers import WRITERS
 
 _FOUNDING: Final = "found_organisation"
 # Six operations that ask for no role act on the author herself: her sign-up, her names and
@@ -89,6 +104,24 @@ class ActRefusal:
 
 
 @dataclass(frozen=True, slots=True)
+class ActWait:
+    """That an act waits for another record, so it counts for nothing and nobody refused it.
+
+    Attributes:
+        words: What the act waits for, which the record keeps as its reason (UC-10 E5).
+    """
+
+    words: str
+
+
+AWAITS_VERSION: Final = ActWait("it waits for the version of the field that it replaces")
+"""The state of a field's version until the version that it replaces is judged (UC-10 E5)."""
+
+type Judgement = ActRefusal | ActWait | None
+"""What the check says of an act: why it does not count, that it waits, or None when it counts."""
+
+
+@dataclass(frozen=True, slots=True)
 class ArrivedAct:
     """One arrived record to judge, with the key that signed the file that carried it.
 
@@ -128,7 +161,7 @@ class ActCheck(Protocol):
         earlier: Iterable[ArrivedAct],
         arriving: Iterable[ArrivedAct],
         holders: Mapping[ComputerKeyId, PersonId],
-    ) -> Iterator[tuple[ArrivedAct, ActRefusal | None]]:
+    ) -> Iterator[tuple[ArrivedAct, Judgement]]:
         """Judge each arriving act in arrival order.
 
         The check reads the acts one arrival at a time, so a long history never sits in memory
@@ -136,13 +169,18 @@ class ActCheck(Protocol):
 
         Args:
             earlier: The counted records of ``types`` that arrived before the first arriving
-                act, in arrival order, each with the key that signed its file.
-            arriving: The acts to judge, in arrival order.
+                act, in arrival order, each with the key that signed its file. The refused
+                versions of an observation field come among them, with their verdict, since a
+                version that builds on a refused one does not wait for it. The versions that wait
+                stay out.
+            arriving: The acts to judge, in arrival order. They start early enough to hold every
+                earlier version that names one of them as the version that it replaces.
             holders: The holder of each key that the chain of trust names (D-954).
 
         Yields:
-            Each act with why it does not count, or with None when it counts. The acts of one
-            arrival come out together, once the check has read them all.
+            Each act once with its judgement. The acts of one arrival come out together, once the
+            check has read them all. A version that waits comes out after the version that it
+            waits for, or last when none of the acts is that version.
         """
 
 
@@ -256,6 +294,55 @@ class _RoleGrants:
         return frozenset(expired | self._removed.get(person, set()))
 
 
+class _Access:
+    """The members of the organisation, with those whose access ended."""
+
+    def __init__(self) -> None:
+        self._members: set[PersonId] = set()
+        self._inactive: set[PersonId] = set()
+        self._removed: set[PersonId] = set()
+
+    def admit(self, person: PersonId) -> None:
+        """Make a person a member."""
+        self._members.add(person)
+
+    def set_status(self, person: PersonId, status: PersonStatus | None) -> None:
+        """End a person's access or give it back, or change nothing when no status is given."""
+        if status is PersonStatus.INACTIVE:
+            self._inactive.add(person)
+        elif status is PersonStatus.ACTIVE:
+            self._inactive.discard(person)
+
+    def remove(self, person: PersonId) -> None:
+        """End a person's access for good."""
+        self._removed.add(person)
+
+    def was_admitted(self, person: PersonId) -> bool:
+        """Tell whether a person ever became a member, whether or not her access ended since."""
+        return person in self._members
+
+    def ended(self, person: PersonId) -> bool:
+        """Tell whether a coordinator set the person inactive or removed her (CE-7)."""
+        return person in self._removed or person in self._inactive
+
+
+@dataclass(frozen=True, slots=True)
+class _WaitingVersion:
+    """A field's version that arrived before the one that it replaces, with its two verdicts.
+
+    Its author's key, access and roles count as they were at its own arrival (D-370), so both
+    verdicts are taken then. The replaced version, once judged, only picks one of the two.
+    """
+
+    act: ArrivedAct
+    if_readers_stay: ActRefusal | None
+    if_readers_change: ActRefusal | None
+
+    def refusal(self, *, changes_readers: bool) -> ActRefusal | None:
+        """Pick the verdict that the version's effect on the field's readers decides."""
+        return self.if_readers_change if changes_readers else self.if_readers_stay
+
+
 class Membership:
     """Who belongs to the organisation, with which keys and roles, as the arrived records left it.
 
@@ -263,6 +350,10 @@ class Membership:
     time it carries, so a computer whose clock was set back gains nothing (UC-10 E19, IFR-7). A
     key's holder is the exception: the record that made the key trusted names it once and for
     all, whenever that record arrives (D-954).
+
+    The object also keeps who could read each observation field after each version, since only a
+    coordinator may change those readers (UC-43 V5). It holds the versions that wait for the one
+    that they replace, and judges each once that one is judged (UC-10 E5).
     """
 
     def __init__(self, holders: Mapping[ComputerKeyId, PersonId]) -> None:
@@ -273,27 +364,72 @@ class Membership:
         """
         self._holders = _Holders(holders)
         self.founder: PersonId | None = None
-        self._members: set[PersonId] = set()
-        self._inactive: set[PersonId] = set()
-        self._removed: set[PersonId] = set()
+        self._access = _Access()
         self._revoked: set[ComputerKeyId] = set()
         self._grants = _RoleGrants()
+        self._versions = FieldVersions()
+        self._waiting: dict[RecordId, list[_WaitingVersion]] = {}
 
-    def refusal_of(self, act: ArrivedAct, founding: PersonId | None = None) -> ActRefusal | None:
-        """Judge one act against the membership at its arrival.
+    def judge(
+        self, act: ArrivedAct, founding: PersonId | None
+    ) -> Iterator[tuple[ArrivedAct, ActRefusal | None]]:
+        """Judge one act against the membership at its arrival, and fold it.
 
         Args:
             act: The act, with the key that signed its file.
             founding: The founder, when the act's own file founded the organisation.
 
-        Returns:
-            Why the act does not count, or None when it counts.
+        Yields:
+            The act with why it does not count, or with None when it counts, and then each version
+            that waited for it. Nothing for a version that has to wait itself.
         """
+        record = act.arrival.record
+        changes = self._versions.changes_readers(record)
+        refusal = self._refusal_of(act, founding, changes_readers=changes)
+        # A version that replaces an unknown one reads as a change of readers until that one tells.
+        awaited = self._versions.awaited_by(record) if changes else None
+        if awaited is not None:
+            kept = self._refusal_of(act, founding, changes_readers=False)
+            # A coordinator's version counts either way, and a version that the key or the role
+            # refuses either way needs no other record, so neither waits.
+            if kept != refusal:
+                waiting = _WaitingVersion(act, if_readers_stay=kept, if_readers_change=refusal)
+                self._waiting.setdefault(awaited, []).append(waiting)
+                return
+        yield from self._settle(act, refusal)
+
+    def still_waiting(self) -> Iterator[ArrivedAct]:
+        """Give the versions whose replaced version no act so far was.
+
+        Yields:
+            Each such version.
+        """
+        for versions in self._waiting.values():
+            for version in versions:
+                yield version.act
+
+    def _settle(
+        self, act: ArrivedAct, refusal: ActRefusal | None
+    ) -> Iterator[tuple[ArrivedAct, ActRefusal | None]]:
+        # Each version that waited may free others, so the queue goes on until none is left. A
+        # queue holds a long forged chain of versions, which would overrun a recursive call.
+        settled = deque([(act, refusal)])
+        while settled:
+            act, refusal = settled.popleft()
+            for known in self.fold(act, counts=refusal is None):
+                for version in self._waiting.pop(known, ()):
+                    changes = self._versions.changes_readers(version.act.arrival.record)
+                    settled.append((version.act, version.refusal(changes_readers=changes)))
+            yield act, refusal
+
+    def _refusal_of(
+        self, act: ArrivedAct, founding: PersonId | None, *, changes_readers: bool
+    ) -> ActRefusal | None:
         record = act.arrival.record
         refused_key = self._key_refusal(act)
         if refused_key is not None or record.type in _WITHOUT_OPERATION:
             return refused_key
-        writers = WRITERS.get(record.type)
+        writers = writers_of(record, changes_readers=changes_readers)
         if writers is None:
             return ActRefusal(RefusedActReason.UNREADABLE, _UNKNOWN_TYPE)
         if not _readable(record):
@@ -328,7 +464,7 @@ class Membership:
         # ever allowed never joins the acts that a coordinator may count (UC-10 E23.1).
         if lacking is not None and not lacking.coordinator_may_count:
             return lacking
-        if record.author in self._removed or record.author in self._inactive:
+        if self._access.ended(record.author):
             return ActRefusal(
                 RefusedActReason.ACT_NOT_ALLOWED, _MEMBERSHIP_ENDED, coordinator_may_count=True
             )
@@ -355,7 +491,7 @@ class Membership:
             # organisation, which she writes before any role exists (UC-46).
             return None
         about_herself = _about_herself(record, self._holders.of)
-        if author not in self._members and not about_herself:
+        if not self._access.was_admitted(author) and not about_herself:
             return ActRefusal(RefusedActReason.ACT_NOT_ALLOWED, _NO_MEMBER)
 
         def allowed_by(held: frozenset[Role]) -> bool:
@@ -384,13 +520,26 @@ class Membership:
         """
         return self._grants.in_force(person, at)
 
-    def take(self, act: ArrivedAct) -> None:
-        """Fold a counted act into the membership.
+    def fold(self, act: ArrivedAct, *, counts: bool) -> Sequence[RecordId]:
+        """Fold a judged act into the membership.
 
         Args:
-            act: An act that counts, with the key that signed its file; a type that changes no
-                membership changes nothing.
+            act: The act, with the key that signed its file; a type outside
+                ``MembershipCheck.types`` changes nothing.
+            counts: Whether the act counts. A refused act changes no membership, and a refused
+                version of a field leaves no readers.
+
+        Returns:
+            The versions of a field whose readers are known from now on.
         """
+        record = act.arrival.record
+        if record.type == OBSERVATION_FIELD:
+            return self._versions.count(record) if counts else self._versions.refuse(record)
+        if counts:
+            self._take(act)
+        return ()
+
+    def _take(self, act: ArrivedAct) -> None:
         folds: Mapping[str, Callable[[ArrivedAct], None]] = {
             records.FOUNDING_RECORD: self._found,
             records.PERSON: self._person,
@@ -406,16 +555,13 @@ class Membership:
     def _found(self, act: ArrivedAct) -> None:
         body = records.read_body(records.FoundingBody, act.arrival.record)
         self.founder = body.coordinator
-        self._members.add(body.coordinator)
+        self._access.admit(body.coordinator)
         self._holders.found(body.computer_key, body.coordinator)
 
     def _person(self, act: ArrivedAct) -> None:
         body = records.read_body(records.PersonBody, act.arrival.record)
-        self._members.add(body.person)
-        if body.status is PersonStatus.INACTIVE:
-            self._inactive.add(body.person)
-        elif body.status is PersonStatus.ACTIVE:
-            self._inactive.discard(body.person)
+        self._access.admit(body.person)
+        self._access.set_status(body.person, body.status)
 
     def _grant(self, act: ArrivedAct) -> None:
         self._grants.take(act.arrival.record, act.arrival.key.stamp)
@@ -434,10 +580,10 @@ class Membership:
 
     def _removal(self, act: ArrivedAct) -> None:
         body = records.read_body(records.PersonRemovalBody, act.arrival.record)
-        self._removed.add(body.person)
+        self._access.remove(body.person)
 
 
-# Each membership type with the model of its body; ``Membership.take`` folds each of them.
+# Each membership type with the model of its body; ``Membership.fold`` folds each of them.
 _BODIES: Final[Mapping[str, type[FrozenModel]]] = MappingProxyType(
     {
         records.FOUNDING_RECORD: records.FoundingBody,
@@ -461,33 +607,33 @@ class MembershipCheck(ActCheck):
 
     @property
     def types(self) -> frozenset[str]:
-        """The membership types that the check folds."""
-        return frozenset(_BODIES)
+        """The membership types that the check folds, and the versions of the observation fields."""
+        return frozenset({*_BODIES, OBSERVATION_FIELD})
 
     def judge(
         self,
         earlier: Iterable[ArrivedAct],
         arriving: Iterable[ArrivedAct],
         holders: Mapping[ComputerKeyId, PersonId],
-    ) -> Iterator[tuple[ArrivedAct, ActRefusal | None]]:
-        """Judge each arriving act in arrival order, folding each one that counts.
+    ) -> Iterator[tuple[ArrivedAct, Judgement]]:
+        """Judge each arriving act in arrival order, folding each one that is judged.
 
         The records of one file share their arrival. When that file founds the organisation, its
         founding record counts first, and the founder's other records in it count as the founding
         writes them, before any role exists (UC-46).
 
         Args:
-            earlier: The counted membership records that arrived before, in arrival order, each
-                with the key that signed its file.
+            earlier: The counted records of ``types`` that arrived before, in arrival order, each
+                with the key that signed its file, and the refused versions of a field.
             arriving: The acts to judge, in arrival order.
             holders: The holder of each key that the chain of trust names (D-954).
 
         Yields:
-            Each act with why it does not count, or with None when it counts.
+            Each act once with its judgement (``ActCheck.judge``).
         """
         membership = Membership(holders)
         for act in earlier:
-            membership.take(act)
+            membership.fold(act, counts=act.arrival.record.verdict is Verdict.COUNTS)
         for group in _by_arrival(arriving):
             founded_before = membership.founder is not None
             # The founding record of a file goes first, since the founder's other records in
@@ -496,10 +642,9 @@ class MembershipCheck(ActCheck):
                 group, key=lambda item: item.arrival.record.type != records.FOUNDING_RECORD
             ):
                 founding = None if founded_before else membership.founder
-                refusal = membership.refusal_of(act, founding)
-                if refusal is None:
-                    membership.take(act)
-                yield act, refusal
+                yield from membership.judge(act, founding)
+        for act in membership.still_waiting():
+            yield act, AWAITS_VERSION
 
 
 def _admits(operation: str, held: frozenset[Role], *, about_herself: bool) -> bool:

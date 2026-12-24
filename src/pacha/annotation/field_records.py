@@ -46,10 +46,10 @@ module shows from what they keep:
   keep one of the names it joins (UC-43 V3, I-72). The rows ``field_value_replacing_values`` follow
   the versions in force.
 - A version that changes who may read a field counts only when its author was a coordinator at its
-  arrival, since the arrival check admits the type from every role that writes it (UC-43 V5, V7,
-  QA-5, D-190). A version that fails the test keeps no row, as a record that the arrival check
-  refuses, so it blocks no rival. A restricted field counts as ended for the open batches (UC-43
-  V5).
+  arrival (UC-43 V5, V7, QA-5, D-190). The arrival check refuses such a version first, and this
+  module is a second guard. A version that fails the test keeps no row, as a record that the
+  arrival check refuses, so it blocks no rival. A restricted field counts as ended for the open
+  batches (UC-43 V5).
 - The agreeing answers of a restricted field and the threat categories of a new species are
   their own records. A setting shows while the version it belongs to counts, so a restriction that
   lost to a rival leaves no setting (D-370).
@@ -414,9 +414,11 @@ class FieldRows:
 
         Returns:
             True when another version of the entity replaced the same version and arrived before
-            this one, or when the version that this one replaces does not count. A rival that
-            lost counts here too, since it lost to a version that arrived before it, and that
-            version also arrived before this one.
+            this one, or when the version that this one replaces does not count. Two creations of
+            one field both replace none, so the later one lost. A rival that lost counts here too,
+            since it lost to a version that arrived before it, and that version also arrived before
+            this one. A creation that lost its name to another field is such a rival as well, so no
+            second creation brings back a field that every computer left out.
         """
         superseded = record.superseded_record
         rival = self._connection.execute(
@@ -738,7 +740,7 @@ class FieldRows:
             )
             self._connection.execute(
                 "UPDATE field_version SET counts = ? WHERE entity = ? AND number = 1"
-                " AND supersedes IS NULL",
+                " AND supersedes IS NULL AND arrived_stamp IS NULL",
                 (int(not taken), str(field)),
             )
             fields.append(field)
@@ -1188,8 +1190,8 @@ class ObservationFieldHandler:
     """Derives a field's rows from the records of its versions (UC-43 Create, E1.1).
 
     A version that changes who may read the field counts only when its author was a coordinator
-    when it arrived, since the arrival check admits the type from every role that writes it
-    (UC-43 V5, V7, QA-5, D-190).
+    when it arrived (UC-43 V5, V7, QA-5, D-190). The arrival check refuses such a version first,
+    and this handler is a second guard.
     """
 
     def __init__(self, own: OwnFile, coordinators: CoordinatorsInForce | None = None) -> None:
@@ -1223,17 +1225,20 @@ class ObservationFieldHandler:
             # refuses, so it never blocks the version of a coordinator that replaces the same one.
             self._rows.forget_version(record.identifier)
         else:
-            counts = True
-            if arrival is not None:
-                counts = not (
+            # No command creates a field twice, but a forged record may. The creation that arrived
+            # first counts, since an expert could otherwise open a restricted field with a version
+            # that replaces the second one (UC-43 E10, V7).
+            lost = arrival is not None and (
+                self._rows.is_overtaken(record, field)
+                or (
                     self._rows.is_taken(
                         field, wording_from_json(body["name"]), FieldKind(str(body["kind"]))
                     )
                     if _is_creation(record)
-                    else self._rows.is_overtaken(record, field)
-                    or self._rows.is_beaten_by_answer(record, field)
+                    else self._rows.is_beaten_by_answer(record, field)
                 )
-            self._rows.keep_version(record, arrival, field, counts=counts)
+            )
+            self._rows.keep_version(record, arrival, field, counts=not lost)
         touched = {field}
         if _is_creation(record):
             # A creation that waits counts for its author, who sees her own act at once (D-577).
@@ -1258,7 +1263,9 @@ class ObservationFieldHandler:
         # lifts a restriction, and only a coordinator may. A deletion names no readers, so it
         # changes none. The version it replaces is none for the first change of a field PACHA gave,
         # and that field starts open to every member (UC-43 V5). A version that waits shows on its
-        # author's computer, where the arrival will judge it (D-577).
+        # author's computer, where the arrival will judge it (D-577). A version may also arrive
+        # before the one it replaces (UC-10 E11). This file then holds nothing to compare it with,
+        # and the arrival check, which reads both, has compared their readers.
         if arrival is None:
             return False
         before = FieldReaders.EVERY_MEMBER.value
@@ -1267,7 +1274,9 @@ class ObservationFieldHandler:
                 "SELECT json_extract(body, '$.readers') FROM field_version WHERE id = ?",
                 (str(record.superseded_record),),
             ).fetchone()
-            before = before if found is None or found[0] is None else str(found[0])
+            if found is None:
+                return False
+            before = before if found[0] is None else str(found[0])
         if str(record.body.get("readers", before)) == before:
             return False
         return self._coordinators is None or not self._coordinators.held_by(record.author, arrival)

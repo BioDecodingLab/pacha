@@ -1,8 +1,9 @@
 """The operations that write each record type, as the arrival check of acts reads them (D-370).
 
 A record carries its type and its author, never the operation that made it. The check therefore
-counts a record only when one of the operations that write its type admits the author's roles at
-its arrival (UC-10 E23). The table joins the types that the contracts name (``act_writers``) with
+starts from every operation that writes the type and keeps those that can have written the record
+(``record_acts``). The record counts only when one of these admits the author's roles at its
+arrival (UC-10 E23). The table joins the types that the contracts name (``act_writers``) with
 those that the modules write under names of their own (``written_types``).
 """
 

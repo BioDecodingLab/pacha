@@ -2,9 +2,12 @@
 
 Olga founds an organisation as its coordinator. Vera signs up, Olga's computer countersigns the
 key of Vera's computer, and Olga grants her one role. Vera's computer runs a changed copy of
-PACHA, which writes a record of any type and sends it signed and stamped, so only her role
-decides whether the record counts. The expected matrix by record type says which role may write
-each type (``tools.role_matrix.expected_records``).
+PACHA, which writes a record of any act and sends it signed and stamped, so only her role
+decides whether the record counts.
+
+Two sources say what the design lets a role do, and both come from the contracts. For a type whose
+acts ``tests.support.acts`` tells apart, each act names its operations. For any other type, the
+expected matrix by record type gives the roles (``tools.role_matrix.expected_records``).
 
 Every person here is invented (D-1082, C32 of D-1070).
 """
@@ -28,6 +31,7 @@ from pacha.synchronisation.answer_copies import ANSWER_COPY, AnswerCopyBody
 from pacha.synchronisation.domain import ComputerKey
 from pacha.synchronisation.file_parts import first_line_of, store_path, with_stamps
 from pacha.synchronisation.stamps import encode_stamp
+from tests.support.acts import ACTS, COLLEAGUE
 from tests.support.clock import START
 from tests.support.exchange_world import ORGANISATION, SHARED, Computer, World, world_in
 from tests.support.membership import found, grant, person_of, put, revoke, set_status, sign_up
@@ -37,11 +41,15 @@ from tools.role_matrix.expected_records import EXPECTED_RECORDS_FILE, read_recor
 EXPECTED_AUTHORS: Final = read_record_authors(Path(__file__).parents[2] / EXPECTED_RECORDS_FILE)
 """The people whose record of each type may count, by the type's name."""
 
-RECORD_TYPES: Final = tuple(sorted(EXPECTED_AUTHORS))
-"""Every record type of the contracts, and every type that a module writes under its own name."""
+KINDS_WITH_ACTS: Final = frozenset(act.kind for act in ACTS.values())
+"""The record types whose acts the tests tell apart."""
 
-COLLEAGUE: Final = person_of("colleague")
-"""The person whom Vera's records name when an act concerns another person."""
+EVERY_ACT: Final = (*sorted(EXPECTED_AUTHORS.keys() - KINDS_WITH_ACTS), *ACTS)
+"""Everything that Vera's computer may record: each act in words, or a type by its name.
+
+A type stands for its one act when the tests tell no acts of it apart. The types are those of the
+contracts and those that a module writes under a name of its own.
+"""
 
 _COLLEAGUES_KEY: Final = ComputerKeyId("ab" * 32)
 # The operations that ask for no role write these types about their caller alone: her names, her
@@ -52,22 +60,25 @@ _ABOUT_A_COLLEAGUE: Final = frozenset(
 )
 
 
-def may_count(kind: str, role: Role) -> bool:
-    """Tell whether the design lets Vera's record of a type count while she holds one role.
+def may_count(act: str, role: Role) -> bool:
+    """Tell whether the design lets Vera's record of an act count while she holds one role.
 
-    The answer comes from the expected matrix alone. The core's table of the types that modules
-    write under their own names (``written_types``) also gives the arrival check its verdict, so an
-    answer read from that table would agree with the check even where the table is wrong.
+    The answer comes from the expected matrices alone. The core's tables of the types that modules
+    write under their own names (``written_types``) and of the acts that a record shows
+    (``record_acts``) also give the arrival check its verdict, so an answer read from them would
+    agree with the check even where they are wrong.
 
     Args:
-        kind: The record's type.
+        act: The act, one of ``EVERY_ACT``.
         role: Her one role in force.
 
     Returns:
-        True when an operation that writes the type admits her.
+        True when an operation that makes the act admits her.
     """
-    authors = EXPECTED_AUTHORS[kind]
-    return role in authors.roles if kind in _ABOUT_A_COLLEAGUE else authors.admits(role)
+    if act in ACTS:
+        return ACTS[act].allows(role)
+    authors = EXPECTED_AUTHORS[act]
+    return role in authors.roles if act in _ABOUT_A_COLLEAGUE else authors.admits(role)
 
 
 def _register_a_colleagues_key(author: Computer) -> Record:
@@ -138,18 +149,20 @@ _READ_BODIES: Final[Mapping[str, Callable[[Computer], Record]]] = MappingProxyTy
 )
 
 
-def write_act(author: Computer, kind: str) -> Record:
-    """Write one record of a type on a computer and leave it in the outbox.
+def write_act(author: Computer, act: str) -> Record:
+    """Write the record of one act on a computer and leave it in the outbox.
 
     Args:
         author: The computer of the record's author.
-        kind: The record's type.
+        act: The act, one of ``EVERY_ACT``.
 
     Returns:
         The record.
     """
-    write = _READ_BODIES.get(kind)
-    return put(author, kind, {"id": str(uuid.uuid4())}) if write is None else write(author)
+    if act in ACTS:
+        return ACTS[act].write(author)
+    write = _READ_BODIES.get(act)
+    return put(author, act, {"id": str(uuid.uuid4())}) if write is None else write(author)
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,20 +181,20 @@ class OneRoleWorld:
     vera: Computer
     reader: Computer
 
-    def send(self, *kinds: str) -> list[RecordId]:
-        """Send one signed, stamped record file of Vera's with a record of each type.
+    def send(self, *acts: str) -> list[RecordId]:
+        """Send one signed, stamped record file of Vera's with the record of each act.
 
         Her changed copy of PACHA writes the file with the core's own writer and never runs the
         arrival check on it, which would tell her that a record does not count.
 
         Args:
-            *kinds: The types of the file's records, in order.
+            *acts: The acts of the file's records, in order, each one of ``EVERY_ACT``.
 
         Returns:
             The identifier of each record, in the same order.
         """
         self.world.advance()
-        made = [write_act(self.vera, kind) for kind in kinds]
+        made = [write_act(self.vera, act) for act in acts]
         path = self.vera.folder / "act.jsonl"
         sent = self.vera.outbox.write_file(SHARED, made, ORGANISATION, self.vera.signer, path)
         assert sent is not None  # The outbox writes no file only when it is given no record.
@@ -262,24 +275,27 @@ class DrawnFile:
 
     Attributes:
         role: Vera's one role.
-        kinds: The types of the file's records, each once, in the order of the file.
+        acts: The acts of the file's records, each once, in the order of the file.
     """
 
     role: Role
-    kinds: tuple[str, ...]
+    acts: tuple[str, ...]
 
 
 @st.composite
 def files_with_an_act_outside_a_role(draw: st.DrawFn) -> DrawnFile:
     """Draw the content of a file with an act outside its author's role, for the tamper suite.
 
-    Up to three records of any other type stand beside that act, in any order.
+    Half of the files hold a forbidden act of a type whose acts the tests tell apart, since those
+    acts are few beside the other types. Up to three records of any other act stand beside the
+    forbidden one, in any order.
 
     Returns:
         The file's content.
     """
     role = draw(st.sampled_from(Role))
-    outside = draw(st.sampled_from([kind for kind in RECORD_TYPES if not may_count(kind, role)]))
-    other = st.sampled_from([kind for kind in RECORD_TYPES if kind != outside])
+    pool = draw(st.sampled_from([tuple(ACTS), EVERY_ACT]))
+    outside = draw(st.sampled_from([act for act in pool if not may_count(act, role)]))
+    other = st.sampled_from([act for act in EVERY_ACT if act != outside])
     beside = draw(st.lists(other, max_size=3, unique=True))
     return DrawnFile(role, tuple(draw(st.permutations([outside, *beside]))))

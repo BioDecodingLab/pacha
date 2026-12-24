@@ -320,7 +320,7 @@ exclude_also = [
 [tool.mutmut]
 # mutmut mutates only the code that D-1119 scores: the consensus rule and the record checks,
 # whose silent errors would spread to every computer. In Annotation that is the rule's package.
-# In Synchronisation and membership it is the seven modules that check a record file at arrival
+# In Synchronisation and membership it is the eight modules that check a record file at arrival
 # and decide whether its records count, the check of each act and the trust of each key
 # included. writers.py, which the check of acts reads, stays out: its one function runs while
 # the module loads, before mutmut picks a mutant, so no mutant of it takes effect. On 3
@@ -334,6 +334,7 @@ source_paths = [
   "src/pacha/synchronisation/file_parts.py",
   "src/pacha/synchronisation/records.py",
   "src/pacha/synchronisation/act_check.py",
+  "src/pacha/synchronisation/record_acts.py",
   "src/pacha/synchronisation/key_trust.py",
 ]
 # mutmut runs the tests from its copy in mutants/. The copy holds the source paths and this
