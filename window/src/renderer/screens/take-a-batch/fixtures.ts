@@ -386,6 +386,7 @@ export class BatchesCore implements LocalApi {
   #taken: Schemas['BatchOffer'] | undefined;
   #takenReview: Schemas['ReviewBatchOffer'] | undefined;
   #results = 0;
+  #confirmation: Promise<void> | undefined;
 
   /**
    * Starts the core with a setup.
@@ -412,7 +413,23 @@ export class BatchesCore implements LocalApi {
   }
 
   /**
-   * Answers one call as the real core does.
+   * Holds the last answer of `takeResults`, so a test reads what the screen shows while the cloud
+   * store has not confirmed the take (UC-01 E9). The screen reads the result again by itself, so
+   * on a loaded computer an answer that nobody holds ends that state before the test has read it
+   * (D-1119).
+   *
+   * @returns A function that lets the answer through.
+   */
+  holdLastTakeResult(): () => void {
+    let release: () => void = () => undefined;
+    this.#confirmation = new Promise((resolve) => {
+      release = resolve;
+    });
+    return release;
+  }
+
+  /**
+   * Answers one call as the real core does, or once the test releases a held answer.
    *
    * @param path - The operation's address.
    * @param input - The operation's input.
@@ -420,7 +437,12 @@ export class BatchesCore implements LocalApi {
    */
   call<P extends OperationPath>(path: P, input: OperationInput<P>): Promise<OperationResult<P>> {
     this.#calls.push({ path, input });
-    return Promise.resolve(this.#answer(path, input as Record<string, unknown>));
+    const answer = (): OperationResult<P> => this.#answer(path, input);
+    const isLastTakeResult =
+      path === '/annotation/get_take_result' && this.#results >= this.setup.takeResults.length - 1;
+    return isLastTakeResult && this.#confirmation !== undefined
+      ? this.#confirmation.then(answer)
+      : Promise.resolve(answer());
   }
 
   #answer<P extends OperationPath>(path: P, input: Record<string, unknown>): OperationResult<P> {

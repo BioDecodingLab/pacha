@@ -1294,10 +1294,15 @@ describe('E9: the connection drops after her take left the computer', () => {
   it('says that PACHA cannot yet tell above the list, then shows the assignment once the cloud store confirms', async () => {
     const core = new BatchesCore();
     core.setup.takeResults = ['NeverReachedCloudStore', 'NeverReachedCloudStore', 'Counted'];
-    const user = show(core, { settleMs: 0, retryMs: 5 });
+    const release = core.holdLastTakeResult();
+    const user = show(core);
     await listShown();
 
     await take(user);
+    // From here the screen waits for the held answer, so nothing removes the banner.
+    await waitFor(() => {
+      expect(core.callsTo('/annotation/get_take_result')).toBe(3);
+    });
 
     expect(
       await screen.findByText(`Aún no sabemos si tu toma de ${RECOMMENDED.code} contó.`),
@@ -1305,6 +1310,9 @@ describe('E9: the connection drops after her take left the computer', () => {
     expect(screen.getByRole('status')).toHaveTextContent(WAITING_TEXT(RECOMMENDED.code));
     expect(screen.getByRole('radiogroup', { name: 'Lotes que puedes tomar' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: /es tuyo/u })).toBeNull();
+
+    release();
+
     await screen.findByRole('heading', { level: 1, name: `El lote ${RECOMMENDED.code} es tuyo` });
     expect(screen.queryByText(/Aún no sabemos si tu toma/u)).toBeNull();
     expect(core.callsTo('/annotation/get_take_result')).toBe(3);
