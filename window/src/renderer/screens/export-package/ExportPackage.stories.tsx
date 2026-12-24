@@ -11,7 +11,8 @@ import { AvatarTone } from '../../components/Avatar.tsx';
 import type { PersonCardProps } from '../../components/PersonCard.tsx';
 import { ApplicationFrame } from '../../shell/ApplicationFrame.tsx';
 import { screenId } from '../../shell/navigation.ts';
-import { ROUTES, RouteTable } from '../../shell/routes.tsx';
+import { RouteTable } from '../../shell/routes.tsx';
+import { storyRows } from '../../shell/story-rows.ts';
 import type { FakeLocalApi } from '../../api/fake-local-api.ts';
 import type { PersonId } from '../../api/current-person.tsx';
 import { ExportPackage } from './ExportPackage.tsx';
@@ -51,7 +52,7 @@ function ExportInFrame({ api, member }: StoryProps): ReactNode {
   const [routes] = useState(
     () =>
       new RouteTable(
-        ROUTES.map((route) =>
+        storyRows(EXPORT_ID).map((route) =>
           route.id === EXPORT_ID
             ? { ...route, Screen: () => <ExportPackage member={member} /> }
             : route,

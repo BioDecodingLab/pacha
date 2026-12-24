@@ -6,7 +6,9 @@ import { CurrentPersonProvider } from '../../api/current-person.tsx';
 import type { LocalApi } from '../../api/local-api.ts';
 import { AvatarTone } from '../../components/Avatar.tsx';
 import { ApplicationFrame } from '../../shell/ApplicationFrame.tsx';
-import { ROUTES, RouteTable } from '../../shell/routes.tsx';
+import { screenId } from '../../shell/navigation.ts';
+import { RouteTable } from '../../shell/routes.tsx';
+import { storyRows } from '../../shell/story-rows.ts';
 import {
   ANNOTATOR,
   assignmentOf,
@@ -37,9 +39,9 @@ function PatientTake(): ReactNode {
 
 // The row «Revisar» of the window's route table opens the review screen of UC-16, which shows the
 // take screen when no field waits for an expert. The stories of the review variant put the take
-// screen in that row directly, so the take screen shows in its frame under the same sidebar as the
-// window draws. The button «Empezar a revisar» shows because the frame draws it; a press does
-// nothing in a story.
+// screen in that row directly, so the take screen shows in its frame and the sidebar marks
+// «Revisar» as the window does. The button «Empezar a revisar» shows because the frame draws it;
+// a press does nothing in a story.
 function InstantReview(): ReactNode {
   return <TakeABatch kind="review" settleMs={0} retryMs={0} onStart={fn()} />;
 }
@@ -50,7 +52,7 @@ function PatientReview(): ReactNode {
 
 const routes = (patient: boolean, review: boolean): RouteTable =>
   new RouteTable(
-    ROUTES.map((route) => {
+    storyRows(screenId(review ? 'revisar' : 'anotar')).map((route) => {
       if (route.id === 'anotar') {
         return { ...route, Screen: patient ? PatientTake : InstantTake };
       }

@@ -11,7 +11,8 @@ import { AvatarTone } from '../../components/Avatar.tsx';
 import type { PersonCardProps } from '../../components/PersonCard.tsx';
 import { ApplicationFrame } from '../../shell/ApplicationFrame.tsx';
 import { screenId } from '../../shell/navigation.ts';
-import { ROUTES, RouteTable } from '../../shell/routes.tsx';
+import { RouteTable } from '../../shell/routes.tsx';
+import { storyRows } from '../../shell/story-rows.ts';
 import { ConsensusRule } from './ConsensusRule.tsx';
 
 /** What a story of the page gives it. */
@@ -55,7 +56,7 @@ export function RuleInFrame({ api, member }: RuleStoryProps): ReactNode {
   const [routes] = useState(
     () =>
       new RouteTable(
-        ROUTES.map((route) =>
+        storyRows(RULE_ID).map((route) =>
           route.id === RULE_ID
             ? { ...route, Screen: () => <ConsensusRule person={member} /> }
             : route,

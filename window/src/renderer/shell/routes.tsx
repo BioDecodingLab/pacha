@@ -5,6 +5,9 @@
  * so no working code changes when a screen arrives (C13 of D-1066). The sidebar groups the
  * entries by what the person does, in the order of the Figma's navigation rules: «Mi trabajo»,
  * «Coordinar», «Analizar», «Modelos» and «Organización».
+ *
+ * The stories of a new screen take their rows from `storyRows` of `story-rows.ts`, so the row of
+ * the screen changes no picture of another screen (D-1114).
  */
 
 import type { ComponentType, ReactNode } from 'react';

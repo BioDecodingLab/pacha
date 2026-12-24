@@ -10,10 +10,10 @@ import { expect, fn, userEvent, waitFor, within } from 'storybook/test';
 
 import { CallOutcome, type LocalApi } from '../../api/local-api.ts';
 import { AvatarTone } from '../../components/Avatar.tsx';
-import { Glyph } from '../../components/icons.tsx';
 import { ApplicationFrame } from '../../shell/ApplicationFrame.tsx';
 import { screenId } from '../../shell/navigation.ts';
-import { ROUTES, RouteTable, ScreenGroup } from '../../shell/routes.tsx';
+import { RouteTable } from '../../shell/routes.tsx';
+import { storyRows } from '../../shell/story-rows.ts';
 import { AnnotateSequence, type AnnotateSequenceProps } from './AnnotateSequence.tsx';
 import {
   type AnnotationCore,
@@ -73,18 +73,18 @@ const ANNOTATE_ID = screenId('anotar');
 function AnnotateInFrame({ api, ...props }: StoryProps): ReactNode {
   const [routes] = useState(
     () =>
-      new RouteTable([
-        {
-          id: ANNOTATE_ID,
-          group: ScreenGroup.MyWork,
-          label: 'Anotar',
-          icon: <Glyph name="pencil" />,
-          Screen: () => (
-            <AnnotateSequence {...props} annotator={ANNOTATOR} assignment={ASSIGNMENT} />
-          ),
-        },
-        ...ROUTES.filter((route) => route.id !== ANNOTATE_ID),
-      ]),
+      new RouteTable(
+        storyRows(ANNOTATE_ID).map((route) =>
+          route.id === ANNOTATE_ID
+            ? {
+                ...route,
+                Screen: () => (
+                  <AnnotateSequence {...props} annotator={ANNOTATOR} assignment={ASSIGNMENT} />
+                ),
+              }
+            : route,
+        ),
+      ),
   );
   return (
     <ApplicationFrame

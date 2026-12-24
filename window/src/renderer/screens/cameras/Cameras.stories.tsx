@@ -10,7 +10,8 @@ import { AvatarTone } from '../../components/Avatar.tsx';
 import type { PersonCardProps } from '../../components/PersonCard.tsx';
 import { ApplicationFrame } from '../../shell/ApplicationFrame.tsx';
 import { screenId } from '../../shell/navigation.ts';
-import { ROUTES, RouteTable } from '../../shell/routes.tsx';
+import { RouteTable } from '../../shell/routes.tsx';
+import { storyRows } from '../../shell/story-rows.ts';
 import { Cameras, type CamerasProps } from './Cameras.tsx';
 import { summaryOf } from './CameraHistory.tsx';
 import { CameraAccess } from './camera-view.ts';
@@ -52,7 +53,7 @@ function CamerasInFrame({ api, ...props }: StoryProps): ReactNode {
   const [routes] = useState(
     () =>
       new RouteTable(
-        ROUTES.map((route) =>
+        storyRows(CAMERAS_ID).map((route) =>
           route.id === CAMERAS_ID
             ? { ...route, Screen: () => <Cameras {...props} today={TODAY} /> }
             : route,
