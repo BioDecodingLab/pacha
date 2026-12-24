@@ -82,7 +82,13 @@ const cancelledElsewhere = (): Partial<Schemas['BatchChangeResult']> => ({
   batches: [batchOf(3, { state: 'Cancelled' })],
 });
 
-describe('an act that waits for its stamp (UC-06 V2.2, V6.2, V8.2, V9.4)', () => {
+// The walks of this file open the menu of a batch, confirm an act and wait for its result. The
+// longest takes 1.0 s alone, and the node's parallel checks can slow it past vitest's default of
+// 5 s. Rule 10 of docs/testing.md therefore gives each test up to 20 s, so the file's next walk has
+// the limit too. The waits keep testing-library's 1 s, and a walk that hangs still fails (D-1119).
+const WALK = { timeout: 20_000 };
+
+describe('an act that waits for its stamp (UC-06 V2.2, V6.2, V8.2, V9.4)', WALK, () => {
   const deleteBatch = async (core: FollowCore): Promise<void> => {
     core.result = { counted: false };
     show(core, SOON);
@@ -349,7 +355,7 @@ describe('an act that waits for its stamp (UC-06 V2.2, V6.2, V8.2, V9.4)', () =>
   });
 });
 
-describe('the warning of a late answer (UC-06 V8.1)', () => {
+describe('the warning of a late answer (UC-06 V8.1)', WALK, () => {
   const free = async (core: FollowCore): Promise<void> => {
     show(core);
     await open(1, 'Cancelar…');
@@ -486,7 +492,7 @@ async function send(core: FollowCore): Promise<Schemas['BatchChange']> {
   return must(inputsOf(core, '/annotation/change_batch')[0]).change;
 }
 
-describe('a move between batches (UC-06 V9)', () => {
+describe('a move between batches (UC-06 V9)', WALK, () => {
   it('sends the marked sequences from the batch to the one she chose, with her reason', async () => {
     const core = apart();
     await chooseMove(core, [1, 2]);
@@ -598,7 +604,7 @@ describe('a move between batches (UC-06 V9)', () => {
   });
 });
 
-describe('the other changes of a batch (UC-06 V9)', () => {
+describe('the other changes of a batch (UC-06 V9)', WALK, () => {
   it('keeps waiting on a split when somebody takes another batch', async () => {
     const core = new FollowCore();
     core.result = { counted: false };
@@ -778,7 +784,7 @@ describe('the other changes of a batch (UC-06 V9)', () => {
   });
 });
 
-describe('who holds a batch (frame 52:2737)', () => {
+describe('who holds a batch (frame 52:2737)', WALK, () => {
   it('shows the count of one holder and the state of each of two', async () => {
     show(new FollowCore());
 
@@ -824,7 +830,7 @@ describe('who holds a batch (frame 52:2737)', () => {
   });
 });
 
-describe('the rows of the list (UC-06 main.4)', () => {
+describe('the rows of the list (UC-06 main.4)', WALK, () => {
   it('shows the rank, several cameras, a batch without boxes and a mostly night one', async () => {
     const cameras = [uuid(5, 3), uuid(5, 4)];
     show(

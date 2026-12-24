@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -6,6 +6,7 @@ import { CallOutcome } from '../../api/local-api.ts';
 import { ApplicationFrame } from '../../shell/ApplicationFrame.tsx';
 import { screenId } from '../../shell/navigation.ts';
 import { RouteTable, ScreenGroup } from '../../shell/routes.tsx';
+import { renderWithAnswers } from '../../testing/render-with-answers.ts';
 import { AnnotateSequence, type AnnotateSequenceProps } from './AnnotateSequence.tsx';
 import { failure } from './failure.ts';
 import { FOOTER_KEYS } from './SequenceFooter.tsx';
@@ -132,10 +133,8 @@ const LINE_1 = 'Foto 1 de 3 · 16 may 2025, 14:11:12 · KUY03 · 3 000 a 3 500
 // photo without a timed wait (rule 12 of docs/testing.md, D-1119).
 beforeAll(async () => {
   standIn();
-  // An async callback keeps React's test mode on until act has rendered every answer.
-  await act(async () => {
+  await renderWithAnswers(() => {
     arrange();
-    await Promise.resolve();
   });
   // The role query pays the first use of the role and name lookup that the tests' queries use,
   // and it fails here if act stops short of the photo.

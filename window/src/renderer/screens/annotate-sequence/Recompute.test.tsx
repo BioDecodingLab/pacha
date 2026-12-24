@@ -197,7 +197,14 @@ async function moveOn(api: RecomputeCore, next: typeof NIGHT): Promise<void> {
   });
 }
 
-describe('the recompute of a sequence', () => {
+// The walks of this file open the canvas, ask for a recompute and wait for its result. The first
+// takes 1.0 s alone, and six more take up to 2.6 s, because they wait for the look that the screen
+// takes by itself every RECOMPUTE_POLL_MS. On 24 December 2026, the node's parallel checks cut three
+// shorter walks at vitest's default of 5 s, so rule 10 of docs/testing.md gives each test up to 20 s.
+// The waits keep their own limits, and a walk that hangs still fails (D-1119).
+const WALK = { timeout: 20_000 };
+
+describe('the recompute of a sequence', WALK, () => {
   it('opens with «R», asks for one setting at least and returns the focus when she leaves', async () => {
     const api = new RecomputeCore();
     arrange(api);
@@ -280,17 +287,13 @@ describe('the recompute of a sequence', () => {
     expect(screen.getByRole('group', { name: 'Animal 1' })).toBeInTheDocument();
   });
 
-  it(
-    'looks again by itself when the core announces nothing',
-    async () => {
-      arrange(new RecomputeCore({ runningReads: 1 }));
+  it('looks again by itself when the core announces nothing', async () => {
+    arrange(new RecomputeCore({ runningReads: 1 }));
 
-      await recompute();
+    await recompute();
 
-      await screen.findByText(RECOMPUTE_TEXTS.found, {}, { timeout: RECOMPUTE_POLL_MS * 2 });
-    },
-    RECOMPUTE_POLL_MS * 4,
-  );
+    await screen.findByText(RECOMPUTE_TEXTS.found, {}, { timeout: RECOMPUTE_POLL_MS * 2 });
+  });
 
   it.each([
     ['Finished', RECOMPUTE_TEXTS.nothing],
@@ -321,37 +324,33 @@ describe('the recompute of a sequence', () => {
     '/annotation/list_tracks',
     '/models/list_recomputed_proposals',
     '/desktop_shell/list_background_tasks',
-  ] as const)(
-    'keeps waiting while %s is refused after the request',
-    async (path) => {
-      const api = new RecomputeCore({ runningReads: 0 });
-      const answer = api.call.bind(api);
-      let refusing = true;
-      let asked = false;
-      let refused = 0;
-      vi.spyOn(api, 'call').mockImplementation(async (called, input) => {
-        const result = await answer(called, input);
-        if (refusing && asked && called === path) {
-          refused += 1;
-          return { outcome: CallOutcome.CoreUnavailable };
-        }
-        asked ||= called === '/models/recompute_proposals';
-        return result;
-      });
-      arrange(api);
-      await recompute();
-      await waitFor(() => {
-        expect(refused).toBeGreaterThan(0);
-      });
-      await act(() => Promise.resolve());
-      expect(status()).toHaveTextContent(RECOMPUTE_TEXTS.running);
+  ] as const)('keeps waiting while %s is refused after the request', async (path) => {
+    const api = new RecomputeCore({ runningReads: 0 });
+    const answer = api.call.bind(api);
+    let refusing = true;
+    let asked = false;
+    let refused = 0;
+    vi.spyOn(api, 'call').mockImplementation(async (called, input) => {
+      const result = await answer(called, input);
+      if (refusing && asked && called === path) {
+        refused += 1;
+        return { outcome: CallOutcome.CoreUnavailable };
+      }
+      asked ||= called === '/models/recompute_proposals';
+      return result;
+    });
+    arrange(api);
+    await recompute();
+    await waitFor(() => {
+      expect(refused).toBeGreaterThan(0);
+    });
+    await act(() => Promise.resolve());
+    expect(status()).toHaveTextContent(RECOMPUTE_TEXTS.running);
 
-      // Nothing is announced, so only the screen's own next look can find the result.
-      refusing = false;
-      await screen.findByText(RECOMPUTE_TEXTS.found, {}, { timeout: RECOMPUTE_POLL_MS * 2 });
-    },
-    RECOMPUTE_POLL_MS * 4,
-  );
+    // Nothing is announced, so only the screen's own next look can find the result.
+    refusing = false;
+    await screen.findByText(RECOMPUTE_TEXTS.found, {}, { timeout: RECOMPUTE_POLL_MS * 2 });
+  });
 
   it('asks for one run when she presses «Recalcular» twice', async () => {
     const api = new RecomputeCore({ runningReads: Infinity });
@@ -612,57 +611,49 @@ describe('the recompute of a sequence', () => {
     });
   });
 
-  it(
-    'shows what her run brought after she left the canvas and came back while it went',
-    async () => {
-      const api = new RecomputeCore({ runningReads: 2 });
-      arrange(api);
-      await recompute();
-      // The opening, the request and the first look of the run have each read the tasks.
-      await waitFor(() => {
-        expect(inputs(api, TASKS)).toHaveLength(3);
-      });
+  it('shows what her run brought after she left the canvas and came back while it went', async () => {
+    const api = new RecomputeCore({ runningReads: 2 });
+    arrange(api);
+    await recompute();
+    // The opening, the request and the first look of the run have each read the tasks.
+    await waitFor(() => {
+      expect(inputs(api, TASKS)).toHaveLength(3);
+    });
 
-      cleanup();
-      arrange(api);
+    cleanup();
+    arrange(api);
 
-      // Nothing is announced, so only the screen's own next look finds the end of the run.
-      const list = await screen.findByRole(
-        'list',
-        { name: RECOMPUTE_TEXTS.listTitle },
-        { timeout: RECOMPUTE_POLL_MS * 2 },
-      );
-      expect(list).toHaveTextContent(NOTE);
-      expect(screen.getByRole('group', { name: 'Animal 1' })).toBeInTheDocument();
-    },
-    RECOMPUTE_POLL_MS * 4,
-  );
+    // Nothing is announced, so only the screen's own next look finds the end of the run.
+    const list = await screen.findByRole(
+      'list',
+      { name: RECOMPUTE_TEXTS.listTitle },
+      { timeout: RECOMPUTE_POLL_MS * 2 },
+    );
+    expect(list).toHaveTextContent(NOTE);
+    expect(screen.getByRole('group', { name: 'Animal 1' })).toBeInTheDocument();
+  });
 
-  it(
-    'asks again after a refused read of a sequence that she only opened',
-    async () => {
-      const api = new RecomputeCore();
-      api.core.answer(LISTED, UNAVAILABLE).answer('/annotation/get_next_sequence', {
-        outcome: DONE,
-        answer: { ...PROPOSED, proposals: [] },
-      });
-      arrange(api);
-      await waitFor(() => {
-        expect(inputs(api, LISTED)).not.toHaveLength(0);
-      });
+  it('asks again after a refused read of a sequence that she only opened', async () => {
+    const api = new RecomputeCore();
+    api.core.answer(LISTED, UNAVAILABLE).answer('/annotation/get_next_sequence', {
+      outcome: DONE,
+      answer: { ...PROPOSED, proposals: [] },
+    });
+    arrange(api);
+    await waitFor(() => {
+      expect(inputs(api, LISTED)).not.toHaveLength(0);
+    });
 
-      api.core.answer(LISTED, { outcome: DONE, answer: [RECOMPUTED] });
+    api.core.answer(LISTED, { outcome: DONE, answer: [RECOMPUTED] });
 
-      // Nothing is announced, so only the screen's own next look reads the list.
-      const list = await screen.findByRole(
-        'list',
-        { name: RECOMPUTE_TEXTS.listTitle },
-        { timeout: RECOMPUTE_POLL_MS * 2 },
-      );
-      expect(list).toHaveTextContent(NOTE);
-    },
-    RECOMPUTE_POLL_MS * 4,
-  );
+    // Nothing is announced, so only the screen's own next look reads the list.
+    const list = await screen.findByRole(
+      'list',
+      { name: RECOMPUTE_TEXTS.listTitle },
+      { timeout: RECOMPUTE_POLL_MS * 2 },
+    );
+    expect(list).toHaveTextContent(NOTE);
+  });
 
   it('accepts one value at a time when an inference task starts after the opening', async () => {
     const api = new RecomputeCore();

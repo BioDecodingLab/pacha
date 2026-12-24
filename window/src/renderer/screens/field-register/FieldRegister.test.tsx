@@ -184,7 +184,13 @@ const registration = (by: string): Schemas['ExistingRegistration'] => ({
   entry_not_registered: null,
 });
 
-describe('UC-13 V8, V13, E9: the Epicollect project', () => {
+// The walks of this file match the form's questions, type and go through dialogs. The longest takes
+// 2.2 s alone, and the node's parallel checks cut it at vitest's default of 5 s. Rule 10 of
+// docs/testing.md therefore gives each test up to 20 s, so the file's next walk has the limit too.
+// The waits keep testing-library's 1 s, and a walk that hangs still fails (D-1119).
+const WALK = { timeout: 20_000 };
+
+describe('UC-13 V8, V13, E9: the Epicollect project', WALK, () => {
   it('connects, shows the form questions and saves a mapping only once it is complete', async () => {
     const api = registerApi()
       .answer('/field_register/get_epicollect_connection', ok(DISCONNECTED))
@@ -288,7 +294,7 @@ describe('UC-13 V8, V13, E9: the Epicollect project', () => {
   });
 });
 
-describe('UC-13 V9 and V6: the preview and its confirmation', () => {
+describe('UC-13 V9 and V6: the preview and its confirmation', WALK, () => {
   it('reads a period from the project and confirms only what has no doubt', async () => {
     const { api, user } = open();
     await readPeriod(user);
@@ -518,7 +524,7 @@ describe('UC-13 V9 and V6: the preview and its confirmation', () => {
   });
 });
 
-describe('UC-13 E11: entries registered on another computer', () => {
+describe('UC-13 E11: entries registered on another computer', WALK, () => {
   const conflicting = (): FakeLocalApi =>
     registerApi()
       .answer('/field_register/confirm_import', refused(409, 'EntryAlreadyRegistered'))
@@ -777,7 +783,7 @@ describe('UC-13 E11: entries registered on another computer', () => {
   });
 });
 
-describe('a call that the core refuses says why and changes nothing', () => {
+describe('a call that the core refuses says why and changes nothing', WALK, () => {
   it.each([
     [403, undefined, 'Solo una coordinadora puede hacer esto'],
     [500, undefined, FAULT],
@@ -873,7 +879,7 @@ describe('a call that the core refuses says why and changes nothing', () => {
   });
 });
 
-describe('UC-13 E10 and E9: what cannot be read', () => {
+describe('UC-13 E10 and E9: what cannot be read', WALK, () => {
   it.each([
     ['ExcelMatrix', 'no lee una matriz de Excel'],
     ['Damaged', 'está dañado'],
@@ -909,7 +915,7 @@ describe('UC-13 E10 and E9: what cannot be read', () => {
   });
 });
 
-describe('UC-13 E8: questions that differ from the saved mapping', () => {
+describe('UC-13 E8: questions that differ from the saved mapping', WALK, () => {
   const NEW = [{ question: '14_Observaciones', change: 'New' }] as const;
   const SAVED = [
     { question: '3_Accion', meaning: 'Action' },
@@ -1157,7 +1163,7 @@ describe('UC-13 E8: questions that differ from the saved mapping', () => {
   });
 });
 
-describe('UC-13 V14: entries changed in Epicollect', () => {
+describe('UC-13 V14: entries changed in Epicollect', WALK, () => {
   const changing = (changes: Schemas['VisitAnswerChange'][] = [CHANGE]): FakeLocalApi =>
     registerApi().answer('/field_register/list_visit_answer_changes', ok(changes));
   const openChanges = async (api: FakeLocalApi): Promise<{ user: User; shown: HTMLElement }> => {
@@ -1388,7 +1394,7 @@ describe('UC-13 V14: entries changed in Epicollect', () => {
   });
 });
 
-describe('UC-13 V16: entries deleted in Epicollect', () => {
+describe('UC-13 V16: entries deleted in Epicollect', WALK, () => {
   const deleted = (): FakeLocalApi =>
     registerApi().answer('/field_register/list_visits_deleted_in_epicollect', ok(SUGGESTIONS));
 
@@ -1497,7 +1503,7 @@ describe('UC-13 V16: entries deleted in Epicollect', () => {
   });
 });
 
-describe('UC-13 V15: lists for the form', () => {
+describe('UC-13 V15: lists for the form', WALK, () => {
   it('shows the three lists, the other spellings and the proposed questions', async () => {
     const { user } = open();
 
@@ -1510,7 +1516,7 @@ describe('UC-13 V15: lists for the form', () => {
   });
 });
 
-describe('UC-13 E15 and QA-5: who reaches the register', () => {
+describe('UC-13 E15 and QA-5: who reaches the register', WALK, () => {
   it('opens the search from the day of the entry that she was offered, to today', async () => {
     vi.useFakeTimers({ now: new Date('2026-10-21T12:00:00-05:00'), shouldAdvanceTime: true });
     render(
@@ -1551,7 +1557,7 @@ describe('UC-13 E15 and QA-5: who reaches the register', () => {
   });
 });
 
-describe('UC-13 V6.1 and E8: when the page of the mapping opens by itself', () => {
+describe('UC-13 V6.1 and E8: when the page of the mapping opens by itself', WALK, () => {
   const question = (change: 'New' | 'Renamed') => [{ question: '5_Observaciones', change }];
   const later = [{ question: '4_Nombre_de_la_estacion', meaning: 'StationName' as const }];
 
@@ -1596,7 +1602,7 @@ describe('UC-13 V6.1 and E8: when the page of the mapping opens by itself', () =
   });
 });
 
-describe('UC-13 V9, E9: a second search', () => {
+describe('UC-13 V9, E9: a second search', WALK, () => {
   it('reads again after a read that failed', async () => {
     const api = registerApi().answer('/field_register/list_changed_questions', refused(503));
     const { user } = open(api);
@@ -1656,7 +1662,7 @@ describe('UC-13 V9, E9: a second search', () => {
   });
 });
 
-describe('UC-13 V6.1, V8.3: what proves a first import', () => {
+describe('UC-13 V6.1, V8.3: what proves a first import', WALK, () => {
   const FIRST = ['1_Accion', '2_Fecha_y_hora', '3_Camara'];
   const asked = (): Promise<HTMLElement> => dialog('Preguntas del formulario que cambiaron');
   const unsaved = (titles = FIRST): FakeLocalApi =>
@@ -1854,7 +1860,7 @@ describe('UC-13 V6.1, V8.3: what proves a first import', () => {
   );
 });
 
-describe('UC-13 E14.1: a missing retrieval, and the fixes that PACHA can take', () => {
+describe('UC-13 E14.1: a missing retrieval, and the fixes that PACHA can take', WALK, () => {
   const RETRIEVAL: Schemas['ImportDoubt'] = {
     ...FAR_DOUBT,
     kind: 'MissingRetrieval',
@@ -1992,7 +1998,7 @@ describe('UC-13 E14.1: a missing retrieval, and the fixes that PACHA can take', 
   });
 });
 
-describe('UC-13 V14, V16: rebuilds and deleted entries at their deployment’s offset', () => {
+describe('UC-13 V14, V16: rebuilds and deleted entries at their deployment’s offset', WALK, () => {
   const EAST = { ...DETAIL, utc_offset: '-PT3H' };
   // 23:00 of 14 May at UTC−5, and 01:00 of 15 May at UTC−3.
   const night = { ...REBUILD.before, start: '2026-05-15T04:00:00Z' };

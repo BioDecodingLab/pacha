@@ -11,6 +11,7 @@ import { SignInProvider } from '../../api/sign-in.tsx';
 import { ApplicationFrame } from '../../shell/ApplicationFrame.tsx';
 import { screenId } from '../../shell/navigation.ts';
 import { RouteTable, ScreenGroup } from '../../shell/routes.tsx';
+import { renderWithAnswers } from '../../testing/render-with-answers.ts';
 import { MEDIA } from '../annotate-sequence/fixtures.ts';
 import { ASSIGNMENT_ID, REVIEW_NOBODY } from '../take-a-batch/fixtures.ts';
 import { EXCEPTIONS, REVIEW, TRAIL_CRUMB } from '../take-a-batch/texts.ts';
@@ -65,8 +66,11 @@ function RowOfTheTest(): React.ReactNode {
   return <ReviewScreen settleMs={0} retryMs={0} />;
 }
 
-// Mounts the row as the window does, with the sign-in that names the person around the frame.
-function arrange(setup: ReviewRowSetup = {}, hand?: FakeLocalApi): ReviewRowCore {
+// Mounts the row as the window does, with the sign-in that names the person around the frame. The
+// opening ends with the core's answers on screen, because the first opening of the canvas took
+// longer than a wait's 1 s on the loaded node (rule 12 of docs/testing.md, D-1119). The first test
+// reads the field without a wait, so it fails if a timed opening returns here.
+async function arrange(setup: ReviewRowSetup = {}, hand?: FakeLocalApi): Promise<ReviewRowCore> {
   const core = new ReviewRowCore({ contents: CONTENTS, ...setup });
   const routes = new RouteTable([
     {
@@ -78,11 +82,13 @@ function arrange(setup: ReviewRowSetup = {}, hand?: FakeLocalApi): ReviewRowCore
     },
   ]);
   const api = hand === undefined ? core : answeringHandBack(core, hand);
-  render(
-    <SignInProvider api={api}>
-      <ApplicationFrame routes={routes} api={api} />
-    </SignInProvider>,
-  );
+  await renderWithAnswers(() => {
+    render(
+      <SignInProvider api={api}>
+        <ApplicationFrame routes={routes} api={api} />
+      </SignInProvider>,
+    );
+  });
   return core;
 }
 
@@ -92,8 +98,9 @@ const nextRead = (assignment: string | null): object => ({
   local_media_only: false,
 });
 
-const field = (): Promise<HTMLElement> =>
-  screen.findByRole('region', { name: 'Campo con duda: especie' });
+const MAIN_FIELD = { name: 'Campo con duda: especie' } as const;
+
+const field = (): Promise<HTMLElement> => screen.findByRole('region', MAIN_FIELD);
 
 const offers = (): Promise<HTMLElement> =>
   screen.findByRole('radiogroup', { name: REVIEW.listName });
@@ -115,17 +122,16 @@ const question = (): Promise<HTMLElement> =>
 
 describe('a field waits for her (UC-16 step 1)', () => {
   it('opens the canvas on a field of her review batch and reads no offer', async () => {
-    const core = arrange({ waiting: [MAIN] });
+    const core = await arrange({ waiting: [MAIN] });
 
-    await field();
-
+    expect(screen.getByRole('region', MAIN_FIELD)).toBeVisible();
     expect(core.inputsOf('/annotation/get_next_doubtful_field')).toEqual([nextRead(null)]);
     expect(core.inputsOf('/annotation/list_offered_review_batches')).toEqual([]);
     expect(core.inputsOf('/annotation/get_open_assignment')).toEqual([]);
   });
 
   it('opens a field escalated to her with no batch, reads no offer, and after her answer asks for all her work again', async () => {
-    const core = arrange({ waiting: [ESCALATED] });
+    const core = await arrange({ waiting: [ESCALATED] });
     await field();
     expect(core.inputsOf('/annotation/list_offered_review_batches')).toEqual([]);
     await answer();
@@ -148,7 +154,7 @@ describe('a field waits for her (UC-16 step 1)', () => {
   });
 
   it('names the batch of the field after an escalated one, and keeps it when she goes back to her answers', async () => {
-    const core = arrange({ waiting: [ESCALATED, MAIN] });
+    const core = await arrange({ waiting: [ESCALATED, MAIN] });
     await answer();
     await userEvent.click(done());
     await answer();
@@ -173,7 +179,7 @@ describe('a field waits for her (UC-16 step 1)', () => {
 describe('no field waits for her (UC-01 V1)', () => {
   it('offers an expert the review batches, and opens the canvas on the batch that she takes', async () => {
     // A person may hold several roles (D-413), and the expert one among them is enough.
-    const core = arrange({ roles: ['specialist', 'expert'], taken: [MAIN] });
+    const core = await arrange({ roles: ['specialist', 'expert'], taken: [MAIN] });
 
     await offers();
 
@@ -205,7 +211,7 @@ describe('no field waits for her (UC-01 V1)', () => {
   });
 
   it('asks whether she ends the batch that holds no field for her, and offers batches again once she closes the card', async () => {
-    const core = arrange({
+    const core = await arrange({
       offers: (setup) => {
         setup.openReview = OPEN_REVIEW;
       },
@@ -247,7 +253,7 @@ describe('no field waits for her (UC-01 V1)', () => {
     { who: 'a specialist', roles: ['specialist'] },
     { who: 'an annotator who coordinates', roles: ['annotator', 'coordinator'] },
   ] as const)('keeps the sentence for $who, and never reads the offers', async ({ roles }) => {
-    const core = arrange({ roles });
+    const core = await arrange({ roles });
 
     expect(await screen.findByText(REVIEW_TEXTS.nothingLeft)).toBeVisible();
 
@@ -257,7 +263,7 @@ describe('no field waits for her (UC-01 V1)', () => {
   });
 
   it('keeps the failure of the first read with its retry, and offers no batch until a read answers', async () => {
-    const core = arrange({ failingReads: 1 });
+    const core = await arrange({ failingReads: 1 });
     const retry = await screen.findByRole('button', { name: REVIEW_TEXTS.retry });
     expect(core.inputsOf('/annotation/list_offered_review_batches')).toEqual([]);
 
@@ -274,7 +280,7 @@ describe('no field waits for her (UC-01 V1)', () => {
   });
 
   it('asks who she is on a computer with no person, and reads nothing of her review', async () => {
-    const core = arrange({ nobody: true });
+    const core = await arrange({ nobody: true });
 
     expect(await screen.findByRole('heading', { name: ROUTE_TEXTS.noPersonTitle })).toBeVisible();
 
@@ -299,7 +305,7 @@ describe('«Devolver el lote» opens the hand-back of the review batch (UC-05 V2
 
   it('says that the field on screen is lost, and offers review batches once handed back', async () => {
     const hand = handBackCore();
-    arrange({ waiting: [MAIN] }, hand);
+    await arrange({ waiting: [MAIN] }, hand);
     await field();
     const dialog = await openDialog();
     expect(await within(dialog).findByText(/^El campo que tienes abierto/u)).toBeVisible();
@@ -312,7 +318,7 @@ describe('«Devolver el lote» opens the hand-back of the review batch (UC-05 V2
   });
 
   it('keeps the field as she left it when she goes on with the batch (V3)', async () => {
-    const core = arrange({ waiting: [MAIN] }, handBackCore());
+    const core = await arrange({ waiting: [MAIN] }, handBackCore());
     await field();
     await userEvent.click(await screen.findByRole('radio', { name: /^margay/u }));
     const reads = core.inputsOf('/annotation/get_next_doubtful_field').length;
@@ -329,7 +335,7 @@ describe('«Devolver el lote» opens the hand-back of the review batch (UC-05 V2
   });
 
   it('loses nothing on a field whose answer is saved', async () => {
-    arrange({ waiting: [MAIN] }, handBackCore({ preview: { ...PREVIEW, set_aside: [] } }));
+    await arrange({ waiting: [MAIN] }, handBackCore({ preview: { ...PREVIEW, set_aside: [] } }));
     await answer();
 
     const dialog = await openDialog();
@@ -338,7 +344,7 @@ describe('«Devolver el lote» opens the hand-back of the review batch (UC-05 V2
   });
 
   it('starts the canvas again for a specialist, who takes no batch', async () => {
-    const core = arrange({ roles: ['specialist'], waiting: [MAIN] }, handBackCore());
+    const core = await arrange({ roles: ['specialist'], waiting: [MAIN] }, handBackCore());
     await field();
     await handBackIn(await openDialog());
     const reads = core.inputsOf('/annotation/get_next_doubtful_field').length;
@@ -352,7 +358,7 @@ describe('«Devolver el lote» opens the hand-back of the review batch (UC-05 V2
   });
 
   it('shows no «Devolver el lote» on a field escalated to her with no batch', async () => {
-    arrange({ waiting: [ESCALATED] }, handBackCore());
+    await arrange({ waiting: [ESCALATED] }, handBackCore());
 
     await field();
 

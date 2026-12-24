@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { components } from '../../../shared/api/schema.ts';
 import { LocalApiProvider } from '../../api/LocalApiContext.tsx';
 import { CallOutcome, type OperationPath } from '../../api/local-api.ts';
+import { renderWithAnswers } from '../../testing/render-with-answers.ts';
 import { Deployments, type DeploymentsProps } from './Deployments.tsx';
 import { DeploymentAccess, type DeploymentSummary, NO_FILTERS } from './deployment-view.ts';
 import {
@@ -43,20 +44,25 @@ type Schemas = components['schemas'];
 
 const ACTIVE = DEPLOYMENT.d0401;
 
-function arrange(
+// Opens the page with the core's answers on it, because its first opening took longer than a
+// wait's 1 s on the loaded node (rule 12 of docs/testing.md, D-1119). The first test reads the page
+// without a wait, so it fails if a timed opening returns here.
+async function arrange(
   api: DeploymentsCore = deploymentsApi(),
   props: Partial<DeploymentsProps> = {},
-): { api: DeploymentsCore; user: UserEvent } {
-  render(
-    <LocalApiProvider api={api}>
-      <Deployments
-        member={MEMBER}
-        access={DeploymentAccess.Coordinator}
-        selected={ACTIVE}
-        {...props}
-      />
-    </LocalApiProvider>,
-  );
+): Promise<{ api: DeploymentsCore; user: UserEvent }> {
+  await renderWithAnswers(() => {
+    render(
+      <LocalApiProvider api={api}>
+        <Deployments
+          member={MEMBER}
+          access={DeploymentAccess.Coordinator}
+          selected={ACTIVE}
+          {...props}
+        />
+      </LocalApiProvider>,
+    );
+  });
   return { api, user: userEvent.setup() };
 }
 
@@ -111,20 +117,26 @@ const OUTSIDE = {
   ],
 };
 
-describe('UC-13 Retrieve: who may act', () => {
+// The walks of this file open an act of a deployment, fill its dialog and save it. The longest takes
+// 0.6 s alone, and on 24 December 2026 the node's parallel checks cut one of 0.4 s at vitest's
+// default of 5 s. Rule 10 of docs/testing.md therefore gives each test up to 20 s, so the file's
+// next walk has the limit too. The waits keep testing-library's 1 s, and a walk that hangs still
+// fails (D-1119).
+const WALK = { timeout: 20_000 };
+
+describe('UC-13 Retrieve: who may act', WALK, () => {
   it('draws no act and no list of deleted deployments for an expert', async () => {
-    arrange(deploymentsApi(true), { access: DeploymentAccess.Reader });
+    await arrange(deploymentsApi(true), { access: DeploymentAccess.Reader });
 
-    await screen.findByRole('heading', { level: 2 });
-
+    expect(screen.getByRole('heading', { level: 2 })).toBeVisible();
     expect(screen.queryByRole('group', { name: 'Acciones del despliegue' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Ver borrados' })).toBeNull();
   });
 });
 
-describe('UC-13 E1: the stations that a filtered list still names', () => {
+describe('UC-13 E1: the stations that a filtered list still names', WALK, () => {
   it('offers every station in a relocation while a filter hides it', async () => {
-    const { user } = arrange(deploymentsApi(), {
+    const { user } = await arrange(deploymentsApi(), {
       filters: { ...NO_FILTERS, camera: CAMERA.r202 },
     });
     const dialog = await openAct(user, 'Añadir una visita');
@@ -136,10 +148,10 @@ describe('UC-13 E1: the stations that a filtered list still names', () => {
   });
 });
 
-describe('UC-13 V5: why an ended deployment has no media', () => {
+describe('UC-13 V5: why an ended deployment has no media', WALK, () => {
   it('records the reason from its page and then shows it', async () => {
     const api = deploymentsApi().endedOn(ACTIVE, '2026-10-01T15:00:00Z').withoutMedia(ACTIVE);
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await openAct(user, 'Anotar por qué no hay medios');
     await press(user, dialog, 'Anotar el motivo');
     expect(within(dialog).getByText('Escribe el motivo.')).toBeVisible();
@@ -156,10 +168,10 @@ describe('UC-13 V5: why an ended deployment has no media', () => {
   });
 });
 
-describe('UC-13 Update: ending a deployment', () => {
+describe('UC-13 Update: ending a deployment', WALK, () => {
   it('sends the end at the offset of the place with its result, and says what changed', async () => {
     const api = deploymentsApi().stoppedBetween(ACTIVE, { start: '2026-06-01', end: '2026-06-04' });
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await openAct(user, 'Terminar');
 
     write(dialog, 'Fin', '2026-10-19T10:40');
@@ -195,7 +207,7 @@ describe('UC-13 Update: ending a deployment', () => {
   });
 
   it('asks for the end before it sends anything', async () => {
-    const { api, user } = arrange();
+    const { api, user } = await arrange();
     const dialog = await openAct(user, 'Terminar');
 
     write(dialog, 'Fin', '');
@@ -216,7 +228,7 @@ describe('UC-13 Update: ending a deployment', () => {
           card: 'ST04_R3',
         }),
       );
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await openAct(user, 'Terminar');
 
     await press(user, dialog, 'Terminar');
@@ -232,7 +244,7 @@ describe('UC-13 Update: ending a deployment', () => {
     const api = deploymentsApi()
       .answer('/field_register/update_deployment', REFUSED('WarningNotConfirmed'))
       .answer('/field_register/get_survey_period_check', done(OUTSIDE));
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await openAct(user, 'Terminar');
 
     await press(user, dialog, 'Terminar');
@@ -266,7 +278,7 @@ describe('UC-13 Update: ending a deployment', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-10-19T15:20:00Z'));
     try {
-      const { api, user } = arrange();
+      const { api, user } = await arrange();
       const dialog = await openAct(user, 'Terminar');
       expect(within(dialog).getByLabelText('Fin')).toHaveValue('2026-10-19T10:20');
       await user.click(within(dialog).getByRole('radio', { name: 'Cámara perdida o robada' }));
@@ -289,7 +301,7 @@ describe('UC-13 Update: ending a deployment', () => {
       '/field_register/update_deployment',
       REFUSED('DeploymentEditedMeanwhile'),
     );
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await openAct(user, 'Terminar');
     const reads = inputsOf(api, '/field_register/get_deployment').length;
 
@@ -306,7 +318,7 @@ describe('UC-13 Update: ending a deployment', () => {
       '/field_register/record_deployment_without_media',
       conflict<'/field_register/record_deployment_without_media'>('Other'),
     );
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await openAct(user, 'Terminar');
     await user.click(within(dialog).getByRole('radio', { name: 'Tarjeta perdida o ilegible' }));
     await press(user, dialog, 'Terminar');
@@ -336,7 +348,7 @@ describe('UC-13 Update: ending a deployment', () => {
         '/field_register/record_deployment_without_media',
         conflict<'/field_register/record_deployment_without_media'>('Other'),
       );
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await openAct(user, 'Terminar');
     await user.click(within(dialog).getByRole('radio', { name: 'Tarjeta perdida o ilegible' }));
     write(dialog, /Motivo/, 'No abre');
@@ -357,7 +369,7 @@ describe('UC-13 Update: ending a deployment', () => {
   });
 
   it('records a stolen camera with the last date verified working (V2)', async () => {
-    const { api, user } = arrange();
+    const { api, user } = await arrange();
     const dialog = await openAct(user, 'Se perdió o la robaron');
     await press(user, dialog, 'Terminar');
     expect(within(dialog).getByText('Escribe la última fecha verificada.')).toBeVisible();
@@ -380,7 +392,7 @@ describe('UC-13 Update: ending a deployment', () => {
   });
 
   it('says which nights a loss took out of the effort (V2)', async () => {
-    const { api, user } = arrange();
+    const { api, user } = await arrange();
     const dialog = await openAct(user, 'Se perdió o la robaron');
     const page = await api.call('/field_register/get_deployment', {
       deployment: ACTIVE,
@@ -427,9 +439,9 @@ describe('UC-13 Update: ending a deployment', () => {
   });
 });
 
-describe('UC-13 Update: correcting and changing surveys', () => {
+describe('UC-13 Update: correcting and changing surveys', WALK, () => {
   it('sends only what she changed', async () => {
-    const { api, user } = arrange();
+    const { api, user } = await arrange();
     const dialog = await openAct(user, 'Corregir');
     await press(user, dialog, 'Guardar los cambios');
     expect(within(dialog).getByText('No cambiaste nada.')).toBeVisible();
@@ -460,7 +472,7 @@ describe('UC-13 Update: correcting and changing surveys', () => {
     const api = deploymentsApi()
       .answer('/field_register/update_deployment', REFUSED('WarningNotConfirmed'))
       .answer('/field_register/get_trap_nights_change', done({ before: 83, after: 240 }));
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await openAct(user, 'Cambiar sus campañas');
     const boxes = within(dialog).getAllByRole('checkbox');
     const unticked = boxes.find((box) => !(box as HTMLInputElement).checked);
@@ -484,7 +496,7 @@ describe('UC-13 Update: correcting and changing surveys', () => {
   });
 });
 
-describe('UC-13 V2 and E6: a loss dated too early', () => {
+describe('UC-13 V2 and E6: a loss dated too early', WALK, () => {
   it('states the last confirmed photo that refuses the last date verified working', async () => {
     const api = deploymentsApi()
       .answer(
@@ -499,7 +511,7 @@ describe('UC-13 V2 and E6: a loss dated too early', () => {
           card: null,
         }),
       );
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await openAct(user, 'Se perdió o la robaron');
     write(dialog, 'Última fecha verificada funcionando', '2026-05-16');
 
@@ -509,9 +521,9 @@ describe('UC-13 V2 and E6: a loss dated too early', () => {
   });
 });
 
-describe('UC-13 V11: what the visit offers', () => {
+describe('UC-13 V11: what the visit offers', WALK, () => {
   it('offers Registered cameras to a swap, and drops the choice when the action changes', async () => {
-    const { api, user } = arrange();
+    const { api, user } = await arrange();
     const dialog = await openAct(user, 'Añadir una visita');
     write(dialog, 'Fecha y hora', '2026-06-16T10:00');
     await choose(user, dialog, /Acción/, 'Cambio de cámara');
@@ -530,7 +542,7 @@ describe('UC-13 V11: what the visit offers', () => {
   });
 
   it('offers a relocation every station but its own, and drops the choice afterwards', async () => {
-    const { api, user } = arrange();
+    const { api, user } = await arrange();
     const dialog = await openAct(user, 'Añadir una visita');
     write(dialog, 'Fecha y hora', '2026-06-16T10:00');
     await choose(user, dialog, /Acción/, 'Reubicación');
@@ -549,9 +561,9 @@ describe('UC-13 V11: what the visit offers', () => {
   });
 });
 
-describe('UC-13 Update: the refusals of a correction', () => {
+describe('UC-13 Update: the refusals of a correction', WALK, () => {
   const save = async (api: DeploymentsCore): Promise<{ user: UserEvent; dialog: HTMLElement }> => {
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await openAct(user, 'Corregir');
     write(dialog, 'Retardo en segundos', '10');
     await press(user, dialog, 'Guardar los cambios');
@@ -589,7 +601,7 @@ describe('UC-13 Update: the refusals of a correction', () => {
       '/field_register/update_deployment',
       REFUSED('DeploymentEditedMeanwhile'),
     );
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await openAct(user, 'Corregir');
     const read = await api.call('/field_register/get_deployment', {
       deployment: ACTIVE,
@@ -617,7 +629,7 @@ describe('UC-13 Update: the refusals of a correction', () => {
       .endedOn(ACTIVE, '2026-10-01T15:00:00Z')
       .answer('/field_register/update_deployment', REFUSED('WarningNotConfirmed'))
       .answer('/field_register/get_survey_period_check', done(OUTSIDE));
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await openAct(user, 'Corregir');
     write(dialog, 'Fin', '2026-10-02T10:00');
     await press(user, dialog, 'Guardar los cambios');
@@ -649,7 +661,7 @@ describe('UC-13 Update: the refusals of a correction', () => {
     const api = deploymentsApi()
       .answer('/field_register/update_deployment', REFUSED('WarningNotConfirmed'))
       .answer('/field_register/get_trap_nights_change', done({ before: 240, after: 83 }));
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await openAct(user, 'Cambiar sus campañas');
     await user.click(within(dialog).getByRole('checkbox', { name: 'Monitoreo 2026' }));
 
@@ -679,7 +691,7 @@ describe('UC-13 Update: the refusals of a correction', () => {
         '/field_register/list_coordinate_problems',
         done([{ kind: 'FarFromOtherDeployments', distance: 40 }]),
       );
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await openAct(user, 'Corregir');
     await choose(user, dialog, /Estación/, 'ST03');
 
@@ -746,7 +758,7 @@ describe('UC-13 Update: the refusals of a correction', () => {
     ],
   ])('offers no confirmation when %s', async (_why, change, core) => {
     const api = core.answer('/field_register/update_deployment', REFUSED('WarningNotConfirmed'));
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await openAct(user, 'Corregir');
     await change(dialog, user);
 
@@ -764,7 +776,7 @@ describe('UC-13 Update: the refusals of a correction', () => {
     const api = deploymentsApi()
       .answer('/field_register/update_deployment', REFUSED('WarningNotConfirmed'))
       .answer('/field_register/get_trap_nights_change', answer);
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await openAct(user, 'Cambiar sus campañas');
     await user.click(within(dialog).getByRole('checkbox', { name: 'Monitoreo 2026' }));
 
@@ -782,7 +794,7 @@ describe('UC-13 Update: the refusals of a correction', () => {
         '/field_register/get_camera_status',
         done({ camera: CAMERA.r201, state: 'Deployed', station: 'ST03', since: '2026-05-15' }),
       );
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await openAct(user, 'Corregir');
     await choose(user, dialog, /^Cámara/, 'RIV 201');
 
@@ -804,7 +816,7 @@ describe('UC-13 Update: the refusals of a correction', () => {
         '/field_register/list_date_conflicts',
         done([{ kind: 'DateInFuture', conflicting_deployment: null }]),
       );
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await openAct(user, 'Corregir');
     write(dialog, 'Inicio', '2027-01-01T08:00');
 
@@ -825,7 +837,7 @@ describe('UC-13 Update: the refusals of a correction', () => {
     const api = deploymentsApi()
       .endedOn(ACTIVE, '2026-10-19T15:00:00Z')
       .answer('/field_register/update_deployment', REFUSED('DatesConflict'));
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await openAct(user, 'Corregir');
     await choose(user, dialog, /^Cámara/, 'RIV 205');
     await press(user, dialog, 'Guardar los cambios');
@@ -853,7 +865,7 @@ describe('UC-13 Update: the refusals of a correction', () => {
 
   it('saves the start and the end that the fields show when only the zone changes', async () => {
     const api = deploymentsApi().endedOn(ACTIVE, '2026-10-19T15:00:00Z');
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await openAct(user, 'Corregir');
     await choose(user, dialog, /Zona horaria/, 'UTC−4');
 
@@ -869,7 +881,7 @@ describe('UC-13 Update: the refusals of a correction', () => {
 
   it('refuses an emptied end, which the core would take as the end that it holds', async () => {
     const api = deploymentsApi().endedOn(ACTIVE, '2026-10-19T15:00:00Z');
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await openAct(user, 'Corregir');
     write(dialog, 'Fin', '');
 
@@ -883,7 +895,7 @@ describe('UC-13 Update: the refusals of a correction', () => {
   it.each(['Corregir', 'Añadir una visita'])(
     'says in «%s» that the stations could not be read',
     async (name) => {
-      const { api, user } = arrange();
+      const { api, user } = await arrange();
       await acts();
       api.answer(
         '/field_register/list_deployments',
@@ -902,7 +914,7 @@ describe('UC-13 Update: the refusals of a correction', () => {
     [157, 'Las noches-cámara no cambian: 157.'],
   ])('says what a corrected result leaves of %d nights (D-784)', async (nights, sentence) => {
     const api = deploymentsApi().endedOn(ACTIVE, '2026-10-19T15:00:00Z');
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await openAct(user, 'Corregir');
     await user.click(within(dialog).getByRole('radio', { name: 'Retiro con falla' }));
     api.answer('/field_register/update_deployment', done(undefined as never));
@@ -926,7 +938,7 @@ describe('UC-13 Update: the refusals of a correction', () => {
   });
 
   it('sends the whole detection geometry, and refuses a part of it (V7.1)', async () => {
-    const { api, user } = arrange();
+    const { api, user } = await arrange();
     const dialog = await openAct(user, 'Corregir');
     write(dialog, /Distancia de detección/, '3');
     await press(user, dialog, 'Guardar los cambios');
@@ -952,7 +964,7 @@ describe('UC-13 Update: the refusals of a correction', () => {
   });
 
   it('sends a new start, offset, capture and team, and asks for a start', async () => {
-    const { api, user } = arrange();
+    const { api, user } = await arrange();
     const dialog = await openAct(user, 'Corregir');
     write(dialog, 'Inicio', '');
     await press(user, dialog, 'Guardar los cambios');
@@ -976,7 +988,7 @@ describe('UC-13 Update: the refusals of a correction', () => {
   });
 
   it('takes a deployment out of a survey that she unticks', async () => {
-    const { api, user } = arrange();
+    const { api, user } = await arrange();
     const dialog = await openAct(user, 'Cambiar sus campañas');
     const boxes = within(dialog).getAllByRole('checkbox');
     const ticked = boxes.find((box) => (box as HTMLInputElement).checked);
@@ -993,9 +1005,9 @@ describe('UC-13 Update: the refusals of a correction', () => {
   });
 });
 
-describe('UC-13 V7 and E12: the habitat and the periods without work', () => {
+describe('UC-13 V7 and E12: the habitat and the periods without work', WALK, () => {
   it('records the habitat alone, on the station', async () => {
-    const { api, user } = arrange();
+    const { api, user } = await arrange();
     const dialog = await openAct(user, 'Periodo sin trabajar');
 
     write(dialog, /Hábitat del sitio/, 'bosque montano');
@@ -1009,7 +1021,7 @@ describe('UC-13 V7 and E12: the habitat and the periods without work', () => {
   });
 
   it('asks for both dates, in order, and records nothing without a change', async () => {
-    const { api, user } = arrange();
+    const { api, user } = await arrange();
     const dialog = await openAct(user, 'Periodo sin trabajar');
     const problem = async (text: RegExp): Promise<void> => {
       await press(user, dialog, 'Registrar');
@@ -1035,7 +1047,7 @@ describe('UC-13 V7 and E12: the habitat and the periods without work', () => {
         nights_left_out: 2,
       }),
     );
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await openAct(user, 'Periodo sin trabajar');
     write(dialog, /No funcionó desde/, '2026-07-06');
     write(dialog, /Hasta/, '2026-07-13');
@@ -1059,7 +1071,7 @@ describe('UC-13 V7 and E12: the habitat and the periods without work', () => {
         nights_left_out: 7,
       }),
     );
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await openAct(user, 'Periodo sin trabajar');
     write(dialog, /No funcionó desde/, '2026-07-06');
     write(dialog, /Hasta/, '2026-07-13');
@@ -1101,7 +1113,7 @@ describe('UC-13 V7 and E12: the habitat and the periods without work', () => {
       '/field_register/get_period_without_work_check',
       done(check),
     );
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await openAct(user, 'Periodo sin trabajar');
     write(dialog, /No funcionó desde/, '2026-07-06');
     write(dialog, /Hasta/, '2026-07-07');
@@ -1137,7 +1149,7 @@ describe('UC-13 V7 and E12: the habitat and the periods without work', () => {
         '/field_register/record_period_without_work',
         conflict<'/field_register/record_period_without_work'>('PeriodWithoutWorkNotAllowed'),
       );
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await openAct(user, 'Periodo sin trabajar');
     write(dialog, /No funcionó desde/, '2026-07-06');
     write(dialog, /Hasta/, '2026-07-07');
@@ -1173,7 +1185,7 @@ describe('UC-13 V7 and E12: the habitat and the periods without work', () => {
         '/field_register/record_habitat',
         conflict<'/field_register/record_habitat'>('Other'),
       );
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await openAct(user, 'Periodo sin trabajar');
     write(dialog, /No funcionó desde/, '2026-07-06');
     write(dialog, /Hasta/, '2026-07-07');
@@ -1197,7 +1209,7 @@ describe('UC-13 V7 and E12: the habitat and the periods without work', () => {
   });
 
   it('refuses a period of one day, which covers no night', async () => {
-    const { api, user } = arrange();
+    const { api, user } = await arrange();
     const dialog = await openAct(user, 'Periodo sin trabajar');
     write(dialog, /No funcionó desde/, '2026-07-06');
     write(dialog, /Hasta/, '2026-07-06');
@@ -1209,7 +1221,7 @@ describe('UC-13 V7 and E12: the habitat and the periods without work', () => {
   });
 
   it('records a period without media unconfirmed and without a reason', async () => {
-    const { api, user } = arrange();
+    const { api, user } = await arrange();
     const dialog = await openAct(user, 'Periodo sin trabajar');
     write(dialog, /No funcionó desde/, '2026-07-06');
     write(dialog, /Hasta/, '2026-07-13');
@@ -1224,9 +1236,9 @@ describe('UC-13 V7 and E12: the habitat and the periods without work', () => {
   });
 });
 
-describe('UC-13 V11: a visit added by hand', () => {
+describe('UC-13 V11: a visit added by hand', WALK, () => {
   it('sends the answers, with each typed card by its identifier', async () => {
-    const { api, user } = arrange();
+    const { api, user } = await arrange();
     const dialog = await openAct(user, 'Añadir una visita');
     await press(user, dialog, 'Anotar la visita');
     expect(within(dialog).getByText(/Escribe la fecha y la hora de la visita/)).toBeVisible();
@@ -1252,7 +1264,7 @@ describe('UC-13 V11: a visit added by hand', () => {
   });
 
   it('sends the time the clock showed only while the answer is that it was wrong', async () => {
-    const { api, user } = arrange();
+    const { api, user } = await arrange();
     const dialog = await openAct(user, 'Añadir una visita');
     write(dialog, 'Fecha y hora', '2026-06-16T10:00');
     const answer = (name: string): HTMLElement => {
@@ -1273,7 +1285,7 @@ describe('UC-13 V11: a visit added by hand', () => {
   });
 
   it('sends a camera found off, the card put in and the time a wrong clock showed', async () => {
-    const { api, user } = arrange();
+    const { api, user } = await arrange();
     const dialog = await openAct(user, 'Añadir una visita');
     write(dialog, 'Fecha y hora', '2026-06-16T10:00');
     const radio = (group: string, name: string): HTMLElement =>
@@ -1304,7 +1316,7 @@ describe('UC-13 V11: a visit added by hand', () => {
         '/field_register/list_date_conflicts',
         done([{ kind: 'VisitBeforePlacement', conflicting_deployment: null }]),
       );
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await openAct(user, 'Añadir una visita');
     write(dialog, 'Fecha y hora', '2026-01-16T10:00');
 
@@ -1321,7 +1333,7 @@ describe('UC-13 V11: a visit added by hand', () => {
 
   it('takes only a missed revision on an ended deployment', async () => {
     const api = deploymentsApi().endedOn(ACTIVE, '2026-10-01T15:00:00Z');
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await openAct(user, 'Añadir una visita');
 
     await user.click(within(dialog).getByRole('combobox', { name: /Acción/ }));
@@ -1338,7 +1350,7 @@ describe('UC-13 V11: a visit added by hand', () => {
       '/field_register/add_visit_by_hand',
       conflict<'/field_register/add_visit_by_hand'>('VisitAlreadyRegistered'),
     );
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await openAct(user, 'Añadir una visita');
     write(dialog, 'Fecha y hora', '2026-05-06T10:00');
 
@@ -1357,7 +1369,7 @@ describe('UC-13 V11: a visit added by hand', () => {
         '/field_register/get_camera_status',
         done({ camera: CAMERA.r205, state: 'Deployed', station: 'ST03', since: '2026-05-15' }),
       );
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await openAct(user, 'Añadir una visita');
     write(dialog, 'Fecha y hora', '2026-06-16T10:00');
     await choose(user, dialog, /Acción/, 'Cambio de cámara');
@@ -1377,7 +1389,7 @@ describe('UC-13 V11: a visit added by hand', () => {
   });
 
   it('takes a new station for a relocation, with its coordinates', async () => {
-    const { api, user } = arrange();
+    const { api, user } = await arrange();
     const dialog = await openAct(user, 'Añadir una visita');
     write(dialog, 'Fecha y hora', '2026-06-16T10:00');
     await choose(user, dialog, /Acción/, 'Reubicación');
@@ -1405,7 +1417,7 @@ describe('UC-13 V11: a visit added by hand', () => {
   });
 });
 
-describe('UC-13 E15: a visit that is registered or waits in Epicollect', () => {
+describe('UC-13 E15: a visit that is registered or waits in Epicollect', WALK, () => {
   const COLLEAGUE = '10000000-0000-4000-8000-000000000002';
 
   type Found = Partial<Schemas['ExistingRegistration']>;
@@ -1431,7 +1443,7 @@ describe('UC-13 E15: a visit that is registered or waits in Epicollect', () => {
   }
 
   it('asks with the camera, the station, the day as typed and the action', async () => {
-    const { api, user } = arrange();
+    const { api, user } = await arrange();
     const dialog = await typeVisit(user, '2026-06-16T21:00');
     await choose(user, dialog, /Acción/, 'Retiro de cámara');
 
@@ -1454,7 +1466,7 @@ describe('UC-13 E15: a visit that is registered or waits in Epicollect', () => {
 
   it('asks about a relocation at the new station, and offers its entry there', async () => {
     const api = holding({ entry_not_registered: 'e-1' });
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await typeVisit(user);
     await choose(user, dialog, /Acción/, 'Reubicación');
     await choose(user, dialog, /Estación nueva/, 'ST03');
@@ -1472,7 +1484,7 @@ describe('UC-13 E15: a visit that is registered or waits in Epicollect', () => {
 
   it('asks nothing about a relocation to a new station, which holds no visit', async () => {
     const api = holding({ entry_not_registered: 'e-1' });
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await typeVisit(user);
     await choose(user, dialog, /Acción/, 'Reubicación');
     await choose(user, dialog, /Estación nueva/, 'Una que no está en la lista');
@@ -1491,7 +1503,7 @@ describe('UC-13 E15: a visit that is registered or waits in Epicollect', () => {
   it('offers the entry that waits, and opens the import from the day of the visit', async () => {
     const onRegisterEntry = vi.fn();
     const api = holding({ entry_not_registered: 'e-1' });
-    const { user } = arrange(api, { onRegisterEntry });
+    const { user } = await arrange(api, { onRegisterEntry });
     await acts();
     // The list of stations does not arrive, so the offer names the deployment's own station.
     api.hold('/field_register/list_deployments');
@@ -1510,7 +1522,7 @@ describe('UC-13 E15: a visit that is registered or waits in Epicollect', () => {
 
   it('brings back what she typed with «Corregir», and saves the corrected visit', async () => {
     const api = holding({ entry_not_registered: 'e-1' });
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await typeVisit(user);
     write(dialog, 'Tarjeta retirada', 'ST04_R4');
     await press(user, dialog, 'Anotar la visita');
@@ -1529,7 +1541,7 @@ describe('UC-13 E15: a visit that is registered or waits in Epicollect', () => {
   });
 
   it('corrects at Escape too, and then gives the focus back to the button of the visit', async () => {
-    const { user } = arrange(holding({ entry_not_registered: 'e-1' }));
+    const { user } = await arrange(holding({ entry_not_registered: 'e-1' }));
     await press(user, await typeVisit(user), 'Anotar la visita');
     await screen.findByRole('dialog', { name: /en Epicollect/ });
     await user.keyboard('{Escape}');
@@ -1556,7 +1568,7 @@ describe('UC-13 E15: a visit that is registered or waits in Epicollect', () => {
       '/synchronisation/get_person',
       done({ display_name: 'Nora', full_name: 'Nora Salcedo' } as never),
     );
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await typeVisit(user);
 
     await press(user, dialog, 'Anotar la visita');
@@ -1572,7 +1584,7 @@ describe('UC-13 E15: a visit that is registered or waits in Epicollect', () => {
       outcome: CallOutcome.Refused,
       refusal: { status: 503, body: { exception: 'EpicollectRefused' } },
     } as never);
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
 
     await press(user, await typeVisit(user), 'Anotar la visita');
 
@@ -1589,7 +1601,7 @@ describe('UC-13 E15: a visit that is registered or waits in Epicollect', () => {
     const api = deploymentsApi().answer('/field_register/get_existing_registration', {
       outcome: CallOutcome.CoreUnavailable,
     });
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await typeVisit(user);
 
     await press(user, dialog, 'Anotar la visita');
@@ -1599,7 +1611,7 @@ describe('UC-13 E15: a visit that is registered or waits in Epicollect', () => {
   });
 });
 
-describe('UC-13 Delete, E3 and V17', () => {
+describe('UC-13 Delete, E3 and V17', WALK, () => {
   const replaced = {
     deployment: DEPLOYMENT.d0302,
     camera: CAMERA.r201,
@@ -1621,7 +1633,7 @@ describe('UC-13 Delete, E3 and V17', () => {
         ],
       }),
     );
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await openAct(user, 'Borrar');
 
     expect(await within(dialog).findByText(/1.230 fotos y videos/)).toBeVisible();
@@ -1644,7 +1656,7 @@ describe('UC-13 Delete, E3 and V17', () => {
       '/field_register/delete_deployment',
       conflict<'/field_register/delete_deployment'>('WarningNotConfirmed'),
     );
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await openAct(user, 'Borrar');
     await user.click(await within(dialog).findByRole('checkbox'));
     // What arrived also withdraws the reopening that she had ticked.
@@ -1670,7 +1682,7 @@ describe('UC-13 Delete, E3 and V17', () => {
       '/field_register/get_reopen_offer',
       done({ offer_available: true, replaced_deployment: replaced, replaced_camera_status: null }),
     );
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await openAct(user, 'Borrar');
 
     await user.click(
@@ -1706,7 +1718,7 @@ describe('UC-13 Delete, E3 and V17', () => {
     ['Registered', 'RIV 201 está Registrada. Por eso PACHA no ofrece reabrir'],
     ['Deployed', 'RIV 201 está Desplegada en ST03. Por eso PACHA no ofrece reabrir'],
   ] as const)('says the state of a %s camera when it offers no reopening', async (state, text) => {
-    const { user } = arrange(offering(state));
+    const { user } = await arrange(offering(state));
     const dialog = await openAct(user, 'Borrar');
 
     expect(await within(dialog).findByText(new RegExp(text))).toBeVisible();
@@ -1723,7 +1735,7 @@ describe('UC-13 Delete, E3 and V17', () => {
       ),
     ],
   ])('says nothing of a reopening for a deployment with %s', async (_why, api) => {
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await openAct(user, 'Borrar');
 
     await within(dialog).findByText(/Restaurarlo|restaurarlo/);
@@ -1736,7 +1748,7 @@ describe('UC-13 Delete, E3 and V17', () => {
       '/field_register/delete_deployment',
       conflict<'/field_register/delete_deployment'>('DeploymentEditedMeanwhile'),
     );
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await openAct(user, 'Borrar');
     await within(dialog).findByText(/Sale de las listas/);
 
@@ -1746,7 +1758,7 @@ describe('UC-13 Delete, E3 and V17', () => {
   });
 
   it('shows the first deployment of the list once the chosen one is deleted', async () => {
-    const { user } = arrange();
+    const { user } = await arrange();
     const dialog = await openAct(user, 'Borrar');
     await within(dialog).findByText(/Sale de las listas/);
 
@@ -1759,7 +1771,7 @@ describe('UC-13 Delete, E3 and V17', () => {
   });
 
   it('offers no undo on a deployment that no restore brought back', async () => {
-    const { api } = arrange();
+    const { api } = await arrange();
 
     await acts();
     await waitFor(() => {
@@ -1770,9 +1782,9 @@ describe('UC-13 Delete, E3 and V17', () => {
   });
 });
 
-describe('UC-13 V5 to V12: the card that was lost', () => {
+describe('UC-13 V5 to V12: the card that was lost', WALK, () => {
   it('records the problem of the chosen card with its reason (V12)', async () => {
-    const { api, user } = arrange();
+    const { api, user } = await arrange();
     const dialog = await openAct(user, 'Tarjeta perdida o ilegible');
     await press(user, dialog, 'Registrar');
     expect(within(dialog).getByText('Elige la tarjeta.')).toBeVisible();
@@ -1813,7 +1825,7 @@ describe('UC-13 V5 to V12: the card that was lost', () => {
         ],
       }),
     );
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await openAct(user, 'Tarjeta perdida o ilegible');
     await choose(user, dialog, /La tarjeta/, /Salió el 10 ago 2026/);
     await user.click(within(dialog).getByRole('radio', { name: 'Se perdió' }));
@@ -1829,7 +1841,7 @@ describe('UC-13 V5 to V12: the card that was lost', () => {
   });
 });
 
-describe('UC-13 V10 and E13: restoring a deleted deployment', () => {
+describe('UC-13 V10 and E13: restoring a deleted deployment', WALK, () => {
   const deleted = {
     deployment: DEPLOYMENT.d0302,
     camera: CAMERA.r201,
@@ -1878,7 +1890,7 @@ describe('UC-13 V10 and E13: restoring a deleted deployment', () => {
       '/field_register/get_camera_status',
       done({ camera: CAMERA.r201, state: 'Deployed', station: 'ST04', since: '2026-10-10' }),
     );
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await openRestore(user);
 
     await press(user, dialog, 'Restaurar');
@@ -1924,7 +1936,7 @@ describe('UC-13 V10 and E13: restoring a deleted deployment', () => {
         undo_changes: ['deleted_again'],
       }),
     );
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await openRestore(user);
 
     await press(user, dialog, 'Restaurar');
@@ -1953,7 +1965,7 @@ describe('UC-13 V10 and E13: restoring a deleted deployment', () => {
         undo_changes: ['deleted_again'],
       }),
     );
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
 
     const dialog = await openAct(user, 'Deshacer la restauración');
 
@@ -1988,7 +2000,7 @@ describe('UC-13 V10 and E13: restoring a deleted deployment', () => {
           card: 'ST03_R4',
         }),
       );
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await openRestore(user);
     expect(
       await within(dialog).findByText(/Desplegada en ST04 desde el 10 oct 2026/),
@@ -2037,7 +2049,7 @@ describe('UC-13 V10 and E13: restoring a deleted deployment', () => {
           },
         ]),
       );
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await openRestore(user);
 
     await press(user, dialog, 'Restaurar');
@@ -2069,7 +2081,7 @@ describe('UC-13 V10 and E13: restoring a deleted deployment', () => {
       '/field_register/list_deployment_restore_conflicts',
       taken('ST03 B'),
     );
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     const dialog = await openRestore(user);
     await within(dialog).findByText(/usar el identificador ST03 B/);
     write(dialog, 'Identificador nuevo', ' ');
