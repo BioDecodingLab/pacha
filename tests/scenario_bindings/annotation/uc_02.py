@@ -1,11 +1,12 @@
 """The scenario binding of UC-02, Annotate sequence, for the flows whose every operation has a body.
 
-The flows main, V1, V2, V3, V5, V7, V11, V13, V14, V16, V18, V19, V20, E1, E5, E8, E12 and E14
-run now. V1, V7 and V14 have their steps in ``uc_02_following.py``, where Models and datasets fills
-the boxes. V3, V5, V13, V16 and V18 have their steps in ``uc_02_ranks.py``,
-``uc_02_proposals.py``, ``uc_02_stretch.py``, ``uc_02_recompute.py`` and ``uc_02_guide.py``. Every
-other flow reports pending with its reason from ``uc_02_waiting.py``, and the task that binds a
-flow's steps adds the flow to ``_MINE``.
+The flows main, V1, V2, V3, V5, V7, V11, V13, V14, V16, V18, V19 and V20 run now, and so do E1 to E5
+and E8 to E15. V18 and E15 each stop as pending at a step that waits for an operation. V1, V7 and
+V14 have their steps in ``uc_02_following.py``, where Models and datasets fills the boxes. V3, V5,
+V13, V16 and V18 have their steps in ``uc_02_ranks.py``, ``uc_02_proposals.py``,
+``uc_02_stretch.py``, ``uc_02_recompute.py`` and ``uc_02_guide.py``, and E2 has them in
+``uc_02_recovery.py``. Every other flow reports pending with its reason from ``uc_02_waiting.py``,
+and the task that binds a flow's steps adds the flow to ``_MINE``.
 
 The world wires the real service, outbox, bus and subscriber over a file of its own, and fakes
 what other modules do (tests/support/answers.py). Its batch asks a list field that plays the
@@ -74,7 +75,7 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import Record
 from tests.acceptance.steps.scenario import PENDING, Step
-from tests.scenario_bindings.annotation import uc_02_changes, uc_02_offline
+from tests.scenario_bindings.annotation import uc_02_changes, uc_02_offline, uc_02_recovery
 from tests.scenario_bindings.annotation.uc_02_changes import ChangeSteps
 from tests.scenario_bindings.annotation.uc_02_complete import SEQUENCES, CompleteSteps
 from tests.scenario_bindings.annotation.uc_02_following import FollowingSteps
@@ -83,6 +84,7 @@ from tests.scenario_bindings.annotation.uc_02_offline import OfflineSteps
 from tests.scenario_bindings.annotation.uc_02_proposals import ProposalSteps
 from tests.scenario_bindings.annotation.uc_02_ranks import RankSteps
 from tests.scenario_bindings.annotation.uc_02_recompute import RecomputeSteps
+from tests.scenario_bindings.annotation.uc_02_recovery import RecoverySteps
 from tests.scenario_bindings.annotation.uc_02_repair import SEQUENCES as REPAIR_SEQUENCES
 from tests.scenario_bindings.annotation.uc_02_repair import RepairSteps
 from tests.scenario_bindings.annotation.uc_02_stretch import StretchSteps
@@ -114,6 +116,7 @@ _MINE: Final = frozenset(
         "V19",
         "V20",
         "E1",
+        "E2",
         "E3",
         "E4",
         "E5",
@@ -143,6 +146,7 @@ _SEQUENCES: Final = {
     **REPAIR_SEQUENCES,
     **uc_02_changes.SIZES,
     **uc_02_offline.SIZES,
+    **uc_02_recovery.SIZES,
 }
 _DEFINITION: Final = "Se desplaza paso a paso, sin prisa"
 """The invented one-line definition of the behaviour «Camina» (UC-02 main.2)."""
@@ -175,6 +179,7 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
         following: The steps of V1, V7 and V14, where the filling model follows an animal.
         proposals: The steps of V5, which accept proposals and remove an animal.
         recompute: The steps of V16, which make the proposals again on a brighter copy.
+        recovery: The steps of E2, where the power goes off before she saves.
         experts: The experts on hand for the consensus rule; one is, whom no step names.
         ranks: The steps of V3, which answer a genus.
     """
@@ -206,6 +211,7 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
     recompute: RecomputeSteps = field(init=False)
     changes: ChangeSteps = field(init=False)
     offline: OfflineSteps = field(init=False)
+    recovery: RecoverySteps = field(init=False)
 
     def __post_init__(self) -> None:
         """Make the steps of the flows that have a module of their own, over this world."""
@@ -219,6 +225,7 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
         self.ranks = RankSteps(self, self.experts)
         self.changes = ChangeSteps(self)
         self.offline = OfflineSteps(self, self.changes)
+        self.recovery = RecoverySteps(self)
 
     @classmethod
     @contextmanager
@@ -324,6 +331,9 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
             " prepared": self._least_sure,
             "Nora is halfway through a clip with three Andean guans": self._three_guans,
             "Nora has repaired two tracks and labelled one": self._half_done,
+            "Nora has repaired two tracks of a clip with three Andean guans and labelled one": (
+                self._interrupted_clip
+            ),
             "a clip shows seven Andean guans crossing in a group, too many to box one by one": (
                 self._unboxed_group
             ),
@@ -525,6 +535,11 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
         first, *repaired = self._tracks()
         self.draft = {first: self._species_on("Andean guan"), **{t: {} for t in repaired}}
 
+    def _interrupted_clip(self, step: Step) -> None:
+        self._three_guans(step)
+        self._half_done(step)
+        self.recovery.make_the_clip_the_surest()
+
     def _unboxed_group(self, step: Step) -> None:
         # No detector box covers the group, so the sequence starts without a track (UC-02 E5).
         del step
@@ -557,6 +572,7 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
             self.following,
             self.proposals,
             self.recompute,
+            self.recovery,
             self.ranks,
         )
         if any(part.when(step) for part in parts):
@@ -755,6 +771,7 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
             self.proposals,
             self.repair,
             self.recompute,
+            self.recovery,
             self.ranks,
         ):
             read = steps.then(step)

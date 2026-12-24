@@ -565,7 +565,9 @@ class Coverage:
     take that arrives after the freeing narrows when it arrives, because the freeing found no
     assignment of it to narrow. Either way the stamp of the later arrival completes the assignment.
     A sequence is left for the assignment's person while that person has not answered it and some
-    field the batch asks of it is not yet Final, as ``sequences_to_answer`` reads it.
+    field the batch asks of it is not yet Final. ``sequences_to_answer`` also keeps an answered
+    sequence that the person left open with unsaved work, which no record tells and only that
+    person's own computer knows.
     """
 
     def __init__(self, connection: sqlite3.Connection) -> None:

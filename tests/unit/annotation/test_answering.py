@@ -93,7 +93,7 @@ def _value(field: ObservationFieldId, value: str) -> FieldAnswer:
 def test_the_least_sure_sequence_comes_first_and_one_without_a_model_after_the_rest() -> None:
     sure, unsure, unknown = _standing(0.9), _standing(0.4), _standing(None)
 
-    order = sequences_to_answer([sure, unknown, unsure], set_aside=())
+    order = sequences_to_answer([sure, unknown, unsure], set_aside=(), left_open={})
 
     assert order == (unsure.sequence, sure.sequence, unknown.sequence)
 
@@ -105,7 +105,7 @@ def test_sequences_without_a_confidence_come_in_the_cameras_order() -> None:
     )
     earlier = replace(_standing(None), sequence=SequenceId(uuid.UUID(int=2)))
 
-    order = sequences_to_answer([later, earlier], set_aside=())
+    order = sequences_to_answer([later, earlier], set_aside=(), left_open={})
 
     assert order == (earlier.sequence, later.sequence)
 
@@ -113,7 +113,9 @@ def test_sequences_without_a_confidence_come_in_the_cameras_order() -> None:
 def test_set_aside_sequences_come_last_in_the_order_she_left_them() -> None:
     first, second, fresh = _standing(0.1), _standing(0.2), _standing(0.9)
 
-    order = sequences_to_answer([first, second, fresh], set_aside=(second.sequence, first.sequence))
+    order = sequences_to_answer(
+        [first, second, fresh], set_aside=(second.sequence, first.sequence), left_open={}
+    )
 
     assert order == (fresh.sequence, second.sequence, first.sequence)
 
@@ -125,7 +127,9 @@ def test_an_answered_or_complete_sequence_is_not_left() -> None:
         _standing(0.3),
     )
 
-    order = sequences_to_answer([answered, complete, left], set_aside=(answered.sequence,))
+    order = sequences_to_answer(
+        [answered, complete, left], set_aside=(answered.sequence,), left_open={}
+    )
 
     assert order == (left.sequence,)
 
@@ -133,7 +137,7 @@ def test_an_answered_or_complete_sequence_is_not_left() -> None:
 def test_a_sequence_in_repair_is_not_left_until_it_comes_back() -> None:
     repairing, left = _standing(0.1, in_repair=True), _standing(0.9)
 
-    order = sequences_to_answer([repairing, left], set_aside=(repairing.sequence,))
+    order = sequences_to_answer([repairing, left], set_aside=(repairing.sequence,), left_open={})
 
     assert order == (left.sequence,)
 
@@ -145,7 +149,9 @@ def test_sequences_that_came_back_from_repair_come_last_in_the_order_they_came_b
     earlier = replace(high, returned_at=_TIME + _MINUTE)
     aside, fresh = _standing(0.3), _standing(0.9)
 
-    order = sequences_to_answer([later, earlier, aside, fresh], set_aside=(aside.sequence,))
+    order = sequences_to_answer(
+        [later, earlier, aside, fresh], set_aside=(aside.sequence,), left_open={}
+    )
 
     assert order == (fresh.sequence, aside.sequence, earlier.sequence, later.sequence)
 
@@ -155,7 +161,9 @@ def test_sequences_that_came_back_together_come_in_the_order_of_their_identifier
     together = _TIME + _MINUTE
 
     order = sequences_to_answer(
-        [replace(high, returned_at=together), replace(low, returned_at=together)], set_aside=()
+        [replace(high, returned_at=together), replace(low, returned_at=together)],
+        set_aside=(),
+        left_open={},
     )
 
     assert order == (low.sequence, high.sequence)
@@ -165,9 +173,68 @@ def test_a_set_aside_sequence_that_came_back_comes_once_after_those_set_aside_la
     fresh, back, later = _standing(0.9), _standing(0.1), _standing(0.2)
     back = replace(back, returned_at=_TIME + _MINUTE)
 
-    order = sequences_to_answer([fresh, back, later], set_aside=(back.sequence, later.sequence))
+    order = sequences_to_answer(
+        [fresh, back, later], set_aside=(back.sequence, later.sequence), left_open={}
+    )
 
     assert order == (fresh.sequence, later.sequence, back.sequence)
+
+
+def test_the_sequences_left_open_come_before_every_other_the_latest_first() -> None:
+    unsure, aside, earlier, latest = (_standing(c) for c in (0.1, 0.2, 0.8, 0.9))
+    left_open = {latest.sequence: _TIME + _MINUTE, earlier.sequence: _TIME}
+
+    order = sequences_to_answer(
+        [unsure, aside, earlier, latest], set_aside=(aside.sequence,), left_open=left_open
+    )
+
+    assert order == (latest.sequence, earlier.sequence, unsure.sequence, aside.sequence)
+
+
+@pytest.mark.parametrize(
+    ("changed_at", "comes_first"),
+    [(_TIME - _MINUTE, False), (_TIME, True), (_TIME + _MINUTE, True)],
+    ids=["before its return", "at its return", "after its return"],
+)
+def test_a_repaired_sequence_comes_first_only_when_she_changed_it_after_its_return(
+    changed_at: dt.datetime, *, comes_first: bool
+) -> None:
+    back, other = _standing(0.9, returned_at=_TIME), _standing(0.1)
+
+    order = sequences_to_answer([back, other], set_aside=(), left_open={back.sequence: changed_at})
+
+    # A sequence that went to repair with unsaved work on it returns at the end (UC-02 E1.2).
+    expected = (back.sequence, other.sequence)
+    assert order == (expected if comes_first else expected[::-1])
+
+
+@pytest.mark.parametrize("complete", [False, True], ids=["a field not Final", "all Final"])
+def test_an_answered_sequence_comes_first_while_she_left_work_open_on_it(*, complete: bool) -> None:
+    # She accepted one proposal and had not saved the rest, or she was correcting an answer that
+    # had made the species Final (UC-02 V5.3, V10, E2.1).
+    answered, fresh = _standing(0.9, answered=True, complete=complete), _standing(0.1)
+
+    order = sequences_to_answer(
+        [fresh, answered], set_aside=(), left_open={answered.sequence: _TIME}
+    )
+
+    assert order == (answered.sequence, fresh.sequence)
+
+
+def test_a_sequence_left_open_that_nobody_may_answer_now_is_not_left() -> None:
+    # Since she left them open, other people's answers completed the first, which she never
+    # answered (UC-02 V19), and the second, which she was correcting, went to repair (E1.2).
+    complete = _standing(0.1, complete=True)
+    repairing = _standing(0.2, answered=True, in_repair=True)
+    left = _standing(0.9)
+
+    order = sequences_to_answer(
+        [complete, repairing, left],
+        set_aside=(),
+        left_open={complete.sequence: _TIME, repairing.sequence: _TIME},
+    )
+
+    assert order == (left.sequence,)
 
 
 def test_a_sequence_that_came_back_is_left_only_while_she_has_work_on_it() -> None:
@@ -178,7 +245,7 @@ def test_a_sequence_that_came_back_is_left_only_while_she_has_work_on_it() -> No
     again = _standing(0.3, in_repair=True, returned_at=_TIME + 3 * _MINUTE)
     left = _standing(0.9, returned_at=_TIME + 4 * _MINUTE)
 
-    order = sequences_to_answer([answered, complete, again, left], set_aside=())
+    order = sequences_to_answer([answered, complete, again, left], set_aside=(), left_open={})
 
     assert order == (left.sequence,)
 

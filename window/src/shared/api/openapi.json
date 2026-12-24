@@ -29444,6 +29444,52 @@
         "title": "JoinTracksRefusal",
         "type": "object"
       },
+      "KeepPartialAnswerInput": {
+        "additionalProperties": false,
+        "properties": {
+          "annotator": {
+            "format": "uuid",
+            "title": "Annotator",
+            "type": "string"
+          },
+          "assignment": {
+            "format": "uuid",
+            "title": "Assignment",
+            "type": "string"
+          },
+          "partial_answer": {
+            "$ref": "#/components/schemas/SequenceAnswer"
+          },
+          "sequence": {
+            "format": "uuid",
+            "title": "Sequence",
+            "type": "string"
+          }
+        },
+        "required": [
+          "annotator",
+          "assignment",
+          "sequence",
+          "partial_answer"
+        ],
+        "title": "KeepPartialAnswerInput",
+        "type": "object"
+      },
+      "KeepPartialAnswerRefusal": {
+        "additionalProperties": false,
+        "properties": {
+          "exception": {
+            "const": "AssignmentNoLongerOpen",
+            "title": "Exception",
+            "type": "string"
+          }
+        },
+        "required": [
+          "exception"
+        ],
+        "title": "KeepPartialAnswerRefusal",
+        "type": "object"
+      },
       "KeepViewInput": {
         "additionalProperties": false,
         "properties": {
@@ -65768,6 +65814,111 @@
           }
         },
         "summary": "Joins two tracks of the sequence into one animal.",
+        "tags": [
+          "annotation"
+        ]
+      }
+    },
+    "/annotation/keep_partial_answer": {
+      "post": {
+        "description": "Describe the input for the OpenAPI document; the route's own handler answers.",
+        "operationId": "keep_partial_answer",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KeepPartialAnswerInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleRefusal"
+                }
+              }
+            },
+            "description": "The act is outside a role."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnknownIdentifierRefusal"
+                }
+              }
+            },
+            "description": "The input names nothing."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeepPartialAnswerRefusal"
+                }
+              }
+            },
+            "description": "A condition of the contract forbids the act."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InputRefusal"
+                }
+              }
+            },
+            "description": "The input is not valid."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoreFault"
+                }
+              }
+            },
+            "description": "The result broke its type."
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotBuiltRefusal"
+                }
+              }
+            },
+            "description": "No task built it yet."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableRefusal"
+                }
+              }
+            },
+            "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
+          }
+        },
+        "summary": "Keeps the annotator's unsaved answer on the open sequence, in place of the earlier one.",
         "tags": [
           "annotation"
         ]

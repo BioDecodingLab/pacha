@@ -1,9 +1,10 @@
 """The contract tests of get_next_sequence, an operation of Annotation.
 
 The operation returns the next sequence of the assignment that the annotator has to answer. The
-generator tools/contract_tests wrote this file from the operation's design contract, so a change of
-the contract reaches the file only through the generator; a coder's pull request never changes it
-(D-1047, D-1119).
+sequence whose partial answer she kept with keep_partial_answer comes first, with her kept answers
+in its tracks (UC-02 E2.1). The generator tools/contract_tests wrote this file from the operation's
+design contract, so a change of the contract reaches the file only through the generator; a coder's
+pull request never changes it (D-1047, D-1119).
 """
 
 # pylint: disable=duplicate-code  # Contracts of related operations share clause texts.

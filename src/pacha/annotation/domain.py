@@ -452,31 +452,38 @@ class CalibrationValues:
 
 @dataclass(frozen=True, slots=True)
 class LocalWork:
-    """The work that the holder of an assignment set aside and keeps on this computer.
+    """The unsaved work that the holder of an assignment keeps on this computer.
 
     None of it is a record: it never leaves this computer, and it counts as an answer only once
-    she saves it (D-1050, UC-02 V11.2). Each mapping keeps the order in which she set the work
-    aside. ``LocalWorkStore.open_work`` gives it, and the hand-back preview lists it (UC-05
+    she saves it (D-1050, UC-02 V11.2). She left each sequence in one of two ways: she set it
+    aside, or it was still open on her screen, as an interruption leaves it (UC-02 E2).
+    ``LocalWorkStore.open_work`` gives the work, and the hand-back preview lists it (UC-05
     main.1).
 
     Attributes:
-        answers: Her partial answer on each sequence that she set aside, by sequence.
-        fields: Her work on each field that she set aside, by field (UC-16 V5.1, UC-48 V5.1).
-        open_sequence: The sequence open in her window, whose work is unsaved, or None. Only the
-            window knows it, so the store of this computer gives it when the window reports it.
-        open_field: The field open in her window for a review assignment, or None, on the same
-            terms as ``open_sequence``.
+        answers: Her partial answer on each sequence that she set aside or left open, in the order
+            in which this computer kept them.
+        fields: Her work on each field that she set aside, in the order she set them aside (UC-16
+            V5.1, UC-48 V5.1).
+        left_open: When she last changed each sequence that she left open, the latest first.
+        open_field: The field open in her window for a review assignment, or None. Only the window
+            knows it, so the store of this computer gives it when the window reports it.
     """
 
     answers: Mapping[SequenceId, SequenceAnswer]
     fields: Mapping[FieldOfASequenceId, UnsavedWork]
-    open_sequence: SequenceId | None = None
+    left_open: Mapping[SequenceId, dt.datetime]
     open_field: FieldOfASequenceId | None = None
+
+    @property
+    def open_sequence(self) -> SequenceId | None:
+        """The sequence that she changed last among those she left open, or None without one."""
+        return next(iter(self.left_open), None)
 
     @property
     def set_aside(self) -> tuple[SequenceId, ...]:
         """The sequences that she set aside, in the order she set them aside."""
-        return tuple(self.answers)
+        return tuple(sequence for sequence in self.answers if sequence not in self.left_open)
 
     @property
     def set_aside_fields(self) -> tuple[FieldOfASequenceId, ...]:

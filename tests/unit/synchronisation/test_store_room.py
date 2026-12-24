@@ -75,6 +75,7 @@ def _record(record_type: str, **body: JsonValue) -> Record:
         ("remove_misplaced_copy", ActWhileStoreRefuses.RESERVE),
         ("synchronise", ActWhileStoreRefuses.GOES_ON),
         ("mark_notices_read", ActWhileStoreRefuses.GOES_ON),
+        ("keep_partial_answer", ActWhileStoreRefuses.GOES_ON),
         ("cancel_batch", ActWhileStoreRefuses.NEEDS_THE_CLOUD),
         ("create_person", ActWhileStoreRefuses.NEEDS_THE_CLOUD),
     ],

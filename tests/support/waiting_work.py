@@ -16,6 +16,8 @@ from pathlib import Path
 from typing import Final
 
 from pacha.annotation.domain import BatchAssignment, wording_to_json
+from pacha.annotation.local_work import LocalWorkTables
+from pacha.annotation.tables import open_own_file
 from pacha.local_api.pending_work import PendingWorkOfOwners
 from pacha.shared_kernel.dtos import PendingItem, PendingWork
 from pacha.shared_kernel.enumerations import (
@@ -46,6 +48,7 @@ from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
 from pacha.shared_kernel.values import ArrivalKey, Interval
 from pacha.shared_kernel.views import PeopleView
 from tests.support.annotation import SHARED_FOLDER, wording_of
+from tests.support.answers import answer_on
 from tests.support.clock import START, FakeClock
 from tests.support.desktop_shell import shell_in
 from tests.support.module_files import ModuleFiles
@@ -325,6 +328,37 @@ class WaitingWork:
         self.files.arrange(Module.ANNOTATION, "annotation_batch_asked_fields", *fields)
         self.assign(batch, holder, AssignmentKind.ANNOTATION, held)
         return batch
+
+    def leave_open(self, holder: PersonId, batch: BatchId, sequence: SequenceId) -> None:
+        """Keep unsaved work on a sequence, as an interruption leaves the open one (UC-02 E2).
+
+        Args:
+            holder: The person who holds the batch.
+            batch: Her batch, which ``annotation_batch`` made.
+            sequence: The sequence that was open on her screen.
+        """
+        with open_own_file(self.files.folder) as own:
+            ((assignment,),) = own.connection.execute(
+                "SELECT id FROM batch_assignment WHERE batch = ?", (str(batch),)
+            ).fetchall()
+            LocalWorkTables(own).keep_open_answers(
+                holder,
+                AssignmentId(uuid.UUID(str(assignment))),
+                answer_on(sequence, TrackId(uuid.uuid4())),
+                START,
+            )
+
+    def set_aside(self, holder: PersonId, sequence: SequenceId) -> None:
+        """Keep unsaved work on a sequence, as «Luego» leaves it (UC-02 V11.2).
+
+        Args:
+            holder: The person who sets the sequence aside.
+            sequence: The sequence.
+        """
+        with open_own_file(self.files.folder) as own:
+            LocalWorkTables(own).keep_answers(
+                holder, sequence, answer_on(sequence, TrackId(uuid.uuid4()))
+            )
 
     def open_batch(self, code: str, state: BatchState = BatchState.OPEN) -> BatchId:
         """Add an annotation batch that nobody holds yet.

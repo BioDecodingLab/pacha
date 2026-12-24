@@ -136,7 +136,7 @@ The generator `tools/contract_tests` writes the files of one contracts file and 
 
 | Contracts file | Folder | Operations | Tests |
 | --- | --- | --- | --- |
-| BC1a, Annotation | `tests/contracts/operations/bc1a/` | 130 | 840 |
+| BC1a, Annotation | `tests/contracts/operations/bc1a/` | 131 | 847 |
 | BC1b, Annotation | `tests/contracts/operations/bc1b/` | 98 | 765 |
 | BC2, Synchronisation and membership | `tests/contracts/operations/bc2/` | 64 | 340 |
 | BC3, Models and datasets | `tests/contracts/operations/bc3/` | 158 | 991 |
@@ -240,7 +240,7 @@ The coder of a use case's operations writes its scenario binding, `tests/scenari
 | Use case | Feature file | Steps with a row | Binding to write |
 | --- | --- | --- | --- |
 | UC-01 Take a batch | `annotation/uc_01_take_a_batch.feature` | 32, calling 7 operations | `tests/scenario_bindings/annotation/uc_01.py` |
-| UC-02 Annotate sequence | `annotation/uc_02_annotate_sequence.feature` | 122, calling 55 operations | `tests/scenario_bindings/annotation/uc_02.py` |
+| UC-02 Annotate sequence | `annotation/uc_02_annotate_sequence.feature` | 123, calling 56 operations | `tests/scenario_bindings/annotation/uc_02.py` |
 | UC-05 Hand back a batch | `annotation/uc_05_hand_back_a_batch.feature` | 35, calling 13 operations | `tests/scenario_bindings/annotation/uc_05.py` |
 | UC-06 Partition sequences into batches | `annotation/uc_06_partition_sequences_into_batches.feature` | 90, calling 29 operations | `tests/scenario_bindings/annotation/uc_06.py` |
 | UC-07 Assign batch | `annotation/uc_07_assign_batch.feature` | 56, calling 32 operations | `tests/scenario_bindings/annotation/uc_07.py` |
@@ -285,7 +285,7 @@ The coder of a use case's operations writes its scenario binding, `tests/scenari
 | UC-47 Calibrate the consensus rule | `annotation/uc_47_calibrate_the_consensus_rule.feature` | 90, calling 21 operations | `tests/scenario_bindings/annotation/uc_47.py` |
 | UC-48 Identify an individual | `annotation/uc_48_identify_an_individual.feature` | 95, calling 25 operations | `tests/scenario_bindings/annotation/uc_48.py` |
 | UC-49 Manage the catalogue of individuals | `annotation/uc_49_manage_the_catalogue_of_individuals.feature` | 69, calling 19 operations | `tests/scenario_bindings/annotation/uc_49.py` |
-| UC-50 Follow background work | `desktop_shell/uc_50_follow_background_work.feature` | 73, calling 9 operations | `tests/scenario_bindings/desktop_shell/uc_50.py` |
+| UC-50 Follow background work | `desktop_shell/uc_50_follow_background_work.feature` | 73, calling 10 operations | `tests/scenario_bindings/desktop_shell/uc_50.py` |
 | UC-51 Consult pending work | `desktop_shell/uc_51_consult_pending_work.feature` | 56, calling 10 operations | `tests/scenario_bindings/desktop_shell/uc_51.py` |
 | UC-52 Consult sequences | `annotation/uc_52_consult_sequences.feature` | 58, calling 13 operations | `tests/scenario_bindings/annotation/uc_52.py` |
 
@@ -382,7 +382,7 @@ The tests under `tests/contracts/` check each boundary that two tasks build apar
 
 | Boundary | File | What fails the test | Pending until | Decisions |
 | --- | --- | --- | --- | --- |
-| Window and local API | `interface/test_local_api_contract.py` | A committed OpenAPI document that differs from a fresh one; a path that the window's types lack; an address named after no operation. An operation without exactly one address, with one method and the operation's name as its `operationId`. | The local API serves its first operation, so the 675 address tests run together. | S1 of [D-1061](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1050](decisions.md#technology-of-the-modules) |
+| Window and local API | `interface/test_local_api_contract.py` | A committed OpenAPI document that differs from a fresh one; a path that the window's types lack; an address named after no operation. An operation without exactly one address, with one method and the operation's name as its `operationId`. | The local API serves its first operation, so the 676 address tests run together. | S1 of [D-1061](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1050](decisions.md#technology-of-the-modules) |
 | Core and models worker | `worker/test_worker_messages.py` | A job sheet, or an argument or answer of `WorkerPort`, that reads back different from strict JSON. A database library that any module of the worker's package imports, `__main__.py` and imports inside functions included, or that loading those modules brings in. | The package `pacha_worker` exists, for the database test only. | [D-1058](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1050](decisions.md#technology-of-the-modules), S3 of [D-1061](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
 | Core and Rust loops | `rust/test_rust_loops_contract.py` | A loop of `rust/pacha_loops.pyi` that takes anything but bytes, numbers and their sequences, or returns anything but a list or tuple of them. A database crate in a lock file or missing from cargo-deny's bans. | Never pending. | [D-1046](decisions.md#technology-of-the-modules) |
 | Modules and shared kernel | `architecture/test_import_contracts.py` | A layers contract other than the local API over the seven independent modules over the kernel, an ignored import, or an import that breaks the contract. | Never pending. | C14 of [D-1066](decisions.md#rules-of-the-code), [D-1038](decisions.md#technology-of-the-modules) |

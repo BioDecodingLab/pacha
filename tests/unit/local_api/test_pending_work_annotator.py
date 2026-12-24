@@ -82,6 +82,24 @@ def test_her_batch_waits_with_its_sequences_left_and_its_time_limit(
     ]
 
 
+def test_an_answered_sequence_waits_only_while_she_left_work_open_on_it(
+    work: WaitingWork, annotator: PersonId
+) -> None:
+    # She accepted a proposal on each of two sequences, left the first open and set the second
+    # aside. The answering screen gives back the first alone, so her home counts one (UC-02 E2.1).
+    species = work.observation_field()
+    left_open, aside = work.sequence(), work.sequence()
+    for each in (left_open, aside):
+        work.answer(annotator, each, work.row_of(each, species))
+    batch = work.annotation_batch("EST26-0518-3c9e", annotator, [left_open, aside], [species])
+    work.leave_open(annotator, batch, left_open)
+    work.set_aside(annotator, aside)
+
+    (item,) = work.home(annotator, Role.ANNOTATOR)
+
+    assert item.count == 1
+
+
 def test_each_batch_she_holds_carries_its_own_time_limit(
     work: WaitingWork, annotator: PersonId
 ) -> None:

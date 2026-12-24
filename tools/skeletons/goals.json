@@ -26,6 +26,7 @@
  "Computes the margin of error that a number of sequences gives to the experts' check.": "The precision is a margin of error.",
  "Counts the answers that would move to another folder when the readers of a restricted field change or its mark is lifted.": "The answers move to another folder, and lifting the field's mark moves them as well.",
  "Counts the media of the scope that a track of a person lights, as an answer or a proposal holds them.": "A medium shows people when an answer or a proposal puts a person's track on it.",
+ "Keeps the annotator's answers so far on the open sequence on her computer, in place of the earlier ones, so an interruption loses at most her last change.": "The work stays on her computer, so an interruption loses at most her last change.",
  "Lists each category of a target field with fewer training crops than the organisation's minimum, with the fix PACHA proposes.": "",
  "Lists each parameter of the rule with its value, its default, its definition, what it does and its range.": "Each parameter also comes with its default and its definition.",
  "Lists each value of the parameters that lies outside its range, with the range and the other parameter it depends on.": "Each parameter comes with its range and the other parameter that the range depends on.",

@@ -418,7 +418,9 @@ class FakeWork(LocalWorkStore):
     Attributes:
         dropped: The coordinator and lock of each proposal dropped, in order.
         sizes: The batch size that each coordinator used last, by kind.
-        kept: The annotator, sequence and partial answer of each sequence set aside, in order.
+        kept: The annotator, sequence and partial answer of each sequence set aside or left open, in
+            order.
+        left_open: When the annotator last changed each sequence that she left open.
         cleared: The annotator and sequence of each clearing of the tracks from her work, in order.
         field_work: The member, field and work of each field set aside, in order.
         guides_closed: The people who closed the guide on this computer.
@@ -427,6 +429,7 @@ class FakeWork(LocalWorkStore):
     dropped: list[tuple[PersonId, PartitionLockId]] = field(default_factory=list)
     sizes: dict[tuple[PersonId, BatchKind], int] = field(default_factory=dict)
     kept: list[tuple[PersonId, SequenceId, SequenceAnswer]] = field(default_factory=list)
+    left_open: dict[SequenceId, dt.datetime] = field(default_factory=dict)
     cleared: list[tuple[PersonId, SequenceId]] = field(default_factory=list)
     field_work: list[tuple[PersonId, FieldOfASequenceId, UnsavedWork]] = field(default_factory=list)
     guides_closed: set[PersonId] = field(default_factory=set)
@@ -500,7 +503,37 @@ class FakeWork(LocalWorkStore):
             sequence: The sequence she set aside.
             partial_answer: What she had done on it.
         """
+        self.left_open.pop(sequence, None)
         self.kept.append((annotator, sequence, partial_answer))
+
+    def keep_open_answers(
+        self,
+        annotator: PersonId,
+        assignment: AssignmentId,
+        partial_answer: SequenceAnswer,
+        changed_at: dt.datetime,
+    ) -> None:
+        """Remember the work of an annotator on the sequence open on her screen (UC-02 E2.1).
+
+        Args:
+            annotator: The annotator.
+            assignment: Her assignment, which the fake does not keep, since it serves one alone.
+            partial_answer: What she had done, which names the sequence.
+            changed_at: When she made the change.
+        """
+        del assignment
+        self.left_open[partial_answer.sequence] = changed_at
+        self.kept.append((annotator, partial_answer.sequence, partial_answer))
+
+    def drop_answers(self, annotator: PersonId, sequence: SequenceId) -> None:
+        """Forget the work of an annotator on a sequence that she saved.
+
+        Args:
+            annotator: The annotator.
+            sequence: The sequence.
+        """
+        self.left_open.pop(sequence, None)
+        self.kept = [each for each in self.kept if each[:2] != (annotator, sequence)]
 
     def keep_work(
         self, member: PersonId, field_of_a_sequence: FieldOfASequenceId, work: UnsavedWork
@@ -515,7 +548,7 @@ class FakeWork(LocalWorkStore):
         self.field_work.append((member, field_of_a_sequence, work))
 
     def open_work(self, assignment: AssignmentId) -> LocalWork:
-        """Give the answers kept so far, each sequence at the place it was last set aside.
+        """Give the answers kept so far, each sequence at the place it was last kept.
 
         The fake serves one holder's work, so it reads no assignment.
         """
@@ -528,7 +561,8 @@ class FakeWork(LocalWorkStore):
         for _, field_of_a_sequence, work in self.field_work:
             fields.pop(field_of_a_sequence, None)
             fields[field_of_a_sequence] = work
-        return LocalWork(answers=answers, fields=fields)
+        left_open = {s: self.left_open[s] for s in reversed(answers) if s in self.left_open}
+        return LocalWork(answers=answers, fields=fields, left_open=left_open)
 
 
 @dataclass

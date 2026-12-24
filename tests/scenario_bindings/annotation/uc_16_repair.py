@@ -13,7 +13,7 @@ aside nowhere and no coordinator is told (``_WAITING`` of uc_16.py names the rec
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
-from pacha.annotation.adapters import LocalWorkTables
+from pacha.annotation.local_work import LocalWorkTables
 from pacha.shared_kernel.dtos import BoxSummary, SequenceUnderReview, TrackEdit, UnsavedWork
 from pacha.shared_kernel.enumerations import (
     AssignmentState,

@@ -963,10 +963,14 @@ TABLES: Final = Tables(
         ),
         (
             'CREATE TABLE "unsaved_answer" (\n'
-            '  "annotator" TEXT NOT NULL, -- PersonId: who set the sequence aside\n'
-            '  "sequence" TEXT NOT NULL, -- SequenceId: the sequence set aside\n'
+            '  "annotator" TEXT NOT NULL, -- PersonId: whose work it is\n'
+            '  "sequence" TEXT NOT NULL, -- SequenceId: the sequence set aside or left open\n'
             '  "answer" TEXT NOT NULL, -- JSON: her SequenceAnswer so far\n'
             '  "place" INTEGER NOT NULL, -- int: the order in which the work was kept, from 1\n'
+            "  -- AssignmentId: where she left it open; none once she set it aside\n"
+            '  "left_open_in" TEXT,\n'
+            "  -- DateTime: her last change while it was open; none once she set it aside\n"
+            '  "left_open_at" TEXT,\n'
             '  PRIMARY KEY ("annotator", "sequence")\n'
             ") STRICT"
         ),

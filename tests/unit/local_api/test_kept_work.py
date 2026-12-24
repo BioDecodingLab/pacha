@@ -11,7 +11,7 @@ from typing import Final
 
 import pytest
 
-from pacha.annotation.adapters import LocalWorkTables
+from pacha.annotation.local_work import LocalWorkTables
 from pacha.annotation.tables import open_own_file
 from pacha.local_api.kept_work import AnnotationKeptWork
 from pacha.shared_kernel.dtos import (

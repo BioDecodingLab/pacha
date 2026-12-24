@@ -2544,6 +2544,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/annotation/keep_partial_answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Keeps the annotator's unsaved answer on the open sequence, in place of the earlier one.
+         * @description Describe the input for the OpenAPI document; the route's own handler answers.
+         */
+        post: operations["keep_partial_answer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/annotation/lift_field_restriction": {
         parameters: {
             query?: never;
@@ -26771,6 +26791,33 @@ export interface components {
              */
             exception: "AssignmentNoLongerOpen" | "SequenceNoLongerInBatch" | "FrameAlreadyBoxed";
         };
+        /** KeepPartialAnswerInput */
+        KeepPartialAnswerInput: {
+            /**
+             * Annotator
+             * Format: uuid
+             */
+            annotator: string;
+            /**
+             * Assignment
+             * Format: uuid
+             */
+            assignment: string;
+            partial_answer: components["schemas"]["SequenceAnswer"];
+            /**
+             * Sequence
+             * Format: uuid
+             */
+            sequence: string;
+        };
+        /** KeepPartialAnswerRefusal */
+        KeepPartialAnswerRefusal: {
+            /**
+             * Exception
+             * @constant
+             */
+            exception: "AssignmentNoLongerOpen";
+        };
         /** KeepViewInput */
         KeepViewInput: {
             /**
@@ -47908,6 +47955,100 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["JoinTracksRefusal"];
+                };
+            };
+            /** @description The input is not valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InputRefusal"];
+                };
+            };
+            /** @description The result broke its type. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoreFault"];
+                };
+            };
+            /** @description No task built it yet. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotBuiltRefusal"];
+                };
+            };
+            /** @description The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
+        };
+    };
+    keep_partial_answer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KeepPartialAnswerInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The act is outside a role. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleRefusal"];
+                };
+            };
+            /** @description The input names nothing. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnknownIdentifierRefusal"];
+                };
+            };
+            /** @description A condition of the contract forbids the act. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeepPartialAnswerRefusal"];
                 };
             };
             /** @description The input is not valid. */
