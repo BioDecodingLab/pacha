@@ -90,14 +90,30 @@ class OwnStanding:
     in_repair: bool
     last_returned_at: dt.datetime | None
 
-    @property
-    def is_left(self) -> bool:
+    def is_left(self, *, left_open: bool) -> bool:
         """Tell whether the sequence still waits for her answer.
+
+        A sequence that she has not answered waits until every field is Final, since other
+        people's answers may complete it first (UC-02 main.1, V19). One that she answered waits
+        only while she left work open on it: accepting one proposal saves an answer at once,
+        before she has answered the rest, and a correction of a saved answer may stay unsaved too
+        (UC-02 V5.3, V10, E2.1). Such a sequence waits even when every field is Final, because
+        saving a correction may open a field again (UC-02 V10.4).
 
         The answering screen orders the sequences left and her home counts them, so both ask this
         rule and agree (UC-02 main.1, UC-51 main.2).
+
+        Args:
+            left_open: Whether the sequence was open on her screen with work not yet saved.
+
+        Returns:
+            True while she has something to answer on it.
         """
-        return not (self.answered or self.complete or self.in_repair)
+        if self.in_repair:
+            return False
+        if self.answered:
+            return left_open
+        return not self.complete
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,36 +136,55 @@ class SequenceStanding:
 
 
 def sequences_to_answer(
-    standings: Iterable[SequenceStanding], set_aside: Collection[SequenceId]
+    standings: Iterable[SequenceStanding],
+    *,
+    set_aside: Collection[SequenceId],
+    left_open: Mapping[SequenceId, dt.datetime],
 ) -> tuple[SequenceId, ...]:
     """Order the sequences that the annotator still has to answer, the next one first.
 
-    The sequences left are those whose ``OwnStanding.is_left`` holds. The model's least sure
-    sequence comes first, and a sequence without a confidence comes after every sequence with one
-    (UC-02 main.2). The sequences she set aside come next, in the order she set them aside (UC-02
-    V11.2). A sequence that came back from repair during her assignment comes last, in the
-    order it came back, whether or not she kept work on it, so a sequence she set aside after the
-    repair comes before it (UC-02 E1.2). Two sequences that tie on the model's doubt and the
-    camera's time, or that came back together, order by their identifiers, so every read gives the
-    same order.
+    The sequences left are those whose ``OwnStanding.is_left`` holds, and they come in four groups:
+
+    1. The sequence that was open on her screen when her session ended comes first, so she goes on
+       where she stopped, also when she had already accepted a proposal on it or was correcting
+       her saved answer (UC-02 E2.1).
+    2. The sequences without work of hers follow. The model's least sure one leads them, and one
+       without a confidence comes after every one with it (UC-02 main.2).
+    3. The sequences she set aside come next, in the order she set them aside (UC-02 V11.2).
+    4. A sequence that came back from repair during her assignment comes last, in the order it
+       came back, whether or not she kept work on it, so a sequence she set aside after the
+       repair comes before it (UC-02 E1.2). Once she has changed it after its return, it was open
+       on her screen and belongs to the first group.
+
+    Two sequences that tie on the model's doubt and the camera's time, or that came back together,
+    order by their identifiers, so every read gives the same order.
 
     Example: sequences at 0.9, 0.4 and None, with the 0.4 one set aside, come as 0.9, None, 0.4.
-    A fourth sequence at 0.1 that came back from repair comes after all three, and so does a fifth
-    that she had set aside before it went to repair.
+    A fourth sequence at 0.95 that she left open comes before all three. A fifth at 0.1 that came
+    back from repair comes after them, and so does a sixth that she had set aside before it went
+    to repair.
 
     Args:
         standings: Every sequence that the batch holds now.
         set_aside: The sequences she set aside, in the order she set them aside.
+        left_open: When she last changed each sequence that she left open, the latest first.
 
     Returns:
         The sequences left, in the order the screen shows them.
     """
-    left = {s.sequence: s for s in standings if s.own.is_left}
-    came_back = {s.sequence: s.returned_at for s in left.values() if s.returned_at is not None}
-    # A sequence that came back leaves the first two groups even when she set it aside, so it
-    # appears once, at the end (UC-02 E1.2).
+    left = {s.sequence: s for s in standings if s.own.is_left(left_open=s.sequence in left_open)}
+    came_back = {
+        s.sequence: s.returned_at
+        for s in left.values()
+        if s.returned_at is not None
+        and (s.sequence not in left_open or left_open[s.sequence] < s.returned_at)
+    }
+    # A sequence that came back leaves the first three groups even when she kept work on it, so
+    # it appears once, at the end (UC-02 E1.2).
+    opened = [s for s in left_open if s in left and s not in came_back]
+    placed = {*opened, *set_aside, *came_back}
     fresh = sorted(
-        (s for s in left.values() if s.sequence not in set_aside and s.sequence not in came_back),
+        (s for s in left.values() if s.sequence not in placed),
         key=lambda s: (
             s.confidence is None,
             s.confidence or 0.0,
@@ -159,6 +194,7 @@ def sequences_to_answer(
     )
     returned = sorted(came_back, key=lambda sequence: (came_back[sequence], str(sequence)))
     return (
+        *opened,
         *(s.sequence for s in fresh),
         *(sequence for sequence in set_aside if sequence in left and sequence not in came_back),
         *returned,

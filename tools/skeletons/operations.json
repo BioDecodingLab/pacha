@@ -6135,6 +6135,29 @@
   ],
   "returns": "None"
  },
+ "keep_partial_answer": {
+  "module": "annotation",
+  "service": "Annotation",
+  "params": [
+   [
+    "annotator",
+    "pacha.shared_kernel.identifiers.PersonId"
+   ],
+   [
+    "assignment",
+    "pacha.shared_kernel.identifiers.AssignmentId"
+   ],
+   [
+    "sequence",
+    "pacha.shared_kernel.identifiers.SequenceId"
+   ],
+   [
+    "partial_answer",
+    "pacha.shared_kernel.dtos.SequenceAnswer"
+   ]
+  ],
+  "returns": "None"
+ },
  "keep_view": {
   "module": "publication",
   "service": "Publication",

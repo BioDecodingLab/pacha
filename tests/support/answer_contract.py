@@ -1,4 +1,6 @@
-"""The contract bindings of record_sequence_answers, set_aside_sequence and end_batch.
+"""The contract bindings of an annotator's commands on one sequence of her batch.
+
+The commands are record_sequence_answers, set_aside_sequence, keep_partial_answer and end_batch.
 
 The world is a batch of one sequence that an annotator took (tests/support/answers.py). Each
 exception clause breaks one condition of the contract and leaves the others true, and each
@@ -33,7 +35,7 @@ _SPAN: Final = BehaviourSpanView(
 
 @dataclass
 class AnswerBinding:
-    """Arranges and reads the clauses of the three commands of an annotator's sequence.
+    """Arranges and reads the clauses of the four commands of an annotator's sequence.
 
     Attributes:
         scene: The taken batch.
@@ -88,7 +90,7 @@ class AnswerBinding:
             "assignment": scene.assignment,
             "sequence": scene.sequence,
         }
-        if self.operation == "set_aside_sequence":
+        if self.operation in {"set_aside_sequence", "keep_partial_answer"}:
             arguments["partial_answer"] = self.answer
         else:
             arguments["answer"] = self.answer

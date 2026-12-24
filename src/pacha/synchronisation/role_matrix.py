@@ -392,6 +392,7 @@ ROLE_MATRIX: Final = RoleMatrix(
             "import_external_model": (_ML_PRACTITIONER,),
             "join_deployment_group": (_COORDINATOR,),
             "join_tracks": (_ANNOTATOR,),
+            "keep_partial_answer": (_ANNOTATOR,),
             "keep_view": (_EXPERT,),
             "lift_field_restriction": (_COORDINATOR,),
             "lift_not_public_mark": (_COORDINATOR,),

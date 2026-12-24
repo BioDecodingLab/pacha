@@ -613,10 +613,23 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         "unsaved_answer",
         _UNSAVED_WORK,
         (
-            required("annotator", "TEXT", "PersonId: who set the sequence aside"),
-            required("sequence", "TEXT", "SequenceId: the sequence set aside"),
+            required("annotator", "TEXT", "PersonId: whose work it is"),
+            required("sequence", "TEXT", "SequenceId: the sequence set aside or left open"),
             required("answer", "TEXT", "JSON: her SequenceAnswer so far"),
             required("place", "INTEGER", "int: the order in which the work was kept, from 1"),
+            # The next session opens first the sequence that she left open, and a sequence set
+            # aside waits for the end of the batch, so the row tells the two apart (UC-02 E2, V11).
+            # The assignment keeps the work out of a later one on the same batch (UC-02 E4).
+            optional(
+                "left_open_in",
+                "TEXT",
+                "AssignmentId: where she left it open; none once she set it aside",
+            ),
+            optional(
+                "left_open_at",
+                "TEXT",
+                "DateTime: her last change while it was open; none once she set it aside",
+            ),
         ),
         key=("annotator", "sequence"),
     ),

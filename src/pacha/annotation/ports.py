@@ -115,6 +115,39 @@ class LocalWorkStore(Protocol):
             partial_answer: Her answers so far (UC-02 V11.2).
         """
 
+    def keep_open_answers(
+        self,
+        annotator: PersonId,
+        assignment: AssignmentId,
+        partial_answer: SequenceAnswer,
+        changed_at: dt.datetime,
+    ) -> None:
+        """Keep an annotator's answers on the sequence open on her screen, in place of earlier ones.
+
+        The sequence counts as left open from then on, so the next session gives it first, until
+        she saves it or sets it aside (UC-02 E2.1). The work belongs to the assignment alone.
+
+        Steps that call it: keep_partial_answer, whose contract has no sequence diagram.
+
+        Args:
+            annotator: The annotator.
+            assignment: The assignment in which she works on the sequence.
+            partial_answer: Her answers so far, which name the sequence.
+            changed_at: When she made the change, by the trusted time.
+        """
+
+    def drop_answers(self, annotator: PersonId, sequence: SequenceId) -> None:
+        """Drop the answers that an annotator kept on a sequence, set aside or left open.
+
+        A sequence with no kept answer changes nothing.
+
+        Steps that call it: record_sequence_answers, once her saved answer is on disk (UC-02 E2).
+
+        Args:
+            annotator: The annotator.
+            sequence: The sequence.
+        """
+
     def drop_proposal(self, coordinator: PersonId, lock: PartitionLockId) -> None:
         """Drop what this computer keeps of a partition's proposal once she abandons it.
 
@@ -139,7 +172,7 @@ class LocalWorkStore(Protocol):
         """
 
     def open_work(self, assignment: AssignmentId) -> LocalWork:
-        """Give the work that the holder of an assignment set aside on its sequences and fields.
+        """Give the unsaved work of an assignment's holder on its sequences and fields.
 
         Steps that call it: get_hand_back_preview 4.
 
@@ -147,7 +180,9 @@ class LocalWorkStore(Protocol):
             assignment: The assignment.
 
         Returns:
-            Her kept work on what the assignment holds now; empty when she kept none.
+            Her kept work on what the assignment holds now; empty when she kept none. A sequence
+            that she left open in another assignment stays out, since the closing of that
+            assignment lost the work (UC-02 E4, E9, UC-05).
         """
 
     def keep_batch_size(self, coordinator: PersonId, kind: BatchKind, size: int) -> None:

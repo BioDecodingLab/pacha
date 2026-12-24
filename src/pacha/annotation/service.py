@@ -995,6 +995,23 @@ def _refuse_answer_of_another_sequence(answer: SequenceAnswer, sequence: Sequenc
         raise InvalidInputError(_ANSWER_INPUT, message)
 
 
+def _refuse_closed_assignment(a_assignment: BatchAssignment) -> None:
+    """Refuse an annotator's act on a batch that is no longer hers to answer.
+
+    A coordinator replaces her or cancels the batch on another computer, or she hands the batch
+    back there, while she works (UC-02 E4, E9, E13).
+
+    Args:
+        a_assignment: Her assignment.
+
+    Raises:
+        AssignmentNoLongerOpen: When the assignment closed or its batch was cancelled.
+    """
+    if not a_assignment.is_open():
+        message = f"assignment {a_assignment.id} was closed, or its batch was cancelled"
+        raise AssignmentNoLongerOpen(message)
+
+
 class _Compared(NamedTuple):
     """One answer of the person, with the field it answers and the leading answer of the others."""
 
@@ -1217,7 +1234,7 @@ def _doubt_cause(
 
 # pylint: disable-next=too-many-public-methods,too-many-instance-attributes  # The design gives each method, and the module needs each outside part.
 class Annotation:
-    """Runs the 228 operations of the catalog that Annotation owns.
+    """Runs the 229 operations of the catalog that Annotation owns.
 
     Each public method is one operation of the operations catalog, with the catalog's signature and
     the design contract in its docstring; the local API gives each operation an address of its own
@@ -5002,9 +5019,10 @@ class Annotation:
         Returns:
             Each field of the result and the data it comes from:
             answered: the sequences of the assignment on which she has an answer, computed.
-            open_sequence: the sequence open in her window; local interface state outside the
-                conceptual model.
-            set_aside: the sequences she set aside; local interface state.
+            open_sequence: the sequence she left open, whose work keep_partial_answer kept last;
+                local interface state outside the conceptual model.
+            set_aside: the sequences she set aside, after any that she left open earlier; local
+                interface state.
             open_field: the field open in her window for a review assignment; local interface state.
             set_aside_fields: the fields she set aside in a review assignment; local interface
                 state.
@@ -5033,12 +5051,15 @@ class Annotation:
             raise AssignmentNoLongerOpen(message)
         mine = assignment_reports.AssignmentReads(self._own.connection).answers_of(assignment)
         work = self._work.open_work(assignment)
+        # The preview has room for one open sequence, and the hand-back also loses the work on any
+        # sequence that she left open before it, so those come first among the ones set aside.
+        left_before = tuple(work.left_open)[1:]
         return HandBackPreview(
             answered=assignment_reports.sequences_answered(
                 mine, review=a_assignment.kind is not AssignmentKind.ANNOTATION
             ),
             open_sequence=work.open_sequence,
-            set_aside=work.set_aside,
+            set_aside=(*left_before, *work.set_aside),
             open_field=work.open_field,
             set_aside_fields=work.set_aside_fields,
             outbox_warning=assignment_reports.waits_in_the_outbox(mine),
@@ -5779,10 +5800,12 @@ class Annotation:
     ) -> SequenceToAnswer | None:
         """Returns the next sequence of the assignment that the annotator has to answer.
 
-        It is the first sequence left for her whose media are on this computer, or else the first
-        one left, whose missing media the screen shows. It is None once nothing is left.
+        The sequence whose partial answer she kept with keep_partial_answer comes first, with her
+        kept answers in its tracks, so that an interrupted session goes on where it stopped. The
+        result is the first sequence left for her whose media are on this computer, or else the
+        first one left, whose missing media the screen shows. It is None once nothing is left.
 
-        Use-case steps: UC-02 main.1, UC-02 V11.1, UC-02 E1.2, UC-02 E3.1, UC-02 E11.1.
+        Use-case steps: UC-02 main.1, UC-02 V11.1, UC-02 E1.2, UC-02 E2.1, UC-02 E3.1, UC-02 E11.1.
 
         Args:
             annotator: A person with this identifier exists in the organisation (UC-02 pre).
@@ -7380,6 +7403,46 @@ class Annotation:
             )
         )
         self._outbox.append(*records)
+
+    def keep_partial_answer(
+        self,
+        annotator: PersonId,
+        assignment: AssignmentId,
+        sequence: SequenceId,
+        partial_answer: SequenceAnswer,
+    ) -> None:
+        """Keeps the annotator's unsaved answer on the open sequence, in place of the earlier one.
+
+        The work stays on her computer, so an interruption loses at most her last change. Use-case
+        steps: UC-02 E2.1.
+
+        Preconditions:
+            P5: She holds the assignment (UC-02 pre).
+
+        Effects outside PACHA's files:
+            Keeps her answers so far on this computer, in place of the earlier ones on the sequence,
+            without saving them as her answer and without setting the sequence aside (UC-02 E2.1,
+            D-577, D-1050).
+
+        Args:
+            annotator: A person with this identifier exists in the organisation (UC-02 pre).
+            assignment: An assignment with this identifier exists in Annotation's store (UC-02
+                E2.1).
+            sequence: A sequence with this identifier exists, read through the Media view (UC-02
+                E2.1).
+            partial_answer: Every track, field and value that the partial answer names exists, and
+                every track belongs to the sequence (UC-02 E2.1). Its time_on_screen is the time
+                that the sequence was on her screen so far, which excludes an interruption.
+
+        Raises:
+            AssignmentNoLongerOpen: Her assignment is Reassigned, Handed back or Cancelled, or its
+                batch is Cancelled (UC-02 E4, UC-02 E9, UC-02 E13).
+        """
+        _refuse_answer_of_another_sequence(partial_answer, sequence)
+        _refuse_closed_assignment(self._find_assignment(assignment))
+        # An answer becomes a record only when she saves it, so the command writes none, not even
+        # the opening of her assignment, which her first save or set-aside records (D-1050).
+        self._work.keep_open_answers(annotator, assignment, partial_answer, self._clock.now())
 
     def lift_field_restriction(self, coordinator: PersonId, field: ObservationFieldId) -> None:
         """Lifts the restriction of a field so that every member reads it.
@@ -10919,9 +10982,7 @@ class Annotation:
         # writes nothing. The room comes last, because it belongs to the computer and the
         # contract's own exceptions say more to her (D-593).
         a_assignment = self._find_assignment(assignment)
-        if not a_assignment.is_open():
-            message = f"assignment {assignment} was closed, or its batch was cancelled"
-            raise AssignmentNoLongerOpen(message)
+        _refuse_closed_assignment(a_assignment)
         if not a_assignment.holds_sequence(sequence):
             message = f"a coordinator freed sequence {sequence} from the batch"
             raise SequenceNoLongerInBatch(message)
@@ -10945,6 +11006,9 @@ class Annotation:
             a_assignment.open(made_at)
             records.append(self._change_record(a_assignment, annotator, made_at))
         self._outbox.append(*records)
+        # Her saved answer takes the place of the work kept before it. The work goes only once
+        # the records are on disk, so an interruption between the two loses nothing (UC-02 E2).
+        self._work.drop_answers(annotator, sequence)
 
     def reject_threat_category_proposal(
         self, coordinator: PersonId, threat_category_proposal: ThreatCategoryProposalId, reason: str
@@ -11327,9 +11391,7 @@ class Annotation:
                 batch is Cancelled (UC-02 E4, UC-02 E9, UC-02 E13).
         """
         a_assignment = self._find_assignment(assignment)
-        if not a_assignment.is_open():
-            message = f"assignment {assignment} was closed, or its batch was cancelled"
-            raise AssignmentNoLongerOpen(message)
+        _refuse_closed_assignment(a_assignment)
         if a_assignment.opened_at is None:
             made_at = self._clock.now()
             a_assignment.open(made_at)
@@ -13028,17 +13090,21 @@ class Annotation:
     def _left_for(
         self, a_assignment: BatchAssignment, annotator: PersonId
     ) -> tuple[SequenceId, ...]:
-        """Give the sequences left for the holder, the next one first (UC-02 main.1, V11.2)."""
+        """Give the sequences left for the holder, the next first (UC-02 main.1, V11.2, E2.1)."""
         work = self._need(self._work, "the unsaved work").open_work(a_assignment.id)
-        return sequences_to_answer(self._standings(a_assignment, annotator), work.set_aside)
+        return sequences_to_answer(
+            self._standings(a_assignment, annotator),
+            set_aside=work.set_aside,
+            left_open=work.left_open,
+        )
 
     def _to_answer(
         self, a_assignment: BatchAssignment, annotator: PersonId, sequence: SequenceId, left: int
     ) -> SequenceToAnswer:
         """Build what the screen shows of the next sequence (UC-02 main.2).
 
-        Her tracks carry the work she set aside on the sequence, as she left it, or else her
-        Current answers (UC-02 V11.2, V10.2).
+        Her tracks carry the work she kept on the sequence, as she left it, or else her Current
+        answers (UC-02 V11.2, E2.1, V10.2).
         """
         given = self._her_track_answers(a_assignment, annotator, sequence)
         media = tuple(self._need(self._media, "the media view").get_media(sequence))
@@ -13072,10 +13138,10 @@ class Annotation:
     def _her_track_answers(
         self, a_assignment: BatchAssignment, annotator: PersonId, sequence: SequenceId
     ) -> dict[TrackId, TrackAnswer]:
-        """Give the answers that her screen shows on each animal (UC-02 V11.2, V10.2).
+        """Give the answers that her screen shows on each animal (UC-02 V11.2, E2.1, V10.2).
 
-        The work she set aside on the sequence comes first, as she left it, and her Current
-        answers otherwise.
+        The unsaved work that she kept on the sequence comes first, as she left it, and her
+        Current answers otherwise.
         """
         kept = self._need(self._work, "the unsaved work").open_work(a_assignment.id).answers
         answer = kept.get(sequence) or self.get_current_answer(annotator, sequence)
@@ -17381,9 +17447,7 @@ class Annotation:
             SequenceNoLongerInBatch: A coordinator freed the sequence from the batch (UC-02 E10).
         """
         a_assignment = self._find_assignment_in(annotator, sequence)
-        if not a_assignment.is_open():
-            message = f"assignment {a_assignment.id} was closed, or its batch was cancelled"
-            raise AssignmentNoLongerOpen(message)
+        _refuse_closed_assignment(a_assignment)
         if not a_assignment.holds_sequence(sequence):
             message = f"a coordinator freed sequence {sequence} from the batch"
             raise SequenceNoLongerInBatch(message)

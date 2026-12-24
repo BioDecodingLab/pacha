@@ -17,7 +17,7 @@ from contextlib import ExitStack
 from pathlib import Path, PurePosixPath
 from typing import Final, Self
 
-from pacha.annotation.adapters import LocalWorkTables
+from pacha.annotation.local_work import LocalWorkTables
 from pacha.desktop_shell.subscriber import DesktopShellSubscriber
 from pacha.local_api.kept_work import AnnotationKeptWork
 from pacha.media import records

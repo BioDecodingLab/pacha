@@ -386,6 +386,7 @@
   "import_external_model": {"roles": ["ML practitioner"], "any_person": false, "source": "contract"},
   "join_deployment_group": {"roles": ["coordinator"], "any_person": false, "source": "contract"},
   "join_tracks": {"roles": ["annotator"], "any_person": false, "source": "contract"},
+  "keep_partial_answer": {"roles": ["annotator"], "any_person": false, "source": "use cases"},
   "keep_view": {"roles": ["expert"], "any_person": false, "source": "contract"},
   "lift_field_restriction": {"roles": ["coordinator"], "any_person": false, "source": "contract"},
   "lift_not_public_mark": {"roles": ["coordinator"], "any_person": false, "source": "contract"},

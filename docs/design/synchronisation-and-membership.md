@@ -396,7 +396,7 @@ PACHA leaves a reserve in the store, room and items that only the files of the s
 |---|---|---|---|
 | Answer or message | `record_answer`, `record_sequence_answers`, `write_message` | Saves; its records wait in the outbox. | [D-594](../decisions.md#phase-2-requirements-september-to-november-2026) |
 | Security or privacy act | `revoke_computer_key`, `disconnect_computer`, `erase_message_text`, `remove_misplaced_copy`, an `update_person` that only removes roles or ends access, a `restrict_observation_field` that blanks the earlier answers | Saves, and the exchange sends it into the reserve. | [D-891](../decisions.md#phase-2-requirements-september-to-november-2026), [D-970](../decisions.md#phase-2-requirements-september-to-november-2026) |
-| Act without a record, and the exchange | `synchronise`, `mark_notices_read`, `cancel_task`, `free_space` | Runs; the exchange itself holds back the records outside the reserve, as the paragraphs below the table say. | [D-594](../decisions.md#phase-2-requirements-september-to-november-2026), [D-891](../decisions.md#phase-2-requirements-september-to-november-2026) |
+| Act without a record, and the exchange | `synchronise`, `mark_notices_read`, `cancel_task`, `free_space`, `keep_partial_answer` | Runs; the exchange itself holds back the records outside the reserve, as the paragraphs below the table say. | [D-594](../decisions.md#phase-2-requirements-september-to-november-2026), [D-891](../decisions.md#phase-2-requirements-september-to-november-2026) |
 | Any other command | `cancel_batch`, `create_person` | Answers 507 `CloudNeeded` and saves nothing. | [D-594](../decisions.md#phase-2-requirements-september-to-november-2026) |
 | Query | Every `get_`, `list_` and `count_` operation | Answers, so reading goes on. | [D-594](../decisions.md#phase-2-requirements-september-to-november-2026) |
 
@@ -1249,7 +1249,7 @@ Annotation's view gives each person's open load, and the port `PersonActivity` n
 
 ## How the window learns who uses PACHA on this computer
 
-Of the catalog's 675 operations, 646 name the person who acts, so the window must know her before it acts. The query `get_signed_in_person()` tells the window, at each start of PACHA (UC-50 V3.1). The query takes no person, since the window does not know her yet; the 28 other operations without a person act before sign-up, for a computer or for the Clock. The planner fixed its form on 26 November 2026 under [D-1114](../decisions.md#how-the-coding-runs).
+Of the catalog's 676 operations, 647 name the person who acts, so the window must know her before it acts. The query `get_signed_in_person()` tells the window, at each start of PACHA (UC-50 V3.1). The query takes no person, since the window does not know her yet; the 28 other operations without a person act before sign-up, for a computer or for the Clock. The planner fixed its form on 26 November 2026 under [D-1114](../decisions.md#how-the-coding-runs).
 
 The query answers None before a founding, and on a computer that joins until an exchange after the sign-up brings the organisation's records. Otherwise the query finds the person in the following steps:
 

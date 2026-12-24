@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from pacha.annotation.adapters import LocalWorkTables
+from pacha.annotation.local_work import LocalWorkTables
 from pacha.desktop_shell.changes import ListChanges
 from pacha.desktop_shell.releases import Releases
 from pacha.desktop_shell.work import ShellWork

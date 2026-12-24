@@ -1596,6 +1596,22 @@
       ]
     },
     {
+      "line": 328,
+      "keyword": "when",
+      "text": "the power goes off before the answer is saved",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "keep_partial_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
       "line": 329,
       "keyword": "when",
       "text": "Nora opens PACHA again",

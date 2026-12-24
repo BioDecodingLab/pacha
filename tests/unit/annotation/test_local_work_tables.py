@@ -19,7 +19,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from pacha.annotation.adapters import LocalWorkTables
+from pacha.annotation.local_work import LocalWorkTables
 from pacha.annotation.subscriber import REBUILT
 from pacha.annotation.tables import open_own_file
 from pacha.shared_kernel.dtos import (
@@ -63,6 +63,8 @@ _ALMA: Final = person("Alma")
 _BRUNA: Final = person("Bruna")
 _CARLA: Final = person("Carla")
 _SPECIES: Final = ObservationFieldId(uuid.UUID(int=7))
+_NOON: Final = dt.datetime(2030, 1, 7, 12, 0, tzinfo=dt.UTC)
+_MINUTE: Final = dt.timedelta(minutes=1)
 _WORK_TABLES: Final = ("unsaved_answer", "unsaved_field_work", "last_batch_size", "closed_guide")
 # Each read is one literal, so that no outside text reaches a statement.
 _WORK_READS: Final = (
@@ -100,9 +102,16 @@ def _assignment(
     holder: PersonId,
     batch: BatchId | None,
     kind: AssignmentKind = AssignmentKind.ANNOTATION,
+    *,
+    issued_at: dt.datetime | None = None,
 ) -> AssignmentId:
-    """Arrange an assignment of the holder, of the batch when one is given."""
-    row = {"holder": holder, "kind": kind, "state": AssignmentState.ISSUED}
+    """Arrange an assignment of the holder, of the batch when one is given.
+
+    Its row was issued when ``issued_at`` says, or before any work without it.
+    """
+    row: dict[str, object] = {"holder": holder, "kind": kind, "state": AssignmentState.ISSUED}
+    if issued_at is not None:
+        row["issued_at"] = issued_at
     assignment = files.arrange(Module.ANNOTATION, "assignment", row)[0]
     if batch is not None:
         link = {"id": assignment, "batch": batch, "covered_sequences": "[]"}
@@ -203,6 +212,77 @@ def test_answers_kept_again_replace_the_earlier_ones_and_move_to_the_end(
     # The sequence returns at the end of the batch as she left it the last time (UC-02 V11.2).
     assert opened.set_aside == (second, first)
     assert opened.answers[first].comment == "a calf behind"
+
+
+def test_a_sequence_is_either_left_open_or_set_aside_as_she_left_it_the_last_time(
+    module_files: ModuleFiles, work: LocalWorkTables
+) -> None:
+    batch = _batch()
+    first, second = _first_and_second()
+    _hold(module_files, batch, first, second)
+    assignment = _assignment(module_files, _ALMA, batch)
+    work.keep_open_answers(_ALMA, assignment, _answer(first), _NOON)
+    work.keep_answers(_ALMA, second, _answer(second))
+    before = work.open_work(assignment)
+
+    work.keep_answers(_ALMA, first, _answer(first))
+    work.keep_open_answers(_ALMA, assignment, _answer(second), _NOON)
+    after = work.open_work(assignment)
+
+    # Setting a sequence aside ends its being left open, and opening it again ends its being set
+    # aside (UC-02 E2, V11).
+    assert (before.open_sequence, before.set_aside) == (first, (second,))
+    assert (after.open_sequence, after.set_aside) == (second, (first,))
+
+
+def test_the_sequences_left_open_come_with_the_time_of_her_last_change_the_latest_first(
+    module_files: ModuleFiles, work: LocalWorkTables
+) -> None:
+    batch = _batch()
+    first, second = _first_and_second()
+    _hold(module_files, batch, first, second)
+    assignment = _assignment(module_files, _ALMA, batch)
+    work.keep_open_answers(_ALMA, assignment, _answer(second), _NOON)
+    work.keep_open_answers(_ALMA, assignment, _answer(first), _NOON + _MINUTE)
+
+    work.keep_open_answers(_ALMA, assignment, _answer(second), _NOON + 2 * _MINUTE)
+    opened = work.open_work(assignment)
+
+    assert list(opened.left_open.items()) == [
+        (second, _NOON + 2 * _MINUTE),
+        (first, _NOON + _MINUTE),
+    ]
+
+
+def test_work_left_open_comes_back_when_a_slow_clock_dated_it_before_the_issue(
+    module_files: ModuleFiles, work: LocalWorkTables
+) -> None:
+    # PACHA started offline after a power cut had set the computer's clock back, so her change
+    # carries a time before the issue of the assignment in which she made it (D-371, UC-02 E2.1).
+    batch, sequence = _batch(), _sequence()
+    _hold(module_files, batch, sequence)
+    assignment = _assignment(module_files, _ALMA, batch, issued_at=_NOON)
+
+    work.keep_open_answers(_ALMA, assignment, _answer(sequence), _NOON - _MINUTE)
+    opened = work.open_work(assignment)
+
+    assert opened.answers == {sequence: _answer(sequence)}
+    assert opened.left_open == {sequence: _NOON - _MINUTE}
+
+
+def test_work_left_open_in_an_earlier_assignment_on_the_same_batch_is_lost(
+    module_files: ModuleFiles, work: LocalWorkTables
+) -> None:
+    # Her earlier assignment closed while the sequence was open, and that closing lost the work,
+    # although a fast clock dated it after the issue of the second assignment (UC-02 E4, D-371).
+    batch, sequence = _batch(), _sequence()
+    _hold(module_files, batch, sequence)
+    earlier = _assignment(module_files, _ALMA, batch, issued_at=_NOON - _MINUTE)
+    work.keep_open_answers(_ALMA, earlier, _answer(sequence), _NOON + _MINUTE)
+
+    taken_again = work.open_work(_assignment(module_files, _ALMA, batch, issued_at=_NOON))
+
+    assert taken_again.answers == {}
 
 
 def test_an_assignment_opens_no_work_of_another_person_or_of_a_sequence_its_batch_does_not_hold(
@@ -345,7 +425,7 @@ def test_dropping_the_tracks_keeps_the_rest_of_her_work_on_the_sequence(
     doubtful = _review_fields(module_files, review_batch, cleared)[0]
     hers, bruna = _assignment(module_files, _ALMA, batch), _assignment(module_files, _BRUNA, batch)
     reviewing = _review(module_files, _ALMA, review_batch)
-    work.keep_answers(_ALMA, cleared, _answer(cleared, tracks=2, comment="two deer"))
+    work.keep_open_answers(_ALMA, hers, _answer(cleared, tracks=2, comment="two deer"), _NOON)
     work.keep_answers(_ALMA, untouched, _answer(untouched, tracks=1))
     reviewed = _work(tracks=2)
     work.keep_work(_ALMA, doubtful, reviewed)
@@ -353,11 +433,16 @@ def test_dropping_the_tracks_keeps_the_rest_of_her_work_on_the_sequence(
 
     work.drop_tracks(_ALMA, cleared)
     opened = work.open_work(hers)
+    taken_again = work.open_work(_assignment(module_files, _ALMA, batch))
 
     # The detector's tracks stay recorded, and her kept answer on the sequence loses its answers
     # on tracks (UC-02 V6.1). Clearing the proposals is an act of her annotation batch, so her work
     # on a field that her review batch holds keeps its tracks (UC-16 V5.1).
     assert opened.answers[cleared] == _answer(cleared, comment="two deer")
+    # The sequence is still open on her screen, so the next session gives it first (UC-02 E2.1).
+    assert opened.left_open == {cleared: _NOON}
+    # It stays open in this assignment alone, so a later one on the batch does not show it (E4).
+    assert list(taken_again.answers) == [untouched]
     assert len(opened.answers[untouched].track_answers) == 1
     assert work.open_work(reviewing).fields == {doubtful: reviewed}
     assert len(work.open_work(bruna).answers[cleared].track_answers) == 1

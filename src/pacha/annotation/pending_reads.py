@@ -32,6 +32,7 @@ from pacha.annotation.conversation_reads import ConversationRows
 from pacha.annotation.distribution import silent_since
 from pacha.annotation.distribution_reads import AssignmentReading, DistributionReads
 from pacha.annotation.domain import may_answer
+from pacha.annotation.local_work import read_open_work
 from pacha.annotation.review_reads import ReviewReads
 from pacha.annotation.reviewing import HeldRow, end_of_limit, left_for_her
 from pacha.annotation.standing_reads import StandingReads
@@ -131,7 +132,11 @@ class PendingReads:
             standings = StandingReads(
                 self._connection, self._reader.person, batches.asked_fields(held.batch)
             )
-            left = sum(standings.of(each).is_left for each in batches.held_sequences(held.batch))
+            left_open = read_open_work(self._connection, held.assignment).left_open
+            left = sum(
+                standings.of(each).is_left(left_open=each in left_open)
+                for each in batches.held_sequences(held.batch)
+            )
             items += self._batch(PendingItemKind.BATCH_SEQUENCES_LEFT, held, left)
         return items
 

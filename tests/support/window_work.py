@@ -1,6 +1,7 @@
-"""A work store that knows what the window shows, which only the window can tell (UC-05 main.1)."""
+"""A work store with one sequence left open and the field that only the window knows (UC-05)."""
 
 import datetime as dt
+from typing import Final
 
 from pacha.annotation.domain import LocalWork
 from pacha.shared_kernel.dtos import SequenceAnswer
@@ -11,6 +12,9 @@ from pacha.shared_kernel.identifiers import (
     SequenceId,
 )
 from tests.support.annotation import FakeWork
+
+_LEFT_AT: Final = dt.datetime(2030, 1, 7, 10, 0, tzinfo=dt.UTC)
+"""When the holder last changed the open sequence; the hand-back preview does not read it."""
 
 
 class WindowWork(FakeWork):
@@ -70,6 +74,6 @@ class WindowWork(FakeWork):
         return LocalWork(
             answers=kept.answers,
             fields=kept.fields,
-            open_sequence=self.open_sequence,
+            left_open={} if self.open_sequence is None else {self.open_sequence: _LEFT_AT},
             open_field=self.open_field,
         )

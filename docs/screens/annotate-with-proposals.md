@@ -128,7 +128,7 @@ Each row is a refinement that [D-1117](../decisions.md#how-the-coding-runs) allo
 
 The planner may decide each of the following points ([D-1114](../decisions.md#how-the-coding-runs)):
 
-- An accepted value makes the core count the sequence as answered. If she then presses «Luego», the sequence does not come back and PACHA never asks her the other fields, against UC-02 V11.2 and E7; the core needs a task for it.
+- An accepted value makes the core count the sequence as answered. If she then presses «Luego», the sequence does not come back and PACHA never asks her the other fields, against UC-02 V11.2 and E7; the core needs a task for it. The same happens when she sends such a sequence to repair and it comes back (UC-02 E1.2).
 - For the same reason, the screen then reads only the tracks of that sequence, so the proposals of a later stage do not show.
 - `accept_proposals` records on a Done field, on a field that waits for her species and on a field that the batch does not ask. The window narrows its calls, and the rule may belong in the core.
 - The running core answers `get_preparation_progress` with 501 until a task builds `InferenceRunView.stages_of`. Until then the screen shows no preparation and cannot hold the save.

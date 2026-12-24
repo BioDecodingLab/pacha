@@ -9,7 +9,7 @@ their other readings (D-1056, D-1057; docs/design/media.md, RP4 to RP6).
 import datetime as dt
 from typing import Protocol
 
-from pacha.annotation.adapters import LocalWorkTables
+from pacha.annotation.local_work import LocalWorkTables
 from pacha.shared_kernel.dtos import IndividualAnswer, SequenceAnswer, UnsavedWork
 from pacha.shared_kernel.identifiers import FieldOfASequenceId, PersonId, SequenceId, TrackId
 

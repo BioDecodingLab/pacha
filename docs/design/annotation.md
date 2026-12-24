@@ -4,7 +4,7 @@
 
 ## Overview
 
-Annotation, module BC1, hands out batches of sequences, records the answers of annotators and experts, and derives the state of each field with the consensus rule. The module is an event-sourced domain model with CQRS: every answer is a record, and SQLite read models answer the queries ([D-1050](../decisions.md#technology-of-the-modules)). The consensus vote is a Rust loop, so each rule exists once ([D-1046](../decisions.md#technology-of-the-modules)), and it adds whole millionths of a point, so every computer reaches the same total ([D-1044](../decisions.md#technology-of-the-modules)). The design has two files, BC1a and BC1b, because of the module's size, and this page merges them. The page holds 80 design classes, the services and stores, the path of one command and one query, and 228 operations by use case.
+Annotation, module BC1, hands out batches of sequences, records the answers of annotators and experts, and derives the state of each field with the consensus rule. The module is an event-sourced domain model with CQRS: every answer is a record, and SQLite read models answer the queries ([D-1050](../decisions.md#technology-of-the-modules)). The consensus vote is a Rust loop, so each rule exists once ([D-1046](../decisions.md#technology-of-the-modules)), and it adds whole millionths of a point, so every computer reaches the same total ([D-1044](../decisions.md#technology-of-the-modules)). The design has two files, BC1a and BC1b, because of the module's size, and this page merges them. The page holds 80 design classes, the services and stores, the path of one command and one query, and 229 operations by use case.
 
 [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) makes a saved record the event, and [D-1085](../decisions.md#design-points-fixed-before-the-code) and [D-1095](../decisions.md#design-points-fixed-before-the-code) make every computer draw the same random check. [D-1098](../decisions.md#design-points-fixed-before-the-code) gives Annotation's subscriber the default rule and fields of a new organisation. The three partition commands lock a level, create batches and end the lock, and a lock holds until 10 minutes after its holder's computer last answered ([D-904](../decisions.md#phase-2-requirements-september-to-november-2026)). A take writes one assignment record, which counts only if it is among the first that the batch's limit allows ([D-370](../decisions.md#records-and-trust)). The subscriber judges each field again with the consensus rule after every answer, flag and rule version that arrives, so every computer derives the same states ([D-694](../decisions.md#phase-2-requirements-september-to-november-2026)). Beside each field's state, the subscriber keeps the values of a Final field, or the values that the vote puts ahead on a field that is not Final ([D-530](../decisions.md#phase-2-requirements-september-to-november-2026)), so no reader runs the rule again ([D-1046](../decisions.md#technology-of-the-modules)). The rule's cases follow: a species answer counts at its own rank and at every rank above it ([D-293](../decisions.md#phase-2-requirements-september-to-november-2026)), a sensitive species needs experts ([D-741](../decisions.md#consensus-and-review)), a blank has its own weights and the detector's vote ([D-277](../decisions.md#consensus-and-review)), an expert's unknown is a vote ([D-748](../decisions.md#phase-2-requirements-september-to-november-2026)), and the experts of a flag or a sensitive species are waived while the organisation has none ([D-273](../decisions.md#phase-2-requirements-september-to-november-2026)).
 
@@ -459,12 +459,13 @@ For example, Nadia, an annotator, has 40 answers on Final fields of day sequence
 
 ## How an annotator records her answers, sets a sequence aside and ends her batch
 
-The commands `record_sequence_answers`, `set_aside_sequence` and `end_batch` of [UC-02](../use-cases/UC-02.md) are built. Every answer is a record, and the state of a field is never stored ([D-235](../decisions.md#phase-2-requirements-september-to-november-2026)). The following table gives the records of each command:
+The commands `record_sequence_answers`, `set_aside_sequence`, `keep_partial_answer` and `end_batch` of [UC-02](../use-cases/UC-02.md) are built. Every answer is a record, and the state of a field is never stored ([D-235](../decisions.md#phase-2-requirements-september-to-november-2026)). The following table gives the records of each command:
 
 | Command | Records of the act | Rows derived |
 |---|---|---|
 | `record_sequence_answers` | One `FieldOfASequence` per field that a track she answers lacks; one `Answer` per field of each track, with every value she chose; one `BehaviourSpan` per stretch; one `NotPublicMark` per medium where a track whose answer shows a person or a vehicle keeps a box that no waiting move or removal hides ([D-966](../decisions.md#phase-2-requirements-september-to-november-2026)); one `Message` per flag; the assignment's opening, the first time she works it | `field_of_a_sequence`, `observation`, `answer`, `observation_values`, `behaviour_span`, `not_public_mark`, `message`, `assignment` |
 | `set_aside_sequence` | The assignment's opening, the first time; her partial work goes to `LocalWorkStore` only ([UC-02 V11.2](../use-cases/UC-02.md)) | `assignment` |
+| `keep_partial_answer` | None; her partial work goes to `LocalWorkStore` only ([UC-02 E2](../use-cases/UC-02.md)) | None |
 | `end_batch` | The assignment's completion, which makes it Complete | `assignment` |
 
 The service checks the answer in the order of the sequence diagram, and each refusal writes nothing. The following table gives the checks:
@@ -498,6 +499,32 @@ The code decides the following points that the design leaves open. The planner m
 | Track of an answer | The class diagram's query `trackId()` is the attribute `Answer.track`, which step 3 of `get_track_answered_with_individual` reads. A method that returns a stored attribute guards no rule (C9 of [D-1066](../decisions.md#rules-of-the-code)). |
 | Unreadable body | Each handler reads the keys of its record's body through a strict Pydantic model. A body without them changes no row and holds back no record behind it, as in the Field register ([D-370](../decisions.md#records-and-trust)). |
 | Scenarios | Flows V2 and V3 of UC-02 call only `record_sequence_answers`, and both pass. V3 runs through `tests/scenario_bindings/annotation/uc_02_ranks.py`. |
+
+### How PACHA keeps the answer that she has not saved
+
+The command `keep_partial_answer` keeps the answers that an annotator has given so far on the open sequence. The window is to call the command after each of her changes (task W5-ASIDE, #628), so a power cut loses at most the last one ([UC-02](../use-cases/UC-02.md) E2, [D-577](../decisions.md#records-and-trust)). The command writes no record, because an answer counts only once she saves it ([D-1050](../decisions.md#technology-of-the-modules)). Her work stays on her computer, in the table `unsaved_answer` of Annotation's file, in place of the work kept before it. The columns `left_open_in` and `left_open_at` tell the two kinds of unsaved work apart: a sequence that she left open carries its assignment and the time of her last change, and a sequence that she set aside carries neither.
+
+The next session gives the sequence that she left open first, with her answers in its tracks, so she goes on where she stopped. For example, she labels one of three Andean guans in a clip, and the power goes off. PACHA opens again on that clip with the label in place, although the model is less sure of another sequence.
+
+The planner added the command to the catalog, and the code decides the following points that its contract leaves open. The planner may reopen each ([D-1114](../decisions.md#how-the-coding-runs)):
+
+| Point | What the code does |
+|---|---|
+| What ends it | `record_sequence_answers` drops the kept work once her records are on the disk, so an interruption between the two loses nothing. `set_aside_sequence` empties both columns, and the sequence returns at the end of the batch ([UC-02](../use-cases/UC-02.md) V11). |
+| Several sequences | Two sequences hold unsaved work after she leaves one half-done to correct an earlier answer ([UC-02](../use-cases/UC-02.md) V10). `get_next_sequence` gives the sequences left open before any other, the one she changed last first. |
+| A sequence that she already answered | An accepted proposal saves an answer at once ([UC-02](../use-cases/UC-02.md) V5), and a correction follows a saved answer (V10). A sequence left open comes back first in both cases, and her home counts it among those left ([UC-51](../use-cases/UC-51.md)). |
+| A sequence whose asked fields are all Final | The sequence comes back only if she had answered it, because saving a correction may open a field again ([UC-02](../use-cases/UC-02.md) V10.4). The rest of her work after an accepted value comes back by the same rule, although [UC-02](../use-cases/UC-02.md) V19 drops her unsaved work once other people's answers complete the sequence. |
+| An answered sequence that she sets aside or sends to repair | The sequence does not come back, against [UC-02](../use-cases/UC-02.md) V11.2 and E1.2, because both acts keep her work as set aside and only work left open keeps an answered sequence waiting. The planner still has to decide the two cases together, an [open point of the screen](../screens/annotate-with-proposals.md#open-points). |
+| Repair | A sequence that went to repair with unsaved work on it returns at the end of the batch ([UC-02](../use-cases/UC-02.md) E1.2), except an answered one that she sent there herself. Once she changes the sequence after its return, the sequence counts as left open and comes first. |
+| A closed assignment | The command refuses her work with `AssignmentNoLongerOpen`, and the work she left open is lost ([UC-02](../use-cases/UC-02.md) E4, E9 and E13). The kept row names its assignment, so the lost work stays out when she takes the same batch again. |
+| An assignment that a freeing completes | The freeing reads the records alone ([UC-02](../use-cases/UC-02.md) E10), so it completes her assignment while her computer holds work open on a sequence that she answered. `get_next_sequence` then still gives that sequence, and the notice counts it as left, although nothing should be left on a Complete assignment ([UC-02](../use-cases/UC-02.md) V19.1, V10.5). |
+| A sequence that her batch freed as complete | Only a batch whose [asked fields changed](#how-open-batches-follow-their-fields) frees such a sequence. Her unsaved correction then stays in the file and no query gives it back, against [UC-02](../use-cases/UC-02.md) E2.1. |
+| Another computer | The work left open on this computer comes first, also after she saved a fuller answer on another computer ([UC-02](../use-cases/UC-02.md) E12). The screen then shows the older work, and saving it supersedes the fuller answer. |
+| A wrong clock | The time of her last change decides only whether she changed a sequence after its return from repair. A computer whose clock runs behind may therefore give such a sequence last, and it loses no work ([D-371](../decisions.md#records-and-trust)). |
+| A full cloud store | The command runs while the store is full or refuses writes, because it writes no record ([acts of a full store](synchronisation-and-membership.md#a-refusing-or-full-store-decides-each-act), [D-594](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Hand-back | `get_hand_back_preview` names the sequence that she changed last as the open one. The other sequences left open come first among those set aside, since a hand-back loses the work on each ([D-483](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| The time on screen | The kept answer carries the time that the sequence was on her screen, and an interruption adds nothing to it. `SequenceToAnswer` has no field for that time, nor for her comment, her blank mark or her raised counts, so the window reads back only her answers on tracks. |
+| The word «recovered» | No field of `SequenceToAnswer` says that PACHA recovered work. The window can tell, because the tracks carry answers of hers that `get_current_answer` does not give. |
 
 ## How a field becomes Final
 
@@ -1235,9 +1262,9 @@ The code decides the following points that the design leaves open. The planner m
 |---|---|
 | Kept facts | Annotation keeps one row per counted `CardMedium` record and derives each sequence's repair from its media's rows by time, then by identifier, as [D-371](../decisions.md#records-and-trust) orders two acts. A later record that arrives before an earlier unreadable one therefore still ends the repair, and Media's read model, which keeps the latest record by time, agrees whenever the two times differ ([D-694](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | Whole sequence | Repair sets aside the whole sequence in every batch, the fields of its other animals included, since the model derives `Sequence.inRepair` for the sequence. |
-| End of the batch | `sequence_repair.returned_at` holds the return time. `get_next_sequence` and `get_next_doubtful_field` place last, in the order they came back, a sequence or a review field that came back from repair after her assignment was issued, whether or not she kept work on it ([UC-02](../use-cases/UC-02.md) E1.2, [UC-16](../use-cases/UC-16.md) E1.2). |
+| End of the batch | `sequence_repair.returned_at` holds the return time. `get_next_sequence` and `get_next_doubtful_field` place last, in the order they came back, a sequence or a review field that came back from repair after her assignment was issued, whether or not she had kept work on it by then ([UC-02](../use-cases/UC-02.md) E1.2, [UC-16](../use-cases/UC-16.md) E1.2). |
 | Return before the issue | A return before her assignment was issued, or in the instant of the issue, keeps the place by the model's doubt, and an escalated field counts the issue of its escalation, not that of her review batch. `returned_during` states that boundary once for sequences and review fields. |
-| Kept work | The annotator's unsaved work comes from `LocalWorkStore`, which Media's commands fill. A sequence that came back holding that work appears once, last, although the work also puts it among those she set aside. |
+| Kept work | The annotator's unsaved work comes from `LocalWorkStore`, which `set_aside_sequence`, `keep_partial_answer` and Media's commands fill. A sequence that came back holding that work appears once, last, until she [changes it again](#how-pacha-keeps-the-answer-that-she-has-not-saved). |
 | View in «Papelera» | `send_track_to_repair` writes no record for a view already in «Papelera» ([UC-48](../use-cases/UC-48.md) E8.3), so Annotation sets nothing aside for it. The member's window keeps the animal aside until the coordinator decides. |
 | No return from withdrawal | A later `Sequence` record never brings a withdrawn sequence back, since Media has no act that does. A second withdrawal keeps the time of the first, so a batch whose record arrives later closes at the same time on every computer. |
 
@@ -1646,8 +1673,9 @@ Ten queries of UC-02 read Annotation's own file, and the pure rules live in `ann
 
 | Point | What the code does |
 | --- | --- |
-| Order of the sequences left | The model's least sure sequence comes first, a sequence without a confidence after every one with one, sequences set aside after them in the order she left them, and sequences that came back from repair last, in the order they came back. «Already prepared» has no reading yet, so every held sequence counts. |
-| Sequence left | A held sequence is left while she has no Current answer on it and some asked field is not Final; a discarded answer counts as none ([D-521](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Order of the sequences left | The sequences [left open](#how-pacha-keeps-the-answer-that-she-has-not-saved) come first, and then the others from the model's least sure one to those without a confidence. The sequences set aside follow in the order she left them, and those that came back from repair come last in the order they came back. |
+| Already prepared | «Already prepared» has no reading yet, so every held sequence counts. |
+| Sequence left | A held sequence that she has not answered is left until every asked field is Final, and one that she answered is left only while she [left it open](#how-pacha-keeps-the-answer-that-she-has-not-saved) with unsaved work. A discarded answer counts as none ([D-521](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | Counts at the end | Answered, flagged and blank count each sequence once: a flag wins over a blank, a blank over a plain answer, so 37, 2 and 1 add up to 40. |
 | Consistency rules | A missing asked field is an Error on its track, and a count above the tracks she answers as its species is a Warning: a deer count of 2 beside two tapir tracks warns. The rule «an individual without a species» has no check yet, so a count on a track without a species warns of nothing. |
 | Comment readers | Coordinators, experts and specialists read a comment, never another annotator; a field kept to the coordinators narrows it to them ([D-955](../decisions.md#privacy-and-storage)). |
@@ -2054,7 +2082,7 @@ Fourteen queries of UC-05, UC-06, UC-09, UC-20 and UC-42 read Annotation's own f
 | How an assignment closed | `get_assignment_closing` reads the closing row that counted, whose reason is the hand-back's, the reassignment's or the cancellation's. A Complete assignment has no row, so its `completed_at` answers; an assignment that still works breaks the screen's order and answers 422. |
 | What a hand-back keeps | `get_hand_back_preview` refuses a Complete assignment before a closed one, so a Complete assignment of a cancelled batch says Complete. `answered` counts the sequences with an answer that counts, and the fields for a review batch ([UC-05](../use-cases/UC-05.md) V2). |
 | Warning and reasons | `outbox_warning` holds while an answer of hers has no arrival stamp. «Her time ran out» is listed only for an assignment with a time limit, since only PACHA gives it ([D-511](../decisions.md#phase-2-requirements-september-to-november-2026)). |
-| The window's state | `LocalWork` gains `open_sequence` and `open_field`. No store keeps what the window shows, so the preview names none until the window reports them. |
+| The window's state | `open_sequence` of `LocalWork` is the sequence [left open](#how-pacha-keeps-the-answer-that-she-has-not-saved) that she changed last. No operation keeps the open field of a review, so `open_field` stays empty. |
 | What a hand-back left | `get_hand_back_result` counts the answers that still count, reads the batch's offer as the offer lists do (its flag, and not held off by a media problem), and reads the bytes of the batch on this computer from Media ([D-903](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | The report on work | Reading by person orders by the holder's identifier, and by batch by its code, as the contract says. An assignment is past the notice from the day it reaches the notice's days without an answer, counted from its issue while it has none ([D-519](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | Escalations in the report | An escalation has no batch of its own, so its row names the review batch that its fields left, and its progress counts the fields she answered over those she received. |
@@ -2087,7 +2115,7 @@ Fourteen queries of UC-05, UC-06, UC-09, UC-20 and UC-42 read Annotation's own f
 
 `PendingReads` in `annotation/pending_reads.py` gives a person's home the work that Annotation's file holds for each of her roles ([UC-51](../use-cases/UC-51.md) main.2). The local API asks it over the file opened read-only ([D-1038](../decisions.md#technology-of-the-modules)), and [the Desktop shell's page](desktop-shell.md#what-waits-for-a-person-in-annotations-file) gives each item with its count.
 
-For a batch and for a review batch, the home and the screen that the item opens agree on what is left, because both ask the same reads and rules. `StandingReads` in `annotation/standing_reads.py` reads where a sequence stands for its annotator, and `OwnStanding.is_left` tells whether it still waits for her. `left_for_her` does the same for a doubt of a review batch or of an escalation, and `ConversationRows` reads the doubts and the messages. An escalation may arrive before the record of its field ([D-1091](../decisions.md#design-points-fixed-before-the-code)). `ReviewReads.held_rows` then leaves the field out, so the rest of her work still shows.
+For a batch and for a review batch, the home and the screen that the item opens agree on what is left, because both ask the same reads and rules. `StandingReads` in `annotation/standing_reads.py` reads where a sequence stands for its annotator, `read_open_work` reads the work she left open, and `OwnStanding.is_left` tells whether the sequence still waits for her. `left_for_her` does the same for a doubt of a review batch or of an escalation, and `ConversationRows` reads the doubts and the messages. An escalation may arrive before the record of its field ([D-1091](../decisions.md#design-points-fixed-before-the-code)). `ReviewReads.held_rows` then leaves the field out, so the rest of her work still shows.
 
 The coordinators' count of fields that need another expert reads the mark `needs_another_expert` that the consensus rule leaves on a row ([D-941](../decisions.md#phase-2-requirements-september-to-november-2026)). The count differs from the review queue in the following two cases:
 
@@ -2188,12 +2216,12 @@ sequenceDiagram
 
 ## Operations by use case
 
-The module has 228 operations: 72 commands and 156 queries, 130 of them in BC1a and 98 in BC1b. The following table counts them by use case, and an operation that serves two use cases appears under both:
+The module has 229 operations: 73 commands and 156 queries, 131 of them in BC1a and 98 in BC1b. The following table counts them by use case, and an operation that serves two use cases appears under both:
 
 | Use case | Operations | Commands | Queries | Commands named |
 |---|---|---|---|---|
 | UC-01 Take a batch | 7 | 1 | 6 | `take_batch` |
-| UC-02 Annotate sequence | 32 | 13 | 19 | `accept_proposals`, `clear_proposals`, `close_guide` and 10 more |
+| UC-02 Annotate sequence | 33 | 14 | 19 | `accept_proposals`, `clear_proposals`, `close_guide` and 11 more |
 | UC-05 Hand back a batch | 5 | 2 | 3 | `hand_back_assignment`, `hand_back_overdue_assignments` |
 | UC-06 Partition sequences into batches | 24 | 8 | 16 | `abandon_partition`, `accept_partition`, `cancel_batch` and 5 more |
 | UC-07 Assign batch | 24 | 8 | 16 | `assign_batch`, `cancel_assignment`, `discard_assignment_answers` and 5 more |
@@ -2218,4 +2246,4 @@ The module has 228 operations: 72 commands and 156 queries, 130 of them in BC1a 
 | UC-51 Consult pending work | 1 | 0 | 1 | none |
 | UC-52 Consult sequences | 9 | 2 | 7 | `open_field_answers`, `open_sequence_answers` |
 
-Use case UC-02 holds 32 operations, and UC-06, UC-07 and UC-43 hold 24 each.
+Use case UC-02 holds 33 operations, and UC-06, UC-07 and UC-43 hold 24 each.

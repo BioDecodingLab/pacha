@@ -9,11 +9,11 @@ from pacha.annotation.adapters import ADAPTERS as ANNOTATION_ADAPTERS
 from pacha.annotation.adapters import (
     ConsultViews,
     ExpertsInForceView,
-    LocalWorkTables,
     OwnerViews,
     PartitionViews,
 )
 from pacha.annotation.field_use_views import FieldUseViews
+from pacha.annotation.local_work import LocalWorkTables
 from pacha.annotation.service import Annotation
 from pacha.local_api.composed_module import ComposedModule
 from pacha.local_api.handing_outbox import HandingOutbox

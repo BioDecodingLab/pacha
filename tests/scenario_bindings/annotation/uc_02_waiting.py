@@ -22,9 +22,5 @@ WAITING: Final = {
         " follows clear_proposals"
     ),
     "V12": "a blank answer has no record yet, so record_sequence_answers refuses it",
-    "E2": (
-        "no operation keeps work in progress outside a set-aside, and the next sequence carries"
-        " no mark that PACHA recovered it"
-    ),
 }
 """The reason each other flow waits, by the flow's name."""
