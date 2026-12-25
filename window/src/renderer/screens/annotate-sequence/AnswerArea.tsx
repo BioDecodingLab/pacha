@@ -8,7 +8,16 @@
  * save starts again for each sequence, since the marks and the save belong to one sequence.
  */
 
-import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from 'react';
+import { Tabs } from 'radix-ui';
+import {
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import { CallOutcome } from '../../api/local-api.ts';
 import { useLocalApi } from '../../api/LocalApiContext.tsx';
@@ -17,6 +26,7 @@ import { Button, ButtonVariant } from '../../components/Button.tsx';
 import { blockedNotice, raisedLines, secondLookTexts } from './answer-checks.ts';
 import {
   type AnswerDraft,
+  chooseValue,
   draftOfSavedAnswers,
   EMPTY_DRAFT,
   fieldLine,
@@ -33,6 +43,21 @@ import { COMMENT_TEXTS } from './changes-texts.ts';
 import { CommentBox, type CommentDraft, NO_COMMENT } from './CommentBox.tsx';
 import { type DoubtChoice, DoubtDialog } from './DoubtDialog.tsx';
 import { AnswerPanel } from './AnswerPanel.tsx';
+import {
+  rangedFieldsOf,
+  type BehaviourSpans,
+  type BehaviourStretch,
+  spansOfSaved,
+  valuesOn,
+} from './behaviour-spans.ts';
+import {
+  draftWith,
+  keptSpans,
+  type MarksChange,
+  type MarksPort,
+  marksOf,
+  spansWith,
+} from './track-marks.ts';
 import { CheckNotice } from './CheckNotice.tsx';
 import { saveFailure } from './failure.ts';
 import { PreparingCard } from './Preparing.tsx';
@@ -47,6 +72,7 @@ import {
   raisedOfSavedAnswers,
   type RaisedCounts,
 } from './raised-counts.ts';
+
 import type { RecomputedProposal } from './recompute.ts';
 import { RecomputeStatus } from './RecomputeStatus.tsx';
 import { SavedDialog } from './SavedDialog.tsx';
@@ -54,6 +80,7 @@ import { SecondLookDialog } from './SecondLookDialog.tsx';
 import { answerOfDraft, blankAnswer, type SequenceAnswer as Answer } from './save-answer.ts';
 import { FOOTER_KEYS, type SequenceActions, SequenceFooter } from './SequenceFooter.tsx';
 import type { SequenceToAnswer } from './sequence-view.ts';
+import { TRACK_TEXTS } from './track-texts.ts';
 import { type FieldsRead, useFieldsToAnswer } from './use-fields-to-answer.ts';
 import { useCardActs } from './use-card-acts.ts';
 import { useKeys } from './use-keys.ts';
@@ -79,6 +106,8 @@ export interface PreparationProps {
   readonly behind?: boolean | undefined;
   /** Removes an animal with its track; gives why the core refused (UC-02 V5). */
   readonly onRemoveAnimal?: ((track: string) => Promise<string | undefined>) | undefined;
+  /** Whether an act on boxes still runs, which holds her saves until the core answers. */
+  readonly acting?: boolean | undefined;
   /** Receives what she marked and her fields, from which the stage labels its boxes. */
   readonly onMarked?: ((marked: MarkedSequence) => void) | undefined;
   /** The results of her recomputes of the sequence (UC-02 V16). */
@@ -101,6 +130,8 @@ export interface MarkedSequence {
   readonly draft: AnswerDraft;
   /** The fields that she answers, once they are read. */
   readonly fields: readonly FieldToAnswer[];
+  /** The stretches of behaviour that she marked (UC-02 V13). */
+  readonly spans: BehaviourSpans;
   /** The counts that she raised above the tracks of a species. */
   readonly raised: RaisedCounts;
   /** The values that she accepted from a model, which keep the model's name. */
@@ -113,6 +144,25 @@ export interface MarkedSequence {
   readonly cameraSetup: boolean;
   /** Reads how long the sequence has been on her screen so far, in milliseconds. */
   readonly timeOnScreen: () => number;
+}
+
+/** What the timeline asks of the answer, which this area holds. */
+export interface AnswerHandle extends MarksPort {
+  /**
+   * Adds a behaviour to a track's answer, on a stretch or on the whole track (UC-02 V13). Gives
+   * what it changed, for undo, or nothing when no field offers the value.
+   */
+  readonly markBehaviour: (
+    track: string,
+    value: string,
+    stretch: Omit<BehaviourStretch, 'behaviour'> | undefined,
+  ) => MarksChange | undefined;
+  /** Moves the ends of the behaviour stretch at a place in the track's list (D-299). */
+  readonly moveBehaviour: (
+    track: string,
+    place: number,
+    ends: Omit<BehaviourStretch, 'behaviour'>,
+  ) => MarksChange;
 }
 
 /** What the area needs. */
@@ -132,6 +182,13 @@ export interface AnswerAreaProps extends OtherActions, PreparationProps {
    * where the canvas gives none, such as in a test of the panel alone.
    */
   readonly noticeSlot: HTMLElement | null;
+  /** The marked animals, which the timeline and the panel share where she can change boxes. */
+  readonly picked?: readonly string[] | undefined;
+  readonly onPick?: ((picked: readonly string[]) => void) | undefined;
+  /** The tab «Pistas y cajas», which shows beside «Etiquetar» where she can change boxes. */
+  readonly tracksTab?: ReactNode;
+  /** Receives what the timeline may ask of her answer. */
+  readonly handle?: RefObject<AnswerHandle | null> | undefined;
 }
 
 /**
@@ -155,8 +212,13 @@ export function AnswerArea({
   made,
   recompute,
   refusal,
+  picked,
+  onPick,
+  tracksTab,
+  handle,
   fieldsVersion,
   onRestricted,
+  acting,
   ...actions
 }: AnswerAreaProps): ReactNode {
   const { read, retry } = useFieldsToAnswer(
@@ -190,11 +252,16 @@ export function AnswerArea({
       preparation={preparation}
       unread={unread}
       behind={behind}
+      acting={acting}
       onRemoveAnimal={onRemoveAnimal}
       onMarked={onMarked}
       made={made}
       recompute={recompute}
       refusal={refusal}
+      picked={picked}
+      onPick={onPick}
+      tracksTab={tracksTab}
+      handle={handle}
     />
   );
 }
@@ -212,28 +279,36 @@ function SequenceAnswer({
   preparation,
   unread,
   behind = false,
+  acting = false,
   onRemoveAnimal,
   onMarked,
   made,
   recompute = 'idle',
   refusal,
-}: PreparationProps & {
-  readonly annotator: string;
-  readonly assignment: string;
-  readonly sequence: SequenceToAnswer;
-  readonly read: FieldsRead;
-  readonly onRetry: () => void;
-  readonly actions: OtherActions;
-  readonly scope: RefObject<HTMLElement | null>;
-  readonly onNext: () => void;
-  readonly noticeSlot: HTMLElement | null;
-}): ReactNode {
+  picked: sharedPick,
+  onPick,
+  tracksTab,
+  handle,
+}: PreparationProps &
+  Pick<AnswerAreaProps, 'acting' | 'picked' | 'onPick' | 'tracksTab' | 'handle'> & {
+    readonly annotator: string;
+    readonly assignment: string;
+    readonly sequence: SequenceToAnswer;
+    readonly read: FieldsRead;
+    readonly onRetry: () => void;
+    readonly actions: OtherActions;
+    readonly scope: RefObject<HTMLElement | null>;
+    readonly onNext: () => void;
+    readonly noticeSlot: HTMLElement | null;
+  }): ReactNode {
   const fields: readonly FieldToAnswer[] | undefined =
     read.kind === 'ready' ? read.value : undefined;
   const animals = useMemo(() => sequence.tracks.filter(isAnimal), [sequence.tracks]);
   // The first animal starts selected, once one shows, since the tracks of a sequence still in
   // preparation come later; a person or a vehicle takes no field and is never selected.
-  const [picked, setSelected] = useState<readonly string[] | undefined>(undefined);
+  const [ownPick, setOwnPick] = useState<readonly string[] | undefined>(undefined);
+  const picked = sharedPick ?? ownPick;
+  const setSelected = onPick ?? setOwnPick;
   const selected = useMemo(
     () =>
       picked === undefined
@@ -269,6 +344,9 @@ function SequenceAnswer({
   );
   const raised = editedRaised ?? savedRaised;
   const body = useRef<HTMLDivElement | null>(null);
+  const [editedSpans, setSpans] = useState<BehaviourSpans | undefined>(undefined);
+  const savedSpans = useMemo(() => spansOfSaved(sequence.tracks), [sequence.tracks]);
+  const spans = editedSpans ?? savedSpans;
   const speciesField = fields === undefined ? undefined : speciesFieldOf(fields);
   const groupsOf = (from: AnswerDraft) =>
     speciesField === undefined ? [] : speciesGroups(from, animals, speciesField);
@@ -294,6 +372,7 @@ function SequenceAnswer({
     setBlankProblem(undefined);
     latest.current = next;
     setEdited(next);
+    setSpans((edited) => keptSpans(edited ?? savedSpans, next.draft));
     // A count that the tracks reached, or whose species no animal holds now, is no raise. An
     // answer of the core writes later, so the counts are those of that moment.
     setRaised((earlier) => keepRaised(earlier ?? savedRaised, groupsOf(next.draft)));
@@ -301,6 +380,45 @@ function SequenceAnswer({
   const change = (next: AnswerDraft): void => {
     write({ draft: next, accepted: keepAccepted(latest.current.accepted, next) });
   };
+  useImperativeHandle(handle, () => ({
+    markBehaviour: (track, value, stretch) => {
+      const field = rangedFieldsOf(fields ?? []).find((one) =>
+        one.choices.some((choice) => choice.value === value),
+      );
+      if (field === undefined) {
+        return undefined;
+      }
+      const marked = (draft: AnswerDraft, held: readonly BehaviourStretch[]) => ({
+        [track]: { values: { [field.field]: draft[track]?.[field.field] }, spans: held },
+      });
+      const before = marked(latest.current.draft, spans[track] ?? []);
+      // Choosing a value that she already holds would unmark it.
+      if (!valuesOn(latest.current.draft, track, field.field).includes(value)) {
+        change(chooseValue(latest.current.draft, [track], field, value));
+      }
+      // With no marked stretch she means the whole track, so the value's stretches go (V13.1).
+      const held =
+        stretch === undefined
+          ? (spans[track] ?? []).filter((span) => span.behaviour !== value)
+          : [...(spans[track] ?? []), { behaviour: value, ...stretch }];
+      setSpans((edited) => ({ ...(edited ?? savedSpans), [track]: held }));
+      return { before, after: marked(latest.current.draft, held) };
+    },
+    snapshot: (tracks) => marksOf(latest.current.draft, spans, tracks),
+    restore: (written) => {
+      change(draftWith(latest.current.draft, written));
+      setSpans((edited) => spansWith(edited ?? savedSpans, written));
+    },
+    moveBehaviour: (track, place, ends) => {
+      const held = spans[track] ?? [];
+      const moved = held.map((span, at) => (at === place ? { ...span, ...ends } : span));
+      setSpans((edited) => ({ ...(edited ?? savedSpans), [track]: moved }));
+      const marked = (stretches: readonly BehaviourStretch[]) => ({
+        [track]: { values: {}, spans: stretches },
+      });
+      return { before: marked(held), after: marked(moved) };
+    },
+  }));
   const [previewed, setPreviewed] = useState<string | undefined>(undefined);
   const [doubting, setDoubting] = useState(false);
   // Both stay undefined until her first act on them, as `edited` and `editedRaised` do.
@@ -316,6 +434,7 @@ function SequenceAnswer({
         sequence: sequence.sequence,
         draft,
         fields,
+        spans,
         raised,
         accepted: marks.accepted,
         touched,
@@ -329,6 +448,7 @@ function SequenceAnswer({
     sequence.sequence,
     draft,
     fields,
+    spans,
     raised,
     marks.accepted,
     touched,
@@ -371,9 +491,10 @@ function SequenceAnswer({
   // The footer offers «Luego» and says what it waits for while the sequence is prepared, and
   // where the core refused to say whether it is.
   const pending = preparing || unread === 'refused';
-  // A save before the core answers would leave out what she accepts or removes, and a save
-  // before it says that every stage ended would leave out what a stage still brings.
-  const unready = preparing || unread !== undefined || waiting;
+  // A save before the core answers would leave out what she accepts, removes or changes on the
+  // boxes, and a save before it says that every stage ended would leave out what a stage still
+  // brings.
+  const unready = preparing || unread !== undefined || waiting || acting;
   // While the box of her comment is open, no act saves an answer without it (UC-02 V20).
   const writing = comment.written !== null;
   const held = unready || writing || clearingNow;
@@ -412,6 +533,7 @@ function SequenceAnswer({
       timeOnScreen(),
       raised,
       keepAccepted(marks.accepted, marked),
+      spans,
     );
     if (answer !== undefined) {
       save('done', extras(answer));
@@ -487,7 +609,7 @@ function SequenceAnswer({
     const marked =
       fields === undefined
         ? undefined
-        : answerOfDraft(sequence, fields, draft, timeOnScreen(), raised, marks.accepted);
+        : answerOfDraft(sequence, fields, draft, timeOnScreen(), raised, marks.accepted, spans);
     void setAside(extras(marked ?? { ...blankAnswer(sequence, timeOnScreen()), blank: false }));
   };
   const hasProposals = sequence.proposals.length > 0;
@@ -515,7 +637,7 @@ function SequenceAnswer({
             raised={raised}
             draft={draft}
             accepted={marks.accepted}
-            busy={waiting}
+            busy={waiting || acting}
             problem={problem}
             onAccept={(acceptance) => {
               void accept([acceptance]);
@@ -531,56 +653,79 @@ function SequenceAnswer({
       </>
     );
   };
+  const labelPanel = (
+    <div ref={body} className="annotate__panel-body" tabIndex={-1}>
+      {fields === undefined ? (
+        <FieldsState read={read} onRetry={onRetry} />
+      ) : (
+        <AnswerPanel
+          tabbed={tracksTab !== undefined}
+          lead={lead()}
+          tracks={sequence.tracks}
+          fields={fields}
+          statuses={sequence.fields}
+          preparing={preparing}
+          awaitingTracks={preparation?.stages.some(
+            (stage) => stage.stage === 'Tracker' && !stage.done,
+          )}
+          stagesUnread={unread !== undefined}
+          selected={selected}
+          onSelectedChange={setSelected}
+          draft={draft}
+          onDraftChange={change}
+          raised={raised}
+          onRaisedChange={(next) => {
+            dismiss();
+            setRaised(next);
+          }}
+          setup={
+            withPeople ? (
+              <label className="answer-note change-setup">
+                <input
+                  type="checkbox"
+                  checked={cameraSetup}
+                  onChange={(event) => {
+                    setCameraSetup(event.target.checked);
+                  }}
+                />
+                {COMMENT_TEXTS.cameraSetup}
+              </label>
+            ) : null
+          }
+          extra={
+            <CommentBox
+              annotator={annotator}
+              sequence={sequence.sequence}
+              comment={comment}
+              onChange={setComment}
+            />
+          }
+        />
+      )}
+    </div>
+  );
   return (
     <>
-      <div ref={body} className="annotate__panel-body" tabIndex={-1}>
-        {fields === undefined ? (
-          <FieldsState read={read} onRetry={onRetry} />
-        ) : (
-          <AnswerPanel
-            lead={lead()}
-            tracks={sequence.tracks}
-            fields={fields}
-            statuses={sequence.fields}
-            preparing={preparing}
-            awaitingTracks={preparation?.stages.some(
-              (stage) => stage.stage === 'Tracker' && !stage.done,
-            )}
-            stagesUnread={unread !== undefined}
-            selected={selected}
-            onSelectedChange={setSelected}
-            draft={draft}
-            onDraftChange={change}
-            raised={raised}
-            onRaisedChange={(next) => {
-              dismiss();
-              setRaised(next);
-            }}
-            setup={
-              withPeople ? (
-                <label className="answer-note change-setup">
-                  <input
-                    type="checkbox"
-                    checked={cameraSetup}
-                    onChange={(event) => {
-                      setCameraSetup(event.target.checked);
-                    }}
-                  />
-                  {COMMENT_TEXTS.cameraSetup}
-                </label>
-              ) : null
-            }
-            extra={
-              <CommentBox
-                annotator={annotator}
-                sequence={sequence.sequence}
-                comment={comment}
-                onChange={setComment}
-              />
-            }
-          />
-        )}
-      </div>
+      {tracksTab === undefined ? (
+        labelPanel
+      ) : (
+        <Tabs.Root className="annotate-tabs" defaultValue="label">
+          <Tabs.List className="annotate-tabs__list" aria-label={TRACK_TEXTS.tabs}>
+            <Tabs.Trigger className="annotate-tabs__tab" value="label">
+              {TRACK_TEXTS.labelTab}
+            </Tabs.Trigger>
+            <Tabs.Trigger className="annotate-tabs__tab" value="tracks">
+              {TRACK_TEXTS.tracksTab}
+            </Tabs.Trigger>
+          </Tabs.List>
+          <Tabs.Content className="annotate-tabs__content" value="label" forceMount>
+            {labelPanel}
+          </Tabs.Content>
+          <Tabs.Content className="annotate-tabs__content" value="tracks">
+            <div className="annotate__panel-body">{tracksTab}</div>
+          </Tabs.Content>
+        </Tabs.Root>
+      )}
       <SequenceFooter
         {...actions}
         onDone={done}
@@ -588,7 +733,7 @@ function SequenceAnswer({
         doubtDisabled={nothingToFlag}
         onBlank={blank}
         onLater={pending ? later : actions.onLater}
-        laterDisabled={waiting}
+        laterDisabled={waiting || acting}
         saveDisabled={held}
         fields={
           pending

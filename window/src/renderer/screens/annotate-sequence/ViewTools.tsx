@@ -20,6 +20,9 @@ import { Switch } from '../../components/Switch.tsx';
 import { RECOMPUTE_TEXTS } from './proposal-texts.ts';
 import { signedLabel, type ViewSettings } from './sequence-view.ts';
 import { TEXTS } from './texts.ts';
+import { ToolTip } from './ToolTip.tsx';
+import { TRACK_TEXTS } from './track-texts.ts';
+import { Tool, type TrackEditing } from './use-track-editing.ts';
 
 /** The key that turns the magnifier on and off, as the rail's frame writes it. */
 export const MAGNIFIER_KEY = 'z';
@@ -56,6 +59,62 @@ export interface ViewToolsProps {
   readonly onViewChange: (view: ViewSettings) => void;
   /** The recompute of the proposals; the review screen and a blind batch give none. */
   readonly recompute?: RecomputeTool | undefined;
+  /** Her work on the boxes, which adds the tools of the boxes and the undo. */
+  readonly editing?: TrackEditing | undefined;
+}
+
+// The tools of the pointer, with their keys, in the order of component 462:986.
+const POINTER_TOOLS = [
+  { tool: Tool.Select, key: 'V', icon: 'cursor', text: TRACK_TEXTS.select },
+  { tool: Tool.Draw, key: 'N', icon: 'square', text: TRACK_TEXTS.draw },
+  { tool: Tool.Pan, key: 'H', icon: 'hand', text: TRACK_TEXTS.pan },
+] as const;
+
+function PointerTools({ editing }: { readonly editing: TrackEditing }): ReactNode {
+  return POINTER_TOOLS.map(({ tool, key, icon, text }) => (
+    <ToolTip key={tool} side="right" text={TRACK_TEXTS.tips[tool]}>
+      <button
+        type="button"
+        className="annotate-tools__tool"
+        aria-pressed={editing.tool === tool}
+        aria-keyshortcuts={key}
+        onClick={() => {
+          editing.setTool(tool);
+        }}
+      >
+        <span className="annotate-tools__icon">
+          <Glyph name={icon} />
+        </span>
+        <span className="visually-hidden">{text}</span>
+        <span className="annotate-tools__key" aria-hidden="true">
+          {key}
+        </span>
+      </button>
+    </ToolTip>
+  ));
+}
+
+function UndoTools({ editing }: { readonly editing: TrackEditing }): ReactNode {
+  const acts = [
+    ['undo', 'arrow-counter-clockwise', 'Control+Z', editing.can.undo, editing.undo],
+    ['redo', 'arrow-u-up-left', 'Control+Y', editing.can.redo, editing.redo],
+  ] as const;
+  return acts.map(([name, icon, keys, can, run]) => (
+    <ToolTip key={name} side="right" text={TRACK_TEXTS.tips[name]}>
+      <button
+        type="button"
+        className="annotate-tools__tool annotate-tools__tool--plain"
+        aria-keyshortcuts={keys}
+        disabled={!can || editing.busy}
+        onClick={() => void run()}
+      >
+        <span className="annotate-tools__icon">
+          <Glyph name={icon} />
+        </span>
+        <span className="visually-hidden">{TRACK_TEXTS[name]}</span>
+      </button>
+    </ToolTip>
+  ));
 }
 
 /**
@@ -72,6 +131,7 @@ export function ViewTools({
   view,
   onViewChange,
   recompute,
+  editing,
 }: ViewToolsProps): ReactNode {
   return (
     <Tooltip.Provider delayDuration={300}>
@@ -81,7 +141,8 @@ export function ViewTools({
         aria-label={TEXTS.toolsLabel}
         aria-orientation="vertical"
       >
-        <ToolTip text={TEXTS.magnifierHint}>
+        {editing === undefined ? null : <PointerTools editing={editing} />}
+        <ToolTip side="right" text={TEXTS.magnifierHint}>
           <button
             type="button"
             className="annotate-tools__tool"
@@ -108,7 +169,7 @@ export function ViewTools({
           onViewChange={onViewChange}
         />
         {recompute === undefined ? null : (
-          <ToolTip text={RECOMPUTE_TEXTS.toolHint}>
+          <ToolTip side="right" text={RECOMPUTE_TEXTS.toolHint}>
             <button
               type="button"
               className="annotate-tools__tool"
@@ -126,29 +187,9 @@ export function ViewTools({
             </button>
           </ToolTip>
         )}
+        {editing === undefined ? null : <UndoTools editing={editing} />}
       </div>
     </Tooltip.Provider>
-  );
-}
-
-// Says what a tool is for beside its button, on hover and on keyboard focus alike, since a
-// title attribute never shows to a person who moves with the keyboard (UC-02 step 2).
-function ToolTip({
-  text,
-  children,
-}: {
-  readonly text: string;
-  readonly children: ReactNode;
-}): ReactNode {
-  return (
-    <Tooltip.Root>
-      <Tooltip.Trigger asChild>{children}</Tooltip.Trigger>
-      <Tooltip.Portal>
-        <Tooltip.Content className="tooltip annotate-tools__tip" side="right" sideOffset={8}>
-          {text}
-        </Tooltip.Content>
-      </Tooltip.Portal>
-    </Tooltip.Root>
   );
 }
 
@@ -165,7 +206,7 @@ function BrightnessCard({
 }): ReactNode {
   return (
     <Popover.Root open={open} onOpenChange={onOpenChange}>
-      <ToolTip text={TEXTS.brightnessTip}>
+      <ToolTip side="right" text={TEXTS.brightnessTip}>
         <Popover.Trigger
           className="annotate-tools__tool"
           aria-keyshortcuts={BRIGHTNESS_KEY.toUpperCase()}

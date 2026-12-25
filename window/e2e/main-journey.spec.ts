@@ -265,8 +265,8 @@ async function importTheCard(office: Session, card: string): Promise<void> {
   await expectNoViolation(page);
 }
 
-// The annotator takes the batch, whose sequences another annotator boxed before, since the window
-// draws no box yet.
+// The annotator takes the batch, whose sequences another annotator boxed before, so that the
+// journey walks her answers alone. The journeys of the annotation screen draw boxes.
 async function annotateTheBatch(annotator: Session): Promise<void> {
   const { page, hands } = annotator;
   await synchronise(annotator);

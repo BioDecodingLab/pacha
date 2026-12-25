@@ -36,6 +36,27 @@ const CONTENTS = Object.fromEntries(MEDIA.map((view) => [view.medium, 'AAEC']));
 // testing-library's 1 s (rule 10 of docs/testing.md, D-1119).
 const WALK = 20_000;
 
+// The keys of the boxes and tracks, which stand after the answer's acts on a sequence.
+const BOX_KEYS = [
+  'V · N',
+  'H',
+  '0',
+  'Esc',
+  '← · →',
+  'Shift + ← · →',
+  'Alt + ← · →',
+  'Inicio · Fin',
+  'I · F',
+  'K',
+  'O',
+  'Supr',
+  'Shift + Supr',
+  'L',
+  'S',
+  'U',
+  'T',
+  'Ctrl + Z · Y',
+];
 const CHECK = '/annotation/list_rule_violations';
 const RECORD = '/annotation/record_sequence_answers';
 
@@ -829,6 +850,7 @@ describe('the dialog «Atajos de teclado» lists the keys of the screen (UC-02, 
         'D',
         'B',
         'A',
+        ...BOX_KEYS,
       ]);
       expect(dialog).toHaveAccessibleDescription(SHORTCUT_TEXTS.subtitle);
       expect(within(dialog).getByText(SHORTCUT_TEXTS.keys.done)).toBeVisible();
@@ -863,6 +885,7 @@ describe('the dialog «Atajos de teclado» lists the keys of the screen (UC-02, 
         'D',
         'B',
         'A',
+        ...BOX_KEYS,
       ]);
       await userEvent.keyboard('{Escape}');
       await waitFor(() => {

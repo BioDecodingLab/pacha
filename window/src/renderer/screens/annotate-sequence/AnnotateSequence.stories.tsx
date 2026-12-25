@@ -6,7 +6,7 @@
 
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { type ReactNode, useState } from 'react';
-import { expect, fn, userEvent, waitFor, within } from 'storybook/test';
+import { expect, fireEvent, fn, userEvent, waitFor, within } from 'storybook/test';
 
 import { CallOutcome, type LocalApi } from '../../api/local-api.ts';
 import { AvatarTone } from '../../components/Avatar.tsx';
@@ -64,6 +64,9 @@ import {
   RECOMPUTE_TEXTS,
 } from './proposal-texts.ts';
 import { RecomputeCore, type RecomputeScript } from './recompute-fixtures.ts';
+import { TEXTS } from './texts.ts';
+import { BOXED, BOXED_TRACKS, boxCore, boxView, HER_TRACKS } from './track-fixtures.ts';
+import { TRACK_TEXTS } from './track-texts.ts';
 import clipAddress from './fixtures/clip.webm?inline';
 import dayAddress from './fixtures/day.png?inline';
 import nightAddress from './fixtures/night.png?inline';
@@ -382,7 +385,7 @@ async function answerEveryAnimal(canvasElement: HTMLElement, sex = true): Promis
 // and below 1024 px the frame's main region scrolls the whole screen. A baseline shows each from
 // its head, as frame 46:841 draws it.
 function scrollToTheHead(canvasElement: HTMLElement): void {
-  const panel = within(canvasElement).getByRole('radiogroup', { name: 'Panel de anotación' });
+  const panel = within(canvasElement).getByRole('tablist', { name: TRACK_TEXTS.tabs });
   for (const scroller of [panel.closest('.annotate__panel-body'), panel.closest('main')]) {
     if (scroller !== null) {
       scroller.scrollTop = 0;
@@ -1150,5 +1153,219 @@ export const SentToRepair: Story = {
   },
   play: async ({ canvasElement }) => {
     await within(canvasElement).findByText(/fue a reparación/);
+  },
+};
+
+// The canvas with the first photo open, its boxes drawn and the hands of one annotator on it.
+async function onTheBoxes(canvasElement: HTMLElement) {
+  const canvas = within(canvasElement);
+  const photo = await canvas.findByRole<HTMLImageElement>('img', { name: /^Foto 1 de 3/ });
+  await waitFor(async () => {
+    await expect(photo.naturalWidth).toBeGreaterThan(0);
+  });
+  await canvas.findByRole('region', { name: 'Especie' });
+  const press = async (key: string): Promise<void> => {
+    await fireEvent.keyDown(
+      canvas.getByRole('region', {
+        name: new RegExp(`^${TEXTS.stageLabel('')}`, 'u'),
+      }),
+      { key },
+    );
+  };
+  const goTo = async (index: number): Promise<void> => {
+    const slider = canvas.getByRole('slider', { name: TRACK_TEXTS.position });
+    await fireEvent.change(slider, { target: { value: String(index) } });
+  };
+  // A mark from the third photo back to the first, so the first photo stays on the stage.
+  const markThreePhotos = async (): Promise<void> => {
+    await goTo(2);
+    await press('f');
+    await goTo(0);
+    await press('i');
+  };
+  return { canvas, press, goTo, markThreePhotos };
+}
+
+// The sequence once every box is hers, so the acts on boxes reach them.
+const HERS = { ...BOXED, tracks: [...HER_TRACKS] };
+
+/** The tab «Pistas y cajas» with the box of the chosen animal in pixels (UC-02 V1). */
+export const BoxChosen: Story = {
+  args: { api: boxCore(CONTENTS) },
+  play: async ({ canvasElement }) => {
+    const { canvas } = await onTheBoxes(canvasElement);
+    await userEvent.click(canvas.getByRole('tab', { name: TRACK_TEXTS.tracksTab }));
+    canvas.getByRole('button', { name: /^Caja de Animal 1/ }).focus();
+    await waitFor(() =>
+      expect(canvas.getByRole('group', { name: TRACK_TEXTS.boxBar('Animal 1') })).toBeVisible(),
+    );
+    await expect(canvas.getByText(TRACK_TEXTS.boxTitle)).toBeVisible();
+  },
+};
+
+/** A new box in the middle of a photo of a blind batch, before she places it (UC-02 V17). */
+export const BoxDraft: Story = {
+  args: { api: boxCore(CONTENTS, { ...BOXED, blind: true, tracks: [] }) },
+  play: async ({ canvasElement }) => {
+    const { canvas, press } = await onTheBoxes(canvasElement);
+    await press('Enter');
+    await expect(canvas.getByRole('button', { name: TRACK_TEXTS.draftLabel })).toBeVisible();
+  },
+};
+
+/** A marked stretch of three photos, with its length and its acts (UC-02 V9 and V14). */
+export const BoxStretch: Story = {
+  args: { api: boxCore(CONTENTS) },
+  play: async ({ canvasElement }) => {
+    const { canvas, markThreePhotos } = await onTheBoxes(canvasElement);
+    await markThreePhotos();
+    await expect(canvas.getByRole('group', { name: TRACK_TEXTS.marked })).toBeVisible();
+  },
+};
+
+/** The tapir walks on the whole track and eats during the three photos (UC-02 V13). */
+export const BoxBehaviour: Story = {
+  args: { api: boxCore(CONTENTS) },
+  play: async ({ canvasElement }) => {
+    const { canvas, press, markThreePhotos } = await onTheBoxes(canvasElement);
+    const choose = async (value: string): Promise<void> => {
+      await press('t');
+      await userEvent.click(await within(document.body).findByRole('menuitem', { name: value }));
+    };
+    await choose('Camina');
+    await markThreePhotos();
+    await choose('Come');
+    await expect(canvas.getByRole('list', { name: 'Qué hace: Animal 1' })).toBeVisible();
+  },
+};
+
+/**
+ * «Ya no se ve» from the second photo until she draws the animal again on the clip, which leaves
+ * a hole between two parts of its track (UC-02 V14).
+ */
+export const BoxGone: Story = {
+  args: { api: boxCore(CONTENTS, HERS) },
+  play: async ({ canvasElement }) => {
+    const { canvas, press, goTo } = await onTheBoxes(canvasElement);
+    await goTo(1);
+    await press('o');
+    await expect(await canvas.findByText(/PACHA no sugiere cajas en ese hueco/u)).toBeVisible();
+    await goTo(7);
+    await press('n');
+    await press('Enter');
+    // The new box takes its own keys, so «Enter» goes to it and not to the stage.
+    await fireEvent.keyDown(await canvas.findByRole('button', { name: TRACK_TEXTS.draftLabel }), {
+      key: 'Enter',
+    });
+    await expect(await canvas.findByText(/Dibujaste la caja de Animal 1/u)).toBeVisible();
+    await press('v');
+    await goTo(0);
+    await expect(canvas.getByText(/^ya no se ve foto/u)).toBeVisible();
+  },
+};
+
+/** EdgeTAM follows the second animal from a box that she drew (UC-02 V1). */
+export const BoxFollowing: Story = {
+  args: {
+    api: boxCore(CONTENTS, {
+      ...BOXED,
+      tracks: [
+        required(BOXED_TRACKS[0]),
+        { ...required(BOXED_TRACKS[1]), following_progress: 0.4 },
+      ],
+    }),
+  },
+  play: async ({ canvasElement }) => {
+    const { canvas } = await onTheBoxes(canvasElement);
+    await expect(canvas.getByText(/EdgeTAM sigue a Animal 2/u)).toBeVisible();
+  },
+};
+
+/** She split the track from a frame of the clip into two animals (frame 47:1524). */
+export const BoxSplit: Story = {
+  args: { api: boxCore(CONTENTS, HERS) },
+  play: async ({ canvasElement }) => {
+    const { canvas, press, goTo } = await onTheBoxes(canvasElement);
+    await goTo(6);
+    await press('s');
+    await expect(await canvas.findByText(/Dividiste la pista/u)).toBeVisible();
+  },
+};
+
+/** The menu that sends the marked stretch to another animal (frame 292:39736). */
+export const BoxSendStretch: Story = {
+  args: { api: boxCore(CONTENTS, HERS) },
+  play: async ({ canvasElement }) => {
+    const { canvas, markThreePhotos } = await onTheBoxes(canvasElement);
+    await markThreePhotos();
+    const marked = canvas.getByRole('group', { name: TRACK_TEXTS.marked });
+    await userEvent.click(within(marked).getByRole('button', { name: TRACK_TEXTS.move }));
+    await expect(
+      await within(document.body).findByRole('menuitem', { name: TRACK_TEXTS.newAnimal }),
+    ).toBeVisible();
+  },
+};
+
+/** A stretch of a single image, whose box «Mover a…» can send away (frame 292:40213). */
+export const BoxOneImage: Story = {
+  args: { api: boxCore(CONTENTS, HERS) },
+  play: async ({ canvasElement }) => {
+    const { canvas, press } = await onTheBoxes(canvasElement);
+    await press('i');
+    await expect(await canvas.findByText(TRACK_TEXTS.oneImageOnly)).toBeVisible();
+  },
+};
+
+/** Two animals marked with their checkboxes, which «Unir» joins (frame 292:40690). */
+export const BoxJoin: Story = {
+  args: { api: boxCore(CONTENTS, HERS) },
+  play: async ({ canvasElement }) => {
+    const { canvas } = await onTheBoxes(canvasElement);
+    await userEvent.click(canvas.getByRole('checkbox', { name: TRACK_TEXTS.mark(2) }));
+    await expect(
+      canvas.getByRole('button', { name: new RegExp(TRACK_TEXTS.joinTwo, 'u') }),
+    ).toBeEnabled();
+  },
+};
+
+/** A frame without a box of the marked animal shows its last box as a suggestion (D-432). */
+export const BoxSuggestion: Story = {
+  args: { api: boxCore(CONTENTS) },
+  play: async ({ canvasElement }) => {
+    const { canvas, goTo } = await onTheBoxes(canvasElement);
+    await goTo(10);
+    await expect(
+      await canvas.findByRole('button', { name: TRACK_TEXTS.suggestionLabel('Animal 1') }),
+    ).toBeVisible();
+  },
+};
+
+/** The curve between her two boxes while PACHA fills the stretch (D-469). */
+export const BoxFilling: Story = {
+  args: {
+    api: boxCore(CONTENTS, {
+      ...BOXED,
+      tracks: [
+        {
+          ...required(HER_TRACKS[0]),
+          boxes: [0, 600].map((at) =>
+            boxView(required(MEDIA[3]).medium, at, 'PlacedByPerson', at / 3000),
+          ),
+        },
+      ],
+    }),
+  },
+  play: async ({ canvasElement }) => {
+    const { canvas, press, goTo } = await onTheBoxes(canvasElement);
+    await goTo(3);
+    await press('i');
+    await goTo(9);
+    await press('f');
+    await press('l');
+    await expect(await canvas.findByText(TRACK_TEXTS.did.filling)).toBeVisible();
+    await goTo(6);
+    await expect(
+      await canvas.findByRole('button', { name: TRACK_TEXTS.suggestionLabel('Animal 1') }),
+    ).toBeVisible();
   },
 };

@@ -512,7 +512,7 @@ The pointer run also compares 15 screens with their visual baselines at 1440 px,
 | --- | --- |
 | Before the first window | The program founds the organisation, signs up its members, registers the visit and writes the card. |
 | `cut-annotation-batch` | The coordinator's core exchanges, which starts the upload of the card's photos, and the step waits until the shared folder holds them all. The step then cuts the batch ([UC-06](use-cases/UC-06.md)). |
-| `place-boxes` | Another annotator takes the batch and boxes each sequence, since the window draws no box yet. A box also answers the observation type, so a sequence that the window's annotator boxed would count as answered. |
+| `place-boxes` | Another annotator takes the batch and boxes each sequence, since the journey draws no box. A box also answers the observation type, so a sequence that the window's annotator boxed would count as answered. |
 | `send-the-annotator-records`, `send-the-expert-records` | Each step starts the exchange of a returned connection, which sends at once. A person's request sends at most once a minute ([D-583](decisions.md#phase-2-requirements-september-to-november-2026), [D-589](decisions.md#phase-2-requirements-september-to-november-2026)), so «Sincronizar ahora» right after the take would only receive. |
 | `answer-for-the-others` | Two other annotators answer, so one field gets a doubt and one a split vote. |
 | `cut-review-batch` | The step cuts the flagged field into a review batch ([UC-06](use-cases/UC-06.md)). |

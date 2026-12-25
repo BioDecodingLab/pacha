@@ -46,6 +46,8 @@ import './answer-panel.css';
 
 /** What the panel shows and does. */
 export interface AnswerPanelProps {
+  /** Whether the tabs of the panel stand above it. */
+  readonly tabbed?: boolean | undefined;
   /** The card above the fields: the proposals, the preparation or the blind batch's note. */
   readonly lead?: ReactNode;
   /** Whether this computer still prepares the sequence (UC-02 E7). */
@@ -113,14 +115,16 @@ export function AnswerPanel(props: AnswerPanelProps): ReactNode {
   return (
     // eslint-disable-next-line jsx-a11y-x/no-static-element-interactions -- the panel only catches the «/» that bubbles from the controls inside it and is never a control itself.
     <div ref={root} className="answer-panel" onKeyDown={onKeyDown}>
-      {/* The frame draws three tabs. The two others come with their own tasks, so one remains. */}
-      <SegmentedControl
-        label={ANSWER_TEXTS.panelLabel}
-        options={[{ value: 'label', label: ANSWER_TEXTS.tab }]}
-        value="label"
-        onValueChange={() => undefined}
-        layout={SegmentLayout.Fill}
-      />
+      {/* The panel draws its one tab only where no tab «Pistas y cajas» stands beside it. */}
+      {props.tabbed === true ? null : (
+        <SegmentedControl
+          label={ANSWER_TEXTS.panelLabel}
+          options={[{ value: 'label', label: ANSWER_TEXTS.tab }]}
+          value="label"
+          onValueChange={() => undefined}
+          layout={SegmentLayout.Fill}
+        />
+      )}
       {props.lead}
       <TracksCard {...props} />
       <YourAnswerCard
