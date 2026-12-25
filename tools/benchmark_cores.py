@@ -1,4 +1,4 @@
-"""Choose the CPUs that time the benchmarks and the CPUs that the run's other pinned steps take.
+"""Choose the CPUs of the benchmarks, of the run's other pinned steps and of the window's journeys.
 
 The test strategy times the benchmarks on four pinned cores, so that their timings approach the
 reference laptop of TC-4, which has four CPU cores (D-1119 in docs/decisions.md, under «Rules of
@@ -18,17 +18,33 @@ December 2026:
    cores. A CPU whose topology cannot be read joins the core of a readable sibling that lists
    it, and otherwise counts as a core of its own.
 
+The arbiter of Phase 5 added point 4 on 24 December 2026, reopenable under D-1114:
+
+4. A check run may set whole physical cores aside for the window's journeys, which then run
+   beside its other checks. The journeys take every CPU of the highest cores that are not timed,
+   and the other checks take every other CPU, those of the timed cores included. Point 1, read
+   again from the CPUs of the other checks, therefore gives the benchmarks the same four CPUs.
+   No core is set aside when fewer than 16 CPUs or eight physical cores would remain for the
+   other checks.
+
 The shared cache keeps all four cores at work. In the nightly run of 23 December 2026, the four
 highest cores lay two and two under two caches, and the detector took 4.9 s a photo where QA-3
 allows 2.88 s. In a repeat, another job of the node filled the rest of one cache, and Linux left
 the detector's four threads on the two cores of the other. Four cores of one cache took 1.9 s.
 
-scripts/lib/pins.sh turns the printed list into a taskset prefix for both scripts. The tool prints
-the CPUs of one part on one line, which stays empty where the rule pins nothing. For the CPUs of
-the nightly run of 27 November 2026, it prints the following:
+scripts/lib/pins.sh hands the printed lists to taskset for both scripts. The tool prints the CPUs
+of one part on one line, which stays empty where the rule pins nothing or sets no core aside. For
+the CPUs of the nightly run of 27 November 2026, it prints the following:
 
     python -m tools.benchmark_cores benchmarks    # 136,137,138,139
     python -m tools.benchmark_cores others        # 5,6,12,13,133,134,140,141
+
+The parts of point 4 also take the number of cores that the journeys get. On a computer whose ten
+cores hold the CPUs 0 to 19, two to a core in order, and share one cache, the tool prints the
+following:
+
+    python -m tools.benchmark_cores journeys --cores=2    # 8,9,10,11
+    python -m tools.benchmark_cores checks --cores=2      # 0,1,2,3,4,5,6,7,12,13,14,15,16,17,18,19
 """
 
 import argparse
@@ -58,6 +74,12 @@ class Part(Enum):
 
     BENCHMARKS = "benchmarks"
     OTHERS = "others"
+    JOURNEYS = "journeys"
+    CHECKS = "checks"
+
+
+# The two parts of a run whose journeys get cores of their own; both depend on how many they get.
+SPLIT_PARTS: Final = frozenset({Part.JOURNEYS, Part.CHECKS})
 
 
 @dataclass(frozen=True)
@@ -72,16 +94,20 @@ class Pins:
     benchmarks: tuple[int, ...]
     others: tuple[int, ...]
 
-    def of(self, part: Part) -> tuple[int, ...]:
-        """Give the CPUs of one part.
 
-        Args:
-            part: The benchmarks or the other pinned steps.
+@dataclass(frozen=True)
+class JourneySplit:
+    """The CPUs of a check run whose journeys have cores of their own.
 
-        Returns:
-            The part's CPUs, in ascending order.
-        """
-        return self.benchmarks if part is Part.BENCHMARKS else self.others
+    The two parts share no physical core, and together they hold every CPU of the run.
+
+    Attributes:
+        journeys: Every CPU of the journeys' cores, in ascending order.
+        checks: Every CPU of the other cores, the timed ones included, in ascending order.
+    """
+
+    journeys: tuple[int, ...]
+    checks: tuple[int, ...]
 
 
 def parse_cpu_list(text: str) -> frozenset[int]:
@@ -177,14 +203,41 @@ def plan_pins(cores: Sequence[frozenset[int]], caches: Sequence[frozenset[int]])
     Returns:
         The CPUs of each part, or None when the process has too few CPUs or cores to pin.
     """
-    if sum(len(core) for core in cores) < LEAST_CPUS or len(cores) < LEAST_CORES:
+    if _too_small_to_pin(cores):
         return None
     timed = _timed_cores(cores, caches)
     rest = [core for core in cores if core not in timed]
-    return Pins(
-        benchmarks=tuple(sorted(max(core) for core in timed)),
-        others=tuple(sorted(cpu for core in rest for cpu in core)),
-    )
+    return Pins(benchmarks=tuple(sorted(max(core) for core in timed)), others=_cpus_on(rest))
+
+
+def plan_journey_split(
+    cores: Sequence[frozenset[int]], caches: Sequence[frozenset[int]], journey_cores: int
+) -> JourneySplit | None:
+    """Apply point 4 of the rule at the head of this file to the cores of a check run.
+
+    Args:
+        cores: The physical cores, each as its usable CPUs; no CPU lies on two cores.
+        caches: The L3 caches, each as the usable CPUs under it; no CPU lies under two caches.
+        journey_cores: The number of cores that the journeys ask for, at least 1.
+
+    Returns:
+        The CPUs of both parts, or None when the other checks would keep too few to pin.
+    """
+    timed = _timed_cores(cores, caches)
+    rest = [core for core in sorted(cores, key=max) if core not in timed]
+    kept = max(len(rest) - journey_cores, 0)
+    others = [*rest[:kept], *timed]
+    if _too_small_to_pin(others):
+        return None
+    return JourneySplit(journeys=_cpus_on(rest[kept:]), checks=_cpus_on(others))
+
+
+def _too_small_to_pin(cores: Sequence[frozenset[int]]) -> bool:
+    return sum(len(core) for core in cores) < LEAST_CPUS or len(cores) < LEAST_CORES
+
+
+def _cpus_on(cores: Iterable[frozenset[int]]) -> tuple[int, ...]:
+    return tuple(sorted(cpu for core in cores for cpu in core))
 
 
 def _timed_cores(
@@ -208,14 +261,58 @@ def pins_of_this_process(system: Path = SYSTEM_CPUS) -> Pins | None:
         The CPUs of each part, or None where the system gives no affinity, as on macOS and
         Windows, or the rule pins nothing.
     """
+    cores, caches = _cores_and_caches(system)
+    return plan_pins(cores, caches)
+
+
+def journey_split_of_this_process(
+    journey_cores: int, system: Path = SYSTEM_CPUS
+) -> JourneySplit | None:
+    """Set cores aside for the journeys among the CPUs that this process may use.
+
+    Args:
+        journey_cores: The number of cores that the journeys ask for, at least 1.
+        system: The kernel's folder of CPUs, replaced in tests.
+
+    Returns:
+        The CPUs of both parts, or None where the system gives no affinity, as on macOS and
+        Windows, or the rule sets no core aside.
+    """
+    cores, caches = _cores_and_caches(system)
+    return plan_journey_split(cores, caches, journey_cores)
+
+
+def _cores_and_caches(
+    system: Path,
+) -> tuple[tuple[frozenset[int], ...], tuple[frozenset[int], ...]]:
+    """Give the usable cores and L3 caches of this process, and none without an affinity."""
     affinity = getattr(os, "sched_getaffinity", None)
-    if affinity is None:
-        return None
-    usable = affinity(0)
-    return plan_pins(
+    usable = frozenset() if affinity is None else affinity(0)
+    return (
         cpu_groups(usable, lambda cpu: read_siblings(cpu, system)),
         cpu_groups(usable, lambda cpu: read_cache_sharers(cpu, system)),
     )
+
+
+def _cpus_of(part: Part, journey_cores: int | None) -> tuple[int, ...]:
+    """Give the CPUs of one part; a number of cores asks for a part of the journeys' split."""
+    if journey_cores is None:
+        pins = pins_of_this_process()
+        if pins is None:
+            return ()
+        return pins.benchmarks if part is Part.BENCHMARKS else pins.others
+    split = journey_split_of_this_process(journey_cores)
+    if split is None:
+        return ()
+    return split.journeys if part is Part.JOURNEYS else split.checks
+
+
+def _core_count(text: str) -> int:
+    # int() alone would also read « 8 » and «1_0», which no one writes on purpose.
+    if not (text.isascii() and text.isdigit()) or int(text) < 1:
+        msg = f"«{text}» is no whole number of at least 1"
+        raise argparse.ArgumentTypeError(msg)
+    return int(text)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -226,6 +323,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     Returns:
         0, since a computer that cannot be pinned prints an empty list.
+
+    Raises:
+        SystemExit: With status 2, when the part or the number of cores is wrong or missing.
     """
     # The raw formatter keeps the docstring's lines, so --help shows each example command on a
     # line of its own instead of folding both into one paragraph.
@@ -234,10 +334,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("part", type=Part, help="«benchmarks» or «others»")
+    parser.add_argument("part", type=Part, help="«benchmarks», «others», «journeys» or «checks»")
+    parser.add_argument(
+        "--cores",
+        type=_core_count,
+        metavar="N",
+        help="the number of physical cores that the journeys get, for «journeys» and «checks»",
+    )
     arguments = parser.parse_args(argv)
-    pins = pins_of_this_process()
-    cpus = pins.of(arguments.part) if pins else ()
+    if (arguments.part in SPLIT_PARTS) != (arguments.cores is not None):
+        parser.error("«journeys» and «checks» need --cores, and the other parts take none")
+    cpus = _cpus_of(arguments.part, arguments.cores)
     print(",".join(map(str, cpus)))  # noqa: T201 -- scripts/lib/pins.sh reads this list.
     return 0
 

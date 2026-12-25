@@ -11,23 +11,24 @@
 # not changed (D-1119). A browser step therefore waits for its turn on one lock, which every
 # worktree of the clone shares, the program's checks of main and the nightly run included, so
 # one run drives browsers at a time. Each test keeps its own time limit; only the step's start
-# waits.
+# waits. The journeys of a run that gives them cores of their own take no turn, as
+# scripts/check.sh explains above check_journeys (D-1114).
 
-# A turn holds the queue for one step. A check run takes up to two turns, window-tests and the
-# journeys, and a third for the hook vitest when it tries every hook, since the check «pre-commit»
-# otherwise leaves that hook out (D-1114). The nightly run takes four: window-tests, the journeys,
-# the installer and the hook vitest. In the check runs logged on the node from 12 November to 4
-# December 2026, window-tests passed 799 times in 54 s at the median, 118 s at the 90th percentile
-# and 259 s at most, and the journeys in 84 s, 283 s and 568 s. The hook vitest runs the same tests
-# as window-tests at most, so a run's three turns last about 3 minutes at the median, 9 at that
-# percentile and 18 at worst. A wait of 60 minutes therefore leaves room for about 6 runs ahead
-# at that percentile, or 19 at the median. The program stops a check run after 240 minutes.
-# A run that tries every hook, and whose hook vitest and journeys each wait the whole hour, still
-# ends within about 235 minutes. That sum holds 51 minutes for the other hooks, 64 for the hook
-# vitest's wait and turn, 44 for the hook cargo-deny's in the queue of scripts/lib/advisories.sh
-# with three failed downloads of its database, 70 for the journeys' and 6 for the benchmarks.
-# scripts/nightly.sh sets a shorter wait before it sources this file, since its steps in a row take
-# about 75 minutes before any wait.
+# A turn holds the queue for one step. A check run takes up to two turns, one for window-tests and
+# one for the journeys unless they have cores of their own. It takes a third for the hook vitest
+# when it tries every hook, since the check «pre-commit» otherwise leaves that hook out (D-1114).
+# The nightly run takes four: window-tests, the journeys, the installer and the hook vitest. In the
+# check runs logged on the node from 12 November to 4 December 2026, window-tests passed 799 times
+# in 54 s at the median, 118 s at the 90th percentile and 259 s at most, and the journeys in 84 s,
+# 283 s and 568 s. The hook vitest runs the same tests as window-tests at most, so a run's three
+# turns last about 3 minutes at the median, 9 at that percentile and 18 at worst. A wait of 60
+# minutes therefore leaves room for about 6 runs ahead at that percentile, or 19 at the median. The
+# program stops a check run after 240 minutes. A run that tries every hook, and whose hook vitest
+# and journeys each wait the whole hour, still ends within about 235 minutes. That sum holds 51
+# minutes for the other hooks, 64 for the hook vitest's wait and turn, 44 for the hook cargo-deny's
+# in the queue of scripts/lib/advisories.sh with three failed downloads of its database, 70 for the
+# journeys' and 6 for the benchmarks. scripts/nightly.sh sets a shorter wait before it sources this
+# file, since its steps in a row take about 75 minutes before any wait.
 BROWSER_QUEUE_SECONDS=${BROWSER_QUEUE_SECONDS:-3600}
 
 # A run of the program is a run whose environment sets PACHA_CHECK_JOBS; the program sets it on
@@ -46,6 +47,12 @@ BROWSER_QUEUE_SECONDS=${BROWSER_QUEUE_SECONDS:-3600}
 # without waiting, and lets go of the file once it holds the queue. An own run therefore starts a
 # step only while the queue is free and no run of the program waits for the queue or holds it.
 BROWSER_POLL_SECONDS=${BROWSER_POLL_SECONDS:-5}
+
+# A step whose subshell sets this variable to any text has cores of its own, so no other check of
+# its run slows its waits, and in the queue it would only wait for window-tests of that run. The
+# assignment clears a value that the environment may hold, which would let every step of the run
+# pass the queue.
+STEP_HAS_OWN_CORES=
 
 # Succeed in a run of the program, whose environment sets PACHA_CHECK_JOBS to the number of its
 # test workers; fail in an own run.
@@ -128,11 +135,16 @@ _own_turn_taken() {
 # Run a browser step, such as `window_tests build/checks`, while it holds the queue, and return
 # its status. The step's log gets its wait, with the class of its run, and its run on lines of
 # their own, and _note_browser_wait keeps the wait for the summary of the calling script. A run
-# that cannot take its turn within BROWSER_QUEUE_SECONDS fails without running the step. Without
-# flock, as on macOS and Windows, or without the folder, the step runs at once, since only the
-# node runs several checks beside each other.
+# that cannot take its turn within BROWSER_QUEUE_SECONDS fails without running the step. A step
+# with cores of its own runs at once. So does any step without flock, as on macOS and Windows, or
+# without the folder, since only the node runs several checks beside each other.
 in_browser_queue() {
   local lock class="an own run" held
+  if [ -n "$STEP_HAS_OWN_CORES" ]; then
+    echo "the step has cores of its own, so it starts its browsers without waiting for a turn"
+    "$@"
+    return
+  fi
   if ! command -v flock >/dev/null; then
     echo "flock is missing, so the step starts its browsers without waiting for a turn"
     "$@"

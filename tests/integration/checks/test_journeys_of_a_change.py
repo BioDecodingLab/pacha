@@ -7,7 +7,9 @@ the merge base alone, and runs every journey when it changed nothing (D-1114). A
 reaches no spec ends «skipped» without a turn of the browser queue. The other runs of the program,
 and any doubt about the choice, run every journey (D-1119). Every run sets or removes both
 variables, since the node's check holds PACHA_CHECK_JOBS and an agent's run lacks it. Every run
-also removes PACHA_OWN_JOBS, which an agent's run may hold.
+also removes PACHA_OWN_JOBS, which an agent's run may hold, and PACHA_JOURNEY_CORES, which the
+merge queue's check holds. A test that gives the journeys cores of their own names their CPUs, as
+the script does once it has set them aside.
 
 Each test arranges a throwaway repository whose window holds two story specs and one spec that
 drives Electron. It runs the check's functions as check.sh defines them and starts the step with
@@ -22,6 +24,7 @@ import subprocess
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 from typing import Final
 
@@ -54,10 +57,23 @@ MAIN_FILES: Mapping[str, str] = {
         "import './Surveys.tsx';\nexport default { title: 'Screens/Surveys' };\n"
     ),
 }
-# The queue logs the step that it would start, and fails it when QUEUE_FAILS is 1. `run` runs
-# the repository's tools with this Python, as `uv run --no-sync` would.
+# The queue logs the step that it would start, after «at once» when the step needs no turn, and
+# fails it when QUEUE_FAILS is 1. taskset logs the process that it would move and the list that it
+# receives, and fails when TASKSET_FAILS is 1. `run` runs the repository's tools with this Python,
+# as `uv run --no-sync` would.
 STAND_INS = """
-in_browser_queue() { local IFS=' '; echo "$*" >>"$QUEUE_LOG"; [ "$QUEUE_FAILS" != 1 ]; }
+in_browser_queue() {
+  local IFS=' '
+  echo "${STEP_HAS_OWN_CORES:+at once }$*" >>"$QUEUE_LOG"
+  [ "$QUEUE_FAILS" != 1 ]
+}
+taskset() {
+  local moved="the process $3"
+  if [ "$3" = "$BASHPID" ]; then moved="the check itself"; fi
+  if [ "$3" = "$$" ]; then moved="the whole run"; fi
+  echo "$moved to $2" >>"$MOVES_LOG"
+  [ "$TASKSET_FAILS" != 1 ]
+}
 run() { if [ "$1" = python ]; then shift; fi; "$PYTHON" "$@"; }
 """
 
@@ -65,6 +81,10 @@ run() { if [ "$1" = python ]; then shift; fi; "$PYTHON" "$@"; }
 # starts, and its absence in an own run.
 PROGRAM: Final = "6"
 OWN: Final = None
+# The variables that configure a check run, which the run around the tests may hold.
+RUN_VARIABLES: Final = frozenset(
+    {"PACHA_CHECK_KIND", "PACHA_CHECK_JOBS", "PACHA_OWN_JOBS", "PACHA_JOURNEY_CORES"}
+)
 SURVEYS_CHANGED: Mapping[str, str] = {
     "window/src/renderer/screens/surveys/Surveys.tsx": "export const a = 1;\n"
 }
@@ -75,6 +95,13 @@ pytestmark = pytest.mark.skipif(
 )
 
 
+class StandIn(Enum):
+    """A stand-in that a test can make fail, by the variable that tells it to."""
+
+    QUEUE = "QUEUE_FAILS"
+    TASKSET = "TASKSET_FAILS"
+
+
 @dataclass(frozen=True)
 class JourneysRun:
     """What one run of the journeys check left behind.
@@ -82,11 +109,13 @@ class JourneysRun:
     Attributes:
         status: The check's status line, such as «skipped 0 the change reaches no journey».
         steps: Each step that the check started in the queue, as its words.
+        moves: Each process that the check moved, with its new CPUs.
         log: The check's log.
     """
 
     status: str
     steps: tuple[str, ...]
+    moves: tuple[str, ...]
     log: str
 
 
@@ -148,7 +177,12 @@ class ThrowawayRepository:
         self.git("update-ref", "refs/remotes/origin/main", "HEAD")
 
     def run_journeys(
-        self, kind: str | None, jobs: str | None, *, queue_fails: bool = False
+        self,
+        kind: str | None,
+        jobs: str | None,
+        *,
+        cpus: str = "",
+        failing: StandIn | None = None,
     ) -> JourneysRun:
         """Run the journeys check as check.sh starts it, then read what it left behind.
 
@@ -156,22 +190,27 @@ class ThrowawayRepository:
             kind: The value of PACHA_CHECK_KIND, or None to remove it.
             jobs: The value of PACHA_CHECK_JOBS, PROGRAM in a run of the program, or OWN to
                 remove it, as in an own run.
-            queue_fails: True to fail the step that the queue starts.
+            cpus: The CPUs that the run set aside for the journeys, such as «4,5», or nothing.
+            failing: The stand-in that fails, if any: the queue fails the step that it would
+                start, and taskset fails the move.
 
         Returns:
-            The check's status, the steps that it started and its log.
+            The check's status, the steps that it started, the processes that it moved and its log.
         """
         out, queue_log = self.folder / "out", self.folder / "queue.log"
+        moves_log = self.folder / "moves.log"
         out.mkdir()
         queue_log.touch()
+        moves_log.touch()
         script = (SCRIPTS / "check.sh").read_text(encoding="utf-8")
         program = "\n".join(
             [
                 *(
                     f". {shlex.quote(str(SCRIPTS / 'lib' / name))}"
-                    for name in ("base.sh", "window.sh", "browsers.sh")
+                    for name in ("base.sh", "window.sh", "browsers.sh", "pins.sh")
                 ),
                 STAND_INS,
+                f"JOURNEY_CPUS={shlex.quote(cpus)}",
                 f"OUT={shlex.quote(str(out))}",
                 "CHECKS=()",
                 *(
@@ -182,13 +221,12 @@ class ThrowawayRepository:
                 "wait",
             ]
         )
-        variables = {"QUEUE_LOG": str(queue_log), "QUEUE_FAILS": "1" if queue_fails else "0"}
+        variables = {"QUEUE_LOG": str(queue_log), "MOVES_LOG": str(moves_log)}
+        variables |= {stand_in.value: str(int(stand_in is failing)) for stand_in in StandIn}
         variables |= {"PYTHON": sys.executable, "PYTHONPATH": str(REPOSITORY)}
-        environment = {
-            k: v
-            for k, v in self.environment.items()
-            if k not in {"PACHA_CHECK_KIND", "PACHA_CHECK_JOBS", "PACHA_OWN_JOBS"}
-        }
+        environment = {k: v for k, v in self.environment.items() if k not in RUN_VARIABLES}
+        # browsers.sh clears this mark, so only the check itself lets its step pass the queue.
+        environment["STEP_HAS_OWN_CORES"] = "yes"
         if kind is not None:
             environment["PACHA_CHECK_KIND"] = kind
         if jobs is not None:
@@ -203,6 +241,7 @@ class ThrowawayRepository:
         return JourneysRun(
             status=(out / "journeys.status").read_text(encoding="utf-8").strip(),
             steps=tuple(queue_log.read_text(encoding="utf-8").splitlines()),
+            moves=tuple(moves_log.read_text(encoding="utf-8").splitlines()),
             log=(out / "journeys.log").read_text(encoding="utf-8"),
         )
 
@@ -231,6 +270,8 @@ def test_a_pull_request_that_changes_one_screen_runs_that_screen_s_journeys(
 
     assert run.steps == (f"window_journeys {tmp_path / 'out'} 0 e2e/surveys.spec.ts",)
     assert run.status.startswith("passed ")
+    # The run set no cores aside, so the check stays on the CPUs of the run.
+    assert not run.moves
 
 
 def test_the_log_gives_each_spec_s_choice_and_its_reason(tmp_path: Path) -> None:
@@ -401,9 +442,30 @@ def test_a_failing_journey_fails_the_check(tmp_path: Path) -> None:
     repository = ThrowawayRepository(tmp_path)
     repository.branch({"window/src/renderer/screens/surveys/Surveys.tsx": "export const a = 1;\n"})
 
-    run = repository.run_journeys("pr", PROGRAM, queue_fails=True)
+    run = repository.run_journeys("pr", PROGRAM, failing=StandIn.QUEUE)
 
     assert run.status.startswith("failed ")
+
+
+def test_journeys_with_cores_of_their_own_move_there_and_take_no_turn(tmp_path: Path) -> None:
+    repository = ThrowawayRepository(tmp_path)
+    repository.branch(SURVEYS_CHANGED)
+
+    run = repository.run_journeys("pr", PROGRAM, cpus="4,5,132,133")
+
+    assert run.moves == ("the check itself to 4,5,132,133",)
+    assert run.steps == (f"at once window_journeys {tmp_path / 'out'} 0 e2e/surveys.spec.ts",)
+    assert run.status.startswith("passed ")
+
+
+def test_a_move_that_fails_fails_the_check_before_any_journey(tmp_path: Path) -> None:
+    repository = ThrowawayRepository(tmp_path)
+    repository.branch(SURVEYS_CHANGED)
+
+    run = repository.run_journeys("pr", PROGRAM, cpus="4,5", failing=StandIn.TASKSET)
+
+    assert run.status.startswith("failed ")
+    assert not run.steps
 
 
 def _playwright_words(folder: Path, *arguments: str) -> str:

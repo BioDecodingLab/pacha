@@ -3,9 +3,10 @@
 Until 27 November 2026, both scripts took the last four CPUs of the affinity in code of their own,
 and the nightly run gave mutmut the other hardware threads of those CPUs' cores, which share
 their execution units (D-1119). The rule now lives in tools/benchmark_cores.py, and
-scripts/lib/pins.sh turns its list into a taskset prefix. These tests read both scripts and fail
-when either pins a step by any other code, such as a taskset, nproc or sched_getaffinity of its
-own. tests/integration/checks/test_benchmark_pins.py runs the pins of both scripts.
+scripts/lib/pins.sh hands its lists to taskset, those of the journeys' own cores included. These
+tests read both scripts and fail when either pins a step by any other code, such as a taskset,
+nproc or sched_getaffinity of its own. tests/integration/checks/test_benchmark_pins.py runs the
+pins of both scripts.
 """
 
 import re
@@ -83,4 +84,4 @@ def test_the_shared_library_asks_the_tool_for_the_cpus() -> None:
 
     asks = [command for command in commands if "tools.benchmark_cores" in command]
 
-    assert asks == ['cpus=$(uv run --no-sync python -m tools.benchmark_cores "$1") || return 1']
+    assert asks == ['uv run --no-sync python -m tools.benchmark_cores "$@"']
