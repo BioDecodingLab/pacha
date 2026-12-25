@@ -36,6 +36,7 @@ from pacha.local_api.operations import (
     refusal_model,
 )
 from pacha.models.ports import ModelSourceError
+from pacha.publication.errors import CloudStoreNotSynchronised
 from pacha.shared_kernel.enumerations import StoreWrites
 from pacha.shared_kernel.errors import ContractError, InvalidInputError, UnknownIdentifierError
 from pacha.shared_kernel.frozen import FrozenModel
@@ -197,6 +198,8 @@ UNAVAILABLE_REASONS: Final[Mapping[type[Exception], UnavailableReason]] = Mappin
         CloudStoreError: "CloudStoreUnavailable",
         # The folder of releases is a part of the cloud store, so its silence has the same reason.
         ReleaseFolderUnreachableError: "CloudStoreUnavailable",
+        # A package for publication waits for an exchange that completed (UC-11 E7).
+        CloudStoreNotSynchronised: "CloudStoreUnavailable",
         SecretStoreError: "SecureStoreUnavailable",
         SecureStoreError: "SecureStoreUnavailable",
         EpicollectAccessError: "EpicollectUnavailable",

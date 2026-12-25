@@ -4582,6 +4582,35 @@ class OutboxView(ReadOnlyView):
         return int(str(waiting))
 
 
+# The value that Synchronisation writes for an exchange that ended without a failure. The kernel
+# imports no module (D-1057), so the core's export tests write that module's own value and read it
+# here. The kernel's ExchangeOutcome names what a screen shows, with other values.
+_COMPLETED_EXCHANGE: Final = "completed"
+
+
+class ExchangeLogView(ReadOnlyView):
+    """A read-only view of the data that another module owns.
+
+    Publication and analysis reads it before a package for publication (UC-11 E7). The owner is
+    Synchronisation and membership.
+    """
+
+    def last_exchange_completed(self) -> bool:
+        """Tell whether the last exchange that this computer logged completed.
+
+        Steps that call it: export_package, when the package is for publication (B2).
+
+        Returns:
+            True for an exchange that ended without a failure; False after any failure, and
+            before the first exchange.
+        """
+        rows = self._owner_file.rows(
+            'SELECT "outcome" FROM "exchange_log" ORDER BY "started_at" DESC, "finished_at" DESC'
+            " LIMIT 1"
+        )
+        return bool(rows) and rows[0][0] == _COMPLETED_EXCHANGE
+
+
 class PackageView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 

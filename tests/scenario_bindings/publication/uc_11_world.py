@@ -23,8 +23,9 @@ from pacha.shared_kernel.dtos import ExportRequest, ExportScope
 from pacha.shared_kernel.enumerations import Role
 from pacha.shared_kernel.files import database_digest
 from pacha.shared_kernel.identifiers import PersonId
+from pacha.shared_kernel.work import WorkApart
 from tests.support.annotation import PartitionWorld
-from tests.support.export_fakes import FakeDestination
+from tests.support.export_fakes import FailingApart, FillingDrive
 from tests.support.export_scope import EAST, SURVEY, WEST, arrange_scope_state, media_view
 from tests.support.media_world import MediaWorld
 from tests.support.module_files import ModuleFiles
@@ -60,6 +61,7 @@ class ExportWorld:  # pylint: disable=too-many-instance-attributes  # One per pa
         failure: The refusal that the last export raised, or None.
         saved: The default licences that the scenario's coordinator saved, or None.
         notes: What a step keeps for the steps after it, by name.
+        stack: Closes with the world what a step opens later.
     """
 
     publication: PublicationWorld
@@ -71,6 +73,7 @@ class ExportWorld:  # pylint: disable=too-many-instance-attributes  # One per pa
     scope: ExportScope
     request: ExportRequest | None = None
     failure: Exception | None = None
+    stack: contextlib.ExitStack = field(default_factory=contextlib.ExitStack)
     saved: tuple[str, str] | None = None
     notes: dict[str, object] = field(default_factory=dict)
 
@@ -81,13 +84,15 @@ class ExportWorld:  # pylint: disable=too-many-instance-attributes  # One per pa
         folder: Path,
         *,
         destination: Callable[[Staging], ExportDestinationPort] = FolderDestination,
+        apart: WorkApart | None = None,
     ) -> Iterator[Self]:
         """Open the three worlds over one data folder, arrange the season, and close at the end.
 
         Args:
             folder: A folder of the scenario's own.
             destination: Makes the destination from the staging folder; a folder of the disk by
-                default, and a fake drive in the flows whose drive fills up or stops.
+                default, and a drive that fills up in the flow whose export stops.
+            apart: The runner of the export's long work; one that runs it at once by default.
 
         Yields:
             The world.
@@ -96,7 +101,7 @@ class ExportWorld:  # pylint: disable=too-many-instance-attributes  # One per pa
             media = stack.enter_context(MediaWorld.open(folder))
             data = folder / "media"
             publication = stack.enter_context(
-                PublicationWorld.open(data, accepting=True, destination=destination)
+                PublicationWorld.open(data, accepting=True, destination=destination, apart=apart)
             )
             annotation = stack.enter_context(PartitionWorld.open(data))
             files = ModuleFiles(data)
@@ -109,14 +114,35 @@ class ExportWorld:  # pylint: disable=too-many-instance-attributes  # One per pa
             media.people.give(media.coordinator, Role.COORDINATOR)
             annotation.people.give(coordinator, Role.COORDINATOR)
             scope = ExportScope(surveys=frozenset({SURVEY}), deployments=frozenset(), period=None)
-            yield cls(publication, media, annotation, files, season, coordinator, scope)
+            world = cls(publication, media, annotation, files, season, coordinator, scope)
+            world.notes["apart"] = apart
+            world.stack = stack
+            yield world
 
     @property
-    def drive(self) -> FakeDestination:
-        """The fake drive that the world was opened with, which a flow of E6 fills up."""
+    def drive(self) -> FillingDrive:
+        """The drive that the world of E6 was opened with, which its first example fills up."""
         destination = self.publication.destination
-        assert isinstance(destination, FakeDestination)  # The world of E6 opens with it.
+        assert isinstance(destination, FillingDrive)  # The world of E6 opens with it.
         return destination
+
+    def open_until_the_end[T](self, opened: contextlib.AbstractContextManager[T]) -> T:
+        """Open what a step needs, and close it with the world.
+
+        Args:
+            opened: The context to enter.
+
+        Returns:
+            What the context gives.
+        """
+        return self.stack.enter_context(opened)
+
+    @property
+    def apart(self) -> FailingApart:
+        """The runner that the world of E6 was opened with, which stops its export halfway."""
+        apart = self.notes["apart"]
+        assert isinstance(apart, FailingApart)  # The world of E6 opens with it.
+        return apart
 
     @property
     def annotation_service(self) -> Annotation:

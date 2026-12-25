@@ -8,7 +8,7 @@ The test of the running core, which cancels an export that runs, is in
 """
 
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Final
 
@@ -17,7 +17,7 @@ import pytest
 from pacha.desktop_shell import store
 from pacha.local_api.core_thread import ThreadsApart
 from pacha.publication import errors
-from pacha.publication.destination import FolderDestination
+from pacha.publication.destination import FolderDestination, PackageLock
 from pacha.publication.export_run import EXPORT_WORK
 from pacha.publication.records import RecordType
 from pacha.publication.staging import StagedExport, Staging
@@ -61,6 +61,11 @@ def _tasks(world: PublicationWorld) -> list[tuple[TaskKind, TaskState, str | Non
     return [
         (item.kind, item.state, item.failure) for item in store.all_tasks(world.shell.connection)
     ]
+
+
+def _staging_holds_only_the_kept_export(world: PublicationWorld) -> bool:
+    folder = world.files.folder / "export-staging"
+    return [path.name for path in folder.iterdir()] == ["kept"]
 
 
 def _staging_is_empty(world: PublicationWorld) -> bool:
@@ -166,7 +171,7 @@ def test_an_export_that_meets_the_closing_of_the_core_stops_whole_at_its_next_un
         (TaskState.CANCELLED, None)
     ]
     assert not world.out.exists()
-    assert _staging_is_empty(world)
+    assert _staging_holds_only_the_kept_export(world)
     assert not world.outbox.made
 
 
@@ -205,11 +210,13 @@ class _HeldWrite(FolderDestination):
         self.reached = threading.Event()
         self.release = threading.Event()
 
-    def write_package(self, request: ExportRequest) -> None:
+    def write_package(
+        self, request: ExportRequest, locks: Sequence[PackageLock] | None = None
+    ) -> None:
         """Say that the write began, wait until the test lets it go, then write."""
         self.reached.set()
         assert self.release.wait(_PATIENCE), "the test never let the write go"
-        super().write_package(request)
+        super().write_package(request, locks)
 
 
 def _let_go_once_closing(apart: ThreadsApart, held: _HeldWrite) -> threading.Thread:
@@ -285,7 +292,7 @@ def test_a_quit_while_the_export_validates_stops_it_before_the_write(
         (TaskState.CANCELLED, None)
     ]
     assert not world.out.exists()
-    assert _staging_is_empty(world)
+    assert _staging_holds_only_the_kept_export(world)
     assert not world.outbox.made
 
 

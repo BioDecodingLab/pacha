@@ -1,15 +1,14 @@
-"""The staging folder finds the export of a request while it runs and keeps files on demand.
+"""The staging folder finds the export of a request while it runs and empties itself at the end.
 
 The destination receives only the request, so it finds the packages to copy through the staging
 folder, and it must not find them once the export has ended (UC-11 E6, D-880).
 """
 
-import logging
 from pathlib import Path
 
 import pytest
 
-from pacha.publication.staging import KEPT_FOLDER, Staging
+from pacha.publication.staging import Staging
 from pacha.shared_kernel.errors import InvalidInputError
 from tests.support.package_sources import METADATA, request, sources
 
@@ -34,20 +33,6 @@ def test_the_exports_of_two_requests_stay_apart(tmp_path: Path) -> None:
     with staging.export_for(first) as one, staging.export_for(second) as other:
         assert (staging.staged(first), staging.staged(second)) == (one, other)
         assert one is not other
-
-
-def test_the_files_that_an_export_keeps_outlive_it_in_the_kept_folder_without_a_warning(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    staging = Staging(tmp_path / "staging")
-
-    with caplog.at_level(logging.WARNING), staging.export_for(request()) as export:
-        package = export.add(sources(), METADATA)
-        kept = staging.keep(export)
-
-    assert kept.parent == tmp_path / "staging" / KEPT_FOLDER
-    assert (kept / package.name / "datapackage.json").is_file()
-    assert caplog.records == []
 
 
 def test_a_second_export_of_a_request_that_still_runs_is_refused_and_leaves_the_first_alone(
