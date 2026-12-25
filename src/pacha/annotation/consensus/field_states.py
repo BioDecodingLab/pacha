@@ -76,6 +76,7 @@ from pacha.annotation.doubt_reads import passed_to_nobody
 from pacha.annotation.emptied import EmptiedAssignments
 from pacha.annotation.experts_check import ExpertsChecks
 from pacha.annotation.merges import OptionMove, arrived_moves
+from pacha.annotation.reopenings import Reopenings
 from pacha.annotation.sequence_fields import read_sequence_field
 from pacha.annotation.shown_records import lock_work_answer
 from pacha.shared_kernel.bus import RecordHandler, reaction_name
@@ -974,6 +975,7 @@ class FieldJudge:
             f" queued by {_qualified(ReviewQueue)}"
             f" freeing by {_qualified(CompleteSequences)}"
             f" completing by {_qualified(EmptiedAssignments)}"
+            f" noting by {_qualified(Reopenings)}"
             f" checking by {_qualified(ExpertsChecks)}"
             f" with {_qualified(judge)} over {self._touched.__name__}{reading}"
         )
@@ -994,8 +996,11 @@ class FieldJudge:
         judged: list[FieldOfASequenceId] = []
         touched = list(dict.fromkeys(self._touched(self._connection, record, arrival)))
         # Who had work left is read before the states change, since only a record that takes the
-        # last of it completes an assignment (UC-16 V6 and V14).
-        working = emptied.with_work_left(touched) | hers
+        # last of it completes an assignment (UC-16 V6 and V14). The author's own act on a field
+        # took it when the record's rows were written, so the judgement alone ends these waits.
+        working = emptied.with_work_left(touched)
+        reopenings = Reopenings(self._connection)
+        were_final = reopenings.final_among(touched)
         for field in touched:
             judgement = states.derive(field, arrival)
             if judgement is not None:
@@ -1008,7 +1013,10 @@ class FieldJudge:
         # once the record that changed the fields has arrived (D-904, D-370).
         CompleteSequences(self._connection).judge_fields(judged, arrival)
         if arrival is not None:
-            emptied.complete(working, record, arrival)
+            emptied.complete(working, record, arrival, hers=hers)
+            # The vote reads the records that arrived, so only an arrival takes a field out of
+            # Final, and every computer notes the same authors to tell (D-943).
+            reopenings.note(were_final, record)
         # A field that becomes Final may bring the Final sequences to the number at which the
         # experts' check starts, and a record that waits brings none (UC-47 V6, D-726).
         if arrival is not None:
@@ -1091,7 +1099,8 @@ class ExpertsLeft:
         states = FieldStates(self._connection, self._experts)
         for field in self._rows(self._connection, record, arrival):
             states.mark_without_expert(field, arrival)
-        emptied.complete(hers, record, arrival)
+        # This step judges no field, so only the author's own act took the last one from her.
+        emptied.complete((), record, arrival, hers=hers)
 
 
 class RoleAtArrival:

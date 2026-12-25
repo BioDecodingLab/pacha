@@ -40,9 +40,8 @@ from tests.support.annotation_founding import founding_record
 from tests.support.bus import History, arrival
 from tests.support.clock import START, FakeClock
 from tests.support.fields import COORDINATOR, EXPERT, FieldScene, draft, value_row
-from tests.support.moved_answers import OneKey
 from tests.support.outside import NO_OUTSIDE
-from tests.support.records import sample_record
+from tests.support.records import OneKey, sample_record
 from tests.support.synchronisation import FakeCloudStore, InMemoryKeyring
 
 _ROOT: Final = "Shared drive/PACHA · Invented Páramo Group"

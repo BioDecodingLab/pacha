@@ -9,18 +9,37 @@ import dataclasses
 from pacha.local_api.core import NO_STORE_SIGNED_IN, KernelPorts, PartsOf, SignedInParts
 from pacha.local_api.key_in_force import FixedKey, KeyInForce
 from pacha.local_api.no_record_file_read import NoRecordFileRead
+from pacha.shared_kernel.bus import ArrivedRecords
 from pacha.shared_kernel.enumerations import FolderKind
+from pacha.shared_kernel.identifiers import ComputerKeyId
 from pacha.shared_kernel.services import OneFolder
 from pacha.synchronisation.adapters import ADAPTERS as SYNCHRONISATION_ADAPTERS
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneStorageProvider
 from pacha.synchronisation.exchange_sources import ORGANISATION_FOLDERS, FolderList
+from pacha.synchronisation.ports import SecretStoreError
 from tests.support.annotation import KEY, SHARED_FOLDER
 from tests.support.clock import START, FakeClock
 from tests.support.mounted_store import over_drives
 
 
+class SilentKeys:
+    """A secure store that refuses every reading of the key."""
+
+    def key(self) -> ComputerKeyId | None:
+        """Refuse, as a locked keyring does.
+
+        Raises:
+            SecretStoreError: Always.
+        """
+        message = "the test's secure store does not answer"
+        raise SecretStoreError(message)
+
+
 def parts_over_a_drive(
-    control: RcloneControl | None, root: str, keys: KeyInForce | None = None
+    control: RcloneControl | None,
+    root: str,
+    keys: KeyInForce | None = None,
+    arrived: ArrivedRecords | None = None,
 ) -> PartsOf:
     """Give a core's parts over the drives that ``PACHA_NETWORK_DRIVES`` names.
 
@@ -28,14 +47,16 @@ def parts_over_a_drive(
         control: The control of rclone, or None for a computer that reaches no store.
         root: The path of «PACHA · name» on the drive.
         keys: This computer's key as the core reads it; the tests' fixed key when None.
+        arrived: The records that arrived on this computer; none when None.
 
     Returns:
         The parts, for ``Core.compose``.
     """
 
     def parts_of(_own: object) -> SignedInParts:
-        history = NoRecordFileRead()
-        ports = KernelPorts(history, history, OneFolder(SHARED_FOLDER), FakeClock(START), KEY)
+        nothing = NoRecordFileRead()
+        history = nothing if arrived is None else arrived
+        ports = KernelPorts(history, nothing, OneFolder(SHARED_FOLDER), FakeClock(START), KEY)
         cloud = over_drives(control, root)
         shared = ORGANISATION_FOLDERS[FolderKind.SHARED_FOLDER]
         exchange = dataclasses.replace(

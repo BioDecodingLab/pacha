@@ -3,7 +3,7 @@
 The first part ends the doubt by a discard, and the two others make a field Final by a new version
 of the rule before the specialist's late answer arrives. The flow needs a rule, the experts on
 hand and a batch that the doubt came from, so it opens a world of its own with the Desktop shell
-beside it. The shell's audience is a fake, which each step tells what Annotation would say.
+beside it, which reads whom to tell from Annotation's file, as PACHA does.
 """
 
 import datetime as dt
@@ -11,7 +11,6 @@ import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
-from pacha.desktop_shell.audience import ClosedAssignment, ReopenedField
 from pacha.shared_kernel.dtos import Answer, Doubt, FieldOutcome
 from pacha.shared_kernel.enumerations import (
     AnswerKind,
@@ -162,7 +161,6 @@ class ClosingSteps:  # pylint: disable=too-many-instance-attributes  # Each fact
         records = self._world.outbox.appended[-1]
         (escalation,) = [each for each in records if each.type == "Escalation"]
         self._escalation = AssignmentId(escalation.identifier)
-        self._shell.issued_by(self._escalation, self._people["Henrik"])
         self._world.arrive(*records)
 
     def _answers_offline(self, value: FieldValueId) -> None:
@@ -248,13 +246,7 @@ class ClosingSteps:  # pylint: disable=too-many-instance-attributes  # Each fact
         self._world.service.discard_assignment_answers(
             self._people["Nadia"], source.assignment, "the wrong photos", {source.listed}
         )
-        records = self._world.outbox.appended[-1]
-        self._shell.audience.settled[records[-1].identifier] = (self._closed(),)
-        self._world.arrive(*records)
-
-    def _closed(self) -> ClosedAssignment:
-        assert self._escalation is not None
-        return ClosedAssignment(self._escalation, self._people["Wanda"], self._people["Henrik"])
+        self._world.arrive(*self._world.outbox.appended[-1])
 
     def _late_arrives(self) -> None:
         self._parts += 1
@@ -267,21 +259,7 @@ class ClosingSteps:  # pylint: disable=too-many-instance-attributes  # Each fact
         laptop = self._host.stack.enter_context(world_in(folder)).computer("wanda")
         laptop.synchronise()
         self._world.clock.advance(dt.timedelta(days=2))
-        if self._parts > 1:
-            # Annotation would name the field that left Final and the authors of its answers.
-            authors = {
-                PersonId(uuid.UUID(str(person)))
-                for (person,) in self._world.rows(
-                    "SELECT a.classified_by FROM answer a JOIN observation o ON o.id = a.id"
-                    " WHERE o.field_of_a_sequence = ?",
-                    str(self._row),
-                )
-            }
-            self._shell.audience.coordinator_set = frozenset({self._people["Nadia"]})
-            (answer,) = [each for each in self._late if each.type == "Answer"]
-            self._shell.audience.reopened[answer.identifier] = (
-                ReopenedField(self._row, frozenset(authors)),
-            )
+        self._shell.audience.coordinator_set = frozenset({self._people["Nadia"]})
         self._world.arrive(*self._late)
         self._late = ()
 
@@ -364,11 +342,19 @@ class ClosingSteps:  # pylint: disable=too-many-instance-attributes  # Each fact
         return outcome.state is not FieldState.FINAL and outcome.in_review_queue
 
     def _told_of_reopening(self) -> bool:
-        reopened = self._shell.audience.reopened.values()
-        authors = {person for fields in reopened for field in fields for person in field.authors}
+        # Her late answer counts, so she is one of the authors beside the two annotators.
+        authors = {
+            PersonId(uuid.UUID(str(person)))
+            for (person,) in self._world.rows(
+                "SELECT a.classified_by FROM answer a JOIN observation o ON o.id = a.id"
+                " WHERE o.field_of_a_sequence = ?",
+                str(self._row),
+            )
+        }
         return (
             self._told("Nadia", NoticeKind.FIELD_REOPENED)
-            and bool(authors)
+            and len(authors) > 1
+            and self._people["Wanda"] in authors
             and all(
                 any(
                     notice.kind is NoticeKind.FIELD_REOPENED

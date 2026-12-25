@@ -150,7 +150,9 @@ TABLES: Final = Tables(
             'CREATE TABLE "assignment_closing" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the AssignmentClosing\n'
             '  "closed_at" TEXT NOT NULL, -- DateTime\n'
-            '  "assignment" TEXT NOT NULL -- A201: Assignment\n'
+            '  "assignment" TEXT NOT NULL, -- A201: Assignment\n'
+            "  -- Optional[JSON]: the escalated fields that still waited; none for a batch\n"
+            '  "fields_left" TEXT\n'
             ") STRICT"
         ),
         (
@@ -361,7 +363,9 @@ TABLES: Final = Tables(
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of its Assignment row\n'
             "  -- bool: its record arrived and counted; false while it waits\n"
             '  "arrived" INTEGER NOT NULL\n'
-            '    CHECK ("arrived" IN (0, 1))\n'
+            '    CHECK ("arrived" IN (0, 1)),\n'
+            "  -- Optional[RecordId]: the record that left it nothing to answer (UC-19 E7)\n"
+            '  "settled_by" TEXT\n'
             ") STRICT"
         ),
         (
@@ -815,6 +819,16 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "reopened_field" (\n'
+            "  -- RecordId: the record that took the field out of Final\n"
+            '  "record" TEXT NOT NULL,\n'
+            '  "field_of_a_sequence" TEXT NOT NULL, -- FieldOfASequenceId\n'
+            "  -- JSON: each PersonId whose answer still counts after the record\n"
+            '  "authors" TEXT NOT NULL,\n'
+            '  PRIMARY KEY ("record", "field_of_a_sequence")\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "review_batch" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of its Batch row\n'
             '  "is_experts_check" INTEGER NOT NULL\n'
@@ -1069,6 +1083,7 @@ TABLES: Final = Tables(
             '  ON "discard_discarded_answers" ("answer")'
         ),
         ('CREATE INDEX "drawing_weight_by_calibration"\n  ON "drawing_weight" ("calibration")'),
+        ('CREATE INDEX "escalation_by_settled_by"\n  ON "escalation" ("settled_by")'),
         (
             'CREATE INDEX "escalation_escalated_fields_by_field_of_a_sequence"\n'
             '  ON "escalation_escalated_fields" ("field_of_a_sequence")'

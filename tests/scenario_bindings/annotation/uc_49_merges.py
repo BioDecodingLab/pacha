@@ -6,7 +6,6 @@ import uuid
 from pacha.annotation.errors import (
     IndividualsCannotMerge,
 )
-from pacha.desktop_shell.audience import ReopenedField
 from pacha.shared_kernel.dtos import (
     IndividualView,
     MergeRefusal,
@@ -206,10 +205,6 @@ def _undo(flows: CatalogueFlows, step: Step, found: re.Match[str]) -> None:
     flows.seen["merge_id"] = entry.merge
     flows.service.undo_merge(flows.expert, entry.merge)
     with ShellBeside.beside(flows.world, flows.folder / "shell") as shell:
-        (undo,) = [r for r in flows.world.outbox.appended[-1] if r.type == "Merge"]
-        authors = frozenset(flows.who(n) for n in ("Lorena Castillo", "Samuel", "Irene Vásquez"))
-        reopened = ReopenedField(field=flows.scene.scene.review.field, authors=authors)
-        shell.audience.reopened[undo.identifier] = (reopened,)
         shell.audience.coordinator_set = frozenset({flows.seen["coordinator"]})
         flows.scene.land()
         flows.seen["notices"] = {

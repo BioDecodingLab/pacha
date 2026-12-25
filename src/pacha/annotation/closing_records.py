@@ -45,6 +45,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, JsonValue, Validation
 
 from pacha.annotation.batch_records import CancellationHandler, DiscardHandler
 from pacha.annotation.domain import WORKING_STATES, HandBack, Reassignment
+from pacha.annotation.emptied import EmptiedAssignments
 from pacha.annotation.escalation_records import EscalationHandler
 from pacha.shared_kernel.enumerations import (
     AssignmentKind,
@@ -56,6 +57,7 @@ from pacha.shared_kernel.files import OwnFile, to_column
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BatchId,
+    FieldOfASequenceId,
     ObservationId,
     PersonId,
     RecordId,
@@ -210,11 +212,36 @@ def _close(
     # finds the assignment closed and never reaches here (C52 of D-1079). The caller writes the
     # row of the closing's own kind, such as its reason.
     column = to_column(assignment)
+    # The closing keeps the fields that still wait for the holder of an escalation, since each may
+    # go to another expert before the Desktop shell tells who escalated it (UC-19 E5.1, D-1091).
+    left = _escalated_fields_waiting(connection, assignment)
     connection.execute("UPDATE assignment SET state = ? WHERE id = ?", (state.value, column))
     connection.execute(
-        "INSERT OR IGNORE INTO assignment_closing (id, closed_at, assignment) VALUES (?, ?, ?)",
-        (str(record.identifier), to_column(closed_at), column),
+        "INSERT OR IGNORE INTO assignment_closing (id, closed_at, assignment, fields_left)"
+        " VALUES (?, ?, ?, ?)",
+        (
+            str(record.identifier),
+            to_column(closed_at),
+            column,
+            json.dumps(sorted(str(field) for field in left)),
+        ),
     )
+
+
+def _escalated_fields_waiting(
+    connection: sqlite3.Connection, assignment: AssignmentId
+) -> frozenset[FieldOfASequenceId]:
+    # A field that became Final, or whose doubt ended, before its holder answered goes back to no
+    # queue, so the rule of a replacement leaves it out here too (UC-19 E7). An assignment of a
+    # batch holds no escalated field.
+    escalation = connection.execute(
+        "SELECT holder FROM assignment WHERE id = ? AND kind = ?",
+        (to_column(assignment), AssignmentKind.ESCALATION.value),
+    ).fetchone()
+    if escalation is None:
+        return frozenset()
+    holder = PersonId(UUID(str(escalation[0])))
+    return EmptiedAssignments(connection).waiting_fields(assignment, holder)
 
 
 class HandBackHandler:

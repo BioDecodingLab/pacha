@@ -7,12 +7,11 @@ that arrives and does not count to ``RefusalNotices``, whatever its type, so the
 list of the types that the other modules write (pacha.shared_kernel.bus).
 """
 
-import functools
 import json
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from types import MappingProxyType
-from typing import Final, Self
+from typing import Final
 
 from pacha.desktop_shell.audience import NobodyKnown, NoticeAudience
 from pacha.desktop_shell.domain import TaskSource
@@ -182,23 +181,27 @@ class InOrder:
     keeps each reaction a class of its own (C11 of D-1066).
     """
 
-    def __init__(self, handlers: Sequence[RecordHandler]) -> None:
+    def __init__(self, handlers: Sequence[RecordHandler], asking: str = "") -> None:
         """Keep the handlers in the order they run.
 
         Args:
             handlers: The handlers, which each leave the same rows after a repeated handing.
+            asking: The name of the audience that the handlers ask; empty while none is wired.
         """
         self._handlers = tuple(handlers)
+        self._asking = f" asking {asking}" if asking else ""
 
     @property
     def reaction(self) -> str:
         """The name of each composed handler, in order, as the shell's file keeps them.
 
         A version that adds a reaction to a type thereby changes the declaration of the
-        subscriber's reactions, and the shell replays every record (pacha.shared_kernel.bus).
+        subscriber's reactions, and the shell replays every record (pacha.shared_kernel.bus). A
+        version that answers the reactions from another audience changes the declaration too, so
+        a file that an earlier version wrote while nobody was known lists its notices.
         """
         parts = ", ".join(reaction_name(handler) for handler in self._handlers)
-        return f"{type(self).__module__}.{type(self).__qualname__}({parts})"
+        return f"{type(self).__module__}.{type(self).__qualname__}({parts}){self._asking}"
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
         """Hand the record to each handler in turn.
@@ -239,28 +242,32 @@ class DesktopShellSubscriber:
 
         Args:
             own: The module's own file, open for writing.
-            audience: Who the other modules say a notice goes to. The wiring of the local API
-                builds each subscriber from its file alone, so the default names no one and the
-                reactions that need an audience list nothing until PACHA's start hands one over
+            audience: Who the other modules say a notice goes to. PACHA's start hands over the
+                audience that reads their views (pacha.local_api.notice_audience). The default
+                names no one, so the reactions that need an audience list nothing
                 (pacha.desktop_shell.audience).
-            runs: This computer's key and the source of the training pack. The default knows
-                neither, so no run is listed and no pack downloaded until PACHA's start hands
-                them over (pacha.desktop_shell.runs).
+            runs: The keys of this computer and the source of the training pack. PACHA's start
+                hands over the outbox, which remembers the keys, and task REL-PACK the source.
+                The default knows neither, so it lists no run and no download
+                (pacha.desktop_shell.runs).
             kept: Which refused acts a coordinator may count, from the view of Synchronisation
                 and membership. The default knows none (pacha.desktop_shell.kept_acts).
         """
         heard = NobodyKnown() if audience is None else audience
+        # A shell without an audience keeps the plain names of its reactions.
+        kind = type(heard)
+        asking = "" if audience is None else f"{kind.__module__}.{kind.__qualname__}"
         parts = RunParts() if runs is None else runs
         late = NoActsKept() if kept is None else kept
         handlers: dict[str, RecordHandler] = {}
-        for kind in sorted(REACTIONS.keys() | RUN_REACTIONS.keys()):
-            reactions = [make(own, heard) for make in REACTIONS.get(kind, ())]
-            runs_made = [make(own, parts) for make in RUN_REACTIONS.get(kind, ())]
+        for record_type in sorted(REACTIONS.keys() | RUN_REACTIONS.keys()):
+            reactions = [make(own, heard) for make in REACTIONS.get(record_type, ())]
+            runs_made = [make(own, parts) for make in RUN_REACTIONS.get(record_type, ())]
             refusals: list[RecordHandler] = [
                 RefusedActNotice(own),
                 KeptActsNotice(own, heard, late),
             ]
-            handlers[kind] = InOrder([*refusals, *reactions, *runs_made])
+            handlers[record_type] = InOrder([*refusals, *reactions, *runs_made], asking)
         self.subscriber: Final = Subscriber(
             Module.DESKTOP_SHELL,
             own,
@@ -268,18 +275,6 @@ class DesktopShellSubscriber:
             rebuilt=REBUILT,
             refusals=RefusalNotices(own, heard, late),
         )
-
-    @classmethod
-    def reading_kept_acts(cls, kept: KeptActsReading) -> Callable[[OwnFile], Self]:
-        """Give the maker of a subscriber that reads which refused acts a coordinator may count.
-
-        Args:
-            kept: The view of Synchronisation and membership's refused acts.
-
-        Returns:
-            The maker, which takes the shell's own file, as the core makes every subscriber.
-        """
-        return functools.partial(cls, kept=kept)
 
     @property
     def checkpoint(self) -> ArrivalKey | None:

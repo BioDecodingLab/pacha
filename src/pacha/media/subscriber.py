@@ -14,6 +14,12 @@ import peewee
 
 from pacha.media.covered_media import CARD_UPLOAD, CardUploadHandler
 from pacha.media.download_tasks import PHOTO_TRANSFER, PhotoTransferHandler
+from pacha.media.notes_for_shell import (
+    BACKUP_PLACE,
+    CARD_MEDIUM,
+    BackupPlaceHandler,
+    CardMediumHandler,
+)
 from pacha.media.reactions import (
     HOLDS,
     REFERENCE_DISTANCE,
@@ -36,6 +42,8 @@ from pacha.media.tables import (
     BroughtPhotoRow,
     CoveredMediumRow,
     HeldSequenceRow,
+    LostBackupPlaceRow,
+    MediumInRepairRow,
     RowRecordRow,
     TakenBatchRow,
 )
@@ -58,10 +66,14 @@ from pacha.shared_kernel.values import ArrivalKey
 # a brought photo (pacha.media.reactions). Synchronisation's CardUpload covers the media that its
 # computer imported of a card, so the check of the cloud store looks for them (SC14). Media's own
 # record of a restarted transfer also lets the next run go on with a cancelled download (MA17),
-# so its handler stands after the general one of the module's own types.
+# so its handler stands after the general one of the module's own types. The handlers of a medium
+# and of a backup place stand there too, since each also notes what the Desktop shell tells of the
+# record (pacha.media.notes_for_shell).
 HANDLERS: Final[Mapping[str, HandlerFactory[OwnRows]]] = MappingProxyType(
     {
         **dict.fromkeys(TABLES_OF, RowHandler),
+        CARD_MEDIUM: CardMediumHandler,
+        BACKUP_PLACE: BackupPlaceHandler,
         PHOTO_TRANSFER: PhotoTransferHandler,
         **dict.fromkeys(REMOVED_FROM, RemovalHandler),
         **dict.fromkeys(HOLDS, SequenceHoldHandler),
@@ -85,6 +97,8 @@ _DERIVED: Final[tuple[type[peewee.Model], ...]] = (
     BroughtPhotoRow,
     CoveredMediumRow,
     HeldSequenceRow,
+    LostBackupPlaceRow,
+    MediumInRepairRow,
     RowRecordRow,
     TakenBatchRow,
 )

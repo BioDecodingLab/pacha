@@ -212,7 +212,6 @@ class EscalationWorld:  # pylint: disable=too-many-instance-attributes  # One fi
         )
         self.world.arrive(record)
         self.escalations[holder] = AssignmentId(record.identifier)
-        self.shell.issued_by(self.escalations[holder], self.people[sender])
 
     def when(self, step: Step) -> None:
         """Carry out the act that a When step states, through the service layer.

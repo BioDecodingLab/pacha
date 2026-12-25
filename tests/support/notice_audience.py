@@ -10,11 +10,13 @@ of the arrival key that the reaction hands it, as the port requires.
 import datetime as dt
 import uuid
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Final
 
 from pydantic import JsonValue
 
-from pacha.desktop_shell.audience import ClosedAssignment, ReopenedField
+from pacha.local_api.notice_audience import AudienceFromViews
+from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BackupPlaceId,
@@ -25,8 +27,10 @@ from pacha.shared_kernel.identifiers import (
     SequenceId,
 )
 from pacha.shared_kernel.records import Record
-from pacha.shared_kernel.values import ArrivalKey, KeptActs
+from pacha.shared_kernel.values import ArrivalKey, ClosedAssignment, KeptActs, ReopenedField
+from pacha.shared_kernel.views import OwnerFile, PeopleView
 from tests.support.bus import stamp_at
+from tests.support.clock import FakeClock
 from tests.support.records import sample_record
 
 # Invented people, one for each role the notices tell apart.
@@ -117,6 +121,63 @@ class FakeAudience:  # pylint: disable=too-many-instance-attributes  # One per a
         return self.uncovered.get(place, 0)
 
 
+class AudienceBeside:
+    """Answers Annotation's questions from its file, as PACHA does, beside a world of Annotation.
+
+    A scenario that runs Annotation's own commands beside the shell then reads the notices that
+    PACHA lists. The world's people have no grants in Synchronisation's file, and the world holds
+    no file of Media. A test therefore names the coordinators, and no medium or backup place has
+    anything to tell.
+
+    Attributes:
+        coordinator_set: The people who held the coordinator role at every arrival; nobody until
+            the test names them.
+    """
+
+    def __init__(self, folder: Path) -> None:
+        """Read Annotation's file in a world's folder.
+
+        Args:
+            folder: The folder that holds the file.
+        """
+        people = PeopleView(OwnerFile.of(folder, Module.SYNCHRONISATION), FakeClock())
+        annotation = OwnerFile.of(folder, Module.ANNOTATION)
+        self._annotation = AudienceFromViews(folder, people, annotation)
+        self.coordinator_set: frozenset[PersonId] = frozenset()
+
+    def coordinators(self, as_of: ArrivalKey) -> frozenset[PersonId]:
+        """Name the coordinators that the test set."""
+        del as_of  # The test's coordinators hold the role at every arrival.
+        return self.coordinator_set
+
+    def escalating_expert(self, escalation: AssignmentId) -> PersonId | None:
+        """Name the expert that Annotation's file keeps."""
+        return self._annotation.escalating_expert(escalation)
+
+    def closed_by(self, record: RecordId) -> ClosedAssignment | None:
+        """Give the assignment that Annotation's file says the record closed."""
+        return self._annotation.closed_by(record)
+
+    def settled_escalations(self, as_of: ArrivalKey) -> tuple[ClosedAssignment, ...]:
+        """Give the escalations that Annotation's file says the record settled."""
+        return self._annotation.settled_escalations(as_of)
+
+    def reopened_fields(self, as_of: ArrivalKey) -> tuple[ReopenedField, ...]:
+        """Give the fields that Annotation's file says the record reopened."""
+        return self._annotation.reopened_fields(as_of)
+
+    # pylint: disable-next=useless-return  # The protocol answers None, and mypy wants the return.
+    def medium_name(self, media: MediaId, as_of: ArrivalKey) -> str | None:
+        """Know no medium."""
+        del media, as_of  # The world holds no file of Media.
+        return None
+
+    def deployments_without_verified_copy(self, place: BackupPlaceId, as_of: ArrivalKey) -> int:
+        """Know no deployment."""
+        del place, as_of  # The world holds no file of Media.
+        return 0
+
+
 @dataclass
 class FakeKeptActs:
     """The refused acts that a coordinator may count, as each test sets them.
@@ -164,7 +225,7 @@ def give_back(number: int = 0, *, reason: str = "nothing tells the two guans apa
 
 
 def discard(command: str | None, author: PersonId = COORDINATOR_ONE, number: int = 0) -> Record:
-    """Make a Discard of a command; six commands write one, and a body may name none."""
+    """Make a Discard of a command; six commands write one, and only one body names its command."""
     body: dict[str, JsonValue] = {"reason": "the person lost the role"}
     if command is not None:
         body["act"] = command

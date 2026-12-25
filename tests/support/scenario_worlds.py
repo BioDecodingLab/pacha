@@ -17,11 +17,11 @@ from pacha.desktop_shell.kept_acts import KeptActsReading
 from pacha.desktop_shell.subscriber import DesktopShellSubscriber
 from pacha.shared_kernel.dtos import Notice
 from pacha.shared_kernel.files import database_digest
-from pacha.shared_kernel.identifiers import AssignmentId, PersonId
+from pacha.shared_kernel.identifiers import PersonId
 from tests.acceptance.steps.scenario import Keyword, Step
 from tests.support.annotation import PartitionWorld
 from tests.support.desktop_shell import ShellSetup, shell_in
-from tests.support.notice_audience import FakeAudience
+from tests.support.notice_audience import AudienceBeside
 
 
 def digest_of(world: PartitionWorld) -> bytes:
@@ -62,11 +62,12 @@ class ShellBeside:
 
     Attributes:
         shell: The shell's own file and service, in a folder of its own.
-        audience: What the other modules tell the shell about who a notice goes to.
+        audience: Whom each notice goes to: Annotation's part from the world's file, through the
+            views that PACHA reads, and the coordinators as the step names them.
     """
 
     shell: ShellSetup
-    audience: FakeAudience
+    audience: AudienceBeside
 
     @classmethod
     @contextmanager
@@ -85,19 +86,10 @@ class ShellBeside:
         """
         folder.mkdir(parents=True, exist_ok=True)
         with shell_in(folder) as shell:
-            audience = FakeAudience()
+            audience = AudienceBeside(world.folder)
             subscriber = DesktopShellSubscriber(shell.own, audience, kept=kept)
             world.bus.subscribe(subscriber.subscriber)
             yield cls(shell, audience)
-
-    def issued_by(self, escalation: AssignmentId, expert: PersonId) -> None:
-        """Say which expert issued an escalation, as Annotation's view would.
-
-        Args:
-            escalation: The escalation.
-            expert: The expert who issued it.
-        """
-        self.audience.escalations[escalation] = expert
 
     def notices_of(self, person: PersonId) -> list[Notice]:
         """List the person's notices through the shell's operation, as her screen reads them."""

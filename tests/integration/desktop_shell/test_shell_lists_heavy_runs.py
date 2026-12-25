@@ -20,7 +20,7 @@ from tests.support.bus import History, Waiting, arrival
 from tests.support.desktop_shell import shell_in
 from tests.support.heavy_runs import HERE, RUN, RUN_TWO, FakePack, run_record
 from tests.support.record_check import first_line_for
-from tests.support.records import signer_for_test
+from tests.support.records import OneKey, signer_for_test
 
 
 def _through_a_record_file(records: list[Record]) -> list[Record]:
@@ -33,7 +33,9 @@ def _through_a_record_file(records: list[Record]) -> list[Record]:
 
 
 def _subscribe(bus: RecordBus, own: OwnFile, pack: FakePack) -> DesktopShellSubscriber:
-    subscriber = DesktopShellSubscriber(own, runs=RunParts(this_computer=HERE, training_pack=pack))
+    subscriber = DesktopShellSubscriber(
+        own, runs=RunParts(this_computer=OneKey(HERE), training_pack=pack)
+    )
     bus.subscribe(subscriber.subscriber)
     return subscriber
 

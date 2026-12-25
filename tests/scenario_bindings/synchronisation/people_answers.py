@@ -16,7 +16,6 @@ from pathlib import Path
 from typing import Final
 
 from pacha.annotation.batch_records import EXCLUDE_PERSON_ANSWERS
-from pacha.desktop_shell.audience import ReopenedField
 from pacha.shared_kernel.dtos import FieldLeavingFinal
 from pacha.shared_kernel.enumerations import NoticeKind, Role
 from pacha.shared_kernel.identifiers import FieldOfASequenceId, PersonId
@@ -195,18 +194,7 @@ class PeopleAnswers:  # pylint: disable=too-many-instance-attributes  # Each fac
         service = self.world.service
         service.exclude_person_answers(self.beside.coordinator, self.raul, Role.EXPERT)
         (record,) = self.world.outbox.appended[-1]
-        # Annotation's view of the fields that the record reopened is the preview that Beatriz saw,
-        # with the authors that the file holds, so the shell tells them as it will (D-943).
-        self.shell.audience.reopened[record.identifier] = tuple(
-            ReopenedField(field=row, authors=frozenset(self.authors[row]))
-            for row in self._rows
-            if self._leaves(row)
-        )
         self.world.arrive(record)
-
-    def _leaves(self, row: FieldOfASequenceId) -> bool:
-        sequence = self._sequence_of(row)
-        return any(each.sequence == sequence for each in self.preview)
 
     def _sequence_of(self, row: FieldOfASequenceId) -> uuid.UUID:
         found = self.world.rows("SELECT sequence FROM field_of_a_sequence WHERE id = ?", str(row))
@@ -257,6 +245,7 @@ class PeopleAnswers:  # pylint: disable=too-many-instance-attributes  # Each fac
         return bool(self.world.service.get_field_outcome(author, row).answers_needed)
 
     def _tells_all(self) -> bool:
+        assert self.raul is not None, "a Given records Raúl first"
         told = {
             (author, notice.field)
             for row in self._rows[:_LEAVING]
@@ -264,13 +253,18 @@ class PeopleAnswers:  # pylint: disable=too-many-instance-attributes  # Each fac
             for notice in self.shell.notices_of(author)
             if notice.kind is NoticeKind.FIELD_REOPENED
         }
-        owed = {(author, row) for row in self._rows[:_LEAVING] for author in self.authors[row]}
+        # Raúl's own answers no longer count, so he has none to check again (D-943).
+        owed = {
+            (author, row)
+            for row in self._rows[:_LEAVING]
+            for author in self.authors[row] - {self.raul}
+        }
         coordinator = [
             notice
             for notice in self.shell.notices_of(self.beside.coordinator)
             if notice.kind is NoticeKind.FIELD_REOPENED and notice.text == str(_LEAVING)
         ]
-        return owed <= told and len(coordinator) == 1
+        return owed == told and len(coordinator) == 1
 
     def _tells_sara(self) -> bool:
         assert self.sara is not None, "a Given records Sara first"

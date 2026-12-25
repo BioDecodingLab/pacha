@@ -29,12 +29,14 @@ from pacha.shared_kernel.enumerations import (
 )
 from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import (
+    AssignmentId,
     BatchCode,
     BatchId,
     CameraId,
     CardId,
     ComputerKeyId,
     DeploymentId,
+    FieldOfASequenceId,
     MediaId,
     ObservationFieldId,
     PersonId,
@@ -631,6 +633,47 @@ class KeptActs(FrozenModel):
 
     acts: int
     cause: str
+
+
+@dataclass(frozen=True, slots=True)
+class ReopenedField:
+    """A field of a sequence that one record took out of Final, with the people to tell (D-943).
+
+    Annotation notes it when it judges the field, and the Desktop shell tells the authors.
+
+    Attributes:
+        field: The field.
+        authors: The authors of the answers that count on the field after the record, who check
+            them again.
+    """
+
+    field: FieldOfASequenceId
+    authors: frozenset[PersonId]
+
+
+@dataclass(frozen=True)
+class ClosedAssignment:
+    """An assignment that a record closed, with the people to tell (UC-16 E8, UC-19 E7, E10).
+
+    Annotation keeps the closing, and the Desktop shell tells its people.
+
+    Attributes:
+        assignment: The closed assignment.
+        holder: The person who held it.
+        escalating_expert: The expert who escalated its fields, or None for a review batch.
+        fields: The escalated fields that still waited for the holder, none for a review batch.
+        successor: The assignment that replaced it, or None.
+        successor_holder: The person whom that assignment names, or None.
+        successor_fields: The escalated fields that the successor holds, none for a review batch.
+    """
+
+    assignment: AssignmentId
+    holder: PersonId
+    escalating_expert: PersonId | None = None
+    fields: tuple[FieldOfASequenceId, ...] = ()
+    successor: AssignmentId | None = None
+    successor_holder: PersonId | None = None
+    successor_fields: tuple[FieldOfASequenceId, ...] = ()
 
 
 class UncountedAnswer(FrozenModel):

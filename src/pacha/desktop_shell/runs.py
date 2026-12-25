@@ -40,8 +40,9 @@ from pacha.shared_kernel.enumerations import (
     TrainingRunState,
 )
 from pacha.shared_kernel.files import OwnFile, to_column
-from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId, TaskId
+from pacha.shared_kernel.identifiers import PersonId, TaskId
 from pacha.shared_kernel.records import Record, Verdict
+from pacha.shared_kernel.services import KeyMemory
 from pacha.shared_kernel.values import ArrivalKey
 from pacha.shared_kernel.work import HardwareUse
 
@@ -232,12 +233,27 @@ class RunParts:
     """What the run reactions need beyond the shell's file.
 
     Attributes:
-        this_computer: This computer's key, which tells its own records apart; None lists no run.
+        this_computer: Remembers the keys of this computer, as the outbox does; None lists no run.
         training_pack: Where the training pack comes from; None lists no download.
     """
 
-    this_computer: ComputerKeyId | None = None
+    this_computer: KeyMemory | None = None
     training_pack: TrainingPackSource | None = None
+
+    def made_here(self, record: Record) -> bool:
+        """Tell whether this computer made a record, by the key that the record names (D-580).
+
+        The secure store may be silent, and after a restore it holds a new key alone (UC-10
+        E12.3). The memory of the outbox needs no secure store and keeps the earlier keys too, so
+        a replay at such a start still lists this computer's runs (C52 of D-1079, D-885).
+
+        Args:
+            record: A record of a run.
+
+        Returns:
+            True for a record made under a key of this computer.
+        """
+        return self.this_computer is not None and self.this_computer.remembers_key(record.key)
 
 
 @dataclass(frozen=True, slots=True)
@@ -396,7 +412,7 @@ class RunListing:
 
         Args:
             own: The shell's own file, open for writing inside the subscriber's transaction.
-            parts: This computer's key, which tells its own runs apart.
+            parts: The keys of this computer, which tell its own runs apart.
             run_type: How the record type's runs are listed.
         """
         self._own = own
@@ -436,7 +452,7 @@ class RunListing:
             hardware=hardware,
             units_total=body.units_total,
             failure=failure,
-            here=record.key == self._parts.this_computer,
+            here=self._parts.made_here(record),
         )
         _follow(connection, task)
 
@@ -453,7 +469,7 @@ class RunRemoval:
 
         Args:
             own: The shell's own file, open for writing inside the subscriber's transaction.
-            parts: This computer's key, which tells its own records apart.
+            parts: The keys of this computer, which tell its own records apart.
             kind: The kind of task that lists the withdrawn runs.
         """
         self._own = own
@@ -486,7 +502,7 @@ class RunRemoval:
             hardware=HardwareUse.NONE,
             units_total=None,
             failure=None,
-            here=record.key == self._parts.this_computer,
+            here=self._parts.made_here(record),
         )
         _follow(connection, task)
 
@@ -504,7 +520,7 @@ class TrainingPackNeed:
 
         Args:
             own: The shell's own file, open for writing inside the subscriber's transaction.
-            parts: This computer's key and the source of the training pack.
+            parts: The keys of this computer and the source of the training pack.
             run_type: How the record type's runs need the pack.
         """
         self._own = own
@@ -519,7 +535,7 @@ class TrainingPackNeed:
             arrival: The record's arrival key, or None while the record waits.
         """
         source = self._parts.training_pack
-        if source is None or record.key != self._parts.this_computer:
+        if source is None or not self._parts.made_here(record):
             return
         if not _counts_or_waits(record, arrival):
             return

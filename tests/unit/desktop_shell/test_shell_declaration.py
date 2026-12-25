@@ -17,6 +17,7 @@ from pacha.shared_kernel.bus import reaction_name
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.values import ArrivalKey
 from tests.support.desktop_shell import shell_in
+from tests.support.notice_audience import FakeAudience
 
 _SHELL = "pacha.desktop_shell"
 
@@ -37,6 +38,17 @@ def test_in_order_names_each_handler_it_composes_in_their_order() -> None:
     name = reaction_name(InOrder([_First(), _Second()]))
 
     assert name == f"{_SHELL}.subscriber.InOrder({here}._First, {here}._Second)"
+
+
+def test_a_shell_that_learns_whom_to_tell_declares_it_and_replays_its_file(tmp_path: Path) -> None:
+    # A file written while nobody was known holds no notice for the people whom the audience
+    # names, so every reaction declares the audience and the file replays once.
+    with shell_in(tmp_path) as setup:
+        before = DesktopShellSubscriber(setup.own).subscriber.reactions
+        after = DesktopShellSubscriber(setup.own, FakeAudience()).subscriber.reactions
+
+    named = " asking tests.support.notice_audience.FakeAudience"
+    assert after.handlers == {kind: name + named for kind, name in before.handlers.items()}
 
 
 def test_the_shell_declares_its_refusal_notices_and_the_reactions_of_each_type(

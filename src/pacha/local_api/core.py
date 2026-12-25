@@ -43,7 +43,7 @@ from pacha.field_register.tables import open_own_file as open_field_register_fil
 from pacha.local_api.annotation_parts import annotation_wiring
 from pacha.local_api.composed_module import ComposedModule
 from pacha.local_api.core_thread import CoreThread, ThreadsApart, log_failure
-from pacha.local_api.desktop_shell_parts import desktop_shell_wiring
+from pacha.local_api.desktop_shell_parts import desktop_shell_wiring, shell_subscriber
 from pacha.local_api.enforcement import (
     CloudNeeded,
     EnforcementPoint,
@@ -95,7 +95,7 @@ from pacha.shared_kernel.services import (
     TrustedClock,
     TypeFolderRule,
 )
-from pacha.shared_kernel.views import OwnerFile, PeopleView, RefusedActView, StoreRoomView
+from pacha.shared_kernel.views import OwnerFile, PeopleView, StoreRoomView
 from pacha.synchronisation.adapters import ADAPTERS as SYNCHRONISATION_ADAPTERS
 from pacha.synchronisation.adapters.clock import MonotonicStopwatch
 from pacha.synchronisation.adapters.notaries import PACHA_NOTARIES, NotaryList, Rfc3161StampChecker
@@ -186,37 +186,36 @@ WIRING: Final[Mapping[Module, ModuleWiring]] = MappingProxyType(
 )
 """One row per module: its file, its subscriber, its service and its adapters.
 
-The bus subscribes the modules in this order. Its catch-up brings each subscriber up to the last
-arrived record before it starts the next, so Synchronisation and membership comes first: its
-subscriber writes the grants that Annotation's consensus rule reads (D-947).
+The bus subscribes the modules in this order, and the Desktop shell last. Its catch-up brings each
+subscriber up to the last arrived record before it starts the next, so Synchronisation and
+membership comes first: its subscriber writes the grants that Annotation's consensus rule reads
+(D-947). ``_subscribe`` gives the shell its place and the reason.
 """
 
 
-def _subscribers(
-    people: PeopleView, refused: RefusedActView
-) -> dict[Module, Callable[[Any], HoldsSubscriber]]:
-    """Give the maker of each module's subscriber over its own file, in the order of ``WIRING``.
+def _subscribers(people: PeopleView) -> dict[Module, Callable[[Any], HoldsSubscriber]]:
+    """Give the maker of every subscriber but the Desktop shell's, in the order of ``WIRING``.
 
     Annotation's consensus rule reads the experts on hand when each answer arrived. Annotation's
     handlers of threat category proposals and of the not-public mark read the coordinators when a
     rejection or a lift arrived. Models and datasets' handler of answers reads them when a
     blanking arrived. Only the start holds the people view that they read, so both makers take
-    it (D-273, D-947, UC-37 P1, UC-11 V5, UC-43 E8). The shell's maker takes the view of the
-    refused acts in the same way, to tell the coordinators of those that they may count
-    (UC-10 E9.1).
+    it (D-273, D-947, UC-37 P1, UC-11 V5, UC-43 E8).
 
     Args:
         people: The read-only view of Synchronisation and membership's people.
-        refused: The read-only view of the refused acts in the same file.
 
     Returns:
-        One maker per module of ``WIRING``.
+        One maker per module of ``WIRING`` but the shell, whose maker ``_subscribe`` takes.
     """
-    return {
-        **{module: wiring.subscriber for module, wiring in WIRING.items()},
+    makers: dict[Module, Callable[[Any], HoldsSubscriber]] = {
+        module: wiring.subscriber
+        for module, wiring in WIRING.items()
+        if module is not Module.DESKTOP_SHELL
+    }
+    return makers | {
         Module.ANNOTATION: AnnotationSubscriber.reading_people(people),
         Module.MODELS: ModelsSubscriber.reading_people(people),
-        Module.DESKTOP_SHELL: DesktopShellSubscriber.reading_kept_acts(refused),
     }
 
 
@@ -439,11 +438,29 @@ class Composed:
 
 
 def _subscribe(
-    bus: RecordBus, files: Mapping[Module, OwnFile], people: PeopleView, membership: OwnerFile
+    bus: RecordBus,
+    files: Mapping[Module, OwnFile],
+    people: PeopleView,
+    shell: Callable[[OwnFile], HoldsSubscriber],
 ) -> None:
-    """Subscribe every module to the records, each over its own file (D-1056, D-1057)."""
-    for module, subscriber in _subscribers(people, RefusedActView(membership)).items():
+    """Subscribe every module to the records, each over its own file, and the Desktop shell last.
+
+    The shell tells people what a record changed, and it reads that from the notes that Annotation
+    and Media write while they handle the record, and from the roles that Synchronisation and
+    membership keeps. A shell that came before one of them would find no note, tell nobody and move
+    its checkpoint past the record. This function therefore gives the shell its place, so no order
+    of the rows of ``WIRING`` changes it (D-1056, D-1057, C14 of D-1066).
+
+    Args:
+        bus: The bus, which has no subscriber yet.
+        files: Each module's own file, open for writing.
+        people: The read-only view of Synchronisation and membership's people.
+        shell: The maker of the shell's subscriber, which asks the other modules' views
+            (pacha.local_api.desktop_shell_parts).
+    """
+    for module, subscriber in _subscribers(people).items():
         bus.subscribe(subscriber(files[module]).subscriber)
+    bus.subscribe(shell(files[Module.DESKTOP_SHELL]).subscriber)
 
 
 def _check_of_the_start(signed: SignedInParts, shell: OwnFile) -> ClockReminder | None:
@@ -609,7 +626,11 @@ class Core:  # pylint: disable=too-many-instance-attributes  # One per part that
             reminder = _check_of_the_start(signed, files[Module.DESKTOP_SHELL])
             # The bus reads the history from Synchronisation's own file (D-1057, D-1091).
             bus = _bus_of(signed.ports, signed.exchange, files[Module.SYNCHRONISATION], outbox)
-            _subscribe(bus, files, people, OwnerFile.of(folder, Module.SYNCHRONISATION))
+            # The audience of the shell's notices reads Annotation's file through a connection of
+            # its own, which closes before Annotation closes the file.
+            _subscribe(
+                bus, files, people, closing.enter_context(shell_subscriber(folder, people, outbox))
+            )
             # Every module lists its long work through the shell's file, which only the shell's
             # code writes, so every file opens before the first service is made (D-1057, D-1059).
             work = ShellWork(files[Module.DESKTOP_SHELL], signed.ports.clock)

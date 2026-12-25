@@ -2,8 +2,9 @@
 
 Greta cancels Olga's assignment and then removes her expert role before Olga's two answers reach
 the cloud store. The arrival check of Synchronisation and membership keeps them without counting
-them, so the steps land them with that verdict. The Desktop shell stands beside the world, and its
-fake audience and kept acts say what the other modules' views would say.
+them, so the steps land them with that verdict. The Desktop shell stands beside the world. It
+reads from Annotation's file whose assignment closed, and fake kept acts say what the view of
+Synchronisation and membership would say.
 """
 
 import datetime as dt
@@ -13,7 +14,6 @@ from typing import TYPE_CHECKING, Final
 import pytest
 
 from pacha.annotation.errors import AnswererLostRole
-from pacha.desktop_shell.audience import ClosedAssignment
 from pacha.shared_kernel.enumerations import NoticeKind, Role
 from pacha.shared_kernel.identifiers import AssignmentId, PersonId
 from pacha.shared_kernel.records import Record, Verdict, make_record
@@ -87,11 +87,7 @@ class ClosedSteps(TabledSteps):  # pylint: disable=too-many-instance-attributes 
         assert self._assignment is not None
         self._shell.audience.coordinator_set = frozenset({self._greta})
         world.service.cancel_assignment(self._greta, self._assignment, _REASON, set())
-        cancellation = world.outbox.appended[-1][-1]
-        self._shell.audience.closed[cancellation.identifier] = ClosedAssignment(
-            self._assignment, scene.expert
-        )
-        world.arrive(cancellation)
+        world.arrive(world.outbox.appended[-1][-1])
         removal = make_record(
             world.clock,
             record_type="RoleGrant",

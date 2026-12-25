@@ -282,6 +282,7 @@ def test_the_judge_names_its_rule_its_queue_its_freeing_and_its_reader_of_the_ex
         " queued by pacha.annotation.consensus.review_queue.ReviewQueue"
         " freeing by pacha.annotation.batch_recount.CompleteSequences"
         " completing by pacha.annotation.emptied.EmptiedAssignments"
+        " noting by pacha.annotation.reopenings.Reopenings"
         " checking by pacha.annotation.experts_check.ExpertsChecks"
         " with pacha.annotation.consensus.judgement.judge over answered_field"
         " with tests.support.consensus.FakeExperts"

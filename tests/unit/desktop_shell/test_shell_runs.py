@@ -10,7 +10,7 @@ from pathlib import Path
 
 from pacha.desktop_shell import store
 from pacha.desktop_shell.domain import CANCELLED_RUN_REASON, BackgroundTask, HardwareQueue
-from pacha.desktop_shell.runs import PACK_DOWNLOAD, task_of_run
+from pacha.desktop_shell.runs import PACK_DOWNLOAD, RunParts, task_of_run
 from pacha.shared_kernel.enumerations import TaskAction, TaskKind, TaskState
 from pacha.shared_kernel.records import Verdict
 from pacha.shared_kernel.work import HardwareUse
@@ -101,6 +101,10 @@ def test_a_run_of_another_computer_lists_nothing_here(tmp_path: Path) -> None:
 
         assert _shown(runs) is None
         assert runs.rows("background_task") == []
+
+
+def test_a_shell_that_remembers_no_keys_takes_no_run_as_made_here() -> None:
+    assert not RunParts().made_here(run_record("TrainingRun", "Running", 1))
 
 
 def test_each_record_of_a_run_changes_the_one_task_and_keeps_who_started_it(

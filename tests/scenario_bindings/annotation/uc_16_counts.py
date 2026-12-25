@@ -6,13 +6,11 @@ command writes yet by seeding Annotation's own rows (tests/support/review_votes.
 reports pending, with its reason, at the first step whose operation has no body on main.
 """
 
-import uuid
 from dataclasses import replace
 from typing import TYPE_CHECKING, Final, NoReturn
 
 import pytest
 
-from pacha.desktop_shell.audience import ReopenedField
 from pacha.shared_kernel.dtos import Answer, BrokenRule, FieldOutcome
 from pacha.shared_kernel.enumerations import (
     AnswerKind,
@@ -24,6 +22,7 @@ from pacha.shared_kernel.enumerations import (
 from pacha.shared_kernel.identifiers import FieldOfASequenceId, FieldValueId, PersonId
 from tests.acceptance.steps.scenario import PENDING, Step
 from tests.scenario_bindings.annotation.uc_16_votes import points
+from tests.support.notice_audience import COORDINATOR_ONE, COORDINATOR_TWO
 from tests.support.review_queries import ReviewQueue
 from tests.support.review_votes import ReviewVotes
 from tests.support.scenario_worlds import ShellBeside
@@ -341,10 +340,9 @@ class CountSteps:  # pylint: disable=too-many-instance-attributes  # One scene o
         scene, world = self._queue.scene, self._world.world
         # The shell stands beside the world before her answer arrives, so it reads the reopening.
         shell = self._open_shell()
+        shell.audience.coordinator_set = frozenset({COORDINATOR_ONE, COORDINATOR_TWO})
         self._hannas_rows = self._rows_of_hanna()
         world.service.record_answer(self.olga, self.row, scene.value_answer(value=scene.values[1]))
-        (answer,) = [each for each in world.outbox.appended[-1] if each.type == "Answer"]
-        shell.audience.reopened[answer.identifier] = (ReopenedField(self.row, self._authors()),)
         self._queue.land()
 
     def _open_shell(self) -> ShellBeside:
@@ -353,15 +351,6 @@ class CountSteps:  # pylint: disable=too-many-instance-attributes  # One scene o
         assert folder is not None
         self._shell = stack.enter_context(ShellBeside.beside(self._world.world, folder / "shell"))
         return self._shell
-
-    def _authors(self) -> frozenset[PersonId]:
-        # Annotation's view would name everyone who answered the field.
-        found = self._world.world.rows(
-            "SELECT DISTINCT a.classified_by FROM answer a JOIN observation o ON o.id = a.id"
-            " WHERE o.field_of_a_sequence = ?",
-            str(self.row),
-        )
-        return frozenset(PersonId(uuid.UUID(str(each[0]))) for each in found)
 
     def _rows_of_hanna(self) -> list[tuple[object, ...]]:
         return self._world.world.rows(
@@ -596,7 +585,7 @@ class CountSteps:  # pylint: disable=too-many-instance-attributes  # One scene o
                 if each.kind is NoticeKind.FIELD_REOPENED
             ]
             == ["1"]
-            for coordinator in self._shell.audience.coordinator_set
+            for coordinator in (COORDINATOR_ONE, COORDINATOR_TWO)
         )
 
     def _hanna_stays(self) -> bool:

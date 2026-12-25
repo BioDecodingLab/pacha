@@ -1899,6 +1899,8 @@ REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
                 "field_of_a_sequence_final_values",
                 "field_of_a_sequence_final_ranks",
                 "field_of_a_sequence_values_ahead",
+                # The judge notes the fields that each record took out of Final (D-943).
+                "reopened_field",
                 # The consensus rule derives the review queue with each field's state (D-265).
                 "review_queue_entry",
                 *CATALOGUE_TABLES,
