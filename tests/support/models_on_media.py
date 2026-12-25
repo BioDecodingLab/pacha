@@ -10,6 +10,7 @@ from pacha.models.tables import open_own_file
 from pacha.shared_kernel.files import OwnFile
 from tests.support.classification import DETECTOR, FakeModelFiles, add_current_detector
 from tests.support.media_world import KEY, MediaWorld
+from tests.support.run_fields import FakeRunFields
 from tests.support.worker import FakeWorker
 
 
@@ -42,6 +43,7 @@ def models_on(
             model_files=FakeModelFiles({DETECTOR: folder / "detector.onnx"}),
             media_store=store,
             journals=folder / "journals",
+            fields=FakeRunFields(),
         )
         yield CardClassifications(own, ports), worker, own
 

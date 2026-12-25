@@ -23,7 +23,7 @@ from pacha.shared_kernel.identifiers import (
 )
 
 RUNNING_ROLES: Final = frozenset({ModelUseRole.CURRENT, ModelUseRole.NAMED})
-"""The roles whose detector the worker runs: a comparison model waits beside the current one.
+"""The roles whose detector the worker runs: a comparison detector waits beside the current one.
 
 The worker runs one detector for each run (UR4 of docs/design/models-and-datasets.md), and the
 usual result of a detector is the one that this rule picks in each Finished run. The query of
@@ -86,7 +86,7 @@ class OrderedModel:
         untested: Whether the model was still marked «sin probar» when the run started (D-851).
         detection_threshold: A detector's detection threshold at the start, the one the person
             chose for a recompute; None for a model that is no detector (D-965).
-        detector: Whether the model is a detector, the only kind that the core sends so far.
+        detector: Whether the model is a detector; a classifier names the animals in its boxes.
         sequences: The sequences that the run gives this model, which are the ones that lack its
             usual result, in the order of the scope (UC-33 E4.1, D-835).
     """
@@ -140,10 +140,7 @@ class RunOrder:
             problem = "a run gives a result to at least one sequence"
             raise ValueError(problem)
         if not any(use.detector and use.role in RUNNING_ROLES for use in self.models):
-            problem = (
-                "a run needs a current or named detector, the only kind of model that the core"
-                " sends so far"
-            )
+            problem = "a run needs a current or named detector, whose boxes the classifiers read"
             raise ValueError(problem)
         if self.batch is not None and (self.cards or self.deployments or self.survey is not None):
             problem = "a run for a batch names no cards, deployments or survey"
@@ -154,6 +151,29 @@ class RunOrder:
         """The detector that the run's job sheet runs: the one that ``run_detector`` picks."""
         chosen = run_detector((use.model, use.role) for use in self.models if use.detector)
         return next(use for use in self.models if use.model == chosen)
+
+
+def choices_that_run(
+    choices: Sequence[JobChoice],
+    model_fields: Collection[ObservationFieldId],
+    detectors: Collection[ModelId],
+) -> list[JobChoice]:
+    """Keep the choices whose models run: the job of a detector, and each field that runs a model.
+
+    For example, with a current detector, a species model and a model of the sex that no
+    coordinator turned on, the run keeps the first two (D-980).
+
+    Args:
+        choices: The current and comparison model of each job.
+        model_fields: The species field and the fields that a coordinator turned on.
+        detectors: The current models that are detectors.
+
+    Returns:
+        The choices that run, in the order given.
+    """
+    return [
+        choice for choice in choices if choice.job in model_fields or choice.current in detectors
+    ]
 
 
 def models_of_run(choices: Sequence[JobChoice], named: NamedModel | None) -> tuple[PlannedUse, ...]:
@@ -200,8 +220,9 @@ def models_of_run(choices: Sequence[JobChoice], named: NamedModel | None) -> tup
 def run_detector(detectors: Iterable[tuple[ModelId, ModelUseRole]]) -> ModelId | None:
     """Give the detector that the worker runs in a run: a current or named one, the lowest id.
 
-    A comparison detector waits like a species model does, and the order of the identifiers makes
-    the pick the same from the plan and from the stored uses of a run, which keep no order.
+    A comparison detector never runs (UR14 of docs/design/models-and-datasets.md). The order of the
+    identifiers makes the pick the same from the plan and from the stored uses of a run, which
+    keep no order.
 
     For example, with a comparison detector and a current one, the current one runs.
 

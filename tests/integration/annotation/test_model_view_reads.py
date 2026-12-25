@@ -1,4 +1,4 @@
-"""The reads of the Models view that Annotation uses, over Models' real SQLite file (D-1057).
+"""The reads that Annotation and Models make of each other's real SQLite files (D-1057).
 
 The acts that write an acceptance and its withdrawal are not built yet, so the tests arrange the
 rows of the file. The view opens the file read-only and needs no worker (D-1058).
@@ -9,10 +9,18 @@ import datetime as dt
 import uuid
 from pathlib import Path
 
+from pacha.annotation.tables import open_own_file as open_annotation_file
+from pacha.models.run_fields import AnnotationRunFields
 from pacha.models.tables import open_own_file
-from pacha.shared_kernel.enumerations import InferenceRunState
+from pacha.shared_kernel.enumerations import FieldKind, InferenceRunState
 from pacha.shared_kernel.files import Module, OwnFile
-from pacha.shared_kernel.identifiers import FieldValueId, InferenceRunId, ModelId, PersonId
+from pacha.shared_kernel.identifiers import (
+    FieldValueId,
+    InferenceRunId,
+    ModelId,
+    ObservationFieldId,
+    PersonId,
+)
 from pacha.shared_kernel.model_results import RunSettings
 from pacha.shared_kernel.views import ModelsView, OwnerFile
 from tests.support.classification import add_current_detector
@@ -155,7 +163,7 @@ def _run(own: OwnFile, detector: ModelId, settings: RunSettings) -> InferenceRun
         for model, used_threshold in uses:
             connection.execute(
                 "INSERT INTO model_use (id, role, untested_when_run, detection_threshold,"
-                " inference_run, model) VALUES (?, 'Current', 0, ?, ?, ?)",
+                " names_boxes, inference_run, model) VALUES (?, 'Current', 0, ?, 0, ?, ?)",
                 (str(uuid.uuid4()), used_threshold, str(run), str(model)),
             )
     return run
@@ -242,3 +250,35 @@ def test_a_detectors_threshold_at_a_moment_is_the_standing_one_of_the_changes_kn
     # Nothing had arrived at 9; the change that waits counts from the moment it was made, 13.
     assert read == [None, 0.15, 0.15, 0.25, 0.25]
     assert other is None
+
+
+def test_the_run_reads_the_model_fields_and_the_animal_values_of_annotation(tmp_path: Path) -> None:
+    species, turned_on, turned_off, retired = (
+        ObservationFieldId(uuid.UUID(int=number)) for number in (11, 12, 13, 14)
+    )
+    fields = [
+        (species, FieldKind.SPECIES, 0, 0),
+        (turned_on, FieldKind.LIST_OF_VALUES, 1, 0),
+        (turned_off, FieldKind.LIST_OF_VALUES, 0, 0),
+        (retired, FieldKind.LIST_OF_VALUES, 1, 1),
+    ]
+    with open_annotation_file(tmp_path) as own, own.transaction() as connection:
+        for field, kind, model_on, is_retired in fields:
+            connection.execute(
+                "INSERT INTO observation_field (id, name, kind, several_values,"
+                " answer_granularity, level_of_measurement, fixed, retired, readers, model_on,"
+                " has_standard_column, models, organisation)"
+                " VALUES (?, '{}', ?, 0, 'Sequence', 'Nominal', 0, ?, 'All', ?, 0, '[]', 'x')",
+                (str(field), kind.value, is_retired, model_on),
+            )
+        for value, term in ((_TAPIR, "animal"), (_GUAN, "human")):
+            connection.execute(
+                "INSERT INTO field_value (id, name, shown_first, camtrap_term, added_at, retired,"
+                " field, position) VALUES (?, '{}', 0, ?, '2030-03-14T10:00:00+00:00', 0, ?, 0)",
+                (str(value), term, str(species)),
+            )
+
+    run_fields = AnnotationRunFields.in_folder(tmp_path)
+
+    assert run_fields.model_fields() == {species, turned_on}
+    assert run_fields.animal_among({_TAPIR, _GUAN, _PUMA}) == {_TAPIR}

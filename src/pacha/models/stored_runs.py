@@ -186,8 +186,8 @@ def stored_run(
         message = f"no inference run {run}"
         raise UnknownIdentifierError(message)
     uses = connection.execute(
-        "SELECT model, role, untested_when_run, detection_threshold FROM model_use"
-        " WHERE inference_run = ? ORDER BY model",
+        "SELECT model, role, untested_when_run, detection_threshold, names_boxes, read_again"
+        " FROM model_use WHERE inference_run = ? ORDER BY model",
         (str(run),),
     ).fetchall()
     sent = connection.execute(
@@ -214,8 +214,12 @@ def stored_run(
                 role=ModelUseRole(str(role)),
                 untested_when_run=bool(untested),
                 detection_threshold=None if threshold is None else float(threshold),
+                names_boxes=bool(names_boxes),
+                read_again=()
+                if read_again is None
+                else tuple(SequenceId(uuid.UUID(seq)) for seq in json.loads(str(read_again))),
             )
-            for model, role, untested, threshold in uses
+            for model, role, untested, threshold, names_boxes, read_again in uses
         ),
         batch=None if row[6] is None else BatchId(uuid.UUID(str(row[6]))),
         deployments=tuple(DeploymentId(uuid.UUID(d)) for d in json.loads(str(row[7]))),

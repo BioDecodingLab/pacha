@@ -11,6 +11,7 @@ from typing import Protocol
 
 from pacha.models.datasets import DatasetSettings, ScopeContent
 from pacha.models.domain import Evaluation, InferenceRun, JobSheet, RunSettings, TrainingRun
+from pacha.models.run_fields import RunFields
 from pacha.models.run_options import OptionViews
 from pacha.models.runs import RunOrder
 from pacha.shared_kernel.dtos import (
@@ -513,8 +514,7 @@ class DatasetSources(Protocol):
         species (D-529).
 
         Args:
-            request: The request, whose surveys, deployments, period and target fields select the
-                content.
+            request: Its surveys, deployments, period and target fields select the content.
 
         Returns:
             The stations of the scope with their tracks, units, habitats, localities, media and
@@ -931,8 +931,7 @@ class JobKitReader(Protocol):
 class TimingLine(Protocol):
     """Times models on this computer as background work, apart from the core's thread (D-1059).
 
-    PACHA serves it with ``pacha.models.timings.ModelTimings``, so this module's service never
-    waits for the worker.
+    PACHA serves it with ``pacha.models.timings.ModelTimings``, which never blocks the service.
     """
 
     def time(self, expert: PersonId, models: Sequence[ModelId]) -> None:
@@ -964,6 +963,7 @@ class ModelsPorts:
         scopes: The sequences of what a person chose to run the models on.
         runs: The inference runs of this computer.
         values: The values of a job's field.
+        fields: The fields whose models run, and the values of Annotation that a run reads.
         hardware: What a model needs of the hardware.
         people: The roles in force of each person.
         datasets: What a dataset version takes from the other modules and the settings.
@@ -987,6 +987,7 @@ class ModelsPorts:
     scopes: RunScopes
     runs: InferenceLine
     values: JobValues
+    fields: RunFields
     hardware: HardwareFit
     people: People
     datasets: DatasetSources

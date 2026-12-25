@@ -101,16 +101,16 @@ from pacha.models.rules import (
     unmapped_categories,
     validation_failures,
 )
+from pacha.models.run_models import planned_models
 from pacha.models.run_options import RunOptions
 from pacha.models.run_plans import RunPlans
 from pacha.models.run_reads import RunReads
 from pacha.models.run_reports import RunReports
 from pacha.models.runs import (
     ENDED_RUN_STATES,
-    NamedModel,
     OrderedModel,
     RunOrder,
-    models_of_run,
+    run_detector,
     sequences_to_classify,
 )
 from pacha.models.setting_rows import SettingReads
@@ -507,35 +507,6 @@ class Models:
         categories = distinct_categories(self._ports.source.categories_of(model_to_import))
         return [(category, values.closest_to(category, job)) for category in categories]
 
-    def _models_of_plan(self, named: ModelId | None) -> tuple[OrderedModel, ...]:
-        """Give the models of a run: each job's current model, the comparison model, the named one.
-
-        Args:
-            named: The model that the person named in place of its job's current model, which is
-                Accepted or Superseded with its weights kept (UC-33 V1).
-
-        Returns:
-            The models in the order of their jobs, each with what the run's ModelUse keeps.
-        """
-        chosen = None
-        if named is not None:
-            facts = self._store.facts(named)
-            chosen = NamedModel(named, facts.jobs)
-        uses = models_of_run(self._store.job_choices(), chosen)
-        ordered: list[OrderedModel] = []
-        for use in uses:
-            facts = self._store.facts(use.model)
-            ordered.append(
-                OrderedModel(
-                    model=use.model,
-                    role=use.role,
-                    untested=facts.untested,
-                    detection_threshold=facts.detection_threshold if facts.detector else None,
-                    detector=facts.detector,
-                )
-            )
-        return tuple(ordered)
-
     def _planned_runs(
         self,
         request: InferenceRequest,
@@ -558,9 +529,17 @@ class Models:
         Returns:
             Each part with the models of its run, each holding its own sequences.
         """
-        usual = {use.model: self._store.usual_results(use.model) for use in models}
+        detector = run_detector((use.model, use.role) for use in models if use.detector)
+        parts = self._ports.scopes.sequences_in(request.scope)
+        # Only the results of the scope's own sequences are read, because the window waits and a
+        # project may hold millions of others (QA-6).
+        scoped = {sequence for part in parts for sequence in part.sequences}
+        usual = {
+            use.model: self._store.usual_results_among(use.model, detector, scoped)
+            for use in models
+        }
         planned: list[tuple[ScopedSequences, tuple[OrderedModel, ...]]] = []
-        for part in self._ports.scopes.sequences_in(request.scope):
+        for part in parts:
             lacking = {
                 use.model: sequences_to_classify(part.sequences, usual[use.model]) for use in models
             }
@@ -2262,7 +2241,7 @@ class Models:
             NothingLeftToClassify: Every sequence of the selection already carries the usual result
                 of every model of the run (UC-33 E9, UC-33 E7, D-835).
         """
-        models = self._models_of_plan(request.named_model)
+        models = planned_models(self._store, self._ports.fields, request.named_model)
         planned = self._planned_runs(request, models, readable=_every_sequence)
         return self._run_plans.plan(member, planned, models)
 
@@ -2926,9 +2905,10 @@ class Models:
             batches: the batches that hold any of them (BC1 view).
         """
         del expert  # The local API offers the screen to an expert (D-190).
-        usual = {
-            model: self._store.usual_results(model) for model in self._results.current_detectors()
-        }
+        current = self._results.current_models(self._ports.fields.model_fields())
+        detector = self._store.current_detector()
+        boxes_of = None if detector is None else detector.id
+        usual = {model: self._store.usual_results(model, boxes_of) for model in current}
         uncovered = lacking_usual_result(self._ports.sequences.in_scope(scope), usual)
         return SequencesWithoutResult(
             count=len(uncovered),
@@ -3854,7 +3834,9 @@ class Models:
             made_at: when the proposals were made (envelope of the proposals' records, D-580).
         """
         del member  # The enforcement point admits only the roles of UC-33 (D-190).
-        return self._run_plans.existing(request, self._models_of_plan(request.named_model))
+        return self._run_plans.existing(
+            request, planned_models(self._store, self._ports.fields, request.named_model)
+        )
 
     def list_freed_weights(self, member: PersonId) -> set[FreedWeights]:
         """Lists the weight files that the last deletion freed, with the space each freed.
@@ -4617,11 +4599,12 @@ class Models:
 
         The new proposal uses a lower detection threshold or a brighter copy of the media.
 
-        The detector proposes again, with either setting or both, and the run serves the annotator
-        alone. The run is a quick request, which the worker takes ahead of a long run, so it never
-        waits Queued (S7 of D-1061; the contract's wording that it waits gives way to S7). The
-        threshold of the run is the one she gave, else the detector's own (D-965). Use-case steps:
-        UC-02 V16.1.
+        The detector proposes again, with either setting or both, and the species model, the models
+        of turned-on fields and the comparison model name the animals in its new boxes (UC-33 V1).
+        The run serves the annotator alone. The run is a quick request, which the worker takes ahead
+        of a long run, so it never waits Queued (S7 of D-1061; the contract's wording that it waits
+        gives way to S7). The threshold of the run is the one she gave, else the detector's own
+        (D-965). Use-case steps: UC-02 V16.1.
 
         Preconditions:
             P3: She holds an assignment, Issued or Being worked, on a batch that holds the sequence
@@ -4631,7 +4614,8 @@ class Models:
             Q1: A new inference run exists for the recompute.
             Q2: The run names the annotator who asked for it.
             Q3: The run uses the current detector, through a ModelUse that keeps its role, whether
-                it was untested and the threshold of this recompute.
+                it was untested and the threshold of this recompute, and the classifiers that the
+                plan of a run lists (UC-33 main.2).
             Q4: The run is marked as not using the usual settings, so everyone else and every figure
                 keep the usual result.
             Q5: If settings.brighter_copy: the run reads the brighter copy of the media.
@@ -4658,6 +4642,11 @@ class Models:
             if settings.detection_threshold is None
             else settings.detection_threshold
         )
+        classifiers = (
+            dataclasses.replace(use, sequences=tuple(sequences))
+            for use in planned_models(self._store, self._ports.fields, None)
+            if not use.detector
+        )
         self._ports.runs.start(
             RunOrder(
                 author=annotator,
@@ -4671,6 +4660,7 @@ class Models:
                         detector=True,
                         sequences=tuple(sequences),
                     ),
+                    *classifiers,
                 ),
                 recompute=True,
                 brighter_copy=settings.brighter_copy,
@@ -5468,11 +5458,10 @@ class Models:
         The plan gives each model of a part the sequences that lack its own usual result, and a
         part where no model lacks one gets no run (D-835, UC-33 E4.1). The first run holds the
         hardware, and the others wait Queued behind it in the order of the batches. The worker
-        runs the run's detector over the detector's sequences only; the species models of the
-        plan are recorded as used, and their proposals wait until the core sends those models
-        to the worker (D-306, D-852). A part where only a species model lacks a result gets a
-        run that ends at once and covers no sequence, so the detector never runs twice over a
-        sequence.
+        runs the detector, then the species model, the models of turned-on fields and the
+        comparison model on the boxes of animals (D-306, D-852, D-980). Where only a classifier
+        lacks a result, the detector reads the sequence again to give the classifier its boxes,
+        and the run records only the classifier's proposals (D-835).
 
         Preconditions:
             P4: Without a named model, each job of the plan has a current model (UC-33 pre).
@@ -5511,7 +5500,7 @@ class Models:
             ValueError: The plan holds no sequence to classify that PACHA can read, which breaks
                 P5 (UC-33 E7, UC-33 E9).
         """
-        models = self._models_of_plan(request.named_model)
+        models = planned_models(self._store, self._ports.fields, request.named_model)
         # Another computer may delete the weights after the plan was shown (UC-33 E12), so the
         # start reads each model's state again before it records anything (D-853, D-370).
         if any(self._store.weights_retired(use.model) for use in models):

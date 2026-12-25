@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Final
 
 from pacha.models.line_runs import LineMedium
-from pacha.models.restart_reads import detectors_of_run
+from pacha.models.restart_reads import classifiers_of_run, detectors_of_run
 from pacha.models.runs import run_detector
 from pacha.shared_kernel.enumerations import InferenceRunState, ModelUseRole
 from pacha.shared_kernel.files import OwnFile
@@ -68,10 +68,17 @@ def owed_sequences(connection: sqlite3.Connection) -> dict[SequenceId, PersonId]
     }
 
 
-def served_sequences(connection: sqlite3.Connection, detector: ModelId) -> frozenset[SequenceId]:
-    """Give the owed sequences that need no run of the current detector (D-833, D-835).
+def served_sequences(
+    connection: sqlite3.Connection, detector: ModelId, classifiers: frozenset[ModelId]
+) -> frozenset[SequenceId]:
+    """Give the owed sequences that need no run of the current models (D-833, D-835).
 
-    Two kinds of run serve a sequence, each with the usual settings (IR18 of
+    A sequence needs none once the detector and each classifier are served, by one run or by
+    several. A run serves a classifier when it sends the classifier to the worker and serves the
+    detector by the rule below. A run of a named species model that lacks the current one thus
+    leaves the sequence owed to the current one.
+
+    Two kinds of run serve a sequence for the detector, each with the usual settings (IR18 of
     docs/design/models-and-datasets.md):
 
     - A run whose detector was current when the run started stands for the run after the import,
@@ -84,9 +91,10 @@ def served_sequences(connection: sqlite3.Connection, detector: ModelId) -> froze
     Args:
         connection: The module's own file.
         detector: The current detector.
+        classifiers: The classifiers of the run after the import.
 
     Returns:
-        The sequences, which a second run of the detector would give each proposal twice.
+        The sequences, which a second run of these models would give each proposal twice.
     """
     # The read goes from the owed sequences to their runs by index, because the runs of a season
     # list far more sequences than a card brings. CROSS JOIN keeps SQLite to that order.
@@ -97,10 +105,13 @@ def served_sequences(connection: sqlite3.Connection, detector: ModelId) -> froze
     sent: defaultdict[str, set[str]] = defaultdict(set)
     for run, sequence in rows:
         sent[str(run)].add(str(sequence))
-    served: set[str] = set()
+    served: dict[ModelId, set[str]] = {model: set() for model in (detector, *classifiers)}
     for run, sequences in sent.items():
-        served |= _served_by(connection, run, sequences, detector)
-    return frozenset(SequenceId(uuid.UUID(sequence)) for sequence in served)
+        found = _served_by(connection, run, sequences, detector)
+        for model in {detector, *classifiers_of_run(connection, run)} & served.keys():
+            served[model] |= found
+    held = set.intersection(*served.values())
+    return frozenset(SequenceId(uuid.UUID(sequence)) for sequence in held)
 
 
 def _served_by(

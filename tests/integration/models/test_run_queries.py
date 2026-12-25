@@ -293,6 +293,8 @@ def test_a_recompute_shows_only_its_annotator_its_own_sequence(
 
 def test_only_a_finished_recompute_shows_and_says_which_copy_it_read(world: ModelsWorld) -> None:
     detector = current_detector(world)
+    # A recompute also sends the species model, whose use holds no threshold.
+    species = use_of(world.classifier(detector), threshold=None)
     (sequence,) = new_sequences(1)
     # A finished recompute, a cancelled one, which wrote nothing, and the same person's usual run.
     for state, covered, usual in (
@@ -307,7 +309,7 @@ def test_only_a_finished_recompute_shows_and_says_which_copy_it_read(world: Mode
             sent_sequences=(sequence,),
             covered_sequences=covered,
             started_by=EXPERT,
-            model_uses=(use_of(detector),),
+            model_uses=(use_of(detector), species),
             uses_usual_settings=usual,
         )
         world.run_views.proposals[run] = {sequence: [_proposal(detector)]}
@@ -442,7 +444,7 @@ def test_the_plan_offers_no_kit_that_pacha_would_refuse(
     assert plan.can_make_kit is offered
 
 
-def test_a_species_model_alone_adds_no_time_to_the_plan(
+def test_a_species_model_alone_adds_the_time_of_the_detector_that_reads_for_it(
     world: ModelsWorld, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # The worker's pick takes the lowest identifier, so the species model gets it: a plan that
@@ -463,7 +465,8 @@ def test_a_species_model_alone_adds_no_time_to_the_plan(
     plan = world.service.get_inference_plan(PRACTITIONER, request_over(imported))
 
     (run,) = plan.runs
-    assert (run.sequences_to_classify, run.estimated_time) == (1, dt.timedelta())
+    rate = world.run_views.seconds_per_medium
+    assert (run.sequences_to_classify, run.estimated_time) == (1, dt.timedelta(seconds=rate))
 
 
 def _nothing_chosen() -> InferenceRequest:

@@ -154,7 +154,7 @@ class RunReports:
         return sum(1 for run in failed if run.listed and wanted.matches(run))
 
     def recomputed(self, annotator: PersonId, sequence: SequenceId) -> list[RecomputedProposal]:
-        """Give the proposals that the detector made again for one annotator (UC-02 V16.2).
+        """Give the proposals that one annotator's recomputes made again (UC-02 V16.2).
 
         Args:
             annotator: The annotator, the only person who sees them (D-835).
@@ -169,7 +169,8 @@ class RunReports:
                 continue
             read = MediaInput.BRIGHTER_COPY if run.brighter_copy else MediaInput.AS_TAKEN
             for use in run.uses:
-                # A recompute runs the detector alone, so its one use holds the threshold.
+                # A recompute also sends the classifiers, and only the use of its detector
+                # holds a threshold.
                 if use.detection_threshold is not None:
                     found.extend(
                         RecomputedProposal(

@@ -26,6 +26,7 @@ from pacha.models.following import FollowingPorts, TrackFilling
 from pacha.models.local_models import MODELS_FOLDER, LocalFillingModel, LocalModelFiles
 from pacha.models.ports import InferenceLine, Outbox, WorkerPort
 from pacha.models.reference_photos import PhotoPorts, ReferencePhotoChecks
+from pacha.models.run_fields import AnnotationRunFields
 from pacha.models.worker_messages import FromWorker
 from pacha.shared_kernel.files import Module, OwnFile
 from pacha.shared_kernel.identifiers import ComputerKeyId
@@ -275,6 +276,7 @@ def model_lines(parts: LineParts) -> ModelLines:
             model_files=files,
             media_store=media,
             journals=parts.folder / RUN_JOURNALS_FOLDER,
+            fields=AnnotationRunFields.in_folder(parts.folder),
         )
         filling = FollowingPorts(
             outbox=parts.outbox,

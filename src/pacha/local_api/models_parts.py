@@ -15,6 +15,7 @@ from pacha.models.adapters import ADAPTERS as MODELS_ADAPTERS
 from pacha.models.local_models import MODELS_FOLDER
 from pacha.models.option_views import RunOptionViews
 from pacha.models.ports import ModelsPorts
+from pacha.models.run_fields import AnnotationRunFields
 from pacha.models.service import Models
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.views import OrganisationView, OwnerFile
@@ -44,6 +45,7 @@ def models_wiring(parts: ComposedModule) -> Models:
         scopes=unbuilt,
         runs=parts.lines.runs,
         values=unbuilt,
+        fields=AnnotationRunFields.in_folder(parts.folder),
         hardware=unbuilt,
         people=parts.people,
         datasets=unbuilt,

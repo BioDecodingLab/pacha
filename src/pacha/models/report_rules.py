@@ -11,7 +11,7 @@ import datetime as dt
 import math
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
-from typing import Final
+from typing import Final, NamedTuple
 
 from pacha.models.runs import run_detector
 from pacha.shared_kernel.dtos import Period, RunCoverage
@@ -53,10 +53,11 @@ class StoredUse:
         name: The model's name.
         version: The model's version.
         job: The job that the report names, the first of the model's jobs by identifier.
-        detector: Whether the model is a detector, the only kind that the core sends so far.
+        detector: Whether the model is a detector; a classifier names the animals in its boxes.
         role: Current, named in place of the current model, or comparison.
         untested_when_run: Whether the model was marked «sin probar» then (D-851).
         detection_threshold: A detector's threshold at the run's start (D-965).
+        names_boxes: Whether the worker ran this classifier on the detector's boxes.
     """
 
     model: ModelId
@@ -67,6 +68,7 @@ class StoredUse:
     role: ModelUseRole
     untested_when_run: bool
     detection_threshold: float | None
+    names_boxes: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,6 +122,12 @@ class StoredRun:
     def detector(self) -> ModelId | None:
         """The detector whose result the run holds: the one that ``run_detector`` picks."""
         return run_detector((use.model, use.role) for use in self.uses if use.detector)
+
+    @property
+    def result_models(self) -> frozenset[ModelId]:
+        """The models whose results the run holds: its detector and each classifier that ran."""
+        named = {use.model for use in self.uses if use.names_boxes}
+        return frozenset(named if self.detector is None else named | {self.detector})
 
     @property
     def order(self) -> tuple[dt.datetime, str]:
@@ -202,48 +210,69 @@ class RunFilter:
         return self.period is None or self.period.start <= run.made_on <= self.period.end
 
 
-def counting_results(runs: Iterable[StoredRun]) -> Mapping[tuple[ModelId, SequenceId], StoredRun]:
-    """Give the run whose result counts for each detector and sequence: the earliest one (D-926).
+class ResultKey(NamedTuple):
+    """What one usual result is of.
+
+    Attributes:
+        model: The model that gave it.
+        boxes_of: The detector that the run ran. A classifier named its boxes, so its guesses
+            over another detector's boxes are another result (UR3 of
+            docs/design/models-and-datasets.md). A detector's own result names itself here.
+        sequence: The sequence.
+    """
+
+    model: ModelId
+    boxes_of: ModelId | None
+    sequence: SequenceId
+
+
+def counting_results(runs: Iterable[StoredRun]) -> Mapping[ResultKey, StoredRun]:
+    """Give the run whose result counts for each model and sequence: the earliest one (D-926).
 
     Only a finished run with the organisation's settings holds a usual result. Each sequence is
     run once per model version, and when two results of one version reach a sequence the one that
-    arrived first counts, as the earliest copy of a record does (D-926, D-601).
+    arrived first counts, as the earliest copy of a record does (D-926, D-601). A classifier's
+    results count for each detector apart.
 
     Args:
         runs: Every run of the module.
 
     Returns:
-        The counting run of each detector and sequence that has a result.
+        The counting run of each result that a sequence holds.
     """
-    counting: dict[tuple[ModelId, SequenceId], StoredRun] = {}
+    counting: dict[ResultKey, StoredRun] = {}
     for run in sorted(runs, key=lambda found: found.result_order):
-        detector = run.detector
-        if run.state is InferenceRunState.FINISHED and run.usual and detector is not None:
-            for sequence in run.covered:
-                counting.setdefault((detector, sequence), run)
+        if run.state is InferenceRunState.FINISHED and run.usual:
+            for model in run.result_models:
+                for sequence in run.covered:
+                    counting.setdefault(ResultKey(model, run.detector, sequence), run)
     return counting
 
 
-def sequences_not_used(
-    run: StoredRun, counting: Mapping[tuple[ModelId, SequenceId], StoredRun]
-) -> int:
-    """Count the run's sequences whose result an earlier result of the version replaces (D-926).
+def sequences_not_used(run: StoredRun, counting: Mapping[ResultKey, StoredRun]) -> int:
+    """Count the run's sequences whose results all give way to earlier ones (D-926).
+
+    A run that a species model alone needed reads the boxes again with the detector, so its
+    sequences count as used while any of its models' results counts.
 
     Args:
         run: The run.
-        counting: The counting run of each detector and sequence, from ``counting_results``.
+        counting: The counting run of each result, from ``counting_results``.
 
     Returns:
-        The number of covered sequences that another run's result counts for; 0 for a run that
-        holds no usual result.
+        The number of covered sequences whose every result of this run another run's result
+        replaces; 0 for a run that holds no usual result.
     """
-    detector = run.detector
-    if detector is None or not run.usual:
+    models = run.result_models
+    if not models or not run.usual:
         return 0
     return sum(
         1
         for sequence in run.covered
-        if (detector, sequence) in counting and counting[detector, sequence].id != run.id
+        if all(
+            counting.get(ResultKey(model, run.detector, sequence), run).id != run.id
+            for model in models
+        )
     )
 
 

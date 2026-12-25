@@ -1,8 +1,8 @@
-"""The scenario binding of UC-33, Run inference: flows V2, V3, V5, E1, E3, E4, E5, E7 and E10.
+"""The scenario binding of UC-33, Run inference: flows V1 to V3, V5, E1, E3 to E7, E9 and E10.
 
-Flow E5 opens a second world, Media's, beside Models', since Media names the missing media
-(D-1038). The flows that wait for parts no task has built report pending with their reason
-(D-1114).
+The steps of flows V1, E6 and E9 are in ``uc_33_guesses.py``. Flow E5 opens a second world,
+Media's, beside Models', since Media names the missing media (D-1038). The flows that wait for
+parts no task has built report pending with their reason (D-1114).
 """
 
 # pylint: disable=duplicate-code  # Every binding reads its steps in the same shape.
@@ -50,6 +50,8 @@ from pacha.shared_kernel.identifiers import (
     SurveyId,
 )
 from tests.acceptance.steps.scenario import PENDING, Keyword, Step
+from tests.scenario_bindings.models.uc_33_guesses import FLOWS as GUESS_FLOWS
+from tests.scenario_bindings.models.uc_33_guesses import GuessSteps
 from tests.support.classification import ImportedCard
 from tests.support.inference import EMPTY_SCOPE, current_detector, only_run, request_over
 from tests.support.media import FakeAssignments
@@ -65,19 +67,20 @@ from tests.support.models import (
 from tests.support.run_views import one_medium, record_run, use_of
 
 _REGISTRY: Final[list[tuple[Keyword, re.Pattern[str], Callable[..., None]]]] = []
-_SPECIES_PROPOSALS: Final = (
-    "task MD16, which sends the species models to the worker; until then a species model "
-    "proposes nothing and holds no usual result (IR2 and UR4 of "
-    "docs/design/models-and-datasets.md)"
+_DISPUTED_BLANK: Final = (
+    "a task that gives Annotation the models' proposals, so that a new detector's box turns a "
+    "Final blank into a disputed blank (D-247); Annotation stores no proposal of a model yet"
 )
 _HPC_RESULTS: Final = "record_hpc_inference_run, which reads a run's results from its folder"
+_MAIN_WAITS: Final = (
+    f"{_DISPUTED_BLANK}. The flow also asks that a new species model check again only the "
+    "sequences with boxes (D-247), and Models keeps no boxes in its own file, so every run of "
+    "one has the detector read every sequence that the model lacks"
+)
 _WAITS: Final = {
-    "main": _SPECIES_PROPOSALS,
-    "V1": _SPECIES_PROPOSALS,
+    "main": _MAIN_WAITS,
     "V7": _HPC_RESULTS,
     "E2": "a task that marks a part of a run «Waiting for room», which no code does yet",
-    "E6": _SPECIES_PROPOSALS,
-    "E9": _SPECIES_PROPOSALS,
     "E13": _HPC_RESULTS,
 }
 _PUMA: Final = FieldValueId(uuid.uuid4())  # The species list's value of Puma concolor.
@@ -113,6 +116,8 @@ class RunWorld:
         sequences: The sequences that the steps speak of, in their order.
         earlier: The species proposal that an earlier run made.
         media: Media's world, for the flow that asks it for the missing media.
+        species: The species program of flow E4.
+        guesses: The steps of the flows that read the species programs' proposals.
     """
 
     world: ModelsWorld
@@ -127,6 +132,12 @@ class RunWorld:
     sequences: tuple[SequenceId, ...] = ()
     earlier: ProposalBody | None = None
     media: MediaWorld | None = None
+    species: ModelId | None = None
+    guesses: GuessSteps = dataclasses.field(init=False)
+
+    def __post_init__(self) -> None:
+        """Give the steps of the species programs this world."""
+        self.guesses = GuessSteps(self)
 
     def given(self, step: Step) -> None:
         """Arrange the state that a Given step states."""
@@ -148,6 +159,8 @@ class RunWorld:
     def _run(self, keyword: Keyword, step: Step) -> None:
         if step.flow in _WAITS:
             pytest.skip(f"{PENDING} UC-33 flow {step.flow} waits for {_WAITS[step.flow]}")
+        if step.flow in GUESS_FLOWS and self.guesses.perform(step):
+            return
         for registered, pattern, method in _REGISTRY:
             match = pattern.fullmatch(step.text)
             if registered is keyword and match is not None:
@@ -156,7 +169,8 @@ class RunWorld:
         message = f"UC-33 flow {step.flow} has no binding for the {keyword} step «{step.text}»"
         raise AssertionError(message)
 
-    def _card(self, name: str, sizes: list[int]) -> ImportedCard:
+    def card(self, name: str, sizes: list[int]) -> ImportedCard:
+        """Import a card under its name, with sequences of the given numbers of media."""
         imported = self.world.import_card(sizes)
         self.world.run_views.cards[imported.card] = name
         self.sequences = tuple(imported.sequences)
@@ -211,8 +225,8 @@ class RunWorld:
     def _model(self, name: str, version: str) -> ModelId:
         """Make a detector the current model under the name that the steps give.
 
-        The steps of E3 and E4 name a species program, which the core sends to no worker yet, so
-        a detector stands in.
+        The steps of E3 name a species program. The flow checks what a run does with any model,
+        so a detector stands in.
         """
         model = self.world.import_model(declaration(name, version=version))
         self.world.choose_current(model)
@@ -234,7 +248,7 @@ class RunWorld:
     def three_batches(self, card: str) -> None:
         """Cut a card of six sequences into three batches, with 1,100 s of work each medium."""
         current_detector(self.world)
-        imported = self._card(card, [1] * 6)
+        imported = self.card(card, [1] * 6)
         batches = {
             BatchId(uuid.uuid4()): tuple(imported.sequences[start : start + 2])
             for start in (0, 2, 4)
@@ -283,7 +297,7 @@ class RunWorld:
     def a_run_under_way(self, run: str, card: str) -> None:
         """Start a run over the card, and let three minutes pass."""
         current_detector(self.world)
-        self._card(card, [1] * 200)
+        self.card(card, [1] * 200)
         self._start(COORDINATOR)
         self.runs[run] = only_run(self.world)
         self.world.clock.advance(dt.timedelta(minutes=3))
@@ -319,7 +333,7 @@ class RunWorld:
     def the_survey_is_selected(self, name: str) -> None:
         """Arrange a survey of six media that take 31 hours together, and ask for its plan."""
         current_detector(self.world)
-        imported = self._card("LOM01_R1", [1] * 6)
+        imported = self.card("LOM01_R1", [1] * 6)
         survey = self._survey(imported.card, "Monitoreo 2025")
         self.request = InferenceRequest(
             scope=EMPTY_SCOPE.model_copy(update={"survey": survey}), named_model=None
@@ -363,8 +377,8 @@ class RunWorld:
     @_step(Keyword.WHEN, r"(?P<name>\w+) selects the cards of station LOM13")
     def the_stations_cards_are_selected(self, name: str) -> None:
         """Arrange two cards of the station that take 9 hours together, and ask for the plan."""
-        first = self._card("LOM13_R1", [1, 1])
-        second = self._card("LOM13_R2", [1, 1])
+        first = self.card("LOM13_R1", [1, 1])
+        second = self.card("LOM13_R2", [1, 1])
         self.request = InferenceRequest(
             scope=EMPTY_SCOPE.model_copy(update={"cards": frozenset({first.card, second.card})}),
             named_model=None,
@@ -418,7 +432,7 @@ class RunWorld:
     def a_run_over_the_survey(self, run: str) -> None:
         """Start a run of the next model over the survey's card of three sequences."""
         self._model("PACHA-Sierra", "v4")
-        imported = self._card("LOM07_R1", [1] * 3)
+        imported = self.card("LOM07_R1", [1] * 3)
         survey = self._survey(imported.card, "Monitoreo 2025")
         self.request = InferenceRequest(
             scope=EMPTY_SCOPE.model_copy(update={"survey": survey}), named_model=None
@@ -509,13 +523,11 @@ class RunWorld:
 
     @_step(Keyword.GIVEN, r"card (?P<card>\w+) has 400 sequences")
     def a_card_of_400(self, card: str) -> None:
-        """Import the card, with a detector under the name of PACHA-Sierra v3 as the current model.
-
-        The use case names a species program. A detector stands in until the core sends species
-        models to the worker, so task MD16 returns to this flow (D-1114).
-        """
-        self._model("PACHA-Sierra", "v3")
-        self._card(card, [1] * 400)
+        """Import the card, with a current detector and PACHA-Sierra v3 as the species program."""
+        detector = current_detector(self.world)
+        self.species = self.world.classifier(detector, "PACHA-Sierra v3")
+        self.world.choose_current(self.species, job=SPECIES)
+        self.card(card, [1] * 400)
 
     @_step(
         Keyword.GIVEN,
@@ -523,10 +535,13 @@ class RunWorld:
     )
     def a_run_on_120(self) -> None:
         """Record the finished run over the first 120, dated 5 November 2026."""
-        model = ModelId(uuid.UUID(str(self.world.rows("SELECT id FROM model")[0][0])))
+        detector = ModelId(uuid.UUID(str(self.world.rows("SELECT id FROM detector")[0][0])))
+        assert self.species is not None
+        species = use_of(self.species).model_copy(update={"names_boxes": True})
+        uses = (use_of(detector), species)
         clock = self.world.clock
         self.world.clock = type(clock)(dt.datetime(2026, 11, 5, 9, 0, tzinfo=dt.UTC))
-        record_run(self.world, covered_sequences=self.sequences[:120], model_uses=(use_of(model),))
+        record_run(self.world, covered_sequences=self.sequences[:120], model_uses=uses)
         self.world.clock = clock
 
     @_step(
@@ -563,13 +578,14 @@ class RunWorld:
         """Read what the planned run would classify."""
         assert self.plan is not None
         (run,) = self.plan.runs
-        assert (run.sequences_to_classify, run.media_to_classify, len(run.models)) == (280, 280, 1)
+        assert (run.sequences_to_classify, run.media_to_classify) == (280, 280)
+        assert self.species in {planned.model for planned in run.models}
 
     @_step(Keyword.GIVEN, r"every photo of card (?P<card>\w+) failed its check on import")
     def a_card_of_unreadable_photos(self, card: str) -> None:
         """Import a card whose every medium Media leaves out of a run."""
         current_detector(self.world)
-        self._card(card, [1] * 3)
+        self.card(card, [1] * 3)
         for sequence in self.sequences:
             self.world.run_views.media[sequence] = [
                 ScopeMedium(
@@ -602,7 +618,7 @@ class RunWorld:
         }
         media.source.add_card("/cards/LOM26", files)
         media.import_card("/cards/LOM26")
-        imported = self._card(batch, [3] * 300)
+        imported = self.card(batch, [3] * 300)
         identifier = BatchId(uuid.uuid4())
         self.world.scopes.batches[identifier] = tuple(imported.sequences)
         self.world.run_views.batches[identifier] = batch
@@ -692,7 +708,7 @@ class RunWorld:
     def a_run_two_thirds_done(self, run: str, card: str) -> None:
         """Start the run over the card and let the worker finish 260 of its media."""
         current_detector(self.world)
-        self._card(card, [1] * 400)
+        self.card(card, [1] * 400)
         self._start(COORDINATOR)
         self.runs[run] = only_run(self.world)
         self._detect(260)

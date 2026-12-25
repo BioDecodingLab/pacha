@@ -41,7 +41,7 @@ WHERE (?1 IS NULL OR id = ?1) AND (?2 IS NULL OR state IN (SELECT value FROM jso
 _USES: Final = """
 SELECT model_use.inference_run, model_use.model, model.name, model.version, model.jobs,
  detector.id IS NOT NULL, model_use.role, model_use.untested_when_run,
- model_use.detection_threshold
+ model_use.detection_threshold, model_use.names_boxes
 FROM model_use JOIN model ON model.id = model_use.model
  LEFT JOIN detector ON detector.id = model_use.model
 WHERE model_use.inference_run IN (SELECT id FROM inference_run
@@ -116,6 +116,7 @@ class RunReads:
                     role=ModelUseRole(row[6]),
                     untested_when_run=bool(row[7]),
                     detection_threshold=None if row[8] is None else float(row[8]),
+                    names_boxes=bool(row[9]),
                 )
             )
         sent: defaultdict[str, set[SequenceId]] = defaultdict(set)

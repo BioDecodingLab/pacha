@@ -17,7 +17,7 @@ from pacha.models.ports import (
     ScopedSequences,
     StoreRoom,
 )
-from pacha.models.report_rules import counting_results, parts_needed
+from pacha.models.report_rules import ResultKey, counting_results, parts_needed
 from pacha.models.run_reads import RunReads
 from pacha.models.runs import OrderedModel, run_detector
 from pacha.shared_kernel.dtos import (
@@ -124,15 +124,18 @@ class RunPlans:
             models, dated by the run whose result counts (UC-33 E4.1, E9.1, D-835).
         """
         counting = counting_results(self._reads.every_run())
+        detector = run_detector((use.model, use.role) for use in models if use.detector)
+        # A classifier holds here only what it gave over the boxes of this run's detector.
         return [
-            ExistingResult(
-                sequence=sequence,
-                model=use.model,
-                made_at=counting[use.model, sequence].recorded_at,
-            )
+            ExistingResult(sequence=sequence, model=use.model, made_at=found.recorded_at)
             for sequence in self._sequences_of(request.scope)
             for use in models
-            if (use.model, sequence) in counting
+            if (
+                found := counting.get(
+                    ResultKey(use.model, use.model if use.detector else detector, sequence)
+                )
+            )
+            is not None
         ]
 
     def _sequences_of(self, scope: InferenceScope) -> list[SequenceId]:
@@ -149,10 +152,14 @@ class RunPlans:
         usable = [found for found in media if found.left_out is None and found.sequence in lacking]
         if not usable:
             return None
-        # The worker runs one detector, so only its media take time (UR4 of the design page).
+        # The worker runs one detector over its own sequences and those of the classifiers, which
+        # read its boxes, so those media take time (UR4 of the design page).
         detector = run_detector((use.model, use.role) for use in given if use.detector)
         detected = {
-            sequence for use in given if use.model == detector for sequence in use.sequences
+            sequence
+            for use in given
+            if use.model == detector or not use.detector
+            for sequence in use.sequences
         }
         timed = sum(1 for found in usable if found.sequence in detected)
         return PlannedRun(

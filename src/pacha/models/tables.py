@@ -454,7 +454,12 @@ TABLES: Final = Tables(
             '    CHECK ("untested_when_run" IN (0, 1)), -- bool\n'
             '  "detection_threshold" REAL, -- Optional[float]\n'
             '  "inference_run" TEXT NOT NULL, -- A18: InferenceRun\n'
-            '  "model" TEXT NOT NULL -- A18: Model\n'
+            '  "model" TEXT NOT NULL, -- A18: Model\n'
+            "  -- bool: the worker ran this classifier on the detector's boxes\n"
+            '  "names_boxes" INTEGER NOT NULL\n'
+            '    CHECK ("names_boxes" IN (0, 1)),\n'
+            "  -- the JSON list of the sequences read only for another model, or NULL\n"
+            '  "read_again" TEXT\n'
             ") STRICT"
         ),
         (

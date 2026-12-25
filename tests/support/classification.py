@@ -38,6 +38,7 @@ from pacha.shared_kernel.records import Record, make_record
 from tests.support.bus import History, Waiting, arrival
 from tests.support.desktop_shell import ShellSetup, shell_in
 from tests.support.media_world import FakeOutbox
+from tests.support.run_fields import FakeRunFields
 from tests.support.worker import FakeWorker
 
 KEY: Final = ComputerKeyId("c" * 64)
@@ -274,6 +275,7 @@ class ModelsWorld:
                 model_files=files,
                 media_store=folder / "store",
                 journals=folder / "journals",
+                fields=FakeRunFields(animals={ANIMAL}),
             )
             yield cls(
                 folder,
@@ -317,6 +319,7 @@ class ModelsWorld:
                 model_files=self.files,
                 media_store=self.store,
                 journals=self.folder / "journals",
+                fields=FakeRunFields(animals={ANIMAL}),
             )
             yield own, CardClassifications(own, ports), fake
 

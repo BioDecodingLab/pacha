@@ -7,10 +7,17 @@ that its setting names (A210).
 
 import json
 import uuid
+from collections.abc import Collection
 from typing import TYPE_CHECKING, Final
 
 from pacha.shared_kernel.files import OwnFile
-from pacha.shared_kernel.identifiers import CardId, InferenceRunId, ModelId, SequenceId
+from pacha.shared_kernel.identifiers import (
+    CardId,
+    InferenceRunId,
+    ModelId,
+    ObservationFieldId,
+    SequenceId,
+)
 
 if TYPE_CHECKING:
     import sqlite3
@@ -22,16 +29,18 @@ WHERE run.state = 'Finished' AND EXISTS (SELECT 1 FROM json_each(run.cards) WHER
 ORDER BY run.recorded_at, run.record
 """
 
-# The detectors that a job names as its current model (UC-20 E3.1, D-835).
-_CURRENT_DETECTORS: Final = """
-SELECT job_setting.current_model FROM job_setting
- JOIN detector ON detector.id = job_setting.current_model
+# The current detectors and, for the fields whose models run, the current classifiers (UC-20 E3.1,
+# D-835, D-980).
+_CURRENT_MODELS: Final = """
+SELECT job_setting.current_model, detector.id IS NOT NULL FROM job_setting
+ LEFT JOIN detector ON detector.id = job_setting.current_model
 WHERE job_setting.current_model NOT IN (SELECT model FROM model_removal WHERE counted)
+ AND (detector.id IS NOT NULL OR job_setting.job IN (SELECT value FROM json_each(?)))
 """
 
 
 class ResultReads:
-    """Reads the finished runs over a card and the detectors that are current."""
+    """Reads the finished runs over a card and the current models that a run gives results of."""
 
     def __init__(self, own: OwnFile) -> None:
         """Keep the module's own file, which these reads only read.
@@ -60,11 +69,20 @@ class ResultReads:
             for row in rows
         ]
 
-    def current_detectors(self) -> frozenset[ModelId]:
-        """Give the detectors that are the current model of a job (A210).
+    def current_models(self, model_fields: Collection[ObservationFieldId]) -> frozenset[ModelId]:
+        """Give the current models whose result every sequence should hold (A210, D-980).
+
+        Args:
+            model_fields: The species field and the fields that a coordinator turned on.
 
         Returns:
-            The identifiers of the current detectors that no counted removal names.
+            The current detectors and the current classifiers of those fields that no counted
+            removal names; none when no detector is current, since a classifier then has no box
+            to read.
         """
-        rows = self._connection.execute(_CURRENT_DETECTORS).fetchall()
-        return frozenset(ModelId(uuid.UUID(row[0])) for row in rows)
+        rows = self._connection.execute(
+            _CURRENT_MODELS, (json.dumps([str(field) for field in model_fields]),)
+        ).fetchall()
+        if not any(detector for _, detector in rows):
+            return frozenset()
+        return frozenset(ModelId(uuid.UUID(model)) for model, _ in rows)

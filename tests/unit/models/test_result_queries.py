@@ -10,6 +10,8 @@ import json
 import uuid
 from pathlib import Path
 
+import pytest
+
 from pacha.models.ports import SequenceFacts
 from pacha.models.results import card_result, lacking_usual_result
 from pacha.shared_kernel.dtos import SequenceLabel
@@ -18,6 +20,7 @@ from pacha.shared_kernel.identifiers import (
     DeploymentId,
     InferenceRunId,
     ModelId,
+    ObservationFieldId,
     SequenceId,
 )
 from tests.support.models import EXPERT, PRACTITIONER, SPECIES, ModelsWorld
@@ -158,17 +161,19 @@ def test_the_runs_over_a_card_add_up_what_each_covered(tmp_path: Path) -> None:
         assert result.labelled_sequences == scene.result.labelled_sequences
 
 
-def test_a_current_model_that_is_no_detector_leaves_the_count_as_the_detector_gives_it(
-    tmp_path: Path,
+@pytest.mark.parametrize(("turned_on", "count"), [({SPECIES}, 4), (set(), 2)])
+def test_a_current_classifier_counts_toward_a_missing_result_while_its_field_runs_models(
+    tmp_path: Path, turned_on: set[ObservationFieldId], count: int
 ) -> None:
     with ModelsWorld.open(tmp_path) as world:
         scene = result_scene(world)
-        classifier = world.classifier(scene.detector)
-        world.choose_current(classifier, job=SPECIES)
+        world.choose_current(world.classifier(scene.detector), job=SPECIES)
+        world.run_fields.turned_on = turned_on
 
-        # No run writes a species model's usual result yet (UR4), so counting it would report
-        # every sequence, the ones that the detector covered too (UC-20 E3).
-        assert world.service.get_sequences_without_result(EXPERT, NOBODY) == scene.without
+        # The classifier never ran, so every sequence lacks its result (UC-20 E3.1, D-980).
+        found = world.service.get_sequences_without_result(EXPERT, NOBODY)
+
+        assert found.count == count
 
 
 def test_with_no_current_detector_no_sequence_lacks_a_result(tmp_path: Path) -> None:

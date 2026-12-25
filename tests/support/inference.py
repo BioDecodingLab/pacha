@@ -133,6 +133,30 @@ def uses_of(world: ModelsWorld, run: InferenceRunId) -> set[tuple[object, ...]]:
     return {tuple(row) for row in rows}
 
 
+def regroup_first_sequence(world: ModelsWorld, imported: ImportedCard) -> SequenceId:
+    """Move the media of the card's first sequence to a new one, as a regrouping does.
+
+    Args:
+        world: The world of the test.
+        imported: The card.
+
+    Returns:
+        The new sequence.
+    """
+    old = str(imported.sequences[0])
+    new = SequenceId(uuid.uuid4())
+    world.outbox.append(
+        world.record("Sequence", {"id": str(new)}),
+        *(
+            world.record("CardMedium", {**made.body, "sequence": str(new)})
+            for made in imported.records
+            if made.type == "CardMedium" and made.body["sequence"] == old
+        ),
+        world.record("SequenceRemoval", {"id": old}),
+    )
+    return new
+
+
 def sequences_of_card(imported: ImportedCard) -> tuple[SequenceId, ...]:
     """Give the sequences of an imported card."""
     return tuple(imported.sequences)

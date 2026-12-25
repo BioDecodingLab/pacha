@@ -19,6 +19,7 @@ from pacha.shared_kernel.enumerations import InferenceRunState, TaskKind, TaskSt
 from tests.support.classification import DETECTOR, FakeModelFiles, add_current_detector
 from tests.support.detectors import tiny_detector
 from tests.support.media_world import FIRST_PHOTO, KEY, MediaWorld, burst
+from tests.support.run_fields import FakeRunFields
 
 if TYPE_CHECKING:
     from pacha.models.worker_messages import FromWorker
@@ -49,6 +50,7 @@ def test_an_imported_cards_sequences_get_the_detectors_proposals(tmp_path: Path)
             model_files=files,
             media_store=store,
             journals=tmp_path / "journals",
+            fields=FakeRunFields(),
         )
         classifications = CardClassifications(own, ports)
         add_current_detector(own)
