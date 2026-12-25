@@ -8,7 +8,6 @@ media and its holder, in its own data folder, and takes it at the address of tak
 D-1061).
 """
 
-import sqlite3
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
@@ -30,6 +29,7 @@ from pacha.media.adapters import MEDIA_STORE_FOLDER
 from pacha.shared_kernel.enumerations import BatchState, PersonStatus, Role
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import BatchId, PersonId, SequenceId
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
 from tests.support.annotation import KEY, SHARED_FOLDER
 from tests.support.clock import FakeClock
@@ -141,12 +141,12 @@ def _waiting(folder: Path) -> list[str]:
 
 
 def _holders(files: ModuleFiles) -> list[str]:
-    with closing(sqlite3.connect(files.path(Module.ANNOTATION))) as annotation:
+    with closing(open_file(files.path(Module.ANNOTATION))) as annotation:
         return [str(row[0]) for row in annotation.execute("SELECT holder FROM assignment")]
 
 
 def _assignment_of(files: ModuleFiles, holder: PersonId) -> str:
-    with closing(sqlite3.connect(files.path(Module.ANNOTATION))) as annotation:
+    with closing(open_file(files.path(Module.ANNOTATION))) as annotation:
         query = "SELECT id FROM assignment WHERE holder = ?"
         return str(annotation.execute(query, (str(holder),)).fetchone()[0])
 

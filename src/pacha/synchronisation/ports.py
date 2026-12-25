@@ -38,6 +38,7 @@ from pacha.shared_kernel.identifiers import (
     StorageAccountId,
     StoragePlaceId,
 )
+from pacha.shared_kernel.own_lock import DataFolderId, FileKey
 from pacha.shared_kernel.record_files import RecordSigner
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.services import MarkedTime
@@ -1162,6 +1163,28 @@ class SecretStore(Protocol):
 
         Raises:
             SecretStoreError: When the secure store refuses to keep the account.
+        """
+
+    def keep_folder_key(self, folder: DataFolderId, key: FileKey) -> None:
+        """Keep the key that locks the files of a data folder on this computer (D-880).
+
+        The core calls it once for each data folder, before it creates the folder's first file.
+
+        Raises:
+            SecretStoreError: When the secure store refuses to keep the key, or does not give it
+                back afterwards. A file locked with such a key would never open again.
+        """
+
+    def folder_key_of(self, folder: DataFolderId) -> FileKey | None:
+        """Give the key that locks the files of a data folder.
+
+        Returns:
+            The key, or None when the store holds none, or holds something else in its place:
+            in both cases the folder's files never open again.
+
+        Raises:
+            SecretStoreError: When the secure store does not answer, as while it is locked. The
+                key may still be there, so the caller must not give the files up.
         """
 
 

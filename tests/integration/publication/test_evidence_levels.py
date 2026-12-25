@@ -10,19 +10,19 @@ own folder (D-1050, D-530, D-316, D-1119).
 
 import dataclasses
 import datetime as dt
-import sqlite3
 import uuid
 from collections.abc import Iterator
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from types import MappingProxyType
-from typing import NamedTuple
+from typing import Final, NamedTuple
 
 import pytest
 
 from pacha.publication.levels import NO_AUTOMATION
 from pacha.publication.rows import PackageSources
 from pacha.publication.sources import read_packages
+from pacha.shared_kernel.copied_tables import CopiedTables
 from pacha.shared_kernel.dtos import ExportScope
 from pacha.shared_kernel.enumerations import (
     AnswerState,
@@ -41,6 +41,7 @@ from pacha.shared_kernel.enumerations import (
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import FieldValueId, ModelId, SurveyId
 from pacha.shared_kernel.model_results import AutomatedCategories
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.views import AnalysisFiles
 from tests.support.module_files import ModuleFiles
 from tests.support.publication import PublicationWorld
@@ -132,7 +133,6 @@ class Reading:
     """A world with the season and its open fields arranged, and the way to read it at a level."""
 
     world: PublicationWorld
-    extensions: Path
 
     def summary(self, level: EvidenceLevel, automated: AutomatedCategories = _AUTOMATED) -> Summary:
         """Read the season's one package at a level and sum up the rows of its observations."""
@@ -164,7 +164,7 @@ class Reading:
         modules = [Module.FIELD_REGISTER, Module.MEDIA, Module.ANNOTATION]
         if level is MODELS:
             modules.append(Module.MODELS)
-        files = AnalysisFiles(self.world.files.folder, modules, self.extensions)
+        files = AnalysisFiles(self.world.files.folder, modules)
         ((_, package),) = read_packages(
             files, scope, designs, level=level, automated=automated
         ).items()
@@ -172,14 +172,14 @@ class Reading:
 
 
 @pytest.fixture
-def reading(tmp_path: Path, duckdb_extensions: Path) -> Iterator[Reading]:
+def reading(tmp_path: Path) -> Iterator[Reading]:
     with PublicationWorld.open(tmp_path / "data") as world:
         world.season()
         _arrange_blur(world.files)
         _arrange_quiet(world.files)
         _arrange_open_fields(world.files)
         _arrange_proposals(world.files)
-        yield Reading(world, duckdb_extensions)
+        yield Reading(world)
 
 
 def _arrange_sequence(
@@ -318,7 +318,7 @@ def _arrange_open_fields(files: ModuleFiles) -> None:
 
 def _lead_with_number(files: ModuleFiles, item: uuid.UUID, number: float) -> None:
     """Set the number that the vote of a field puts ahead, as the subscriber's judgement does."""
-    with closing(sqlite3.connect(files.path(Module.ANNOTATION))) as connection:
+    with closing(open_file(files.path(Module.ANNOTATION))) as connection:
         connection.execute(
             "UPDATE field_of_a_sequence SET number_ahead = ? WHERE id = ?", (number, str(item))
         )
@@ -564,3 +564,62 @@ def test_the_models_level_gives_every_sequence_a_proposal_covers_as_unclassified
         sequence: ["unclassified"]
         for sequence in (SEASON.tapir, SEASON.genus, SEASON.person, SEASON.silent, BLUR)
     }
+
+
+_COPIED_WHOLE: Final = {
+    ("annotation", "field_value"),
+    ("annotation", "individual"),
+    ("annotation", "observation_field"),
+    ("annotation", "species"),
+    ("field_register", "camera"),
+    ("field_register", "camera_make"),
+    ("field_register", "camera_model"),
+    ("field_register", "deployment"),
+    ("field_register", "station"),
+    ("field_register", "survey_deployments"),
+    ("models", "inference_run"),
+}
+"""The tables that a session may copy whole, each by its module.
+
+A season adds at most a few hundred rows to any of them.
+"""
+
+
+def _rows_copied_at_every_level(
+    reading: Reading, monkeypatch: pytest.MonkeyPatch
+) -> dict[tuple[str, str], int]:
+    """Read the season at each level, and give the most rows that a session held of each table."""
+    copied: dict[tuple[str, str], int] = {}
+    plain_reading = AnalysisFiles.reading
+
+    @contextmanager
+    def watched(files: AnalysisFiles) -> Iterator[CopiedTables]:
+        with plain_reading(files) as session:
+            yield session
+            counting = "SELECT database_name, table_name, estimated_size FROM duckdb_tables()"
+            for module, table, rows in session.execute(counting).fetchall():
+                copied[module, table] = max(rows, copied.get((module, table), 0))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(AnalysisFiles, "reading", watched)
+        for level in EvidenceLevel:
+            reading.package(level)
+    return copied
+
+
+def test_no_level_copies_a_large_table_whole(
+    reading: Reading, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files = reading.world.files
+    stored: dict[tuple[str, str], int] = {}
+    for module, table in _rows_copied_at_every_level(reading, monkeypatch):
+        # Each table takes one row of another season, which only a copy of the whole table holds.
+        files.arrange(Module(module), table, {})
+        counting = f"SELECT count(*) FROM {table}"  # noqa: S608  # The file's schema names the table.
+        ((rows,),) = files.owner_file(Module(module)).rows(counting)
+        stored[module, table] = int(str(rows))
+
+    copied = _rows_copied_at_every_level(reading, monkeypatch)
+
+    whole = {place for place, rows in copied.items() if rows == stored[place]}
+    assert whole == _COPIED_WHOLE

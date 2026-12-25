@@ -22,7 +22,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from pacha.shared_kernel.identifiers import PersonId, RecordId
-from pacha.shared_kernel.record_files import discard_partial_files, save_whole
+from pacha.shared_kernel.own_lock import WrongKeyError, read_locked, save_locked
+from pacha.shared_kernel.record_files import discard_partial_files
 from pacha.shared_kernel.records import Record, decode_record, make_record
 from pacha.shared_kernel.services import RecordOutbox, TrustedClock
 from pacha.shared_kernel.values import Fingerprint
@@ -103,7 +104,7 @@ class Outgoing:  # pylint: disable=too-many-instance-attributes  # The sending h
         self._outgoing = outgoing
 
     def remembers(self) -> None:
-        """Delete the local copies that the outbox never remembered writing.
+        """Delete the local copies that the outbox never remembered writing, or that are damaged.
 
         A cut between the writing of a file and the outbox's note of it leaves a copy that the
         outbox does not know. Its records still wait, so the next packing writes the file again,
@@ -112,8 +113,17 @@ class Outgoing:  # pylint: disable=too-many-instance-attributes  # The sending h
         self._outgoing.mkdir(parents=True, exist_ok=True)
         discard_partial_files(self._outgoing)
         for path in sorted(self._outgoing.glob(f"*{FILE_SUFFIX}")):
-            if not self._outbox.remembers_sending([sent_file_of(path.read_bytes())]):
+            if not self._is_known(path):
                 path.unlink()
+
+    def _is_known(self, path: Path) -> bool:
+        try:
+            content = read_locked(path)
+        except WrongKeyError:
+            # A damaged copy never opens again, and its error would stop every later exchange.
+            # Its records leave the outbox only once the file went up, so none is lost.
+            return False
+        return self._outbox.remembers_sending([sent_file_of(content)])
 
     def pack(self, admits: Callable[[Record], bool]) -> list[Path]:
         """Write one record file for each folder that holds records not yet in a local file.
@@ -173,7 +183,7 @@ class Outgoing:  # pylint: disable=too-many-instance-attributes  # The sending h
         return [path for path, folder, _ in sorted(files, key=lambda file: file[1] not in first)]
 
     def _folder_and_types(self, path: Path) -> tuple[str, frozenset[str]]:
-        folder = first_line_of(path.read_bytes()).folder
+        folder = first_line_of(read_locked(path)).folder
         return folder, frozenset(record.type for record in self.records_in(path))
 
     def records_in(self, path: Path) -> list[Record]:
@@ -185,7 +195,7 @@ class Outgoing:  # pylint: disable=too-many-instance-attributes  # The sending h
         Returns:
             The records, in file order.
         """
-        return [decode_record(line) for line in record_lines_of(path.read_bytes())]
+        return [decode_record(line) for line in record_lines_of(read_locked(path))]
 
     def send(self, path: Path) -> Sent:
         """Stamp one local file, send it, take its records out of the outbox and delete the copy.
@@ -200,7 +210,7 @@ class Outgoing:  # pylint: disable=too-many-instance-attributes  # The sending h
             CloudStoreError: When the cloud store did not keep the file. The copy stays, and the
                 next exchange sends it again, whole (D-590).
         """
-        content = path.read_bytes()
+        content = read_locked(path)
         fingerprint = sent_file_of(content).fingerprint
         if not _carries_stamps(content):
             stamps = tuple(
@@ -210,7 +220,7 @@ class Outgoing:  # pylint: disable=too-many-instance-attributes  # The sending h
             # stays in its last line: UC-10 E11 counts the file provisionally from that stamp
             # until the second comes, and the author's next file carries both (D-597).
             content = with_stamps(content, stamps)
-            save_whole(path, content)
+            save_locked(path, content)
         self._cloud.write_file(store_path(first_line_of(content), _uploaded_at(path)), content)
         records = [decode_record(line) for line in record_lines_of(content)]
         self._outbox.remove(records)

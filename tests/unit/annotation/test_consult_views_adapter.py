@@ -7,7 +7,6 @@ file as the core does (UC-52 main.1, main.2 and step 4).
 """
 
 import datetime as dt
-import sqlite3
 import uuid
 from collections.abc import Iterator
 from contextlib import closing
@@ -30,6 +29,7 @@ from pacha.shared_kernel.identifiers import (
     SequenceId,
     StationId,
 )
+from pacha.shared_kernel.own_lock import open_file
 from tests.support.clock import START
 from tests.support.module_files import ModuleFiles
 from tests.support.partition_views import FIRST_DAY, Medium, PartitionFiles
@@ -91,7 +91,7 @@ def _release(own: OwnFile, sequences: set[SequenceId]) -> PrioritisedSetId:
 
 def _record_import(files: ModuleFiles, *, reason: str | None = None) -> None:
     """Write who imported each medium and when, which PartitionFiles leaves empty."""
-    with closing(sqlite3.connect(files.path(Module.MEDIA))) as connection:
+    with closing(open_file(files.path(Module.MEDIA))) as connection:
         connection.execute(
             'UPDATE "media" SET "imported_at" = ?, "imported_by" = ?, "file_state_reason" = ?',
             (to_column(START + dt.timedelta(hours=1)), str(_IMPORTER), reason),

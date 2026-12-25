@@ -1,5 +1,8 @@
 """The adapter that keeps each computer key in the operating system's secure store (D-885).
 
+The store also holds the key of each data folder, which locks PACHA's files on this computer
+(D-880).
+
 keyring reaches the secure store of each system: the Credential Manager on Windows, the
 Keychain on macOS and the Secret Service on Linux (D-1050). A computer makes one key for each
 organisation, so the store keeps each private key under its own fingerprint (D-885).
@@ -19,6 +22,7 @@ from keyring.backend import KeyringBackend
 from keyring.errors import KeyringError, PasswordDeleteError
 
 from pacha.shared_kernel.identifiers import ClientId, ComputerKeyId, StorageAccountId
+from pacha.shared_kernel.own_lock import DataFolderId, FileKey
 from pacha.shared_kernel.record_files import Ed25519Signer, RecordSigner, computer_key_of
 from pacha.synchronisation.domain import ComputerKey, SpareKey
 from pacha.synchronisation.ports import SecretStore, SecretStoreError, SigningKeyMissingError
@@ -28,8 +32,9 @@ SERVICE: Final = "PACHA"
 
 _CLIENT_SECRET: Final = "client-secret:"  # noqa: S105  # A key prefix for the secure store, no secret.
 _LOGIN_ACCOUNT: Final = "login-storage-account"
+_FOLDER_KEY: Final = "data-folder-key:"
 # A fingerprint is 64 hexadecimal characters, and a client identifier is a provider's text, so a
-# prefix keeps the entries of the three kinds apart in the one list that the store keeps.
+# prefix keeps the entries of the four kinds apart in the one list that the store keeps.
 
 
 class KeyringSecretStore(SecretStore):
@@ -235,9 +240,62 @@ class KeyringSecretStore(SecretStore):
             message = f"the secure store refused to keep the login's storage account: {error}"
             raise SecretStoreError(message) from error
 
+    def keep_folder_key(self, folder: DataFolderId, key: FileKey) -> None:
+        """Keep the key that locks the files of a data folder on this computer (D-880).
+
+        Args:
+            folder: The data folder.
+            key: The folder's key.
+
+        Raises:
+            SecretStoreError: When the secure store refuses to keep the key, or does not give it
+                back afterwards.
+        """
+        try:
+            self._backend.set_password(SERVICE, f"{_FOLDER_KEY}{folder}", key.secret.hex())
+        except KeyringError as error:
+            raise SecretStoreError(_refused("keep", folder, error)) from None
+        # keyring's null backend keeps nothing and reports no error, and a file locked with a
+        # forgotten key is lost at the next start, so only a key that comes back counts as kept.
+        if self.folder_key_of(folder) != key:
+            message = f"the secure store did not keep the key of data folder {folder}"
+            raise SecretStoreError(message)
+
+    def folder_key_of(self, folder: DataFolderId) -> FileKey | None:
+        """Give the key that locks the files of a data folder.
+
+        Args:
+            folder: The data folder.
+
+        Returns:
+            The key, or None when the store holds none, or holds something else in its place.
+
+        Raises:
+            SecretStoreError: When the secure store does not answer, as while it is locked.
+        """
+        try:
+            secret = self._backend.get_password(SERVICE, f"{_FOLDER_KEY}{folder}")
+        except KeyringError as error:
+            raise SecretStoreError(_refused("give", folder, error)) from None
+        if secret is None:
+            return None
+        try:
+            return FileKey(bytes.fromhex(secret))
+        except ValueError:
+            return None
+
     def _holds(self, key: ComputerKeyId) -> bool:
         try:
             return self._backend.get_password(SERVICE, key) is not None
         except KeyringError as error:
             message = f"the secure store refused to tell whether it keeps key {key}: {error}"
             raise SecretStoreError(message) from error
+
+
+def _refused(act: str, folder: DataFolderId, error: KeyringError) -> str:
+    """Name a refusal of the store by its act and keyring's error type only.
+
+    keyring's own message may quote what PACHA handed the store, so the text leaves it out (QA-0).
+    """
+    kind = type(error).__name__
+    return f"the secure store refused to {act} the key of data folder {folder} ({kind})"

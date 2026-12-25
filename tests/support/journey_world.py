@@ -19,7 +19,6 @@ from typing import Final
 
 from pacha.shared_kernel import dtos, enumerations
 from pacha.shared_kernel.identifiers import SequenceId
-from tests.support.fixtures import extensions_folder
 from tests.support.main_journey import (
     ANIMAL,
     ANNOTATORS,
@@ -232,10 +231,7 @@ def main(arguments: Sequence[str]) -> int:
         sys.stderr.write("usage: python -m tests.support.journey_world <folder>\n")
         return _USAGE_ERROR
     folder = Path(arguments[1])
-    # The export reads through DuckDB's sqlite extension, which the office's data folder holds.
-    office = folder / "office"
-    office.mkdir(parents=True)
-    (office / "duckdb-extensions").symlink_to(extensions_folder())
+    folder.mkdir(parents=True, exist_ok=True)
     with playing(folder, listings=NOTARY_LISTINGS) as computers:
         journey = _Journey(computers, folder)
         steps: Mapping[str, Callable[[], None]] = {

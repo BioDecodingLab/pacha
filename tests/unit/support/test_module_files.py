@@ -1,9 +1,9 @@
 """Tests of the helper that arranges rows in any module's own file before its commands exist."""
 
-import sqlite3
 import uuid
 
 import pytest
+from sqlcipher3 import dbapi2 as sqlcipher
 
 from pacha.shared_kernel.files import Module
 from tests.support.module_files import OPENERS, TABLES, ModuleFiles
@@ -36,5 +36,5 @@ def test_a_column_left_out_takes_a_neutral_value_of_its_type(module_files: Modul
 
 
 def test_a_value_that_the_table_refuses_fails_the_arrangement(module_files: ModuleFiles) -> None:
-    with pytest.raises(sqlite3.IntegrityError, match="CHECK constraint failed"):
+    with pytest.raises(sqlcipher.IntegrityError, match="CHECK constraint failed"):
         module_files.arrange(Module.MEDIA, "card", {"id": "card-1", "backed_up": 2})

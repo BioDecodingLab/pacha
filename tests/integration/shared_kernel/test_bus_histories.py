@@ -19,7 +19,6 @@ The subscribers write real module files in a folder of the test's own.
 """
 
 import shutil
-import sqlite3
 import tempfile
 from collections import Counter
 from collections.abc import Callable
@@ -39,6 +38,7 @@ from pacha.shared_kernel.bus import (
 )
 from pacha.shared_kernel.files import Module, OwnFile, Tables, own_file_path
 from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey
 from tests.support.bus import (
@@ -127,7 +127,7 @@ class Histories(RuleBasedStateMachine):
         self._start(first=True)
 
     def _open(self, tables: Tables) -> OwnFile:
-        connection = sqlite3.connect(own_file_path(self.folder, tables.module))
+        connection = open_file(own_file_path(self.folder, tables.module))
         own = OwnFile.prepare(connection, tables)
         # The test checks the order of the handings, not their durability, so each commit
         # skips the wait for the disk, which keeps the many examples fast.

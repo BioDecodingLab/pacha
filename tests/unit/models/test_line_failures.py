@@ -8,11 +8,11 @@ look completes the step, so the list and the run's record agree again (UC-50).
 
 import dataclasses
 import logging
-import sqlite3
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from sqlcipher3 import dbapi2 as sqlcipher
 
 from pacha.desktop_shell.work import ShellTaskProgress, ShellWork
 from pacha.models.errors import InferenceRunNotCancellable
@@ -73,17 +73,17 @@ class _Appends:
         """Keep the records of one act, unless the disk is full, then fail as the bus does."""
         if self.disk_is_full or any(self.refuses(record) for record in records):
             message = "database or disk is full"
-            raise sqlite3.OperationalError(message)
+            raise sqlcipher.OperationalError(message)
         self._append(*records)
         if self.subscriber_fails:
             message = "subscribers failed to handle their records"
-            raise ExceptionGroup(message, [sqlite3.OperationalError("the file is locked")])
+            raise ExceptionGroup(message, [sqlcipher.OperationalError("the file is locked")])
 
 
 def _refuse(*_: object) -> None:
     """Fail as a write or a read of a file that another program locked."""
     message = "database is locked"
-    raise sqlite3.OperationalError(message)
+    raise sqlcipher.OperationalError(message)
 
 
 @dataclasses.dataclass
@@ -140,7 +140,7 @@ def test_an_end_that_a_full_disk_refuses_is_recorded_at_a_later_look(
         detect(world, world.worker.submitted[0], 1)
         appends.disk_is_full = True
 
-        with pytest.raises(sqlite3.OperationalError):
+        with pytest.raises(sqlcipher.OperationalError):
             end(world, world.worker.submitted[0])
 
         # Nothing of the end is lost, and the run that waited keeps its place in the line.
@@ -325,7 +325,7 @@ def test_a_card_whose_first_record_is_refused_gets_its_run_after_a_restart(
         appends = _Appends(world.outbox, monkeypatch)
         first = world.import_card([1])
         appends.disk_is_full = True
-        with pytest.raises(sqlite3.OperationalError):
+        with pytest.raises(sqlcipher.OperationalError):
             world.runs.start_owed()
         # The list never shows a run that no record tells of.
         assert not world.tasks()
@@ -348,7 +348,7 @@ def test_a_card_whose_mark_is_refused_with_the_row_of_its_run_gets_no_second_run
         current_detector(world)
         world.import_card([1])
         with locked(world.own):
-            with pytest.raises(sqlite3.OperationalError):
+            with pytest.raises(sqlcipher.OperationalError):
                 world.runs.start_owed()
             end(world, world.worker.submitted[0])
 
@@ -418,7 +418,7 @@ def _interrupted_behind_a_lock(world: ModelsWorld) -> InferenceRunId:
     """Cut a run and open PACHA while the file refuses its Interrupted row, which stays Running."""
     (run,) = start_runs(world, [1])
     world.restart()
-    with locked(world.own), pytest.raises(sqlite3.OperationalError):
+    with locked(world.own), pytest.raises(sqlcipher.OperationalError):
         world.runs.start_owed()
     world.shell.service.recover_background_work(PRACTITIONER)
     assert state(world, run) == "Running"
@@ -537,7 +537,7 @@ def test_a_result_that_the_journal_refuses_still_counts(
         (run,) = start_runs(world, [1, 1])
         sheet = world.worker.submitted[0]
         lock = _Lock.on(monkeypatch, RunJournals, "append")
-        with pytest.raises(sqlite3.OperationalError):
+        with pytest.raises(sqlcipher.OperationalError):
             detect(world, sheet, 1)
         lock.held = False
         world.runs.receive(Detected(subject=sheet.subject, medium=sheet.media_paths[1], boxes=()))
@@ -615,7 +615,7 @@ def test_a_waiting_run_whose_cancel_a_full_disk_refuses_keeps_its_place(
         appends = _Appends(world.outbox, monkeypatch)
         first, waiting = start_runs(world, [1], [1])
         appends.disk_is_full = True
-        with pytest.raises(sqlite3.OperationalError):
+        with pytest.raises(sqlcipher.OperationalError):
             world.service.cancel_inference_run(PRACTITIONER, waiting)
         assert (state(world, waiting), task_of(world, waiting).state) == (
             "Queued",
@@ -636,12 +636,12 @@ def test_a_look_that_fails_still_sends_the_run_that_waits(
         appends = _Appends(world.outbox, monkeypatch)
         _, second = start_runs(world, [1], [1])
         appends.disk_is_full = True
-        with pytest.raises(sqlite3.OperationalError):
+        with pytest.raises(sqlcipher.OperationalError):
             end(world, world.worker.submitted[0])
         appends.disk_is_full = False
         monkeypatch.setattr(ShellWork, "retried", _refuse)
 
-        with pytest.raises(sqlite3.OperationalError):
+        with pytest.raises(sqlcipher.OperationalError):
             world.runs.start_owed()
 
         assert state(world, second) == "Running"

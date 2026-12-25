@@ -13,7 +13,6 @@ import hashlib
 import json
 import logging
 import shutil
-import sqlite3
 import threading
 import time
 import uuid
@@ -41,6 +40,7 @@ from pacha.media.reactions import BROUGHT_BY, REFERENCE_PHOTO
 from pacha.shared_kernel.enumerations import AssignmentState, FileState, PersonStatus, Role
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import ComputerKeyId, MediaId, PersonId
+from pacha.shared_kernel.own_lock import open_file
 from pacha.synchronisation.adapters.network_drives import NETWORK_DRIVES_VARIABLE, store_path
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneDaemon
 from pacha.synchronisation.domain import SHARED_FOLDER, folder_name_of
@@ -67,6 +67,8 @@ PHOTOS: Final = tuple(
 # Each wait ends at once when the core works, so a broken start fails the test instead of
 # hanging the run (D-1119).
 PATIENCE: Final = 60.0
+WAIT_FOR_THE_CORE: Final = f"PRAGMA busy_timeout = {PATIENCE * 1000:.0f}"
+"""Lets a statement of the test wait while the core writes the same file, in milliseconds."""
 
 
 @pytest.fixture(scope="module")
@@ -198,7 +200,8 @@ class _Laptop:
 
     def rows(self, module: Module, query: str, *values: str) -> list[tuple[str, ...]]:
         """Read rows of a module's file, as text."""
-        with closing(sqlite3.connect(self.files.path(module), timeout=PATIENCE)) as file:
+        with closing(open_file(self.files.path(module))) as file:
+            file.execute(WAIT_FOR_THE_CORE)
             return [tuple(map(str, row)) for row in file.execute(query, values).fetchall()]
 
     def bring_a_reference_photo(self, given: Path) -> None:
@@ -216,7 +219,8 @@ class _Laptop:
 
     def end_the_assignment(self) -> None:
         """Complete her assignment, as Annotation's subscriber does with an arrived record."""
-        with closing(sqlite3.connect(self.files.path(Module.ANNOTATION), timeout=PATIENCE)) as file:
+        with closing(open_file(self.files.path(Module.ANNOTATION))) as file:
+            file.execute(WAIT_FOR_THE_CORE)
             file.execute("UPDATE assignment SET state = ?", (AssignmentState.COMPLETE.value,))
             file.commit()
 

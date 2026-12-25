@@ -9,6 +9,7 @@ import pytest
 
 from pacha.media.tables import open_own_file
 from pacha.shared_kernel.files import OwnRows, database_digest
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.values import Fingerprint
 from tests.support import kept_digest
 from tests.support.kept_digest import KeptDigest
@@ -73,7 +74,7 @@ def test_a_commit_through_another_connection_gives_the_digest_of_the_changed_fil
     kept = KeptDigest(own)
     before = kept.current()
 
-    with contextlib.closing(sqlite3.connect(str(own.database.database))) as other:
+    with contextlib.closing(open_file(Path(own.database.database))) as other:
         other.execute(_INSERT)
         other.commit()
 

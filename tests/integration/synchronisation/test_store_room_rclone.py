@@ -9,7 +9,6 @@ Synchronisation file holds the store's state.
 
 import json
 import shutil
-import sqlite3
 import sys
 from pathlib import Path
 
@@ -24,6 +23,7 @@ from pacha.shared_kernel.enumerations import (
     SynchronisationTrigger,
 )
 from pacha.shared_kernel.files import Module, own_file_path
+from pacha.shared_kernel.own_lock import open_file
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneStore
 from pacha.synchronisation.adapters.store_room import RcloneRoom
 from pacha.synchronisation.exchange_store import ExchangeOutcome
@@ -190,7 +190,7 @@ def test_only_the_reserve_left_holds_the_answers_and_sends_the_revocation(
 
 
 def _full_store(folder: Path) -> None:
-    with sqlite3.connect(own_file_path(folder, Module.SYNCHRONISATION)) as connection:
+    with open_file(own_file_path(folder, Module.SYNCHRONISATION)) as connection:
         connection.execute(
             "INSERT OR REPLACE INTO store_room (id, writes, writes_since)"
             " VALUES (1, 'Full', '2030-01-07T10:00:00+00:00')"

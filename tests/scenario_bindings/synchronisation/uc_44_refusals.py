@@ -92,6 +92,7 @@ from tests.support.people import (
     no_changes,
     organisation_of,
 )
+from tests.support.plain_copies import contents_in_the_clear
 from tests.support.synchronisation import FakeNotary
 
 REFUSALS: Final = Steps(frozenset({"E2", "E3", "E15"}))
@@ -483,8 +484,8 @@ def _no_password_in_plain_form(world: SignUpWorld, found: re.Match[str]) -> None
     del found
     office = world.drive_computer(_OFFICE)
     password = _LIDIA_LOGIN.password.encode()
-    for path in office.folder.rglob("*"):
-        assert not path.is_file() or password not in path.read_bytes(), path
+    for path, content in contents_in_the_clear(office.folder).items():
+        assert password not in content, path
     for written, content in office.cloud.files.items():
         assert written.startswith(f"{DRIVE_ROOT}/"), written
         assert password not in content, written

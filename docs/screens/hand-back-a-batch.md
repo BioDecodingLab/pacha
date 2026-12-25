@@ -69,7 +69,7 @@ The following table gives each state, what shows and how she leaves it:
 | Closed | How it closed, when and why (E2, V4) | «Entendido», «Ver los lotes que puedes tomar»; both leave the batch |
 | Handed back | The sequences or fields she answered, the state «Devuelta», whether the batch is on offer and the room freed (main.4, V2, V5) | «Elegir otro lote», or «Entendido» for a person who takes no batch |
 
-A refused or unanswered hand-back keeps the form, with its reason and note, and says why. A 503 reads as the offline state only when the cloud store does not answer; the form names a trusted time or a key store that fails. Escape, the close button and a click outside leave the assignment as it was (V3). On a closed assignment, and after a hand-back, the same controls leave the batch.
+A refused or unanswered hand-back keeps the form, with its reason and note, and says why. A 503 reads as the offline state only when the cloud store does not answer; the form names a trusted time or a secure store that fails. Escape, the close button and a click outside leave the assignment as it was (V3). On a closed assignment, and after a hand-back, the same controls leave the batch.
 
 ## Refinements of the Figma, each with its reason
 

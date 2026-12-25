@@ -6,7 +6,6 @@ staging folder, the records and the list of background work (UC-11 main.3, main.
 
 import datetime as dt
 import json
-import sqlite3
 import uuid
 from collections.abc import Iterable, Iterator
 from contextlib import closing
@@ -40,6 +39,7 @@ from pacha.shared_kernel.enumerations import (
 from pacha.shared_kernel.errors import InvalidInputError
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import SurveyId
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.values import Interval
 from pacha.shared_kernel.views import AnalysisFiles
 from tests.support.clip_samples import PLACE, PLACE_TAGS, Recording, recorded_clip
@@ -596,7 +596,7 @@ def test_the_organisations_two_choices_reach_the_files_that_leave(tmp_path: Path
         cards.mkdir(parents=True)
         for name in ("IMG_0001.JPG", "IMG_0002.JPG", "IMG_0005.JPG"):
             (cards / name).write_bytes(photo("JPEG", tags=exif()))
-        with closing(sqlite3.connect(world.files.path(Module.SYNCHRONISATION))) as connection:
+        with closing(open_file(world.files.path(Module.SYNCHRONISATION))) as connection:
             connection.execute('UPDATE "organisation" SET "includes_people_media" = 1')
             connection.commit()
         request = world.request(
@@ -643,7 +643,7 @@ def test_a_clip_goes_into_a_package_with_its_sound_only_where_the_rules_allow_it
             store_path="cards/CLIP_0001.MP4",
             carries_gps=True,
         )
-        with closing(sqlite3.connect(world.files.path(Module.SYNCHRONISATION))) as connection:
+        with closing(open_file(world.files.path(Module.SYNCHRONISATION))) as connection:
             connection.execute('UPDATE "organisation" SET "allows_clip_sound" = ?', (int(allowed),))
             connection.commit()
         request = world.request(purpose=purpose, media_content=MediaContent.FILES)

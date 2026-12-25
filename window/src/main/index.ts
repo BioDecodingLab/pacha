@@ -21,6 +21,7 @@ import { pathToFileURL } from 'node:url';
 import {
   app,
   BrowserWindow,
+  dialog,
   ipcMain,
   Menu,
   nativeImage,
@@ -48,6 +49,7 @@ import {
 } from './core-process.ts';
 import { CoreSocket } from './core-socket.ts';
 import { KeepAwake } from './keep-awake.ts';
+import { tellingOfTheKey } from './key-dialogs.ts';
 import { LaunchKey } from './launch-key.ts';
 import { LocalApiClient } from './local-api-client.ts';
 import { askReadyUpdate, hasDownloads, runProgram, UPDATES_FOLDER } from './ready-update.ts';
@@ -135,7 +137,6 @@ async function coreLaunch(): Promise<{
     // The installer stamps the tag's version into the window's package, and Electron reports it.
     version: app.getVersion(),
     rclone: parts.rclone,
-    duckdbExtensions: parts.duckdbExtensions,
     releasePublicHalf: await readPublicHalf(parts.releaseKey),
   });
   return { parts, environment, updates: join(dataFolder, UPDATES_FOLDER) };
@@ -144,7 +145,10 @@ async function coreLaunch(): Promise<{
 async function startCore(): Promise<void> {
   const { parts, environment } = await coreLaunch();
   const key = LaunchKey.create();
-  const started = await CoreProcess.start(parts.core, key, environment);
+  const started = await tellingOfTheKey(
+    CoreProcess.start(parts.core, key, environment),
+    (message) => dialog.showMessageBox(message),
+  );
   core = started;
   localApi = new LocalApiClient(started.origin, key);
   bridgeHost.connect(localApi);

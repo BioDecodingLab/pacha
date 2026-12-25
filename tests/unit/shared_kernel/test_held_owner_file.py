@@ -4,9 +4,8 @@ The core holds Annotation's file open for the Desktop shell's audience while Ann
 writing it, so the reader must find each new commit and must never write (D-1038, D-1057).
 """
 
-import sqlite3
-
 import pytest
+from sqlcipher3 import dbapi2 as sqlcipher
 
 from pacha.shared_kernel.files import Module
 from tests.support.module_files import ModuleFiles
@@ -31,8 +30,8 @@ def test_a_held_file_refuses_a_write_and_closes_at_the_end_of_its_block(
     module_files.create(Module.ANNOTATION)
     with (
         module_files.owner_file(Module.ANNOTATION).held_open() as held,
-        pytest.raises(sqlite3.OperationalError, match="readonly"),
+        pytest.raises(sqlcipher.OperationalError, match="readonly"),
     ):
         held.rows("DELETE FROM reopened_field", ())
-    with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+    with pytest.raises(sqlcipher.ProgrammingError, match="closed"):
         held.rows(_COUNT, ())

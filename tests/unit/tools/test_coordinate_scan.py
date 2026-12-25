@@ -15,13 +15,19 @@ import zipfile
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Final
 
 import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
+from pacha.local_api.data_folder_lock import data_folder_unlocked, kept_key
+from pacha.shared_kernel.own_lock import DataFolderId, FileKey, open_file, save_locked
+from pacha.synchronisation.ports import SecretStoreError
 from tests.support.closed_folders import refusing_to_list
+from tests.support.secret_stores import FakeComputerKeyStore
+from tools import coordinate_scan
 from tools.coordinate_scan import (
     CannotScanError,
     Finding,
@@ -734,3 +740,125 @@ def test_a_missing_positions_file_is_named(tmp_path: Path) -> None:
         read_positions(tmp_path / f"{NAMED_BY_ITS_PLACE}.json")
 
     assert not _coordinates_printed_by(refused.value)
+
+
+# Files under PACHA's own lock (D-880) ---------------------------------------------------------
+
+
+@pytest.fixture
+def secure_store(monkeypatch: pytest.MonkeyPatch) -> FakeComputerKeyStore:
+    """Give the scan a fake of this computer's secure store."""
+    store = FakeComputerKeyStore()
+    monkeypatch.setattr(coordinate_scan, "ADAPTERS", SimpleNamespace(secret_store=lambda: store))
+    return store
+
+
+@pytest.fixture
+def data_folder(tmp_path: Path, secure_store: FakeComputerKeyStore) -> Iterator[Path]:
+    """Give a core's data folder, whose key the secure store keeps."""
+    folder = tmp_path / "pacha-data"
+    folder.mkdir()
+    with data_folder_unlocked(folder, secure_store):
+        yield folder
+
+
+@pytest.fixture
+def key(data_folder: Path, secure_store: FakeComputerKeyStore) -> FileKey:
+    kept = kept_key(data_folder, secure_store)
+    assert kept is not None
+    return kept
+
+
+@contextmanager
+def _locked_file(path: Path) -> Iterator[sqlite3.Connection]:
+    """Open a locked file in WAL mode, with a row of a protected station that was deleted."""
+    with closing(open_file(path)) as connection:
+        connection.execute("PRAGMA journal_mode = wal")
+        connection.execute("PRAGMA secure_delete = off")
+        connection.execute("CREATE TABLE station (position TEXT)")
+        connection.executemany(
+            "INSERT INTO station VALUES (?)", [(EXACT_LINE,), ("-2.317182, -77.883846",)]
+        )
+        connection.commit()
+        connection.execute("DELETE FROM station WHERE rowid = 2")
+        connection.commit()
+        yield connection
+
+
+def test_a_locked_file_shows_its_rows_and_its_deleted_rows_to_the_holder_of_the_key(
+    data_folder: Path, key: FileKey
+) -> None:
+    with _locked_file(data_folder / "register.sqlite3") as connection:
+        # The checkpoint copies the pages into the file and leaves them in «-wal» too.
+        connection.execute("PRAGMA wal_checkpoint(PASSIVE)")
+
+        scan = scan_folder(data_folder, STATIONS, key)
+
+    assert [(finding.place, finding.station) for finding in scan.findings] == [
+        ("table station, row 1", "ST22"),
+        ("a deleted row of register.sqlite3", "ST03"),
+        ("a deleted row of register.sqlite3-wal", "ST03"),
+    ]
+    assert not scan.unread
+
+
+def test_a_locked_file_is_listed_as_unread_without_its_key(data_folder: Path) -> None:
+    with _locked_file(data_folder / "register.sqlite3"):
+        for key in (None, FileKey.random()):
+            scan = scan_folder(data_folder, STATIONS, key)
+
+            assert scan.unread == ("register.sqlite3",)
+            assert not scan.findings
+
+
+def test_a_record_file_that_waits_to_go_up_is_read_with_the_key(
+    data_folder: Path, key: FileKey
+) -> None:
+    save_locked(data_folder / "0001.jsonl", f"{{}}\n{EXACT_LINE}\n".encode())
+    (data_folder / "notes.txt").write_text(EXACT_LINE, encoding="utf-8")
+
+    found = scan_folder(data_folder, STATIONS, key).findings
+
+    assert [(finding.file, finding.place) for finding in found] == [
+        ("0001.jsonl", "line 2"),
+        ("notes.txt", "line 1"),
+    ]
+
+
+def test_the_command_takes_the_key_of_a_data_folder_from_the_secure_store(
+    data_folder: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with _locked_file(data_folder / "register.sqlite3"):
+        status = main([str(data_folder), str(_positions_file(data_folder.parent))])
+
+    assert status == 1
+    assert "table station, row 1" in capsys.readouterr().out
+
+
+def test_the_command_stops_when_the_store_holds_no_key_for_the_data_folder(
+    data_folder: Path, secure_store: FakeComputerKeyStore, capsys: pytest.CaptureFixture[str]
+) -> None:
+    secure_store.folder_keys.clear()
+
+    status = main([str(data_folder), str(_positions_file(data_folder.parent))])
+
+    assert status == 2
+    assert "holds no key" in capsys.readouterr().err
+
+
+def test_the_command_stops_when_the_secure_store_does_not_answer(
+    data_folder: Path,
+    secure_store: FakeComputerKeyStore,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def refuse(folder: DataFolderId) -> None:
+        message = f"the secure store refused to give the key of data folder {folder}"
+        raise SecretStoreError(message)
+
+    monkeypatch.setattr(secure_store, "folder_key_of", refuse)
+
+    status = main([str(data_folder), str(_positions_file(data_folder.parent))])
+
+    assert status == 2
+    assert "the secure store refused" in capsys.readouterr().err

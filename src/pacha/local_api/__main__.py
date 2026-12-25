@@ -3,8 +3,10 @@
 The window starts the core with the data folder in the environment variable PACHA_DATA_DIR and
 its own version in PACHA_VERSION, and it writes the launch key as the first line of the core's
 standard input, where no other program on the computer can read it, unlike the command line. The
-core binds the loopback address on a port that the system chooses and writes ``{"port": <port>}``
-as the first line of its standard output.
+core binds the loopback address on a port that the system chooses and writes
+``{"port": <port>, "keyLost": <bool>}`` as the first line of its standard output. ``keyLost`` is
+true when the secure store no longer held the key of the local files, so the core began them again
+and the acts that had not left this computer are lost, which the window tells the person (D-880).
 The core stops when the window closes the core's standard input, as it does when PACHA quits, or
 when it receives SIGINT or SIGTERM. Until then its clock starts an exchange every five minutes,
 and it runs one last exchange before it stops (D-565). rclone runs for as long as the core does
@@ -38,14 +40,16 @@ from pacha.desktop_shell.release_key import packed_release_key, release_public_h
 from pacha.local_api.app import create_app
 from pacha.local_api.changes import ChangeFeed
 from pacha.local_api.core_thread import EXCHANGE_TICK, CoreThread
+from pacha.local_api.data_folder_lock import data_folder_unlocked
 from pacha.local_api.launch_key import LaunchKey, LaunchKeyTooShortError
 from pacha.local_api.loopback import bind_loopback_socket
 from pacha.local_api.outside import OutsideServices, ReplacedServicesError, outside_services
 from pacha.local_api.running import open_running_core
 from pacha.local_api.shell_releases import UNBUILT, UPDATES_FOLDER
+from pacha.synchronisation.adapters import ADAPTERS
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneDaemon
 from pacha.synchronisation.adapters.rclone_sign_in import stop_open_sign_in
-from pacha.synchronisation.ports import CloudStoreUnreachableError
+from pacha.synchronisation.ports import CloudStoreUnreachableError, SecretStoreError
 
 STARTS: Final = logging.getLogger("pacha.local_api.start")
 """The log of the core's start, which names a part that did not start."""
@@ -62,6 +66,7 @@ RCLONE_CONFIG: Final = "rclone.conf"
 _LOG_SIZE: Final = 1_000_000
 _LOG_COPIES: Final = 3
 _USAGE_ERROR: Final = 2
+_KEY_STORE_REFUSED: Final = 3
 _STOP_AGAIN_SECONDS: Final = 0.5
 
 
@@ -169,11 +174,17 @@ def serve(  # noqa: PLR0913, PLR0917  # pylint: disable=too-many-arguments,too-m
         window_in: The core's standard input, whose end tells the core to stop.
         outside: The services outside PACHA, those of a release unless a test gives its own.
         version: The version of PACHA that runs, which the window handed the core.
+
+    Raises:
+        SecretStoreError: When the secure store does not answer for the key of the local files.
+            Nothing has started then, and every file stays as it was (D-880).
     """
     feed = ChangeFeed()
     # rclone's home is the data folder, so the folder exists before rclone starts (D-263).
     folder.mkdir(parents=True, exist_ok=True)
     with ExitStack() as running:
+        # The files stay unlocked until the core has closed them, so the key comes first (D-880).
+        lock = running.enter_context(data_folder_unlocked(folder, ADAPTERS.secret_store()))
         # rclone starts before the core opens and stops after it closes, so no act of the core
         # meets a store that has gone (D-264). The with block closes in the reverse order.
         control = _start_rclone(running, outside.rclone, folder / RCLONE_CONFIG)
@@ -201,8 +212,11 @@ def serve(  # noqa: PLR0913, PLR0917  # pylint: disable=too-many-arguments,too-m
         # The window calls as soon as it reads the port, so the socket listens first; its
         # backlog holds those calls until the server accepts them.
         bound.listen(socket.SOMAXCONN)
-        port_out.write(json.dumps({"port": bound.getsockname()[1]}) + "\n")
+        port_out.write(
+            json.dumps({"port": bound.getsockname()[1], "keyLost": lock.loss_untold}) + "\n"
+        )
         port_out.flush()
+        lock.note_told()
         server.run(sockets=[bound])
 
 
@@ -295,7 +309,7 @@ def main(arguments: Sequence[str] = ()) -> int:
     Returns:
         0 after a clean stop, 2 when the window gave no data folder, no valid version, no valid
         key, a file of replaced services that PACHA cannot read or an argument that PACHA does
-        not know.
+        not know, 3 when the secure store does not answer for the key of the local files.
     """
     if list(arguments) == [READY_UPDATE_FLAG]:
         return ready_update(os.environ, sys.stdout)
@@ -315,7 +329,13 @@ def main(arguments: Sequence[str] = ()) -> int:
     folder.mkdir(parents=True, exist_ok=True)
     _keep_log(folder)
     STARTS.info("PACHA %s starts its core", running)
-    serve(key, folder, sys.stdout, sys.stdin, outside, running)
+    try:
+        serve(key, folder, sys.stdout, sys.stdin, outside, running)
+    except SecretStoreError as refused:
+        # The log and the window's error output name the store's refusal and never a key (QA-0).
+        STARTS.error("the core did not start: %s", refused)
+        sys.stderr.write(f"{refused}\n")
+        return _KEY_STORE_REFUSED
     return 0
 
 

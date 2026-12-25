@@ -3,10 +3,9 @@
  *
  * The main process hands the core its data folder in PACHA_DATA_DIR, its own version in
  * PACHA_VERSION and the launch key as the first line of the core's standard input, where no other
- * program can read it. The core answers
- * with `{"port": <port>}` on its first line of output, and it stops once its input ends (S9 of
- * D-1061). An installed PACHA carries the packed core, rclone and DuckDB's sqlite extension among
- * its resources.
+ * program can read it. The core answers with `{"port": <port>, "keyLost": <boolean>}` on its first
+ * line of output, and it stops once its input ends (S9 of D-1061). An installed PACHA carries the
+ * packed core and rclone among its resources.
  */
 
 import { type ChildProcess, spawn } from 'node:child_process';
@@ -23,14 +22,12 @@ export interface Command {
   readonly args: readonly string[];
 }
 
-/** What the core needs from an installed PACHA: its program, rclone, an extension and the key. */
+/** What the core needs from an installed PACHA: its program, rclone and the release key. */
 export interface InstalledParts {
   /** The packed core. */
   readonly core: Command;
   /** rclone's program, PACHA's one connection to the cloud store (D-263). */
   readonly rclone: string;
-  /** The folder of DuckDB's sqlite extension, with which the export reads the files (D-1050). */
-  readonly duckdbExtensions: string;
   /** The file that holds the release key's public half, which the installer carries. */
   readonly releaseKey: string;
 }
@@ -40,15 +37,13 @@ export interface InstalledParts {
  *
  * @param resourcesPath - Electron's `process.resourcesPath` of the installed PACHA.
  * @param platform - The system, since Windows names its programs with `.exe`.
- * @returns The parts that electron-builder placed in the folders `core`, `rclone`,
- *   `duckdb-extensions` and `release`.
+ * @returns The parts that electron-builder placed in the folders `core`, `rclone` and `release`.
  */
 export function installedParts(resourcesPath: string, platform: NodeJS.Platform): InstalledParts {
   const suffix = platform === 'win32' ? '.exe' : '';
   return {
     core: { program: join(resourcesPath, 'core', `pacha-core${suffix}`), args: [] },
     rclone: join(resourcesPath, 'rclone', `rclone${suffix}`),
-    duckdbExtensions: join(resourcesPath, 'duckdb-extensions'),
     releaseKey: join(resourcesPath, 'release', 'public-half.txt'),
   };
 }
@@ -82,13 +77,6 @@ export const DATA_FOLDER_VARIABLE = 'PACHA_DATA_DIR';
 export const RCLONE_VARIABLE = 'PACHA_RCLONE';
 
 /**
- * The environment variable in which the window names the installer's folder of DuckDB's sqlite
- * extension. The core loads the extension only from the folder that it is given and never
- * downloads it (C17 of D-1066). A core that runs from the source looks in its data folder.
- */
-export const DUCKDB_EXTENSIONS_VARIABLE = 'PACHA_DUCKDB_EXTENSIONS';
-
-/**
  * The environment variable in which the window hands the core the version of PACHA that runs. The
  * installer's version comes from a version tag and reaches only the window's package, so the core
  * learns it here, at each launch, as it learns its key (S9 of D-1061).
@@ -111,8 +99,6 @@ export interface CoreSettings {
   readonly version: string;
   /** The bundled rclone's program. */
   readonly rclone: string;
-  /** The folder of DuckDB's sqlite extension. */
-  readonly duckdbExtensions: string;
   /** The base64 text of the release key's public half, or empty when the installer carries none. */
   readonly releasePublicHalf: string;
 }
@@ -122,7 +108,7 @@ export interface CoreSettings {
  *
  * @param inherited - The window's environment, which the core keeps.
  * @param settings - What the window hands the core.
- * @returns The inherited variables with the settings' five, which replace any inherited value.
+ * @returns The inherited variables with the settings' four, which replace any inherited value.
  */
 export function coreEnvironment(
   inherited: NodeJS.ProcessEnv,
@@ -133,7 +119,6 @@ export function coreEnvironment(
     [DATA_FOLDER_VARIABLE]: settings.dataFolder,
     [VERSION_VARIABLE]: settings.version,
     [RCLONE_VARIABLE]: settings.rclone,
-    [DUCKDB_EXTENSIONS_VARIABLE]: settings.duckdbExtensions,
     [RELEASE_PUBLIC_HALF_VARIABLE]: settings.releasePublicHalf,
   };
 }
@@ -162,18 +147,42 @@ const TIMEOUTS: CoreTimeouts = { start: 60_000, stop: 10_000 };
 
 /** The core did not report its port. */
 export class CoreStartError extends Error {
-  override readonly name = 'CoreStartError';
+  override readonly name: string = 'CoreStartError';
 }
 
-function readPort(line: string): number {
+/**
+ * The system's secure store did not answer for the key of PACHA's files. The core ended before it
+ * changed any of them, because the key may still be there (D-880).
+ */
+export class SecureStoreSilentError extends CoreStartError {
+  override readonly name = 'SecureStoreSilentError';
+
+  constructor() {
+    super('The core ended because the secure store did not answer for the key of its files.');
+  }
+}
+
+// The status with which the core ends while the secure store does not answer, `_KEY_STORE_REFUSED`
+// in `pacha.local_api.__main__`.
+const SECURE_STORE_SILENT = 3;
+
+/** What the core reports on its first line of output. */
+interface CoreReport {
+  readonly port: number;
+  readonly keyLost: boolean;
+}
+
+function readReport(line: string): CoreReport {
   const reply: unknown = JSON.parse(line);
-  if (typeof reply === 'object' && reply !== null && 'port' in reply) {
-    const { port } = reply;
-    if (typeof port === 'number') {
-      return port;
+  if (typeof reply === 'object' && reply !== null && 'port' in reply && 'keyLost' in reply) {
+    const { port, keyLost } = reply;
+    if (typeof port === 'number' && typeof keyLost === 'boolean') {
+      return { port, keyLost };
     }
   }
-  throw new CoreStartError('The core reported no port on its first line.');
+  throw new CoreStartError(
+    "The core's first line must hold its port and whether the key was lost.",
+  );
 }
 
 function firstLine(child: ChildProcess, timeout: number): Promise<string> {
@@ -187,7 +196,11 @@ function firstLine(child: ChildProcess, timeout: number): Promise<string> {
       finish(new CoreStartError(`The core reported no port within ${String(timeout)} ms.`));
     }, timeout);
     const ended = (code: number | null): void => {
-      finish(new CoreStartError(`The core ended with code ${String(code)} before its port.`));
+      finish(
+        code === SECURE_STORE_SILENT
+          ? new SecureStoreSilentError()
+          : new CoreStartError(`The core ended with code ${String(code)} before its port.`),
+      );
     };
     // A program that cannot start, such as a missing one, emits an error and may never exit.
     const failed = (error: Error): void => {
@@ -217,10 +230,16 @@ export class CoreProcess {
   readonly #exited: Promise<void>;
   /** The origin of the core's local API on the loopback address. */
   readonly origin: CoreOrigin;
+  /**
+   * Whether the secure store no longer held the key of PACHA's local files, so that the core began
+   * them again and lost what this computer had not sent (D-880).
+   */
+  readonly keyLost: boolean;
 
-  private constructor(child: ChildProcess, origin: CoreOrigin, stopTimeout: number) {
+  private constructor(child: ChildProcess, report: CoreReport, stopTimeout: number) {
     this.#child = child;
-    this.origin = origin;
+    this.origin = coreOrigin(report.port);
+    this.keyLost = report.keyLost;
     this.#stopTimeout = stopTimeout;
     this.#exited = new Promise((resolve) => {
       if (child.exitCode !== null || child.signalCode !== null) {
@@ -242,7 +261,8 @@ export class CoreProcess {
    * @param spawner - Starts the program; tests hand in a fake.
    * @param timeouts - How long the start and the stop may take.
    * @returns The started core.
-   * @throws CoreStartError when the core ends or stays silent before it reports its port.
+   * @throws CoreStartError when the core ends or stays silent before it reports its port, and its
+   *   kind SecureStoreSilentError when the system's secure store did not answer the core.
    */
   static async start(
     command: Command,
@@ -258,7 +278,7 @@ export class CoreProcess {
     const reported = firstLine(child, timeouts.start);
     child.stdin?.write(`${key.handOver()}\n`);
     try {
-      return new CoreProcess(child, coreOrigin(readPort(await reported)), timeouts.stop);
+      return new CoreProcess(child, readReport(await reported), timeouts.stop);
     } catch (error) {
       // A core that started but never reported would go on writing the modules' files behind a
       // window that shows no core, and only one core may write them (D-1057).

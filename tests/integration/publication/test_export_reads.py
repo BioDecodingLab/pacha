@@ -1,23 +1,27 @@
 """The export's reads against the real SQLite files of four modules and real DuckDB (UC-11 main.1).
 
 An invented season sits in the files of the Field register, Media and Annotation, beside the
-Synchronisation file of an organisation that the real service founded. DuckDB opens each file
-read-only, and the tests read the packages that the scope reaches (D-1050, D-1057, D-1119). Each
-test reads its own folder.
+Synchronisation file of an organisation that the real service founded. DuckDB reads copies of the
+tables of the locked files, and the tests read the packages that the scope reaches (D-880, D-1050,
+D-1119). Each test reads its own folder.
 """
 
 import dataclasses
 import datetime as dt
+import sqlite3
 import uuid
 from collections import defaultdict
 from collections.abc import Iterator
+from contextlib import closing
 from pathlib import Path
 
+import duckdb
 import pytest
 
 from pacha.publication.levels import NO_AUTOMATION
 from pacha.publication.rows import ObservationRow, ObservationTag, ObservationType, PackageSources
 from pacha.publication.sources import read_packages
+from pacha.shared_kernel import copied_tables
 from pacha.shared_kernel.dtos import ExportScope, Period
 from pacha.shared_kernel.enumerations import (
     AnswerState,
@@ -38,7 +42,9 @@ from pacha.shared_kernel.identifiers import (
     SequenceId,
     SurveyId,
 )
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.values import Interval
+from tests.support.plain_copies import plain_copy
 from tests.support.publication import PublicationWorld
 from tests.support.publication_season import (
     EAST_ROUNDED,
@@ -59,7 +65,6 @@ class Reading:
     """A world with the season arranged, and the way to read the packages of a scope."""
 
     world: PublicationWorld
-    extensions: Path
 
     def packages(self, scope: ExportScope | None = None) -> dict[SamplingDesign, PackageSources]:
         """Read the packages of a scope, which is the season's survey unless the test gives one."""
@@ -68,7 +73,7 @@ class Reading:
         )
         designs = self.world.deployments().sampling_designs_of(scope)
         return read_packages(
-            self.world.analysis_files(self.extensions),
+            self.world.analysis_files(),
             scope,
             designs,
             level=EvidenceLevel.FINAL_FIELDS,
@@ -82,10 +87,10 @@ class Reading:
 
 
 @pytest.fixture
-def reading(tmp_path: Path, duckdb_extensions: Path) -> Iterator[Reading]:
+def reading(tmp_path: Path) -> Iterator[Reading]:
     with PublicationWorld.open(tmp_path / "data") as world:
         world.season()
-        yield Reading(world, duckdb_extensions)
+        yield Reading(world)
 
 
 def test_a_scope_of_one_survey_gives_one_package_with_each_deployment_once(
@@ -554,3 +559,105 @@ def test_the_reads_write_no_file(reading: Reading) -> None:
     reading.packages()
 
     assert [reading.world.files.owner_file(module).digest() for module in modules] == before
+
+
+def test_the_package_from_locked_files_is_that_from_open_ones(
+    reading: Reading, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    locked = reading.only()
+
+    def open_in_the_clear(path: Path, *, read_only: bool) -> sqlite3.Connection:
+        with closing(open_file(path, read_only=read_only)) as own:
+            return plain_copy(own)
+
+    monkeypatch.setattr(copied_tables, "open_file", open_in_the_clear)
+
+    assert reading.only() == locked
+    assert locked.observations
+
+
+def test_one_deployment_is_read_from_a_table_that_outgrows_the_memory(
+    reading: Reading, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scope = ExportScope(
+        surveys=frozenset(), deployments=frozenset({DeploymentId(SEASON.east)}), period=None
+    )
+    before = reading.only(scope)
+    # The other seasons of the store, in 16 rows of one megabyte in place of many short ones.
+    long = {"file_state_reason": "x" * 2**20}
+    reading.world.files.arrange(Module.MEDIA, "media", *[long] * 16)
+    _limit_the_memory(monkeypatch, "12MB")
+
+    assert reading.only(scope) == before
+    with pytest.raises(duckdb.OutOfMemoryException):
+        reading.world.analysis_files().rows("SELECT count(*) FROM media.media")
+
+
+def _limit_the_memory(monkeypatch: pytest.MonkeyPatch, limit: str) -> None:
+    """Give each session a few megabytes, which some long rows fill, in place of its 2 GiB."""
+    connect = duckdb.connect
+    monkeypatch.setattr(
+        duckdb,
+        "connect",
+        lambda place, config: connect(place, config={**config, "memory_limit": limit}),
+    )
+
+
+def test_a_scope_whose_media_outgrow_the_memory_is_read_whole(
+    reading: Reading, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The media of 64 more deployments of the survey hold 32 MB, half a megabyte in each row.
+    files = reading.world.files
+    deployments = [uuid.UUID(int=9300 + number) for number in range(64)]
+    files.arrange(
+        Module.FIELD_REGISTER,
+        "deployment",
+        *(
+            {
+                "id": deployment,
+                "code": f"ST04_R{number}",
+                "period": Interval(START, END),
+                "camera": uuid.UUID(int=31),
+                "station": uuid.UUID(int=11),
+            }
+            for number, deployment in enumerate(deployments, start=10)
+        ),
+    )
+    files.arrange(
+        Module.FIELD_REGISTER,
+        "survey_deployments",
+        *({"survey": SEASON.survey, "deployment": deployment} for deployment in deployments),
+    )
+    media = files.arrange(
+        Module.MEDIA,
+        "media",
+        *[
+            {
+                "kind": MediaKind.STILL,
+                "file_state": FileState.AVAILABLE,
+                "file_state_reason": "x" * 2**19,
+            }
+        ]
+        * len(deployments),
+    )
+    files.arrange(
+        Module.MEDIA,
+        "card_medium",
+        *(
+            {
+                "id": medium,
+                "timestamp": moment(20),
+                "deployment": deployment,
+                "sequence": uuid.uuid4(),
+                "capture_method": CaptureMethod.ACTIVITY_DETECTION,
+            }
+            for medium, deployment in zip(media, deployments, strict=True)
+        ),
+    )
+    before = reading.only()
+    _limit_the_memory(monkeypatch, "24MB")
+
+    assert reading.only() == before
+    assert {item.id for item in before.media} > {MediaId(uuid.UUID(medium)) for medium in media}
+    with pytest.raises(duckdb.OutOfMemoryException):
+        reading.world.analysis_files().rows("SELECT count(*) FROM media.media")

@@ -9,7 +9,6 @@ other's files and of Synchronisation's file, so every read goes to a real file o
 """
 
 import datetime as dt
-import sqlite3
 import time
 from collections.abc import Iterator
 from contextlib import closing
@@ -55,6 +54,7 @@ from pacha.shared_kernel.identifiers import (
     TaskId,
     VisitId,
 )
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.records import card_named
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
 from tests.support.annotation import KEY, SHARED_FOLDER
@@ -106,7 +106,7 @@ class Journey:
 
     def register(self, query: str, *parameters: str) -> list[tuple[object, ...]]:
         """Read the Field register's file, as its owner wrote it."""
-        with closing(sqlite3.connect(self.files.path(Module.FIELD_REGISTER))) as register:
+        with closing(open_file(self.files.path(Module.FIELD_REGISTER))) as register:
             return register.execute(query, parameters).fetchall()
 
 
@@ -167,7 +167,7 @@ def _register_the_retrieval(journey: Journey) -> tuple[DeploymentId, VisitId]:
 
 def _set_the_grouping_interval(journey: Journey, interval: dt.timedelta) -> None:
     """Give the invented organisation its grouping interval, as its founding does (D-260)."""
-    with closing(sqlite3.connect(journey.files.path(Module.SYNCHRONISATION))) as owner:
+    with closing(open_file(journey.files.path(Module.SYNCHRONISATION))) as owner:
         owner.execute(
             "UPDATE organisation SET default_grouping_interval = ?", (to_column(interval),)
         )
@@ -285,7 +285,7 @@ def test_a_card_that_the_retrieval_took_out_imports_its_photos_through_the_views
         "/desktop_shell/list_background_tasks", json={"member": str(COORDINATOR)}, headers=HEADERS
     )
 
-    with closing(sqlite3.connect(journey.files.path(Module.MEDIA))) as media:
+    with closing(open_file(journey.files.path(Module.MEDIA))) as media:
         imported = media.execute(
             "SELECT deployment, store_path FROM card_medium ORDER BY store_path"
         ).fetchall()

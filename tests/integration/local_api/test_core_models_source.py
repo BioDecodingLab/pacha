@@ -9,7 +9,6 @@ invented (D-1082), and no test reaches the network (D-1119).
 
 import dataclasses
 import shutil
-import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import closing
 from dataclasses import dataclass
@@ -34,6 +33,7 @@ from pacha.models.model_source import ModelSource
 from pacha.shared_kernel.dtos import CategoryMapping, ModelImportDeclaration, ModelToImport
 from pacha.shared_kernel.enumerations import Role
 from pacha.shared_kernel.files import Module
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.services import OneFolder
 from tests.support.annotation import KEY, SHARED_FOLDER
 from tests.support.clock import FakeClock
@@ -120,7 +120,7 @@ class Imports:
 
     def registered(self) -> list[str]:
         """List the models whose record Models' own file holds."""
-        with closing(sqlite3.connect(self.files.path(Module.MODELS))) as models:
+        with closing(open_file(self.files.path(Module.MODELS))) as models:
             return [str(row[0]) for row in models.execute("SELECT model FROM model_record")]
 
 

@@ -6,7 +6,6 @@ the tests read the log's trigger, start and files sent (UC-10 V1, D-565, D-583).
 """
 
 import datetime as dt
-import sqlite3
 import threading
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
@@ -25,6 +24,7 @@ from pacha.local_api.core_thread import CoreThread
 from pacha.local_api.launch_key import LaunchKey
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.files import Module, own_file_path
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder
 from pacha.synchronisation.domain import SHARED_FOLDER, folder_name_of
 from pacha.synchronisation.ports import StoredFile
@@ -113,7 +113,7 @@ class _Founded:
 
 
 def _rows(path: Path, query: str) -> list[tuple[str, ...]]:
-    with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as connection:
+    with closing(open_file(path, read_only=True)) as connection:
         return [tuple(str(value) for value in row) for row in connection.execute(query)]
 
 

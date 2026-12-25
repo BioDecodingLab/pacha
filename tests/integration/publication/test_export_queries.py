@@ -6,7 +6,6 @@ E1, E3, E4, E6, E8).
 """
 
 import datetime as dt
-import sqlite3
 import uuid
 from collections.abc import Iterator
 from contextlib import closing
@@ -43,6 +42,7 @@ from pacha.shared_kernel.identifiers import (
     SpeciesId,
     SurveyId,
 )
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.values import Interval
 from tests.support.export_fakes import FakeDestination, ScriptedWork
 from tests.support.export_scope import SURVEY, WEST
@@ -77,7 +77,7 @@ PASSWORD: Final = "an invented password"  # noqa: S105  # A test value, never a 
 
 def _organisation_allows(world: PublicationWorld, choice: str) -> None:
     """Sign one of the organisation's two choices, as the arrival of its record would."""
-    with closing(sqlite3.connect(world.files.path(Module.SYNCHRONISATION))) as connection:
+    with closing(open_file(world.files.path(Module.SYNCHRONISATION))) as connection:
         connection.execute(_CHOICES[choice])
         connection.commit()
 

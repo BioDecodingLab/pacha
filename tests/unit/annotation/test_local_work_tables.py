@@ -56,6 +56,7 @@ from pacha.shared_kernel.identifiers import (
     StationId,
     TrackId,
 )
+from pacha.shared_kernel.own_lock import open_file
 from tests.support.annotation import PartitionWorld, station_scope
 from tests.support.bus import arrival
 from tests.support.module_files import ModuleFiles
@@ -644,7 +645,7 @@ def test_each_change_is_committed_before_the_call_returns(
     change.act(work)
 
     # A second connection reads only committed rows, as PACHA's next start would (UC-02 E2, D-577).
-    with closing(sqlite3.connect(module_files.path(Module.ANNOTATION))) as reader:
+    with closing(open_file(module_files.path(Module.ANNOTATION))) as reader:
         kept = sum(len(rows) for rows in _work_rows(reader))
         answers_on_tracks = _answers_on_tracks(reader)
     assert kept == 1

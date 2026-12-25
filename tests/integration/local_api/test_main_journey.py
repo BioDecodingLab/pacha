@@ -41,14 +41,7 @@ from tests.support.organisation_members import (
 from tests.support.running_cores import playing
 
 
-def test_five_computers_run_the_main_journey_and_derive_the_same_state(
-    tmp_path: Path, duckdb_extensions: Path
-) -> None:
-    # The export reads through DuckDB's sqlite extension, which the office's data folder holds.
-    office_data = tmp_path / "office"
-    office_data.mkdir()
-    (office_data / "duckdb-extensions").symlink_to(duckdb_extensions)
-
+def test_five_computers_run_the_main_journey_and_derive_the_same_state(tmp_path: Path) -> None:
     with playing(tmp_path, listings=NOTARY_LISTINGS) as computers:
         founder = found_organisation(computers)
         members = sign_up_members(

@@ -32,7 +32,7 @@ Run each command in this folder after `npm ci`:
 | `npm test` | Runs the unit, component and story tests; the story tests need Playwright's Chromium. |
 | `npm run storybook` | Opens the catalogue of components on port 6006. |
 | `npm run e2e` | Runs the journeys on the built window; on Linux without a screen, run it under `xvfb-run`. |
-| `bash ../scripts/installer.sh` | Builds the AppImage with the packed core, rclone and DuckDB's sqlite extension, then runs its smoke tests. |
+| `bash ../scripts/installer.sh` | Builds the AppImage with the packed core and rclone, then runs its smoke tests. |
 | `npm run tokens` | Writes `src/renderer/styles/tokens.css` again after `design/tokens.json` changes. |
 | `npm run api:types` | Writes `src/shared/api/schema.ts` again after `python -m tools.openapi_document`. |
 

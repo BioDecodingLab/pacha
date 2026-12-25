@@ -8,7 +8,6 @@ that the reactions derive must end the same in every case (C52 of D-1079, D-1091
 # pylint: disable=duplicate-code  # The test restates the tables of the reactions on purpose.
 
 import contextlib
-import sqlite3
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
@@ -20,6 +19,7 @@ from pacha.field_register.reactions import REACTION_TABLES
 from pacha.field_register.subscriber import FieldRegisterSubscriber
 from pacha.shared_kernel.bus import RecordBus
 from pacha.shared_kernel.files import Module, own_file_path
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.records import Record, Verdict
 from tests.support.bus import History, Waiting, arrival
 from tests.support.field_register import RegisterWorld
@@ -112,7 +112,7 @@ def _rows(world: RegisterWorld) -> list[list[tuple[object, ...]]]:
     # The connection's own with block commits and leaves the connection open until a garbage
     # collection, and Windows then refuses to delete the file, so closing() ends it at once
     # (D-1119).
-    with contextlib.closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as connection:
+    with contextlib.closing(open_file(path, read_only=True)) as connection:
         return [connection.execute(query).fetchall() for query in _DERIVED]
 
 

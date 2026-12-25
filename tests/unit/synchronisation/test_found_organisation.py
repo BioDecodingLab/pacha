@@ -43,6 +43,7 @@ from tests.support.founding import (
     founding_world,
     waiting_records,
 )
+from tests.support.plain_copies import contents_in_the_clear
 from tests.support.secret_stores import FakeComputerKeyStore
 from tests.support.synchronisation import FakeCloudStore
 
@@ -243,10 +244,9 @@ def test_the_spare_key_never_reaches_the_disk(tmp_path: Path) -> None:
         )
         code = world.secrets.recovery_codes[founding.spare_key]
 
-    for path in tmp_path.rglob("*"):
-        if path.is_file():
-            assert code.encode() not in path.read_bytes()
-            assert code.replace("-", "").encode() not in path.read_bytes()
+    for content in contents_in_the_clear(tmp_path).values():
+        assert code.encode() not in content
+        assert code.replace("-", "").encode() not in content
 
 
 def test_the_clients_secret_never_reaches_a_record(tmp_path: Path) -> None:

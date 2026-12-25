@@ -45,6 +45,7 @@ from pacha.shared_kernel.held_copies import (
     HeldCopyGoneError,
 )
 from pacha.shared_kernel.identifiers import ComputerKeyId
+from pacha.shared_kernel.own_lock import attach_file
 from pacha.shared_kernel.values import Fingerprint
 from pacha.shared_kernel.views import OwnerFile
 
@@ -134,7 +135,7 @@ class HeldFiles:
             message = "the module's file has no place on the disk, so no file can lie beside it"
             raise OwnFileError(message)
         path = Path(opened["main"]).with_name(HELD_FILE)
-        connection.execute("ATTACH DATABASE ? AS held", (str(path),))
+        attach_file(connection, path, "held")
         # The kept bytes take the module's own settings, so a committed copy survives a power
         # cut as every row of the module's file does (D-577, QA-4).
         for name, value in OWN_FILE_PRAGMAS.items():

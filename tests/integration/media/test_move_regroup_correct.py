@@ -7,7 +7,7 @@ records put on sequences stop a regrouping (D-681).
 """
 
 import datetime as dt
-import sqlite3
+import logging
 import typing
 import uuid
 from pathlib import Path
@@ -27,6 +27,7 @@ from pacha.shared_kernel.files import database_digest
 from pacha.shared_kernel.identifiers import DeploymentId, MediaId, RecordId, SequenceId, VisitId
 from pacha.shared_kernel.records import Verdict, make_record
 from tests.contract_bindings.media.correct_clock import CONTROL, retrieval
+from tests.support.bound_values import most_bound_values
 from tests.support.media_world import (
     FIRST_PHOTO,
     KEY,
@@ -348,19 +349,20 @@ def test_annotation_keeps_its_batches_when_media_move() -> None:
     assert media_types & set(ANNOTATION_HANDLERS) == {"CardMedium", "Sequence"}
 
 
-def test_a_card_loads_in_one_query_whatever_its_size(tmp_path: Path) -> None:
+def test_a_card_loads_in_one_query_whatever_its_size(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     """A card's media load with one bound value, so a season's card loads too (QA-6)."""
     with MediaWorld.open(tmp_path) as world:
         _import(world)
-        # SQLite binds up to 32,766 values in one statement, and a card can hold 390,000 files
-        # (QA-6). A limit of 2 lets a card of five photos stand for such a card.
-        connection = typing.cast("Callable[[], sqlite3.Connection]", world.own.database.connection)
-        connection().setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 2)
 
-        with world.own.bound():
+        with world.own.bound(), caplog.at_level(logging.DEBUG, logger="peewee"):
             media = records.card_media(Card.id_of("CAM03_R4"))
 
         assert len(media) == 5
+        # SQLCipher binds up to 250,000 values in one statement, and a card can hold 390,000 files
+        # (QA-6). At most 2 values for a card of five photos show that none stands for a photo.
+        assert 1 <= most_bound_values(caplog) <= 2
 
 
 def test_a_card_moved_without_its_visit_reads_typed_times_in_its_deployment(

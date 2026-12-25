@@ -10,7 +10,6 @@ path of a real SQLite file, then reads the fingerprint that the module's row kee
 import datetime as dt
 import hashlib
 import json
-import sqlite3
 import uuid
 from collections.abc import Callable
 from contextlib import closing
@@ -32,6 +31,7 @@ from pacha.shared_kernel.identifiers import (
     OrganisationId,
     PersonId,
 )
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.record_files import (
     FORMAT_VERSION,
     Ed25519Signer,
@@ -146,7 +146,7 @@ def _sha256(line: bytes) -> Fingerprint:
 
 def _store_as_earlier_version(outbox: Path, record: Record, line: bytes) -> None:
     """Store a record's line in the outbox's file as a line that this version did not write."""
-    with closing(sqlite3.connect(outbox)) as connection:
+    with closing(open_file(outbox)) as connection:
         connection.execute(
             "INSERT INTO outbox_records (identifier, folder, line, fingerprint)"
             " VALUES (?, ?, ?, ?)",

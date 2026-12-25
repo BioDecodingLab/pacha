@@ -8,7 +8,6 @@ matrix admits coordinators alone to both (D-190).
 
 # pylint: disable=duplicate-code  # Every test of the running core opens it in the same few lines.
 
-import sqlite3
 import uuid
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
@@ -27,6 +26,7 @@ from pacha.local_api.no_record_file_read import NoRecordFileRead
 from pacha.shared_kernel.enumerations import BackupPlaceKind, PersonStatus, Role
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import ObservationFieldId, PersonId
+from pacha.shared_kernel.own_lock import attach_file, open_file
 from pacha.shared_kernel.services import OneFolder
 from pacha.shared_kernel.views import PeopleView
 from tests.support.annotation import KEY, SHARED_FOLDER, PartitionWorld
@@ -103,8 +103,8 @@ def _burrow(module_files: ModuleFiles) -> ObservationFieldId:
 def _restore_field(files: ModuleFiles, kept: Path, field: ObservationFieldId) -> None:
     # The core's start replays the records that arrived, and the scene's founding never reached
     # Synchronisation's file, so the test puts the field's row back once the core has started.
-    with closing(sqlite3.connect(files.path(Module.ANNOTATION))) as connection:
-        connection.execute("ATTACH DATABASE ? AS kept", (str(kept),))
+    with closing(open_file(files.path(Module.ANNOTATION))) as connection:
+        attach_file(connection, kept, "kept")
         connection.execute(
             "INSERT INTO observation_field SELECT * FROM kept.observation_field WHERE id = ?",
             (str(field),),
@@ -118,8 +118,8 @@ def test_the_warning_names_what_the_other_modules_hold_of_the_field(
     body = {"coordinator": str(COORDINATOR), "field": str(burrow)}
     kept = tmp_path / "kept.sqlite3"
     with (
-        closing(sqlite3.connect(module_files.path(Module.ANNOTATION))) as before,
-        closing(sqlite3.connect(kept)) as copy,
+        closing(open_file(module_files.path(Module.ANNOTATION))) as before,
+        closing(open_file(kept)) as copy,
     ):
         before.backup(copy)
 

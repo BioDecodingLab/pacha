@@ -66,7 +66,7 @@ def test_the_services_of_a_journey_form_a_file_that_the_core_reads(tmp_path: Pat
         assert all(notary.address.startswith("http://127.0.0.1:") for notary in services.notaries)
         assert (Path(environment[NETWORK_DRIVES_VARIABLE]) / PLACE_NAME).is_dir()
         assert Path(environment["PACHA_DATA_DIR"]).parent == tmp_path
-        assert environment[KEYRING_VARIABLE].endswith("InMemoryKeyring")
+        assert environment[KEYRING_VARIABLE].endswith("FileKeyring")
 
 
 def test_a_packed_core_ignores_the_file_of_a_journey(tmp_path: Path) -> None:

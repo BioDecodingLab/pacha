@@ -5,13 +5,13 @@ read those rows back. The test then reads the file through a second connection, 
 would, and checks that each figure that a query gave equals what the rows hold (D-1057, UC-52).
 """
 
-import sqlite3
 import uuid
 from pathlib import Path
 
 from pacha.shared_kernel.enumerations import SequenceOrder
 from pacha.shared_kernel.files import Module, own_file_path
 from pacha.shared_kernel.identifiers import FieldOfASequenceId
+from pacha.shared_kernel.own_lock import open_file
 from tests.support.consult_scene import NO_FILTERS, ConsultScene
 
 
@@ -31,7 +31,7 @@ def test_the_figures_of_the_queries_equal_the_rows_that_a_second_connection_read
             coordinator, FieldOfASequenceId(uuid.UUID(scene.assign.row_of(scene.sequences[0])))
         )
 
-        with sqlite3.connect(own_file_path(scene.world.folder, Module.ANNOTATION)) as other:
+        with open_file(own_file_path(scene.world.folder, Module.ANNOTATION)) as other:
             waiting = other.execute(
                 "SELECT COUNT(*) FROM review_queue_entry WHERE waiting = 1"
             ).fetchone()

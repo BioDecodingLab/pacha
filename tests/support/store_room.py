@@ -8,7 +8,6 @@ only a coordinator, so ``make_coordinator`` grants that role and ``grant_role`` 
 ``keep_silence`` leaves a silent store as an exchange leaves it.
 """
 
-import sqlite3
 import uuid
 from pathlib import Path
 from typing import Final
@@ -16,6 +15,7 @@ from typing import Final
 from pacha.shared_kernel.enumerations import NoticeKind, Role, RoleGrantState, StoreWrites
 from pacha.shared_kernel.files import Module, OwnFile, own_file_path, to_column
 from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.views import OwnerFile, StoreRoomView
 from pacha.synchronisation.room_ports import Room
 from pacha.synchronisation.store_room import RoomPolicy
@@ -100,7 +100,7 @@ def answers_of(folder: Path, key: ComputerKeyId) -> bool:
 
 def keep_silence(folder: Path, key: ComputerKeyId) -> None:
     """Keep in Synchronisation's file under a data folder that the store did not answer a key."""
-    with sqlite3.connect(own_file_path(folder, Module.SYNCHRONISATION)) as connection:
+    with open_file(own_file_path(folder, Module.SYNCHRONISATION)) as connection:
         connection.execute("INSERT INTO store_silence (id, computer_key) VALUES (1, ?)", (key,))
     connection.close()
 

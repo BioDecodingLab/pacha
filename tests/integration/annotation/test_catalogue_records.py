@@ -22,6 +22,7 @@ from pacha.shared_kernel.bus import RecordBus
 from pacha.shared_kernel.enumerations import Flank
 from pacha.shared_kernel.files import database_digest
 from pacha.shared_kernel.identifiers import OrganisationId, RecordId, SpeciesId
+from pacha.shared_kernel.own_lock import read_locked
 from pacha.shared_kernel.records import Record, Verdict, decode_record
 from tests.support.annotation import SHARED_FOLDER, PartitionWorld
 from tests.support.bus import History, Waiting
@@ -334,8 +335,9 @@ def test_an_individual_leaves_in_a_signed_file_that_the_rust_check_accepts(
             SHARED_FOLDER, made, OrganisationId(uuid.UUID(int=3)), signer, written
         )
 
-    verdict = check_file(written.read_bytes(), signer.public_key()).verdict
-    decoded = [decode_record(line) for line in written.read_bytes().split(b"\n")[1:-2]]
+    content = read_locked(written)
+    verdict = check_file(content, signer.public_key()).verdict
+    decoded = [decode_record(line) for line in content.split(b"\n")[1:-2]]
     assert verdict is FileVerdict.ACCEPTED
     assert decoded == made
     assert sorted(record.type for record in made) == [

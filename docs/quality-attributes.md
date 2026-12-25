@@ -112,8 +112,9 @@ scenario it belongs to:
   the locations whose generalised position would change ([D-696](decisions.md#consensus-and-review)).
 - QA-0: a person who loses the coordinator role loses the coordinators' folder
   at once, and her computer deletes its restricted copy at the next
-  synchronisation. Disk encryption keeps restricted data on a coordinator's
-  laptop unreadable without her login.
+  synchronisation. PACHA's own lock keeps restricted data on a coordinator's
+  laptop unreadable without her login, whether or not she encrypts the disk
+  ([ADR-0045](adr/0045-lock-the-local-files-with-sqlcipher.md)).
 - QA-4: rejected or missing files reach the coordinators within 6 minutes
   while they are online. At least 99% of record files go up with both stamps,
   and every other file gets its stamps or a witness within a day. Checking one

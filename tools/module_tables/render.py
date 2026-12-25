@@ -4,7 +4,8 @@ A module's tables.py holds its statements and the function by which the module o
 file for writing. The file names no version: the version of the tables follows the statements
 (pacha.shared_kernel.files.Tables). The Field register and Media map their rows with Peewee
 (D-1050, D-1087), so their files add one row model per table. The other modules write through
-Python's sqlite3.
+the connection that ``pacha.shared_kernel.own_lock.open_file`` gives. Every file is locked with
+the key of the data folder (D-880).
 """
 
 import keyword
@@ -112,17 +113,17 @@ def _header(module: Module, *, peewee_rows: bool) -> str:
         "# pylint: disable=duplicate-code  # One generator writes the tables of every module.",
         "# pylint: disable=too-many-lines  # The generator writes every table of the module here.",
         "",
-        "import sqlite3",
         "from pathlib import Path",
         "from typing import Final",
         "",
     ]
     if peewee_rows:
         lines += ["import peewee", ""]
-        kernel = "OWN_FILE_PRAGMAS, Module, OwnFile, OwnRows, Tables, own_file_path"
+        kernel = "OWN_FILE_PRAGMAS, LockedDatabase, Module, OwnFile, OwnRows, Tables, own_file_path"
     else:
         kernel = "Module, OwnFile, Tables, own_file_path"
     lines.append(f"from pacha.shared_kernel.files import {kernel}")
+    lines.append("from pacha.shared_kernel.own_lock import open_file")
     return "\n".join(lines)
 
 
@@ -202,13 +203,12 @@ _SQLITE_OPENER: Final = '''def open_own_file(folder: Path) -> OwnFile:
         The file, which a with block closes. Its outcome tells the module's subscriber whether
         to replay the record files (S2 of D-1061).
     """
-    connection = sqlite3.connect(own_file_path(folder, TABLES.module))
-    return OwnFile.prepare(connection, TABLES)'''
+    return OwnFile.prepare(open_file(own_file_path(folder, TABLES.module)), TABLES)'''
 
 _PEEWEE_OPENER: Final = '''def open_own_file(folder: Path) -> OwnRows:
     """Open the module's own file for writing, in WAL mode, with its tables current.
 
-    The tables come first, through Python's sqlite3, so Peewee opens a file whose tables
+    The tables come first, through a plain connection, so Peewee opens a file whose tables
     already carry their version.
 
     Args:
@@ -219,8 +219,8 @@ _PEEWEE_OPENER: Final = '''def open_own_file(folder: Path) -> OwnRows:
         to replay the record files (S2 of D-1061).
     """
     path = own_file_path(folder, TABLES.module)
-    with OwnFile.prepare(sqlite3.connect(path), TABLES) as prepared:
+    with OwnFile.prepare(open_file(path), TABLES) as prepared:
         outcome = prepared.outcome
-    database = peewee.SqliteDatabase(str(path), pragmas=dict(OWN_FILE_PRAGMAS))
+    database = LockedDatabase(str(path), pragmas=dict(OWN_FILE_PRAGMAS))
     database.connect()
     return OwnRows(database, ROWS, outcome)'''

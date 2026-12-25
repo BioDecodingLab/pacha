@@ -9,7 +9,6 @@ the organisation are invented.
 
 import dataclasses
 import datetime as dt
-import sqlite3
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
@@ -23,6 +22,7 @@ from pacha.local_api.running import running_parts
 from pacha.shared_kernel.enumerations import FieldReaders, FolderKind, StorageKind
 from pacha.shared_kernel.files import Module, OwnFile
 from pacha.shared_kernel.identifiers import ComputerKeyId, ObservationFieldId, PersonId
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.records import (
     Record,
     Verdict,
@@ -79,7 +79,7 @@ class _Computer:
 
     def folder_of(self, answer: Record) -> str:
         """Read the folder for which an answer waits in the outbox's own file."""
-        with closing(sqlite3.connect(self.outbox_file)) as connection:
+        with closing(open_file(self.outbox_file)) as connection:
             (row,) = connection.execute(
                 "SELECT folder FROM outbox_records WHERE identifier = ?", (str(answer.identifier),)
             ).fetchall()

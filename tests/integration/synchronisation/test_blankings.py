@@ -40,6 +40,7 @@ from tests.support.exchange_world import (
     World,
     world_in,
 )
+from tests.support.plain_copies import contents_in_the_clear
 
 if TYPE_CHECKING:
     from pydantic import JsonValue
@@ -663,8 +664,11 @@ def test_a_backup_made_before_the_act_keeps_the_text(world: World, tmp_path: Pat
     save(greta, erasure_of(greta, message))
     exchange(world, greta, greta, nadia)
 
-    files = [path for path in backup.rglob("*") if path.is_file()]
-    kept = [path for path in files if _PHONE.encode() in path.read_bytes()]
+    kept = [
+        path
+        for path, content in contents_in_the_clear(backup).items()
+        if _PHONE.encode() in content
+    ]
 
     assert kept
     assert held_texts(nadia, _PHONE) == 0

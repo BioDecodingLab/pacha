@@ -16,7 +16,6 @@ copy of a file and of a new key that waits (UC-10 E13, UC-44 V4.1).
 
 import hashlib
 import json
-import sqlite3
 import uuid
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
@@ -38,6 +37,7 @@ from pacha.shared_kernel.identifiers import (
     PersonId,
     StorageAccountId,
 )
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.records import decode_record, encode_record
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
 from pacha.synchronisation import records
@@ -214,7 +214,7 @@ def _store_as_earlier_version(founder: _Founder, outbox: Path) -> bytes:
     ((identifier,),) = founder.own.connection.execute(
         'SELECT "id" FROM "founding_record"'
     ).fetchall()
-    with closing(sqlite3.connect(outbox)) as connection:
+    with closing(open_file(outbox)) as connection:
         (kept,) = connection.execute(
             "SELECT line FROM outbox_records WHERE identifier = ?", (identifier,)
         ).fetchone()

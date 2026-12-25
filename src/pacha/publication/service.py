@@ -168,8 +168,8 @@ class _Job:  # pylint: disable=too-many-instance-attributes  # One per fact that
     """What the export reads on the core's thread before its work goes apart.
 
     The thread apart reads no view of another module and no clock: every answer that it needs
-    from them is here, so the work that runs apart only reads the files that DuckDB opens
-    read-only, builds the packages in the staging folder and writes the destination.
+    from them is here, so the work that runs apart only copies the rows that DuckDB
+    reads, builds the packages in the staging folder and writes the destination.
 
     Attributes:
         coordinator: The person who exports, who signs the records.

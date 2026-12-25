@@ -12,7 +12,6 @@ import dataclasses
 import hashlib
 import json
 import shutil
-import sqlite3
 import threading
 import time
 import uuid
@@ -43,6 +42,7 @@ from pacha.shared_kernel.enumerations import (
 )
 from pacha.shared_kernel.files import Module, own_file_path
 from pacha.shared_kernel.identifiers import ComputerKeyId, OrganisationId, PersonId, RecordId
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.services import OUTBOX_FILE, FolderRule, MarkedTime, OneFolder
 from pacha.shared_kernel.views import FieldView, StationView
@@ -110,7 +110,7 @@ def _found(client: TestClient, data: Path) -> str:
 
 def _rows(module: str, folder: Path, query: str) -> list[tuple[str, ...]]:
     path = own_file_path(folder, Module(module)) if module != "outbox" else folder / OUTBOX_FILE
-    with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as connection:
+    with closing(open_file(path, read_only=True)) as connection:
         return [tuple(str(value) for value in row) for row in connection.execute(query)]
 
 
@@ -460,7 +460,7 @@ def _finished_card(data: Path, importer: str) -> list[str]:
     # Media's records of the card's files would note the card through the bus (D-1056).
     note = "INSERT INTO changed_card (card, record) VALUES (?, ?)"
     own = own_file_path(data, Module.SYNCHRONISATION)
-    with closing(sqlite3.connect(own)) as synchronisation:
+    with closing(open_file(own)) as synchronisation:
         synchronisation.execute(note, (card, "0190f2a4-7c3e-7d1a-9b2c-3d4e5f6071b0"))
         synchronisation.commit()
     return paths
@@ -527,7 +527,7 @@ def test_a_coordinators_core_removes_a_copy_of_the_coordinators_folder_from_the_
 
 def _list_a_silence(founded: _Founded) -> None:
     """List, for the founder, the notice of an earlier silence of the coordinators' computers."""
-    with closing(sqlite3.connect(own_file_path(founded.data, Module.DESKTOP_SHELL))) as shell:
+    with closing(open_file(own_file_path(founded.data, Module.DESKTOP_SHELL))) as shell:
         shell.execute(
             "INSERT INTO notice (id, notice, person, read, kind, raised_at)"
             " VALUES ('earlier', 'earlier', ?, 0, ?, '2030-01-04T09:30:00+00:00')",

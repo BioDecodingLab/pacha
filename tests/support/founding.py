@@ -10,7 +10,6 @@ store, so a test sees the folders and files that the adapter makes.
 import datetime as dt
 import hashlib
 import json
-import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -37,6 +36,7 @@ from pacha.shared_kernel.enumerations import (
 )
 from pacha.shared_kernel.files import OwnFile, database_digest
 from pacha.shared_kernel.identifiers import ClientId, PersonId, StorageAccountId, StoragePlaceId
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
 from pacha.synchronisation.adapters.organisation_folder import KeptOrganisationFolder
@@ -436,7 +436,7 @@ def waiting_fingerprint_of_founding(world: FoundingWorld) -> str:
         The SHA-256 of the line, in lower-case hexadecimal.
     """
     founding = waiting_records(world)[FOUNDING_RECORD]
-    connection = sqlite3.connect(world.folder / OUTBOX_FILE)
+    connection = open_file(world.folder / OUTBOX_FILE)
     try:
         row = connection.execute(
             "SELECT fingerprint FROM outbox_records WHERE identifier = ?",

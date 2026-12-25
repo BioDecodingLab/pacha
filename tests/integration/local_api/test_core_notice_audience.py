@@ -7,7 +7,6 @@ Annotation and Media before the shell, so the notes of both answer whom to tell.
 its checkpoint handles the same records again and lists nothing more (C52 of D-1079, D-1091).
 """
 
-import sqlite3
 from contextlib import closing
 from pathlib import Path
 from typing import Final
@@ -19,6 +18,7 @@ from pacha.local_api.key_in_force import FixedKey, KeyInForce
 from pacha.shared_kernel.enumerations import NoticeKind, Role
 from pacha.shared_kernel.files import Module, own_file_path
 from pacha.shared_kernel.identifiers import ComputerKeyId
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
 from tests.support.annotation import KEY, SHARED_FOLDER, PartitionWorld
@@ -67,12 +67,12 @@ def _coordinators(files: ModuleFiles) -> None:
 
 
 def _shell_rows(folder: Path, statement: str) -> list[tuple[object, ...]]:
-    with closing(sqlite3.connect(own_file_path(folder, Module.DESKTOP_SHELL))) as connection:
+    with closing(open_file(own_file_path(folder, Module.DESKTOP_SHELL))) as connection:
         return connection.execute(statement).fetchall()
 
 
 def _change_shell(folder: Path, statement: str) -> None:
-    with closing(sqlite3.connect(own_file_path(folder, Module.DESKTOP_SHELL))) as connection:
+    with closing(open_file(own_file_path(folder, Module.DESKTOP_SHELL))) as connection:
         connection.execute(statement)
         connection.commit()
 

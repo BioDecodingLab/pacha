@@ -130,14 +130,6 @@ if ! uv sync --frozen --quiet --reinstall-package peewee >"$OUT/install.log" 2>&
   echo "uv sync failed; see $OUT/install.log"
   exit 1
 fi
-# Publication reads the modules' files with DuckDB through its sqlite extension, which PACHA
-# never downloads while it runs (C17 of D-1066). The tests take it from this folder, filled
-# once here, so no test reaches the network (D-1119).
-if ! uv run --no-sync python -m tools.duckdb_extensions build/duckdb-extensions \
-  >>"$OUT/install.log" 2>&1; then
-  echo "DuckDB's sqlite extension failed to install; see $OUT/install.log"
-  exit 1
-fi
 if ! window_install >>"$OUT/install.log" 2>&1; then
   echo "The window's install failed; see $OUT/install.log"
   exit 1
@@ -261,7 +253,7 @@ READ_LICENCE="import importlib.metadata as m, sys
 print(m.distribution(sys.argv[1]).read_text('licenses/LICENSE') or '')"
 
 check_licences() {
-  local shipped package
+  local shipped index
   if skip_when_unchanged "${PYTHON_LICENCE_INPUTS[@]}"; then
     return 0
   fi
@@ -270,9 +262,12 @@ check_licences() {
   shipped=$(uv export --frozen --no-default-groups --group training --format requirements-txt \
     --no-emit-project --no-hashes --quiet | sed -n 's/^\([A-Za-z0-9._-]*\)==.*/\1/p' |
     grep -vxF "${UNNAMED_LICENCES[@]/#/-e}" "${LGPL_PACKAGES[@]/#/-e}" "${CHOICE_PACKAGES[@]/#/-e}")
-  for package in "${UNNAMED_LICENCES[@]}"; do
-    run python -c "$READ_LICENCE" "$package" | grep -qF "$MIT_TEXT" ||
-      { echo "$package: no MIT licence file"; return 1; }
+  # grep reads the whole text here. With -q it would stop at the first match, Python could lose its
+  # pipe while it still writes, and pipefail would then fail the check of a good licence.
+  for index in "${!UNNAMED_LICENCES[@]}"; do
+    run python -c "$READ_LICENCE" "${UNNAMED_LICENCES[$index]}" |
+      grep -F "${UNNAMED_TEXTS[$index]}" >/dev/null ||
+      { echo "${UNNAMED_LICENCES[$index]}: its licence file lacks the expected text"; return 1; }
   done
   # shellcheck disable=SC2086 # the list must split into one argument per package.
   run pip-licenses --from=mixed --allow-only="$(joined "${SHIPPED_LICENCES[@]}")" \

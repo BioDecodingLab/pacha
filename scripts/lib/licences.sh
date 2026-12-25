@@ -65,10 +65,17 @@ joined() {
   echo "$*"
 }
 
-# Peewee's metadata names no licence, so pip-licenses reads it as UNKNOWN. Its licence file holds
-# the MIT text, so the checks read that file instead and leave Peewee out of the lists.
-UNNAMED_LICENCES=(peewee)
+# The metadata of Peewee and of sqlcipher3 names no licence, so pip-licenses reads each as UNKNOWN.
+# The checks read the licence file of each package instead and leave both out of the lists.
+# Peewee's file holds the MIT text. sqlcipher3 gives PACHA the lock on its local files (D-880), and
+# its file holds the zlib licence. Its wheels also carry SQLCipher under the BSD-3-Clause licence,
+# as the header of SQLCipher's source says, and OpenSSL under Apache-2.0. The OSI approves all
+# four licences, and each lets the package ship beside Apache-2.0 code (TC-2).
+UNNAMED_LICENCES=(peewee sqlcipher3)
 MIT_TEXT="Permission is hereby granted, free of charge, to any person obtaining a copy"
+ZLIB_TEXT="Permission is granted to anyone to use this software for any purpose,"
+# The text that the licence file of each package above must hold, in the same order.
+UNNAMED_TEXTS=("$MIT_TEXT" "$ZLIB_TEXT")
 
 # PyInstaller and its hooks pack the core. Both have checks of their own in scripts/installer.sh,
 # so the check of the build environment leaves them out.

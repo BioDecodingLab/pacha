@@ -18,7 +18,6 @@ import datetime as dt
 import json
 import logging
 import os
-import sqlite3
 import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import closing
@@ -48,10 +47,12 @@ from pacha.shared_kernel.identifiers import (
     StationId,
     SurveyId,
 )
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.services import OneFolder
 from pacha.shared_kernel.values import Interval
 from tests.support.annotation import KEY, SHARED_FOLDER
 from tests.support.clock import START, FakeClock
+from tests.support.core_lock import core_files_unlocked
 from tests.support.disclosure import local_api_document, request_bodies
 from tests.support.field_register import ORGANISATION, RegisterWorld, new_deployment
 from tests.support.module_files import ModuleFiles
@@ -155,11 +156,14 @@ def launched(
     (D-371). A real joining needs a founding record and a key in the secure store, so the test
     hands these ports over in place of the running core's own and reaches no rclone.
     """
-    seeds = _arrange_store(module_files)
+    # A test never touches the computer's own secure store (C12 of D-1066). The core finds there the
+    # key with which the test arranges the files (D-880).
+    secure_store = InMemoryKeyring()
+    monkeypatch.setattr(keyring, "get_keyring", lambda: secure_store)
+    with core_files_unlocked(module_files.folder, secure_store):
+        seeds = _arrange_store(module_files)
     # Every log line of the run reaches the scan, a debug line included.
     caplog.set_level(logging.DEBUG)
-    # A test never touches the computer's own secure store (C12 of D-1066).
-    monkeypatch.setattr(keyring, "get_keyring", InMemoryKeyring)
     # The pull-request checks reach no network (D-1119). An outside call that a seeded input
     # could start meets a closed local port at once, and the calls to 127.0.0.1 go direct.
     for variable in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
@@ -323,7 +327,7 @@ def _outcome(by_member: Mapping[Role, set[int]]) -> str:
 def _exact_positions_held(folder: Path) -> dict[str, tuple[Position, bool]]:
     """Read each station's exact position and protection from the Field register's file."""
     path = own_file_path(folder, Module.FIELD_REGISTER)
-    with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as reader:
+    with closing(open_file(path, read_only=True)) as reader:
         rows = reader.execute('SELECT code, position, protected_since FROM "station"').fetchall()
     return {
         code: (Position.model_validate_json(position), protected is not None)
@@ -371,9 +375,9 @@ def test_no_reply_and_no_log_line_shows_the_key_or_an_exact_position(
     assert not leaks
     assert sorted(statuses) == sorted(document["paths"])
     # The scan proves nothing over a store that lost its stations before or during the calls.
-    assert _exact_positions_held(launched.folder) == {
-        known.code: (known.exact, known is PROTECTED) for known in STATIONS
-    }
+    with core_files_unlocked(launched.folder, keyring.get_keyring()):
+        held = _exact_positions_held(launched.folder)
+    assert held == {known.code: (known.exact, known is PROTECTED) for known in STATIONS}
     # Without this check the scan proves nothing for an operation that asks for a role: the
     # enforcement point reads the member's roles before every such operation, and a refusal or a
     # fault there holds no position to search (D-190, QA-0).

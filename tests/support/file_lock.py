@@ -5,10 +5,11 @@ refuses, also those that the test did not think of (D-577).
 """
 
 import contextlib
-import sqlite3
 from collections.abc import Iterator
+from pathlib import Path
 
 from pacha.shared_kernel.files import OwnFile
+from pacha.shared_kernel.own_lock import open_file
 
 
 @contextlib.contextmanager
@@ -25,7 +26,7 @@ def locked(own: OwnFile) -> Iterator[None]:
     ((_, _, path),) = writer.execute("PRAGMA database_list").fetchall()
     ((wait,),) = writer.execute("PRAGMA busy_timeout").fetchall()
     writer.execute("PRAGMA busy_timeout = 0")
-    with contextlib.closing(sqlite3.connect(str(path), isolation_level=None)) as other:
+    with contextlib.closing(open_file(Path(path), isolation_level=None)) as other:
         other.execute("BEGIN IMMEDIATE")
         try:
             yield

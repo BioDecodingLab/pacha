@@ -6,12 +6,11 @@ D-1038). Publication and analysis reads several files at once with DuckDB, also 
 (D-1050).
 """
 
-import sqlite3
 import sys
 from pathlib import Path
 
-import duckdb
 import pytest
+from sqlcipher3 import dbapi2 as sqlcipher
 
 from pacha.annotation.tables import open_own_file as open_annotation
 from pacha.shared_kernel import views
@@ -38,7 +37,7 @@ def test_a_second_module_cannot_write_a_file_it_opened_through_a_view(
     media_file = module_files.owner_file(Module.MEDIA)
     before = media_file.digest()
 
-    with pytest.raises(sqlite3.OperationalError, match="readonly"):
+    with pytest.raises(sqlcipher.OperationalError, match="readonly"):
         media_file.rows(statement)
 
     assert media_file.digest() == before
@@ -99,20 +98,18 @@ def test_a_view_reads_a_path_with_characters_that_a_uri_escapes(tmp_path: Path, 
 
 
 def test_publication_joins_two_modules_files_with_duckdb_and_cannot_write_them(
-    module_files: ModuleFiles, duckdb_extensions: Path
+    module_files: ModuleFiles,
 ) -> None:
     module_files.arrange(Module.FIELD_REGISTER, "deployment", {"id": "dep-1", "code": "ST-01"})
     module_files.arrange(Module.MEDIA, "card", {"id": "card-1", "deployment": "dep-1"})
-    files = AnalysisFiles(
-        module_files.folder, [Module.FIELD_REGISTER, Module.MEDIA], duckdb_extensions
-    )
+    files = AnalysisFiles(module_files.folder, [Module.FIELD_REGISTER, Module.MEDIA])
     before = module_files.owner_file(Module.MEDIA).digest()
 
     rows = files.rows(
         "SELECT card.id, deployment.code FROM media.card "
         "JOIN field_register.deployment ON deployment.id = card.deployment"
     )
-    with pytest.raises(duckdb.Error, match="read-only"):
+    with pytest.raises(ValueError, match="writes nothing"):
         files.rows("DELETE FROM media.card")
 
     assert rows == [("card-1", "ST-01")]
@@ -121,4 +118,4 @@ def test_publication_joins_two_modules_files_with_duckdb_and_cannot_write_them(
 
 def test_analysis_files_name_one_module_at_least(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="one module at least"):
-        AnalysisFiles(tmp_path, [], tmp_path)
+        AnalysisFiles(tmp_path, [])

@@ -9,7 +9,6 @@ tests/unit/local_api/test_core_thread.py checks that order (UC-05 V4.1).
 
 import datetime as dt
 import json
-import sqlite3
 from contextlib import closing
 from dataclasses import dataclass
 from typing import Final
@@ -23,6 +22,7 @@ from pacha.local_api.no_trusted_time import NoTrustedTime
 from pacha.shared_kernel.enumerations import StoreWrites
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import AssignmentId, PersonId
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, TrustedClock
 from pacha.shared_kernel.views import PeopleView
 from tests.support.annotation import KEY, SHARED_FOLDER, PartitionWorld
@@ -81,7 +81,7 @@ def _hand_back_with(
     with closing(Core.open(module_files.folder, ports, ChangeFeed())) as core:
         core.hand_back_overdue_assignments()
     outbox = module_files.folder / OUTBOX_FILE
-    with closing(sqlite3.connect(f"file:{outbox}?mode=ro", uri=True)) as connection:
+    with closing(open_file(outbox, read_only=True)) as connection:
         lines = connection.execute("SELECT line FROM outbox_records ORDER BY position")
         records = [json.loads(line) for (line,) in lines]
     return [record for record in records if record["type"] == "HandBack"]

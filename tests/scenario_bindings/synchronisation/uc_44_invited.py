@@ -14,6 +14,7 @@ from pacha.shared_kernel.dtos import OrganisationFound
 from pacha.shared_kernel.enumerations import (
     ClientAudience,
     DiskLockAdvice,
+    FolderKind,
     KeyState,
     Role,
 )
@@ -21,12 +22,15 @@ from pacha.synchronisation.domain import folder_name_of
 from pacha.synchronisation.records import PERSON, PersonBody, read_body
 from pacha.synchronisation.store import MembershipRows
 from tests.acceptance.steps.scenario import Keyword
+from tests.scenario_bindings.synchronisation.uc_44_restricted import (
+    check_own_lock,
+    copy_restricted_folders,
+    open_a_field_to_experts,
+)
 from tests.scenario_bindings.synchronisation.uc_44_world import (
     CELIA,
     INVITEES,
     ORGANISATION,
-    OWN_LOCK,
-    RESTRICTED_FIELD,
     WRITER,
     SignUpWorld,
     Steps,
@@ -284,8 +288,8 @@ def _celia_recorded_her(world: SignUpWorld, found: re.Match[str]) -> None:
 
 @INVITED.step(Keyword.GIVEN, r"the organisation has opened one restricted field to .*")
 def _a_restricted_field(world: SignUpWorld, found: re.Match[str]) -> None:
-    del world
-    wait(found, RESTRICTED_FIELD)
+    del found
+    open_a_field_to_experts(world)
 
 
 @INVITED.step(Keyword.GIVEN, r'(Noa|Ainhoa)\'s Windows laptop (?:at home )?has "(.+)" off')
@@ -296,6 +300,8 @@ def _her_disk_is_not_locked(world: SignUpWorld, found: re.Match[str]) -> None:
 @INVITED.step(Keyword.WHEN, r"(Noa|Ainhoa) signs up and PACHA checks the disk of her laptop")
 def _she_signs_up(world: SignUpWorld, found: re.Match[str]) -> None:
     world.sign_up(found[1], INVITEES[found[1]].display_name)
+    # Noa is an annotator, whose role opens no restricted folder; Ainhoa's opens the third one.
+    copy_restricted_folders(world, world.computer(found[1]))
 
 
 @INVITED.step(
@@ -326,7 +332,7 @@ def _her_record_and_key(world: SignUpWorld, found: re.Match[str]) -> None:
         assert result.computer_key in MembershipRows(connection).keys_of(world.people[name])
     assert world.holds_the_shared_folder(name)
     if "third folder" in found[0]:
-        wait(found, OWN_LOCK)
+        check_own_lock(laptop, FolderKind.THIRD_FOLDER)
 
 
 @INVITED.step(Keyword.WHEN, r"PACHA starts the next morning")
@@ -361,5 +367,5 @@ def _nothing_changed(world: SignUpWorld, found: re.Match[str]) -> None:
 
 @INVITED.step(Keyword.THEN, r"PACHA keeps the copy of the third folder under its own lock, .*")
 def _the_third_folder_under_its_own_lock(world: SignUpWorld, found: re.Match[str]) -> None:
-    del world
-    wait(found, OWN_LOCK)
+    del found
+    check_own_lock(world.computer(world.signing), FolderKind.THIRD_FOLDER)

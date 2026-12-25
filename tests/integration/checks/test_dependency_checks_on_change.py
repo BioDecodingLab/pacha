@@ -50,15 +50,15 @@ MAIN_FILES = (
     "docs/guide.md",
 )
 # Each stand-in logs the check that called it and its words, joined by spaces, since
-# window_licences joins its own words with «;». `run python -c` prints the MIT
-# text, which check_licences looks for in Peewee's licence file. A call through `run` or `uv`
-# fails when its words hold the text of FAILING, as the printing of an unreadable exceptions file
-# would.
+# window_licences joins its own words with «;». `run python -c` prints every text that
+# check_licences looks for, since the metadata of some packages names no licence and the check
+# reads their licence files instead. A call through `run` or `uv` fails when its words hold the
+# text of FAILING, as the printing of an unreadable exceptions file would.
 STAND_INS = """
 run() {
   local IFS=' '
   echo "$CHECK_NAME run $*" >>"$TOOL_LOG"
-  if [ "$1 ${2-}" = "python -c" ]; then echo "$MIT_TEXT"; fi
+  if [ "$1 ${2-}" = "python -c" ]; then printf '%s\n' "${UNNAMED_TEXTS[@]}"; fi
   if [ -n "$FAILING" ] && [[ "$*" == *"$FAILING"* ]]; then return 1; fi
   return 0
 }

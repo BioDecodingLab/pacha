@@ -42,6 +42,7 @@ from tests.support.clock import START
 from tests.support.desktop_shell import shell_in
 from tests.support.exchange_world import PERSON, Computer
 from tests.support.notice_audience import FakeAudience
+from tests.support.plain_copies import contents_in_the_clear
 from tests.support.store_room import grant_role
 
 if TYPE_CHECKING:
@@ -198,7 +199,7 @@ def _nadia_sees_the_coarser_position(world: "Uc10World", _step: Step) -> bool:
 def _the_old_copies_keep_the_position(world: "Uc10World", _step: Step) -> bool:
     episode = _episode(world)
     assert episode.backup is not None  # nosec B101 # The second Given makes the backup.
-    kept = (path.read_bytes() for path in episode.backup.rglob("*") if path.is_file())
+    kept = contents_in_the_clear(episode.backup).values()
     position = episode.fine.replace('"', '\\"').encode()
     return held_texts(episode.away, episode.fine) > 0 and any(position in data for data in kept)
 

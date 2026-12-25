@@ -88,14 +88,15 @@ import os
 from pathlib import Path
 
 WORKER_MODULES = ("pacha_worker.detection", "pacha_worker.runners", "pacha_worker.scoring")
+LIMITED = ("threads", "async_threads")
 
 
 def test_the_limits_hold_in_a_test_of_the_session() -> None:
-    views = importlib.import_module("pacha.shared_kernel.views")
+    copied_tables = importlib.import_module("pacha.shared_kernel.copied_tables")
     samples = importlib.import_module("tests.support.media_samples")
     seen = {
         "cores": [importlib.import_module(name).usable_cores() for name in WORKER_MODULES],
-        "duckdb": {name: views._DUCKDB_SETTINGS.get(name) for name in ("threads", "async_threads")},
+        "duckdb": {name: copied_tables._IN_MEMORY.get(name) for name in LIMITED},
         "x265": dict(samples.HEIC_ENCODER_SETTINGS),
     }
     Path(os.environ["THREAD_PROBE"]).write_text(json.dumps(seen), encoding="utf-8")
@@ -145,19 +146,19 @@ def test_the_plugin_loads_no_module_of_pacha_before_coverage_starts() -> None:
 
 
 def test_duckdb_reads_on_one_thread_for_queries_and_one_for_files(
-    module_files: ModuleFiles, duckdb_extensions: Path
+    module_files: ModuleFiles,
 ) -> None:
     module_files.arrange(Module.MEDIA, "card", {"id": "card-1"})
-    files = AnalysisFiles(module_files.folder, [Module.MEDIA], duckdb_extensions)
+    files = AnalysisFiles(module_files.folder, [Module.MEDIA])
 
     with pytest.MonkeyPatch.context() as patch:
         limit_threads(patch)
         # DuckDB's first query loads NumPy, whose BLAS starts its own threads outside the
         # check, so a first read loads it before the count.
-        files.rows("SELECT id FROM card")
+        files.rows("SELECT id FROM media.card")
         before = _threads()
         with files.reading() as connection:
-            rows = connection.execute("SELECT id FROM card").fetchall()
+            rows = connection.execute("SELECT id FROM media.card").fetchall()
             settings = connection.execute(SETTINGS).fetchall()
             inside = _threads()
 

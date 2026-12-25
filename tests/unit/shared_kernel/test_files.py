@@ -17,13 +17,17 @@ from collections.abc import Iterator, Mapping
 from contextlib import closing
 from pathlib import Path
 
+import peewee
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 from pydantic import BaseModel
+from sqlcipher3 import dbapi2 as sqlcipher
 
+from pacha.shared_kernel import files
 from pacha.shared_kernel.files import (
     FILE_SUFFIX,
+    LockedDatabase,
     Module,
     OwnFile,
     OwnFileError,
@@ -35,6 +39,7 @@ from pacha.shared_kernel.files import (
     quoted,
     to_column,
 )
+from pacha.shared_kernel.own_lock import open_file
 
 PEOPLE = Tables(
     Module.SYNCHRONISATION,
@@ -56,7 +61,7 @@ ROW_VALUES = st.one_of(st.none(), *COLUMN_VALUES.values())
 
 @pytest.fixture
 def connection(tmp_path: Path) -> Iterator[sqlite3.Connection]:
-    with closing(sqlite3.connect(tmp_path / f"synchronisation{FILE_SUFFIX}")) as opened:
+    with closing(open_file(tmp_path / f"synchronisation{FILE_SUFFIX}")) as opened:
         yield opened
 
 
@@ -123,6 +128,32 @@ def test_a_new_file_gets_its_tables_its_version_and_wal_mode(
     assert connection.execute("PRAGMA synchronous").fetchone() == (2,)
 
 
+def test_peewee_gives_its_settings_to_a_locked_file(tmp_path: Path) -> None:
+    # OFF differs from SQLite's own default, so only a setting that Peewee passed on gives 0.
+    database = LockedDatabase(str(tmp_path / "media.sqlite3"), pragmas={"synchronous": "off"})
+
+    with closing(database):
+        database.connect()
+
+        rows = database.execute_sql("PRAGMA synchronous")  # type: ignore[no-untyped-call]  # Peewee gives it no types.
+        assert rows.fetchone() == (0,)
+
+
+def test_a_locked_file_whose_settings_fail_is_closed_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    connection = open_file(tmp_path / "media.sqlite3")
+    monkeypatch.setattr(files, "open_file", lambda _path, **_settings: connection)
+    database = LockedDatabase(str(tmp_path / "media.sqlite3"), pragmas={"synchronous": "("})
+
+    with pytest.raises(peewee.OperationalError):
+        database.connect()
+
+    # Windows neither moves nor deletes a file that a connection still holds.
+    with pytest.raises(sqlcipher.ProgrammingError, match="closed"):
+        connection.execute("SELECT 1")
+
+
 def test_a_file_at_the_current_version_keeps_its_rows(connection: sqlite3.Connection) -> None:
     prepare_own_file(connection, PEOPLE)
     connection.execute("INSERT INTO person VALUES ('p1', 'a volunteer')")
@@ -163,7 +194,7 @@ def test_a_failing_statement_leaves_the_earlier_tables(connection: sqlite3.Conne
     prepare_own_file(connection, PEOPLE)
     broken = Tables(Module.SYNCHRONISATION, ("CREATE TABLE ok (a)", "CREATE TABLE ("))
 
-    with pytest.raises(sqlite3.OperationalError):
+    with pytest.raises(sqlcipher.OperationalError):
         prepare_own_file(connection, broken)
 
     assert _names(connection) == ["person"]
@@ -176,10 +207,10 @@ def test_a_file_that_cannot_run_in_wal_mode_is_refused() -> None:
 
 
 def test_an_own_file_closes_at_the_end_of_its_block(tmp_path: Path) -> None:
-    with OwnFile.prepare(sqlite3.connect(tmp_path / "x.sqlite3"), PEOPLE) as own:
+    with OwnFile.prepare(open_file(tmp_path / "x.sqlite3"), PEOPLE) as own:
         assert own.outcome is TablesOutcome.CREATED
 
-    with pytest.raises(sqlite3.ProgrammingError):
+    with pytest.raises(sqlcipher.ProgrammingError):
         own.connection.execute("SELECT 1")
 
 

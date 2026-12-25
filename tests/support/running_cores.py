@@ -38,6 +38,7 @@ from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import PersonId
 from pacha.shared_kernel.values import Fingerprint
 from pacha.shared_kernel.views import OwnerFile
+from tests.support.core_lock import core_files_unlocked
 from tests.support.derived_state import derived_digest
 from tests.support.journey_core import shared_services
 
@@ -171,7 +172,8 @@ class Computer:
         Returns:
             The digest, as ``derived_digest`` gives it.
         """
-        return derived_digest(OwnerFile.of(self.folder, module), module)
+        with core_files_unlocked(self.folder):
+            return derived_digest(OwnerFile.of(self.folder, module), module)
 
 
 @dataclass

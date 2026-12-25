@@ -376,7 +376,7 @@ def export_ports(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One 
     """
     staged = Staging(folder / "export-staging") if staging is None else staging
     return ExportPorts(
-        files=AnalysisFiles(folder, [Module.FIELD_REGISTER], folder) if files is None else files,
+        files=AnalysisFiles(folder, [Module.FIELD_REGISTER]) if files is None else files,
         deployments=DeploymentView(OwnerFile.of(folder, Module.FIELD_REGISTER)),
         fields=FieldView(OwnerFile.of(folder, Module.ANNOTATION)),
         packages=PackageView(OwnerFile.of(folder, Module.PUBLICATION)),
