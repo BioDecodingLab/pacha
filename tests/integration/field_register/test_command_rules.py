@@ -75,7 +75,7 @@ def _local(day: dt.date, hour: int, offset: dt.timedelta = UTC_MINUS_5) -> dt.da
 def _record_deleted(world: RegisterWorld, entity: Survey | Camera | Deployment) -> None:
     """Record an object as deleted, as the delete commands of later tasks will."""
     deleted = dataclasses.replace(entity, deleted_at=NOW)
-    RecordWriter(world.outbox, world.clock, KEY).append(COORDINATOR, deleted)
+    RecordWriter(world.outbox, world.clock, KEY, world.own).append(COORDINATOR, deleted)
 
 
 def _deployment(world: RegisterWorld, deployment: DeploymentId) -> Deployment:

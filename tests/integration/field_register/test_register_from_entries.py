@@ -81,7 +81,7 @@ def _register_at(world: RegisterWorld, station: StationId, *, retrieved: bool = 
 
 def _write(world: RegisterWorld, *entities: Camera | Deployment | Station) -> None:
     """Write the records of objects that another act made, as the register's commands do."""
-    RecordWriter(world.outbox, world.clock, KEY).append(COORDINATOR, *entities)
+    RecordWriter(world.outbox, world.clock, KEY, world.own).append(COORDINATOR, *entities)
 
 
 def _card(world: RegisterWorld, card: CardId, visit: VisitId | None) -> Record:

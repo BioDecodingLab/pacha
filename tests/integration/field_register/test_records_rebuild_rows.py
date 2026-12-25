@@ -192,7 +192,9 @@ def test_the_shared_records_leave_out_the_columns_that_only_coordinators_read(
     whole = [r for r in records if r.type in {f"{kind}ForCoordinators" for kind in HIDDEN}]
     assert {r.type for r in shared} == set(HIDDEN)
     assert all(set(r.body).isdisjoint(HIDDEN[r.type]) for r in shared)
-    assert len(whole) == len(shared)
+    # One record for coordinators for each object: the swap ends the first deployment and leaves
+    # its field team as it was, so that change writes the shared record alone (D-1114).
+    assert sorted(str(r.body["id"]) for r in whole) == sorted({str(r.body["id"]) for r in shared})
     assert all(HIDDEN[r.type.removesuffix("ForCoordinators")] <= set(r.body) for r in whole)
 
 
@@ -266,7 +268,7 @@ def _with_height_and_random_code(world: RegisterWorld) -> None:
     with world.own.bound():
         station = entity_of(Station, row)
     revised = dataclasses.replace(station, altitude_metres=2_850.0, random_code="QX7")
-    RecordWriter(world.outbox, world.clock, KEY).append(COORDINATOR, revised)
+    RecordWriter(world.outbox, world.clock, KEY, world.own).append(COORDINATOR, revised)
 
 
 def test_a_computer_without_the_coordinators_folder_keeps_those_columns_empty(

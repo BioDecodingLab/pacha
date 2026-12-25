@@ -716,7 +716,7 @@ class RegisterWorld:
             file_state_since=since,
             visit=visit,
         )
-        RecordWriter(self.outbox, self.clock, KEY).append(COORDINATOR, kept)
+        RecordWriter(self.outbox, self.clock, KEY, self.own).append(COORDINATOR, kept)
         return kept.id
 
     def station_of(self, deployment: DeploymentId) -> StationId:

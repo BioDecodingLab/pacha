@@ -137,7 +137,7 @@ def test_an_answer_restored_before_its_days_end_stays_in_use(world: RegisterWorl
         binned = entity_of(KeptAnswer, KeptAnswerRow.get_by_id(str(kept)))
     # The answer leaves the bin as a restore of D-968 leaves it: available again.
     restored = binned.send_to_bin(FileState.AVAILABLE, world.clock.now())
-    RecordWriter(world.outbox, world.clock, KEY).append(COORDINATOR, restored)
+    RecordWriter(world.outbox, world.clock, KEY, world.own).append(COORDINATOR, restored)
 
     world.clock.advance(25 * DAY)
     erased = _bin(world).erase_due()
@@ -250,7 +250,7 @@ def test_an_unchanged_file_erases_the_earlier_of_two_binned_answers_at_its_days(
     body = NotesAnswerBody(
         answer=RegisterNotesAnswer.ERASE, binned_at=world.clock.now(), kept_answers=(late,)
     )
-    writer = RecordWriter(world.outbox, world.clock, KEY)
+    writer = RecordWriter(world.outbox, world.clock, KEY, world.own)
     writer.append_bodies(SECOND_COORDINATOR, (NOTES_ANSWER, plain_body(body)))
     recycle_bin = _bin(world)
 

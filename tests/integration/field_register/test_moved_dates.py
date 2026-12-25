@@ -427,7 +427,7 @@ def _recorded_again(
         period=period,
         deleted_at=None,
     )
-    RecordWriter(world.outbox, world.clock, KEY).append(COORDINATOR, again)
+    RecordWriter(world.outbox, world.clock, KEY, world.own).append(COORDINATOR, again)
 
 
 def test_new_dates_that_meet_only_a_deleted_deployment_are_recorded(tmp_path: Path) -> None:
