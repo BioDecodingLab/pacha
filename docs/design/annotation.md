@@ -1293,12 +1293,12 @@ The code decides the following points that the design leaves open. The planner m
 
 ## How a sequence in repair or withdrawn leaves the work of its batch
 
-Annotation reacts to two of Media's record types, because nobody answers from damaged media ([D-301](../decisions.md#phase-2-requirements-september-to-november-2026)). A sequence is in repair while one of its media is unreadable: its batches still hold it, but it counts among no one's work. A withdrawn sequence leaves every batch that holds it ([D-302](../decisions.md#phase-2-requirements-september-to-november-2026), [D-537](../decisions.md#phase-2-requirements-september-to-november-2026)). The handlers live in `src/pacha/annotation/media_records.py`. The following table gives each reaction:
+Annotation reacts to two of Media's record types, because nobody answers from damaged media ([D-301](../decisions.md#phase-2-requirements-september-to-november-2026)). A sequence is in repair while one of its media is unreadable, or is gone and a repair named it: its batches still hold it, but it counts among no one's work. A withdrawn sequence leaves every batch that holds it ([D-302](../decisions.md#phase-2-requirements-september-to-november-2026), [D-537](../decisions.md#phase-2-requirements-september-to-november-2026)). The handlers live in `src/pacha/annotation/media_records.py`. The following table gives each reaction:
 
 | Media's record | Written by | Reaction | Rows |
 |---|---|---|---|
-| `CardMedium` with the file unreadable | `send_sequence_to_repair`, `send_track_to_repair` ([UC-02](../use-cases/UC-02.md) E1.2, [UC-48](../use-cases/UC-48.md) E7.2) | The sequence enters repair, and `_open_fields` leaves it out of each batch's work, so a take skips it. `get_next_sequence` and `count_sequences_left` leave it out through `OwnStanding.is_left`, and `get_next_doubtful_field` through `HeldRow.in_repair`. | `medium_file_state`, `sequence_repair` |
-| `CardMedium` with the file available or lost | `restore_from_backup`, `mark_medium_lost` ([UC-14](../use-cases/UC-14.md) V5.2, E13.2) | Once no medium of it is unreadable, the sequence returns, and `returned_at` keeps the time of the record that ended the repair. | `medium_file_state`, `sequence_repair` |
+| `CardMedium` with the file unreadable, or of a repair that names a gone file | `send_sequence_to_repair`, `send_track_to_repair` ([UC-02](../use-cases/UC-02.md) E1.2, [UC-48](../use-cases/UC-48.md) E7.2) | The sequence enters repair, and `_open_fields` leaves it out of each batch's work, so a take skips it. `get_next_sequence` and `count_sequences_left` leave it out through `OwnStanding.is_left`, and `get_next_doubtful_field` through `HeldRow.in_repair`. | `medium_file_state`, `sequence_repair` |
+| `CardMedium` with the file available or lost, or of her decision on a gone file | `restore_from_backup`, `mark_medium_lost`, `change_file_state` ([UC-14](../use-cases/UC-14.md) V5.2, E13.2; [UC-10](../use-cases/UC-10.md) V7.1) | Once the sequence waits for no medium, it returns, and `returned_at` keeps the time of the record that ended the repair. | `medium_file_state`, `sequence_repair` |
 | `Sequence` with `withdrawn` 1 | `mark_medium_lost`, `remove_sequence_from_batch` ([UC-02](../use-cases/UC-02.md) E14.2) | Each membership of the sequence closes at the withdrawal and keeps the reason «withdrawn from annotation». Each held field of the sequence closes at the withdrawal too. | `sequence_withdrawal`, `batch_membership`, `held_field` |
 
 Each of these acts counts once its record arrives ([D-370](../decisions.md#records-and-trust)), so a handler acts only on a record that arrived and counts. A waiting or refused record changes nothing, a second handing finds its facts kept, and a replay rebuilds the same rows ([C52 of D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1091](../decisions.md#design-points-fixed-before-the-code)). The handlers of memberships and held fields free a withdrawn sequence too, so a batch whose record arrives after the withdrawal never holds it.
@@ -1307,12 +1307,12 @@ The code decides the following points that the design leaves open. The planner m
 
 | Point | Decision |
 |---|---|
-| Kept facts | Annotation keeps one row per counted `CardMedium` record and derives each sequence's repair from its media's rows by time, then by identifier, as [D-371](../decisions.md#records-and-trust) orders two acts. A later record that arrives before an earlier unreadable one therefore still ends the repair, and Media's read model, which keeps the latest record by time, agrees whenever the two times differ ([D-694](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Kept facts | Annotation keeps one row per counted `CardMedium` record and derives each sequence's repair from its media's rows by time, then by identifier, as [D-371](../decisions.md#records-and-trust) orders two acts, so a later record that arrives before an earlier unreadable one still ends the repair. Media walks the changes of each file by the same rule, so the two modules agree on a photo in repair ([D-694](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | Whole sequence | Repair sets aside the whole sequence in every batch, the fields of its other animals included, since the model derives `Sequence.inRepair` for the sequence. |
 | End of the batch | `sequence_repair.returned_at` holds the return time. `get_next_sequence` and `get_next_doubtful_field` place last, in the order they came back, a sequence or a review field that came back from repair after her assignment was issued, whether or not she had kept work on it by then ([UC-02](../use-cases/UC-02.md) E1.2, [UC-16](../use-cases/UC-16.md) E1.2). |
 | Return before the issue | A return before her assignment was issued, or in the instant of the issue, keeps the place by the model's doubt, and an escalated field counts the issue of its escalation, not that of her review batch. `returned_during` states that boundary once for sequences and review fields. |
 | Kept work | The annotator's unsaved work comes from `LocalWorkStore`, which `set_aside_sequence`, `keep_partial_answer` and Media's commands fill. A sequence that came back holding that work appears once, last, until she [changes it again](#how-pacha-keeps-the-answer-that-she-has-not-saved). |
-| View in «Papelera» | `send_track_to_repair` writes no record for a view already in «Papelera» ([UC-48](../use-cases/UC-48.md) E8.3), so Annotation sets nothing aside for it. The member's window keeps the animal aside until the coordinator decides. |
+| File in «Papelera» or erased | A sequence waits in repair for a gone file once a repair names the file, and stops waiting when the coordinator decides on it, or when the file returns. An act that sends a file to «Papelera» sets nothing aside by itself ([UC-16](../use-cases/UC-16.md) E10, [UC-48](../use-cases/UC-48.md) E8; [GF9 and GF10](media.md#how-a-coordinator-sends-files-to-the-recycle-bin-restores-them-and-erases-them)). |
 | No return from withdrawal | A later `Sequence` record never brings a withdrawn sequence back, since Media has no act that does. A second withdrawal keeps the time of the first, so a batch whose record arrives later closes at the same time on every computer. |
 
 ## How a coordinator assigns, releases and sets the days of the notice
@@ -1600,7 +1600,7 @@ The code decides the following points that the design leaves open. The planner m
 | Flanks in an outcome | In `get_individual_outcome`, her answer and the earlier answers of the others carry the flank of every view that their author marked, whatever the kind of the answer. An option of the vote joins the answers of several people, who may mark one view differently, so it carries no flank. |
 | Both known-individual queries | `list_known_individuals` and `list_candidate_individuals` share one reading of the catalogue, so one rule orders both. |
 
-The scenarios of [UC-48](../use-cases/UC-48.md) main, V4, V5, V6, E1, E4, E5 and E7 pass, and the following table gives what each other flow waits for:
+The scenarios of [UC-48](../use-cases/UC-48.md) main, V4, V5, V6, E1, E4, E5, E7 and E8 pass, and the following table gives what each other flow waits for:
 
 | Flows | What they wait for |
 |---|---|
@@ -1608,7 +1608,6 @@ The scenarios of [UC-48](../use-cases/UC-48.md) main, V4, V5, V6, E1, E4, E5 and
 | V7 | The task that binds the coordinators' list to the item `FieldNeedingAnotherExpert` of the Desktop shell's `get_pending_work`. |
 | E3 | The clauses of `record_sequence_answers` on the individual of a track, which A-INDIVIDUAL-RULE (#1012) writes. Then a Desktop shell reaction that sends the notice of a reopened field, and the task that binds the coordinators' list. |
 | E2, E9, E10 | A reaction of the Desktop shell that sends the notice of an answer that stops counting, or of a time limit that passed. E10 also waits for the list of late acts, which S-LATE-ACTS (#1011) builds. |
-| E8 | The clause of `mark_medium_lost` on a medium in «Papelera» or erased, which M-ERASE (#1010) writes ([GF7](media.md#how-a-coordinator-sends-files-to-the-recycle-bin-restores-them-and-erases-them)). |
 
 ## How a coordinator shows the answers of a field on purpose
 

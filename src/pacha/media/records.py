@@ -32,7 +32,7 @@ from typing import Final, cast
 import peewee
 from pydantic import JsonValue
 
-from pacha.media import domain, store_marks
+from pacha.media import domain, file_changes, store_marks
 from pacha.media.backups import BackupMedium, is_chosen
 from pacha.media.ports import Outbox
 from pacha.media.rules import Firing
@@ -46,6 +46,7 @@ from pacha.media.tables import (
     DiscardedImportRow,
     FolderMappingRow,
     FolderNamePatternRow,
+    GoneMediumRow,
     HeldSequenceRow,
     MediaRow,
     PhotoTransferRow,
@@ -61,6 +62,7 @@ from pacha.shared_kernel.enumerations import (
     FileState,
     MediaKind,
 )
+from pacha.shared_kernel.file_standing import FileStanding, NamedAct
 from pacha.shared_kernel.files import OwnRows, to_column
 from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import (
@@ -77,7 +79,7 @@ from pacha.shared_kernel.identifiers import (
     StationId,
     VisitId,
 )
-from pacha.shared_kernel.records import Record, Verdict, make_record, sequence_opened_by
+from pacha.shared_kernel.records import Record, Verdict, make_record, places_medium
 from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.values import ArrivalKey, Fingerprint, Interval
 
@@ -133,9 +135,11 @@ ACT_KEYS: Final[Mapping[str, frozenset[str]]] = types.MappingProxyType(
 # The two commands that send a medium to repair name themselves in the record of the medium, so
 # the Desktop shell tells the coordinators once for each sequence (D-301, D-1059;
 # docs/design/desktop-shell.md).
-# The other commands that write a CardMedium leave the three keys out, and the rows keep none.
+# A coordinator who decides on a file that is gone as on a lost one names her act alike, so that
+# Annotation brings the sequence back (GF7 in docs/design/media.md).
+# The other records of a CardMedium leave the three keys out, and the rows keep none.
 REPAIR_KEYS: Final = frozenset({"act", "media", "since"})
-"""The keys that a CardMedium of a command that sends a medium to repair carries beyond its rows."""
+"""The keys that a CardMedium of an act that names itself carries beyond its rows (NamedAct)."""
 
 COORDINATOR_RECORD_TYPES: Final = frozenset({"BackupPassword"})
 """The record types that only coordinators may read (D-354, D-861).
@@ -224,7 +228,7 @@ def body_of(entity: Entity, act: str | None = None) -> dict[str, JsonValue]:
 
 
 def repair_body(
-    medium: CardMediumRow, row: MediaRow, act: str, since: dt.datetime
+    medium: CardMediumRow, row: MediaRow, act: NamedAct, since: dt.datetime
 ) -> dict[str, JsonValue]:
     """Give the body of a medium that a command sent to repair: unreadable since an instant.
 
@@ -241,18 +245,32 @@ def repair_body(
     Returns:
         One key per column of the medium's two tables, and the keys of REPAIR_KEYS.
     """
-    moment = str(to_column(since))
-    return medium_body(
-        medium,
-        row,
-        {
-            "file_state": FileState.UNREADABLE.value,
-            "file_state_since": moment,
-            "act": act,
-            "media": medium.id,
-            "since": moment,
-        },
-    )
+    unreadable: Body = {
+        "file_state": FileState.UNREADABLE.value,
+        "file_state_since": str(to_column(since)),
+    }
+    return {**gone_body(medium, row, act, since), **unreadable}
+
+
+def gone_body(
+    medium: CardMediumRow, row: MediaRow, act: NamedAct, since: dt.datetime
+) -> dict[str, JsonValue]:
+    """Give the body by which an act names a medium whose file keeps its state.
+
+    The file is in «Papelera» or erased, so neither a repair nor a decision on its sequence
+    changes it (Q3 of the two repair acts, Q5 of mark_medium_lost).
+
+    Args:
+        medium: The medium's row of the table «card_medium».
+        row: The medium's row of the table «media».
+        act: The act that names the medium.
+        since: The trusted time of the act (D-371).
+
+    Returns:
+        One key per column of the medium's two tables, and the keys of REPAIR_KEYS.
+    """
+    named: Body = {"act": act.value, "media": str(medium.id), "since": str(to_column(since))}
+    return medium_body(medium, row, named)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -383,7 +401,6 @@ class RowHandler:
         Raises:
             ValueError: When the record's version or body does not fit its type.
         """
-        del arrival  # The rows follow from the body alone, so the position changes nothing.
         if record.verdict is Verdict.NOT_COUNTED:
             return
         if record.version != RECORD_VERSION:
@@ -400,7 +417,7 @@ class RowHandler:
         # Only a recording of a file keeps its medium. The grouping's record and an act's record
         # of a medium only place it, so a medium whose every recording a discarded card withdrew
         # stays gone, also when such a record arrives again later (UC-14 V15.2, MC9).
-        places = _places_medium(record)
+        places = record.type == "CardMedium" and places_medium(record)
         # A placement that arrives before every recording of its medium has no row to write, so
         # its first handing keeps its body for the recording that gives the row (MC10).
         waits = places and not _kept(row)
@@ -416,6 +433,9 @@ class RowHandler:
             body=json.dumps(record.body) if waits else None,
             computer=str(record.key),
         ).on_conflict_ignore().execute()
+        if record.type == "CardMedium":
+            # A change may arrive before the recording that gives the medium its rows.
+            file_changes.keep(record, counts=arrival is not None)
         if waits:
             return
         if record.type == "CardMedium":
@@ -438,10 +458,15 @@ class RowHandler:
         are derived again only when the record changed a column that they read (MC10).
         """
         before = _MediumColumns.of(row)
+        medium = MediaId(uuid.UUID(row))
+        standing = file_changes.standing_of(medium)
+        file_changes.note_gone(medium, standing)
         body = _body_to_write(record, models)
         if body is None:
-            _refresh_after_medium(before, self._follow_placement(row, before))
+            shown = self._show_standing(row, before, standing)
+            _refresh_after_medium(before, self._follow_placement(row, shown))
             return
+        body.update(file_changes.columns_of(standing))
         body["sequence"] = _placed_sequence(row) or body["sequence"]
         # Only the Field register's record sets a reference distance (D-1088), and a medium's
         # record made on a computer that had not received it carries none, so the row keeps the
@@ -453,7 +478,30 @@ class RowHandler:
         store_marks.keep_over_record(body)
         _write_rows(body, models)
         self._lower_capture_time(body)
-        _refresh_after_medium(before, _MediumColumns.of_body(body))
+        _refresh_after_medium(before, _MediumColumns.of_body(body, left_out=standing.left_out))
+
+    @staticmethod
+    def _show_standing(
+        row: str, medium: "_MediumColumns | None", standing: FileStanding
+    ) -> "_MediumColumns | None":
+        """Show the state of a file whose other columns a later record gave.
+
+        An erasure that arrives after a later move changes no column of the move, and its state
+        still shows, since it is final (D-956).
+
+        Returns:
+            The medium's columns with the state that shows, or as they were when it stays.
+        """
+        if medium is None:
+            return None
+        columns: Body = {"id": row, **file_changes.columns_of(standing)}
+        store_marks.keep_over_record(columns)
+        del columns["id"]
+        # pylint: disable-next=no-value-for-parameter  # Pylint reads Peewee's update as a function.
+        MediaRow.update(columns).where(MediaRow.id == row).execute()
+        return dataclasses.replace(
+            medium, file_state=str(columns["file_state"]), left_out=standing.left_out
+        )
 
     def _follow_placement(
         self, row: str, medium: "_MediumColumns | None"
@@ -500,6 +548,7 @@ class _MediumColumns:
         file_state: The state of its file, a value of FileState.
         timestamp: Its corrected time, which lowers its sequence's capture time.
         reference_distance_metres: The distance that the Field register recorded, if any.
+        left_out: Whether its sequence is answered without the file, which is gone (D-302).
     """
 
     card: str
@@ -507,6 +556,7 @@ class _MediumColumns:
     file_state: str
     timestamp: str
     reference_distance_metres: float | None
+    left_out: bool = False
 
     @classmethod
     def of(cls, row: str) -> "_MediumColumns | None":
@@ -524,11 +574,15 @@ class _MediumColumns:
             .tuples()
             .first()
         )
-        return None if found is None else cls(*found)
+        if found is None:
+            return None
+        return dataclasses.replace(
+            cls(*found), left_out=file_changes.is_left_out(MediaId(uuid.UUID(row)))
+        )
 
     @classmethod
-    def of_body(cls, body: Body) -> "_MediumColumns":
-        """Give the columns that a medium's body writes."""
+    def of_body(cls, body: Body, *, left_out: bool) -> "_MediumColumns":
+        """Give the columns that a medium's body writes, beside a decision on its sequence."""
         distance = body["reference_distance_metres"]
         return cls(
             card=str(body["card"]),
@@ -536,6 +590,7 @@ class _MediumColumns:
             file_state=str(body["file_state"]),
             timestamp=str(body["timestamp"]),
             reference_distance_metres=None if distance is None else float(cast("float", distance)),
+            left_out=left_out,
         )
 
     @property
@@ -544,20 +599,21 @@ class _MediumColumns:
         return self.file_state == FileState.ERASED.value
 
     @property
-    def lost(self) -> bool:
-        """Whether the file is lost, which makes the medium's sequence incomplete (D-302)."""
-        return self.file_state == FileState.LOST.value
+    def missed(self) -> bool:
+        """Whether the sequence is answered without the file, so it is incomplete (D-302)."""
+        return self.left_out or self.file_state == FileState.LOST.value
 
 
 def _refresh_after_medium(before: "_MediumColumns | None", after: "_MediumColumns | None") -> None:
     """Derive Card.backedUp and Sequence.incomplete again where a medium's record changed them.
 
     A card's backedUp reads which of its media were erased and which have a counting copy, and
-    a sequence's incomplete reads which of its media are lost. A medium's record therefore
-    changes the first only when the medium joins or leaves a card or its file turns erased or
-    back, and the second only when the medium is lost before or after the record. A medium that
-    leaves a card or a sequence changes the old one too. The grouping of a card writes half its
-    records to move media that are not lost, so it derives neither (UC-15 E2.2; D-863, D-302).
+    a sequence's incomplete reads which of its media it is answered without. A medium's record
+    therefore changes the first only when the medium joins or leaves a card or its file turns
+    erased or back, and the second only when the sequence went without the medium before the
+    record or does so after it. A medium that leaves a card or a sequence changes the old one too.
+    The grouping of a card writes half its records to move media whose files are whole, so it
+    derives neither (UC-15 E2.2; D-863, D-302).
 
     Args:
         before: The medium's columns before the record, or None for a medium it creates.
@@ -568,7 +624,7 @@ def _refresh_after_medium(before: "_MediumColumns | None", after: "_MediumColumn
     if before is None or (before.card, before.erased) != (after.card, after.erased):
         cards = {after.card} if before is None else {before.card, after.card}
         _derive_backed_up(CardRow.id.in_(sorted(cards)))
-    if (before is not None and before.lost) or after.lost:
+    if (before is not None and before.missed) or after.missed:
         sequences = {after.sequence} if before is None else {before.sequence, after.sequence}
         _derive_incomplete(SequenceRow.id.in_(sorted(sequences)))
 
@@ -641,9 +697,10 @@ def _derive_backed_up(cards: peewee.Expression) -> None:
 def refresh_incomplete(record_type: str, identifier: str) -> None:
     """Derive Sequence.incomplete again for the sequence that a record may change (D-302).
 
-    A sequence is incomplete while a medium of it is lost and the sequence stays in annotation,
-    so its annotators answer from the media that remain (not_set of mark_medium_lost; UC-14
-    E13.2). A medium's record names its sequence, and a sequence's record is its own.
+    A sequence is incomplete while its annotators answer from the media that remain (not_set of
+    mark_medium_lost). That holds while the sequence stays in annotation and a medium of it is
+    lost, or is gone and a coordinator decided on it as on a lost one (UC-14 E13.2, UC-16 E10.2).
+    A medium's record names its sequence, and a sequence's record is its own.
 
     Args:
         record_type: The type of the record just applied.
@@ -663,16 +720,21 @@ def refresh_incomplete(record_type: str, identifier: str) -> None:
 
 def _derive_incomplete(sequences: peewee.Expression) -> None:
     """Derive Sequence.incomplete of the sequences that the expression selects, from their media."""
-    lost = (
+    missed = (
         CardMediumRow.select(CardMediumRow.id)
         .join(MediaRow, on=MediaRow.id == CardMediumRow.id)
         .where(
             (CardMediumRow.sequence == SequenceRow.id)
-            & (MediaRow.file_state == FileState.LOST.value)
+            & (
+                (MediaRow.file_state == FileState.LOST.value)
+                | MediaRow.id.in_(
+                    GoneMediumRow.select(GoneMediumRow.media).where(GoneMediumRow.left_out)
+                )
+            )
         )
     )
     # pylint: disable-next=no-value-for-parameter  # Pylint reads Peewee's update as a function.
-    SequenceRow.update(incomplete=peewee.fn.EXISTS(lost) & ~SequenceRow.withdrawn).where(
+    SequenceRow.update(incomplete=peewee.fn.EXISTS(missed) & ~SequenceRow.withdrawn).where(
         sequences
     ).execute()
 
@@ -728,22 +790,6 @@ class RemovalHandler:
         model = REMOVED_FROM[record.type]
         identifier = getattr(model, "id")  # noqa: B009  # Peewee's Model declares no id.
         peewee.ModelDelete(model).where(identifier == row).execute()
-
-
-def _places_medium(record: Record) -> bool:
-    """Tell whether a record of a medium only places it, so it keeps no row of its own.
-
-    A record that supersedes another comes from an act on a recorded medium, such as a move or a
-    clock correction, so it places the medium even in the sequence that the medium opens (MC9).
-    Otherwise the grouping's record names a sequence that the medium joins (MI19).
-    """
-    if record.type != "CardMedium":
-        return False
-    if record.superseded_record is not None:
-        return True
-    card = CardId(uuid.UUID(str(record.body["card"])))
-    opened = sequence_opened_by(card, Fingerprint(str(record.body["fingerprint"])))
-    return record.body["sequence"] != str(opened)
 
 
 def _kept(row: str) -> bool:

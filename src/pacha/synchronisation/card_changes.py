@@ -13,6 +13,7 @@ from types import MappingProxyType
 from typing import Final
 
 from pacha.shared_kernel.bus import AnyHandlerFactory
+from pacha.shared_kernel.enumerations import FileState
 from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.identifiers import CardId, RecordId
 from pacha.shared_kernel.records import Record
@@ -22,6 +23,21 @@ from pacha.shared_kernel.values import ArrivalKey
 # the field of the card by the text that the record carries.
 CARD_MEDIUM: Final = "CardMedium"
 """The type of Media's record of one card file, which names its card in the field «card»."""
+
+
+def erases_medium(record: Record) -> bool:
+    """Tell whether a record erases the file of a medium, which is a privacy act (D-891, D-956).
+
+    A «CardMedium» also moves a medium, corrects its time or sends it to «Papelera». The record of
+    a repair names its act and only copies the state of a file that was erased before.
+
+    Args:
+        record: A record of the type «CardMedium».
+
+    Returns:
+        True when the record gives the file the state «borrado» itself.
+    """
+    return record.body.get("file_state") == FileState.ERASED.value and "act" not in record.body
 
 
 class ChangedCards:

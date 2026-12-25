@@ -33,6 +33,7 @@ from typing import Final
 from pydantic import JsonValue
 
 from pacha.shared_kernel.enumerations import FieldReaders, FileState
+from pacha.shared_kernel.file_standing import GONE, REPAIRS, NamedAct
 from pacha.shared_kernel.identifiers import RecordId
 from pacha.shared_kernel.records import Record
 from pacha.synchronisation.card_changes import CARD_MEDIUM
@@ -102,15 +103,19 @@ def _all_but(kind: str, *others: str) -> Writers:
     return tuple(operation for operation in WRITERS[kind] if operation not in others)
 
 
-# The two operations that send a medium to repair name themselves in the record, under these keys.
-_REPAIRS: Final = ("send_sequence_to_repair", "send_track_to_repair")
+# The operations that send a medium to repair name themselves in the record, under these keys.
+_REPAIRS: Final = tuple(sorted(act.value for act in REPAIRS))
 _REPAIR_KEYS: Final = frozenset({"act", "media", "since"})
+# The states that a repair's record gives: the file fails to open, or a coordinator took it out of
+# use before and the repair only names it (UC-16 E10.2, UC-48 E8.3).
+_REPAIRED: Final = frozenset({FileState.UNREADABLE.value, *(state.value for state in GONE)})
 
 
 def _card_medium(shown: Evidence) -> Writers:
     body = shown.body
-    if body.keys() >= _REPAIR_KEYS and body.get("file_state") == FileState.UNREADABLE:
-        return tuple(operation for operation in _REPAIRS if operation == body["act"])
+    if body.keys() >= _REPAIR_KEYS and body.get("file_state") in _REPAIRED:
+        # A coordinator's decision on the sequence of a gone file names itself alike.
+        return tuple(act.value for act in NamedAct if act.value == body["act"])
     return _all_but(CARD_MEDIUM, *_REPAIRS)
 
 

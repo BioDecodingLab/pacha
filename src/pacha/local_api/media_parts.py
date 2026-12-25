@@ -23,9 +23,11 @@ from pacha.media.adapters import (
     recorded_paths,
 )
 from pacha.media.assignment_media import AssignmentMedia
+from pacha.media.erased_files import ErasedFiles
 from pacha.media.local_copy import LocalCopy, stored_paths
 from pacha.media.ports import MediaPorts
 from pacha.media.query_views import MediaQueryViews
+from pacha.media.recycle_bin import RecycleBin
 from pacha.media.service import MediaService
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.services import OUTBOX_FILE
@@ -91,8 +93,9 @@ def media_wiring(parts: ComposedModule) -> MediaService:
         parts: What the start-up gives every module's service.
 
     Returns:
-        The service. The core's starts receive the work that no operation runs: the erasure, the
-        media of the takes, the brought photos and the check of the cloud store.
+        The service. The core's starts receive the work that no call of the window runs: the
+        erasure of a lost access and of erased files, the media of the takes, the brought photos,
+        the check of the cloud store and the emptying of «Papelera».
     """
     organisations = OrganisationView(OwnerFile.of(parts.folder, Module.SYNCHRONISATION))
     register = OwnerFile.of(parts.folder, Module.FIELD_REGISTER)
@@ -154,17 +157,25 @@ def media_wiring(parts: ComposedModule) -> MediaService:
             ),
         ),
     )
-    _add_starts(parts, ports, cloud)
-    return MediaService(parts.own, ports)
+    service = MediaService(parts.own, ports)
+    _add_starts(parts, ports, cloud, service)
+    return service
 
 
-def _add_starts(parts: ComposedModule, ports: MediaPorts, cloud: SignedInMediaCloud) -> None:
+def _add_starts(
+    parts: ComposedModule, ports: MediaPorts, cloud: SignedInMediaCloud, service: MediaService
+) -> None:
     """Add the work of Media that the core runs by itself, over the service's own ports."""
     assignment_media = AssignmentMedia(parts.own, ports, MEDIA_ADAPTERS.in_store(parts.own))
     local_copy = LocalCopy(parts.own, ports)
+    # An erased file leaves this computer first, so no later start of the moment reads it.
+    erased = ErasedFiles(parts.own, ports)
+    parts.starts.add(StartMoment.ARRIVAL, partial(erased.start, parts.apart, cloud.listing_now))
     # A removal reached this computer in an earlier run of PACHA, and D-769 erases at the start.
     parts.starts.add(StartMoment.OPENING, local_copy.erase_if_access_lost)
     parts.starts.add(StartMoment.ARRIVAL, partial(assignment_media.start, parts.apart, cloud))
     parts.starts.add(StartMoment.ARRIVAL, partial(local_copy.start, parts.apart, cloud))
     check = store_check_start(parts.own, ports, cloud, parts.apart, parts.notices)
     parts.starts.add(StartMoment.COMPLETED_EXCHANGE, check)
+    recycle_bin = RecycleBin(parts.own, ports, service.change_file_state)
+    parts.starts.add(StartMoment.COMPLETED_EXCHANGE, recycle_bin.erase_due)

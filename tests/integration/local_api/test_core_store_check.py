@@ -8,8 +8,12 @@ the replaced photo unverified and lists one notice for her in the shell's file, 
 checks nothing and lists none, and a computer that reaches no store changes nothing (UC-10 E20.1,
 E20.2, E24.1; QA-9). A tick of the core's thread after a completed exchange runs the same start,
 and the first start after a founding reads the key that the founding made.
+
+The core also removes the files of an erased photo after an exchange handed over what arrived, and
+empties «Papelera» after one that completed (UC-10 V7.1, V7.2; D-956, D-968).
 """
 
+import datetime as dt
 import hashlib
 import shutil
 import threading
@@ -27,15 +31,17 @@ import pytest
 from pacha.local_api.changes import ChangeFeed
 from pacha.local_api.core import Core
 from pacha.local_api.core_thread import CoreThread
+from pacha.media.erased_files import REMOVAL_WORK
 from pacha.media.store_check import STORE_CHECK_WORK
 from pacha.shared_kernel.enumerations import FileState, PersonStatus, Role
-from pacha.shared_kernel.files import Module
+from pacha.shared_kernel.files import Module, to_column
 from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId
 from pacha.shared_kernel.own_lock import open_file
 from pacha.synchronisation.adapters.network_drives import NETWORK_DRIVES_VARIABLE, store_path
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneDaemon
 from pacha.synchronisation.domain import SHARED_FOLDER, folder_name_of
 from tests.support.annotation import KEY
+from tests.support.clock import START
 from tests.support.module_files import ModuleFiles
 from tests.support.role_grants import grant_row
 from tests.support.signed_in_core import parts_over_a_drive
@@ -195,12 +201,12 @@ def _after_an_exchange(
     return _Outcome(started, _kept(store), _listed(store))
 
 
-def _run_the_handed_back_steps(core: Core) -> None:
-    """Run each step that the thread apart hands back, until its check ends."""
+def _run_the_handed_back_steps(core: Core, work: str = STORE_CHECK_WORK) -> None:
+    """Run each step that the thread apart hands back, until its work ends."""
     deadline = time.monotonic() + _PATIENCE
-    while core.apart.runs(STORE_CHECK_WORK):
+    while core.apart.runs(work):
         core.apart.run_waiting()
-        assert time.monotonic() < deadline, "the check did not end"
+        assert time.monotonic() < deadline, f"{work} did not end"
         threading.Event().wait(0.01)
 
 
@@ -332,3 +338,61 @@ def test_the_first_start_after_a_founding_runs_with_the_key_that_the_founding_ma
 
     # The composition made before the founding names no key, so its computer is no coordinator's.
     assert (before, after) == (False, True)
+
+
+def _put_the_second_photo(store: _Store, state: FileState, since: dt.datetime) -> str:
+    """Give the second photo a state that a coordinator signed on this computer."""
+    medium = str(_PHOTOS[1][0])
+    with closing(open_file(store.files.path(Module.MEDIA))) as media:
+        media.execute(
+            "UPDATE media SET file_state = ?, file_state_since = ? WHERE id = ?",
+            (state.value, to_column(since), medium),
+        )
+        media.commit()
+    store.files.arrange(
+        Module.MEDIA,
+        "file_state_change",
+        {
+            "record": uuid.UUID(int=3300),
+            "media": medium,
+            "file_state": state,
+            "file_state_since": since,
+            "changed_at": since,
+            "computer": KEY,
+            "counts": True,
+        },
+    )
+    return medium
+
+
+def test_after_what_arrived_the_core_removes_the_files_of_an_erased_photo(
+    store: _Store, rclone: RcloneControl
+) -> None:
+    _person(store.files, Role.COORDINATOR)
+    _put_the_second_photo(store, FileState.ERASED, START)
+    parts = parts_over_a_drive(rclone, store.root)
+
+    with closing(Core.compose(store.files.folder, ChangeFeed(), parts)) as core:
+        core.start_after_arrival()
+        _run_the_handed_back_steps(core, REMOVAL_WORK)
+
+    assert not store.altered().exists()
+    assert (store.media / _PHOTOS[0][1]).exists()
+
+
+def test_after_a_completed_exchange_the_core_erases_the_photos_whose_days_have_passed(
+    store: _Store, rclone: RcloneControl
+) -> None:
+    _person(store.files, Role.COORDINATOR)
+    store.files.arrange(Module.SYNCHRONISATION, "organisation", {"recycle_bin_days": 30})
+    medium = _put_the_second_photo(
+        store, FileState.IN_THE_RECYCLE_BIN, START - dt.timedelta(days=30)
+    )
+
+    _after_an_exchange(store, rclone)
+
+    with closing(open_file(store.files.path(Module.MEDIA), read_only=True)) as media:
+        signed = media.execute(
+            "SELECT media FROM file_state_change WHERE file_state = ?", (FileState.ERASED.value,)
+        ).fetchall()
+    assert signed == [(medium,)]

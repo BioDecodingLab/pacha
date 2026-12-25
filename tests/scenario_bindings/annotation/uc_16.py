@@ -1,12 +1,12 @@
 """The scenario binding of UC-16, Review sequence, for the flows whose steps it can perform.
 
-The flows main, V1 to V9, V11 to V14 and E1 to E9 run now; E8 runs up to its last step, which waits
+The flows main, V1 to V9, V11 to V14 and E1 to E10 run now; E8 runs up to its last step, which waits
 for Media. V10 runs up to a step that uc_16_counts.py does not perform yet and reports pending
-there. E10 reports pending with its reason from ``_WAITING``.
+there.
 Each flow builds an expert's review batch with the queue entries of
 tests/support/review_queries.py and performs its steps through the service.
-Every other flow reports pending with its reason from ``_WAITING``, and the task that binds a
-flow's steps adds the flow to ``_MINE``.
+Every other flow reports pending, and the task that binds a flow's steps adds the flow to
+``_MINE``.
 
 The world has no reader of the experts in force, so the mark «necesita otro experto o un
 especialista» (D-941) is seeded where V13 and E2 need it, as the offer scene does. The batch of 62
@@ -56,6 +56,7 @@ from tests.scenario_bindings.annotation.uc_16_reassigned import FLOWS as REASSIG
 from tests.scenario_bindings.annotation.uc_16_reassigned import ReassignedSteps
 from tests.scenario_bindings.annotation.uc_16_recovery import FLOWS as RECOVERY_FLOWS
 from tests.scenario_bindings.annotation.uc_16_recovery import RecoverySteps
+from tests.scenario_bindings.annotation.uc_16_repair import FLOWS as REPAIR_FLOWS
 from tests.scenario_bindings.annotation.uc_16_repair import RepairSteps
 from tests.scenario_bindings.annotation.uc_16_rule_change import FLOWS as RULE_FLOWS
 from tests.scenario_bindings.annotation.uc_16_rule_change import RuleChangeSteps
@@ -81,7 +82,6 @@ _MINE: Final = (
             "V11",
             "V12",
             "V13",
-            "E1",
             "E2",
             "E5",
             "E6",
@@ -93,18 +93,11 @@ _MINE: Final = (
     | CLOSED_FLOWS
     | REASSIGNED_FLOWS
     | RECOVERY_FLOWS
+    | REPAIR_FLOWS
     | SHOWN_FLOWS
 )
 """The flows whose steps this binding performs; every other flow reports pending."""
 _STEPS_WAIT: Final = "its steps wait for the task that binds the rest of UC-16"
-_WAITING: Final = {
-    "E10": (
-        "send_sequence_to_repair writes no record yet for a medium in «Papelera» (RP14 in"
-        " docs/design/media.md), so Annotation sets nothing aside and the shell tells no"
-        " coordinator, while UC-16 E10.2 sets the sequence aside in repair and tells her; the"
-        " task M-ERASE writes that record, which Q3 of the contract gives"
-    ),
-}
 
 
 class _StepModule(Protocol):
@@ -128,7 +121,7 @@ class ReviewWorld:  # pylint: disable=too-many-instance-attributes  # One expert
         freya: The specialist of V13, once the flow names her.
         blank: The blank that the sweep shows now.
         seen: The people and vehicles that the last read of a sequence counted.
-        folder: The scenario's folder, which holds Media's world beside this one in E1.
+        folder: The scenario's folder, which holds Media's world beside this one in E1 and E10.
         stack: Closes the worlds that a step opens, at the scenario's end.
     """
 
@@ -847,8 +840,7 @@ def _refuse_other_flows(step: Step) -> None:
         pytest.skip.Exception: The flow is not one of this binding's.
     """
     if step.flow not in _MINE:
-        reason = _WAITING.get(step.flow, _STEPS_WAIT)
-        pytest.skip(f"{PENDING} UC-16 flow {step.flow}: {reason}")
+        pytest.skip(f"{PENDING} UC-16 flow {step.flow}: {_STEPS_WAIT}")
 
 
 open_world = ReviewWorld.open

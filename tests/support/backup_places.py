@@ -329,6 +329,20 @@ class FakeMediaCloud:
         if not self.answers or self.fails_listing:
             message = "the cloud store does not answer"
             raise ConnectionError(message)
+        return self._files_in(folder)
+
+    def sha256_of(self, folder: FolderKind, name: str) -> str | None:
+        """Give the SHA-256 of the file at a name of a folder, or None when none lies there.
+
+        Raises:
+            ConnectionError: The cloud store does not answer.
+        """
+        if not self.answers:
+            message = "the cloud store does not answer"
+            raise ConnectionError(message)
+        return {found.name: found.sha256 for found in self._files_in(folder)}.get(name)
+
+    def _files_in(self, folder: FolderKind) -> list[StoredFile]:
         found = [
             StoredFile(self._name_of(medium), hashlib.sha256(content).hexdigest())
             for (medium, where), content in self.restored.items()

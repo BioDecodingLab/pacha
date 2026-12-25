@@ -8,6 +8,7 @@ test keep the order in which it makes them (D-371).
 """
 
 import datetime as dt
+import hashlib
 import uuid
 from dataclasses import dataclass, field
 from typing import Final
@@ -15,36 +16,56 @@ from typing import Final
 from pydantic import JsonValue
 
 from pacha.shared_kernel.enumerations import FileState
-from pacha.shared_kernel.identifiers import MediaId, PersonId, SequenceId
+from pacha.shared_kernel.file_standing import NamedAct
+from pacha.shared_kernel.files import to_column
+from pacha.shared_kernel.identifiers import CardId, MediaId, PersonId, SequenceId
 from pacha.shared_kernel.records import Record, make_record
 from pacha.shared_kernel.services import TrustedClock
 from tests.support.annotation import KEY, PartitionWorld
 
 _COORDINATOR: Final = PersonId(uuid.UUID(int=41))
+_CARD: Final = CardId(uuid.UUID(int=42))
 _MINUTE: Final = dt.timedelta(minutes=1)
 
 
 def medium_record(
-    clock: TrustedClock, medium: MediaId, sequence: SequenceId, state: FileState
+    clock: TrustedClock,
+    medium: MediaId,
+    sequence: SequenceId,
+    state: FileState,
+    act: NamedAct | None = None,
 ) -> Record:
-    """Make the CardMedium record of a medium's sequence and file state, at the clock's time.
+    """Make the CardMedium record of an act that gives a medium's file a state, now.
 
     Args:
-        clock: The trusted clock that gives the record its time.
+        clock: The trusted clock that gives the record and the state their time.
         medium: The medium.
         sequence: Its sequence.
         state: The state of its file.
+        act: The act that names itself in the record, such as a repair, if any.
 
     Returns:
         The record, without a verdict.
     """
-    body: dict[str, JsonValue] = {
+    now = str(to_column(clock.now()))
+    body = _medium_body(medium, sequence, state, since=now)
+    if act is not None:
+        body |= {"act": act.value, "media": str(medium), "since": now}
+    return _made(clock, "CardMedium", body)
+
+
+def _medium_body(
+    medium: MediaId, sequence: SequenceId, state: FileState, *, since: str | None
+) -> dict[str, JsonValue]:
+    return {
         "id": str(medium),
         "sequence": str(sequence),
+        "card": str(_CARD),
+        "fingerprint": hashlib.sha256(medium.bytes).hexdigest(),
         "file_state": state.value,
+        "file_state_since": since,
         "file_name": "IMG_0001.JPG",
     }
-    return _made(clock, "CardMedium", body)
 
 
 def _made(clock: TrustedClock, record_type: str, body: dict[str, JsonValue]) -> Record:
@@ -92,6 +113,53 @@ class MediaFacts:
             The record, without a verdict.
         """
         made = medium_record(self.world.clock, medium, sequence, state)
+        self.world.clock.advance(_MINUTE)
+        return made
+
+    def named(
+        self, medium: MediaId, sequence: SequenceId, state: FileState, act: NamedAct
+    ) -> Record:
+        """Make the CardMedium record of an act that names itself, such as a repair.
+
+        Args:
+            medium: The medium.
+            sequence: Its sequence.
+            state: The state that the record gives its file.
+            act: The act.
+
+        Returns:
+            The record, without a verdict.
+        """
+        made = medium_record(self.world.clock, medium, sequence, state, act)
+        self.world.clock.advance(_MINUTE)
+        return made
+
+    def copy_of(self, record: Record) -> Record:
+        """Make a later record that repeats what another gave its medium, as a move writes it.
+
+        Args:
+            record: The CardMedium record whose state the writer last saw.
+
+        Returns:
+            The record, without a verdict.
+        """
+        body = {key: value for key, value in record.body.items() if key != "act"}
+        made = _made(self.world.clock, "CardMedium", body)
+        self.world.clock.advance(_MINUTE)
+        return made
+
+    def whole(self, medium: MediaId, sequence: SequenceId) -> Record:
+        """Make the record by which the grouping places a medium whose file is whole.
+
+        Args:
+            medium: The medium.
+            sequence: The sequence that it joins.
+
+        Returns:
+            The record, which gives no time of a change, without a verdict.
+        """
+        body = _medium_body(medium, sequence, FileState.AVAILABLE, since=None)
+        made = _made(self.world.clock, "CardMedium", body)
         self.world.clock.advance(_MINUTE)
         return made
 

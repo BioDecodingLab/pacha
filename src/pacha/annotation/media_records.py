@@ -4,11 +4,12 @@ Nobody answers from damaged media (D-301). Media writes two record types that ch
 batch offers, and Annotation reacts to each (D-1056):
 
 - A ``CardMedium`` record gives one medium's file state. A medium whose file is unreadable puts
-  its sequence in repair. The sequence stays in its batches, but nobody's work counts it until
-  no medium of it is unreadable; its return time then lets the next sequence shown place it at
-  the end of an open batch. ``send_sequence_to_repair`` and ``send_track_to_repair`` make a file
-  unreadable, ``restore_from_backup`` makes it available, and ``mark_medium_lost`` marks it lost,
-  so its sequence is answered from the media that remain (D-302).
+  its sequence in repair, and so does a repair that names a medium in «Papelera» or erased. The
+  sequence stays in its batches, but nobody's work counts it while it waits for such a medium; its
+  return time then lets the next sequence shown place it at the end of an open batch.
+  ``restore_from_backup`` and ``change_file_state`` bring a file back. ``mark_medium_lost`` marks
+  a damaged file lost, or decides on a gone file as on a lost one, so the sequence is answered
+  from the media that remain (UC-16 E10, UC-48 E8; D-302).
 - A ``Sequence`` record whose flag ``withdrawn`` is 1 withdraws its sequence from annotation,
   after a lost medium or once every medium of it is in «Papelera» or erased
   (``remove_sequence_from_batch``). The sequence leaves every batch that holds it, and a batch
@@ -28,16 +29,23 @@ import datetime as dt
 import json
 import sqlite3
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Final, Literal
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
 
 from pacha.shared_kernel.enumerations import FileState, MembershipEnd
+from pacha.shared_kernel.file_standing import (
+    REPAIRS,
+    FileChange,
+    FileStanding,
+    NamedAct,
+    change_in,
+)
 from pacha.shared_kernel.files import OwnFile, to_column
-from pacha.shared_kernel.identifiers import MediaId, SequenceId
+from pacha.shared_kernel.identifiers import CardId, MediaId, SequenceId
 from pacha.shared_kernel.records import Record, Verdict
-from pacha.shared_kernel.values import ArrivalKey
+from pacha.shared_kernel.values import ArrivalKey, Fingerprint
 
 CARD_MEDIUM: Final = "CardMedium"
 """The record type by which Media writes one medium of a card, its file state included."""
@@ -69,11 +77,14 @@ _CLOSE_HELD_FIELDS: Final = (
 )
 
 # Every record of every medium that a sequence ever held, by time and then by identifier, the
-# order in which D-371 and D-1091 place two acts. The text of to_column orders like the instants.
+# order in which D-371 and D-1091 place two acts. Within one instant the recording of a file comes
+# before any act on it, as in Media's walk (GF9 in docs/design/media.md). The text of to_column
+# orders like the instants.
 _MEDIA_RECORDS_OF: Final = (
-    "SELECT medium, sequence, file_state, recorded_at FROM medium_file_state"
+    "SELECT medium, sequence, file_state, recorded_at, changed_at, act, is_import"
+    " FROM medium_file_state"
     " WHERE medium IN (SELECT medium FROM medium_file_state WHERE sequence = ?)"
-    " ORDER BY recorded_at, record"
+    " ORDER BY recorded_at, is_import DESC, record"
 )
 
 
@@ -88,7 +99,12 @@ class _MediumBody(_Body):
 
     id: MediaId
     sequence: SequenceId
+    card: CardId
+    fingerprint: Fingerprint
     file_state: FileState
+    file_state_since: AwareDatetime | None = None
+    act: NamedAct | None = None
+    since: AwareDatetime | None = None
 
 
 class _SequenceBody(_Body):
@@ -123,7 +139,7 @@ class RepairState:
     """Whether a sequence is in repair now, and when its last repair ended (D-301).
 
     Attributes:
-        in_repair: Whether a medium of the sequence is unreadable now.
+        in_repair: Whether the sequence waits now for a medium that is unreadable or gone.
         returned_at: The time of the record that ended its last repair, or None when it never
             left repair.
     """
@@ -134,11 +150,12 @@ class RepairState:
     def after(self, *, in_repair: bool, at: dt.datetime) -> "RepairState":
         """Give the state that follows a record made at a given time.
 
-        A sequence returns from repair when its last unreadable medium opens again, is marked
-        lost or leaves it, and the record that does so gives the time of the return.
+        A sequence returns from repair when the last medium that it waits for opens again, is
+        marked lost, is decided on as a lost one or leaves it, and the record that does so gives
+        the time of the return.
 
         Args:
-            in_repair: Whether a medium of the sequence is unreadable after the record.
+            in_repair: Whether the sequence waits for a medium after the record.
             at: The record's trusted time (D-371).
 
         Returns:
@@ -159,12 +176,46 @@ def _repair_of(connection: sqlite3.Connection, sequence: SequenceId) -> RepairSt
     return RepairState(in_repair=bool(row[0]), returned_at=returned)
 
 
+@dataclass(frozen=True, slots=True)
+class _WaitingMedium:
+    """A medium's file and whether its sequence waits for it, after some of its records.
+
+    Attributes:
+        standing: The state of its file, by the rule that Media follows too.
+        waits: Whether nobody can answer the sequence until the coordinator acts on the file.
+    """
+
+    standing: FileStanding = field(default_factory=FileStanding)
+    waits: bool = False
+
+    def after(self, change: FileChange) -> "_WaitingMedium":
+        """Give the medium that follows one more record.
+
+        A sequence waits for an unreadable file. It waits for a file that is gone only once a
+        repair named the file, since until then nobody met its mark, and it stops waiting when
+        the coordinator decides on the file as on a lost one (UC-16 E10.2, UC-48 E8.3; D-302).
+
+        Args:
+            change: What the record says of the file.
+
+        Returns:
+            The medium after the record.
+        """
+        standing = self.standing.after(change)
+        if standing.is_gone:
+            named = self.waits or change.act in REPAIRS
+            return _WaitingMedium(standing, waits=named and not standing.left_out)
+        return _WaitingMedium(standing, waits=standing.state is FileState.UNREADABLE)
+
+
 def _derived_repair(connection: sqlite3.Connection, sequence: SequenceId) -> RepairState:
     """Walk the records of every medium that the sequence ever held, in time order.
 
-    Each record gives its medium a sequence and a file state from its time until the medium's
-    next record. The sequence is in repair while a medium that it holds is unreadable, and the
-    record after which none is gives the time of its return.
+    Each record gives its medium a sequence from its time until the medium's next record, and may
+    change its file. A record that only repeats a state has no time of a change, so it moves
+    the medium and leaves its file as it was. The sequence is in repair while it waits for a
+    medium that it holds, and the record after which it waits for none gives the time of its
+    return.
 
     Args:
         connection: The connection to Annotation's own file.
@@ -173,16 +224,29 @@ def _derived_repair(connection: sqlite3.Connection, sequence: SequenceId) -> Rep
     Returns:
         The sequence's repair after the last record.
     """
-    state, unreadable = RepairState(), set[str]()
-    for medium, held_by, file_state, recorded_at in connection.execute(
+    state, awaited = RepairState(), set[str]()
+    media: dict[str, _WaitingMedium] = {}
+    for medium, held_by, file_state, recorded_at, changed_at, act, is_import in connection.execute(
         _MEDIA_RECORDS_OF, (str(sequence),)
     ):
-        if held_by == str(sequence) and file_state == FileState.UNREADABLE.value:
-            unreadable.add(str(medium))
+        media.setdefault(medium, _WaitingMedium())
+        if changed_at is not None:
+            change = FileChange(
+                state=FileState(file_state),
+                reason=None,
+                # Annotation shows no time of a file's state, so its table keeps none.
+                since=None,
+                at=dt.datetime.fromisoformat(str(changed_at)),
+                act=None if act is None else NamedAct(act),
+                is_import=bool(is_import),
+            )
+            media[medium] = media[medium].after(change)
+        if held_by == str(sequence) and media[medium].waits:
+            awaited.add(medium)
         else:
-            unreadable.discard(str(medium))
+            awaited.discard(medium)
         at = dt.datetime.fromisoformat(str(recorded_at))
-        state = state.after(in_repair=bool(unreadable), at=at)
+        state = state.after(in_repair=bool(awaited), at=at)
     return state
 
 
@@ -212,8 +276,8 @@ class MediumRepairHandler:
     A record made later may arrive first, since each computer sends its record files on its
     own, and a record made during an outage waits on its computer (D-370). The handler therefore
     keeps every record and derives a sequence's repair from their times, never from their
-    arrival. Every computer then ends with the same rows, and Media's read model, which keeps a
-    medium's latest record by time, agrees with them (D-371, D-694).
+    arrival. Every computer then ends with the same rows, and Media's read model, which walks the
+    changes of each file by the same rule, agrees with them (D-371, D-694).
     """
 
     def __init__(self, own: OwnFile) -> None:
@@ -234,16 +298,22 @@ class MediumRepairHandler:
         body = _read(_MediumBody, record, arrival)
         if body is None:
             return
-        # A record handed again finds its row kept, so the derivation below changes nothing.
+        # A record handed again finds its row kept, so the derivation below changes nothing. The
+        # kernel tells a change of the file from a copy, so Media and this walk agree on it.
+        change = change_in(record)
         self._connection.execute(
             "INSERT OR IGNORE INTO medium_file_state"
-            " (record, medium, sequence, file_state, recorded_at) VALUES (?, ?, ?, ?, ?)",
+            " (record, medium, sequence, file_state, recorded_at, changed_at, act, is_import)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 str(record.identifier),
                 str(body.id),
                 str(body.sequence),
                 body.file_state.value,
                 to_column(record.time),
+                None if change is None else to_column(change.at),
+                None if body.act is None else body.act.value,
+                int(change is not None and change.is_import),
             ),
         )
         # A record changes its medium's state until the medium's next record, so every sequence

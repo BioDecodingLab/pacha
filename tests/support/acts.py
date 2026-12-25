@@ -47,6 +47,7 @@ from pacha.shared_kernel.enumerations import (
     ThreatCategory,
     ThreatList,
 )
+from pacha.shared_kernel.file_standing import NamedAct
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BatchId,
@@ -129,7 +130,7 @@ class Act:
         return put(author, self.kind, self.body(author.author), superseded_record=replaced)
 
 
-def _photo_rows() -> tuple[CardMediumRow, MediaRow]:
+def photo_rows() -> tuple[CardMediumRow, MediaRow]:
     deployment = DeploymentId(uuid.uuid4())
     card = media.Card.create(
         "CAM03_R1",
@@ -159,11 +160,19 @@ def _photo_rows() -> tuple[CardMediumRow, MediaRow]:
 
 
 def _repair(operation: str) -> Callable[[PersonId], Body]:
-    return lambda _author: media_records.repair_body(*_photo_rows(), operation, START)
+    # An altered program may name any act, so the body takes a text that no command writes.
+    body = media_records.repair_body(*photo_rows(), NamedAct.SEQUENCE_TO_REPAIR, START)
+    return lambda _author: {**body, "act": operation}
 
 
-def _lose_photo(_author: PersonId) -> Body:
-    return media_records.medium_body(*_photo_rows(), {"file_state": FileState.LOST.value})
+def _decide_on_binned_photo(_author: PersonId) -> Body:
+    medium, row = photo_rows()
+    row.file_state = FileState.IN_THE_RECYCLE_BIN.value
+    return media_records.gone_body(medium, row, NamedAct.DECIDED_AS_LOST, START)
+
+
+def _photo_in(state: FileState) -> Callable[[PersonId], Body]:
+    return lambda _author: media_records.medium_body(*photo_rows(), {"file_state": state.value})
 
 
 def _sequence(*, withdrawn: bool) -> Body:
@@ -345,7 +354,16 @@ ACTS: Final[Mapping[str, Act]] = MappingProxyType(
             "CardMedium", ("send_track_to_repair",), _repair("send_track_to_repair")
         ),
         "sends a photo to repair by no operation": Act("CardMedium", (), _repair("mark_lost")),
-        "marks a photo as lost": Act("CardMedium", ("mark_medium_lost",), _lose_photo),
+        "marks a photo as lost": Act(
+            "CardMedium", ("mark_medium_lost",), _photo_in(FileState.LOST)
+        ),
+        "decides on a photo in «Papelera» as on a lost one": Act(
+            "CardMedium", ("mark_medium_lost",), _decide_on_binned_photo
+        ),
+        "sends a photo to «Papelera»": Act(
+            "CardMedium", ("change_file_state",), _photo_in(FileState.IN_THE_RECYCLE_BIN)
+        ),
+        "erases a photo": Act("CardMedium", ("change_file_state",), _photo_in(FileState.ERASED)),
         "withdraws a sequence": Act(
             "Sequence",
             ("remove_sequence_from_batch", "mark_medium_lost"),

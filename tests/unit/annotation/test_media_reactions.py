@@ -28,6 +28,7 @@ from pacha.annotation.media_records import (
 from pacha.annotation.tables import open_own_file
 from pacha.media.records import TABLES_OF
 from pacha.shared_kernel.enumerations import FileState, MembershipEnd, Role
+from pacha.shared_kernel.file_standing import NamedAct
 from pacha.shared_kernel.files import OwnFile, database_digest, to_column
 from pacha.shared_kernel.identifiers import BatchId, MediaId, PersonId, SequenceId
 from pacha.shared_kernel.records import Record, Verdict
@@ -315,6 +316,58 @@ def test_an_older_record_of_a_medium_that_arrives_later_changes_nothing(stage: _
     assert stage.repair_row(sequence) == [(1, None)]
 
 
+def test_a_late_copy_of_the_damage_puts_no_sequence_back_in_repair(stage: _Stage) -> None:
+    offer = stage.scene.annotation_batch(sequences=1)
+    (sequence,) = offer.sequences
+    damage = stage.repair(sequence)
+    restore = stage.file_back(sequence, FileState.AVAILABLE)
+    # Greta's computer corrects the card's clock before the restore reaches it, so her record
+    # repeats the damage with the damage's own time (UC-14 E19).
+    copy = stage.media.copy_of(damage)
+
+    stage.arrive(damage, restore, copy)
+
+    assert stage.repair_row(sequence) == [(0, to_column(restore.time))]
+
+
+def test_a_sequence_that_waits_for_a_photo_waits_on_while_the_photo_is_in_papelera(
+    stage: _Stage,
+) -> None:
+    offer = stage.scene.annotation_batch(sequences=1)
+    (sequence,) = offer.sequences
+    medium = stage.media.medium_of(sequence)
+    stage.arrive(stage.repair(sequence))
+    stage.arrive(stage.media.medium(medium, sequence, FileState.IN_THE_RECYCLE_BIN))
+    waiting = stage.repair_row(sequence)
+    decision = stage.media.named(
+        medium, sequence, FileState.IN_THE_RECYCLE_BIN, NamedAct.DECIDED_AS_LOST
+    )
+
+    stage.arrive(decision)
+
+    # Nobody answers the sequence before the coordinator decides on it (UC-16 E10.2).
+    assert waiting == [(1, None)]
+    assert stage.repair_row(sequence) == [(0, to_column(decision.time))]
+
+
+def test_a_photo_back_from_papelera_ends_the_wait_of_its_sequence(stage: _Stage) -> None:
+    offer = stage.scene.annotation_batch(sequences=1)
+    (sequence,) = offer.sequences
+    medium = stage.media.medium_of(sequence)
+    binned = stage.media.medium(medium, sequence, FileState.IN_THE_RECYCLE_BIN)
+    repair = stage.media.named(
+        medium, sequence, FileState.IN_THE_RECYCLE_BIN, NamedAct.SEQUENCE_TO_REPAIR
+    )
+    stage.arrive(binned, repair)
+    waiting = stage.repair_row(sequence)
+    restored = stage.media.medium(medium, sequence, FileState.AVAILABLE)
+
+    stage.arrive(restored)
+
+    assert waiting == [(1, None)]
+    assert stage.repair_row(sequence) == [(0, to_column(restored.time))]
+
+
 def test_a_damaged_medium_moved_to_another_sequence_takes_the_repair_along(
     stage: _Stage,
 ) -> None:
@@ -409,6 +462,22 @@ def test_records_that_neither_damage_nor_withdraw_set_nothing_aside(stage: _Stag
     assert stage.held(offer.batch) == {str(sequence)}
 
 
+@pytest.mark.parametrize("lacking", ["card", "fingerprint"])
+def test_a_medium_without_the_keys_that_tell_a_copy_holds_no_later_record_back(
+    stage: _Stage, lacking: str
+) -> None:
+    # A record without a time is a copy or an import, which these two keys tell apart (D-370).
+    offer = stage.scene.annotation_batch(sequences=1)
+    (sequence,) = offer.sequences
+    whole = stage.media.whole(stage.media.medium_of(sequence), sequence)
+    body = {key: value for key, value in whole.body.items() if key != lacking}
+
+    stage.arrive(whole.model_copy(update={"body": body}), stage.repair(sequence))
+
+    assert stage.repair_row(sequence) == [(1, None)]
+    assert stage.world.rows("SELECT count(*) FROM medium_file_state") == [(1,)]
+
+
 def test_the_keys_that_annotation_reads_are_columns_of_medias_records() -> None:
     def columns(record_type: str, *names: str) -> set[str]:
         return {
@@ -418,11 +487,8 @@ def test_the_keys_that_annotation_reads_are_columns_of_medias_records() -> None:
             if isinstance(getattr(model, name, None), peewee.Field)
         }
 
-    assert columns("CardMedium", "id", "sequence", "file_state") == {
-        "id",
-        "sequence",
-        "file_state",
-    }
+    of_a_medium = {"id", "sequence", "card", "fingerprint", "file_state", "file_state_since"}
+    assert columns("CardMedium", *of_a_medium) == of_a_medium
     assert columns("Sequence", "id", "withdrawn") == {"id", "withdrawn"}
 
 

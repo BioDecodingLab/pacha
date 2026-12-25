@@ -498,6 +498,13 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             required("sequence", "TEXT", "SequenceId: its sequence by that record"),
             required("file_state", "TEXT", "FileState: its file by that record"),
             required("recorded_at", "TEXT", "DateTime (D-371): the record's time"),
+            # A record may only copy an older state of the file, so the time of the change, and
+            # not that of the record, places the change among the others (UC-16 E10). A record
+            # that only repeats a state changes nothing, so it has no such time (GF9 in
+            # docs/design/media.md).
+            optional("changed_at", "TEXT", "Optional[DateTime] (D-371): what places the change"),
+            optional("act", "TEXT", "Optional[NamedAct]: the act that names itself"),
+            flag("is_import", "bool: an import brought the file"),
         ),
         key=("record",),
         indexes=(("medium",), ("sequence",)),
@@ -609,7 +616,7 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         _MEDIA_FACTS,
         (
             required("sequence", "TEXT", "SequenceId"),
-            flag("in_repair", "bool: a medium of it is unreadable now"),
+            flag("in_repair", "bool: it waits for a medium now"),
             optional(
                 "returned_at",
                 "TEXT",

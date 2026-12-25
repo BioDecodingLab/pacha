@@ -24,7 +24,7 @@ from pacha.media.tables import (
     SequenceRow,
     VerifiedCopyRow,
 )
-from pacha.shared_kernel.dtos import RestoreRequest
+from pacha.shared_kernel.dtos import MediaSelection, RestoreRequest
 from pacha.shared_kernel.enumerations import FileState, FolderKind
 from pacha.shared_kernel.identifiers import BackupPlaceId, DeploymentId, MediaId, TaskId
 from pacha.shared_kernel.values import Fingerprint
@@ -47,6 +47,37 @@ def find_medium(medium: MediaId) -> tuple[CardMediumRow, MediaRow] | None:
     card_medium = CardMediumRow.get_or_none(CardMediumRow.id == str(medium))
     row = MediaRow.get_or_none(MediaRow.id == str(medium))
     return None if card_medium is None or row is None else (card_medium, row)
+
+
+def find_selected(selection: MediaSelection) -> list[tuple[CardMediumRow, MediaRow]]:
+    """Load the rows of the media that one act names: some media, a card or a deployment.
+
+    Read it inside ``own.bound()``.
+
+    Args:
+        selection: The media of the act.
+
+    Returns:
+        The two rows of each medium, in the order of their identifiers; an empty list when the
+        selection names a medium that no card brought, since the act then changes nothing.
+    """
+    if selection.media is not None:
+        found = [find_medium(medium) for medium in sorted(selection.media, key=str)]
+        known = [rows for rows in found if rows is not None]
+        return known if len(known) == len(found) else []
+    wanted = (
+        CardMediumRow.card == str(selection.card)
+        if selection.card is not None
+        else CardMediumRow.deployment == str(selection.deployment)
+    )
+    media = CardMediumRow.select().where(wanted).order_by(CardMediumRow.id)
+    rows = MediaRow.select().where(
+        MediaRow.id.in_(CardMediumRow.select(CardMediumRow.id).where(wanted))
+    )
+    # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+    by_medium = {row.id: row for row in rows}
+    # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+    return [(card_medium, by_medium[card_medium.id]) for card_medium in media]
 
 
 def sequence_file_states(sequence: str) -> list[FileState]:

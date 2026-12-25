@@ -14,12 +14,12 @@ from tests.contract_bindings.media.repair_scene import (
     SECOND,
     fails,
     is_gone,
+    names_gone_medium,
     open_scene,
     spoil,
 )
 from tests.contracts.operations.contract import Call, Clause
 from tests.support.restores import RestoreScene
-from tests.support.waiting_clause import WaitingArguments
 
 TRACK = TrackId(uuid.UUID(int=77))
 """The track of the animal that the view shows, an invented one."""
@@ -34,8 +34,7 @@ class ViewWorld:
 
     def arrange(self, clause: Clause) -> Call:
         """Break the view, or erase it for Q3, then give the call."""
-        waits = clause.identifier == "Q3"
-        if waits:
+        if clause.identifier == "Q3":
             self.scene.set_state(SECOND, FileState.ERASED, "foto antigua")
         else:
             spoil(self.scene, SECOND)
@@ -46,12 +45,7 @@ class ViewWorld:
             "medium": self.scene.medium(SECOND),
             "unsaved_choice": None,
         }
-        return Call(
-            world.service,
-            WaitingArguments(arguments, "Q3 of send_track_to_repair", "M-ERASE")
-            if waits
-            else arguments,
-        )
+        return Call(world.service, arguments)
 
     def meets(self, precondition: Clause, call: Call) -> bool:
         """Read P1 to P5: the member, the track, the view, the choice and a view that fails."""
@@ -65,7 +59,7 @@ class ViewWorld:
         }[precondition.identifier]
 
     def holds(self, clause: Clause, call: Call, result: object) -> bool:
-        """Read Q1 and Q2: the view is unreadable since the time of the call."""
+        """Read Q1 to Q3: the view is unreadable since the time of the call."""
         del call
         row = self.scene.row(SECOND)
         now = to_column(self.scene.world.shell.clock.now())
@@ -74,6 +68,8 @@ class ViewWorld:
             and {
                 "Q1": row.file_state == FileState.UNREADABLE.value,
                 "Q2": row.file_state_since == now,
+                "Q3": row.file_state == FileState.ERASED.value
+                and names_gone_medium(self.scene, SECOND, "send_track_to_repair"),
             }[clause.identifier]
         )
 

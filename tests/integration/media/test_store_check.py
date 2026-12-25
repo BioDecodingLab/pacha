@@ -26,11 +26,13 @@ from pacha.media.store_rules import StoreProblem
 from pacha.shared_kernel.enumerations import FileState, FolderKind, Role
 from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import SequenceId
+from pacha.shared_kernel.records import Record, make_record
 from pacha.shared_kernel.work import ThreadApart
 from tests.support.bus import arrival
+from tests.support.media_upload import DeferredApart, InlineApart
 from tests.support.media_world import FakeOutbox
 from tests.support.restores import GPS_PHOTO, RestoreScene, restore_scene_in
-from tests.support.store_check import COORDINATORS, SHARED, StoreScene, name_in_store
+from tests.support.store_check import COORDINATORS, OTHER_KEY, SHARED, StoreScene, name_in_store
 
 PLAIN = "IMG_0002.JPG"
 AVAILABLE = FileState.AVAILABLE
@@ -275,10 +277,8 @@ def test_a_retained_medium_in_the_coordinators_folder_is_not_missing(
     assert scene.findings() == []
 
 
-def test_an_erased_medium_that_returns_is_deleted_at_once_and_reported(
-    scene: StoreScene, restore: RestoreScene
-) -> None:
-    restore.set_state(PLAIN, FileState.ERASED, "the photographed person asked for it")
+def test_an_erased_medium_that_returns_is_deleted_at_once_and_reported(scene: StoreScene) -> None:
+    scene.return_erased(PLAIN)
     medium = scene.medium(PLAIN)
     before = _records_made(scene)
 
@@ -292,10 +292,8 @@ def test_an_erased_medium_that_returns_is_deleted_at_once_and_reported(
     assert _records_made(scene) == before
 
 
-def test_the_report_of_a_deleted_file_stays_for_the_coordinators(
-    scene: StoreScene, restore: RestoreScene
-) -> None:
-    restore.set_state(PLAIN, FileState.ERASED)
+def test_the_report_of_a_deleted_file_stays_for_the_coordinators(scene: StoreScene) -> None:
+    scene.return_erased(PLAIN)
     scene.run()
 
     scene.run()
@@ -304,9 +302,9 @@ def test_the_report_of_a_deleted_file_stays_for_the_coordinators(
 
 
 def test_a_store_that_refuses_the_deletion_keeps_the_file_for_the_next_run(
-    scene: StoreScene, restore: RestoreScene
+    scene: StoreScene,
 ) -> None:
-    restore.set_state(PLAIN, FileState.ERASED)
+    scene.return_erased(PLAIN)
     scene.world.cloud.refuses_deletes = True
     scene.run()
     assert (scene.medium(PLAIN), SHARED) in scene.world.cloud.restored
@@ -383,6 +381,30 @@ class _HandsBack:
 
     def hand_back_conclusion(self, step: Callable[[], None]) -> None:
         self.steps.append(step)
+
+
+def test_the_check_apart_deletes_an_erased_file_that_came_back(scene: StoreScene) -> None:
+    scene.return_erased(PLAIN)
+
+    assert scene.check.start(InlineApart())
+
+    assert scene.world.cloud.deleted == [(SHARED, name_in_store(scene, PLAIN))]
+
+
+def test_a_file_that_replaced_the_returned_one_while_the_store_was_listed_stays(
+    scene: StoreScene,
+) -> None:
+    # A listing takes minutes, and an upload may meanwhile put the file of another photo with the
+    # same path there, as a second card folder of one name brings it (SC22).
+    scene.return_erased(PLAIN)
+    apart = DeferredApart()
+    assert scene.check.start(apart)
+    scene.spoil(PLAIN)
+
+    apart.run_waiting()
+
+    assert scene.world.cloud.deleted == []
+    assert (scene.medium(PLAIN), SHARED) in scene.world.cloud.restored
 
 
 def test_the_check_apart_only_lists_the_store_and_hands_back_every_write(
@@ -503,8 +525,7 @@ def test_a_record_that_carries_the_state_before_the_mark_leaves_the_mark(
     assert scene.world.media_by_name()[PLAIN].file_state_since == found_at
     scene.world.cloud.restored[scene.medium(PLAIN), SHARED] = scene.files[PLAIN]
     scene.run()
-    assert scene.state(PLAIN) is AVAILABLE
-    assert scene.reason(PLAIN) == "kept by a later record"
+    assert (scene.state(PLAIN), scene.reason(PLAIN)) == (AVAILABLE, None)
 
 
 def test_a_record_that_changes_the_state_ends_the_mark(
@@ -580,8 +601,14 @@ class _WithoutTheCoordinatorsFolder:
             raise PermissionError(message)
         return self._listing.listing(folder)
 
+    def sha256_of(self, folder: FolderKind, name: str) -> str | None:
+        return self._listing.sha256_of(folder, name)
+
     def delete_file(self, folder: FolderKind, name: str) -> None:
         self._listing.delete_file(folder, name)
+
+    def reachable(self) -> bool:
+        return self._listing.reachable()
 
 
 def test_a_coordinators_folder_that_this_computer_does_not_reach_is_left_unread(
@@ -612,10 +639,8 @@ def test_a_listing_that_fails_while_the_store_answers_marks_nothing(scene: Store
     assert {scene.state(name) for name in scene.files} == {AVAILABLE}
 
 
-def test_the_finding_of_a_deleted_file_says_that_the_check_deleted_it(
-    scene: StoreScene, restore: RestoreScene
-) -> None:
-    restore.set_state(PLAIN, FileState.ERASED)
+def test_the_finding_of_a_deleted_file_says_that_the_check_deleted_it(scene: StoreScene) -> None:
+    scene.return_erased(PLAIN)
 
     scene.run()
 
@@ -623,9 +648,9 @@ def test_the_finding_of_a_deleted_file_says_that_the_check_deleted_it(
 
 
 def test_the_finding_of_a_file_that_the_store_refused_to_delete_says_that_it_stays(
-    scene: StoreScene, restore: RestoreScene
+    scene: StoreScene,
 ) -> None:
-    restore.set_state(PLAIN, FileState.ERASED)
+    scene.return_erased(PLAIN)
     scene.world.cloud.refuses_deletes = True
 
     scene.run()
@@ -634,11 +659,11 @@ def test_the_finding_of_a_file_that_the_store_refused_to_delete_says_that_it_sta
 
 
 def test_the_finding_of_a_deleted_file_keeps_that_the_check_deleted_it_at_a_later_run(
-    scene: StoreScene, restore: RestoreScene
+    scene: StoreScene,
 ) -> None:
-    restore.set_state(PLAIN, FileState.ERASED)
+    scene.return_erased(PLAIN)
     scene.run()
-    scene.world.cloud.restored[scene.medium(PLAIN), SHARED] = scene.files[PLAIN]
+    scene.put_back(PLAIN)
     scene.world.cloud.refuses_deletes = True
 
     scene.run()
@@ -688,7 +713,9 @@ def test_a_marked_medium_in_the_recycle_bin_gets_its_state_reason_and_time_back(
     kept = (before.file_state, before.file_state_reason, before.file_state_since)
     scene.spoil(PLAIN)
     scene.run()
-    assert scene.state(PLAIN) is UNVERIFIED
+    # The finding stands, and the row still says «Papelera», so no member sees the file (D-1012).
+    assert scene.state(PLAIN) is FileState.IN_THE_RECYCLE_BIN
+    assert scene.finding_of(str(scene.medium(PLAIN))).problem == StoreProblem.ALTERED.value
     scene.world.cloud.restored[scene.medium(PLAIN), SHARED] = scene.files[PLAIN]
 
     scene.run()
@@ -722,18 +749,15 @@ def test_a_restore_record_ends_a_mark_whose_state_never_had_a_time(
 def test_a_record_that_gives_the_kept_state_again_ends_the_mark_only_at_a_later_time(
     scene: StoreScene, restore: RestoreScene, minutes_after: int, *, ends: bool
 ) -> None:
-    restore.set_state(PLAIN, FileState.IN_THE_RECYCLE_BIN, "a coordinator binned it")
+    restore.set_state(PLAIN, AVAILABLE)
     scene.spoil(PLAIN)
     scene.run()
 
     since = _minutes_from_found_at(scene, PLAIN, minutes_after)
 
-    restore.append(
-        "CardMedium",
-        _body_with(scene, PLAIN, FileState.IN_THE_RECYCLE_BIN, "a coordinator binned it", since),
-    )
+    restore.append("CardMedium", _body_with(scene, PLAIN, AVAILABLE, None, since))
 
-    assert (scene.state(PLAIN) is FileState.IN_THE_RECYCLE_BIN) is ends
+    assert (scene.state(PLAIN) is AVAILABLE) is ends
     assert (scene.findings() == []) is ends
 
 
@@ -760,7 +784,7 @@ def test_a_record_that_leaves_the_mark_gives_the_state_that_the_lift_returns(
     restore.set_state(PLAIN, FileState.IN_THE_RECYCLE_BIN, "a coordinator binned it")
     scene.spoil(PLAIN)
     scene.run()
-    since = _minutes_from_kept_time(scene, PLAIN, -1)
+    since = _minutes_from_kept_time(scene, PLAIN, 0)
     restore.append(
         "CardMedium", _body_with(scene, PLAIN, FileState.RETAINED, "a coordinator kept it", since)
     )
@@ -773,29 +797,71 @@ def test_a_record_that_leaves_the_mark_gives_the_state_that_the_lift_returns(
     assert (after.file_state, after.file_state_reason, after.file_state_since) == (
         FileState.RETAINED.value,
         "a coordinator kept it",
-        since,
+        to_column(dt.datetime.fromisoformat(since)),
     )
     assert scene.findings() == []
 
 
-def test_a_stale_record_lowers_the_kept_time_and_leaves_the_time_of_the_finding(
+def test_a_stale_record_leaves_the_kept_state_and_the_time_of_the_finding(
     scene: StoreScene, restore: RestoreScene
 ) -> None:
     restore.set_state(PLAIN, AVAILABLE)
     scene.spoil(PLAIN)
     scene.run()
     key = str(scene.medium(PLAIN))
-    found_at = scene.finding_of(key).found_at
+    found_at, kept_since = scene.finding_of(key).found_at, scene.finding_of(key).kept_since
     stale = _minutes_from_kept_time(scene, PLAIN, -24 * 60)
 
-    restore.append("CardMedium", _body_with(scene, PLAIN, AVAILABLE, None, stale))
+    restore.append("CardMedium", _body_with(scene, PLAIN, FileState.LOST, "stale", stale))
 
-    assert scene.finding_of(key).kept_since == stale
+    assert scene.finding_of(key).kept_since == kept_since
+    assert scene.finding_of(key).kept_state == AVAILABLE.value
     scene.run()
     assert scene.finding_of(key).found_at == found_at
     restore.append("CardMedium", _body_with(scene, PLAIN, AVAILABLE, None, found_at))
     assert scene.state(PLAIN) is UNVERIFIED
     assert scene.finding_of(key).kept_since == found_at
+
+
+def test_an_older_act_that_arrives_after_a_later_record_keeps_the_mark(
+    scene: StoreScene, restore: RestoreScene
+) -> None:
+    # An annotator sent the sequence to repair during an outage, and her record arrives last.
+    since = scene.world.shell.clock.now()
+    repair = _record_with(
+        scene, _body_with(scene, PLAIN, FileState.UNREADABLE, None, str(to_column(since)))
+    )
+    scene.world.shell.later()
+    restore.append("CardMedium", _body_again(scene, PLAIN))
+    scene.spoil(PLAIN)
+    scene.run()
+
+    scene.world.outbox.append(repair)
+
+    finding = scene.finding_of(str(scene.medium(PLAIN)))
+    assert (scene.state(PLAIN), scene.reason(PLAIN)) == (UNVERIFIED, StoreProblem.ALTERED.value)
+    assert finding.kept_state == FileState.UNREADABLE.value
+
+
+def test_an_erasure_ends_the_mark_that_a_check_set_after_the_act_and_nobody_is_told(
+    scene: StoreScene,
+) -> None:
+    # Another computer erased the photo and removed its file, and this computer's check met the
+    # missing file before the next exchange brought the act (UC-10 V7.2).
+    since = str(to_column(scene.world.shell.clock.now()))
+    erasure = _record_with(scene, _body_with(scene, PLAIN, FileState.ERASED, "asked for", since))
+    scene.world.shell.later()
+    scene.take_files(PLAIN)
+    scene.run()
+    marked = scene.state(PLAIN)
+
+    scene.world.outbox.append(erasure)
+    arrived = scene.state(PLAIN), scene.findings()
+    scene.run()
+
+    assert marked is UNVERIFIED
+    assert arrived == (scene.state(PLAIN), scene.findings()) == (FileState.ERASED, [])
+    assert scene.notices.told == []
 
 
 @pytest.mark.parametrize(
@@ -835,7 +901,9 @@ def test_a_replay_of_the_records_leaves_each_mark_as_it_found_it(
     _replay_every_record(scene)
 
     assert _marked(scene) == marked
-    assert marked[0] == (UNVERIFIED.value, StoreProblem.ALTERED.value)
+    binned = bool(history) and history[-1][0] is FileState.IN_THE_RECYCLE_BIN
+    mark = (UNVERIFIED.value, StoreProblem.ALTERED.value)
+    assert marked[0] == ((history[-1][0].value, history[-1][1]) if binned else mark)
 
 
 def _marked(scene: StoreScene) -> tuple[tuple[str, str | None], tuple[str | None, ...]]:
@@ -886,6 +954,19 @@ def _body_with(
         return records.medium_body(*found, changes)
 
 
+def _record_with(scene: StoreScene, body: dict[str, JsonValue]) -> Record:
+    """Make a medium's record at the clock's present time, which reaches Media only later."""
+    return make_record(
+        scene.world.shell.clock,
+        record_type="CardMedium",
+        version=records.RECORD_VERSION,
+        author=scene.world.coordinator,
+        key=OTHER_KEY,
+        body=body,
+        superseded_record=scene.world.outbox.appended[-1].identifier,
+    )
+
+
 def _minutes_from_found_at(scene: StoreScene, name: str, minutes: int) -> str:
     """Give a time some minutes from the time at which the check found the mark."""
     found_at = scene.finding_of(str(scene.medium(name))).found_at
@@ -906,7 +987,7 @@ def _body_again(scene: StoreScene, name: str) -> dict[str, JsonValue]:
         assert found is not None  # nosec B101 # The scene imported the card.
         changes: dict[str, JsonValue] = {
             "file_state": AVAILABLE.value,
-            "file_state_reason": "kept by a later record",
+            "file_state_reason": None,
             "file_state_since": None,
         }
         return records.medium_body(*found, changes)
