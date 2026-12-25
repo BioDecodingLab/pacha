@@ -372,6 +372,25 @@ def test_an_animal_that_she_answered_is_not_offered_again(scene: IdentifyingScen
     assert service.get_next_animal_to_identify(expert) is None
 
 
+@pytest.mark.parametrize(
+    ("beside", "offered"),
+    [(Role.EXPERT, False), (Role.SPECIALIST, True)],
+    ids=["another expert is active", "she is the only expert"],
+)
+def test_an_animal_whose_answers_she_showed_is_offered_only_while_no_other_expert_is_active(
+    scene: IdentifyingScene, beside: Role, *, offered: bool
+) -> None:
+    scene.person("Dana", beside)
+    service, expert = scene.scene.world.service, scene.scene.expert
+    first = service.get_next_animal_to_identify(expert)
+    assert first is not None
+    service.open_field_answers(expert, {first.field})
+
+    found = service.get_next_animal_to_identify(expert)
+
+    assert (found is not None) is offered
+
+
 def test_an_animal_whose_species_is_open_is_not_offered(scene: IdentifyingScene) -> None:
     scene.scene.reopen_species(scene.scene.track)
 

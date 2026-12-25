@@ -25,11 +25,13 @@ from pacha.shared_kernel.enumerations import (
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BatchId,
+    FieldOfASequenceId,
     ObservationFieldId,
     PersonId,
     SequenceId,
 )
 from tests.support.assign_queries import AssignScene, seed_vote
+from tests.support.consensus import queue_as_disagreeing
 
 
 @pytest.fixture(name="scene")
@@ -193,6 +195,10 @@ def test_an_annotators_answer_fills_no_place_for_the_expert_answers_she_gave_els
 def test_an_expert_whose_answers_no_longer_stand_fills_no_place_by_answering(
     scene: AssignScene, ending: str
 ) -> None:
+    rows = scene.world.rows(
+        "SELECT id FROM field_of_a_sequence WHERE field = ?", str(scene.review.fields[0])
+    )
+    queue_as_disagreeing(scene.world, [FieldOfASequenceId(uuid.UUID(str(row))) for (row,) in rows])
     scene.expert_answers_the_review(scene.petra)
     if ending == "superseded":
         with scene.world.own.transaction() as connection:

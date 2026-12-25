@@ -47,6 +47,7 @@ from tests.support.bus import arrival, stamp_at
 from tests.support.consensus import (
     FoundedBatch,
     Voter,
+    draw_nothing,
     land_waiting,
     open_track,
     record_track,
@@ -448,6 +449,8 @@ def test_an_expert_takes_a_review_batch_whose_flagged_animals_wait_beside_a_fina
     with PartitionWorld.open(tmp_path / "world") as world:
         batch = FoundedBatch.found(world)
         final, *flagged = batch.with_more_animals(2)
+        # A Final animal that the random check drew would wait for her too.
+        draw_nothing(world)
         voters = [batch.take() for _ in range(5)]
         for voter in voters[:3]:
             final.answer(voter, "Animal", "Camina")

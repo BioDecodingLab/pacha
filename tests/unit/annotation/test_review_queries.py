@@ -237,16 +237,27 @@ def test_a_field_whose_answers_she_showed_as_a_coordinator_is_left_for_another_e
     queue: ReviewQueue,
 ) -> None:
     scene = queue.scene
-    with queue.world.own.transaction() as connection:
-        connection.execute(
-            "UPDATE field_of_a_sequence SET shown_by = ? WHERE id = ?",
-            (f'["{scene.expert}"]', str(scene.field)),
-        )
+    scene.another_expert()
+    queue.world.service.open_field_answers(scene.expert, {scene.field})
 
     shown = queue.world.service.get_next_doubtful_field(scene.expert, None, local_media_only=False)
 
     assert shown is not None
     assert shown.sequence == scene.offer.sequences[1]
+
+
+def test_the_only_active_expert_gets_back_a_field_whose_answers_she_showed_marked_not_blind(
+    queue: ReviewQueue,
+) -> None:
+    # The specialist beside her is no other expert (UC-16 E9.2).
+    scene = queue.scene
+    scene.another_expert(Role.SPECIALIST)
+    queue.world.service.open_field_answers(scene.expert, {scene.field})
+
+    shown = queue.world.service.get_next_doubtful_field(scene.expert, None, local_media_only=False)
+
+    assert shown is not None
+    assert [(each.field, each.not_blind) for each in shown.fields] == [(scene.field, True)]
 
 
 def test_a_field_that_no_queue_entry_waits_for_is_no_longer_doubtful(queue: ReviewQueue) -> None:

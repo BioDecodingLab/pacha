@@ -8,7 +8,7 @@ rule is a plain function that a test calls with plain values (C9 of D-1066).
 """
 
 import datetime as dt
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
@@ -134,33 +134,53 @@ class MessageRow:  # pylint: disable=too-many-instance-attributes  # One row of 
     instant: dt.timedelta | None
 
 
-def left_for_her(
-    rows: Iterable[HeldRow], *, holds_here: Callable[[SequenceId], bool] | None
-) -> list[HeldRow]:
-    """Keep the rows that still wait for her answer, blind.
+def is_only_expert_among(person: PersonId, experts: Collection[PersonId]) -> bool:
+    """Tell whether a person is the only active expert, who also answers the fields she showed.
 
-    A row she answered or flagged waits for another expert (UC-16 E2). A row whose answers she
-    showed as a coordinator is no longer blind, so it leaves her work (UC-16 E9, D-744). A row
+    A field whose answers an expert showed as a coordinator goes to another expert. While the
+    organisation has nobody else, PACHA offers her that field marked not blind (UC-16 E9, D-744,
+    D-782). A specialist is no other expert, and an expert who showed the field too is one (D-787).
+    When the only active expert is somebody else, the field is work of that expert.
+
+    Args:
+        person: The person, who may hold a review batch as a specialist alone.
+        experts: The active people who hold the expert role in force, and no specialist.
+
+    Returns:
+        True when she is one of the experts and the organisation has no other.
+    """
+    return set(experts) == {person}
+
+
+def left_for_her(
+    rows: Iterable[HeldRow],
+    *,
+    holds_here: Callable[[SequenceId], bool] | None,
+    is_only_expert: bool,
+) -> list[HeldRow]:
+    """Keep the rows that still wait for her answer.
+
+    A row she answered or flagged waits for another expert (UC-16 E2). So does a row whose answers
+    she showed as a coordinator, unless she is the only active expert (UC-16 E9, D-744). A row
     whose sequence is in repair has no work left until its media open again (UC-16 E1.2, D-301).
 
     Args:
         rows: The rows that her open assignments hold.
         holds_here: Tells whether this computer holds the media of a sequence, or None to ignore
             where the media are. She works offline on the fields whose media are here (UC-16 E4).
+        is_only_expert: Whether she is the only active expert, as ``is_only_expert_among`` tells.
 
     Returns:
         The rows in the order that the file gave them.
     """
     return [
         row
-        for row in rows
-        if row.waiting
-        and not (row.answered or row.flagged or row.shown or row.in_repair)
-        and (holds_here is None or holds_here(row.sequence))
+        for row in still_waiting(rows, is_only_expert=is_only_expert)
+        if not row.in_repair and (holds_here is None or holds_here(row.sequence))
     ]
 
 
-def still_waiting(rows: Iterable[HeldRow]) -> list[HeldRow]:
+def still_waiting(rows: Iterable[HeldRow], *, is_only_expert: bool) -> list[HeldRow]:
     """Keep the rows of an assignment whose field still waits for an answer of its holder.
 
     A field whose sequence is in repair counts, since it returns to her batch once its media open
@@ -170,23 +190,30 @@ def still_waiting(rows: Iterable[HeldRow]) -> list[HeldRow]:
 
     Args:
         rows: The rows that the assignment holds.
+        is_only_expert: Whether the holder is the only active expert, who also answers a field
+            whose answers she showed as a coordinator (UC-16 E9, D-782).
 
     Returns:
         The rows in the order that the file gave them.
     """
-    return [row for row in rows if row.waiting and not (row.answered or row.flagged or row.shown)]
+    return [
+        row
+        for row in rows
+        if row.waiting and not (row.answered or row.flagged) and (is_only_expert or not row.shown)
+    ]
 
 
-def anything_left(rows: Iterable[HeldRow]) -> bool:
+def anything_left(rows: Iterable[HeldRow], *, is_only_expert: bool) -> bool:
     """Tell whether an assignment still has a field for its holder to answer.
 
     Args:
         rows: The rows that the assignment holds.
+        is_only_expert: Whether the holder is the only active expert, as in ``still_waiting``.
 
     Returns:
         True when a row still waits for her.
     """
-    return bool(still_waiting(rows))
+    return bool(still_waiting(rows, is_only_expert=is_only_expert))
 
 
 def next_in_order(

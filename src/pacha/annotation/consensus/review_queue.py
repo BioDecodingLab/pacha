@@ -67,12 +67,13 @@ from types import MappingProxyType
 from typing import Final
 
 from pacha.annotation.consensus.draw import draw
-from pacha.annotation.consensus.judgement import FieldJudgement
+from pacha.annotation.consensus.judgement import DiscardedAnswers, FieldJudgement
 from pacha.annotation.consensus.rule import EXPERT_ROLES, arrival_order
 from pacha.shared_kernel.enumerations import AnswerState, FieldState, ReviewReason, Role
 from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import (
     FieldOfASequenceId,
+    ObservationId,
     OrganisationId,
     RecordId,
     SequenceId,
@@ -385,15 +386,49 @@ _DRAWN_BEFORE: Final = (
 
 
 class ReviewQueue:
-    """Writes the review queue's entries of the fields that the rule judged again."""
+    """Derives the review queue's entries of the fields that the rule judged again."""
 
     def __init__(self, connection: sqlite3.Connection) -> None:
-        """Keep the connection to the module's own file, inside the subscriber's transaction.
+        """Keep the connection to the module's own file.
 
         Args:
-            connection: The connection to Annotation's own file.
+            connection: The connection to Annotation's own file. The methods that write entries need
+                the subscriber's transaction open on it.
         """
         self._connection = connection
+
+    def entries_without(
+        self, discarded: DiscardedAnswers
+    ) -> dict[FieldOfASequenceId, tuple[QueueEntry, ...]]:
+        """Give the entries that a discard will leave, before its record arrives (UC-07 V1.2).
+
+        A discard may also start the draw of a sequence anew. These entries leave that draw out,
+        since it runs once the discard arrives.
+
+        Args:
+            discarded: The answers that the act discards, with the judgements that it leaves.
+
+        Returns:
+            For each field judged again, the entries that its answers and its earlier draws give. An
+            entry that a record of its own raised is not among them.
+        """
+        judged = discarded.judged
+        found = {field: field_entries(judgement) for field, judgement in judged.items()}
+        for sequence in sequences_of(self._connection, judged):
+            checked = self._expert_answers(sequence, discarded.answers)
+            fields = [
+                DrawnField(
+                    field,
+                    judged[field].history.final_since,
+                    checked=checked.get(field),
+                    earlier=MappingProxyType(earlier),
+                )
+                for field, earlier in self._drawn_before(sequence).items()
+                if field in judged
+            ]
+            for field, entries in drawn_entries(sequence, fields, now=None).items():
+                found[field] += entries
+        return found
 
     def keep(self, field: FieldOfASequenceId, judgement: FieldJudgement) -> None:
         """Write the entries that a field's own answers give it, in place of the earlier ones.
@@ -457,13 +492,17 @@ class ReviewQueue:
         ]
         return max(ended, key=arrival_order, default=None)
 
-    def _expert_answers(self, sequence: SequenceId) -> dict[FieldOfASequenceId, ArrivalKey]:
+    def _expert_answers(
+        self, sequence: SequenceId, without: frozenset[ObservationId] = frozenset()
+    ) -> dict[FieldOfASequenceId, ArrivalKey]:
         roles = json.dumps(sorted(role.value for role in EXPERT_ROLES))
         latest: dict[FieldOfASequenceId, ArrivalKey] = {}
         for field, stamp, record in self._connection.execute(
             _EXPERT_ANSWERS, (str(sequence), roles)
         ):
             key = _key(stamp, record)
+            if key.record in without:
+                continue
             known = latest.get(_field_of(field))
             if known is None or arrival_order(key) > arrival_order(known):
                 latest[_field_of(field)] = key

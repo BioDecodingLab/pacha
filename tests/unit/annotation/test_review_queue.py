@@ -304,6 +304,25 @@ def test_an_expert_s_answer_that_made_the_sequence_final_leaves_the_field_waitin
     assert drawn == {FIELD: _entry(LAST, waiting=True)}
 
 
+@pytest.mark.parametrize(
+    ("final_record", "checked_record", "waiting"),
+    [(8, 8, True), (10, 8, False), (8, 10, False)],
+    ids=["both before the draw", "Final again after the draw", "checked after the draw"],
+)
+def test_the_record_orders_the_arrivals_that_share_the_stamp_of_the_draw(
+    final_record: int, checked_record: int, *, waiting: bool
+) -> None:
+    # The records of one file share its stamp, and every computer orders them by record (D-1091).
+    field = _final(
+        FIELD,
+        _around_example(0, final_record),
+        checked=_around_example(0, checked_record),
+        earlier=LAST,
+    )
+
+    assert _drawn(None, field) == {FIELD: _entry(LAST, waiting=waiting)}
+
+
 def test_a_drawn_field_that_stays_final_keeps_waiting_while_another_field_leaves_final() -> None:
     # D-731 and D-935: the check asks the expert for every field that was Final at the draw,
     # the field whose record made the sequence Final included.

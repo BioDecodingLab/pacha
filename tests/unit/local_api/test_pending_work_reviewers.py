@@ -95,6 +95,22 @@ def test_a_review_batch_with_every_doubt_answered_gives_no_item(
     assert work.home(expert, Role.EXPERT) == []
 
 
+@pytest.mark.parametrize(
+    ("beside", "counts"),
+    [(Role.EXPERT, []), (Role.SPECIALIST, [1])],
+    ids=["another expert is active", "she is the only expert"],
+)
+def test_a_doubt_whose_answers_she_showed_waits_for_her_only_while_no_other_expert_is_active(
+    work: WaitingWork, expert: PersonId, beside: Role, counts: list[int]
+) -> None:
+    work.person("Noemí Cárdenas", beside)
+    doubt = _doubt(work)
+    work.review_batch("EST25-0930-rev1", expert, [doubt])
+    work.show(expert, work.sequences[0], doubt)
+
+    assert [item.count for item in work.home(expert, Role.EXPERT)] == counts
+
+
 def test_the_review_batch_of_another_expert_gives_her_no_item(
     work: WaitingWork, expert: PersonId
 ) -> None:

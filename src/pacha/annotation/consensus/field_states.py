@@ -988,8 +988,8 @@ class FieldJudge:
             arrival: The record's arrival key, or None while the record waits.
         """
         # The author's open escalations are read before the record takes a field (UC-19 E7.1).
-        emptied = EmptiedAssignments(self._connection)
-        hers = emptied.escalations_with_work(record.author)
+        emptied = EmptiedAssignments(self._connection, self._experts)
+        hers = emptied.escalations_with_work(record.author, arrival)
         self._inner.handle(record, arrival)
         states = FieldStates(self._connection, self._experts)
         queue = ReviewQueue(self._connection)
@@ -998,7 +998,7 @@ class FieldJudge:
         # Who had work left is read before the states change, since only a record that takes the
         # last of it completes an assignment (UC-16 V6 and V14). The author's own act on a field
         # took it when the record's rows were written, so the judgement alone ends these waits.
-        working = emptied.with_work_left(touched)
+        working = emptied.with_work_left(touched, arrival)
         reopenings = Reopenings(self._connection)
         were_final = reopenings.final_among(touched)
         for field in touched:
@@ -1091,8 +1091,8 @@ class ExpertsLeft:
             record: The record.
             arrival: The record's arrival key, or None while the record waits.
         """
-        emptied = EmptiedAssignments(self._connection)
-        hers = emptied.escalations_with_work(record.author)
+        emptied = EmptiedAssignments(self._connection, self._experts)
+        hers = emptied.escalations_with_work(record.author, arrival)
         self._inner.handle(record, arrival)
         if arrival is None:
             return

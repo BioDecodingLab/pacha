@@ -3,6 +3,7 @@
 The count runs over the real bus and the real SQLite file, as the arrival of a take does.
 """
 
+import datetime as dt
 import uuid
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -15,6 +16,7 @@ from pacha.annotation.domain import BatchAssignment, BatchPeople
 from pacha.annotation.doubt_reads import DoubtRows
 from pacha.shared_kernel.dtos import Doubt
 from pacha.shared_kernel.enumerations import FieldKind, ReviewReason, Role
+from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import FieldOfASequenceId, ObservationId, PersonId
 from pacha.shared_kernel.records import Record
 from tests.support.annotation import PartitionWorld
@@ -174,6 +176,15 @@ def test_a_discard_that_leaves_a_field_final_leaves_it_only_the_place_of_its_dra
         for _ in range(3)
     ]
     _make_final(review, drawn=drawn)
+    # The draw came after the experts' answers, or an answer that the discard leaves checked it.
+    since_the_answers = dt.timedelta(minutes=1 if drawn else -1)
+    drawn_at = to_column(stamp_at(0) + since_the_answers)
+    with review.world.own.transaction() as connection:
+        connection.execute(
+            "UPDATE review_queue_entry SET entered_queue_at = ?1, first_drawn_at = ?1,"
+            " entered_queue_record = ?2, first_drawn_record = ?2 WHERE field_of_a_sequence = ?3",
+            (drawn_at, str(uuid.uuid4()), str(review.field)),
+        )
     one_of_each = frozenset(ObservationId(uuid.UUID(answers[place])) for place in (0, 3))
 
     counted = ConsensusLimits(review.world.own).people_allowed(
@@ -204,7 +215,9 @@ def test_an_experts_check_batch_has_the_one_place_of_its_expert(review: ReviewSc
 
 
 def _all_agree(review: ReviewScene) -> None:
-    """Let the expert answer both doubts, which become Final, the second one without her too."""
+    """Let the expert close two doubts from an analysis, the second one without her answer too."""
+    for row in review.fields:
+        _queue(review, row, ReviewReason.DOUBTED_IN_AN_ANALYSIS)
     for row, colleagues in zip(review.fields, (1, 2), strict=True):
         for _ in range(colleagues):
             colleague = PersonId(uuid.uuid4())
@@ -321,9 +334,10 @@ def test_a_discard_opens_no_doubt_that_another_review_batch_holds(
         _reassign_to_another_expert(review)
 
 
-def test_a_discard_opens_no_doubt_that_was_final_before_the_first_expert_joined(
+def test_a_species_final_before_the_first_expert_joined_waits_for_her_replacement(
     tmp_path: Path,
 ) -> None:
+    """The discard leaves the species Final, and it still waits for an expert (UC-16 V14)."""
     experts = FakeExperts()
     with PartitionWorld.open(tmp_path, experts=experts, counts_places=True) as world:
         world.arrive(founding_record(world.clock))
@@ -338,8 +352,10 @@ def test_a_discard_opens_no_doubt_that_was_final_before_the_first_expert_joined(
         _land_written(review)
         ((disputed,),) = world.rows("SELECT state FROM field_of_a_sequence")
 
-        # The annotators alone made the species Final, since nobody could check it then (D-273).
-        with pytest.raises(errors.PersonHasNothingLeftInBatch):
-            _reassign_to_another_expert(review)
+        named = _reassign_to_another_expert(review)
+        _land_written(review)
 
-        assert disputed == "Open"
+        # The annotators alone made the species Final, since nobody could check it then (D-273).
+        ((left,),) = world.rows("SELECT state FROM field_of_a_sequence")
+        assert (disputed, left) == ("Open", "Final")
+        assert named.body["covered_sequences"] == sorted(map(str, review.offer.sequences))

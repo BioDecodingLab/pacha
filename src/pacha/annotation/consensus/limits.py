@@ -22,8 +22,12 @@ one (D-511, D-545). A field is asked for each animal of a sequence. An annotator
 sequence once, so she answers no animal that comes later (UC-02 main.1). An expert receives a
 doubtful field one animal at a time, so she still answers the others (UC-16 V4).
 
-Every computer must keep the same takes, so the count reads only what arrived: an answer, a removal
-or an escalation that still waits on its author's computer changes nothing here (D-370, D-694).
+A holder who showed the answers of a doubtful field as a coordinator leaves it to another expert, so
+she fills no place for it and the batch has room for that expert (UC-16 E9, D-744).
+
+Every computer must keep the same takes, so the count reads only what arrived: an answer, a removal,
+an escalation or a shown field that still waits on its author's computer changes nothing here
+(D-370, D-694).
 """
 
 import uuid
@@ -53,9 +57,6 @@ from pacha.shared_kernel.views import identifier_list
 
 # One expert holds an experts' check batch, which PACHA cuts for her alone (UC-47 V6, D-726).
 _PEOPLE_OF_A_CHECK: Final = 1
-# A Final field that waits in the review queue asks one expert, such as for the blind answer to a
-# field that the draw took (D-721).
-_EXPERTS_OF_A_FINAL_FIELD: Final = 1
 
 ROW_COUNTS: Final = (
     "f.arrived_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM removal_record r"
@@ -115,6 +116,10 @@ _ANSWERS_ON_SEQUENCE: Final = (
     " WHERE f.sequence = ? AND o.arrived_at IS NOT NULL AND a.state = ?"
     " AND a.id NOT IN (SELECT answer FROM discard_discarded_answers)"
 )
+_WHO_SHOWED: Final = (
+    "SELECT DISTINCT person FROM shown_field"
+    " WHERE field_of_a_sequence = ? AND arrived_at IS NOT NULL"
+)
 
 
 @dataclass(frozen=True)
@@ -123,13 +128,14 @@ class PeopleNeed:
 
     Attributes:
         more_people: How many more people the field takes if each of them agrees.
-        answered_by: The people who already answered it and will not answer it again. For an
+        asked_no_more: The people who already answered it and will not answer it again. For an
             annotator, an answer on any animal of the sequence is enough; for an expert, only an
-            answer on this animal.
+            answer on this animal. An expert who showed the answers on this animal as a
+            coordinator is one of them, whether or not she answered (UC-16 E9).
     """
 
     more_people: int
-    answered_by: frozenset[PersonId] = frozenset()
+    asked_no_more: frozenset[PersonId] = frozenset()
 
     def free_places(self, people: BatchPeople) -> int:
         """Count the answers that nobody of the batch will give.
@@ -143,7 +149,7 @@ class PeopleNeed:
         Returns:
             The places the field leaves free; below 0 when more holders than it needs will answer.
         """
-        return self.more_people - len(people.holders - self.answered_by)
+        return self.more_people - len(people.holders - self.asked_no_more)
 
     def once_answers_count(self, given_by: Collection[PersonId]) -> Self:
         """Give the need of a field whose answers have no vote yet but will have one.
@@ -299,7 +305,8 @@ class _FieldNeeds:
         """Read the doubtful fields that a review batch holds.
 
         An expert receives a doubtful field one animal at a time, so only an answer on that animal
-        takes its author out of the need (UC-16 V4). An animal that nobody doubted is not asked.
+        takes its author out of the need (UC-16 V4). Showing the answers on it does the same (UC-16
+        E9). An animal that nobody doubted is not asked.
 
         Args:
             batch: A review batch.
@@ -315,12 +322,12 @@ class _FieldNeeds:
             str(value) for (value,) in self._connection.execute(_SEQUENCES_THAT_OPEN, (sequences,))
         }
         for each in held:
-            asks = each.waits_in_queue or not each.is_final
-            if asks and str(each.doubt.sequence) in opening:
+            if each.asks_an_expert and str(each.doubt.sequence) in opening:
                 yield self._experts_on(each)
 
     def _experts_on(self, doubted: RowInReview) -> PeopleNeed | None:
-        more = _EXPERTS_OF_A_FINAL_FIELD
+        # The rule needs nobody more on a Final row, so the row itself tells what it asks.
+        more = doubted.answers_asked
         if not doubted.is_final:
             reading = self._read(str(doubted.identifier))
             if reading is None:
@@ -328,7 +335,12 @@ class _FieldNeeds:
             more = reading.judgement.more_experts
         given = self._answers_on(str(doubted.doubt.sequence))
         row = str(doubted.identifier)
-        return PeopleNeed(more, frozenset(each.author for each in given if each.row == row))
+        authors = frozenset(each.author for each in given if each.row == row)
+        return PeopleNeed(more, authors | self._who_showed(row))
+
+    def _who_showed(self, row: str) -> frozenset[PersonId]:
+        found = self._connection.execute(_WHO_SHOWED, (row,))
+        return frozenset(PersonId(uuid.UUID(str(person))) for (person,) in found)
 
     def _may_be_open(self, state: object) -> bool:
         # The state is the one that the last judgement left, with the discarded answers in it.

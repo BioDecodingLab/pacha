@@ -32,6 +32,7 @@ from pacha.annotation.reviewing import (
     broken_rules,
     deadline_of,
     in_batch_order,
+    is_only_expert_among,
     left_for_her,
     neighbour,
     next_in_order,
@@ -69,6 +70,7 @@ _ASSIGNMENT: Final = AssignmentId(uuid.UUID(int=1))
 _OBSERVATION: Final = ObservationFieldId(uuid.UUID(int=2))
 _BEGIN: Final = dt.datetime(2030, 1, 7, 9, 30, tzinfo=dt.UTC)
 _MINUTE: Final = dt.timedelta(minutes=1)
+_HER, _OTHER = (PersonId(uuid.UUID(int=number)) for number in (3, 4))
 
 
 def _row(number: int, **changes: Any) -> HeldRow:  # noqa: ANN401  # A test names the fields it changes.
@@ -119,41 +121,75 @@ def _taken(held: list[HeldRow]) -> dict[SequenceId, dt.datetime]:
 
 
 def test_a_row_that_waits_and_that_she_did_nothing_with_is_left_for_her() -> None:
-    assert left_for_her([_row(1)], holds_here=None) == [_row(1)]
+    assert left_for_her([_row(1)], holds_here=None, is_only_expert=False) == [_row(1)]
 
 
 def test_a_row_that_no_queue_entry_waits_for_is_not_left_for_her() -> None:
-    assert left_for_her([_row(1, waiting=False)], holds_here=None) == []
+    assert left_for_her([_row(1, waiting=False)], holds_here=None, is_only_expert=False) == []
 
 
 def test_a_row_she_answered_is_left_for_another_expert() -> None:
-    assert left_for_her([_row(1, answered=True)], holds_here=None) == []
+    assert left_for_her([_row(1, answered=True)], holds_here=None, is_only_expert=False) == []
 
 
 def test_a_row_she_flagged_is_left_for_another_expert() -> None:
-    assert left_for_her([_row(1, flagged=True)], holds_here=None) == []
+    assert left_for_her([_row(1, flagged=True)], holds_here=None, is_only_expert=False) == []
 
 
 def test_a_row_whose_sequence_is_in_repair_is_not_left_for_her() -> None:
-    assert left_for_her([_row(1, in_repair=True), _row(2)], holds_here=None) == [_row(2)]
+    assert left_for_her(
+        [_row(1, in_repair=True), _row(2)], holds_here=None, is_only_expert=False
+    ) == [_row(2)]
+
+
+@pytest.mark.parametrize(
+    ("experts", "alone"),
+    [([], False), ([_HER], True), ([_HER, _HER], True), ([_HER, _OTHER], False), ([_OTHER], False)],
+    ids=[
+        "no expert",
+        "one expert",
+        "one expert named twice",
+        "two experts",
+        "the only expert is somebody else",
+    ],
+)
+def test_a_person_is_the_only_expert_while_the_organisation_has_her_and_no_other(
+    experts: list[PersonId], *, alone: bool
+) -> None:
+    assert is_only_expert_among(_HER, experts) is alone
+
+
+def test_the_only_active_expert_keeps_a_row_whose_answers_she_showed_until_she_deals_with_it() -> (
+    None
+):
+    rows = [
+        _row(1, shown=True),
+        _row(2, shown=True, answered=True),
+        _row(3, shown=True, flagged=True),
+        _row(4, shown=True, waiting=False),
+    ]
+
+    assert left_for_her(rows, holds_here=None, is_only_expert=True) == [_row(1, shown=True)]
 
 
 def test_a_row_whose_answers_she_showed_as_a_coordinator_is_no_longer_left_for_her() -> None:
-    assert left_for_her([_row(1, shown=True)], holds_here=None) == []
+    assert left_for_her([_row(1, shown=True)], holds_here=None, is_only_expert=False) == []
 
 
 def test_without_the_cloud_store_only_the_rows_whose_media_are_here_are_left() -> None:
     here = _row(1)
     away = _row(2)
 
-    found = left_for_her([away, here], holds_here=lambda sequence: sequence == here.sequence)
+    found = left_for_her(
+        [away, here], holds_here=lambda sequence: sequence == here.sequence, is_only_expert=False
+    )
 
     assert found == [here]
 
 
 @given(rows)
 def test_a_row_is_left_only_when_every_condition_holds(held: list[HeldRow]) -> None:
-    for row in left_for_her(held, holds_here=None):
+    for row in left_for_her(held, holds_here=None, is_only_expert=False):
         assert row.waiting
         assert not row.answered
         assert not row.flagged
@@ -469,4 +505,4 @@ def test_an_answer_shows_the_role_it_kept_and_an_annotator_s_when_it_kept_none(
 def test_a_row_is_left_for_her_only_while_it_waits_and_she_has_not_dealt_with_it(
     changes: dict[str, bool], *, left: bool
 ) -> None:
-    assert anything_left([_row(1, **changes)]) is left
+    assert anything_left([_row(1, **changes)], is_only_expert=False) is left

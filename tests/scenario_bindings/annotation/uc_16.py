@@ -1,7 +1,7 @@
 """The scenario binding of UC-16, Review sequence, for the flows whose steps it can perform.
 
-The flows main, V1 to V9, V11 to V14 and E1 to E8 run now; E8 runs up to its last step, which waits
-for Media. V10 and E9 run up to a step that uc_16_counts.py does not perform yet and report pending
+The flows main, V1 to V9, V11 to V14 and E1 to E9 run now; E8 runs up to its last step, which waits
+for Media. V10 runs up to a step that uc_16_counts.py does not perform yet and reports pending
 there. E10 reports pending with its reason from ``_WAITING``.
 Each flow builds an expert's review batch with the queue entries of
 tests/support/review_queries.py and performs its steps through the service.
@@ -59,6 +59,8 @@ from tests.scenario_bindings.annotation.uc_16_recovery import RecoverySteps
 from tests.scenario_bindings.annotation.uc_16_repair import RepairSteps
 from tests.scenario_bindings.annotation.uc_16_rule_change import FLOWS as RULE_FLOWS
 from tests.scenario_bindings.annotation.uc_16_rule_change import RuleChangeSteps
+from tests.scenario_bindings.annotation.uc_16_shown import FLOWS as SHOWN_FLOWS
+from tests.scenario_bindings.annotation.uc_16_shown import ShownSteps
 from tests.scenario_bindings.annotation.uc_16_votes import BATCH, THIRTEENTH, VoteSteps
 from tests.support.annotation import PartitionWorld
 from tests.support.media_beside import snapshot_of
@@ -83,7 +85,6 @@ _MINE: Final = (
             "E2",
             "E5",
             "E6",
-            "E9",
         }
     )
     | REVIEW_FLOWS
@@ -92,6 +93,7 @@ _MINE: Final = (
     | CLOSED_FLOWS
     | REASSIGNED_FLOWS
     | RECOVERY_FLOWS
+    | SHOWN_FLOWS
 )
 """The flows whose steps this binding performs; every other flow reports pending."""
 _STEPS_WAIT: Final = "its steps wait for the task that binds the rest of UC-16"
@@ -149,6 +151,7 @@ class ReviewWorld:  # pylint: disable=too-many-instance-attributes  # One expert
     closed: ClosedSteps = field(init=False)
     reassigned: ReassignedSteps = field(init=False)
     recovery: RecoverySteps = field(init=False)
+    answers_shown: ShownSteps = field(init=False)
 
     def __post_init__(self) -> None:
         """Make the steps that read how a vote stands and how a repair goes, over this world."""
@@ -161,6 +164,7 @@ class ReviewWorld:  # pylint: disable=too-many-instance-attributes  # One expert
         self.closed = ClosedSteps(self)
         self.reassigned = ReassignedSteps(self)
         self.recovery = RecoverySteps(self)
+        self.answers_shown = ShownSteps(self)
 
     @classmethod
     @contextmanager
@@ -199,6 +203,7 @@ class ReviewWorld:  # pylint: disable=too-many-instance-attributes  # One expert
             self.closed,
             self.reassigned,
             self.recovery,
+            self.answers_shown,
             self.flows,
             self.votes,
             self.counts,

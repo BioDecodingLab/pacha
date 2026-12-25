@@ -9,6 +9,11 @@ judge looks. The escalations that she holds are read before her act, since an an
 or an escalation on may take the last field that still waits (UC-19 E7.1). The step reads arrived
 records alone, so every computer completes the same assignments (C52 of D-1079). A replacement of
 the person on an escalation hands on the fields that the same rule leaves open (UC-19 E10.1).
+
+A field whose answers its holder showed as a coordinator is left to another expert, and it keeps
+the assignment open only while she is the only active expert (UC-16 E9, D-782). The step reads the
+experts at the arrival of the record that it follows, never those of now, so that every computer
+reads the same ones (D-1091).
 """
 
 import json
@@ -19,6 +24,7 @@ from dataclasses import dataclass
 from typing import Final
 
 from pacha.annotation import reviewing
+from pacha.annotation.consensus.experts import ExpertsInForce
 from pacha.annotation.review_reads import ReviewReads
 from pacha.shared_kernel.enumerations import AssignmentState, FieldState
 from pacha.shared_kernel.files import to_column
@@ -81,28 +87,39 @@ class Holding:
 class EmptiedAssignments:
     """Tells which assignments still have a field to answer, and completes the emptied ones."""
 
-    def __init__(self, connection: sqlite3.Connection) -> None:
-        """Keep the connection to the module's own file, which the caller opened.
+    def __init__(
+        self, connection: sqlite3.Connection, experts: ExpertsInForce | None = None
+    ) -> None:
+        """Keep the connection to the module's own file, which the caller opened, and the experts.
 
         Args:
             connection: The connection to Annotation's own file.
+            experts: Reads the active experts of an arrival; None where no reader is wired, and
+                then nobody counts as the only expert.
         """
         self._connection = connection
+        self._experts = experts
 
-    def with_work_left(self, fields: Iterable[FieldOfASequenceId]) -> frozenset[Holding]:
+    def with_work_left(
+        self, fields: Iterable[FieldOfASequenceId], arrival: ArrivalKey | None
+    ) -> frozenset[Holding]:
         """Name the open assignments that hold a sequence of these fields and have work left.
 
         Args:
             fields: The fields about to be judged.
+            arrival: The arrival of the record that makes PACHA judge them, which fixes the
+                experts of the moment; None while the record waits.
 
         Returns:
             The assignments whose holder still has a field to answer.
         """
         named = json.dumps([str(field) for field in fields])
         found = self._connection.execute(_HOLDING, (*_OPEN, named))
-        return frozenset(each for each in map(_holding, found) if self._left(each))
+        return frozenset(each for each in map(_holding, found) if self._left(each, arrival))
 
-    def escalations_with_work(self, holder: PersonId) -> frozenset[Holding]:
+    def escalations_with_work(
+        self, holder: PersonId, arrival: ArrivalKey | None
+    ) -> frozenset[Holding]:
         """Name the open escalations of a person that have work left.
 
         The judge reads them before her record takes a field from her, so that her act on the last
@@ -111,12 +128,14 @@ class EmptiedAssignments:
 
         Args:
             holder: The author of the record about to be handled.
+            arrival: The record's arrival, which fixes the experts of the moment; None while the
+                record waits.
 
         Returns:
             Her escalations that still have a field to answer.
         """
         found = self._connection.execute(_HELD_BY, (str(holder), *_OPEN))
-        return frozenset(each for each in map(_holding, found) if self._left(each))
+        return frozenset(each for each in map(_holding, found) if self._left(each, arrival))
 
     def waiting_fields(
         self, escalation: AssignmentId, holder: PersonId
@@ -126,7 +145,9 @@ class EmptiedAssignments:
         A field waits by the rule that keeps an assignment open (``reviewing.still_waiting``). A
         field with no waiting entry in the review queue stays out, also when it holds no answer,
         since a counted removal deletes the answers of a field that was judged (UC-02 V6.1). A
-        replacement hands on these fields alone (UC-19 E7, E10.1).
+        replacement hands on these fields alone (UC-19 E7, E10.1). A field whose answers the
+        holder showed as a coordinator stays out as well, even while she is the only active
+        expert.
 
         Args:
             escalation: The escalation.
@@ -136,7 +157,7 @@ class EmptiedAssignments:
             The fields of a sequence that wait.
         """
         rows = ReviewReads(self._connection).held_rows(holder, escalation, arrived_only=True)
-        return frozenset(row.field for row in reviewing.still_waiting(rows))
+        return frozenset(row.field for row in reviewing.still_waiting(rows, is_only_expert=False))
 
     def complete(
         self,
@@ -164,7 +185,7 @@ class EmptiedAssignments:
         )
         settled = {*working, *map(_holding, issued)}
         for each in {*settled, *hers}:
-            if not (self._left(each) or self._awaits(each)):
+            if not (self._left(each, arrival) or self._awaits(each)):
                 self._complete(each.assignment, arrival, record if each in settled else None)
 
     def _complete(
@@ -193,11 +214,26 @@ class EmptiedAssignments:
         awaited = self._connection.execute(_AWAITED, (str(holding.assignment),))
         return awaited.fetchone() is not None
 
-    def _left(self, holding: Holding) -> bool:
+    def _left(self, holding: Holding, arrival: ArrivalKey | None) -> bool:
         rows = ReviewReads(self._connection).held_rows(
             holding.holder, holding.assignment, arrived_only=True
         )
-        return reviewing.anything_left(rows)
+        if reviewing.anything_left(rows, is_only_expert=False):
+            return True
+        # The step runs for each record, so the file of the people is read only when a field that
+        # she showed is all that could keep the assignment open.
+        return reviewing.anything_left(rows, is_only_expert=True) and self._is_only_expert(
+            holding.holder, arrival
+        )
+
+    def _is_only_expert(self, holder: PersonId, arrival: ArrivalKey | None) -> bool:
+        if self._experts is None or arrival is None:
+            return False
+        organisation = self._experts.organisation_of(holder)
+        if organisation is None:
+            return False
+        active = self._experts.active_experts_at(organisation, arrival)
+        return reviewing.is_only_expert_among(holder, active.experts)
 
 
 def _holding(row: tuple[object, object]) -> Holding:

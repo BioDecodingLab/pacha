@@ -150,5 +150,5 @@ def test_newcomers_who_fill_the_places_are_just_enough_for_every_field(
 
 def _still_needed(need: PeopleNeed, people: BatchPeople) -> int:
     # Written apart from free_places, by asking each holder whether she will answer.
-    will_answer = [person for person in people.holders if person not in need.answered_by]
+    will_answer = [person for person in people.holders if person not in need.asked_no_more]
     return need.more_people - len(will_answer)
