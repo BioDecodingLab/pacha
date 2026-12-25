@@ -1,8 +1,8 @@
 """Tests that the check «cargo-deny» of scripts/check.sh reads each crate that keeps rules.
 
-The check «pre-commit» hands the hook «cargo-deny» only the files that a branch changes, so
-the hook reads the fuzz crate only when a branch changes its Cargo files or its deny.toml.
-The script's own check must therefore read every crate on every run, or a new flaw or a
+The check «pre-commit» leaves the hook «cargo-deny» out, since the check «cargo-deny» covers it
+(D-1114). At a commit, the hook reads a crate only when the commit changes its Cargo files or its
+deny.toml. The script's own check must therefore read every crate on every run, or a new flaw or a
 yanked version among the fuzz crate's dependencies would pass every check (D-1047, D-1119).
 A failed audit of either crate must fail the check: pyo3 and proptest sit only in the lock
 file of the loops, so a flaw in one of them fails that audit alone. Each audit waits for its

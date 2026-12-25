@@ -1,9 +1,10 @@
 """Tests that the check «mypy» of scripts/check.sh runs as each system, with caches of its own.
 
-The check «pre-commit» runs the hook «mypy» in the same phase as the check «mypy», so both
-start within seconds of each other. Two mypy runs on one cache can read each other's
-half-written entries. On 20 November 2026 the hook crashed on main with mypy's «INTERNAL
-ERROR», an assertion on a duplicated dependency list, while the check «mypy» passed (D-1119).
+The check «pre-commit» leaves the hook «mypy» out, since the check «mypy» covers it, unless the run
+changes a file that starts the hooks (D-1114). The check then tries every hook, so the hook «mypy»
+runs beside the check «mypy». Two mypy runs on one cache can read each other's half-written
+entries. On 20 November 2026 the hook crashed on main with mypy's «INTERNAL ERROR», an assertion on
+a duplicated dependency list, while the check «mypy» passed (D-1119).
 
 The node runs Linux, so the check also runs mypy as Windows and as macOS, which GitHub's
 machines run only on their schedule. Each system takes a slot of its own lasting cache from

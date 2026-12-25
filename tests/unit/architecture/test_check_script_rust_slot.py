@@ -4,7 +4,9 @@ The run takes a slot of the lasting cache «rust-target» through take_rust_targ
 starts the checks that build the crate, and each started check inherits the slot's lock. The
 run then lets go of its own descriptor before it starts any other check, so a process that
 another check leaves behind never keeps the slot from the next run (D-1119). Each of the three
-checks builds in the slot.
+checks builds in the slot. The check «pre-commit» builds only when it tries every hook, through
+scripts/lib/hooks.sh, and tests/integration/checks/test_check_pre_commit.py shows that each hook
+then receives the slot.
 """
 
 import re

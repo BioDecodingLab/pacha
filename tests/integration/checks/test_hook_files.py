@@ -4,16 +4,14 @@ Each test arranges a throwaway repository with a main, an origin/main and often 
 then runs the function check_pre_commit of scripts/check.sh with the real pre-commit and four
 hooks that record what they receive. On a branch, the hooks read each tracked file that differs
 on disk from where the branch left main; on main, the files of its last merge; and a run without
-a base fails (D-1119). The third hook has the id vitest, which the check runs after the others,
-in the queue of scripts/lib/browsers.sh, on the TypeScript files of the same list. The fourth
-has the id cargo-deny, which the check runs last, in the queue of scripts/lib/advisories.sh, on
-the Cargo files of the same list. One test adds a hook that fails, and the check must then fail
-too. Each test keeps its own folder, git settings, pre-commit store and queues.
+a base fails (D-1119). The hooks with the ids vitest and cargo-deny stand for those that another
+check of the run covers: they run only when the run changes a file that starts the hooks, and
+every hook then reads every tracked file (D-1114). One test adds a hook that fails, and the check
+must then fail too. Each test keeps its own folder, git settings, pre-commit store and queues.
 """
 
 import json
 import os
-import re
 import shlex
 import shutil
 import subprocess
@@ -27,14 +25,11 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from tests.support.check_scripts import pre_commit_check
 from tests.support.throwaway_git import isolated_git_environment
 
 REPOSITORY = Path(__file__).resolve().parents[3]
 BASE_LIBRARY = REPOSITORY / "scripts" / "lib" / "base.sh"
-ADVISORIES_LIBRARY = REPOSITORY / "scripts" / "lib" / "advisories.sh"
-CACHES_LIBRARY = REPOSITORY / "scripts" / "lib" / "caches.sh"
-BROWSERS_LIBRARY = REPOSITORY / "scripts" / "lib" / "browsers.sh"
-CHECK_SCRIPT = REPOSITORY / "scripts" / "check.sh"
 BASH = shutil.which("bash") or "bash"
 GIT = shutil.which("git") or "git"
 # The tests run from the environment that uv builds from the lock file, so the folder of this
@@ -51,9 +46,9 @@ with Path(sys.argv[1]).open("a", encoding="utf-8") as log:
         log.write("file\\t" + name + "\\t" + Path(name).read_text(encoding="utf-8") + "\\n")
 """
 # «files» receives every file, as Ruff or the names check do. «project» reads no file names and
-# runs whole once the list holds a Python file, as the hook «mypy» does. «vitest» and
-# «cargo-deny» keep the id and the file pattern of the real hooks, since the check names each
-# id in a call of its own.
+# runs whole once the list holds a Python file, as the hook «mypy» does. No check covers either.
+# «vitest» and «cargo-deny» keep the id and the file pattern of the real hooks, which the check
+# leaves out and which the whole try names each in a call of its own.
 HOOKS = """repos:
   - repo: local
     hooks:
@@ -91,23 +86,6 @@ pytestmark = pytest.mark.skipif(
     sys.platform != "linux",
     reason="the program runs scripts/check.sh only on the node, which runs Linux",
 )
-
-
-def _function(script: str, name: str) -> str:
-    """Give the whole definition of one shell function of scripts/check.sh.
-
-    The definition opens with `name() {` and closes with `}`, both at the first column.
-    """
-    found = re.search(rf"^{re.escape(name)}\(\) \{{\n.*?^\}}$", script, re.MULTILINE | re.DOTALL)
-    assert found, f"scripts/check.sh defines no function {name}"
-    return found[0]
-
-
-def _assignment(script: str, name: str) -> str:
-    """Give the line of scripts/check.sh that sets one variable at the first column."""
-    found = re.search(rf"^{re.escape(name)}=.*$", script, re.MULTILINE)
-    assert found, f"scripts/check.sh sets no variable {name}"
-    return found[0]
 
 
 def _environment(folder: Path) -> dict[str, str]:
@@ -165,28 +143,8 @@ class Throwaway:
         self.git("update-ref", "refs/remotes/origin/main", "HEAD")
 
     def check_pre_commit(self) -> subprocess.CompletedProcess[str]:
-        """Run check.sh's own check_pre_commit in the repository.
-
-        check.sh's `run` prefixes `uv run --no-sync`; here the PATH gives the locked tools.
-        """
-        check = CHECK_SCRIPT.read_text(encoding="utf-8")
-        script = "\n".join(
-            [
-                "set -uo pipefail",
-                f". {shlex.quote(str(ADVISORIES_LIBRARY))}",
-                f". {shlex.quote(str(BASE_LIBRARY))}",
-                f". {shlex.quote(str(CACHES_LIBRARY))}",
-                f". {shlex.quote(str(BROWSERS_LIBRARY))}",
-                f"OUT={shlex.quote(str(self.logs))}",
-                # check.sh takes the run's slot of the Rust build folder before this check.
-                f"RUST_TARGET={shlex.quote(str(self.logs / 'rust-target'))}",
-                'run() { "$@"; }',
-                _assignment(check, "VITEST_HOOK_FILES"),
-                _function(check, "selection_reaches"),
-                _function(check, "check_pre_commit"),
-                "check_pre_commit",
-            ]
-        )
+        """Run check.sh's own check_pre_commit in the repository, with the locked pre-commit."""
+        script = pre_commit_check(self.logs, str(self.logs / "rust-target"))
         return _run([BASH, "-c", script], self.repository, self.environment)
 
     def calls(self, hook: str) -> list[str]:
@@ -347,55 +305,40 @@ def test_a_whole_project_hook_runs_once_only_when_the_files_hold_one_of_its_file
     assert throwaway.calls("project") == calls
 
 
-@pytest.mark.parametrize(
-    ("changes", "received"),
-    [
-        ({"changed.txt": "second"}, {}),
-        (
-            {"changed.txt": "second", "rust/Cargo.toml": "[package]"},
-            {"rust/Cargo.toml": "[package]"},
-        ),
-    ],
-    ids=["no-cargo-file", "cargo-file"],
-)
-def test_the_hook_cargo_deny_runs_once_only_on_the_cargo_files_of_the_list(
-    throwaway: Throwaway, changes: dict[str, str], received: dict[str, str]
-) -> None:
+def test_a_branch_leaves_out_the_hooks_that_a_check_covers(throwaway: Throwaway) -> None:
     throwaway.git("switch", "--quiet", "--create", "task/one")
-    for name, text in changes.items():
-        throwaway.write(name, text)
-    throwaway.commit("feat: change the files of the case")
+    throwaway.write("view.ts", "export {};")
+    throwaway.write("rust/Cargo.toml", "[package]")
+    throwaway.commit("feat: change a file of each left-out hook")
 
     result = throwaway.check_pre_commit()
 
     assert result.returncode == 0, result.stdout
-    assert throwaway.received("cargo-deny") == received
-    assert throwaway.calls("cargo-deny") == (["1"] if received else [])
+    assert set(throwaway.received("files")) == {"view.ts", "rust/Cargo.toml"}
+    assert throwaway.calls("vitest") == []
+    assert throwaway.calls("cargo-deny") == []
 
 
-@pytest.mark.parametrize(
-    ("changes", "received"),
-    [
-        ({"view.ts": "export {};", "core.py": "two"}, {"view.ts": "export {};"}),
-        ({"view.ts": "export {};"}, {"view.ts": "export {};"}),
-        ({"core.py": "two"}, {}),
-    ],
-    ids=["typescript-file", "only-a-typescript-file", "no-typescript-file"],
-)
-def test_the_hook_vitest_runs_once_in_its_turn_only_on_the_typescript_files_of_the_list(
-    throwaway: Throwaway, changes: dict[str, str], received: dict[str, str]
+def test_a_branch_that_changes_the_hooks_file_hands_every_hook_every_tracked_file(
+    throwaway: Throwaway,
 ) -> None:
+    throwaway.write("view.ts", "export {};")
+    throwaway.write("rust/Cargo.toml", "[package]")
+    throwaway.commit("chore: add a file of each covered hook to main")
+    throwaway.point_origin_main_here()
     throwaway.git("switch", "--quiet", "--create", "task/one")
-    for name, text in changes.items():
-        throwaway.write(name, text)
-    throwaway.commit("feat: change the files of the case")
+    hooks_file = throwaway.repository / ".pre-commit-config.yaml"
+    throwaway.write(hooks_file.name, f"# Changed.\n{hooks_file.read_text(encoding='utf-8')}")
+    throwaway.commit("chore: change the hooks file alone")
 
     result = throwaway.check_pre_commit()
 
     assert result.returncode == 0, result.stdout
-    assert throwaway.received("vitest") == received
-    assert throwaway.calls("vitest") == (["1"] if received else [])
-    assert ("browser queue: the step waited" in result.stdout) == bool(received)
+    tracked = {hooks_file.name, *FIRST_FILES, "view.ts", "rust/Cargo.toml"}
+    assert set(throwaway.received("files")) == tracked
+    assert throwaway.calls("project") == ["1"]
+    assert set(throwaway.received("vitest")) == {"view.ts"}
+    assert set(throwaway.received("cargo-deny")) == {"rust/Cargo.toml"}
 
 
 def test_a_branch_that_changes_no_file_hands_the_hooks_every_file(throwaway: Throwaway) -> None:
@@ -405,7 +348,7 @@ def test_a_branch_that_changes_no_file_hands_the_hooks_every_file(throwaway: Thr
     result = throwaway.check_pre_commit()
 
     assert result.returncode == 0, result.stdout
-    assert "every hook reads every tracked file" in result.stdout
+    assert "the other hooks read every tracked file" in result.stdout
     assert set(throwaway.received("files")) == {".pre-commit-config.yaml", *FIRST_FILES}
     assert throwaway.calls("files") == ["1"]
 
@@ -418,9 +361,9 @@ def test_a_branch_that_changes_no_file_hands_the_hooks_every_file(throwaway: Thr
 def test_a_failing_hook_fails_the_check(
     throwaway: Throwaway, changes: dict[str, str], received: set[str]
 ) -> None:
-    # The check gates every merge (D-1103), so it must hand back the hooks' failure from each of
-    # its two calls of pre-commit. One changed file also sits on the boundary between the list
-    # and the fallback to --all-files, so the files that the hooks received tell the two apart.
+    # The check gates every merge (D-1103), so it must hand back the hooks' failure. One changed
+    # file also sits on the boundary between the list and the fallback to --all-files, so the
+    # files that the hooks received tell the two apart.
     config = throwaway.repository / ".pre-commit-config.yaml"
     config.write_text(config.read_text(encoding="utf-8") + FAILING_HOOK, encoding="utf-8")
     throwaway.commit("chore: add a hook that fails")
