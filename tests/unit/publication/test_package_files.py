@@ -5,6 +5,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from pacha.publication.gps import holds_gps
 from pacha.publication.package import (
@@ -111,18 +113,38 @@ def test_a_publication_keeps_out_the_files_of_a_sequence_that_no_person_answered
 
 
 @pytest.mark.parametrize(
-    ("asked", "choices", "reason"),
+    ("asked", "choices", "silenced"),
     [
-        (PUBLICATION, {}, Withheld.CLIP_SOUND),
-        (PUBLICATION, {"clip_sound": True}, None),
-        (request(), {}, None),
+        (PUBLICATION, {}, True),
+        (PUBLICATION, {"clip_sound": True}, False),
+        (request(), {}, False),
     ],
     ids=["publication, sound not allowed", "publication, sound allowed", "internal"],
 )
-def test_a_clip_leaves_a_publication_only_when_the_organisation_allows_its_sound(
-    asked: ExportRequest, choices: dict[str, bool], reason: Withheld | None
+def test_a_clip_leaves_without_its_sound_only_in_a_publication_that_may_not_carry_it(
+    asked: ExportRequest, choices: dict[str, bool], *, silenced: bool
 ) -> None:
-    assert _reason(_answered(kind=MediaKind.CLIP), asked, **choices) is reason
+    clip = _answered(kind=MediaKind.CLIP)
+
+    plan = plan_files(sources(None, (clip,)), asked, OrganisationChoices(**choices))
+
+    assert plan.leaving == {clip.id}
+    assert plan.silenced == ({clip.id} if silenced else set())
+
+
+@given(st.lists(st.tuples(st.sampled_from(MediaKind), st.booleans(), st.booleans()), max_size=6))
+def test_a_publication_without_the_choice_silences_each_clip_that_leaves_and_nothing_else(
+    drawn: list[tuple[MediaKind, bool, bool]],
+) -> None:
+    media = tuple(
+        dataclasses.replace(medium(number), kind=kind, answered=answered, marked_not_public=marked)
+        for number, (kind, answered, marked) in enumerate(drawn)
+    )
+
+    plan = plan_files(sources(None, media), PUBLICATION, OrganisationChoices())
+
+    clips = {item.id for item in media if item.kind is MediaKind.CLIP}
+    assert plan.silenced == plan.leaving & clips
 
 
 @pytest.mark.parametrize(
@@ -134,8 +156,8 @@ def test_a_clip_leaves_a_publication_only_when_the_organisation_allows_its_sound
         ({"file_name": "IMG_0001.heif"}, None),
         ({"file_name": "IMG_0001.PNG"}, Withheld.CARRIES_GPS),
         ({"file_name": "IMG_0001.tif"}, Withheld.CARRIES_GPS),
-        ({"file_name": "CLIP_0001.MP4", "kind": MediaKind.CLIP}, Withheld.CARRIES_GPS),
-        ({"file_name": "CLIP_0001.JPG", "kind": MediaKind.CLIP}, Withheld.CARRIES_GPS),
+        ({"file_name": "CLIP_0001.MP4", "kind": MediaKind.CLIP}, None),
+        ({"file_name": "CLIP_0001.AVI", "kind": MediaKind.CLIP}, None),
     ],
 )
 def test_a_file_that_carries_gps_leaves_only_where_its_tags_can_be_cut(
@@ -143,7 +165,7 @@ def test_a_file_that_carries_gps_leaves_only_where_its_tags_can_be_cut(
 ) -> None:
     row = _answered(carries_gps=True, **changes)
 
-    assert _reason(row, INTERNAL, clip_sound=True) is reason
+    assert _reason(row, INTERNAL) is reason
 
 
 @pytest.mark.parametrize(
@@ -172,7 +194,7 @@ def test_a_file_that_breaks_two_rules_takes_the_first_reason_and_the_counts_foll
         second.id: Withheld.NO_PERSON_ANSWER,
     }
     assert plan.leaving == {third.id}
-    assert [plan.count(reason) for reason in Withheld] == [1, 0, 1, 0, 0, 0]
+    assert [plan.count(reason) for reason in Withheld] == [1, 0, 1, 0, 0]
     assert plan.public
 
 
@@ -181,7 +203,6 @@ _ORDER = (
     Withheld.PERSON_OR_VEHICLE,
     Withheld.PROTECTED_STATION,
     Withheld.NO_PERSON_ANSWER,
-    Withheld.CLIP_SOUND,
     Withheld.CARRIES_GPS,
 )
 
@@ -192,8 +213,7 @@ def test_a_file_that_breaks_every_rule_from_one_on_takes_the_reason_of_that_rule
 ) -> None:
     row = dataclasses.replace(
         medium(),
-        kind=MediaKind.CLIP,
-        file_name="CLIP_0001.MP4",
+        file_name="IMG_0001.PNG",
         file_state=FileState.LOST
         if first <= _ORDER.index(Withheld.NO_FILE)
         else FileState.AVAILABLE,
@@ -202,10 +222,11 @@ def test_a_file_that_breaks_every_rule_from_one_on_takes_the_reason_of_that_rule
         carries_gps=True,
     )
     protected = first <= _ORDER.index(Withheld.PROTECTED_STATION)
-    choices = OrganisationChoices(clip_sound=first > _ORDER.index(Withheld.CLIP_SOUND))
 
     plan = plan_files(
-        sources((_protected_deployment(),) if protected else None, (row,)), PUBLICATION, choices
+        sources((_protected_deployment(),) if protected else None, (row,)),
+        PUBLICATION,
+        OrganisationChoices(),
     )
 
     assert plan.withheld == {row.id: _ORDER[first]}
@@ -240,16 +261,6 @@ def test_a_still_is_copied_without_its_tags_under_its_identifier(tmp_path: Path)
     assert placed.package_path == f"media/{row.id}.jpg"
     assert not holds_gps((folder / placed.package_path).read_bytes())
     assert plan.leaving == {row.id}
-
-
-def test_a_clip_is_copied_as_it_is(tmp_path: Path) -> None:
-    _store(tmp_path, "CLIP_0001.MP4", b"invented clip bytes")
-    row = _answered(kind=MediaKind.CLIP, file_name="CLIP_0001.MP4", store_path="CLIP_0001.MP4")
-
-    staged, _, folder = _stage(tmp_path, (row,))
-
-    assert (folder / f"media/{row.id}.mp4").read_bytes() == b"invented clip bytes"
-    assert staged.media[0].package_path == f"media/{row.id}.mp4"
 
 
 def test_a_file_of_a_publication_that_leaves_is_public_and_one_that_stays_is_not(

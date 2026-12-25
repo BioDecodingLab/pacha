@@ -24,17 +24,18 @@ Each problem names the file, the row and the column, and the deployment that the
 because the coordinator fixes the package at that deployment (UC-11 E3).
 
 ``scan_for_exact_coordinates`` is the second check of a package that carries no exact places
-(UC-11 E8, QA-0). It reads every cell of every table, every text and number of the descriptor and
-the GPS block of every still, because a coordinate leaks as easily through a note that a person
-typed as through a column that the writer fills.
+(UC-11 E8, QA-0). It reads every cell of every table, every text and number of the descriptor,
+the GPS block of every still and the tags and tracks of every clip, because a coordinate leaks as
+easily through a note that a person typed as through a column that the writer fills.
 """
 
 import csv
 import json
 import re
-from collections.abc import Collection, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Final
 
@@ -46,6 +47,7 @@ from referencing.jsonschema import DRAFT4
 from pacha.publication import standard
 from pacha.publication.camtrap_dp import MediaColumn
 from pacha.publication.cell_text import number_text
+from pacha.publication.clips import UnreadableClipError, clip_holds_gps
 from pacha.publication.gps import UnreadableStillError, holds_gps
 from pacha.publication.package import MEDIA_FOLDER
 from pacha.publication.standard import DESCRIPTOR_FILE, MEDIA_TYPES, Table
@@ -250,17 +252,19 @@ def scan_for_exact_coordinates(
     lies off the grid of 0.1 degree that a package may show, and it copies the exact latitude or
     longitude of one of the package's stations, rounded or cut at the number's own decimals.
     The sign does not count, so «0.4512 S» matches a latitude of -0.4512. A still holds one when
-    its tags hold a GPS block, which is true of any still whatever the stations' places are.
+    its tags hold a GPS block, which is true of any still whatever the stations' places are. A
+    clip holds one when ``clip_holds_gps`` finds a tag, a track, a stream's header or XMP text
+    that may give a position.
 
     The scan reads the cells of every ``.csv`` file, every text and number of the descriptor, and
-    every still. It never names the coordinate it found, so a log or a screen that shows the
-    problem leaks nothing.
+    every still and clip. It never names the coordinate it found, so a log or a screen that shows
+    the problem leaks nothing.
 
     Args:
         folder: The folder of the package.
         exact_places: The exact places of the package's stations, as ``places.exact_places`` lists
             them from the rows before they lost their exact places. An empty list leaves only the
-            check of the stills, which every package needs, exact places or none.
+            check of the stills and the clips, which every package needs, exact places or none.
 
     Returns:
         Each place that holds an exact coordinate, files in the order of their paths; empty when
@@ -275,7 +279,7 @@ def scan_for_exact_coordinates(
 
 
 def _clips_of(folder: Path) -> frozenset[str]:
-    """List the paths that ``media.csv`` gives to clips, which the scan never opens as stills.
+    """List the paths that ``media.csv`` gives to clips, which the scan opens as clips.
 
     The writer gives every clip a media type that starts with «video/». Media reads every video
     format that FFmpeg reads (D-1048), so a clip may end in «.mpg», in «.ts» or in nothing. A table
@@ -306,21 +310,26 @@ def _scan_files(
             yield from _scan_table(path, name, known)
         elif name == DESCRIPTOR_FILE:
             yield from _scan_descriptor(path, known)
-        elif _is_still(name, clips):
-            yield from _scan_still(path, name)
+        elif name in clips:
+            found = "holds a tag, a track, a stream header or a text that may give a GPS position"
+            yield from _scan_media(name, partial(clip_holds_gps, path), found)
+        elif _is_still(name):
+            found = "holds a GPS position"
+            yield from _scan_media(name, partial(_still_holds_gps, path), found)
 
 
-def _is_still(name: str, clips: Collection[str]) -> bool:
-    """Tell whether the scan opens a file as a still, to read its GPS block.
+def _still_holds_gps(path: Path) -> bool:
+    return holds_gps(path.read_bytes())
 
-    Every file of the folder ``media`` is a still unless ``media.csv`` lists it as a clip, because
-    ``stage_files`` writes a still under a name that may hold no suffix, and a still must not
-    escape the scan that way. A file elsewhere is one when its suffix names a still. A file that
-    no row of ``media.csv`` names fails the scan when nobody can open it, so the export stops
-    and no GPS position leaves unseen.
+
+def _is_still(name: str) -> bool:
+    """Tell whether the scan opens as a still a file that ``media.csv`` lists as no clip.
+
+    Every such file of the folder ``media`` is a still, because ``stage_files`` writes a still
+    under a name that may hold no suffix, and a still must not escape the scan that way. A file
+    elsewhere is one when its suffix names a still. A file that no row of ``media.csv`` names
+    fails the scan when nobody can open it, so the export stops and no GPS position leaves unseen.
     """
-    if name in clips:
-        return False
     in_media = PurePosixPath(name).parts[0] == MEDIA_FOLDER.name
     return in_media or PurePosixPath(name).suffix.lower() in _STILL_SUFFIXES
 
@@ -386,16 +395,16 @@ def _texts(value: object, path: tuple[str, ...]) -> Iterator[tuple[str, str]]:
         yield "/".join(path), number_text(value)
 
 
-def _scan_still(path: Path, name: str) -> list[Problem]:
-    """Open a still's tags, because a GPS block is an exact coordinate whatever its numbers are."""
+def _scan_media(name: str, holds: Callable[[], bool], finding: str) -> list[Problem]:
+    """Open a file of media, because a GPS position in it is exact whatever its numbers are."""
     try:
-        found = holds_gps(path.read_bytes())
+        found = holds()
     except OSError as error:
         return [Problem(name, None, None, None, f"cannot be read: {error}")]
-    except UnreadableStillError:
+    except (UnreadableStillError, UnreadableClipError):
         message = "cannot be opened, so its GPS data cannot be checked"
         return [Problem(name, None, _GPS_FIELD, None, message)]
-    return [Problem(name, None, _GPS_FIELD, None, "holds a GPS position")] if found else []
+    return [Problem(name, None, _GPS_FIELD, None, finding)] if found else []
 
 
 def _holds_exact(text: str, known: Collection[Decimal]) -> bool:

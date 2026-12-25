@@ -35,6 +35,14 @@ The following table defines each technical term this page relies on, with one ex
 | scope of an export | The surveys, the deployments and the period that a coordinator chooses to export. | A scope of one survey and the days 3 to 5 March holds the media taken in those days by each deployment's own clock. |
 | last run | What stopped the latest export of one request on this computer, which `list_export_problems` reads after the export ends. | A package that failed Camtrap DP leaves its errors there until the next run of that request passes. |
 | GPS block | The part of a photo's tags that holds the place where a camera or a phone took it. | `stage_files` cuts the tags, and the GPS block with them, from each still that leaves. |
+| container | The file format that holds the pictures, the sound and the tags of a clip. | A camera's `CLIP_0001.AVI` is an AVI container. |
+| AVCHD | The recording format of many camcorders: H.264 pictures in an MPEG transport stream. | A camcorder's `00001.MTS` is an AVCHD clip. |
+| MPEG transport stream | A container made for broadcast, which cuts a clip into small packets. Blu-ray discs use a form of it that stamps each packet with a time. | `00001.MTS` is one in the Blu-ray form. |
+| Motion JPEG | A video format that stores each picture as a whole JPEG. | An older camera's `.AVI` clip holds Motion JPEG. |
+| LPCM and µ-law | Two ways to store sound: LPCM keeps each sample uncompressed, and µ-law packs each sample into one byte. | A camcorder records LPCM, and a small camera records µ-law. |
+| SEI unit | A part of an H.264 or H.265 stream that holds messages and no picture. Some messages hold free user data, and others steer the decoder. | An AVCHD camcorder writes its position in a message of user data. |
+| stream header | The settings of one stream that the container keeps apart from its packets, which FFmpeg calls extradata. | An H.264 clip in MP4 keeps the size of its pictures there. |
+| EXIF block | The block of tags that a camera writes in a photo, the GPS block among them. | Some cameras also write one into an AVI clip, as extra data of a stream. |
 
 ## Design classes
 
@@ -263,7 +271,7 @@ The design leaves the following points of the preview and of the problems open, 
 
 ## Left for later tasks
 
-P1-SPLIT adds the splits of a deployment at the periods without work and around a lost card, and the comments of «hora no recuperable». P1-NAMES adds the people's names to `classifiedBy` and `setupBy` of an internal package, and the names of contributors who are members. P1-CLIPS adds the copy of a clip without its sound. The queries of UC-11 are built; the writer of the files for R (issue #209) gives `get_analysis_inputs` something to read.
+P1-SPLIT adds the splits of a deployment at the periods without work and around a lost card, and the comments of «hora no recuperable». P1-NAMES adds the people's names to `classifiedBy` and `setupBy` of an internal package, and the names of contributors who are members. The queries of UC-11 are built; the writer of the files for R (issue #209) gives `get_analysis_inputs` something to read.
 
 No task covers the following four points, and the planner schedules them ([D-1114](../decisions.md#how-the-coding-runs)):
 
@@ -345,16 +353,57 @@ An observation of an open station that says «the same tapir as at ST01» theref
 
 | Reason | The file stays out when |
 |---|---|
-| `NoFile` | The file's state is neither available nor unverified, or no still reader opens the file. |
+| `NoFile` | The file's state is neither available nor unverified, no reader opens the still, or PyAV cannot read or copy the clip. |
 | `PersonOrVehicle` | A mark not public holds, unless the package is internal, the coordinator chose the files of media showing people and the organisation allows them ([D-961](../decisions.md#phase-2-requirements-september-to-november-2026), [D-1005](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | `ProtectedStation` | The package is for publication and the station is protected. |
 | `NoPersonAnswer` | The package is for publication and no answer in force holds the medium's sequence ([D-883](../decisions.md#phase-2-requirements-september-to-november-2026)). |
-| `ClipSound` | The package is for publication, the file is a clip and the organisation has not signed the choice that allows its sound, which is off by default ([D-1006](../decisions.md#phase-2-requirements-september-to-november-2026)). |
-| `CarriesGps` | The file holds GPS data and is a clip or a still that PACHA cannot cut, or a still keeps a GPS position after the cut ([D-355](../decisions.md#privacy-and-storage)). |
+| `CarriesGps` | A still that PACHA cannot cut holds GPS data, or a copy still names a GPS position ([D-355](../decisions.md#privacy-and-storage)). |
 
 A request for references only takes no file. A JPEG or HEIC still leaves without its tags, which `gps.py` cuts out of the bytes: a JPEG loses its tag segments and keeps every pixel, and a HEIC photo keeps its length with an empty EXIF item, because PACHA ships no HEIC encoder. A still that has no cut leaves with its other tags, and only when it holds no GPS position: a PNG, a TIFF, a BMP, a WebP, or a HEIC whose boxes the reader cannot follow to one EXIF item inside the file. A row whose file stays out has no copy and is not public, and a file that the store lacks becomes a reference, which `stage_files` lists for the preview.
 
-`scan_for_exact_coordinates` in `publication/checks.py` runs on the written package. It reads every cell, every text and number of the descriptor and the GPS block of every still. Every file of `media/` is a still unless `media.csv` lists it as a clip, and a file elsewhere is one when its suffix names a still. Media reads every video format that FFmpeg reads ([D-1048](../decisions.md#technology-of-the-modules)), so a clip may end in «.mpg», in «.ts» or in nothing, and the writer gives it a media type that starts with «video/».
+### What a clip's copy keeps
+
+Every clip leaves as a new file, which `write_clip_copy` in `publication/clips.py` makes with PyAV over FFmpeg's libraries under the LGPL ([D-1048](../decisions.md#technology-of-the-modules)). The copy moves each picture and each piece of sound as recorded and encodes nothing, so no image changes and an upright phone clip stays upright. PACHA's own file stays as it is. The following table gives what the copy keeps in each kind of package ([D-1006](../decisions.md#phase-2-requirements-september-to-november-2026)):
+
+| Kind of package | Pictures | Sound | Tags, GPS data and other tracks |
+|---|---|---|---|
+| Internal | Kept | Kept | Left out |
+| For publication, sound not allowed | Kept | Left out | Left out |
+| For publication, sound allowed by the organisation's signed choice | Kept | Kept | Left out |
+
+The preview counts each clip whose copy gets no sound under «ClipSound». A clip that recorded no sound counts too, because the preview opens no file.
+
+The copy leaves out each of the following carriers of a position ([D-355](../decisions.md#privacy-and-storage)):
+
+- the tags of the container and of its streams, the clip's start time among them;
+- data tracks, subtitles and attached pictures;
+- the user data in the SEI units of H.264 and H.265, which `picture_notes.py` cuts out of the packets and the stream headers;
+- the tag segments of each Motion JPEG frame, which `without_tag_segments` cuts as it cuts a still's;
+- the stream header of Motion JPEG, which its decoder does not need;
+- a stream header that holds an EXIF block;
+- a stream header of H.264 in neither of its two standard forms, such as a camera's own block in an AVI. One form opens with the byte `01`, as in an MP4, and the other with two or more zero bytes and a byte `01`, as in an MPEG transport stream.
+
+Every other message of an SEI unit stays. A recovery point is one of them: without it, a decoder shows no picture of a clip that a camera split in the middle of a recording.
+
+The copy keeps the clip's own container, with the following exceptions:
+
+- An MP4 or 3GP clip whose sound its container refuses, such as µ-law, goes into QuickTime's container.
+- An MPEG transport stream takes the Blu-ray form only when its sound is LPCM, because that form loses MP2 and AAC sound.
+
+A clip that FFmpeg cannot read or copy stays out, such as a file that a failed import cut short. A write that the disk refuses is no fault of the clip, so it stops the export with its own error (UC-11 E6).
+
+### What the scan reads
+
+`scan_for_exact_coordinates` in `publication/checks.py` runs on the written package. The scan reads every cell, every text and number of the descriptor and the GPS block of every still. The scan also opens every clip, and `clip_holds_gps` reports one that holds any of the following:
+
+- a tag of a place;
+- the words of an XMP position;
+- a track other than pictures and sound, such as a data track or an attached picture;
+- a stream header that the copy would change.
+
+The scan also reports a clip that nobody can check: one that FFmpeg cannot open, or one with a stream that FFmpeg has no decoder for.
+
+Every file of `media/` is a still unless `media.csv` lists it as a clip, and a file elsewhere is one when its suffix names a still. Media reads every video format that FFmpeg reads ([D-1048](../decisions.md#technology-of-the-modules)), so a clip may end in «.mpg», in «.ts» or in nothing, and the writer gives it a media type that starts with «video/».
 
 A number is an exact coordinate when it has three decimals or more, lies off the grid of 0.1 degree and copies the exact latitude or longitude of one of the package's stations, rounded or cut at its own decimals. A still with a GPS block is a finding whatever the places are. Each problem names the file, the row and the column, never the coordinate, and the export raises `ExactCoordinateFound` when the scan returns any ([D-355](../decisions.md#privacy-and-storage)).
 
@@ -364,6 +413,8 @@ The design leaves the following points open, and the code decides them. The plan
 |---|---|
 | The place that is rounded | The exact position, and the place at 1 km only when the station has no exact position, so a rounded place never carries the error of an earlier rounding. |
 | A person who answered a sequence | An answer in force holds the sequence. An answer that a newer answer replaced does not count. |
-| A clip's copy | A clip leaves whole or not at all, until the task that writes the clip's copy cuts its sound. |
+| The tags of a clip | Every tag leaves the copy, the clip's start time among them, as a JPEG loses its tags. The package's tables give each file's time. |
+| A position inside a clip's pictures | The copy keeps a position printed on the image and what codecs other than H.264, H.265 and Motion JPEG write into their pictures and stream headers, such as the user data of MPEG-2. The scan reads no packet, so it also misses a position that the copy failed to cut from an SEI unit or a Motion JPEG frame. |
+| A sound that FFmpeg cannot copy | The clip stays out whole where its sound must go in, so no package holds a clip with part of its sound missing. A package without sound takes the clip. |
 | Where the organisation's two choices live | Synchronisation and membership keeps them in its organisation table, and `OrganisationView` reads them, off while a coordinator has signed none. |
 | What the scan cannot find | A coordinate of a place that is no station of the package, a place written in degrees, minutes and seconds, a place at about 1 km, which has two decimals, such as «-0.45, -78.14», and a number with no digit before its point, such as «-.4512». A GPS position inside a HEIC photo's XMP packet is found, and that file stays out. |

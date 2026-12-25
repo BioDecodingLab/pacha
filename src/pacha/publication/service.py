@@ -1113,7 +1113,7 @@ class Publication:
             request: The export's request, whose packages the staging folder holds.
 
         Returns:
-            True when a table, the descriptor or a still holds one.
+            True when a table, the descriptor, a still or a clip holds one.
         """
         return bool(self._exact_coordinates_in(request))
 

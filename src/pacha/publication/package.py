@@ -13,13 +13,13 @@ so a file leaves only when every rule lets it:
   (UC-11 V1; D-883).
 - A package for publication takes no file of a protected station, because the camera prints the
   station's code on each photo (UC-11 V1; D-949).
-- A clip leaves a package for publication only when the organisation's signed choice allows its
-  sound, which is off until a coordinator signs it (D-1006). Until the task that writes a clip's
-  copy without its sound exists, the clip leaves whole or not at all.
-- A JPEG, or a HEIC whose boxes the reader can follow, leaves without its tags, its GPS block
-  among them. A still of another format, or a HEIC that the reader cannot follow, leaves with its
-  other tags, and only when it holds no GPS position. A clip that carries GPS data stays out,
-  because nothing here can cut it out (QA-0; D-354, D-355).
+- A clip leaves a package for publication without its sound, unless the organisation's signed
+  choice allows the sound, which is off until a coordinator signs it (D-1006). A package not for
+  publication keeps the sound.
+- A clip leaves without its tags, its GPS data among them, as ``clips`` writes its copy. A JPEG,
+  or a HEIC whose boxes the reader can follow, leaves without its tags too. A still of another
+  format, or a HEIC that the reader cannot follow, leaves with its other tags, and only when it
+  holds no GPS position (QA-0; D-354, D-355).
 
 ``marks_of`` names what makes a package internal, which the lock of the destination then protects.
 ``plan_files`` applies the rules to the rows and moves nothing, so the preview can count the files
@@ -29,13 +29,13 @@ rows with each file's place in the package.
 
 import dataclasses
 import re
-import shutil
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
 from typing import Final
 
+from pacha.publication.clips import UnreadableClipError, clip_holds_gps, write_clip_copy
 from pacha.publication.gps import UnreadableStillError, holds_gps, without_tags
 from pacha.publication.places import carries_exact_places
 from pacha.publication.rows import MediumRow, PackageSources
@@ -57,7 +57,6 @@ class Withheld(StrEnum):
     PERSON_OR_VEHICLE = "PersonOrVehicle"
     PROTECTED_STATION = "ProtectedStation"
     NO_PERSON_ANSWER = "NoPersonAnswer"
-    CLIP_SOUND = "ClipSound"
     CARRIES_GPS = "CarriesGps"
     NO_FILE = "NoFile"
 
@@ -112,11 +111,13 @@ class FilePlan:
         withheld: The reason for each medium whose file stays out. A request for references only
             lists none, because it takes no file at all.
         public: Whether the package is for publication, so each file that leaves is public.
+        silenced: The clips of ``leaving`` whose copy takes no sound (D-1006).
     """
 
     leaving: frozenset[MediaId]
     withheld: Mapping[MediaId, Withheld]
     public: bool
+    silenced: frozenset[MediaId] = frozenset()
 
     def count(self, reason: Withheld) -> int:
         """Count the files that stay out for one reason.
@@ -158,7 +159,8 @@ def plan_files(
         choices: The organisation's two signed choices.
 
     Returns:
-        The media whose files leave and the reason for each file that stays.
+        The media whose files leave, the reason for each file that stays and the clips that
+        leave without their sound.
     """
     public = request.purpose is ExportPurpose.PUBLICATION
     if request.media_content is not MediaContent.FILES:
@@ -169,21 +171,25 @@ def plan_files(
     withheld: dict[MediaId, Withheld] = {}
     for medium in sources.media:
         reason = _reason(
-            medium,
-            public=public,
-            people_in=people_in,
-            protected=medium.deployment in protected,
-            clip_sound=choices.clip_sound,
+            medium, public=public, people_in=people_in, protected=medium.deployment in protected
         )
         if reason is None:
             leaving.add(medium.id)
         else:
             withheld[medium.id] = reason
-    return FilePlan(frozenset(leaving), withheld, public=public)
+    # A clip that leaves in a publication takes no sound, so that no voice recorded off camera
+    # leaves PACHA, unless the organisation's signed choice allows it (D-1006).
+    silences = public and not choices.clip_sound
+    silenced = frozenset(
+        medium.id
+        for medium in sources.media
+        if silences and medium.kind is MediaKind.CLIP and medium.id in leaving
+    )
+    return FilePlan(frozenset(leaving), withheld, public=public, silenced=silenced)
 
 
 def _reason(
-    medium: MediumRow, *, public: bool, people_in: bool, protected: bool, clip_sound: bool
+    medium: MediumRow, *, public: bool, people_in: bool, protected: bool
 ) -> Withheld | None:
     """Give the first reason that keeps a medium's file out, or None when the file leaves."""
     keeps_out = (
@@ -191,17 +197,19 @@ def _reason(
         (medium.marked_not_public and not people_in, Withheld.PERSON_OR_VEHICLE),
         (public and protected, Withheld.PROTECTED_STATION),
         (public and not medium.answered, Withheld.NO_PERSON_ANSWER),
-        (public and medium.kind is MediaKind.CLIP and not clip_sound, Withheld.CLIP_SOUND),
-        (medium.carries_gps and not _cuts(medium), Withheld.CARRIES_GPS),
+        (medium.carries_gps and not _loses_gps(medium), Withheld.CARRIES_GPS),
     )
     return next((reason for applies, reason in keeps_out if applies), None)
 
 
-def _cuts(medium: MediumRow) -> bool:
-    """Tell whether the file of a medium is a still of a format whose tags can be cut."""
+def _loses_gps(medium: MediumRow) -> bool:
+    """Tell whether the copy of a medium's file leaves its GPS data behind.
+
+    Every clip's copy does, and a still's copy does when its format's tags can be cut.
+    """
     return (
-        medium.kind is MediaKind.STILL
-        and PurePosixPath(medium.file_name).suffix.lower() in _CUT_SUFFIXES
+        medium.kind is MediaKind.CLIP
+        or PurePosixPath(medium.file_name).suffix.lower() in _CUT_SUFFIXES
     )
 
 
@@ -217,10 +225,11 @@ def stage_files(
 
     A JPEG, or a HEIC whose boxes the reader can follow, goes in without its tags. A still of
     another format, or a HEIC that the reader cannot follow, goes in as it is, with its other tags.
-    The copy of every still is checked: a still that names a GPS position after the cut, or that
-    has no cut and names one, stays out. A clip goes in as it is, since its sound and its tags
-    wait for the task that writes its copy. The folder ``media`` of the package holds each file
-    under its medium's identifier, so two cards that number their files alike never meet.
+    A clip goes in as the copy that ``write_clip_copy`` makes, without its tags and, where the
+    plan says so, without its sound. Every copy is checked: one that still names a GPS position
+    stays out, and so does one that no reader can open. The folder ``media`` of the package holds
+    each file under its medium's identifier, so two cards that number their files alike never
+    meet.
 
     Args:
         sources: The rows of the package.
@@ -239,7 +248,7 @@ def stage_files(
     for medium in sources.media:
         placed: str | None = None
         if medium.id in plan.leaving:
-            outcome = _copy(medium, store, folder)
+            outcome = _copy(medium, store, folder, keeps_sound=medium.id not in plan.silenced)
             if isinstance(outcome, Withheld):
                 withheld[medium.id] = outcome
             elif outcome is None:
@@ -252,7 +261,9 @@ def stage_files(
     gone = withheld.keys() | set(missing)
     return StagedFiles(
         sources=dataclasses.replace(sources, media=tuple(media)),
-        plan=FilePlan(plan.leaving - gone, withheld, public=plan.public),
+        plan=FilePlan(
+            plan.leaving - gone, withheld, public=plan.public, silenced=plan.silenced - gone
+        ),
         missing=tuple(missing),
     )
 
@@ -270,7 +281,9 @@ def _row_after(medium: MediumRow, placed: str | None, *, public: bool) -> Medium
     )
 
 
-def _copy(medium: MediumRow, store: Path, folder: Path) -> str | Withheld | None:
+def _copy(
+    medium: MediumRow, store: Path, folder: Path, *, keeps_sound: bool
+) -> str | Withheld | None:
     """Copy one file; give its path in the package, the reason it stays out, or None if absent."""
     source = store / medium.store_path
     # A path that leaves the store names a file that Media never put there, so it counts as absent.
@@ -281,8 +294,8 @@ def _copy(medium: MediumRow, store: Path, folder: Path) -> str | Withheld | None
     target = folder / path
     target.parent.mkdir(parents=True, exist_ok=True)
     if medium.kind is MediaKind.CLIP:
-        shutil.copyfile(source, target)
-        return path.as_posix()
+        kept_out = _copy_clip(source, target, keeps_sound=keeps_sound)
+        return path.as_posix() if kept_out is None else kept_out
     content = source.read_bytes()
     cut = without_tags(content)
     leaving = content if cut is None else cut
@@ -293,3 +306,16 @@ def _copy(medium: MediumRow, store: Path, folder: Path) -> str | Withheld | None
         return Withheld.NO_FILE
     target.write_bytes(leaving)
     return path.as_posix()
+
+
+def _copy_clip(source: Path, target: Path, *, keeps_sound: bool) -> Withheld | None:
+    """Write a clip's copy and check it; give the reason it stays out, or None when it leaves."""
+    try:
+        write_clip_copy(source, target, keeps_sound=keeps_sound)
+        if not clip_holds_gps(target):
+            return None
+        reason = Withheld.CARRIES_GPS
+    except UnreadableClipError:
+        reason = Withheld.NO_FILE
+    target.unlink(missing_ok=True)
+    return reason

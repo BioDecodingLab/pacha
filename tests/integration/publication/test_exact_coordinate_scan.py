@@ -256,7 +256,7 @@ def _package_with_clips(folder: Path, *names: str) -> None:
             dataclasses.replace(row, kind=MediaKind.CLIP, file_name=name, package_path=path)
         )
         (folder / path).parent.mkdir(exist_ok=True)
-        (folder / path).write_bytes(b"invented clip bytes")
+        (folder / path).write_bytes(samples.clip("mp4", "mpeg4"))
     write_package(folder, sources(media=tuple(rows)), METADATA)
 
 
