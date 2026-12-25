@@ -215,9 +215,9 @@ check_tests() {
   # held a median of 97 threads on 48 cores of affinity on 27 November 2026 (D-1119).
   # OpenBLAS behind NumPy, OpenMP behind PyTorch and rayon behind the media digests read their
   # limit here, and the plugin tests.support.one_thread limits ONNX Runtime, DuckDB and x265;
-  # the benchmarks and the nightly run keep each default. pytest-benchmark runs six git commands
-  # as each worker starts, and git's reading of its configuration in the home folder took 30
-  # to 75 s on the node. The tests give git their own identity and need no such file.
+  # the benchmarks and the nightly test runs keep each default. pytest-benchmark runs six git
+  # commands as each worker starts, and git's reading of its configuration in the home folder
+  # took 30 to 75 s on the node. The tests give git their own identity and need no such file.
   OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 RAYON_NUM_THREADS=1 GIT_CONFIG_GLOBAL=/dev/null \
     run pytest -n "$JOBS" --dist worksteal \
     -m "not network and not private_data and not nightly and not installer" \

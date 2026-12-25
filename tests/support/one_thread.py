@@ -1,13 +1,14 @@
-"""A pytest plugin that gives three thread pools of a test worker one thread in the check «tests».
+"""A pytest plugin that gives three thread pools of a test process one thread each.
 
 The check «tests» of ``scripts/check.sh`` loads this plugin with ``-p tests.support.one_thread``,
-and no other run loads it. Eight test workers share the node with the script's other checks and
-with other check runs. On 27 November 2026, on 48 cores of affinity, a worker held a median of
-97 threads, though each test needs one, because several libraries start one thread per core
-(D-1119). The benchmarks keep their four threads, since QA-3 times ONNX Runtime on four cores,
-and the nightly run keeps every library's own default.
+and the nightly mutation step loads it through [tool.mutmut] of ``pyproject.toml``. Both run
+many test processes at once, beside other work of the node. On 27 November 2026, on 48 cores of
+affinity, a worker of the check held a median of 97 threads, though each test needs one, because
+several libraries start one thread per core (D-1119). The benchmarks keep their four threads,
+since QA-3 times ONNX Runtime on four cores, and the nightly test runs keep every library's own
+default.
 
-The libraries that read their limit from the environment get it from the check itself, since
+The libraries that read their limit from the environment get it from the script itself, since
 they read it once, when they load: OpenBLAS behind NumPy, OpenMP behind PyTorch and rayon
 behind the media digests. This plugin limits the three pools that a setting in code sizes:
 

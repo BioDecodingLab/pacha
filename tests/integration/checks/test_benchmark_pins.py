@@ -6,7 +6,7 @@ and one reads the real kernel. The next ones source scripts/lib/pins.sh, as scri
 scripts/nightly.sh do, with a fake uv that records its arguments and prints a fixed list for each
 part, and a fake taskset that records its own and runs the rest. The last ones run the pins of
 check_benchmarks in check.sh and of the benchmarks and the mutation step in nightly.sh, with the
-same fakes.
+same fakes. One more runs the mutation step with a fake uv that notes the environment it gets.
 """
 
 import os
@@ -320,12 +320,51 @@ def test_the_nightly_pins_the_benchmarks_and_mutmut_to_the_cpus_of_each_part(
 
     shown = _run_parts(tmp_path / "bin", parts, "benchmarks && mutation")
 
-    pinned = [call.split()[:7] for call in _calls(calls) if call.startswith("taskset ")]
+    pinned = [call.split()[:9] for call in _calls(calls) if call.startswith("taskset ")]
     assert shown.returncode == 0
     assert pinned == [
-        ["taskset", "-c", "138,139,140,141", "uv", "run", "--no-sync", "pytest"],
-        ["taskset", "-c", "5,6,133,134", "uv", "run", "--no-sync", "mutmut"],
+        ["taskset", "-c", "138,139,140,141", "uv", "run", "--no-sync", "pytest", "-p", "no:xdist"],
+        [
+            "taskset",
+            "-c",
+            "5,6,133,134",
+            "uv",
+            "run",
+            "--no-sync",
+            "python",
+            "-m",
+            "tools.mutation_run",
+        ],
     ]
+
+
+@needs_posix
+def test_the_mutation_step_hands_its_tool_one_thread_a_library_and_no_git_configuration(
+    tmp_path: Path,
+) -> None:
+    # Without the limits, each process of the step held 113 threads on 24 December 2026, one per
+    # CPU. The fake uv shows what a process receives, since a variable that the step sets and
+    # never exports reaches none.
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    received = folder / "received"
+    uv = folder / "uv"
+    uv.write_text(
+        '#!/bin/sh\ncase "$*" in\n*tools.mutation_run*)\n'
+        '  echo "$OPENBLAS_NUM_THREADS $OMP_NUM_THREADS $RAYON_NUM_THREADS $GIT_CONFIG_GLOBAL"'
+        f' > "{received}" ;;\nesac\n',
+        encoding="utf-8",
+    )
+    uv.chmod(0o755)
+    parts = [
+        _shell_part(NIGHTLY_SCRIPT, "run() {", "}"),
+        _shell_part(NIGHTLY_SCRIPT, "mutation() {", "}"),
+    ]
+
+    shown = _run_parts(folder, parts, "mutation")
+
+    assert shown.returncode == 0, shown.stderr
+    assert received.read_text(encoding="utf-8").split() == ["1", "1", "1", "/dev/null"]
 
 
 @needs_posix

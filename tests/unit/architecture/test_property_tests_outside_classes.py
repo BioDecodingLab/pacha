@@ -5,8 +5,10 @@ test modules stay loaded between the two, so a test decorated with `@given` keep
 of its class from the first run. pytest makes a new instance for the second run, and Hypothesis
 then fails its health check «differing_executors». mutmut stops at that first failure and checks
 no mutant. In the nightly run of 25 November 2026, one such method stopped the clean run after
-9,517 passing tests, and the score stayed at 0% (D-1119). A property test is therefore a module
-function, or a function nested inside a test, as the Annotation tests write theirs.
+9,517 passing tests, and the score stayed at 0% (D-1119). tools/mutation_run.py now gives each
+of the two runs processes of its own, but `mutmut run` alone still fails on such a method. A
+property test is therefore a module function, or a function nested inside a test, as the
+Annotation tests write theirs.
 """
 
 import ast
