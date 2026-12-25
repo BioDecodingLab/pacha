@@ -196,6 +196,7 @@ from pacha.annotation.domain import (
     room_check,
 )
 from pacha.annotation.doubt_reads import DoubtKey, DoubtRows, FieldRows
+from pacha.annotation.emptied import EmptiedAssignments
 from pacha.annotation.errors import (
     AddresseeCannotRead,
     AnotherCalibrationArrived,
@@ -927,6 +928,65 @@ def _refuse_boxed_frames(
     frames = receiving.frames_held_by(annotator, given)
     if frames:
         raise FrameAlreadyBoxed(frames)
+
+
+# The reasons that bar a person from every field of an escalation, as X1 of reassign_assignment
+# bars her from a batch: she is inactive, lacks both roles, or may not see one of its fields.
+_BARRED: Final = frozenset(
+    {
+        RefusalReason.PERSON_INACTIVE,
+        RefusalReason.ROLE_MISSING,
+        RefusalReason.FIELD_NOT_VISIBLE,
+    }
+)
+
+
+def _fields_for_replacement(
+    new_holder: PersonId, refusals: Mapping[FieldOfASequenceId, RefusalReason | None]
+) -> frozenset[FieldOfASequenceId]:
+    """Give the fields that the person who replaces another on an escalation receives.
+
+    A field that she answered or flagged stays out and returns to the review queue (UC-19 E6).
+
+    Args:
+        new_holder: The person named.
+        refusals: Each field that still waits for the replaced person, with the reason why the
+            person named cannot receive it, or None.
+
+    Returns:
+        The fields that she can receive.
+
+    Raises:
+        PersonMayNotHoldBatch: When she is inactive, lacks both roles or may not see a field (X1
+            of reassign_assignment).
+        PersonHasNothingLeftInBatch: When no field is left for her (X3 of reassign_assignment).
+    """
+    barred = sorted(reason.value for reason in _BARRED.intersection(refusals.values()))
+    if barred:
+        message = f"person {new_holder} cannot receive the fields of the escalation: {barred}"
+        raise PersonMayNotHoldBatch(message)
+    receivable = frozenset(field for field, reason in refusals.items() if reason is None)
+    if not receivable:
+        message = f"the escalation has no field that still waits for person {new_holder}"
+        raise PersonHasNothingLeftInBatch(message)
+    return receivable
+
+
+def _refuse_discard_of_escalation(
+    escalation: Escalation, discarded_fields: Collection[ObservationFieldId]
+) -> None:
+    """Refuse a discard of answers on the fields of a batch for an escalation, which has none.
+
+    Args:
+        escalation: The escalation.
+        discarded_fields: The fields whose answers the coordinator discards.
+
+    Raises:
+        InvalidInputError: When she names a field.
+    """
+    if discarded_fields:
+        message = f"assignment {escalation.id} is an escalation, which has no batch of fields"
+        raise InvalidInputError(_FIELDS_INPUT, message)
 
 
 def _refuse_unasked_fields(
@@ -2090,6 +2150,9 @@ class Annotation:
     ) -> None:
         """Cancels the assignment and discards the answers on the named fields.
 
+        An escalation has no batch, so no batch asks a field of it: a discard of fields is refused,
+        and the cancellation alone closes it (UC-19 E10.1).
+
         Use-case steps: UC-07 V2.1.
 
         Preconditions:
@@ -2132,7 +2195,13 @@ class Annotation:
         # An unknown assignment breaks P2 and raises UnknownIdentifierError, and a field that the
         # batch does not ask breaks P3. She names the fields whose answers she discards, and
         # every other answer of the person keeps counting (UC-07 V2.1).
-        a_assignment = self._find_assignment(assignment)
+        a_assignment = self._find_assignment_to_close(assignment)
+        if isinstance(a_assignment, Escalation):
+            _refuse_discard_of_escalation(a_assignment, discarded_fields)
+            now = self._clock.now()
+            closing = a_assignment.cancel(reason, cancelled_at=now)
+            self._outbox.append(self._act_record(closing, coordinator, now, None))
+            return
         answers = self._answers_on(a_assignment, discarded_fields) if discarded_fields else None
         now = self._clock.now()
         cancelled = a_assignment.cancel(reason, cancelled_at=now, answers=answers)
@@ -3344,11 +3413,15 @@ class Annotation:
         receivable: list[FieldOfASequence],
         made_at: dt.datetime,
     ) -> Escalation:
+        return Escalation.create(
+            holder, member, made_at, set(receivable), self._time_limit_of(holder)
+        )
+
+    def _time_limit_of(self, holder: PersonId) -> dt.timedelta | None:
         # A specialist's escalation carries the days that her role grant gives her, and an expert's
         # carries none (D-270).
         days = self._need(self._time_limits, "the time-limit view").get_escalation_days(holder)
-        limit = None if days is None else dt.timedelta(days=days)
-        return Escalation.create(holder, member, made_at, set(receivable), limit)
+        return None if days is None else dt.timedelta(days=days)
 
     def exclude_person_answers(self, coordinator: PersonId, person: PersonId, role: Role) -> None:
         """Excludes from the consensus rule the answers that the person gave in the role she loses.
@@ -7317,6 +7390,8 @@ class Annotation:
     def hand_back_overdue_assignments(self, now: dt.datetime) -> None:
         """Hands back every assignment whose time limit has passed at the given moment.
 
+        A batch assignment and a specialist's escalation have a time limit (D-270, D-511).
+
         Use-case steps: UC-05 V4.1, UC-19 E5.1.
 
         Preconditions:
@@ -7868,8 +7943,8 @@ class Annotation:
             hand_backs: every hand-back of the batch with its reason and note, whatever state or
                 period she asked for (A7, A201; UC-42 main.2).
             people_replaced: the people replaced on the batch, by display name (A7, A202).
-            escalations: the escalations of fields of the batch with who escalated to whom (A94,
-                A93).
+            escalations: the escalations of fields of the batch with who issued each to whom,
+                the expert who escalated or the coordinator who replaced a person (A94, A93).
         """
         reads = assignment_reports.AssignmentReads(self._own.connection)
         self._refuse_unknown_filter(coordinator, filter)
@@ -8448,8 +8523,8 @@ class Annotation:
 
         Returns:
             Each field of the result and the data it comes from:
-            assigned_by: the display name of the person who escalated (A25, through the people
-                view).
+            assigned_by: the display name of the expert who escalated, or of the coordinator who
+                replaced the person named (A25, through the people view).
             holder: the display name of the person who held it (A8).
             escalated_at: e.issuedAt (C8.issuedAt).
             doubt: her doubt: the message that carries A103 for this field (C55.text); the reason
@@ -10615,6 +10690,11 @@ class Annotation:
         The new assignment covers the same batch, and the operation discards the replaced person's
         answers on the named fields.
 
+        An escalation has no batch. Its new assignment is an escalation of the fields that still
+        wait for the replaced person and that the person named has neither answered nor flagged,
+        and one record holds it with the reassignment (UC-19 E6, E7, E10.1, D-544). X2 and X4
+        count a batch's places and do not apply, and a discard of fields is refused.
+
         Use-case steps: UC-07 V1.1.
 
         Preconditions:
@@ -10671,11 +10751,15 @@ class Annotation:
             ValueError: The assignment is not Issued or Being worked, or its batch is cancelled,
                 which breaks P5. Nothing is written.
         """
-        a_assignment = self._find_assignment(assignment)
+        a_assignment = self._find_assignment_to_close(assignment)
         # A closed assignment breaks P5 and is refused before any other check, and a field that
         # the batch does not ask breaks P4. She names the fields whose answers she discards, and
         # every other answer of the replaced person keeps counting (UC-07 V1.1).
         a_assignment.refuse_unless_open()
+        if isinstance(a_assignment, Escalation):
+            _refuse_discard_of_escalation(a_assignment, discarded_fields)
+            self._reassign_escalation(a_assignment, coordinator, new_holder, reason)
+            return
         answers = self._answers_on(a_assignment, discarded_fields) if discarded_fields else None
         reading = self._need(self._people, "the people view").get_person(new_holder)
         # The replaced person gives her place in the batch's limit to the person named, unless
@@ -10710,6 +10794,36 @@ class Annotation:
         if reassigned.discard is not None:
             records.append(self._marked_record(reassigned.discard, coordinator, now, mark))
         self._outbox.append(*records)
+
+    def _reassign_escalation(
+        self, escalation: Escalation, coordinator: PersonId, new_holder: PersonId, reason: str
+    ) -> None:
+        # X1 and X3 read the escalation's fields in place of the batch's: those that still wait for
+        # the replaced person, by the rule that completes an escalation, so that a field whose
+        # doubt has ended stays out (UC-19 E7). Each one is judged as for a new escalation (E6).
+        reading = self._need(self._people, "the people view").get_person(new_holder)
+        waiting = EmptiedAssignments(self._own.connection).waiting_fields(
+            escalation.id, escalation.holder
+        )
+        refusals = {
+            field: self._find_field(field).refusal_for(new_holder, reading) for field in waiting
+        }
+        receivable = _fields_for_replacement(new_holder, refusals)
+        now = self._clock.now()
+        replacement = escalation.reassign(
+            new_holder,
+            coordinator,
+            reason,
+            fields=receivable,
+            time_limit=self._time_limit_of(new_holder),
+            reassigned_at=now,
+        )
+        closing = replacement.closing
+        self._outbox.append(
+            self._record_of(
+                closing.record_type, replacement.body(), coordinator, now, identifier=closing.id
+            )
+        )
 
     def record_answer(
         self, member: PersonId, field_of_a_sequence: FieldOfASequenceId, answer: dtos.Answer
@@ -13678,8 +13792,8 @@ class Annotation:
         whether a coordinator cancelled the batch.
 
         Steps that call it: record_sequence_answers 2, set_aside_sequence 2, end_batch 2,
-        hand_back_assignment 2, reassign_assignment 2, cancel_assignment 2,
-        discard_assignment_answers 2, get_assignment 2 and 12 more.
+        hand_back_assignment 2, reassign_assignment 2 and cancel_assignment 2 through
+        ``_find_assignment_to_close``, discard_assignment_answers 2, get_assignment 2 and 12 more.
 
         Args:
             assignment: The assignment's identifier.
@@ -14477,8 +14591,8 @@ class Annotation:
             body=answer.version_body(),
         )
 
-    def _find_overdue_assignments(self, now: dt.datetime) -> set[BatchAssignment]:
-        """Find the batch assignments that still work and whose time limit has passed.
+    def _find_overdue_assignments(self, now: dt.datetime) -> set[BatchAssignment | Escalation]:
+        """Find the assignments that still work and whose time limit has passed.
 
         Steps that call it: hand_back_overdue_assignments 2.
 
@@ -14486,15 +14600,47 @@ class Annotation:
             now: The trusted time (D-371).
 
         Returns:
-            The overdue assignments, each as ``_find_assignment`` reads it.
+            The overdue batch assignments and escalations, each as
+            ``_find_assignment_to_close`` reads it.
         """
         rows = self._own.connection.execute(
-            "SELECT a.id FROM assignment a JOIN batch_assignment b ON b.id = a.id"
-            " WHERE a.time_limit IS NOT NULL AND a.state IN (?, ?)",
-            (AssignmentState.ISSUED.value, AssignmentState.BEING_WORKED.value),
+            "SELECT a.id FROM assignment a LEFT JOIN batch_assignment b ON b.id = a.id"
+            " WHERE a.time_limit IS NOT NULL AND a.state IN (?, ?)"
+            " AND (b.id IS NOT NULL OR a.kind = ?)",
+            (
+                AssignmentState.ISSUED.value,
+                AssignmentState.BEING_WORKED.value,
+                AssignmentKind.ESCALATION.value,
+            ),
         ).fetchall()
-        found = (self._find_assignment(AssignmentId(UUID(str(row[0])))) for row in rows)
+        found = (self._find_assignment_to_close(AssignmentId(UUID(str(row[0])))) for row in rows)
         return {a_assignment for a_assignment in found if a_assignment.is_overdue(now)}
+
+    def _find_assignment_to_close(self, assignment: AssignmentId) -> BatchAssignment | Escalation:
+        """Read an assignment that PACHA may close: a batch assignment or an escalation.
+
+        An escalation is the one assignment without a batch, so its row of ``escalation`` tells the
+        two apart (D-174).
+
+        Steps that call it: cancel_assignment 2, reassign_assignment 2 and
+        hand_back_overdue_assignments 2.
+
+        Args:
+            assignment: The assignment's identifier.
+
+        Returns:
+            The assignment.
+
+        Raises:
+            UnknownIdentifierError: When the file holds no assignment of that identifier that a
+                command closes, because the caller broke P2.
+        """
+        escalated = self._own.connection.execute(
+            "SELECT 1 FROM escalation WHERE id = ?", (str(assignment),)
+        ).fetchone()
+        if escalated is None:
+            return self._find_assignment(assignment)
+        return self._find_escalation(assignment)
 
     def _find_blocking_locks(
         self,
@@ -15664,7 +15810,8 @@ class Annotation:
         """Read an escalation with the fields it was issued over and the ones handed on.
 
         Steps that call it: record_answer 5 and set_aside_field 2, through
-        ``_find_assignments_holding_field``.
+        ``_find_assignments_holding_field``, and the three commands that close an assignment,
+        through ``_find_assignment_to_close``.
 
         Args:
             assignment: The escalation's identifier.

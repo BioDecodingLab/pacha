@@ -265,9 +265,9 @@ The following table lists what each reaction reads from its record. The writer o
 
 | Record type | Keys read | Notice kind | Told | Text |
 |---|---|---|---|---|
-| `GiveBack` | `escalation`, `field`, `reason` | `HandedBackElsewhere` | The expert who issued the escalation. | The specialist's reason. |
+| `GiveBack` | `escalation`, `field`, `reason` | `HandedBackElsewhere` | The expert who escalated the field. | The specialist's reason. |
 | `Cancellation` | `reason` | `AssignmentCancelled` | The holder, and the expert who escalated the fields. | The coordinator's reason. |
-| `Reassignment` | `reason` | `Replaced`; `BatchAssigned` for the new person | The person replaced, the new person and the escalating expert. | The coordinator's reason. |
+| `Reassignment` | `reason` | `Replaced`; `BatchAssigned` for the new person, one per field of an escalation, which names it | The person replaced, the new person and the escalating expert. | The coordinator's reason. |
 | `HandBack` | `reason`: her time ran out | `TimeLimitPassed` | The holder and the escalating expert, once for each escalated field or once for the batch. | The reason. |
 | `RoleGrant` | `person`, `role`, `valid_from`, `removed_at` | `FolderAccess` | The person whose role was removed, unless another grant replaced it at once. | The role, as JSON. |
 | `Answer`, `Calibration`, `ConsensusRule`, `Discard`, `Escalation`, `FieldOfASequence`, `FieldValue`, `GiveBack`, `Merge`, `Message`, `RemovalRecord`, `Species`, `TaxonomicGroup` | none | `Completed` | The person named and the escalating expert of each escalation that the record completed. | None. |

@@ -291,7 +291,8 @@ class ReassignmentNotice:
 
     The new person's notice takes the kind of an assignment given to them (UC-51 main.2, D-1114).
     It names the assignment that PACHA issued to them, and the other two notices name the
-    replaced one.
+    replaced one. An escalation hands on fields, so the new person gets one notice for each, which
+    names the field and lets the window call it a field (UC-19 E10.1).
     """
 
     def __init__(self, own: OwnFile, audience: NoticeAudience) -> None:
@@ -318,14 +319,23 @@ class ReassignmentNotice:
         if closed is None:
             return
         told = (
-            (closed.holder, NoticeKind.REPLACED, closed.assignment),
-            (closed.escalating_expert, NoticeKind.REPLACED, closed.assignment),
-            (closed.successor_holder, NoticeKind.BATCH_ASSIGNED, closed.successor),
+            (closed.holder, NoticeKind.REPLACED, closed.assignment, None),
+            (closed.escalating_expert, NoticeKind.REPLACED, closed.assignment, None),
+            *(
+                (closed.successor_holder, NoticeKind.BATCH_ASSIGNED, closed.successor, field)
+                for field in closed.successor_fields or (None,)
+            ),
         )
-        for person, kind, assignment in told:
+        for person, kind, assignment, field in told:
             if person is not None:
                 self._board.tell(
-                    record, arrival, person, kind, text=body.reason, assignment=assignment
+                    record,
+                    arrival,
+                    person,
+                    kind,
+                    text=body.reason,
+                    assignment=assignment,
+                    field=field,
                 )
 
 

@@ -7,6 +7,7 @@ new grant of the expert role gives the passed field an expert again.
 
 import datetime as dt
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -377,3 +378,47 @@ def test_the_reaction_names_the_completion_and_the_rows_that_it_marks(tmp_path: 
         " pacha.annotation.consensus.field_states.ExpertsLeft completing by"
         " pacha.annotation.emptied.EmptiedAssignments over ended_holding_rows"
     )
+
+
+def _hand_back_overdue(world: PartitionWorld, _: AssignmentId) -> None:
+    # A coordinator's computer reads the limit after it passed and hands the escalation back.
+    world.people.keys[KEY] = PersonId(uuid.uuid4())
+    moment = world.clock.advance(dt.timedelta(days=8))
+    world.minutes = (moment - START) // dt.timedelta(minutes=1)
+    world.service.hand_back_overdue_assignments(moment)
+
+
+def _cancel(world: PartitionWorld, assignment: AssignmentId) -> None:
+    world.service.cancel_assignment(PersonId(uuid.uuid4()), assignment, "de viaje", set())
+
+
+def _replace(world: PartitionWorld, assignment: AssignmentId) -> None:
+    named = world.people.give(PersonId(uuid.uuid4()), Role.SPECIALIST)
+    world.service.reassign_assignment(PersonId(uuid.uuid4()), assignment, named, "de viaje", set())
+
+
+@pytest.mark.parametrize(
+    "close", [_hand_back_overdue, _cancel, _replace], ids=["time limit", "cancel", "replace"]
+)
+def test_a_closing_of_an_escalation_lists_a_passed_field_that_nobody_is_left_for(
+    tmp_path: Path, close: Callable[[PartitionWorld, AssignmentId], None]
+) -> None:
+    """PACHA judges again who can take the field after each closing (D-941)."""
+    experts = FakeExperts()
+    with PartitionWorld.open(tmp_path, experts=experts) as world:
+        scene = _scene(world, experts)
+        # A replacement hands on a field only while it waits in the review queue.
+        queue_as_disagreeing(world, [scene.field])
+        second = PersonId(uuid.uuid4())
+        _grant(experts, second, Role.EXPERT)
+        _pass_on(world, scene)
+        specialist = scene.another_expert(Role.SPECIALIST)
+        escalation = scene.escalate_to(specialist, scene.field, time_limit=dt.timedelta(days=7))
+        # The other expert leaves with no record that judges the passed field again.
+        experts.grants[:] = [each for each in experts.grants if each[0] != second]
+        before = world.rows(_MARK, str(scene.field))
+
+        close(world, escalation)
+        world.arrive(*world.outbox.appended[-1])
+
+        assert (before, world.rows(_MARK, str(scene.field))) == ([(0,)], [(1,)])

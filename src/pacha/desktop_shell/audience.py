@@ -50,6 +50,7 @@ class ClosedAssignment:
         fields: The escalated fields that it still held, none for a review batch.
         successor: The assignment that replaced it, or None.
         successor_holder: The person whom that assignment names, or None.
+        successor_fields: The escalated fields that the successor holds, none for a review batch.
     """
 
     assignment: AssignmentId
@@ -58,6 +59,7 @@ class ClosedAssignment:
     fields: tuple[FieldOfASequenceId, ...] = ()
     successor: AssignmentId | None = None
     successor_holder: PersonId | None = None
+    successor_fields: tuple[FieldOfASequenceId, ...] = ()
 
 
 class NoticeAudience(Protocol):
@@ -82,9 +84,11 @@ class NoticeAudience(Protocol):
         """
 
     def escalating_expert(self, escalation: AssignmentId) -> PersonId | None:
-        """Name the expert who issued an escalation.
+        """Name the expert who escalated the fields of an escalation.
 
-        The issuer of an assignment never changes, so the question takes no arrival key.
+        A coordinator who replaces a person issues the new escalation, so the view follows each
+        replacement back to the escalation that the expert issued (A202, UC-19 E10.1). The answer
+        never changes, so the question takes no arrival key.
 
         Args:
             escalation: The assignment that holds the escalated fields.

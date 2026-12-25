@@ -39,9 +39,9 @@ import sqlite3
 from collections.abc import Iterable
 from typing import Final
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
+from pydantic import AwareDatetime, BaseModel, ConfigDict, JsonValue, ValidationError
 
-from pacha.annotation.domain import Escalation, GiveBack
+from pacha.annotation.domain import ESCALATION_KEY, Escalation, GiveBack
 from pacha.shared_kernel.enumerations import AssignmentKind, AssignmentState
 from pacha.shared_kernel.files import OwnFile, to_column
 from pacha.shared_kernel.identifiers import AssignmentId, FieldOfASequenceId, PersonId
@@ -67,11 +67,11 @@ class _EscalationBody(BaseModel):
     time_limit: int | None = None
 
 
-def _read(record: Record) -> _EscalationBody | None:
+def _read(body: JsonValue) -> _EscalationBody | None:
     # Strict JSON reading takes an identifier or an instant from its text, as the body wrote it.
     # A body that lacks a key changes no row (D-370).
     try:
-        return _EscalationBody.model_validate_json(json.dumps(record.body))
+        return _EscalationBody.model_validate_json(json.dumps(body))
     except ValidationError:
         return None
 
@@ -105,12 +105,14 @@ def held_fields(
     """Give the escalated fields that their holders still hold, which none of them left.
 
     A holder escalates a field on when she is the author of a later escalation that names it
-    (UC-19 main.2), and she gives it back by a give-back that counted (UC-19 E8). The rows of the
-    escalation she received stay, so the answer depends only on which records arrived and never
-    on their order (C52 of D-1079). A later escalation whose record does not count has no rows,
-    so the field returns to the earlier one (D-370). The author's computer holds her later
-    escalation while its record waits, so her view of what she holds already leaves the field out,
-    and a state derives from the escalations that arrived alone.
+    (UC-19 main.2), and she gives it back by a give-back that counted (UC-19 E8). A coordinator who
+    replaces a person on an escalation issues one too, and may hold one of its fields as an expert.
+    That escalation escalates nothing on, so it takes no field from the coordinator (UC-19 E10.1,
+    D-544). The rows of the escalation she received stay, so the answer depends only on which
+    records arrived and never on their order (C52 of D-1079). A later escalation whose record does
+    not count has no rows, so the field returns to the earlier one (D-370). The author's computer
+    holds her later escalation while its record waits, so her view of what she holds already leaves
+    the field out, and a state derives from the escalations that arrived alone.
 
     Args:
         connection: The connection to Annotation's own file.
@@ -130,7 +132,8 @@ def held_fields(
         " AND NOT EXISTS (SELECT 1 FROM escalation_escalated_fields nf"
         " JOIN assignment n ON n.id = nf.escalation JOIN escalation ne ON ne.id = n.id"
         " WHERE nf.field_of_a_sequence = ef.field_of_a_sequence AND n.assigned_by = a.holder"
-        " AND n.issued_at > a.issued_at AND (? = 0 OR ne.arrived = 1))"
+        " AND n.issued_at > a.issued_at AND (? = 0 OR ne.arrived = 1)"
+        " AND NOT EXISTS (SELECT 1 FROM reassignment r WHERE r.id = n.id))"
         " AND NOT EXISTS (SELECT 1 FROM give_back g"
         " WHERE g.escalation = ef.escalation AND g.field = ef.field_of_a_sequence)",
         (escalation, escalation, field, field, int(arrived_only)),
@@ -152,14 +155,15 @@ _HER_ANSWERS: Final = (
 )
 
 # The fields of an escalation that left it by a later escalation of its holder that arrived and
-# counted, or by her give-back, each with the moment of that act. A field may appear twice, and the
-# first moment counts.
+# counted, or by her give-back, each with the moment of that act. A coordinator's replacement is no
+# escalation of hers, as in held_fields. A field may appear twice, and the first moment counts.
 _LEFT_BY_HER_ACT: Final = (
     "SELECT own.field_of_a_sequence, n.issued_at"
     " FROM assignment e JOIN escalation_escalated_fields own ON own.escalation = e.id"
     " JOIN escalation_escalated_fields nf ON nf.field_of_a_sequence = own.field_of_a_sequence"
     " JOIN assignment n ON n.id = nf.escalation JOIN escalation ne ON ne.id = n.id"
     " WHERE e.id = ? AND n.assigned_by = e.holder AND n.issued_at > e.issued_at AND ne.arrived = 1"
+    " AND NOT EXISTS (SELECT 1 FROM reassignment r WHERE r.id = n.id)"
     " UNION ALL SELECT field, given_back_at FROM give_back WHERE escalation = ?"
 )
 
@@ -271,11 +275,40 @@ class EscalationHandler:
         if record.verdict is Verdict.NOT_COUNTED:
             self._forget(identifier)
             return
-        body = _read(record)
+        body = _read(record.body)
         # An escalation of no field gives its holder nothing to answer, as the constructor of
         # Escalation holds (C9 of D-1066), so a body without a field changes no row.
         if body is None or not body.escalated_fields:
             return
+        self._write(identifier, body)
+        if arrival is None:
+            # The author holds nothing she handed on, and the states of the escalations stay as
+            # the arrived records give them, which no other computer can tell apart (C52 of D-1079).
+            return
+        self._arrive(identifier)
+        self._settle_those_of(
+            str(to_column(body.assigned_by)),
+            (str(to_column(each)) for each in body.escalated_fields),
+        )
+
+    def issue_replacement(self, record: Record) -> None:
+        """Keep the rows of the escalation that a counted reassignment issues (UC-19 E10.1).
+
+        The new escalation takes the identifier of the reassignment's record, and the handler
+        keeps that record's reassignment row in the same transaction (D-544). Every later read of
+        the holdings therefore knows the new escalation for a replacement.
+
+        Args:
+            record: The reassignment's record, which arrived and counted.
+        """
+        body = _read(record.body.get(ESCALATION_KEY))
+        if body is None or not body.escalated_fields:
+            return
+        identifier = str(record.identifier)
+        self._write(identifier, body)
+        self._arrive(identifier)
+
+    def _write(self, identifier: str, body: _EscalationBody) -> None:
         self._connection.execute(
             "INSERT OR IGNORE INTO assignment (id, issued_at, opened_at, time_limit, kind,"
             " last_answer_at, completed_at, state, holder, assigned_by)"
@@ -298,18 +331,12 @@ class EscalationHandler:
             " VALUES (?, ?)",
             [(identifier, to_column(field)) for field in body.escalated_fields],
         )
-        if arrival is None:
-            # The author holds nothing she handed on, and the states of the escalations stay as
-            # the arrived records give them, which no other computer can tell apart (C52 of D-1079).
-            return
-        self._connection.execute("UPDATE escalation SET arrived = 1 WHERE id = ?", (identifier,))
+
+    def _arrive(self, identifier: str) -> None:
         # An escalation of hers that arrived after this one finds the fields already taken, so
         # this escalation derives its state too (C52 of D-1079).
+        self._connection.execute("UPDATE escalation SET arrived = 1 WHERE id = ?", (identifier,))
         self._settle(identifier)
-        self._settle_those_of(
-            str(to_column(body.assigned_by)),
-            (str(to_column(each)) for each in body.escalated_fields),
-        )
 
     def _forget(self, identifier: str) -> None:
         # A record that does not count took no field in any state, since a state reads the
@@ -457,7 +484,8 @@ class NoFirstVersion:
 
     The opening of an escalation always supersedes its issuing record, so a record of that type
     with no earlier record is not a version of any escalation. A new escalation is made only by
-    the issuing record, which the arrival check admits from experts alone (D-190, D-370).
+    an escalation's record, which the arrival check admits from experts alone, or a
+    reassignment's record, which it admits from coordinators alone (D-190, D-370).
     """
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:

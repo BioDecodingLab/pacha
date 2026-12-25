@@ -1,8 +1,8 @@
 """The scenario binding of UC-16, Review sequence, for the flows whose steps it can perform.
 
-The flows main, V1 to V9, V11 to V14, E1, E2 and E4 to E7 run now. V10 and E9 run up to a step
-that uc_16_counts.py does not perform yet and report pending there. E3, E8 and E10 report pending
-with their reasons from ``_WAITING``.
+The flows main, V1 to V9, V11 to V14, E1, E2 and E4 to E8 run now; E8 runs up to its last step,
+which waits for Media. V10 and E9 run up to a step that uc_16_counts.py does not perform yet and
+report pending there. E3 and E10 report pending with their reasons from ``_WAITING``.
 Each flow builds an expert's review batch with the queue entries of
 tests/support/review_queries.py and performs its steps through the service.
 Every other flow reports pending with its reason from ``_WAITING``, and the task that binds a
@@ -52,6 +52,8 @@ from tests.scenario_bindings.annotation.uc_16_flows import FLOWS as REVIEW_FLOWS
 from tests.scenario_bindings.annotation.uc_16_flows import ReviewFlowSteps
 from tests.scenario_bindings.annotation.uc_16_offline import FLOWS as OFFLINE_FLOWS
 from tests.scenario_bindings.annotation.uc_16_offline import OfflineSteps
+from tests.scenario_bindings.annotation.uc_16_reassigned import FLOWS as REASSIGNED_FLOWS
+from tests.scenario_bindings.annotation.uc_16_reassigned import ReassignedSteps
 from tests.scenario_bindings.annotation.uc_16_repair import RepairSteps
 from tests.scenario_bindings.annotation.uc_16_rule_change import FLOWS as RULE_FLOWS
 from tests.scenario_bindings.annotation.uc_16_rule_change import RuleChangeSteps
@@ -86,6 +88,7 @@ _MINE: Final = (
     | RULE_FLOWS
     | OFFLINE_FLOWS
     | CLOSED_FLOWS
+    | REASSIGNED_FLOWS
 )
 """The flows whose steps this binding performs; every other flow reports pending."""
 _STEPS_WAIT: Final = "its steps wait for the task that binds the rest of UC-16"
@@ -100,12 +103,6 @@ _WAITING: Final = {
         " docs/design/media.md), so Annotation sets nothing aside and the shell tells no"
         " coordinator, while UC-16 E10.2 sets the sequence aside in repair and tells her; the"
         " task M-ERASE writes that record, which Q3 of the contract gives"
-    ),
-    "E8": (
-        "PACHA hands back an overdue assignment of a batch only, so the escalation of the guan's"
-        " species stays with Freya past its time limit until task A-ESC-CLOSE (#984) closes it"
-        " (docs/design/annotation.md, «Escalations»); the last step also waits for task"
-        " M-ESCALATE (#510)"
     ),
 }
 
@@ -150,6 +147,7 @@ class ReviewWorld:  # pylint: disable=too-many-instance-attributes  # One expert
     rule_change: RuleChangeSteps = field(init=False)
     offline: OfflineSteps = field(init=False)
     closed: ClosedSteps = field(init=False)
+    reassigned: ReassignedSteps = field(init=False)
 
     def __post_init__(self) -> None:
         """Make the steps that read how a vote stands and how a repair goes, over this world."""
@@ -160,6 +158,7 @@ class ReviewWorld:  # pylint: disable=too-many-instance-attributes  # One expert
         self.rule_change = RuleChangeSteps(self)
         self.offline = OfflineSteps(self)
         self.closed = ClosedSteps(self)
+        self.reassigned = ReassignedSteps(self)
 
     @classmethod
     @contextmanager
@@ -191,7 +190,15 @@ class ReviewWorld:  # pylint: disable=too-many-instance-attributes  # One expert
     @property
     def _parts(self) -> tuple[_StepModule, ...]:
         # The step modules asked before the steps of this one, each naming whether it took a step.
-        return (self.rule_change, self.offline, self.closed, self.flows, self.votes, self.counts)
+        return (
+            self.rule_change,
+            self.offline,
+            self.closed,
+            self.reassigned,
+            self.flows,
+            self.votes,
+            self.counts,
+        )
 
     def given(self, step: Step) -> None:
         """Build the state that a Given step states.
@@ -552,6 +559,8 @@ class ReviewWorld:  # pylint: disable=too-many-instance-attributes  # One expert
             voted = self.offline.then(step)
         if voted is None:
             voted = self.closed.then(step)
+        if voted is None:
+            voted = self.reassigned.then(step)
         if voted is None:
             voted = self.flows.then(step)
         if voted is None:

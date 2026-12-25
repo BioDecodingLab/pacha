@@ -77,11 +77,13 @@ _ESCALATED_TO_HER = (
     "  WHERE (sequence, field) = (SELECT sequence, field FROM field_of_a_sequence"
     "   WHERE id = :field))"
 )
+# The escalation of a coordinator's replacement is no escalation of hers (UC-19 E10.1).
 _ESCALATED_BY_HER = (
     "SELECT 1 FROM assignment a JOIN escalation_escalated_fields ef ON ef.escalation = a.id"
     " WHERE a.assigned_by = :member AND ef.field_of_a_sequence IN"
     " (SELECT id FROM field_of_a_sequence WHERE (sequence, field) ="
     "  (SELECT sequence, field FROM field_of_a_sequence WHERE id = :field))"
+    " AND NOT EXISTS (SELECT 1 FROM reassignment r WHERE r.id = a.id)"
 )
 # A discarded answer counts as no answer (D-521).
 _ANSWERED = (
@@ -106,7 +108,8 @@ class EscalationRow:
     """One earlier escalation of a field, as the file keeps it.
 
     Attributes:
-        assigned_by: The person who escalated.
+        assigned_by: The person who issued it: the expert who escalated, or the coordinator who
+            replaced the person named (A25).
         holder: The person who received it.
         issued_at: When the escalation was issued.
         doubt: The words of her doubt; None when she gave none or a coordinator erased them.

@@ -119,6 +119,7 @@ URGENT_TYPES = [
     "RoleGrant",
     "BatchAssignment",
     "Escalation",
+    "Reassignment",
     "Cancellation",
     "ConsensusRule",
     "ComputerKeyRevocation",
