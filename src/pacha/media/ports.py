@@ -38,6 +38,7 @@ from pacha.shared_kernel.enumerations import (
     TaskKind,
     TaskState,
 )
+from pacha.shared_kernel.held_copies import HeldCopy, HeldCopyBytes
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BackupPlaceId,
@@ -1184,6 +1185,30 @@ class CloudHoldings(Protocol):
         """
 
 
+class HeldCopyList(Protocol):
+    """Lists the record files that this computer holds, which a backup copies (UC-15 main.4).
+
+    ``RecordView`` serves it from Synchronisation's files, opened read-only (D-1057). Only an
+    exchange that completed leaves the list whole and without the texts that acts took. After an
+    update, or after an exchange that stopped or was cut off, files may be missing and a text of an
+    erased message may still be there. A backup therefore copies only after an exchange that
+    completed and before the next one starts (UC-15, D-957, S2 of D-1061).
+
+    One text stays even then: that of a record which a later file brought again after an act took
+    the text. No backup may copy the list until PACHA removes such a file (UC-10 E17.3).
+    """
+
+    def held_copies(self, folder: FolderKind) -> list[HeldCopy]:
+        """List the record files of one folder of the cloud store.
+
+        Args:
+            folder: The shared, the coordinators' or the third folder.
+
+        Returns:
+            One entry for each file, ordered by name; ``HeldCopyBytes`` reads its bytes.
+        """
+
+
 class MemberRoles(Protocol):
     """Reads a person's roles in force through Synchronisation's people view (D-1038).
 
@@ -1220,6 +1245,8 @@ class MediaPorts:
         computers: The person of each computer's key, from Synchronisation and membership.
         people: The roles in force of each person, from Synchronisation (D-1038).
         cloud_holdings: Which media the cloud store holds, from Synchronisation (D-1038).
+        held_copies: Which record files this computer holds, from Synchronisation (D-1038).
+        held_copy_bytes: The bytes of each of those files, which a backup copies (D-972).
         local_work: The unsaved work of this computer's people, which a repair keeps or drops.
         queries: What other modules hold that the queries on media combine with Media's rows.
     """
@@ -1240,5 +1267,7 @@ class MediaPorts:
     computers: Computers
     people: MemberRoles
     cloud_holdings: CloudHoldings
+    held_copies: HeldCopyList
+    held_copy_bytes: HeldCopyBytes
     local_work: LocalWorkStore
     queries: QueryViews

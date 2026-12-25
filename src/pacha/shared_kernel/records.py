@@ -137,7 +137,15 @@ class Record(FrozenModel):
         if value.tzinfo is None or value.utcoffset() is None:
             message = f"a record's time needs its time zone, not {value!r}"
             raise ValueError(message)
-        return value.astimezone(dt.UTC)
+        try:
+            return value.astimezone(dt.UTC)
+        except OverflowError as error:
+            # The first hours of the year 1 lie in the year 0 for a zone east of UTC, and Python's
+            # calendar has no such year. A reader of record files expects a ValueError for every
+            # broken line, so any other error would let one unsigned file stop every exchange
+            # (RF-5 in docs/security/threat-model.md).
+            message = f"a record's time needs a year from 1 to 9999 in UTC, unlike {value!r}"
+            raise ValueError(message) from error
 
     @field_validator("body")
     @classmethod

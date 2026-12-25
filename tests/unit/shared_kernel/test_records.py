@@ -93,6 +93,7 @@ def test_the_fingerprint_is_the_sha256_of_the_line_in_hexadecimal() -> None:
         ("key", "ab" * 31),
         ("time", dt.datetime(2030, 1, 7, 9, 30)),  # noqa: DTZ001  # The refusal is the subject.
         ("time", "2030-01-07T09:30:00Z"),
+        ("time", dt.datetime(9999, 12, 31, 23, 59, tzinfo=dt.timezone(dt.timedelta(hours=-5)))),
         ("body", {"ratio": float("nan")}),
         ("body", {"nested": [{"limit": float("inf")}]}),
         ("body", {"pair": (1, 2)}),

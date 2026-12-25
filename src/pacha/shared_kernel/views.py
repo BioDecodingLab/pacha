@@ -26,7 +26,7 @@ from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from functools import cache
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Final, cast
 from uuid import UUID
 
@@ -121,6 +121,7 @@ from pacha.shared_kernel.files import (
     to_column,
 )
 from pacha.shared_kernel.frozen import FrozenModel
+from pacha.shared_kernel.held_copies import HeldCopy
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BackupPlaceId,
@@ -227,6 +228,19 @@ _DUCKDB_SETTINGS: Final[dict[str, str | bool]] = {
     "autoload_known_extensions": True,
 }
 
+_ACCEPTED_FILE: Final = "accepted"
+"""The text of Synchronisation's file state for a file that passed the arrival check (D-581)."""
+_WAITING_FILE: Final = ("waiting for stamps", "waiting for key", "waiting for act")
+"""The texts of Synchronisation's states for a file that waits (UC-10 E11, V6, V7.5)."""
+
+# The names that Synchronisation and membership gives the three folders that hold record files.
+# The kernel imports no module (C14 of D-1066), so the view repeats them.
+_FOLDER_NAMES: Final[Mapping[FolderKind, str]] = {
+    FolderKind.SHARED_FOLDER: "shared",
+    FolderKind.COORDINATORS_FOLDER: "coordinators",
+    FolderKind.THIRD_FOLDER: "third",
+}
+
 
 class OwnerFile:
     """The SQLite file of the module that owns a view's data, which the view only reads.
@@ -259,6 +273,14 @@ class OwnerFile:
             The module's file, for its views.
         """
         return cls(own_file_path(folder, module))
+
+    def exists(self) -> bool:
+        """Tell whether the owner has made the file yet.
+
+        Returns:
+            True once the file lies in the data folder.
+        """
+        return self._path.is_file()
 
     @contextmanager
     def reading(self) -> Iterator[sqlite3.Connection]:
@@ -5208,13 +5230,25 @@ class RecordFileView(ReadOnlyView):
         Returns:
             The fingerprint of each accepted file, each once, in the order of the fingerprints.
         """
-        # «accepted» is the text of Synchronisation's file state for a file that passed (D-581).
         rows = self._owner_file.rows(
             'SELECT DISTINCT "fingerprint" FROM "received_file"'
             ' WHERE "state" = ? AND "fingerprint" IS NOT NULL ORDER BY "fingerprint"',
-            ("accepted",),
+            (_ACCEPTED_FILE,),
         )
         return [str(row[0]) for row in rows]
+
+
+class _WaitingCopy(FrozenModel):
+    """A copy of a record file that the owner has not counted yet.
+
+    Attributes:
+        fingerprint: The file's own fingerprint, or None while the file waits for its key, since
+            no check has read it yet.
+        entry: The entry that the copy gets when no other copy stands for its file.
+    """
+
+    fingerprint: Fingerprint | None
+    entry: HeldCopy
 
 
 class RecordView(ReadOnlyView):
@@ -5223,6 +5257,114 @@ class RecordView(ReadOnlyView):
     The following modules read RecordView: Media. Each method reads the owner's SQLite file, opened
     read-only, and never writes it (D-1038, D-1057).
     """
+
+    def __init__(self, owner_file: OwnerFile, held_file: OwnerFile) -> None:
+        """Keep the owner's file and the file where it keeps the bytes of the record files.
+
+        Args:
+            owner_file: The file of Synchronisation and membership.
+            held_file: The file of the kept record files, ``HELD_FILE`` of that module.
+        """
+        super().__init__(owner_file)
+        self._held_file = held_file
+
+    def held_copies(self, folder: FolderKind) -> list[HeldCopy]:
+        """List the record files of one folder of the cloud store that this computer holds.
+
+        The list gives each file that the arrival check accepted, with one entry whatever number
+        of copies lies in the store (D-601). It also gives each file that waits for its stamps, for
+        its key or for an act, since a backup copies every record file as it is and may hold the
+        last copy of a file that the store loses meanwhile (D-972, UC-15 main.2).
+
+        A file may still hold a text that an act took, such as that of an erased message: a file
+        that waits, or an accepted one with an answer that this computer still needs. Its entry then
+        stands for the version without the text, because no backup made after the act may hold the
+        text (UC-15, D-953, D-957). A file whose own act did not come within a day is rejected and
+        has no entry until the act comes (UC-10 V7.5).
+
+        Only an exchange that completed leaves the list whole and without the taken texts. After an
+        update, or after an exchange that stopped or was cut off, the list is out of date until
+        another exchange completes (S2 of D-1061). The list holds no person file: UC-10 E26 decides
+        when a computer keeps one, and no code keeps one yet (D-884, D-958).
+
+        One text stays even after an exchange that completed. When an accepted file brings a record
+        again after an act took the record's text, the list gives that file with the text, until
+        PACHA removes such a file as UC-10 E17.3 asks.
+
+        Args:
+            folder: The folder whose files to list.
+
+        Returns:
+            One entry for each file, ordered by name. ``HeldCopyBytes`` reads its bytes.
+        """
+        names, waiting = self._files_of(folder)
+        copies = self._accepted_copies(folder, names)
+        listed = {copy.sha256 for copy in copies}
+        for waits in waiting:
+            # A copy of an accepted file adds nothing to it (D-601). A file that waits for its key
+            # has no fingerprint yet, so its bytes alone show that two copies are one file. Copies
+            # with other bytes each keep an entry, since no check tells yet which one will count.
+            if waits.fingerprint not in names and waits.entry.sha256 not in listed:
+                listed.add(waits.entry.sha256)
+                copies.append(waits.entry)
+        return sorted(copies, key=lambda copy: copy.name)
+
+    def _files_of(self, folder: FolderKind) -> tuple[dict[Fingerprint, str], list[_WaitingCopy]]:
+        """Read the rows of a folder's files, ordered by path.
+
+        One statement reads both kinds of file, so a file that the owner accepts meanwhile shows
+        as accepted or as waiting, and never as neither.
+
+        Returns:
+            The first name of each accepted file by the file's own fingerprint, and each copy that
+            waits.
+        """
+        held_in = _FOLDER_NAMES[folder]
+        rows = self._owner_file.rows(
+            'SELECT "state", "path", "fingerprint", "content_sha256",'
+            ' length(CAST(COALESCE("blanked_content", "content") AS BLOB)) FROM "received_file"'
+            ' WHERE "folder" = ? AND "state" IN (?, ?, ?, ?) ORDER BY "path"',
+            (held_in, _ACCEPTED_FILE, *_WAITING_FILE),
+        )
+        names: dict[Fingerprint, str] = {}
+        waiting: list[_WaitingCopy] = []
+        for state, path, fingerprint, sha256, size in rows:
+            name = str(PurePosixPath(str(path)).relative_to(held_in))
+            own = None if fingerprint is None else Fingerprint(str(fingerprint))
+            if state == _ACCEPTED_FILE and own is not None:
+                names.setdefault(own, name)
+            elif sha256 is not None:
+                entry = HeldCopy(
+                    folder=folder, name=name, size=int(str(size)), sha256=Fingerprint(str(sha256))
+                )
+                waiting.append(_WaitingCopy(fingerprint=own, entry=entry))
+        return names, waiting
+
+    def _accepted_copies(
+        self, folder: FolderKind, names: Mapping[Fingerprint, str]
+    ) -> list[HeldCopy]:
+        """Give the entry of each accepted file, from the file that keeps the accepted bytes."""
+        if not names:
+            # A computer has no file of kept bytes before its first exchange, so the read would
+            # fail there.
+            return []
+        # The owner keeps a file's bytes before it accepts the file, so an accepted file lacks its
+        # row here only once it stopped counting. One row gives the size and the hash, so both
+        # describe the same bytes even while the owner rewrites the file.
+        rows = self._held_file.rows(
+            'SELECT "fingerprint", "content_sha256",'
+            ' length(COALESCE("blanked_content", "content")) FROM "held_file"'
+        )
+        return [
+            HeldCopy(
+                folder=folder,
+                name=names[Fingerprint(str(fingerprint))],
+                size=int(str(size)),
+                sha256=Fingerprint(str(sha256)),
+            )
+            for fingerprint, sha256, size in rows
+            if fingerprint in names
+        ]
 
 
 class SearchView(ReadOnlyView):

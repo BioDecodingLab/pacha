@@ -4,7 +4,7 @@ V5 restores 40,295 photos of about 117 GB from three deployments, after an erase
 folder of the cloud store that a member deleted. The scale needs the rows of a whole season, so
 V5 clones them as UC-15 V2 does (``arrange_season``). E6 needs the coordinators' part of a real
 backup, so its disk holds the small invented card of three healthy photos, the last with GPS.
-Both flows stop at the record files, which wait for RecordView (MB7 in docs/design/media.md).
+Both flows stop at the record files, which task M12 (#403) restores (RS6 in docs/design/media.md).
 """
 
 import dataclasses
@@ -41,8 +41,7 @@ _SEASONS: Final = (
 """The code, card and photos of each deployment on the disk; one photo of the second is erased."""
 _RECORD_FILES: Final = (
     "the restore of 40,295 photos reads each file from the disk, and the record files that it "
-    "takes from the members' computers wait for RecordView to have a method (MB7 in "
-    "docs/design/media.md)"
+    "takes from the members' computers wait for task M12 (#403, RS6 in docs/design/media.md)"
 )
 
 
@@ -185,7 +184,7 @@ class RestoreEverything:
             if re.search(pattern, text) is not None:
                 return claim()
         # Every other Then of V5 and E6 shows the restored files or the record files, which the
-        # restore reaches only after the pending When above or for want of RecordView (MB7).
+        # restore reaches only after the pending When above or with the work of task M12 (RS6).
         _pending(_RECORD_FILES)
         return False
 

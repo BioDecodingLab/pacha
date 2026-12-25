@@ -173,6 +173,19 @@ class NamedRecords:
         return record.type != ANSWER or self.leaves(record.body, folder)
 
 
+@dataclass(frozen=True, slots=True)
+class _TakenRecords:
+    """The arrived records that the acts take and that still hold their body on this computer.
+
+    Attributes:
+        going: The records that must lose their body now.
+        needed: The answers that a coordinator's computer keeps until a copy of each one counts.
+    """
+
+    going: frozenset[RecordId]
+    needed: frozenset[RecordId]
+
+
 @dataclass(frozen=True)
 class Blankings:  # pylint: disable=too-many-instance-attributes  # One field per service that the blanking uses.
     """Blanks what the counted acts name on this computer, and writes this module's own act.
@@ -251,6 +264,10 @@ class Blankings:  # pylint: disable=too-many-instance-attributes  # One field pe
         A second call finds nothing left to blank, so an act handed twice changes nothing, and a
         call that a power cut stopped goes on at the next exchange (C52 of D-1079, D-577).
 
+        This computer keeps a named body in a file that waits, and in an answer that it still
+        needs. Each call therefore also gives the backups those files without the bodies
+        (``ExchangeStore.blank_for_backups``).
+
         Args:
             member: The person of this computer.
 
@@ -258,10 +275,13 @@ class Blankings:  # pylint: disable=too-many-instance-attributes  # One field pe
             The number of records that lost their body.
         """
         named = self.named()
-        going = self._going(named, holds_answers=self.is_coordinator(member))
-        if not going:
-            return 0
-        return ExchangeStore(self.own).blank(going, named.takes)
+        store = ExchangeStore(self.own)
+        taken = self._taken(named, holds_answers=self.is_coordinator(member))
+        count = store.blank(taken.going, named.takes) if taken.going else 0
+        # The versions for the backups come last, because ``blank`` writes the row of a file anew
+        # and the new row holds none.
+        store.blank_for_backups(named.takes, taken.needed)
+        return count
 
     def files_without_act(self) -> list[ReceivedFile]:
         """List the accepted files that hold a blanked line which no act that counts took."""
@@ -321,16 +341,17 @@ class Blankings:  # pylint: disable=too-many-instance-attributes  # One field pe
     def _connection(self) -> sqlite3.Connection:
         return self.own.connection
 
-    def _going(self, named: NamedRecords, *, holds_answers: bool) -> frozenset[RecordId]:
-        """Name the records that must lose their body now."""
+    def _taken(self, named: NamedRecords, *, holds_answers: bool) -> _TakenRecords:
+        """Sort the named records that still hold their body into those that go and those needed."""
         targets = frozenset[RecordId]().union(*named.targets.values())
         found = ExchangeStore(self.own).records_with_body(targets, named.targets.keys())
-        return frozenset(
-            record.identifier
-            for record, line, folder in found
-            if named.takes(record, folder)
-            and not (holds_answers and self._waits_for_copy(record, line))
-        )
+        going: set[RecordId] = set()
+        needed: set[RecordId] = set()
+        for record, line, folder in found:
+            if named.takes(record, folder):
+                waits = holds_answers and self._waits_for_copy(record, line)
+                (needed if waits else going).add(record.identifier)
+        return _TakenRecords(going=frozenset(going), needed=frozenset(needed))
 
     def _waits_for_copy(self, record: Record, line: Fingerprint) -> bool:
         """Tell whether a coordinator's computer still keeps an answer for want of a copy (BL4)."""

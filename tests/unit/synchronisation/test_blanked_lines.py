@@ -3,15 +3,18 @@
 import datetime as dt
 import uuid
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
 from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId, RecordId
 from pacha.shared_kernel.record_files import write_record_file
-from pacha.shared_kernel.records import Record, encode_record, fingerprint_of
+from pacha.shared_kernel.records import Record, decode_record, encode_record, fingerprint_of
+from pacha.synchronisation import blanked_lines
 from pacha.synchronisation.arrival_check import rust_file_check
 from pacha.synchronisation.blanked_lines import (
     blank_records,
+    blank_unchecked,
     blanked_beyond,
     difference_of,
     listed_lines_of,
@@ -119,6 +122,28 @@ def test_another_text_over_a_blanked_line_is_no_original_of_it() -> None:
 
     assert difference_of(blanked_copy, whole) is not None
     assert difference_of(blanked_copy, forged) is None
+
+
+def test_a_line_too_short_for_a_record_stays_without_being_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # An unsigned file of millions of empty lines would otherwise slow every exchange of each
+    # computer that reads its folder (RF-5 of the threat model).
+    read = []
+
+    def _note(line: bytes) -> Record:
+        read.append(line)
+        return decode_record(line)
+
+    monkeypatch.setattr(blanked_lines, "decode_record", _note)
+    message = encode_record(_record(1, "a nest"))
+    too_short, long_enough = b"x" * 199, b"x" * 200
+    content = b"\n".join([b"", too_short, long_enough, message, b""])
+
+    without = blank_unchecked(content, lambda _: True)
+
+    assert set(read) == {long_enough, message}
+    assert without == content.replace(b'{"text":"a nest"}', b"{}")
 
 
 def test_a_record_that_its_author_signed_without_a_body_is_not_blanked() -> None:

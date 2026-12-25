@@ -319,6 +319,19 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         ),
         key=("path",),
     ),
+    # A backup finds each file by the hash of its bytes, and a file that waits keeps its bytes in
+    # its row. The hash also shows when the disk changed them (UC-15 main.2, main.4). A file that
+    # waits may hold the text of an erased message, which no later backup may hold, so its row then
+    # keeps a second version for the backups (D-957).
+    Addition(
+        "received_file",
+        "task S16-LAND under D-1114: a backup copies every record file as it is, one that still "
+        "waits included (D-972), and the design leaves the columns of the exchange to the code",
+        (
+            optional("blanked_content", "TEXT", "Optional[str]: its lines without taken texts"),
+            optional("content_sha256", "TEXT", "Optional[str]: the hash of what a backup copies"),
+        ),
+    ),
     # Annotation's consensus rule reads when a grant's removal arrived, through the
     # people view, so it finds the records that supersede a grant (D-947, D-1091). The same
     # reading looks up the few records that name or delete a person by their type, since each
