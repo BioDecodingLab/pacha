@@ -39,7 +39,8 @@ class ErasedPersonFiles:
     Attributes:
         own: The module's own file, which holds the notes.
         cloud: The cloud store's files.
-        folders: The path of each folder of the organisation that this computer reads, by kind.
+        folders: The name of each folder of the organisation, by kind; none on a computer that
+            keeps no folder.
         clock: The trusted clock, which dates the roles in force (D-371).
     """
 

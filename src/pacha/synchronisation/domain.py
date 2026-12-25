@@ -264,8 +264,12 @@ _BASE32_PADDED_LENGTH: Final = 56
 
 # PACHA creates the folder «PACHA · name» in the place the founder picks, with two folders inside:
 # the shared folder, which every member reads, and the coordinators' folder (D-779, D-354). The
-# third folder joins them once a field admits experts and specialists (D-955).
+# third folder joins them once a field admits experts and specialists (D-955). The signed first
+# line of a record file and the exchange's own rows name a folder by its constant below, since each
+# computer may reach «PACHA · name» at another path (D-581, UC-10 E22).
 FOLDER_PREFIX: Final = "PACHA · "
+ORGANISATION_FOLDER: Final = ""
+"""The name of «PACHA · name» itself, for a call about the folder that holds the others."""
 SHARED_FOLDER: Final = "shared"
 COORDINATORS_FOLDER: Final = "coordinators"
 PEOPLE_FOLDER: Final = "people"

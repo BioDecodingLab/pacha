@@ -47,7 +47,7 @@ TABLES: Final = Tables(
         ),
         (
             'CREATE TABLE "bundled_file" (\n'
-            '  "path" TEXT NOT NULL PRIMARY KEY, -- the file\'s path in the cloud store\n'
+            '  "path" TEXT NOT NULL PRIMARY KEY, -- the file\'s path from «PACHA · name»\n'
             "  -- RecordId: the Bundle record whose bundle delivered it\n"
             '  "record" TEXT NOT NULL\n'
             ") STRICT"
@@ -220,7 +220,7 @@ TABLES: Final = Tables(
         ),
         (
             'CREATE TABLE "listed_item" (\n'
-            '  "folder" TEXT NOT NULL, -- str: the listed folder\'s path in the store\n'
+            '  "folder" TEXT NOT NULL, -- str: the listed folder\'s path from «PACHA · name»\n'
             "  -- StoreItemId: the storage's identifier of the file or folder\n"
             '  "item" TEXT NOT NULL,\n'
             "  -- StoreItemId: the identifier of the folder that holds it\n"
@@ -238,7 +238,7 @@ TABLES: Final = Tables(
         ),
         (
             'CREATE TABLE "listing_mark" (\n'
-            "  -- str: the listed folder's path in the store\n"
+            "  -- str: the listed folder's path from «PACHA · name»\n"
             '  "folder" TEXT NOT NULL PRIMARY KEY,\n'
             "  -- Optional[StoreItemId]: the folder's identifier; none if missing\n"
             '  "root" TEXT,\n'
@@ -354,7 +354,7 @@ TABLES: Final = Tables(
         ),
         (
             'CREATE TABLE "received_file" (\n'
-            '  "path" TEXT NOT NULL PRIMARY KEY, -- the file\'s path in the cloud store\n'
+            '  "path" TEXT NOT NULL PRIMARY KEY, -- the file\'s path from «PACHA · name»\n'
             '  "file_key" TEXT, -- ComputerKeyId: the key its first line names\n'
             '  "folder" TEXT, -- SharedFolder: the folder its first line names\n'
             '  "number" INTEGER, -- int: its place in its key\'s series\n'
@@ -484,7 +484,7 @@ TABLES: Final = Tables(
         ),
         (
             'CREATE TABLE "unvouched_copy" (\n'
-            '  "path" TEXT NOT NULL PRIMARY KEY, -- the copy\'s path in the cloud store\n'
+            '  "path" TEXT NOT NULL PRIMARY KEY, -- the copy\'s path from «PACHA · name»\n'
             "  -- DateTime (D-371): when this computer first saw it so\n"
             '  "seen_at" TEXT NOT NULL\n'
             ") STRICT"
@@ -516,7 +516,7 @@ TABLES: Final = Tables(
         ),
         (
             'CREATE TABLE "weights_file" (\n'
-            '  "path" TEXT NOT NULL PRIMARY KEY, -- str: the file\'s path in the cloud store\n'
+            '  "path" TEXT NOT NULL PRIMARY KEY, -- str: the file\'s path from «PACHA · name»\n'
             '  "model" TEXT NOT NULL, -- ModelId\n'
             '  "size" INTEGER NOT NULL -- int: the file\'s size in bytes\n'
             ") STRICT"

@@ -1,13 +1,14 @@
-"""The running core's exchange runs the access check over the folders of its kept root (UC-10 E10).
+"""The running core's exchange runs the access check over the organisation's folders (UC-10 E10).
 
 The founder's computer is wired as the core wires it: ``FoundedExchange`` over ``ExchangeServices``
-whose ``sharing`` is a scripted storage and whose kept folder names the organisation's root. The
+whose ``sharing`` is a scripted storage and whose ``kept`` holds the organisation's folder. The
 founder holds the coordinator role, so her exchange reads who can open the two folders that
 founding makes, removes a link open to anyone, tells her and records the removal for the other
 coordinators (D-595, D-877). Its report of members awaiting a role reads her records that still
 wait (UC-44 E2). Once her act admits experts and specialists to a field, her exchange makes the
-third folder before it sends, and the check reads that folder too (D-955). The organisation, every
-person and every account are invented.
+third folder before it sends, and the check reads that folder too (D-955). While her computer keeps
+no folder, as after an update that rebuilt its file, none of these parts acts (S2 of D-1061). The
+organisation, every person and every account are invented.
 """
 
 # pylint: disable=duplicate-code  # The founder is wired as in tests/support/founded_upload.py.
@@ -17,20 +18,23 @@ person and every account are invented.
 import datetime as dt
 import logging
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
 import pytest
+from pydantic import JsonValue
 
 from pacha.shared_kernel.bus import RecordBus
+from pacha.shared_kernel.dtos import RecordFileRef, SharedFolder
 from pacha.shared_kernel.enumerations import (
     FieldReaders,
     FolderKind,
     NoticeKind,
     Role,
+    StorageKind,
     SynchronisationScope,
     SynchronisationTrigger,
 )
@@ -43,22 +47,29 @@ from pacha.shared_kernel.values import ArrivalKey
 from pacha.synchronisation.adapters.notaries import NotaryList
 from pacha.synchronisation.answer_copies import ANSWER_COPY
 from pacha.synchronisation.answer_moves import FieldVersionHandler, MovedFields
-from pacha.synchronisation.domain import THIRD_FOLDER, LocalSettings
+from pacha.synchronisation.domain import ORGANISATION_FOLDER, THIRD_FOLDER, LocalSettings
+from pacha.synchronisation.exchange_parts import FolderPlan
 from pacha.synchronisation.exchange_sources import (
+    ORGANISATION_FOLDERS,
     ExchangeParts,
     ExchangeServices,
-    FolderList,
     FoundedExchange,
     NoExtraKeys,
     ThisComputersWaiting,
-    folders_in,
     this_computer,
 )
-from pacha.synchronisation.exchange_store import ArrivalHistory
+from pacha.synchronisation.exchange_store import (
+    OTHER_FOLDER,
+    ArrivalHistory,
+    ExchangeStore,
+    FileState,
+    ReceivedFile,
+)
 from pacha.synchronisation.file_parts import record_lines_of
 from pacha.synchronisation.ports import CloudStoreRefusedError
 from pacha.synchronisation.records import (
     FOLDER_ACCESS_REMOVAL,
+    PERSON_FILE_ERASURE,
     ROLE_GRANT,
     RecordMaker,
     RoleGrantBody,
@@ -89,11 +100,30 @@ from tests.support.synchronisation import (
 )
 
 _ROOT: Final = "Shared drive/PACHA · Ridge Trust"
-_FOLDERS: Final = {kind: shared.folder for kind, shared in folders_in(_ROOT).items()}
-_SHARED: Final = folders_in(_ROOT)[FolderKind.SHARED_FOLDER]
+_FOLDERS: Final = {kind: shared.folder for kind, shared in ORGANISATION_FOLDERS.items()}
+_SHARED: Final = ORGANISATION_FOLDERS[FolderKind.SHARED_FOLDER]
 _FOUNDED: Final = sorted(
     folder for kind, folder in _FOLDERS.items() if kind is not FolderKind.THIRD_FOLDER
 )
+
+
+@dataclass(frozen=True)
+class _FoldersWhileKept(FolderPlan):
+    """The three folders for a computer that keeps the organisation's folder, and none for another.
+
+    Attributes:
+        kept: The kept folder.
+    """
+
+    kept: FakeOrganisationFolders
+
+    def written(self) -> Sequence[SharedFolder]:
+        """List the folders that the computer writes."""
+        return () if self.kept.last() is None else tuple(ORGANISATION_FOLDERS.values())
+
+    def readable(self) -> Sequence[SharedFolder]:
+        """List the same folders, since the founder reads what she writes."""
+        return self.written()
 
 
 class _Restriction(FrozenModel):
@@ -105,11 +135,12 @@ class _Restriction(FrozenModel):
 
 
 @dataclass(frozen=True)
-class _Founder:
-    """The founder's world, file, service, notices, outbox and keys, with the storage's script."""
+class _Founder:  # pylint: disable=too-many-instance-attributes  # A test reaches each part.
+    """The founder's world, file, kept folder, service, notices, outbox, keys and storage script."""
 
     world: World
     own: OwnFile
+    kept: FakeOrganisationFolders
     service: Synchronisation
     script: ConsoleScript
     notices: KeptNotices
@@ -125,7 +156,8 @@ class _Founder:
 @contextmanager
 def _founder(folder: Path, fields: MovedFields | None = None) -> Iterator[_Founder]:
     secrets = FakeComputerKeyStore()
-    folders = FolderList(tuple(folders_in(_ROOT).values()))
+    kept = FakeOrganisationFolders(_ROOT)
+    folders = _FoldersWhileKept(kept)
     script = ConsoleScript()
     notices = KeptNotices()
     with (
@@ -142,7 +174,7 @@ def _founder(folder: Path, fields: MovedFields | None = None) -> Iterator[_Found
             stamps=FakeStampChecker(),
             extra_keys=NoExtraKeys(),
             time=world.clock,
-            kept=FakeOrganisationFolders(_ROOT),
+            kept=kept,
             sharing=ScriptedStorage(FakeCloudStore(), script),
         )
         parts = ExchangeParts(
@@ -174,10 +206,10 @@ def _founder(folder: Path, fields: MovedFields | None = None) -> Iterator[_Found
             ),
         )
         service.found_organisation(access(), PLACE, DETAILS)
-        yield _Founder(world, own, service, script, notices, outbox, secrets)
+        yield _Founder(world, own, kept, service, script, notices, outbox, secrets)
 
 
-def test_a_coordinators_exchange_reads_the_folders_of_the_kept_root_and_removes_a_link(
+def test_a_coordinators_exchange_reads_the_folders_by_their_names_and_removes_a_link(
     tmp_path: Path,
 ) -> None:
     with _founder(tmp_path) as founder:
@@ -282,9 +314,9 @@ def test_the_founder_makes_the_third_folder_her_act_admitted_and_the_check_reads
             founder.person(), SynchronisationTrigger.REQUEST, SynchronisationScope.RECORDS_ONLY
         )
 
-        assert THIRD_FOLDER in founder.world.cloud.list_folders(_ROOT)
+        assert THIRD_FOLDER in founder.world.cloud.list_folders(ORGANISATION_FOLDER)
         # The store also lists each folder above a path, so only the folder that the store
-        # locked tells that the maker named the kept root itself (D-357, D-955).
+        # locked tells that the maker named the organisation's folder itself (D-357, D-955).
         # pylint: disable-next=no-member  # World.store narrows the type by a check Pylint skips.
         assert founder.world.store.sharing_locked == {_FOLDERS[FolderKind.THIRD_FOLDER]}
         assert sorted(founder.script.read) == sorted(_FOLDERS.values())
@@ -300,7 +332,7 @@ def test_the_founder_s_exchange_makes_the_third_folder_before_it_writes_a_record
         write = store.write_file
 
         def write_after_looking(path: str, content: bytes) -> None:
-            held_at_each_write.append(THIRD_FOLDER in store.list_folders(_ROOT))
+            held_at_each_write.append(THIRD_FOLDER in store.list_folders(ORGANISATION_FOLDER))
             write(path, content)
 
         monkeypatch.setattr(store, "write_file", write_after_looking)
@@ -356,18 +388,23 @@ def _let_her_annotate(founder: _Founder) -> None:
     _synchronise(founder)
 
 
-def _answer(founder: _Founder, field: ObservationFieldId) -> Record:
-    """Save her answer to a field, which waits in the outbox for the shared folder."""
-    answer = sample_record(record_type=ANSWER).model_copy(
+def _save(founder: _Founder, record_type: str, body: dict[str, JsonValue]) -> Record:
+    """Save a record of hers, which waits in the outbox for the shared folder."""
+    record = sample_record(record_type=record_type).model_copy(
         update={
             "identifier": new_record_id(founder.world.clock.now()),
             "key": _key_of(founder),
             "author": founder.person(),
-            "body": {"field": str(field)},
+            "body": body,
         }
     )
-    founder.outbox.append(answer)
-    return answer
+    founder.outbox.append(record)
+    return record
+
+
+def _answer(founder: _Founder, field: ObservationFieldId) -> Record:
+    """Save her answer to a field."""
+    return _save(founder, ANSWER, {"field": str(field)})
 
 
 def _copied_into(founder: _Founder, kind: FolderKind) -> list[object]:
@@ -467,3 +504,135 @@ def test_the_founder_s_act_waits_while_the_store_refuses_the_folder_that_it_open
         # Every other computer takes the folder as made once the act counts (D-955).
         assert act not in refused
         assert act in _sent(founder)
+
+
+def _erase_a_person_file(founder: _Founder) -> str:
+    """Save the note that erases one person's file of the shared folder, and give its path."""
+    person = str(uuid.uuid4())
+    _save(
+        founder, PERSON_FILE_ERASURE, {"person": person, "folder": FolderKind.SHARED_FOLDER.value}
+    )
+    return f"{_SHARED.folder}/people/{person}.json"
+
+
+def test_an_exchange_after_an_update_cleared_the_kept_folder_waits_with_every_change_of_a_folder(
+    tmp_path: Path,
+) -> None:
+    field = ObservationFieldId(uuid.uuid4())
+    fields = FieldRows({field: FieldReaders.EVERY_MEMBER})
+    with _founder(tmp_path, fields) as founder:
+        _let_her_annotate(founder)
+        answer = _answer(founder, field)
+        erased = _erase_a_person_file(founder)
+        _synchronise(founder)
+        # The erased person files, the access check, the third folder and the copies of moved
+        # answers now each have something to do. The two tests below cover the blankings and the
+        # misplaced copies.
+        store, link = founder.world.store, {_SHARED.folder: [LINK]}
+        store.write_file(erased, b"{}")
+        founder.script.accesses.update(link)
+        founder.script.read.clear()
+        _admit(founder)
+        _restrict(founder, fields, field, FieldReaders.COORDINATORS_ONLY)
+        waiting = founder.outbox.every_line()
+        files, folders = dict(store.files), set(store.folders)
+        # An update that rebuilds this module's file clears the path (S2 of D-1061).
+        founder.kept.forget()
+
+        _synchronise(founder)
+        read, still_waiting = list(founder.script.read), founder.outbox.every_line()
+        untouched = (store.files, store.folders) == (files, folders)
+        founder.kept.keep(_ROOT, StorageKind.NETWORK_DRIVE)
+        _synchronise(founder)
+
+        assert not read
+        assert still_waiting == waiting
+        assert untouched
+        # Once the computer keeps the folder again, the same exchange does the work of each part.
+        assert founder.script.accesses[_SHARED.folder] == []
+        assert erased not in store.files
+        assert _FOLDERS[FolderKind.THIRD_FOLDER] in store.list_folders(ORGANISATION_FOLDER)
+        assert _copied_into(founder, FolderKind.COORDINATORS_FOLDER) == [str(answer.identifier)]
+
+
+def _blanked_lines(founder: _Founder) -> int:
+    """Count the lines of her computer's files that lost their text."""
+    (count,) = founder.own.connection.execute("SELECT COUNT(*) FROM blanked_record").fetchone()
+    return int(count)
+
+
+def test_an_exchange_after_an_update_cleared_the_kept_folder_blanks_no_answer(
+    tmp_path: Path,
+) -> None:
+    field = ObservationFieldId(uuid.uuid4())
+    fields = FieldRows({field: FieldReaders.EVERY_MEMBER})
+    with _founder(tmp_path, fields) as founder:
+        _let_her_annotate(founder)
+        answer = _answer(founder, field)
+        _synchronise(founder)
+        # A coordinator's computer keeps an answer until its copy arrived, which her restriction
+        # sends to the coordinators' folder (UC-10 V7).
+        _restrict(founder, fields, field, FieldReaders.COORDINATORS_ONLY)
+        _synchronise(founder)
+        # The field is open again while her act on the answer arrives, so the act takes nothing
+        # before the field is restricted once more.
+        fields.readers[field] = FieldReaders.EVERY_MEMBER
+        act: dict[str, JsonValue] = {
+            "field": str(field),
+            "answer": str(answer.identifier),
+            "blanked": True,
+        }
+        _save(founder, ANSWER, act)
+        _synchronise(founder)
+        fields.readers[field] = FieldReaders.COORDINATORS_ONLY
+        founder.kept.forget()
+
+        _synchronise(founder)
+        blanked = _blanked_lines(founder)
+        founder.kept.keep(_ROOT, StorageKind.NETWORK_DRIVE)
+        _synchronise(founder)
+
+        assert blanked == 0
+        # Once the computer keeps the folder again, the same act takes the text.
+        assert _blanked_lines(founder) == 1
+        assert answer not in _sent(founder)
+
+
+def test_a_computer_whose_kept_folder_an_update_cleared_removes_no_misplaced_copy(
+    tmp_path: Path,
+) -> None:
+    with _founder(tmp_path) as founder:
+        _synchronise(founder)
+        files, coordinator = founder.world.store.files, founder.person()
+        path = f"{_SHARED.folder}/records/2030-01-07/094500-ab12cd34ef56ab12-0001.jsonl"
+        files[path] = b"an invented copy"
+        copy = RecordFileRef(
+            computer_key=_key_of(founder),
+            folder=_FOLDERS[FolderKind.COORDINATORS_FOLDER],
+            number=1,
+        )
+        # The arrival check rejects a file of the coordinators' folder that lies in the shared one.
+        ExchangeStore(founder.own).note_file(
+            ReceivedFile(
+                path=path,
+                key=copy.computer_key,
+                folder=copy.folder,
+                number=copy.number,
+                fingerprint=None,
+                state=FileState.REJECTED,
+                reason=OTHER_FOLDER,
+                arrived_at=None,
+                seen_at=founder.world.clock.now(),
+                content=None,
+            )
+        )
+        founder.kept.forget()
+
+        founder.service.remove_misplaced_copy(coordinator, copy, FolderKind.SHARED_FOLDER)
+        left = path in files
+        founder.kept.keep(_ROOT, StorageKind.NETWORK_DRIVE)
+        founder.service.remove_misplaced_copy(coordinator, copy, FolderKind.SHARED_FOLDER)
+
+        assert left
+        # Once the computer keeps the folder again, the same act removes the copy (UC-10 E22.1).
+        assert path not in files

@@ -59,7 +59,7 @@ def _computer_that_received(folder: Path, *shared_folders: str) -> Fingerprint:
     files = ModuleFiles(folder)
     files.create(Module.SYNCHRONISATION)
     for name in shared_folders:
-        records = f"{folder}/drive/{name}/records"
+        records = f"{name}/records"
         rows = {
             "listed_item": {"folder": records, "item": "2030-01-07/a-0001.jsonl"},
             "received_file": {

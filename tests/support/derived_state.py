@@ -53,7 +53,7 @@ OWN_PARTS: Final = (
         "listed_item",
         (),
         _COORDINATORS_ONLY,
-        rows="folder LIKE '%/coordinators/records'",
+        rows="folder = 'coordinators/records'",
     ),
     OwnPart(Module.SYNCHRONISATION, "listing_mark", (), "where this computer's listing starts"),
     OwnPart(Module.SYNCHRONISATION, "unvouched_copy", (), "when this computer first saw the copy"),
@@ -71,7 +71,7 @@ OWN_PARTS: Final = (
         (),
         _COORDINATORS_ONLY,
         rows="record IN (SELECT identifier FROM record JOIN received_file ON file = fingerprint"
-        " WHERE path LIKE '%/coordinators/records/%')",
+        " WHERE path LIKE 'coordinators/records/%')",
     ),
     OwnPart(
         Module.SYNCHRONISATION,
@@ -79,7 +79,7 @@ OWN_PARTS: Final = (
         (),
         _COORDINATORS_ONLY,
         rows="file IN (SELECT fingerprint FROM received_file"
-        " WHERE path LIKE '%/coordinators/records/%')",
+        " WHERE path LIKE 'coordinators/records/%')",
     ),
     OwnPart(Module.SYNCHRONISATION, "received_file", (), "the files this computer downloaded"),
     OwnPart(Module.SYNCHRONISATION, "store_room", (), "this computer's count of the store"),

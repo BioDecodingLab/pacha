@@ -40,6 +40,7 @@ from pacha.shared_kernel.record_files import (
 )
 from pacha.shared_kernel.records import Record, encode_record, make_record
 from pacha.synchronisation.act_check import MembershipCheck
+from pacha.synchronisation.adapters.named_folder_store import NamedFolderStore
 from pacha.synchronisation.arrival_check import FORMAT_READERS
 from pacha.synchronisation.domain import (
     SHARED_FOLDER,
@@ -47,7 +48,7 @@ from pacha.synchronisation.domain import (
     folder_name_of,
     folders_of,
 )
-from pacha.synchronisation.exchange_sources import FolderList, NoExtraKeys
+from pacha.synchronisation.exchange_sources import ORGANISATION_FOLDERS, FolderList, NoExtraKeys
 from pacha.synchronisation.exchange_store import ExchangeStore, FileState
 from pacha.synchronisation.file_parts import fingerprint_of_file, with_stamps
 from pacha.synchronisation.incoming import Incoming
@@ -84,6 +85,7 @@ from tests.scenario_bindings.synchronisation.uc_44_world import (
 from tests.support.exchange_world import FakeStampChecker
 from tests.support.founding import FoundingWorld
 from tests.support.key_registrations import keep_arrived_in_file, keep_waiting_records
+from tests.support.mounted_store import MountedStore
 from tests.support.network_drive import PASSWORD, record_path
 from tests.support.people import (
     grant_of,
@@ -790,7 +792,7 @@ def _send_forged_file(world: SignUpWorld, forged: ComputerKey, records: Sequence
     first = FirstLine(
         format=FORMAT_VERSION,
         organisation=world.organisation,
-        folder=_SHARED_FOLDER.folder,
+        folder=SHARED_FOLDER,
         key=signer.key,
         number=len(sent) + 1,
         previous=fingerprint_of_file(store.files[sent[-1]]) if sent else None,
@@ -819,10 +821,12 @@ def _read_the_shared_folder(world: SignUpWorld, computer: FoundingWorld) -> None
         world: The scenario's world.
         computer: Celia's computer or the member's.
     """
+    # The exchange names each folder, and the running core's store joins the kept path to it.
+    mounted = MountedStore(computer.cloud, "")
     Incoming(
         store=ExchangeStore(computer.own),
-        cloud=computer.cloud,
-        folders=FolderList((_SHARED_FOLDER,)),
+        cloud=NamedFolderStore(mounted, mounted, lambda: ROOT),
+        folders=FolderList((ORGANISATION_FOLDERS[FolderKind.SHARED_FOLDER],)),
         keys=TrustedKeys(computer.own, NoExtraKeys()),
         readers=FORMAT_READERS,
         stamps=FakeStampChecker(),

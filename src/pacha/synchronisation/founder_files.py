@@ -98,7 +98,7 @@ class _Place:
         if (
             first.organisation != self.organisation
             or first.number != self.number
-            or not _names_the_shared_folder(first.folder)
+            or first.folder != SHARED_FOLDER
         ):
             return None
         # The check also refuses a first line that names another key than the founder's.
@@ -206,15 +206,6 @@ def _file_that_fills(store: CloudStore, paths: Iterable[str], place: _Place) -> 
     readings = (place.read(store.read_file(path)) for path in paths)
     counted = (reading for reading in readings if reading is not None)
     return min(counted, key=lambda each: (each.is_edited, len(each.changed)), default=None)
-
-
-def _names_the_shared_folder(folder: str) -> bool:
-    """Tell whether a first line names the shared folder, by its name or by a path to it.
-
-    A first line may hold the folder's name alone or its path from the founder's own root, which
-    differs from the path on another computer. Both end in the folder's name.
-    """
-    return folder.rpartition("/")[2] == SHARED_FOLDER
 
 
 def _shows_an_edit(listed: ListedLine) -> bool:

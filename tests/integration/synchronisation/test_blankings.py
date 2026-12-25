@@ -447,7 +447,8 @@ def test_a_restricted_answer_leaves_the_shared_folder_and_the_coordinators_keep_
     exchange(world, greta, greta, greta, nadia, lena)
 
     # The coordinators' copy of the answer is the one text left in the store.
-    assert {"/coordinators/" in path for path in texts_in(world, "a den under")} == {True}
+    left = texts_in(world, "a den under")
+    assert {path.split("/", maxsplit=1)[0] for path in left} == {"coordinators"}
     assert held_texts(nadia, "a den under the bridge") == 0
     assert _values(nadia) == []
     assert _values(greta) == _values(lena) == ["a den under the bridge"]

@@ -5,8 +5,8 @@ the backup places, through rclone (D-263, D-1050). Both adapters, ``RcloneCloudS
 ``RcloneBackupDestination``, need rclone's names of the organisation's folders. Those folders
 exist only once this computer has founded or joined an organisation in a storage that it reaches,
 and a person signs in and founds while the core runs (UC-46 main.1, UC-44 main.1). Each call
-therefore asks the store of the sign-in for the names again, as ``SignedInStore`` asks at each
-call which remote holds a path.
+therefore asks again, and hands over the folder's name in «PACHA · name», as the exchange does
+(``NamedFolderStore``).
 
 Before a sign-in, each call raises ``StoreOutOfReachError``, which the local API answers with
 503, so an act writes nothing outside PACHA's files (D-591). ``get_medium`` alone answers, and says
@@ -33,9 +33,9 @@ from pacha.media.store_ports import StoreListing
 from pacha.shared_kernel.enumerations import BackupPlaceProblemReason, FolderKind
 from pacha.shared_kernel.identifiers import BackupPlaceId, MediaId
 from pacha.shared_kernel.values import Fingerprint
-from pacha.synchronisation.domain import SHARED_FOLDER
+from pacha.synchronisation.domain import ORGANISATION_FOLDER, SHARED_FOLDER
 from pacha.synchronisation.exchange_parts import FolderPlan
-from pacha.synchronisation.exchange_sources import folders_in
+from pacha.synchronisation.exchange_sources import ORGANISATION_FOLDERS
 from pacha.synchronisation.ports import CloudStoreError
 
 BACKUP_PLACES_FILE: Final = "backup_places.json"
@@ -46,19 +46,20 @@ computers that reach it (UC-15 V2.1)."""
 
 
 class RcloneNames(Protocol):
-    """Gives the running rclone and its own name of each path of the store of the sign-in."""
+    """Gives the running rclone and its own name of each folder of the organisation."""
 
     def rclone_name(self, path: str) -> tuple[RemoteControl, str]:
-        """Give the running rclone and rclone's own name of a path of the store.
+        """Give the running rclone and rclone's own name of a folder of the organisation.
 
         Args:
-            path: The path from the store's root.
+            path: The folder's name in «PACHA · name», such as «shared»; empty for that folder.
 
         Returns:
             The control of the rclone that runs with the core, and rclone's name of the path.
 
         Raises:
-            CloudStoreError: When no rclone runs, or no signed-in storage holds the path.
+            CloudStoreError: When no rclone runs, this computer has founded or joined no
+                organisation, or no signed-in storage holds the path.
         """
 
 
@@ -98,16 +99,13 @@ def _reached(names: RcloneNames | None, folders: FolderPlan) -> _Reached:
         message = "PACHA runs no rclone with this core, so Media reaches no cloud store"
         raise StoreOutOfReachError(message)
     readable = {folder.folder for folder in folders.readable()}
-    shared = sorted(path for path in readable if path.rpartition("/")[2] == SHARED_FOLDER)
-    if not shared:
+    if SHARED_FOLDER not in readable:
         message = "this computer has founded or joined no organisation, so Media reaches no store"
         raise StoreOutOfReachError(message)
-    # «PACHA · name» holds the shared folder and the coordinators' folder side by side (D-779).
-    root = shared[0].rpartition("/")[0]
-    inside = {kind: f.folder for kind, f in folders_in(root).items() if f.folder in readable}
+    inside = {k: f.folder for k, f in ORGANISATION_FOLDERS.items() if f.folder in readable}
     try:
-        control, organisation = names.rclone_name(root)
-        named = {kind: names.rclone_name(path)[1] for kind, path in inside.items()}
+        control, organisation = names.rclone_name(ORGANISATION_FOLDER)
+        named = {kind: names.rclone_name(folder)[1] for kind, folder in inside.items()}
     except CloudStoreError as error:
         raise StoreOutOfReachError(str(error)) from error
     return _Reached(control, organisation, MappingProxyType(named))

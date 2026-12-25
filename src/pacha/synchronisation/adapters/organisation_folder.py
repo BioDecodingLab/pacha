@@ -68,8 +68,9 @@ class KeptOrganisationFolder(OrganisationFolderStore):
 def kept_folder_in(owner: OwnerFile) -> str | None:
     """Give the kept path through a read-only connection of its own, which any thread may open.
 
-    The copy of a new version's installer runs on a thread of its own, and a connection of the
-    module's own file serves only the core's thread (D-1057).
+    ``NamedFolderStore`` asks for the path at each call of the store, also from the thread that
+    uploads the media, and the copy of a new version's installer runs on a thread of its own. A
+    connection of the module's own file serves only the core's thread (D-1057).
 
     Args:
         owner: Synchronisation and membership's own file.

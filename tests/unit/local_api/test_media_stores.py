@@ -1,6 +1,6 @@
 """Media's cloud store and backup places follow the sign-in of each call (D-263, D-591).
 
-A fake of the signed-in store names each path as an invented web storage would, «drive:path»,
+A fake store of the sign-in names each folder as an invented web storage would, «drive:path»,
 and a fake remote control answers the few commands that the calls below send. Before a founding
 or without rclone, every call raises an error that the local API answers with 503, and neither
 rclone nor the data folder hears of it. After a founding, each adapter reaches the folders by
@@ -28,9 +28,10 @@ from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.enumerations import BackupPlaceKind, BackupPlaceProblemReason, FolderKind
 from pacha.shared_kernel.identifiers import BackupPlaceId, MediaId, OrganisationId, PersonId
 from pacha.synchronisation.adapters.rclone import RcloneControl
-from pacha.synchronisation.adapters.signed_in_store import SignedInStore
+from pacha.synchronisation.domain import ORGANISATION_FOLDER
 from pacha.synchronisation.ports import CloudStoreError
 from tests.support.backup_places import no_recorded_path
+from tests.support.mounted_store import over_drives
 from tests.support.network_drive import FakeNetworkDrives
 
 if TYPE_CHECKING:
@@ -38,8 +39,8 @@ if TYPE_CHECKING:
     from pacha.shared_kernel.values import Fingerprint
 
 ROOT: Final = "Proyectos/PACHA · Invented Forest Group"
-SHARED: Final = SharedFolder(folder=f"{ROOT}/shared", shared_by="")
-COORDINATORS: Final = SharedFolder(folder=f"{ROOT}/coordinators", shared_by="")
+SHARED: Final = SharedFolder(folder="shared", shared_by="")
+COORDINATORS: Final = SharedFolder(folder="coordinators", shared_by="")
 MEDIUM: Final = MediaId(uuid.UUID(int=4))
 PLACE: Final = BackupPlaceId(uuid.UUID(int=7))
 PASSWORD: Final = ProtectedPassword("an invented obscured form")
@@ -84,11 +85,11 @@ class FakeControl:
 
 @dataclass
 class FakeNames:
-    """The store of the sign-in, which names every path as a folder of an invented web storage.
+    """The store of the names, whose organisation's folder lies in an invented web storage.
 
     Attributes:
         control: The remote control that every name comes with.
-        asked: Each path that a call asked about, in order.
+        asked: Each folder that a call asked about, by its name, in order.
         signed_in: Whether a storage is signed in; without one, each path is refused.
     """
 
@@ -97,12 +98,13 @@ class FakeNames:
     signed_in: bool = True
 
     def rclone_name(self, path: str) -> tuple[RemoteControl, str]:
-        """Give the control and «drive:path», or refuse as SignedInStore does without a sign-in."""
+        """Give the control and «drive:path», or refuse as the running core without a sign-in."""
         self.asked.append(path)
         if not self.signed_in:
             message = f"no storage is signed in on this computer, so PACHA cannot reach {path!r}"
             raise CloudStoreError(message)
-        return self.control, f"invented-drive:{path}"
+        inside = f"/{path}" if path else ""
+        return self.control, f"invented-drive:{ROOT}{inside}"
 
 
 @dataclass
@@ -211,7 +213,8 @@ def test_a_drive_that_is_not_mounted_refuses_through_the_running_core_s_store(
 ) -> None:
     # The store of the running core holds a path only inside a drive (D-812); the control's
     # address answers nothing, so a call that reached rclone would fail otherwise.
-    store = SignedInStore(RcloneControl("http://127.0.0.1:9/", "invented"), FakeNetworkDrives())
+    control = RcloneControl("http://127.0.0.1:9/", "invented")
+    store = over_drives(control, ROOT, FakeNetworkDrives())
     places = SignedInBackupPlaces(store, FakeFolders([SHARED]), tmp_path)
 
     with pytest.raises(StoreOutOfReachError, match="no storage is signed in"):
@@ -350,14 +353,14 @@ def test_the_destination_learns_the_organisation_s_folder_from_the_store() -> No
 
     places.problem("other-account:Copies")
 
-    assert names.asked == [ROOT, SHARED.folder]
+    assert names.asked == [ORGANISATION_FOLDER, SHARED.folder]
 
 
-def test_the_organisation_s_folder_is_the_one_that_holds_the_shared_folder() -> None:
+def test_media_asks_for_no_folder_that_is_not_the_organisation_s() -> None:
     names = FakeNames()
     elsewhere = SharedFolder(folder="Elsewhere/records", shared_by="")
     cloud = SignedInMediaCloud(names, FakeFolders([elsewhere, SHARED]), no_recorded_path)
 
     cloud.free_space()
 
-    assert names.asked == [ROOT, SHARED.folder]
+    assert names.asked == [ORGANISATION_FOLDER, SHARED.folder]

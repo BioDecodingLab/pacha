@@ -59,7 +59,7 @@ class FounderFiles:
         return FirstLine(
             format=FORMAT_VERSION,
             organisation=self.organisation,
-            folder=self.shared_folder,
+            folder=SHARED_FOLDER,
             key=self.signer.key,
             number=len(self.sent) + 1,
             previous=self.sent[-1].fingerprint if self.sent else None,
@@ -78,7 +78,8 @@ class FounderFiles:
         """
         named = self.next_first_line().model_copy(update={"number": number})
         moment = START + dt.timedelta(minutes=number)
-        return store_path(named, moment - dt.timedelta(seconds=1) if first_in_order else moment)
+        uploaded = moment - dt.timedelta(seconds=1) if first_in_order else moment
+        return f"{self.root}/{store_path(named, uploaded)}"
 
     def send(self, records: Sequence[Record]) -> str:
         """Send records as the founder's next file.

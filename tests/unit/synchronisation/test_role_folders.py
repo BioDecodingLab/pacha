@@ -12,7 +12,7 @@ from pacha.shared_kernel.enumerations import FolderKind, Role, StorageKind
 from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId
 from pacha.synchronisation import role_folders
-from pacha.synchronisation.exchange_sources import folders_in
+from pacha.synchronisation.exchange_sources import ORGANISATION_FOLDERS
 from pacha.synchronisation.ports import TimeSourceError
 from pacha.synchronisation.role_folders import RoleFolders
 from pacha.synchronisation.tables import open_own_file
@@ -20,7 +20,7 @@ from pacha.synchronisation.tables import open_own_file
 ROOT = "PACHA · Ridge"
 KEY = ComputerKeyId("k" * 64)
 OLGA = PersonId(uuid.UUID("0b8f6c1e-0000-4000-8000-000000000001"))
-FOLDERS = folders_in(ROOT)
+FOLDERS = ORGANISATION_FOLDERS
 
 
 @dataclass

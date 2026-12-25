@@ -27,13 +27,14 @@ from pacha.synchronisation.weights import (
 from tests.support.synchronisation import FakeCloudStore, FakeOrganisationFolders
 from tests.support.weights import DETECTOR, EXPERT, PRACTITIONER, Computer, act, computer, grant
 
-_ROOT: Final = "Drive/PACHA · Bosque Alto"
-_IN_CLOUD: Final = f"{_ROOT}/shared/models/{DETECTOR}/detector.onnx"
+_MODELS: Final = "shared/models"
+_IN_CLOUD: Final = f"{_MODELS}/{DETECTOR}/detector.onnx"
 _WEIGHTS: Final = b"\x08\x07weights of an invented detector"
 
 
 def _mover(here: Computer, store: FakeCloudStore, local: Path) -> WeightFiles:
-    return WeightFiles(here.own, store, FakeOrganisationFolders(root=_ROOT), local)
+    kept = FakeOrganisationFolders(root="Drive/PACHA · Bosque Alto")
+    return WeightFiles(here.own, store, kept, local)
 
 
 def _hold(local: Path, content: bytes = _WEIGHTS) -> Path:
@@ -224,10 +225,10 @@ def test_a_silent_store_stops_the_move_and_the_next_move_continues(tmp_path: Pat
 @pytest.mark.parametrize(
     "path",
     [
-        f"{_ROOT}/shared/models/notes.txt",
-        f"{_ROOT}/shared/models/not-a-model/detector.onnx",
-        f"{_ROOT}/shared/models/{str(DETECTOR).replace('-', '')}/detector.onnx",
-        f"{_ROOT}/shared/models/{DETECTOR}",
+        f"{_MODELS}/notes.txt",
+        f"{_MODELS}/not-a-model/detector.onnx",
+        f"{_MODELS}/{str(DETECTOR).replace('-', '')}/detector.onnx",
+        f"{_MODELS}/{DETECTOR}",
     ],
     ids=[
         "a file beside the folders",
@@ -272,7 +273,7 @@ def test_a_listed_name_that_could_lead_out_of_the_models_folder_lands_nowhere(
     tmp_path: Path, name: str
 ) -> None:
     outside = tmp_path / "outside" / "planted.txt"
-    planted = f"{_ROOT}/shared/models/{DETECTOR}/{name.format(outside=outside.as_posix())}"
+    planted = f"{_MODELS}/{DETECTOR}/{name.format(outside=outside.as_posix())}"
     store = FakeCloudStore(files={planted: b"planted by a member"})
     with computer(tmp_path / "data") as here:
         here.arrive(act(MODEL, PRACTITIONER, DETECTOR))

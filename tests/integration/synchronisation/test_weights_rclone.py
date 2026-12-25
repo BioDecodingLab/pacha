@@ -21,7 +21,6 @@ from tests.support.bus import History, Waiting, arrival
 from tests.support.synchronisation import FakeOrganisationFolders
 from tests.support.weights import DETECTOR, EXPERT, PRACTITIONER, act, grant
 
-_ROOT: Final = "PACHA · Bosque Alto"
 _WEIGHTS: Final = bytes(range(256)) * 64
 
 
@@ -34,7 +33,7 @@ def _computer(
     with open_own_file(folder / "data") as own:
         bus = RecordBus(history, Waiting(history))
         bus.subscribe(SynchronisationSubscriber(own).subscriber)
-        folders = FakeOrganisationFolders(root=_ROOT)
+        folders = FakeOrganisationFolders(root="PACHA · Bosque Alto")
         yield bus, WeightFiles(own, store, folders, folder / "models")
 
 
@@ -47,7 +46,7 @@ def test_weights_go_up_from_one_computer_down_to_another_and_leave_both(
     imported.mkdir(parents=True)
     (imported / "detector.onnx").write_bytes(_WEIGHTS)
     received = tmp_path / "office" / "models" / str(DETECTOR) / "detector.onnx"
-    in_remote = tmp_path / "remote" / _ROOT / "shared" / "models" / str(DETECTOR)
+    in_remote = tmp_path / "remote" / "shared" / "models" / str(DETECTOR)
     with (
         _computer(tmp_path / "laptop", history, store) as (laptop_bus, laptop),
         _computer(tmp_path / "office", history, store) as (office_bus, office),

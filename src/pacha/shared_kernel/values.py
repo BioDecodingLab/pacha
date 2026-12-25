@@ -668,7 +668,7 @@ class SentFile(FrozenModel):
 
     Attributes:
         key: The computer's key that signed the file, by its full fingerprint.
-        folder: The folder of the file, by the text that the storage gives it.
+        folder: The folder of the file, by its name inside «PACHA · name».
         number: The file's place in that key's series in the folder, from 1.
         fingerprint: The file's fingerprint (D-1092).
     """

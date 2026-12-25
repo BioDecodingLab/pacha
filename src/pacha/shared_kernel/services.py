@@ -352,7 +352,7 @@ class RecordOutbox:
         Steps that call it: synchronise 5.
 
         Args:
-            folder: The folder, by the text that the storage gives it.
+            folder: The folder, by its name inside «PACHA · name».
 
         Returns:
             The waiting records, read from their lines.
@@ -366,7 +366,7 @@ class RecordOutbox:
         record again could give other bytes than an earlier version of PACHA stored (D-1092).
 
         Args:
-            folder: The folder, by the text that the storage gives it.
+            folder: The folder, by its name inside «PACHA · name».
 
         Returns:
             Each line without its line end.

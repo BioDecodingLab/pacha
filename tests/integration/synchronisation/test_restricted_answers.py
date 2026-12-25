@@ -31,7 +31,7 @@ from pacha.shared_kernel.records import (
 from pacha.shared_kernel.services import OUTBOX_FILE, RecordOutbox
 from pacha.shared_kernel.views import FieldView, OwnerFile
 from pacha.synchronisation.adapters.organisation_folder import KeptOrganisationFolder
-from pacha.synchronisation.exchange_sources import folders_in
+from pacha.synchronisation.exchange_sources import ORGANISATION_FOLDERS
 from pacha.synchronisation.ports import CloudStoreError
 from pacha.synchronisation.restricted_fields import ANSWER, ThirdFolder, ThirdFolderMaker
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
@@ -46,7 +46,7 @@ from tests.support.records import sample_record
 from tests.support.synchronisation import FakeCloudStore, InMemoryKeyring
 
 _ROOT: Final = "Shared drive/PACHA · Invented Páramo Group"
-_FOLDERS: Final = folders_in(_ROOT)
+_FOLDERS: Final = ORGANISATION_FOLDERS
 _THIRD: Final = _FOLDERS[FolderKind.THIRD_FOLDER].folder
 _OTHER_KEY: Final = ComputerKeyId("b" * 64)
 
@@ -193,7 +193,7 @@ def test_a_mark_that_waits_or_does_not_count_admits_no_third_folder(tmp_path: Pa
 
 
 def _maker(computer: _Computer, cloud: FakeCloudStore, key: ComputerKeyId) -> ThirdFolderMaker:
-    return ThirdFolderMaker(computer.own, computer.fields, cloud, _ROOT, OneKey(key))
+    return ThirdFolderMaker(computer.own, computer.fields, cloud, OneKey(key))
 
 
 def test_the_computer_that_signed_the_first_admitting_act_makes_the_third_folder_once(
@@ -464,7 +464,7 @@ def test_a_restarted_subscriber_resumes_from_its_checkpoint_and_makes_no_second_
     with open_own_file(tmp_path) as own:
         restarted = SynchronisationSubscriber(own)
         fields = FieldView(OwnerFile.of(tmp_path, Module.ANNOTATION))
-        ThirdFolderMaker(own, fields, cloud, _ROOT, OneKey(mark.key)).make()
+        ThirdFolderMaker(own, fields, cloud, OneKey(mark.key)).make()
 
         assert restarted.checkpoint == checkpoint
         assert checkpoint is not None

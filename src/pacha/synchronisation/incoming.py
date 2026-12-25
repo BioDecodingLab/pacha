@@ -723,7 +723,9 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
         base = replace(base, number=parts.first.number)
         # A file counts only in the folder and organisation that its signed first line names, so
         # a copy of the coordinators' folder in the shared folder reaches no wider readers
-        # (UC-10 E22, D-354, D-581).
+        # (UC-10 E22, D-354, D-581). Every organisation names its folders alike, so the
+        # organisation decides last: with the folder's reason, a coordinator's computer would
+        # delete a file of another organisation, which must stay where it lies (E22.1).
         misplaced = _misplacement(path, parts.first.folder)
         if parts.first.organisation != self._organisation:
             misplaced = _OTHER_ORGANISATION
@@ -1103,11 +1105,12 @@ def _shared_last(folders: Sequence[SharedFolder]) -> list[SharedFolder]:
     first would then show no restriction beside an answer that the next folder shows, and a
     coordinator's computer would copy the answer to people whom the restriction shuts out (QA-0).
     """
-    return sorted(folders, key=lambda each: each.folder.rpartition("/")[2] == SHARED_FOLDER)
+    return sorted(folders, key=lambda each: each.folder == SHARED_FOLDER)
 
 
 def _misplacement(path: str, folder: str) -> str | None:
-    # The first line names the folder by the same text that the path starts with (D-582).
+    # The path that a listing gives starts with the folder's name, which every computer shares, so
+    # a file that lies where its first line says passes on each of them (D-581, D-582).
     return None if folder_of_path(path) == folder else OTHER_FOLDER
 
 

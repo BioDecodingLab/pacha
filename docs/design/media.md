@@ -166,7 +166,7 @@ An operation answers a broken precondition with one of the kernel's two refusals
 
 ### How the core gives Media its stores after a sign-in
 
-A person signs in and founds while the core runs (UC-46 main.1), so the core gives Media two classes of `local_api/media_stores.py` that read the sign-in at each call. `SignedInMediaCloud` and `SignedInBackupPlaces` ask `SignedInStore` for rclone's names of the organisation's folders, then make `RcloneCloudStore` and `RcloneBackupDestination` for that one call ([D-263](../decisions.md#privacy-and-storage)). The following table gives what the classes decide beyond the design:
+A person signs in and founds while the core runs (UC-46 main.1), so the core gives Media two classes of `local_api/media_stores.py` that read the sign-in at each call. `SignedInMediaCloud` and `SignedInBackupPlaces` ask `NamedFolderStore` for rclone's names of the organisation's folders, then make `RcloneCloudStore` and `RcloneBackupDestination` for that one call ([D-263](../decisions.md#privacy-and-storage)). The following table gives what the classes decide beyond the design:
 
 | ID | Point | Reason |
 |---|---|---|

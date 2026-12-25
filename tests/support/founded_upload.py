@@ -58,8 +58,8 @@ from tests.support.synchronisation import (
     FakeOrganisationFolders,
 )
 
-ROOT: Final = "Shared drive/PACHA · Ridge Trust"
-"""The kept path of the invented organisation's folder, under which the media go (D-227)."""
+_ROOT: Final = "Shared drive/PACHA · Ridge Trust"
+"""The kept path of the invented organisation's folder, without which no media go up (D-227)."""
 
 
 @dataclass(frozen=True)
@@ -68,6 +68,7 @@ class FoundedUploader[S: FakeCloudStore]:  # pylint: disable=too-many-instance-a
 
     Attributes:
         own: Its Synchronisation file.
+        kept: Its kept folder, which a test forgets as an update that rebuilds the file does.
         service: Its service of Synchronisation, whose exchange uploads media.
         store: The cloud store, which the test gave.
         work: Its list of background work.
@@ -80,6 +81,7 @@ class FoundedUploader[S: FakeCloudStore]:  # pylint: disable=too-many-instance-a
     """
 
     own: OwnFile
+    kept: FakeOrganisationFolders
     service: Synchronisation
     store: S
     work: RecordingWork
@@ -134,6 +136,7 @@ def founded_uploader[S: FakeCloudStore](  # noqa: PLR0913  # pylint: disable=too
     folders = FolderList((SHARED,))
     work = RecordingWork()
     hashes = StoreHashes(store)
+    kept = FakeOrganisationFolders(_ROOT)
     with (
         world_in(folder / "world", store) as world,
         open_own_file(folder) as own,
@@ -154,7 +157,7 @@ def founded_uploader[S: FakeCloudStore](  # noqa: PLR0913  # pylint: disable=too
             extra_keys=world.registry,
             time=world.clock,
             hashes=hashes,
-            kept=FakeOrganisationFolders(ROOT),
+            kept=kept,
             room=room,
             clock_error=clock_error,
         )
@@ -188,5 +191,5 @@ def founded_uploader[S: FakeCloudStore](  # noqa: PLR0913  # pylint: disable=too
         )
         service.found_organisation(access(), PLACE, DETAILS)
         yield FoundedUploader(
-            own, service, store, work, outbox, world, world.clock, hashes, bus, secrets
+            own, kept, service, store, work, outbox, world, world.clock, hashes, bus, secrets
         )

@@ -127,7 +127,7 @@ _UNREADABLE_BUNDLE: Final = "the body names no folder, Monday, bundle and files 
 _LOG: Final = logging.getLogger(__name__)
 
 type FolderWeek = tuple[str, Week]
-"""A folder, by the text that the storage gives it, and one week of its uploads."""
+"""A folder, by its name inside «PACHA · name», and one week of its uploads."""
 
 _BUNDLE_RECORDS: Final = (
     "SELECT record.identifier, record.body, record.superseded_record FROM record"

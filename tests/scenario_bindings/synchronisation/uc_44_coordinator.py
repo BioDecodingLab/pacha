@@ -23,7 +23,7 @@ from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import ObservationFieldId
 from pacha.shared_kernel.views import OwnerFile, PeopleView
 from pacha.synchronisation.domain import COORDINATORS_FOLDER
-from pacha.synchronisation.exchange_sources import ThisComputersKey, folders_in
+from pacha.synchronisation.exchange_sources import ORGANISATION_FOLDERS, ThisComputersKey
 from pacha.synchronisation.records import RecordMaker
 from pacha.synchronisation.restricted_fields import OBSERVATION_FIELD
 from pacha.synchronisation.role_folders import RoleFolders
@@ -149,8 +149,8 @@ def _eva_is_a_coordinator(world: SignUpWorld, found: re.Match[str]) -> None:
     result = laptop.service.get_sign_up_result(INVITEES["Eva"].account, world.organisation)
     assert result.roles == {Role.COORDINATOR}
     assert world.holds_the_shared_folder("Eva")
-    three = folders_in(ROOT)
-    assert list(_folders_read_on(laptop)) == [three[kind] for kind in FolderKind]
+    three = [ORGANISATION_FOLDERS[kind] for kind in FolderKind]
+    assert list(_folders_read_on(laptop)) == three
 
 
 @COORDINATOR.step(

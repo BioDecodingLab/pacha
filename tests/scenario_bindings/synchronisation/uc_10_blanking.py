@@ -249,7 +249,7 @@ def _greta_removes_the_whole_copy(world: "Uc10World", _step: Step) -> bool:
         for item in world.computers["greta"].arrived()
         if item.record.type == MISPLACED_COPY_REMOVAL
     ]
-    left = [path for path in texts_in(world.world, _DEN) if "/coordinators/" not in path]
+    left = [path for path in texts_in(world.world, _DEN) if not path.startswith("coordinators/")]
     return (
         world.forged_path not in world.world.store.files
         and left == []

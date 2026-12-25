@@ -33,10 +33,9 @@ from collections.abc import Iterable
 from pathlib import Path, PurePosixPath
 from typing import Final
 
-from pacha.shared_kernel.enumerations import FolderKind
 from pacha.shared_kernel.files import OwnFile, to_column
 from pacha.shared_kernel.identifiers import ModelId
-from pacha.synchronisation.exchange_sources import folders_in
+from pacha.synchronisation.domain import SHARED_FOLDER
 from pacha.synchronisation.ports import CloudStore, OrganisationFolderStore, StoredFile
 from pacha.synchronisation.weights import ModelWeights, WeightsRows
 
@@ -60,8 +59,9 @@ class WeightFiles:
 
         Args:
             own: The module's own file, which keeps the flags of each model and the listing.
-            store: The cloud store that the running core reaches.
-            kept: The kept path of the organisation's folder «PACHA · name».
+            store: The cloud store of the exchange, which takes the folders by their names.
+            kept: The kept path of «PACHA · name», which tells whether this computer founded or
+                joined.
             local: This computer's folder of models, which holds one folder per model.
         """
         self._own = own
@@ -84,10 +84,9 @@ class WeightFiles:
             OSError: When this computer's disk refuses a download, such as when it is full. The
                 download's temporary file goes, and the next move tries again.
         """
-        root = self._kept.last()
-        if root is None:
+        if self._kept.last() is None:
             return
-        folder = f"{folders_in(root)[FolderKind.SHARED_FOLDER].folder}/{WEIGHTS_FOLDER}"
+        folder = f"{SHARED_FOLDER}/{WEIGHTS_FOLDER}"
         listed = _by_model(folder, self._store.list_files(folder))
         for weights in WeightsRows(self._own.connection).models():
             here = self._local / str(weights.model)

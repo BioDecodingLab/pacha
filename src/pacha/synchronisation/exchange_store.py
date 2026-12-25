@@ -141,7 +141,7 @@ class ReceivedFile:  # pylint: disable=too-many-instance-attributes  # One field
     """One file of the cloud store as this computer saw it.
 
     Attributes:
-        path: The file's path in the cloud store.
+        path: The file's path from «PACHA · name».
         key: The computer's key that its first line names, or None when the line does not read.
         folder: The folder that its first line names, or None when the line does not read.
         number: Its place in its key's series, or None when the line does not read.
@@ -637,7 +637,7 @@ class ExchangeStore:
         computer that may not hold them (UC-10 E22, D-354).
 
         Args:
-            path: The file's path in the cloud store.
+            path: The file's path from «PACHA · name».
             file_format: The format number that the file's first line names.
             seen_at: When this computer saw the file, by the trusted clock.
         """
@@ -700,7 +700,7 @@ class ExchangeStore:
         """Read the row of one file.
 
         Args:
-            path: The file's path in the cloud store.
+            path: The file's path from «PACHA · name».
 
         Returns:
             The file, or None when this computer never saw it.
@@ -888,7 +888,7 @@ class ExchangeStore:
         """Delete the rows of the copies that ``COPY_LEAVES`` rejects, in one transaction.
 
         Args:
-            paths: The copies' paths in the cloud store; an empty collection writes nothing. A
+            paths: The copies' paths from «PACHA · name»; an empty collection writes nothing. A
                 file of these paths that was rejected for another reason keeps its row.
         """
         if paths:
@@ -906,7 +906,7 @@ class ExchangeStore:
         """Delete the rows of files left unread, in one transaction; rows in other states stay.
 
         Args:
-            paths: The files' paths in the cloud store; an empty collection writes nothing.
+            paths: The files' paths from «PACHA · name»; an empty collection writes nothing.
         """
         if paths:
             with self._own.transaction() as connection:
@@ -919,7 +919,7 @@ class ExchangeStore:
         """Mark a copy of a counted file rejected; the file goes on counting from its own path.
 
         Args:
-            path: The copy's path in the cloud store; a path without a row changes nothing.
+            path: The copy's path from «PACHA · name»; a path without a row changes nothing.
             reason: Why the copy must not stay.
         """
         copy = self.file_at(path)
@@ -1272,7 +1272,7 @@ class ExchangeStore:
         """Give when this computer first saw a copy blanked without an act, which is now or before.
 
         Args:
-            path: The copy's path in the cloud store.
+            path: The copy's path from «PACHA · name».
             now: The trusted time.
 
         Returns:

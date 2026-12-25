@@ -36,7 +36,8 @@ from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.identifiers import PersonId
 from pacha.shared_kernel.services import RecordOutbox, TrustedClock
 from pacha.synchronisation.domain import folders_of
-from pacha.synchronisation.ports import CloudStoreError, FolderAccess, StorageProviderPort
+from pacha.synchronisation.exchange_parts import FolderSharing
+from pacha.synchronisation.ports import CloudStoreError, FolderAccess
 from pacha.synchronisation.records import (
     FOLDER_ACCESS_REMOVAL,
     PERSON,
@@ -172,7 +173,7 @@ class AccessCheck:
         self,
         own: OwnFile,
         *,
-        storage: StorageProviderPort,
+        storage: FolderSharing,
         kinds: Mapping[str, FolderKind],
         clock: TrustedClock,
         alert: AccessAlert,
@@ -183,8 +184,7 @@ class AccessCheck:
         Args:
             own: The module's own file, which holds the people and their grants.
             storage: The storage, which reports and removes each access.
-            kinds: The kind of each folder of the organisation, by its path from the store's
-                root.
+            kinds: The kind of each folder of the organisation, by the folder's name.
             clock: The trusted clock, which dates the roles in force (D-371).
             alert: Where the notices and the removal record go.
             waiting: This computer's records that have not arrived, which show the people that
