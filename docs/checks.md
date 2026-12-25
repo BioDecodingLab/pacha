@@ -6,7 +6,7 @@
 
 This page lists the checks that `scripts/check.sh` runs on the repository itself for every pull request, and what fails each one; the checks of the code and its tests sit in [repository-layout.md](repository-layout.md). Vale checks the prose of `docs/` against the banned list of the writing directive ([D-1105](decisions.md#rules-of-the-code), C31 of [D-1070](decisions.md#repository-release-and-documents)). gitleaks and the forbidden paths keep secrets, databases, model weights and real media out of the files and the history (C22 and C23 of [D-1066](decisions.md#rules-of-the-code)). The names check compares digests, so no forbidden name ever appears in the repository ([D-1082](decisions.md#repository-release-and-documents)).
 
-Three more checks of `tools/` require a reason on each silenced check, a Gherkin scenario for each flow of a use case, and the writing rules that a script decides in `docs/` and in the pull request's body ([D-1047](decisions.md#rules-of-the-code), [D-412](decisions.md#phase-2-requirements-september-to-november-2026), [D-1117](decisions.md#how-the-coding-runs)). A fourth check, `flow-coverage`, lists which scenarios of the branch's use cases pass and which wait, and fails none of them ([D-1119](decisions.md#rules-of-the-code)). commitlint, pinned in its own npm package, requires each commit of the branch to be a Conventional Commit (C6 of [D-1063](decisions.md#rules-of-the-code), [D-1051](decisions.md#technology-of-the-modules)). The check `commitlint-packages` holds that package's 71 locked packages to the window's rules for known flaws and licences ([D-1119](decisions.md#rules-of-the-code)). The hooks of `.pre-commit-config.yaml` run the same checks before each commit, and the check `pre-commit` gives those hooks only the files that the branch changes, or on main those that the last merge changed ([D-1103](decisions.md#repository-release-and-documents), [D-1119](decisions.md#rules-of-the-code)).
+Three more checks of `tools/` require a reason on each silenced check, a Gherkin scenario for each flow of a use case, and the writing rules that a script decides in `docs/` and in the pull request's body ([D-1047](decisions.md#rules-of-the-code), [D-412](decisions.md#phase-2-requirements-september-to-november-2026), [D-1117](decisions.md#how-the-coding-runs)). A fourth check, `flow-coverage`, lists which scenarios of the branch's use cases pass and which wait, and fails none of them ([D-1119](decisions.md#rules-of-the-code)). commitlint, pinned in its own npm package, requires each commit of the branch to be a Conventional Commit (C6 of [D-1063](decisions.md#rules-of-the-code), [D-1051](decisions.md#technology-of-the-modules)). The check `commitlint-packages` holds that package's 71 locked packages to the window's rules for known flaws and licences ([D-1119](decisions.md#rules-of-the-code)). The hooks of `.pre-commit-config.yaml` run the same checks before each commit ([D-1103](decisions.md#repository-release-and-documents)). The check `pre-commit` therefore leaves out each hook that another check of the run covers, and the whole try of all hooks runs each night and whenever a file that starts them changes ([D-1114](decisions.md#rules-of-the-code)).
 
 ## Background
 
@@ -17,6 +17,8 @@ The following table defines each term that this page relies on, with one example
 | the repository's files | The files that git tracks, plus the new files that `.gitignore` does not hide. | A new page of `docs/` counts before its first commit; `window/node_modules/` never counts. |
 | hook and stage | A hook is a check that git runs at one moment, its stage: before a commit, on the commit message, or before a push. | The hook `commitlint` runs at the stage `commit-msg`. |
 | pre-commit | The tool that installs the hooks and runs each one on the files that it concerns. | `uv run pre-commit run --all-files` runs the hooks of the first stage on every tracked file. |
+| covered hook | A hook for which a check of `scripts/check.sh` reads at least the same files by the same rules. | The check `window-types` covers the hook `tsc`, because both run the window's npm script `typecheck`. |
+| whole try | One run of all 22 hooks of the stage `pre-commit` on every tracked file. | A branch that changes `scripts/hooks/pylint.sh` gets a whole try in its check `pre-commit`. |
 | Conventional Commit | A commit message whose first line reads `type(scope): summary` (C6 of [D-1063](decisions.md#rules-of-the-code)). | `build(repo): check prose, secrets, names and commits in check.sh` |
 | merge base | The commit where a branch left main, which the commit checks read from. | A branch of one commit has one commit since its merge base. |
 | base of a run | The commit whose files the check `pre-commit` compares with the files on disk: the merge base on a branch, and on main the first parent of the last merge. | After a merge, the program's check of main compares with main as it stood before that merge. |
@@ -45,7 +47,7 @@ The following table gives each check of `scripts/check.sh` that this page covers
 | flow-coverage | `tools/flow_coverage.py` over the use cases that the branch's commit messages or its pull request's body name; GitHub finds the body from the branch's last commit that is no merge. The scenario list prints above the summary ([testing.md](testing.md#acceptance-tests-come-from-the-scenarios-and-the-coding-agent-cannot-change-them)) | Only pytest stopping before it reports. A failing or pending scenario fails nothing. |
 | commitlint | Each commit since the merge base | A message that is not a Conventional Commit. |
 | commitlint-packages | The 71 locked npm packages of `tools/commitlint/` | A known flaw of high or critical severity, or a licence outside the window's list for tools. |
-| pre-commit | Each tracked file whose text on disk differs from the run's base: on a branch, what the branch changes; on main, the files of the last merge. Each hook of the stage `pre-commit` reads them, one hook process at a time, and the hooks vitest and cargo-deny run last, in that order, each in the queue that [repository-layout.md](repository-layout.md) describes. | A hook fails, or the run has no base. |
+| pre-commit | Each tracked file whose text on disk differs from the run's base, through the hooks that no other check covers. When a file that starts the hooks changes, a whole try reads every tracked file. | A hook fails, or the run has no base. |
 
 ## The hooks run the same checks before each commit
 
@@ -63,20 +65,44 @@ The following command installs the three stages once per clone; the clone's work
 uv run pre-commit install
 ```
 
-The check `pre-commit` of `scripts/check.sh` gives the hooks only the files that changed, as a commit does, because the tool of each hook also runs as a check of its own over the whole repository ([D-1119](decisions.md#rules-of-the-code)). `scripts/lib/base.sh` gives the base of the run. The following table gives the files that the hooks read in each case:
+The check `pre-commit` of `scripts/check.sh` leaves out each covered hook, so that no tool runs twice in one run ([D-1114](decisions.md#rules-of-the-code)). In seven checks of the merge queue on 24 December 2026, the check still ran every hook and took 460 to 1,241 s. The following table gives the 21 covered hooks:
 
-| Run | Base | Files the hooks read |
+| Hook | Check that covers it | What the check reads |
+| --- | --- | --- |
+| `ruff-lint`, `ruff-format` | `ruff-lint`, `ruff-format` | Every Python file, by the same rules. |
+| `mypy` | `mypy` | The same folders, as each of the three systems. |
+| `pylint` | `pylint` | The same files, by the hook's own script. |
+| `bandit`, `import-linter`, `tsc` | `bandit`, `import-linter`, `window-types` | The same files, by the same command. |
+| `prettier`, `eslint` | `window-prettier`, `window-eslint` | The whole of `window/`, with the same options. |
+| `vitest` | `window-tests` | Every component test, with coverage. The hook runs only those that the changed files reach. |
+| `rustfmt`, `cargo-deny` | `rust-format`, `cargo-deny` | Both Cargo projects, the loops and the fuzz crate. |
+| `clippy`, `clippy-default-features` | `clippy` | The loops with all features and with the default ones, and the fuzz crate, which has no feature. |
+| `vale`, `markdownlint`, `actionlint` | `vale`, `markdownlint`, `actionlint` | Every page and every workflow, by the same rules. |
+| `forbidden-paths`, `names`, `silenced-checks` | `forbidden-paths`, `names`, `silenced-checks` | Every file that the hook reads, and every new file that git does not ignore. |
+| `scenario-flows` | `scenario-flows` | Every flow, with the stricter option `--all`. |
+
+The table `COVERED_HOOKS` of `scripts/check.sh` holds the same pairs, and the check's log names each left-out hook with its check. The script sets `SKIP`, the variable in which pre-commit reads the hooks to leave out, so a value from the environment leaves no hook out.
+
+`tests/unit/architecture/test_covered_hooks.py` holds a row for each pair, with the hook's settings and every command of its check from the `start` line on. The test fails when one of them changes, when the check may skip its work, or when git tracks a file that only the hook would read, such as a style sheet outside `window/`. A person then judges the pair again, and either the row takes the change or the pair leaves the table. The test reads one form of the hooks file: each setting stands with its whole value on one line, and a comment may stand anywhere. A line of any other form, such as an item of a list below its setting, fails the test.
+
+Every other hook runs, so a hook that a person adds never drops out by itself. Only gitleaks has no pair today, because that hook alone reads the text that git has staged. `scripts/lib/base.sh` gives the base of the run. The following table gives the files that the other hooks read in each case:
+
+| Run | Base | Files the other hooks read |
 | --- | --- | --- |
 | A branch | The merge base of origin/main and HEAD | Each tracked file that differs on disk from the base, committed or not. A file that git does not track stays out, as it did under `--all-files`. |
 | Main, where origin/main holds HEAD | HEAD's first parent, main before the last merge | The files of the last merge. |
 | No file differs from the base | Either of the two above | Every tracked file, through `--all-files`. |
 | No origin/main, no commit shared with it, or main without a parent | None | No file: the check fails and names the reason. |
 
-A hook that reads a whole project, such as mypy, Pylint, tsc or clippy, runs whole once the list holds one of its files. A file deleted since the base reaches no hook. The hook vitest reads the same files after the other hooks, since it starts Chromium for the stories of the files it reads. Once they hold a TypeScript file, it runs alone, in its turn of the queue of `scripts/lib/browsers.sh`, so it never drives a browser beside another run's browser step. A pattern in `scripts/check.sh` repeats the hook's `files` line, and a test keeps the two equal. The hook cargo-deny reads the same files last: once they hold a Cargo file or a `deny.toml`, the hook runs alone, in the queue of `scripts/lib/advisories.sh`. The check hands the list over with `--files`, because pre-commit 4.7.0 stashes the changes that are not staged under `--from-ref` and `--to-ref`, which would hide them from the checks that run beside it.
+A file deleted since the base reaches no hook. The check hands the list over with `--files`, because pre-commit 4.7.0 stashes the changes that are not staged under `--from-ref` and `--to-ref`, which would hide them from the checks that run beside it.
+
+The check makes a whole try when the run changes or deletes `.pre-commit-config.yaml`, a script of `scripts/hooks/` or `tools/run_in_project.py`, which starts eight of the hooks. The check does the same when git cannot compare these files with the base. Such a change can break a hook while its covering check still passes. The function `try_every_hook` of `scripts/lib/hooks.sh` first runs every hook but vitest and cargo-deny. Vitest follows in the queue of the browsers and cargo-deny in the queue of the advisories, which [repository-layout.md](repository-layout.md#scriptschecksh-runs-the-pull-request-checks-at-once-and-the-timed-ones-alone) describes. A failing hook fails the try after every hook ran. The last step of `scripts/nightly.sh` makes the same whole try every night.
 
 A TypeScript or Rust hook runs in the folder of the nearest `package.json` or `Cargo.toml`, through `tools/run_in_project.py`. The hook `cargo-deny` therefore reads the fuzz crate when a commit changes its Cargo files or its `deny.toml`, and the check `cargo-deny` of `scripts/check.sh` reads it on every run. The fuzz crate's `rust/fuzz/deny.toml` repeats every rule of `rust/deny.toml` and admits libFuzzer's NCSA licence and the loops' path dependency. pre-commit installs markdownlint-cli2 0.24.1 and commitlint 21.2.4 for its hooks, and Vale 3.26.0 and gitleaks 8.30.1 must be on the PATH. Each agent still runs `bash scripts/check.sh` before its pull request, and the program runs the script again on the node before a merge ([D-1103](decisions.md#repository-release-and-documents)).
 
-pre-commit splits a hook's files into groups of at least four and runs the groups at once, one per core. Five hooks check a whole project: tsc, rustfmt, clippy, clippy-default-features and cargo-deny. Each of the five repeats its check once per group, so a commit that touches more than four of its files runs the same check several times at once. The check `pre-commit` of `scripts/check.sh` sets `PRE_COMMIT_NO_CONCURRENCY=1`, so each hook runs once there and the check stays within six cores ([D-1119](decisions.md#rules-of-the-code)). A commit runs each of the five once only after a person adds `require_serial: true` to its entry in `.pre-commit-config.yaml`.
+pre-commit splits a hook's files into groups of at least four and runs the groups at once, one per core. Five hooks check a whole project: tsc, rustfmt, clippy, clippy-default-features and cargo-deny. Each of the five repeats its check once per group, so a commit that touches more than four of its files runs the same check several times at once. A commit runs each of the five once only after a person adds `require_serial: true` to its entry in `.pre-commit-config.yaml`.
+
+The check `pre-commit` sets two variables for every hook that it runs, in a whole try too. `PRE_COMMIT_NO_CONCURRENCY=1` runs each hook once, so the check stays within six cores ([D-1119](decisions.md#rules-of-the-code)). `UV_NO_SYNC=1` keeps a hook from changing the installed packages while other checks read them ([D-1114](decisions.md#rules-of-the-code)).
 
 ## The names check keeps the names outside the repository
 
@@ -181,4 +207,4 @@ Any file over 5 MiB fails as well, which stops a real file whose suffix no rule 
 bash scripts/commitlint.sh --from origin/main --to HEAD
 ```
 
-A new check enters `scripts/check.sh` as the steps of [repository-layout.md](repository-layout.md) give them, and enters the hooks only when a person edits `.pre-commit-config.yaml`.
+A new check enters `scripts/check.sh` as the steps of [repository-layout.md](repository-layout.md) give them, and enters the hooks only when a person edits `.pre-commit-config.yaml`. When a hook and a check then run one tool, the hook gets its pair in `COVERED_HOOKS` and its row in `test_covered_hooks.py`; without them, the tool runs twice.

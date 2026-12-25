@@ -8,8 +8,10 @@
 # and pip-audit for newly published flaws. For the Rust loops it runs proptest with more
 # cases, cargo-fuzz on each target, cargo-mutants over the whole crate and cargo-deny for
 # newly published flaws. The window's tests and journeys follow, the journeys
-# with one retry so a flaky one shows, then npm audit and the AppImage. mutmut runs beside the
-# other steps, since it takes longer than all of them together.
+# with one retry so a flaky one shows, then npm audit and the AppImage. The hooks of
+# .pre-commit-config.yaml come last, since scripts/check.sh leaves out each hook that one of its
+# checks covers and nothing else would show a hook that no longer starts (D-1114). mutmut runs
+# beside the other steps, since it takes longer than all of them together.
 # PACHA_CHECK_JOBS sets the number of test workers, twelve by default, as the strategy gives the
 # nightly run twelve cores. Each step prints its line when it ends. The script exits 1 when any
 # step fails or writes no status. Later tasks add their tools as new steps here.
@@ -39,16 +41,21 @@ ROOT=$PWD
 . scripts/lib/pins.sh
 # shellcheck source=scripts/lib/caches.sh
 . scripts/lib/caches.sh
-# The nightly run's three browser steps each wait at most 30 minutes for their turn, against an
-# hour in scripts/check.sh. The program stops a nightly run after 360 minutes and a check run
-# after 240. The steps in a row, which run beside the mutation step, took about 75 minutes on 4
-# December 2026. Three browser waits and rust-audit's wait in the advisory queue, 30 minutes
-# too, may all run out. These steps then still end within about 205 minutes, three failed
-# downloads of rust-audit's advisory database included, and print their lines, while mutmut
+# The nightly run's browser steps each wait at most 30 minutes for a turn, against an hour in
+# scripts/check.sh. The program stops a nightly run after 360 minutes and a check run after 240.
+# The steps in a row, which run beside the mutation step, took about 75 minutes on 4 December
+# 2026, before the step «hooks» joined them. Their three browser waits and rust-audit's wait in the
+# advisory queue, 30 minutes too, may all run out. With three failed downloads of rust-audit's
+# advisory database, the steps then end within about 205 minutes. «hooks» adds up to 129: 51 for
+# the slowest other hooks, as in the sum of scripts/lib/browsers.sh for a check run, 34 for the
+# hook vitest's wait and turn, and 44 for the hook cargo-deny's wait and three failed downloads.
+# All steps in a row therefore end within about 334 minutes and print their lines, while mutmut
 # beside them may run longer.
 BROWSER_QUEUE_SECONDS=${BROWSER_QUEUE_SECONDS:-1800}
 # shellcheck source=scripts/lib/browsers.sh
 . scripts/lib/browsers.sh
+# shellcheck source=scripts/lib/hooks.sh
+. scripts/lib/hooks.sh
 
 JOBS="${PACHA_CHECK_JOBS:-12}"
 OUT=build/nightly
@@ -228,6 +235,11 @@ step npm-audit window_audit "$OUT"
 # installer.sh syncs the project's packages with --inexact, which keeps mutmut installed. Its
 # smoke journey starts the installed Electron, so the step takes a turn in the browser queue.
 step installer in_browser_queue bash scripts/installer.sh "$OUT/installer"
+# Every hook of the stage «pre-commit» reads every tracked file, as when scripts/check.sh tries the
+# hooks whole. The step needs the window's packages, which window-install installs. It takes its
+# own turns in the queues of the browsers and of the advisories. It runs last, so a night that the
+# program stops loses first the step whose tools the pull-request checks run anyway (D-1114).
+step hooks try_every_hook
 wait_beside
 
 # The page helps a reader and gates nothing, so a failure to make it changes no verdict.

@@ -3,8 +3,8 @@
 # needs cache_root from scripts/lib/caches.sh, which the caller sources first.
 #
 # A browser step starts headless Chromium or Electron: the check «window-tests», whose stories
-# run in Chromium, the journeys, the hook vitest of the check «pre-commit» and the nightly
-# installer's smoke journey. Each test waits a fixed time for a page, a story or a module. On 3
+# run in Chromium, the journeys, the nightly installer's smoke journey and the hook vitest, which
+# scripts/lib/hooks.sh runs. Each test waits a fixed time for a page, a story or a module. On 3
 # December 2026, up to four node checks and the coders' own runs drove browsers at once on the
 # node's 64 CPUs, and window-tests or the journeys failed in 30 of 105 check runs that day,
 # against 1 of 65 the day before. Their waits ran out in files that the failing branches had
@@ -13,20 +13,21 @@
 # one run drives browsers at a time. Each test keeps its own time limit; only the step's start
 # waits.
 
-# A turn holds the queue for one step. A check run takes up to three turns: the hook vitest,
-# window-tests and the journeys; the nightly run takes three: window-tests, the journeys and
-# the installer. In the check runs logged on the node from 12 November to 4 December 2026,
-# window-tests passed 799 times in 54 s at the median, 118 s at the 90th percentile and 259 s
-# at most, and the journeys in 84 s, 283 s and 568 s. The hook vitest runs a part of
-# window-tests' tests, so a run's three turns last about 3 minutes at the median, 9 at that
+# A turn holds the queue for one step. A check run takes up to two turns, window-tests and the
+# journeys, and a third for the hook vitest when it tries every hook, since the check «pre-commit»
+# otherwise leaves that hook out (D-1114). The nightly run takes four: window-tests, the journeys,
+# the installer and the hook vitest. In the check runs logged on the node from 12 November to 4
+# December 2026, window-tests passed 799 times in 54 s at the median, 118 s at the 90th percentile
+# and 259 s at most, and the journeys in 84 s, 283 s and 568 s. The hook vitest runs the same tests
+# as window-tests at most, so a run's three turns last about 3 minutes at the median, 9 at that
 # percentile and 18 at worst. A wait of 60 minutes therefore leaves room for about 6 runs ahead
 # at that percentile, or 19 at the median. The program stops a check run after 240 minutes.
-# A run whose hook vitest and journeys each wait the whole hour still ends within about 235
-# minutes. That sum holds 51 minutes for the other hooks, 64 for the hook vitest's wait and
-# turn, 44 for the hook cargo-deny's in the queue of scripts/lib/advisories.sh with three failed
-# downloads of its database, 70 for the journeys' and 6 for the benchmarks. scripts/nightly.sh
-# sets a shorter wait before it sources this file, since its steps in a row take about 75
-# minutes before any wait.
+# A run that tries every hook, and whose hook vitest and journeys each wait the whole hour, still
+# ends within about 235 minutes. That sum holds 51 minutes for the other hooks, 64 for the hook
+# vitest's wait and turn, 44 for the hook cargo-deny's in the queue of scripts/lib/advisories.sh
+# with three failed downloads of its database, 70 for the journeys' and 6 for the benchmarks.
+# scripts/nightly.sh sets a shorter wait before it sources this file, since its steps in a row take
+# about 75 minutes before any wait.
 BROWSER_QUEUE_SECONDS=${BROWSER_QUEUE_SECONDS:-3600}
 
 # A run of the program is a run whose environment sets PACHA_CHECK_JOBS; the program sets it on

@@ -208,6 +208,19 @@ def test_the_installer_runs_beside_the_mutation_step() -> None:
     assert beside[0] < installer[0] < waits[0]
 
 
+def test_the_hooks_run_last_among_the_steps_and_after_the_windows_install() -> None:
+    # Prettier, ESLint, tsc and vitest start from the packages that window-install installs, and
+    # wait_beside ends the steps that the program's 360 minutes count (D-1114).
+    lines = NIGHTLY_SCRIPT.read_text(encoding="utf-8").splitlines()
+    end = lines.index("wait_beside")
+    steps = [line for line in lines if re.match(r"(\w+=\S+ )?step ", line)]
+
+    assert ". scripts/lib/hooks.sh" in lines
+    assert steps[-1] == "step hooks try_every_hook"
+    assert "step window-install window_install" in steps
+    assert lines.index(steps[-1]) < end
+
+
 def test_the_window_tests_draw_from_the_nights_first_seed() -> None:
     # The pull-request checks leave the variable unset, so the window's properties draw from
     # one fixed seed there, and from a new seed each night (D-1119). The window reads the
