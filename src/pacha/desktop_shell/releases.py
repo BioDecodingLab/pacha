@@ -128,8 +128,9 @@ class Releases:
         outbox: The records of this computer that wait to be sent, which the restart warning
             names (UC-10 V5.2).
         version: The version of PACHA that runs.
-        downloads: The copies that run now, which the shell delivers to its file at each read of
-            the list of tasks. The folder and the shell share this one object.
+        downloads: The copies that run now, which the core's clock delivers to the shell's file
+            and a read of the list delivers once they ended. The folder and the shell share this
+            one object.
     """
 
     cloud: CloudStorePort
@@ -239,10 +240,11 @@ class ReleaseFolder:
         The copy runs on a thread of its own, so the core's thread goes on answering the window
         and the exchanges meanwhile. The task ends Finished with the text of ``result_of`` as its
         result, Failed when the folder stops answering or the package is not the one that the
-        signed record names, and Cancelled when the person cancels it. These ends, and the
-        bytes copied so far, reach the shell's file when the shell next reads its list of tasks
-        (``Downloads.deliver``). A package that an earlier download already kept needs no second
-        copy.
+        signed record names, and Cancelled when the person cancels it. The bytes copied so far,
+        and then the end, reach the shell's file at the next beat of the downloads on the core's
+        thread (``Downloads.deliver``). A read of the list of tasks writes only an end that no
+        beat has written yet (``Downloads.deliver_ends``). A package that an earlier download
+        already kept needs no second copy.
 
         Args:
             offer: The record whose signature checked.

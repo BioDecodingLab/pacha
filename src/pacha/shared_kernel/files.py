@@ -28,7 +28,7 @@ import types
 import typing
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum, StrEnum
 from pathlib import Path
 from types import TracebackType
@@ -168,6 +168,21 @@ class OwnFile:
 
     connection: sqlite3.Connection
     outcome: TablesOutcome
+    _commit_listeners: list[Callable[[], None]] = field(
+        default_factory=list, init=False, repr=False, compare=False
+    )
+
+    def after_each_commit(self, listener: Callable[[], None]) -> None:
+        """Call a listener after each transaction of this file commits.
+
+        The Desktop shell names each list that a transaction wrote, and it must do so after the
+        commit, so that the window reads the new rows (D-1059). A transaction that rolls back
+        calls no listener.
+
+        Args:
+            listener: What runs after each commit, on the thread that wrote the file.
+        """
+        self._commit_listeners.append(listener)
 
     @classmethod
     def prepare(cls, connection: sqlite3.Connection, tables: Tables) -> Self:
@@ -205,6 +220,8 @@ class OwnFile:
             self.connection.rollback()
             raise
         self.connection.commit()
+        for listener in self._commit_listeners:
+            listener()
 
     def __enter__(self) -> Self:
         """Give the file to the with block.

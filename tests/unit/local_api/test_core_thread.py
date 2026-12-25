@@ -11,10 +11,12 @@ import functools
 import logging
 import sqlite3
 import threading
+from collections.abc import Callable
 from typing import TYPE_CHECKING, cast
 
 import pytest
 
+from pacha.local_api import core_thread
 from pacha.local_api.core_thread import CoreThread, ThreadsApart
 from pacha.shared_kernel.work import ThreadApart
 
@@ -84,6 +86,9 @@ class _Core:
         self.hand_back_fails = False
         self.start_fails = False
         self.look_fails = False
+        self.delivery_fails = False
+        # The thread of each delivery of the downloads, which its own beat or a test asks for.
+        self.deliveries: list[str] = []
         # The looks stand apart from the jobs, since every tick ends with one.
         self.looks: list[str] = []
         # The jobs that came before each start at the opening and after records arrived.
@@ -150,6 +155,12 @@ class _Core:
         if self.look_fails:
             message = "the folder's answer was not one PACHA reads"
             raise ValueError(message)
+
+    def deliver_downloads(self) -> None:
+        self.deliveries.append(threading.current_thread().name)
+        if self.delivery_fails:
+            message = "the disk is full"
+            raise OSError(message)
 
     def close(self) -> None:
         self.apart.close()
@@ -454,15 +465,59 @@ def _clocks() -> set[threading.Thread]:
     return {thread for thread in threading.enumerate() if thread.name == "pacha-clock"}
 
 
-def test_closing_the_core_ends_its_clock_thread() -> None:
-    # A clock left running after the core's thread stopped would fail at its next beat. Its tick
-    # of an hour never beats in this test, so only the closing can end the thread (D-565).
+def test_a_delivery_of_the_downloads_that_fails_is_logged_and_raises_nothing(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    core = _Core()
+    core.delivery_fails = True
+
+    with _opened(core) as thread:
+        # A delivery that raised here would end the beat's thread for good (QA-9).
+        thread.deliver_downloads()
+
+    assert _pool(core.deliveries) == {"pacha-core"}
+    assert "the delivery of a download stopped: OSError" in caplog.text
+
+
+def test_closing_the_core_ends_its_clock_threads() -> None:
+    # A clock left running after the core's thread stopped would fail at its next beat. A tick
+    # of an hour never beats in this test, and the beat of the downloads ends with the clock,
+    # so only the closing can end the two threads (D-565, QA-9).
     earlier = _clocks()
     with _opened(_Core(), ticks=dt.timedelta(hours=1)):
         started = _clocks() - earlier
 
-    assert len(started) == 1
+    assert len(started) == 2
     assert not any(clock.is_alive() for clock in started)
+
+
+def test_a_core_opened_with_no_ticks_starts_no_clock() -> None:
+    earlier = _clocks()
+
+    with _opened(_Core()):
+        started = _clocks() - earlier
+
+    assert started == set()
+
+
+def test_the_downloads_beat_at_least_once_a_second(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The progress of a download is due in the list within a second (QA-9). A clock that only
+    # notes its intervals replaces the real one, so the test waits for no beat.
+    intervals: dict[Callable[[], object], dt.timedelta] = {}
+
+    class _NotingClock:
+        def __init__(self, beat: Callable[[], object], every: dt.timedelta) -> None:
+            intervals[beat] = every
+
+        def stop(self) -> None:
+            pass
+
+    monkeypatch.setattr(core_thread, "Metronome", _NotingClock)
+
+    with _opened(_Core(), ticks=dt.timedelta(hours=1)) as thread:
+        every = intervals[thread.deliver_downloads]
+
+    assert every <= dt.timedelta(seconds=1)
 
 
 def test_closing_closes_the_core_even_when_the_closing_exchange_fails() -> None:

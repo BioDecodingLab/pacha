@@ -10,14 +10,17 @@ import type { components } from '../../../shared/api/schema.ts';
 import type { BackgroundTask } from '../../../shared/heavy-work.ts';
 import { calendarDayOf } from '../../text/calendar-day.ts';
 import {
+  cancelledOnText,
   checkpointText,
+  completePhotosText,
   daysAtLimitText,
-  failedText,
   finishedText,
   hoursWords,
   keptCardsText,
+  keptForRetryText,
   listedText,
   restartText,
+  stoppedText,
   roomText,
   STATE_LABEL,
   TASK_DOING,
@@ -271,20 +274,48 @@ function keptParts(task: BackgroundTask): string[] {
   return keepsCards(task) ? [keptCardsText(kept)] : [];
 }
 
+// The kinds that only wait on the network, which PACHA carries on by itself after a restart
+// (NETWORK_KINDS of the Desktop shell; UC-50 V3.1; D-571, D-572).
+const NETWORK_KINDS: ReadonlySet<BackgroundTask['kind']> = new Set([
+  'Upload',
+  'Download',
+  'NotaryStamp',
+  'EpicollectFetch',
+]);
+
+function isCancelledTransfer(task: BackgroundTask): boolean {
+  return PHOTO_TRANSFERS.has(task.kind) && task.state === 'Cancelled';
+}
+
+// What a failed or interrupted task kept, in place of its count, when the core offers a retry
+// that continues from it (UC-50 E1, V3). A task with no retry, such as a damaged checkpoint,
+// keeps its plain count, since no line may promise a retry that the core does not offer.
+function keptForRetry(task: BackgroundTask): string | undefined {
+  const { units_done: done, units_total: total } = task;
+  if (!task.offered.includes('Retry') || done === null || total === null || done <= 0) {
+    return undefined;
+  }
+  return keptForRetryText(task.kind, done, total);
+}
+
+// The count of a row. A finished task says when it ended in place of its count, as the Figma's
+// rows do, and a task discarded whole has no count left to show (frame 398:88275, V1 and V4).
+function countPart(task: BackgroundTask): string | undefined {
+  const { units_done: done, units_total: total } = task;
+  if (done === null || total === null || task.state === 'Finished' || isDiscardedWhole(task)) {
+    return undefined;
+  }
+  if (isCancelledTransfer(task)) {
+    return completePhotosText(done, total);
+  }
+  return keptForRetry(task) ?? unitsText(done, total);
+}
+
 // The parts that only a task with its own progress shows: a task that waits behind another
 // person's shows none of them (D-936).
 function progressParts(task: BackgroundTask): string[] {
-  const parts: string[] = [];
-  // A finished task says when it ended in place of its count, as the Figma's rows do. A task
-  // discarded whole has no count left to show, as cases V1 and V4 of frame 398:88275 draw it.
-  if (
-    task.units_done !== null &&
-    task.units_total !== null &&
-    task.state !== 'Finished' &&
-    !isDiscardedWhole(task)
-  ) {
-    parts.push(unitsText(task.units_done, task.units_total));
-  }
+  const count = countPart(task);
+  const parts: string[] = count === undefined ? [] : [count];
   const left = task.time_left === null ? undefined : secondsOf(task.time_left);
   if (left !== undefined && ACTIVE_STATES.has(task.state)) {
     parts.push(timeLeftText(left));
@@ -298,9 +329,35 @@ function progressParts(task: BackgroundTask): string[] {
   return parts;
 }
 
-// What the state adds to the line: a stop at a safe point, a turn in the queue, a reason, an end.
+// Why a task stopped that nobody stopped. A cancelled run of training says it in its badge.
+function stopReasonParts(task: BackgroundTask): string[] {
+  if (isCancelledRun(task)) {
+    return [];
+  }
+  const interrupted = task.state === 'Interrupted';
+  if (task.failure !== null) {
+    return [stoppedText(task.failure, interrupted)];
+  }
+  return interrupted ? [WORK.interruptedByRestart] : [];
+}
+
+// The day of a cancelled photo transfer, the one cancelled task that reaches this rule with
+// something kept. The task gives the day only when it says until when the row stays listed; an
+// upload stays until its photos are up, so it gives none (D-573, D-936).
+function cancelDayParts(task: BackgroundTask, now: Date): string[] {
+  if (task.listed_until === null) {
+    return [];
+  }
+  const cancelled = new Date(Date.parse(task.listed_until) - LISTED_DAYS * DAY_MS);
+  return [cancelledOnText(cancelled, now)];
+}
+
+// What the state says before the count: a stop at a safe point, a turn in the queue, a reason,
+// an end.
 function stateParts(task: BackgroundTask, now: Date): string[] {
   switch (task.state) {
+    case 'Running':
+      return NETWORK_KINDS.has(task.kind) ? [WORK.continuesAlone] : [];
     case 'Queued':
       return [WORK.queued];
     case 'WaitingForDailyLimit':
@@ -313,17 +370,12 @@ function stateParts(task: BackgroundTask, now: Date): string[] {
     }
     case 'Failed':
     case 'Interrupted':
-      return isCancelledRun(task) || task.failure === null ? [] : [failedText(task.failure)];
+      return stopReasonParts(task);
     case 'Cancelled':
-      if (task.daily_reminder) {
-        return [WORK.reminder];
-      }
       if (keepsCards(task)) {
         return [WORK.discardedCard];
       }
-      return isDiscardedWhole(task) ? [WORK.discarded] : [];
-    default:
-      return [];
+      return isDiscardedWhole(task) ? [WORK.discarded] : cancelDayParts(task, now);
   }
 }
 
@@ -349,6 +401,10 @@ export function metaLineOf(task: BackgroundTask, now: Date): string {
     parts.push(restartText(task.restart_reason));
   }
   parts.push(...stateParts(task, now), ...progressParts(task));
+  // The reminder closes the line of a cancelled upload, after its photos (frame 398:88275, V5).
+  if (task.daily_reminder) {
+    parts.push(WORK.reminder);
+  }
   if (task.result !== null && task.state === 'Finished') {
     parts.push(task.result);
   }
@@ -372,6 +428,21 @@ export function metaLineOf(task: BackgroundTask, now: Date): string {
 }
 
 /**
+ * Writes the grey line of a cancelled photo transfer whose restart the core accepted. The list
+ * still shows it cancelled until the next synchronisation takes it up, so the line says so in
+ * place of the cancel, its reminder and the days it stays (UC-50 V5.1; D-370, D-1117).
+ *
+ * @param task - The cancelled transfer.
+ * @returns The parts of the line, joined by « · ».
+ */
+export function restartedLineOf(task: BackgroundTask): string {
+  const organisation = task.organisation === null ? [] : [task.organisation];
+  const count = countPart(task);
+  const photos = count === undefined ? [] : [count];
+  return [...organisation, WORK.restartAccepted, ...photos].join(' · ');
+}
+
+/**
  * Tells whether the task has a share of progress to draw.
  *
  * @param task - The task.
@@ -387,32 +458,56 @@ export function hasProgress(task: BackgroundTask): boolean {
   );
 }
 
-/** What the pill of the top bar says, at a glance (QA-1). */
+/** What the pill tells at a glance (QA-1). */
+export const PillState = {
+  /** A task runs or is stopping at a safe point. */
+  Working: 'working',
+  /** Tasks wait for their turn or for the storage's daily limit, and none runs. */
+  Waiting: 'waiting',
+  /** No task runs or waits. */
+  Idle: 'idle',
+} as const;
+
+/** One of the states of the pill. */
+export type PillState = (typeof PillState)[keyof typeof PillState];
+
+/** What the pill of the top bar says. */
 export interface PillSummary {
   /** The text of the pill, such as «Importando · 62 %». */
   readonly text: string;
-  /** Whether PACHA is working now, which turns the ring. */
-  readonly working: boolean;
+  /** Whether PACHA works, waits or does neither, which draws the ring. */
+  readonly state: PillState;
 }
 
+const WORKING_STATES: ReadonlySet<TaskState> = new Set(['Running', 'Stopping']);
+
 /**
- * Sums up the list in the pill: the first task running, with its share, and how many more run.
+ * Sums up the list in the pill: the first task running, with its share, and how many more run or
+ * wait. A list whose tasks only wait says so, since a volunteer must tell working from waiting
+ * at a glance (QA-1).
  *
  * @param tasks - The whole list.
- * @returns The pill's text and whether PACHA is working.
+ * @returns The pill's text and state.
  */
 export function pillOf(tasks: readonly BackgroundTask[]): PillSummary {
-  const running = tasks.filter((task) => ACTIVE_STATES.has(task.state));
-  const first = running[0];
+  const active = tasks.filter((task) => ACTIVE_STATES.has(task.state));
+  const working = active.find((task) => WORKING_STATES.has(task.state));
+  const first = working ?? active[0];
   if (first === undefined) {
-    return { text: WORK.nothingRunning, working: false };
+    return { text: WORK.nothingRunning, state: PillState.Idle };
   }
-  let text = TASK_DOING[first.kind];
-  if (hasProgress(first) && first.units_done !== null && first.units_total !== null) {
-    text += ` · ${Math.floor((100 * first.units_done) / first.units_total).toString()} %`;
+  let text = working === undefined ? STATE_LABEL[first.state] : TASK_DOING[first.kind];
+  if (working !== undefined && hasProgress(first)) {
+    text += shareText(first);
   }
-  if (running.length > 1) {
-    text += ` · ${(running.length - 1).toString()} más`;
+  if (active.length > 1) {
+    text += ` · ${(active.length - 1).toString()} más`;
   }
-  return { text, working: true };
+  return { text, state: working === undefined ? PillState.Waiting : PillState.Working };
+}
+
+function shareText({ units_done: done, units_total: total }: BackgroundTask): string {
+  return done === null || total === null
+    ? ''
+    : ` · ${Math.floor((100 * done) / total).toString()} %`;
 }
