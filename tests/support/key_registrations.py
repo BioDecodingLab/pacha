@@ -112,13 +112,14 @@ def keep_waiting_records(
     return keep_waiting(own, key, record_file_of(key, records), clock)
 
 
-def keep_arrived_in_file(
+def keep_arrived_in_file(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # Each argument is one fact of an arrival.
     own: OwnFile,
     record: Record,
     file_key: ComputerKeyId,
     *,
     arrived_at: dt.datetime | None = None,
     counts: bool = True,
+    folder: str = "shared-folder",
 ) -> None:
     """Keep a record as arrived in an accepted file that a key signed, as the exchange keeps it.
 
@@ -132,13 +133,14 @@ def keep_arrived_in_file(
         arrived_at: The file's later stamp; the record's own time by default.
         counts: Whether the record counts. A record that does not count stands for a line that
             someone changed in the cloud store, which the file still carries (UC-10 E13).
+        folder: The folder that the file's first line names.
     """
     stamp = record.time if arrived_at is None else arrived_at
     digest = hashlib.sha256(f"{record.identifier} {file_key}".encode()).hexdigest()
     file = ReceivedFile(
         path=f"shared-folder/records/{file_key[:16]}-{digest[:8]}.jsonl",
         key=file_key,
-        folder="shared-folder",
+        folder=folder,
         number=1,
         fingerprint=Fingerprint(digest),
         state=FileState.WAITING_FOR_STAMPS,

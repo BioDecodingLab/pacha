@@ -993,8 +993,10 @@ species and ``AnswerView.species_at_final`` both run it, so the two never disagr
 
 UNCOUNTED_ANSWERS: Final = (
     'SELECT a."id" AS "answer", a."classified_by" AS "author", b."code" AS "batch",'
-    ' a."not_counted_reason" AS "reason", o."arrived_at", r."id" AS "replaced_by"'
+    ' a."not_counted_reason" AS "reason", o."arrived_at", r."id" AS "replaced_by",'
+    ' o."sequence", f."field"'
     ' FROM "answer" a JOIN "observation" o ON o."id" = a."id"'
+    ' LEFT JOIN "field_of_a_sequence" f ON f."id" = o."field_of_a_sequence"'
     ' LEFT JOIN "batch_assignment" ba ON ba."id" = a."assignment"'
     ' LEFT JOIN "batch" b ON b."id" = ba."batch"'
     ' LEFT JOIN "assignment_closing" c ON c."assignment" = a."assignment"'
@@ -2708,6 +2710,31 @@ class FieldView(ReadOnlyView):
         stamp, record, arrived = rows[0]
         checkpoint = ArrivalKey(dt.datetime.fromisoformat(str(stamp)), RecordId(UUID(str(record))))
         return arrival <= checkpoint and history.count_through(checkpoint) == arrived
+
+    def counted_by_decision(self, field: ObservationFieldId) -> dict[RecordId, dt.datetime]:
+        """Give the answers to a field that a coordinator's decision counted (CE-7).
+
+        Synchronisation and membership states the instant in the copy that carries such an answer
+        into another folder, whose readers may not hold the decision (UC-10 V7, D-694).
+
+        Args:
+            field: The observation field.
+
+        Returns:
+            Each answer with the instant from which its last such decision counts it, whether or
+            not a later act took the count away again.
+        """
+        rows = self._owner_file.rows(
+            'SELECT a."id", a."counted_later_at" FROM "answer" a'
+            ' JOIN "observation" o ON o."id" = a."id"'
+            ' JOIN "field_of_a_sequence" f ON f."id" = o."field_of_a_sequence"'
+            ' WHERE f."field" = ? AND a."counted_later_at" IS NOT NULL',
+            (to_column(field),),
+        )
+        return {
+            RecordId(UUID(str(answer))): dt.datetime.fromisoformat(str(since))
+            for answer, since in rows
+        }
 
     def values_at_level(self, request: ExportRequest) -> list[FieldValue]:
         """Reads data that another module offers through this read-only view.
@@ -5730,6 +5757,47 @@ WHERE naming.species IN (SELECT species FROM leading)
 ORDER BY station.code
 """
 
+# The stations that one more naming would protect. «named» lists the species of the naming and each
+# one into which a merge turned it, and «protects» gives the first moment from which a mark of one
+# of them makes the naming protect. The naming then protects where the media that carry it stand at
+# that moment and wherever they move later. pacha.field_register.station_protection derives the
+# protection by the same rules once the naming counts, and a test compares the two.
+_STATIONS_OF_A_NAMING: Final = """
+WITH RECURSIVE named(species, since) AS (
+  SELECT ?1, ''
+  UNION
+  SELECT later.merged_into, MAX(named.since, later.arrived_at)
+  FROM named JOIN species_version AS later ON later.species = named.species
+  WHERE later.merged_into IS NOT NULL
+),
+protects(since) AS (
+  SELECT MIN(MAX(?3, named.since, mark.starts))
+  FROM named JOIN species_mark AS mark ON mark.species = named.species
+  WHERE mark.ends IS NULL OR mark.ends > MAX(?3, named.since, mark.starts)
+)
+SELECT DISTINCT station.code
+FROM protects
+JOIN medium_placement AS member ON member.sequence = ?2
+JOIN medium_placement AS stay
+  ON stay.medium = member.medium AND (stay.since, stay.record) >= (member.since, member.record)
+JOIN deployment ON deployment.id = stay.deployment
+JOIN station ON station.id = deployment.station
+WHERE protects.since IS NOT NULL
+  AND station.protected_since IS NULL
+  AND station.generalised_position IS NOT NULL
+  AND NOT EXISTS (
+    SELECT 1 FROM medium_placement AS later
+    WHERE later.medium = member.medium AND later.since <= ?3
+      AND (later.since, later.record) > (member.since, member.record)
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM medium_placement AS later
+    WHERE later.medium = stay.medium AND later.since <= protects.since
+      AND (later.since, later.record) > (stay.since, stay.record)
+  )
+ORDER BY station.code
+"""
+
 
 class StationView(ReadOnlyView):
     """A read-only view of the data that another module owns.
@@ -5778,6 +5846,34 @@ class StationView(ReadOnlyView):
                 to_km=PROTECTED_KM,
             )
             for code, protected in rows
+        ]
+
+    def positions_if_named(
+        self, species: SpeciesId, sequence: SequenceId, named_at: dt.datetime
+    ) -> list[StationPositionChange]:
+        """List the stations that an answer which does not count would protect if it counted.
+
+        The Field register keeps no species of an answer that the arrival check refused. Once a
+        coordinator counts the answer, a sensitive species that it names protects the station of its
+        sequence (D-949, CE-7). Her preview names that station first. The class diagrams lack the
+        method (D-1114).
+
+        Args:
+            species: The species that the answer names.
+            sequence: The sequence that it answers.
+            named_at: When its author gave it, from which the species is named.
+
+        Returns:
+            Each station that nothing protects yet, by its code, from about 1 km to about 11 km;
+            none for a species without a mark that lasts at that moment or comes later.
+        """
+        rows = self._owner_file.rows(
+            _STATIONS_OF_A_NAMING,
+            (str(species), str(sequence), to_column(named_at)),
+        )
+        return [
+            StationPositionChange(station=str(code), from_km=GENERALISED_KM, to_km=PROTECTED_KM)
+            for (code,) in rows
         ]
 
     def find_stations(self, scope: RetrainingScopeChoice) -> "set[StationView]":

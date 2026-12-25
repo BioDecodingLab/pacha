@@ -30,6 +30,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
 from pacha.annotation.batch_records import mark_completed
 from pacha.annotation.domain import Answer, BehaviourSpan, Message, NotPublicMark
 from pacha.annotation.escalation_records import settle_escalation_of_answer
+from pacha.annotation.late_answers import count_if_decided
 from pacha.annotation.ports import RolesOnArrival
 from pacha.annotation.restricted_answers import (
     reaction_judging_restrictions,
@@ -299,6 +300,9 @@ class AnswerHandler:
             "UPDATE answer SET counted = ?, not_counted_reason = ? WHERE id = ?",
             (int(counted), reason, answer),
         )
+        # A coordinator's decision may have arrived before the answer that it counts, or with it
+        # (CE-7). An answer that she counted stays as she decided, whatever restricts its field.
+        count_if_decided(self._connection, record, arrival)
         # An answer on a field restricted from its author stops counting before anything else
         # acts on it (UC-02 E15).
         refuse_restricted_answers(self._connection, self._people, body.field_of_a_sequence)

@@ -85,7 +85,14 @@ from pacha.synchronisation.subscriber import SynchronisationSubscriber
 from pacha.synchronisation.tables import open_own_file
 from tests.support.exchange_world import FakeStampChecker, RecordingWork, World, world_in
 from tests.support.folder_access import LINK
-from tests.support.founding import DETAILS, PLACE, FakeActivity, FakeOpenAssignments, access
+from tests.support.founding import (
+    DETAILS,
+    PLACE,
+    FakeActivity,
+    FakeLateWork,
+    FakeOpenAssignments,
+    access,
+)
 from tests.support.moved_answers import FieldRows
 from tests.support.people import IRIS
 from tests.support.records import sample_record
@@ -203,6 +210,7 @@ def _founder(folder: Path, fields: MovedFields | None = None) -> Iterator[_Found
                 exchange=FoundedExchange(parts),
                 activity=FakeActivity(),
                 waiting=ThisComputersWaiting(own, outbox, folders),
+                annotation=FakeLateWork(),
             ),
         )
         service.found_organisation(access(), PLACE, DETAILS)

@@ -9,22 +9,32 @@ import datetime as dt
 import re
 import uuid
 from collections.abc import Callable
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from functools import partial
+from typing import Final
+
+import pytest
 
 from pacha.annotation.errors import (
     AddresseeCannotRead,
     ConversationNotReadable,
     MessageCarriesPrivateData,
 )
-from pacha.shared_kernel.dtos import Answer, ConversationView, MessageDraft, MessageView
+from pacha.annotation.rule_effect import NO_EFFECT
+from pacha.local_api.core import folder_rule_of
+from pacha.shared_kernel.dtos import Answer, ConversationView, LateAct, MessageDraft, MessageView
 from pacha.shared_kernel.enumerations import (
     AnswerKind,
+    FieldReaders,
+    FolderKind,
+    NotCountedReason,
+    NoticeKind,
     NotReadableBecause,
     ReviewReason,
     Role,
 )
-from pacha.shared_kernel.files import to_column
+from pacha.shared_kernel.files import Module, to_column
 from pacha.shared_kernel.identifiers import (
     FieldOfASequenceId,
     FieldValueId,
@@ -32,11 +42,19 @@ from pacha.shared_kernel.identifiers import (
     ObservationFieldId,
     PersonId,
 )
+from pacha.shared_kernel.records import Record
+from pacha.shared_kernel.services import RecordOutbox
+from pacha.shared_kernel.views import FieldView, OwnerFile, RefusedActView
+from pacha.synchronisation.exchange_sources import ORGANISATION_FOLDERS
+from pacha.synchronisation.restricted_fields import AnswerFolderRule
 from tests.acceptance.steps.scenario import Step
 from tests.support.annotation import wording_of
 from tests.support.calibration_contract import CalibrationScene
 from tests.support.consult_scene import DEPLOYMENT
 from tests.support.conversation import ConversationScene
+from tests.support.late_desk import LateDesk
+from tests.support.people_beside import PeopleBeside
+from tests.support.scenario_worlds import ShellBeside
 from tests.support.take import COORDINATOR
 
 _STATION = "RIO03"
@@ -44,6 +62,7 @@ _STATION = "RIO03"
 _SPOT = "-0.18070, -78.46780"
 _NAMES_A_STATION = "Maybe the same animal as at station RIO16."
 _LOCALITY = "Loma Verde"
+_LATE_TEXT: Final = "I count two guans"
 
 
 @dataclass
@@ -54,6 +73,10 @@ class ConversationFlows:  # pylint: disable=too-many-instance-attributes  # What
         scene: The sequence, its first field and the people who talk about it.
         people: The people that the flow names, by their first names.
         fields: The observation fields of the sequence, by the names that the scenario gives.
+        beside: Closes the coordinator's computer and the shell that a flow opened beside.
+        desk: Celia's computer with the list of late acts, once a message arrives too late.
+        shell: The shell that tells people of the acts refused at their arrival.
+        offline: The record of a message written without a connection.
     """
 
     scene: ConversationScene
@@ -66,6 +89,10 @@ class ConversationFlows:  # pylint: disable=too-many-instance-attributes  # What
     celias_message: MessageId | None = None
     later_message: MessageId | None = None
     refusal_words: str = ""
+    beside: ExitStack = field(default_factory=ExitStack)
+    desk: LateDesk | None = None
+    shell: ShellBeside | None = None
+    offline: Record | None = None
 
     def given(self, step: Step) -> None:
         """Arrange the people, the fields and the messages that the step names."""
@@ -197,6 +224,9 @@ class ConversationFlows:  # pylint: disable=too-many-instance-attributes  # What
             (r"^Celia, a coordinator, begins a message", self._celia_begins),
             (r"^Nuria, an expert, has answered no field", self._nuria_answered_nothing),
             (r"^Irene, an expert, once saw a bear", self._irene_knows_the_spot),
+            (r"^the coordinators marked \"Collar\" restricted", self._restrict_the_collar),
+            (r"^Irene, an expert, has answered \"Collar\"", self._irene_answered_the_collar),
+            (r"about the count$", lambda _: (self._celia(), self._field("count"))),
         ]
 
     def _place(self) -> None:
@@ -287,7 +317,158 @@ class ConversationFlows:  # pylint: disable=too-many-instance-attributes  # What
             (r"^Nuria opens the conversation", self._nuria_opens),
             (r"^Irene starts a message .* with the coordinates", self._irene_sends_the_spot),
             (r"^Irene names station RIO16 instead$", self._irene_names_the_station),
+            (r"^Celia, a coordinator, writes about \"Collar\"", self._celia_writes_of_the_collar),
+            (r"^Celia tries to name Iker", self._name_iker),
+            (r"^the connection drops while Celia writes", self._celia_writes_offline),
+            (r"^the connection returns$", self._celias_message_arrives),
+            (r"^Irene, an expert, writes offline at 09:50", self._irene_writes_offline),
+            (r"^Celia removes Irene's expert role at 10:00$", self._celia_removes_the_role),
+            (r"^Irene's message arrives at 10:20$", self._irenes_message_arrives),
+            (r"^Celia counts the message from that list$", self._celia_counts_the_message),
         ]
+
+    # The message on a restricted field (V9).
+
+    def _restrict_the_collar(self, step: Step) -> None:
+        del step
+        readers = FieldReaders.COORDINATORS_EXPERTS_AND_SPECIALISTS
+        self.fields["Collar"] = self.scene.add_field(readers)
+
+    def _irene_answered_the_collar(self, step: Step) -> None:
+        del step
+        self.scene.answer(self._person("Irene", Role.EXPERT), self.fields["Collar"])
+
+    def _celia_writes_of_the_collar(self, step: Step) -> None:
+        self.celias_message = self._write(self._celia(), "Collar", step.quoted[-1])
+
+    def _name_iker(self, step: Step) -> None:
+        del step
+        iker = self._person("Iker", Role.ANNOTATOR)
+        with pytest.raises(AddresseeCannotRead) as refused:
+            self._write(self._celia(), "Collar", "can you look?", addressed_to=iker)
+        self.refusal = refused.value
+
+    def _only_in_the_third_folder(self, step: Step) -> bool:
+        """File the message through the real rule and outbox, and read what each folder takes."""
+        del step
+        world = self.scene.world
+        fields = FieldView(OwnerFile.of(world.folder, Module.ANNOTATION))
+        rule = AnswerFolderRule(ORGANISATION_FOLDERS, fields, folder_rule_of(ORGANISATION_FOLDERS))
+        message = world.outbox.appended[-1][0]
+        with RecordOutbox(world.folder / "filed.sqlite", rule) as outbox:
+            outbox.append(message)
+            held = {
+                kind: outbox.records_for(folder) for kind, folder in ORGANISATION_FOLDERS.items()
+            }
+        return held == {
+            FolderKind.SHARED_FOLDER: [],
+            FolderKind.COORDINATORS_FOLDER: [],
+            FolderKind.THIRD_FOLDER: [message],
+        }
+
+    def _iker_reads_nothing(self, step: Step) -> bool:
+        del step
+        readers = self.scene.world.service.list_people_who_may_read(
+            self._celia(), self.scene.sequence, self.fields["Collar"]
+        )
+        return self.refusal is not None and "Iker" not in readers and "Irene" in readers
+
+    def _collar_shown(self, step: Step) -> bool:
+        del step
+        assert self.view is not None
+        return [each.text for each in self.view.messages] == ["the collar in photo 2 reads 17"]
+
+    # The message that arrives after its author lost her role (E2).
+
+    def _celia_writes_offline(self, step: Step) -> None:
+        self.celias_message = self._write(self._celia(), "count", step.quoted[0])
+
+    def _celias_message_arrives(self, step: Step) -> None:
+        del step
+        world = self.scene.world
+        self.desk = self.beside.enter_context(LateDesk.beside(world))
+        message = world.outbox.appended[-1][0]
+        self.desk.synchronise(lambda: world.arrive(message))
+
+    def _last_waits(self) -> bool:
+        return self._last_of(self._celia()).waiting_to_be_sent
+
+    def _irene_writes_offline(self, step: Step) -> None:
+        del step
+        world = self.scene.world
+        irene = self._office().admit("Irene", Role.EXPERT)
+        self.people["Irene"] = irene
+        self.scene.answer(irene, self._field("count"))
+        draft = self.scene.draft().model_copy(update={"text": _LATE_TEXT})
+        with world.outbox.held() as held:
+            world.service.write_message(irene, draft)
+        (self.offline,) = list(held)
+
+    def _office(self) -> PeopleBeside:
+        """Give the people of Celia's computer, where the coordinators grant and remove roles."""
+        assert self.desk is not None
+        return PeopleBeside.over(self.desk.computer, self.scene.world, self.desk.coordinator)
+
+    def _celia_removes_the_role(self, step: Step) -> None:
+        del step
+        self._office().change(self.people["Irene"], roles_to_remove=frozenset({Role.EXPERT}))
+
+    def _irenes_message_arrives(self, step: Step) -> None:
+        del step
+        world, desk, offline = self.scene.world, self.desk, self.offline
+        assert offline is not None
+        assert desk is not None
+        irene = desk.computer.service.get_person(desk.coordinator, self.people["Irene"])
+        kept = RefusedActView(OwnerFile.of(desk.computer.folder, Module.SYNCHRONISATION))
+        self.shell = self.beside.enter_context(
+            ShellBeside.beside(world, world.folder / "shell", kept=kept)
+        )
+        self.shell.audience.coordinator_set = frozenset({self._celia()})
+        # The arrival check refuses a message of a person whose role the coordinator removed.
+        desk.synchronise(lambda: desk.arrive(offline, refused=not irene.roles))
+
+    def _celia_counts_the_message(self, step: Step) -> None:
+        del step
+        assert self.desk is not None
+        ((act,),) = [group.acts for group in self.desk.listed()]
+        # PACHA shows her the effect before she decides, and a message casts no vote (CE-7).
+        effect = self.scene.world.service.get_late_acts_effect(self._celia(), {act.record})
+        assert effect == NO_EFFECT
+        self.desk.arrive(self.desk.decide(act.record))
+
+    def _texts(self) -> list[str | None]:
+        return [each.text for each in self._open(self._celia()).messages]
+
+    def _kept_out(self, step: Step) -> bool:
+        del step
+        assert self.offline is not None
+        kept = self.scene.world.rows(
+            "SELECT text FROM message WHERE id = ?", str(self.offline.identifier)
+        )
+        return kept == [(_LATE_TEXT,)] and _LATE_TEXT not in self._texts()
+
+    def _told_and_listed(self, step: Step) -> bool:
+        del step
+        assert self.desk is not None
+        assert self.shell is not None
+        assert self.offline is not None
+        told = [each.kind for each in self.shell.notices_of(self.people["Irene"])]
+        (group,) = self.desk.listed()
+        (act,) = group.acts
+        assert (group.author_name, group.batch) == ("Irene", None)
+        assert (group.reason, group.left) == (NotCountedReason.ROLE_OR_ACCESS_ENDED, False)
+        return NoticeKind.RECORD_NOT_COUNTED in told and act == LateAct(
+            record=self.offline.identifier,
+            record_type="Message",
+            sequence=self.scene.sequence,
+            field=self._field("count"),
+            arrived_at=act.arrived_at,
+        )
+
+    def _joined(self, step: Step) -> bool:
+        del step
+        assert self.desk is not None
+        return self._texts().count(_LATE_TEXT) == 1 and self.desk.listed() == []
 
     def _alba_flags_the_count(self, step: Step) -> None:
         del step
@@ -447,6 +628,14 @@ class ConversationFlows:  # pylint: disable=too-many-instance-attributes  # What
 
     def _thens(self) -> list[tuple[str, Callable[[Step], bool]]]:
         return [
+            (r"^PACHA keeps the message in the third folder", self._only_in_the_third_folder),
+            (r"^PACHA shows Irene the message about \"Collar\"$", self._collar_shown),
+            (r"^PACHA says that Iker cannot read it$", self._iker_reads_nothing),
+            (r"^PACHA shows the message \"por enviar\"$", lambda _: self._last_waits()),
+            (r"^the message goes out, and PACHA checks", lambda _: not self._last_waits()),
+            (r"marked not counted with its reason and out of", self._kept_out),
+            (r"^PACHA tells Irene and lists the message", self._told_and_listed),
+            (r"^the message joins the conversation$", self._joined),
             (r"^PACHA shows the messages about every field", self._every_field),
             (r"^PACHA shows the sequence as RIO03", self._heading),
             (r"^PACHA shows the message saved, signed by Celia and dated$", self._saved),

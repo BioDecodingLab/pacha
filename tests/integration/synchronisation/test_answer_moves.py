@@ -18,10 +18,12 @@ from pathlib import Path
 from typing import Final, NoReturn
 
 import pytest
+from pydantic import JsonValue
 
 from pacha.shared_kernel.enumerations import (
     FieldReaders,
     FolderKind,
+    LateActsChoice,
     RefusedActReason,
     Role,
     SynchronisationTrigger,
@@ -30,7 +32,11 @@ from pacha.shared_kernel.identifiers import ComputerKeyId, ObservationFieldId, P
 from pacha.shared_kernel.records import Record, decode_record, encode_record
 from pacha.shared_kernel.values import ArrivalKey
 from pacha.synchronisation.act_check import ActRefusal, ArrivedAct
-from pacha.synchronisation.answer_copies import ANSWER_COPY, AnswerCopyBody
+from pacha.synchronisation.answer_copies import (
+    ANSWER_COPY,
+    AnswerCopyBody,
+    note_fields_of_decisions,
+)
 from pacha.synchronisation.answer_moves import FieldVersionHandler
 from pacha.synchronisation.exchange_store import ExchangeOutcome, ReceivedFile
 from pacha.synchronisation.file_parts import record_lines_of
@@ -42,7 +48,12 @@ from pacha.synchronisation.ports import (
     CloudStoreUnreachableError,
     StoredFile,
 )
-from pacha.synchronisation.records import FILE_STAMPS, read_body
+from pacha.synchronisation.records import (
+    FILE_STAMPS,
+    LATE_ACTS_DECISION,
+    LateActsDecisionBody,
+    read_body,
+)
 from pacha.synchronisation.restricted_fields import ANSWER, OBSERVATION_FIELD
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
 from tests.support.bus import PowerCutError
@@ -166,7 +177,7 @@ class _Organisation:
         ]
 
 
-def _save(computer: Computer, record_type: str, **body: str | int | bool) -> Record:
+def _save(computer: Computer, record_type: str, **body: JsonValue) -> Record:
     record = computer.record(record_type, **body)
     computer.outbox.append(record)
     computer.bus.hand_on_waiting([record])
@@ -416,6 +427,123 @@ def test_a_blanking_and_an_answer_that_does_not_count_take_no_copy(group: _Organ
     group.exchange(greta)
 
     assert [copy.answer for copy in group.copies_in(_COORDINATORS)] == [counted.identifier]
+
+
+def test_the_copy_of_a_late_answer_waits_for_the_decision_and_states_its_instant(
+    group: _Organisation,
+) -> None:
+    greta = group.computer("greta", _SHARED, _COORDINATORS)
+    late = _answer(greta)
+    body = LateActsDecisionBody(
+        records=(late.identifier,), choice=LateActsChoice.COUNT, folder=_SHARED
+    )
+    decision = _save(greta, LATE_ACTS_DECISION, **body.model_dump(mode="json"))
+    group.exchange(greta)
+    act = group.change(greta, 2, _COORDINATORS_ONLY)
+
+    group.fields.unjudged = decision.identifier
+    group.exchange(greta)
+    # The act waits with its copies, since no computer may learn of it before them (UC-10 V7).
+    act_left = act.identifier in {record.identifier for _, record, _ in group.sent()}
+    before = group.copies_in(_COORDINATORS)
+    group.fields.unjudged = None
+    since = group.world.clock.now()
+    group.fields.decided[late.identifier] = since
+    group.exchange(greta)
+
+    copies = group.copies_in(_COORDINATORS)
+    assert (act_left, before, [(copy.answer, copy.counted_from) for copy in copies]) == (
+        False,
+        [],
+        [(late.identifier, since)],
+    )
+
+
+def test_a_lift_copies_no_answer_until_annotation_judged_every_decision(
+    group: _Organisation,
+) -> None:
+    greta = group.computer("greta", _SHARED, _COORDINATORS)
+    group.change(greta, 2, _COORDINATORS_ONLY)
+    late = _answer(greta)
+    body = LateActsDecisionBody(
+        records=(late.identifier,), choice=LateActsChoice.COUNT, folder=_COORDINATORS
+    )
+    # Annotation judged the first decision and has still to judge the second.
+    _save(greta, LATE_ACTS_DECISION, **body.model_dump(mode="json"))
+    group.exchange(greta, greta)
+    last = _save(greta, LATE_ACTS_DECISION, **body.model_dump(mode="json"))
+    group.exchange(greta, greta)
+    group.change(greta, 3, _EVERYONE)
+    group.exchange(greta)
+
+    group.fields.unjudged = last.identifier
+    group.exchange(greta)
+    before = group.copies_in(_SHARED)
+    group.fields.unjudged = None
+    group.exchange(greta)
+
+    assert before == []
+    assert [copy.answer for copy in group.copies_in(_SHARED)] == [late.identifier]
+
+
+@pytest.mark.parametrize("decides", ["greta", "nadia"])
+def test_a_decision_after_the_copy_left_gives_a_member_a_copy_with_its_instant(
+    group: _Organisation, decides: str
+) -> None:
+    # Greta lifts the mark and her computer copies the answer at its next exchange. She counts the
+    # answer before that exchange, or Nadia counts it on a computer that still lacks the copy.
+    greta = group.computer("greta", _SHARED, _COORDINATORS)
+    nadia = group.computer("nadia", _SHARED, _COORDINATORS)
+    iker = group.computer("iker", _SHARED)
+    group.change(greta, 2, _COORDINATORS_ONLY)
+    late = _answer(greta)
+    group.exchange(greta, greta, nadia)
+    group.change(greta, 3, _EVERYONE)
+    group.exchange(greta)
+    body = LateActsDecisionBody(
+        records=(late.identifier,), choice=LateActsChoice.COUNT, folder=_COORDINATORS
+    )
+    author = greta if decides == "greta" else nadia
+    _save(author, LATE_ACTS_DECISION, **body.model_dump(mode="json"))
+    group.exchange(greta, nadia, iker)
+    since = group.world.clock.now()
+    group.fields.decided[late.identifier] = since
+
+    group.exchange(greta, greta, greta, iker, greta)
+
+    copies = [(copy.answer, copy.counted_from) for copy in group.copies_in(_SHARED)]
+    assert copies == [(late.identifier, None), (late.identifier, since)]
+    assert [
+        (item.key.stamp, item.record.counted_by_decision)
+        for item in iker.arrived()
+        if item.record.identifier == late.identifier and not item.vacated
+    ] == [(since, True)]
+
+
+def test_a_copy_that_states_a_later_decision_goes_up_once(group: _Organisation) -> None:
+    # Greta's computer held an answer of the shared folder when she restricted its field. She then
+    # admits the experts, so the third folder takes a copy, and the decision comes after that copy.
+    greta = group.computer("greta", _SHARED, _COORDINATORS, _THIRD)
+    late = _answer(greta)
+    group.exchange(greta)
+    group.change(greta, 2, _EXPERTS_TOO)
+    group.exchange(greta, greta)
+    body = LateActsDecisionBody(
+        records=(late.identifier,), choice=LateActsChoice.COUNT, folder=_SHARED
+    )
+    _save(greta, LATE_ACTS_DECISION, **body.model_dump(mode="json"))
+    group.exchange(greta)
+    since = group.world.clock.now()
+    group.fields.decided[late.identifier] = since
+    # No notary answers, so the further copy does not come back as an arrival yet.
+    group.world.silence_notaries()
+    group.exchange(greta)
+
+    with greta.own.transaction() as connection:
+        note_fields_of_decisions(connection, "")
+    group.exchange(greta)
+
+    assert [copy.counted_from for copy in group.copies_in(_THIRD)] == [None, since]
 
 
 def test_a_lift_copies_the_restricted_answers_only_once_it_arrived_and_counts(

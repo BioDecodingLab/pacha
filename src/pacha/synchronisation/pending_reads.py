@@ -12,9 +12,7 @@ A count of several things, a time limit alone and a reminder name none.
 """
 
 import datetime as dt
-import json
 import sqlite3
-import uuid
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -24,7 +22,7 @@ from pacha.shared_kernel.bus import WaitingRecord
 from pacha.shared_kernel.dtos import PendingItem
 from pacha.shared_kernel.enumerations import ItemWarning, PendingItemKind, Role
 from pacha.shared_kernel.files import from_column, to_column
-from pacha.shared_kernel.identifiers import PersonId, RecordId
+from pacha.shared_kernel.identifiers import PersonId
 from pacha.shared_kernel.pending_items import PendingItems
 from pacha.shared_kernel.records import Verdict
 from pacha.shared_kernel.role_grants import role_grant_at
@@ -37,7 +35,7 @@ from pacha.synchronisation.exchange_reports import ExchangeReads
 from pacha.synchronisation.exchange_store import FileState, waiting_records_of
 from pacha.synchronisation.file_parts import record_lines_of
 from pacha.synchronisation.guide import ChecklistStep, founding_checklist
-from pacha.synchronisation.late_acts import LateAct, late_act_groups
+from pacha.synchronisation.late_acts import late_acts_in
 from pacha.synchronisation.records import PERSON
 from pacha.synchronisation.store import MembershipRows
 
@@ -47,16 +45,9 @@ SECRET_REMINDER: Final = dt.timedelta(days=60)
 _GRANTS: Final = (
     'SELECT "validity", "removed_at" FROM "role_grant" WHERE "person" = ? AND "role" = ?'
 )
-_LATE_ACTS: Final = (
-    "SELECT record.id, record.author, record.arrived_at FROM refused_act"
-    " JOIN record ON record.id = refused_act.id WHERE refused_act.coordinator_may_count = 1"
-)
 _SIGNED_UP_AT: Final = (
     'SELECT MIN("arrived_at") FROM "record" WHERE "type" = ? AND "verdict" = ?'
     """ AND json_extract("body", '$.person') = ?"""
-)
-_ARRIVALS_OF: Final = (
-    'SELECT "id", "arrived_at" FROM "record" WHERE "id" IN (SELECT "value" FROM json_each(?))'
 )
 _TIMES_OF_TYPE: Final = 'SELECT "time" FROM "record" WHERE "type" = ? AND "verdict" = ?'
 
@@ -167,21 +158,17 @@ class PendingReads:
         return [self._item(PendingItemKind.ACCESS_ENDING, 1, time_limit=max(ends))] if ends else []
 
     def late_acts(self) -> list[PendingItem]:
-        """Give each group of late acts, named by its person, its batch and its reason.
+        """Give each group of late acts that waits, named by its person, its batch and its reason.
+
+        A group that a coordinator left, or discarded, asks nothing more of her (CE-7).
 
         The reason is the last part of the subject. It is a value of ``NotCountedReason``, which
         the window words in the reader's language (D-1063).
         """
-        refused = [
-            LateAct(RecordId(uuid.UUID(record)), PersonId(uuid.UUID(author)), _instant(arrived))
-            for record, author, arrived in self._files.own.execute(_LATE_ACTS)
-        ]
-        uncounted = self._others.uncounted_answers()
-        reassigned_at = self._arrivals_of(
-            {answer.replaced_by for answer in uncounted if answer.replaced_by is not None}
-        )
         items: list[PendingItem] = []
-        for group in late_act_groups(refused, uncounted, reassigned_at):
+        for group in late_acts_in(self._files.own, self._others.uncounted_answers()):
+            if group.left:
+                continue
             parts = (self._name_of(group.author), group.batch, group.reason.value)
             subject = ", ".join(part for part in parts if part)
             items.append(
@@ -248,13 +235,6 @@ class PendingReads:
         if self._now < expires - SECRET_REMINDER:
             return []
         return [self._item(PendingItemKind.CLIENT_SECRET_RENEWAL, 1, time_limit=expires)]
-
-    def _arrivals_of(self, records: Iterable[RecordId]) -> dict[RecordId, dt.datetime]:
-        named = json.dumps([str(record) for record in records])
-        return {
-            RecordId(uuid.UUID(record)): _instant(arrived)
-            for record, arrived in self._files.own.execute(_ARRIVALS_OF, (named,))
-        }
 
     def _name_of(self, person: PersonId) -> str | None:
         # A deletion takes the person's row away and leaves her acts, which then name nobody.

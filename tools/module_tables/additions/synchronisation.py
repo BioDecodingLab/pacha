@@ -84,6 +84,9 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             optional("superseded_record", "TEXT", "RecordId: the version that it replaces"),
             required("body", "TEXT", "the answer's body as the JSON of its line"),
             required("arrived_at", "TEXT", "DateTime (D-371): when the answer itself arrived"),
+            optional(
+                "counted_from", "TEXT", "DateTime: when a coordinator's decision counted it (CE-7)"
+            ),
             required("line", "TEXT", "Fingerprint: the SHA-256 of the answer's line (D-1092)"),
         ),
         key=("copy",),
@@ -144,6 +147,11 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         (
             required("line", "TEXT", "Fingerprint: the answer's line that this computer copied"),
             required("folder", "TEXT", "the folder of the copy"),
+            optional(
+                "counted_from",
+                "TEXT",
+                "DateTime: when a decision counts it, as the last copy states",
+            ),
         ),
         key=("line", "folder"),
     ),
@@ -237,6 +245,17 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
                 "TEXT",
                 "Optional[Fingerprint]: the SHA-256 of the record's line",
             ),
+        ),
+    ),
+    Addition(
+        "late_count",
+        "CE-7, D-370 and D-1114: a refused act that a coordinator counts takes its place in the "
+        "history at the arrival of her decision, and takes its refusal back when that decision "
+        "stops counting",
+        (
+            required("id", "TEXT", "RecordId: the late act that counts"),
+            required("counted_from", "TEXT", "DateTime (D-371): the later of the two arrivals"),
+            required("reason", "TEXT", "str: why the arrival check refused the act"),
         ),
     ),
     # Each computer keeps its own last listing of each folder that it reads, so no record gives

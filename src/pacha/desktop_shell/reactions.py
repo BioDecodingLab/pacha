@@ -329,10 +329,11 @@ class ReassignmentNotice:
                 )
 
 
-class TimeLimitNotice:
+class TimeRanOutNotice:
     """Tells the holder that her time limit passed and her work went back (UC-16 E8.1).
 
-    The expert who escalated the fields is told too (UC-19 E5.1).
+    The expert who escalated the fields is told too (UC-19 E5.1). A review batch has no such expert,
+    so its hand-back tells the coordinators, who may name another person (UC-05 V4, D-511).
 
     An escalated field's notice names the field and no assignment, since it returns to the review
     queue. A holder's own hand-back tells nobody here.
@@ -349,7 +350,7 @@ class TimeLimitNotice:
         self._audience = audience
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
-        """List the notices of the holder and of the escalating expert, once.
+        """List the notices of the holder and of the escalating expert or the coordinators, once.
 
         Args:
             record: A HandBack record.
@@ -363,9 +364,13 @@ class TimeLimitNotice:
         closed = self._audience.closed_by(record.identifier)
         if closed is None:
             return
-        told = [each for each in (closed.holder, closed.escalating_expert) if each is not None]
+        others = (
+            self._audience.coordinators(arrival)
+            if closed.escalating_expert is None
+            else {closed.escalating_expert}
+        )
         for field in closed.fields or (None,):
-            for person in told:
+            for person in sorted({closed.holder, *others}):
                 self._board.tell(
                     record,
                     arrival,
@@ -464,7 +469,7 @@ class LateAnswerNotice(_FieldsReopened):
         """List a notice for each author of an answer on a reopened field, and for each coordinator.
 
         Args:
-            record: An Answer record.
+            record: An Answer record, or a coordinator's decision that counts late answers.
             arrival: The record's arrival key, or None while the record waits.
         """
         if arrival is None or not counted(record, arrival):
@@ -917,10 +922,12 @@ type ReactionMaker = Callable[[OwnFile, NoticeAudience], RecordHandler]
 REACTIONS: Final[Mapping[str, tuple[ReactionMaker, ...]]] = MappingProxyType(
     {
         "Answer": (LateAnswerNotice, SettledEscalationNotice),
+        # A decision that counts late answers moves their fields as the answers would (CE-7).
+        "LateActsDecision": (LateAnswerNotice, SettledEscalationNotice),
         "Cancellation": (CancellationNotice,),
         # A replacement issues an escalation, which may have nothing left to answer (UC-19 E7.1).
         "Reassignment": (ReassignmentNotice, SettledEscalationNotice),
-        "HandBack": (TimeLimitNotice,),
+        "HandBack": (TimeRanOutNotice,),
         "RoleGrant": (RoleRemovedNotice,),
         # Each record that can change a field's state may complete an escalation (UC-19 E7.1).
         "Escalation": (SettledEscalationNotice,),

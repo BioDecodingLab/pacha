@@ -98,6 +98,7 @@ def test_the_fingerprint_is_the_sha256_of_the_line_in_hexadecimal() -> None:
         ("body", {"nested": [{"limit": float("inf")}]}),
         ("body", {"pair": (1, 2)}),
         ("reason", "key revoked"),
+        ("counted_by_decision", True),
     ],
 )
 def test_the_envelope_refuses_a_value_that_breaks_its_rules(field: str, value: object) -> None:

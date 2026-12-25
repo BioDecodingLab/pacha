@@ -202,7 +202,11 @@ class WaitingMembership:
         answer = new_record_id(days_ago(days or 0)) if record is None else record
         arrived = None if days is None else days_ago(days)
         annotation = Module.ANNOTATION
-        self.work.files.arrange(annotation, "observation", {"id": answer, "arrived_at": arrived})
+        self.work.files.arrange(
+            annotation,
+            "observation",
+            {"id": answer, "arrived_at": arrived, "sequence": uuid.uuid4()},
+        )
         row = {
             "id": answer,
             "classified_by": author,

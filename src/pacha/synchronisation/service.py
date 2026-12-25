@@ -61,6 +61,7 @@ from pacha.shared_kernel.dtos import (
     StoragePlace,
     SynchronisationState,
 )
+from pacha.shared_kernel.dtos import LateAct as LateActItem
 from pacha.shared_kernel.enumerations import (
     AccountKind,
     ClientAudience,
@@ -139,6 +140,7 @@ from pacha.synchronisation.key_trust import (
     vouched_key,
     waiting_registrations,
 )
+from pacha.synchronisation.late_acts import UncountedAnswersSource, folders_of, late_acts_in
 from pacha.synchronisation.ports import (
     CloudStoreError,
     DiskLockPort,
@@ -152,9 +154,11 @@ from pacha.synchronisation.ports import (
 )
 from pacha.synchronisation.records import (
     COMPUTER_KEY_REVOCATION,
+    LATE_ACTS_DECISION,
     PERSON,
     PERSON_REMOVAL,
     ROLE_GRANT,
+    LateActsDecisionBody,
     RecordMaker,
 )
 from pacha.synchronisation.role_use_cases import role_permissions
@@ -184,6 +188,7 @@ class Collaborators:
             that hold her person files (D-1038).
         waiting: This computer's records that have not arrived yet, in the outbox or in a sent
             file that waits for its stamps (D-1091).
+        annotation: The answers that Annotation keeps as not counted, from its view (D-1038).
     """
 
     storage: StorageProviderPort
@@ -197,6 +202,7 @@ class Collaborators:
     exchange: ExchangeRun
     activity: PersonActivity
     waiting: WaitingRecords
+    annotation: UncountedAnswersSource
 
 
 # The kind of act that each type of record makes when it changes a person's access (UC-36 E12.2):
@@ -631,7 +637,27 @@ class Synchronisation:
                 key, a false signature or a missing permission (CE-7, UC-10 E18, UC-10 E23).
             choice: Whether the acts count from now on or stay out (CE-7).
         """
-        raise NotImplementedError
+        uncounted = self._collaborators.annotation.uncounted_answers()
+        with self._own.transaction() as connection:
+            groups = late_acts_in(connection, uncounted)
+            listed = {act.record for group in groups for act in group.acts}
+            if not records or not records <= listed:
+                parameter, message = "records", "each act must stand in the list of late acts"
+                raise InvalidInputError(parameter, message)
+            held = folders_of(connection, records)
+        maker = self._maker_of(coordinator)
+        # Whoever reads a folder must read the decision on the acts that it holds, and nobody
+        # may read there that a restricted folder holds an act (D-955).
+        self._send(
+            [
+                maker.make(
+                    LATE_ACTS_DECISION,
+                    LateActsDecisionBody(records=acts, choice=choice, folder=folder),
+                    author=coordinator,
+                )
+                for folder, acts in held.items()
+            ]
+        )
 
     def delete_person(self, coordinator: PersonId, person: PersonId) -> None:
         """Deletes a person who holds no records.
@@ -2140,7 +2166,38 @@ class Synchronisation:
             acts: the acts in arrival order, each with its record, type, sequence, field and
                 arrival; never an answer's value or a message's text (UC-09 V3).
         """
-        raise NotImplementedError
+        del coordinator  # The role matrix judged her (D-190).
+        uncounted = self._collaborators.annotation.uncounted_answers()
+        with self._own.transaction() as connection:
+            groups = late_acts_in(connection, uncounted)
+            people = {
+                group.author: MembershipRows(connection).person(group.author) for group in groups
+            }
+        # The deletion of a person takes her row away and leaves her acts, which then name nobody.
+        names = {
+            author: "" if person is None else person.full_name or ""
+            for author, person in people.items()
+        }
+        return [
+            LateActsSummary(
+                author=group.author,
+                author_name=names[group.author],
+                batch=group.batch,
+                reason=group.reason,
+                left=group.left,
+                acts=tuple(
+                    LateActItem(
+                        record=act.record,
+                        record_type=act.record_type,
+                        sequence=act.sequence,
+                        field=act.field,
+                        arrived_at=act.arrived_at,
+                    )
+                    for act in group.acts
+                ),
+            )
+            for group in groups
+        ]
 
     def list_organisations_found(
         self, storage_account: StorageAccountId, join_codes: set[str]

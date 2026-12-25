@@ -95,18 +95,18 @@ class KeptFolderRule:
         return None if self._kept.last() is None else ORGANISATION_FOLDERS
 
     def folder_of(self, record: Record) -> SharedFolder:
-        """Name the folder of an answer by its field's readers, and of any other record by type.
+        """Name the folder of an answer or a message by its field's readers, and of others by type.
 
-        ``AnswerFolderRule`` files the answers (D-955) and hands every other record to the rule
-        of ``folder_rule_of`` (D-354).
+        ``AnswerFolderRule`` files the answers, the messages and the decisions on late acts
+        (D-955), and hands every other record to the rule of ``folder_rule_of`` (D-354).
 
         Args:
             record: The record to file.
 
         Returns:
-            The folder that the field's readers admit for an answer; for any other record, the
-            coordinators' folder for a type that only coordinators read and the shared folder
-            otherwise.
+            The folder that the field's readers admit for an answer or a message, and the folder
+            that a decision on late acts names. For any other record, the coordinators' folder for
+            a type that only coordinators read and the shared folder otherwise.
 
         Raises:
             OrganisationFolderUnknownError: Before this computer founded or joined.

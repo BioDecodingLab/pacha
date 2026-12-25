@@ -72,6 +72,8 @@ TABLES: Final = Tables(
             '  "body" TEXT NOT NULL, -- the answer\'s body as the JSON of its line\n'
             "  -- DateTime (D-371): when the answer itself arrived\n"
             '  "arrived_at" TEXT NOT NULL,\n'
+            "  -- DateTime: when a coordinator's decision counted it (CE-7)\n"
+            '  "counted_from" TEXT,\n'
             '  "line" TEXT NOT NULL -- Fingerprint: the SHA-256 of the answer\'s line (D-1092)\n'
             ") STRICT"
         ),
@@ -128,6 +130,8 @@ TABLES: Final = Tables(
             "  -- Fingerprint: the answer's line that this computer copied\n"
             '  "line" TEXT NOT NULL,\n'
             '  "folder" TEXT NOT NULL, -- the folder of the copy\n'
+            "  -- DateTime: when a decision counts it, as the last copy states\n"
+            '  "counted_from" TEXT,\n'
             '  PRIMARY KEY ("line", "folder")\n'
             ") STRICT"
         ),
@@ -216,6 +220,14 @@ TABLES: Final = Tables(
         (
             'CREATE TABLE "late_act_group" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY -- the identifier of the LateActGroup\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "late_count" (\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY, -- RecordId: the late act that counts\n'
+            "  -- DateTime (D-371): the later of the two arrivals\n"
+            '  "counted_from" TEXT NOT NULL,\n'
+            '  "reason" TEXT NOT NULL -- str: why the arrival check refused the act\n'
             ") STRICT"
         ),
         (

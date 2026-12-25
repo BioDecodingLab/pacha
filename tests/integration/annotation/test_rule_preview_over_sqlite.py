@@ -378,8 +378,12 @@ def test_a_held_batch_needs_the_further_annotators_of_its_neediest_field(
             "UPDATE batch_membership SET freed_because = ? WHERE sequence = ?",
             (MembershipEnd.MOVED_OUT_BY_A_COORDINATOR.value,),
         ),
+        (
+            "UPDATE batch_membership SET held = 0, freed_because = ? WHERE sequence = ?",
+            (MembershipEnd.COMPLETE.value,),
+        ),
     ],
-    ids=["no longer held", "moved out"],
+    ids=["no longer held", "moved out", "complete"],
 )
 def test_a_sequence_that_the_batch_no_longer_holds_changes_no_batch(
     organisation: AnsweredFields, freeing: str, reason: tuple[str, ...]
