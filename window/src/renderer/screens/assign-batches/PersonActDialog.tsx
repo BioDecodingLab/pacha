@@ -141,6 +141,11 @@ export interface PersonActDialogProps {
   readonly holders: readonly string[];
   readonly onBack: () => void;
   readonly onDone: () => void;
+  /**
+   * The control that gets the focus back when the dialog closes, for a screen that opens it
+   * without an open dialog of its own, such as the report of UC-42.
+   */
+  readonly opener?: HTMLElement | null | undefined;
 }
 
 // The icon of each act, on its tile and its button, as the frames draw them.
@@ -166,6 +171,7 @@ export function PersonActDialog({
   holders,
   onBack,
   onDone,
+  opener,
 }: PersonActDialogProps): ReactNode {
   const api = useLocalApi();
   const [dropped, setDropped] = useState<ReadonlySet<string>>(new Set());
@@ -304,6 +310,7 @@ export function PersonActDialog({
   return (
     <FrameDialog
       onClose={onBack}
+      opener={opener}
       title={title}
       description={description}
       width="compact"

@@ -1,0 +1,216 @@
+/* «Seguimiento del trabajo», frames 52:3857 and 934:152601 of the Figma. */
+
+.report {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 14px 32px 32px;
+}
+
+/* A glyph fills its box, so each place that draws one outside a button sizes it. */
+.report-search svg,
+.report-silent-chip svg,
+.report-history svg,
+.report-menu svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.report-silent {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+}
+
+/* The finding stands over a smaller note, as the band of «Lotes» draws it (frame 52:3857). */
+.report-silent strong {
+  display: block;
+  font: var(--text-cuerpo-14-negrita);
+}
+
+.report-silent__note {
+  font: var(--text-etiqueta-12-regular);
+}
+
+.report-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
+
+.report-search {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--color-neutros-tinta-3);
+  border-radius: var(--radius-field);
+}
+
+.report-search:focus-within {
+  outline: 2px solid var(--color-marca-hoja-texto);
+  outline-offset: 2px;
+}
+
+.report-search input {
+  width: 160px;
+  border: 0;
+  outline: 0;
+  font: var(--text-cuerpo-15-regular);
+  color: var(--color-neutros-tinta);
+  background: transparent;
+}
+
+.report-silent-chip {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--color-estados-aviso-tinta);
+  border-radius: var(--radius-pill);
+  font: var(--text-cuerpo-14-media);
+  color: var(--color-estados-aviso-tinta);
+  background: var(--color-estados-aviso);
+  cursor: pointer;
+}
+
+.report-silent-chip[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 2px var(--color-estados-aviso-tinta);
+}
+
+.report-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  align-items: flex-start;
+}
+
+.report-muted {
+  font: var(--text-etiqueta-12-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.report-person {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.report-progress {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  align-items: center;
+  font: var(--text-etiqueta-13-media);
+  color: var(--color-neutros-tinta-2);
+}
+
+.report-progress .progress {
+  width: 56px;
+}
+
+/* The history reads as a note of its row, so it takes less room than a row (frame 52:3857). */
+.report .data-table__below .data-table__cell {
+  height: auto;
+  padding-block: 8px;
+}
+
+.report-history {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0 0 0 16px;
+  list-style: none;
+  font: var(--text-etiqueta-12-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.report-history li {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.report-more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  min-height: 36px;
+  border: 1px solid var(--color-neutros-tinta-3);
+  border-radius: var(--radius-field);
+  color: var(--color-neutros-tinta);
+  background: var(--color-neutros-superficie);
+  cursor: pointer;
+}
+
+.report-menu {
+  max-width: 300px;
+}
+
+.report-menu__danger {
+  color: var(--color-estados-error-tinta);
+}
+
+.report-menu__separator {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--color-neutros-linea);
+}
+
+.report-menu__note {
+  margin: 4px 0 0;
+  padding: 8px 10px;
+  font: var(--text-etiqueta-13-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+/* The empty list of frame 934:152601, under the names of the columns. */
+.report-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: center;
+  padding: 48px 20px;
+  font: var(--text-subtitulo-16-negrita);
+  text-align: center;
+  color: var(--color-neutros-tinta);
+}
+
+.report-empty svg {
+  width: 28px;
+  height: 28px;
+}
+
+.report-empty p {
+  margin: 0;
+}
+
+/* A pill that breaks reads as two marks, so each keeps one line. */
+.report .badge {
+  white-space: nowrap;
+}
+
+/* The medium layout has no room for the wide space between columns (D-403). */
+@media (width < 1440px) {
+  .report .data-table__cell:not(:last-child) {
+    padding-inline-end: 8px;
+  }
+}
+
+.report-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+}

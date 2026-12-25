@@ -18,6 +18,7 @@ import { useLocalApi } from '../../api/LocalApiContext.tsx';
 import { Badge, BadgeTone } from '../../components/Badge.tsx';
 import { Banner, BannerTone } from '../../components/Banner.tsx';
 import { Button, ButtonVariant } from '../../components/Button.tsx';
+import { Dots } from '../../components/Dots.tsx';
 import { DataTable, type DataColumn, Pagination } from '../../components/DataTable.tsx';
 import { FilterMenu } from '../../components/FilterMenu.tsx';
 import { Glyph } from '../../components/icons.tsx';
@@ -60,6 +61,8 @@ import {
 import './follow.css';
 import { AssignDialog } from '../assign-batches/AssignDialog.tsx';
 import { IdleDaysDialog } from '../assign-batches/IdleDaysDialog.tsx';
+import { REPORT_SCREEN } from '../assignments-report/address.ts';
+import { REPORT } from '../assignments-report/texts.ts';
 import { PeopleDialog } from '../assign-batches/PeopleDialog.tsx';
 import type { ActedAssignment } from '../assign-batches/PersonActDialog.tsx';
 import { SilentBanner } from '../assign-batches/SilentBanner.tsx';
@@ -318,6 +321,18 @@ export function BatchList(props: BatchListProps): ReactNode {
       {ASSIGN.open}
     </Button>
   );
+  // The way to «Seguimiento del trabajo» (frame 52:2737; UC-42).
+  const report = (
+    <Button
+      variant={ButtonVariant.Soft}
+      icon={<Glyph name="list-checks" />}
+      onClick={() => {
+        window.location.hash = `#/${REPORT_SCREEN}`;
+      }}
+    >
+      {REPORT.title}
+    </Button>
+  );
   const partition = (
     <Button variant={ButtonVariant.Soft} icon={<Glyph name="plus" />} onClick={props.onPartition}>
       {LANDING.partition}
@@ -331,17 +346,19 @@ export function BatchList(props: BatchListProps): ReactNode {
           surveys.length === 1 ? data.surveys.get(surveys[0] ?? '') : undefined,
           data.rows.length,
         )}
-        // The narrow frame 157:15150 floats the button over the foot of the cards.
-        {...(narrow
-          ? {}
-          : {
-              actions: (
-                <>
-                  {partition}
-                  {assign}
-                </>
-              ),
-            })}
+        // The narrow frame 157:15150 floats the two acts over the foot of the cards, so only the
+        // way to the report stays in the header there.
+        actions={
+          narrow ? (
+            report
+          ) : (
+            <>
+              {report}
+              {partition}
+              {assign}
+            </>
+          )
+        }
       />
       {props.notices}
       <SilentBanner
@@ -901,17 +918,6 @@ function BatchCard({
         </span>
       </p>
     </div>
-  );
-}
-
-// The three dots of the row's menu, which the icon set of the design system does not hold.
-function Dots(): ReactNode {
-  return (
-    <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
-      <circle cx="5" cy="12" r="2" />
-      <circle cx="12" cy="12" r="2" />
-      <circle cx="19" cy="12" r="2" />
-    </svg>
   );
 }
 

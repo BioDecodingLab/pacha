@@ -44,7 +44,9 @@ the page says that no batch exists yet. The button «Partir en lotes» opens the
 sentence, and the breadcrumb then reads «Coordinar, Lotes, Partir en lotes».
 With batches on the list, «Asignar personas» is the primary button and the
 column «Elegir» chooses the batches to give out
-([Giving batches to people](assign-batches.md)).
+([Giving batches to people](assign-batches.md)). The button «Seguimiento del
+trabajo» of the list opens the
+[report on assignments](assignments-report.md), in every width of the window.
 
 The screen «Secuencias» opens «Lotes» in two more ways
 ([UC-52](../use-cases/UC-52.md) V3 and V6). A partition that «Secuencias» hands
