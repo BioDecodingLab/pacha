@@ -7,7 +7,7 @@
  * that lists the row's values under the columns' names.
  */
 
-import type { ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 
 import { WindowLayout } from '../shell/layout.ts';
 import { useWindowLayout } from '../shell/use-window-layout.ts';
@@ -65,8 +65,12 @@ export interface DataTableProps<Row> {
   readonly rowKey: (row: Row) => string;
   /** What the table shows when it has no row, such as an empty state. */
   readonly empty?: ReactNode;
+  /** Whether the header row stays over `empty`, for a screen whose frame draws it so. */
+  readonly keepsHeader?: boolean | undefined;
   /** The foot: the count of rows and the pages. */
   readonly footer?: ReactNode;
+  /** What a row says under its cells, across every column; null draws nothing. */
+  readonly below?: ((row: Row) => ReactNode) | undefined;
   /** The card of a row in the narrow layout, for a screen whose frame draws its own. */
   readonly renderCard?: ((row: Row) => ReactNode) | undefined;
 }
@@ -91,14 +95,18 @@ export function DataTable<Row>({
   rows,
   rowKey,
   empty,
+  keepsHeader = false,
   footer,
   renderCard,
+  below,
 }: DataTableProps<Row>): ReactNode {
   const layout = useWindowLayout();
   const total = columns.reduce((sum, column) => sum + column.width, 0);
   const [first, ...rest] = columns;
   let body: ReactNode;
-  if (rows.length === 0 || first === undefined) {
+  // The cards of the narrow layout have no header row to keep.
+  const headed = keepsHeader && layout !== WindowLayout.Narrow;
+  if (first === undefined || (rows.length === 0 && !headed)) {
     body = empty;
   } else if (layout === WindowLayout.Narrow) {
     body = (
@@ -126,12 +134,13 @@ export function DataTable<Row>({
             ) : (
               renderCard(row)
             )}
+            {below?.(row)}
           </li>
         ))}
       </ul>
     );
   } else {
-    body = (
+    const table = (
       <table className="data-table__table" aria-label={title}>
         <colgroup>
           {columns.map((column) => (
@@ -153,21 +162,42 @@ export function DataTable<Row>({
           </tr>
         </thead>
         <tbody>
-          {rows.map((row) => (
-            <tr key={rowKey(row)} className="data-table__row">
-              <th scope="row" className="data-table__cell">
-                {first.render(row)}
-              </th>
-              {rest.map((column) => (
-                <td key={column.key} className="data-table__cell">
-                  {column.render(row)}
-                </td>
-              ))}
-            </tr>
-          ))}
+          {rows.map((row) => {
+            const detail = below?.(row);
+            return (
+              <Fragment key={rowKey(row)}>
+                <tr className="data-table__row">
+                  <th scope="row" className="data-table__cell">
+                    {first.render(row)}
+                  </th>
+                  {rest.map((column) => (
+                    <td key={column.key} className="data-table__cell">
+                      {column.render(row)}
+                    </td>
+                  ))}
+                </tr>
+                {detail === undefined || detail === null ? null : (
+                  <tr className="data-table__below">
+                    <td colSpan={columns.length} className="data-table__cell">
+                      {detail}
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
+            );
+          })}
         </tbody>
       </table>
     );
+    body =
+      rows.length === 0 ? (
+        <>
+          {table}
+          {empty}
+        </>
+      ) : (
+        table
+      );
   }
   return (
     <section className="data-table" aria-label={title}>

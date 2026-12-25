@@ -16,6 +16,9 @@ import type { Crumb } from '../components/Breadcrumbs.tsx';
 import { Glyph } from '../components/icons.tsx';
 import { NOTICES_SCREEN } from '../screens/background-work/BackgroundWorkTools.tsx';
 import { NoticesScreen } from '../screens/background-work/NoticesScreen.tsx';
+import { REPORT_SCREEN } from '../screens/assignments-report/address.ts';
+import { AssignmentsReportScreen } from '../screens/assignments-report/AssignmentsReport.tsx';
+import { REPORT } from '../screens/assignments-report/texts.ts';
 import { BatchesScreen } from '../screens/batches/Batches.tsx';
 import { SEQUENCES_SCREEN } from '../screens/sequences/address.ts';
 import { SequencesScreen } from '../screens/sequences/Sequences.tsx';
@@ -129,6 +132,17 @@ export const ROUTES: readonly ScreenRoute[] = [
     label: 'Lotes',
     icon: <Glyph name="stack" />,
     Screen: BatchesScreen,
+  },
+  // «Lotes» opens the report with a button, so the sidebar keeps «Lotes» marked (frame 52:3857).
+  {
+    id: REPORT_SCREEN,
+    group: ScreenGroup.Coordinate,
+    label: REPORT.title,
+    section: REPORT.batches,
+    icon: null,
+    Screen: AssignmentsReportScreen,
+    listed: false,
+    shownUnder: screenId('lotes'),
   },
   {
     id: SEQUENCES_SCREEN,
