@@ -77,6 +77,7 @@ from pacha.annotation.consensus.experts import ExpertsInForce
 from pacha.annotation.consensus.field_states import FieldReading, FieldStates
 from pacha.annotation.consensus.finality import finality_requirements
 from pacha.annotation.consensus.limits import ConsensusLimits
+from pacha.annotation.consensus.named_species import NAMES_ANOTHER_SPECIES
 from pacha.annotation.consensus.ranges import describe, dropped_sensitive, range_violations
 from pacha.annotation.consensus.taxa import shared_group
 from pacha.annotation.consensus.validation import margin_of_error
@@ -691,6 +692,11 @@ _READY_REPLIES: Final = (
     "No se distingue en las fotos",
     "Estoy de acuerdo",
 )
+
+
+def _assignment_of(value: object) -> AssignmentId | None:
+    """Read the assignment of an answer, which an expert's correction lacks (I-19)."""
+    return None if value is None else AssignmentId(UUID(str(value)))
 
 
 def _line_of(listed: Listed) -> SequenceLine:
@@ -3942,7 +3948,8 @@ class Annotation:
 
         Returns:
             Each field of the result and the data it comes from:
-            locked: her answer on the field is locked (C112.locked, derived; D-737).
+            locked: her answer on the field is locked (C112.locked, derived; D-737), or it came
+                through work that ended and no open review work of hers holds the field (UC-18 E5).
             may_add_comment: her answer is locked, because a comment stays allowed on a locked
                 answer (C112.locked; D-737).
             may_escalate: the field is not Final and she holds the expert role; a specialist never
@@ -3950,8 +3957,14 @@ class Annotation:
         """
         a_field = self._find_field(field_of_a_sequence)
         roles = self._need(self._people, "the people view").get_person(member).roles_in_force
+        holding = self._find_assignments_holding_field(member, field_of_a_sequence)
+        closed = a_field.has_closed_answer_by(member) and (
+            self._open_one_of(holding, field_of_a_sequence) is None
+        )
         return reviewing.answer_lock(
-            locked=a_field.has_locked_answer_by(member), state=a_field.state, roles=roles
+            locked=a_field.has_locked_answer_by(member) or closed,
+            state=a_field.state,
+            roles=roles,
         )
 
     def get_answer_place(
@@ -5084,6 +5097,10 @@ class Annotation:
             waits_for_another_expert: a_field.needsAnotherExpert (C51.needsAnotherExpert, derived).
             was_final_when_answered: the field met the consensus rule with only the answers that
                 arrived before hers (C51.state replayed; D-235).
+
+        Raises:
+            shared_kernel.errors.InvalidInputError: The field is restricted, and its mark does not
+                admit her (UC-18 V5.2, D-955).
         """
         return self._outcome(member, field_of_a_sequence)
 
@@ -11025,10 +11042,12 @@ class Annotation:
             AssignmentNoLongerOpen: The review assignment that held the field was closed as
                 Reassigned, Handed back or Cancelled, and no other open assignment of hers holds it
                 (UC-16 E8, UC-07 V1, UC-07 V2, UC-05 V4, UC-19 E5).
-            AnswerLocked: She already answered this field and saw the earlier answers, so her answer
-                is locked (UC-18 E5, UC-16 V12).
-            NotImplementedError: She holds the field through no assignment, which is the correction
-                of a Final field (I-19); the task of UC-18 builds how that record arrives.
+            AnswerLocked: She already answered this field and saw the earlier answers, or she holds
+                it through no assignment and answered it before (UC-18 E5, UC-16 V12, D-338).
+            shared_kernel.errors.InvalidInputError: The field is restricted, and its mark does not
+                admit her (UC-18 V5.2, D-955). Or she holds the field through no assignment, and
+                she is no expert or the field is neither Final nor waiting in the review queue
+                (I-19).
         """
         # The reads follow messages 2 to 7 of the sequence diagram, and the checks follow the lanes
         # of its fragment F1. Each refusal writes nothing. A broken P2 raises UnknownIdentifierError
@@ -11041,19 +11060,21 @@ class Annotation:
         if not a_field.can_be_answered_by(reading):
             message = f"person {member} may no longer answer field {field_of_a_sequence}"
             raise AnswererLostRole(message)
+        self._refuse_unseen(a_field, reading.roles_in_force)
         holding = self._find_assignments_holding_field(member, field_of_a_sequence)
         her_open = self._open_one_of(holding, field_of_a_sequence)
-        if her_open is None and holding:
-            message = f"the assignment that held field {field_of_a_sequence} for {member} closed"
-            raise AssignmentNoLongerOpen(message)
-        if a_field.has_locked_answer_by(member):
-            message = f"person {member} already answered field {field_of_a_sequence} and saw more"
-            raise AnswerLocked(message)
         if her_open is None:
-            # A field that she holds through no assignment is a Final field that she corrects, and
-            # the correction comes with the task of UC-18, which decides how it arrives (I-19).
-            message = "the correction of a Final field, which comes through no assignment, waits"
-            raise NotImplementedError(message)
+            self._refuse_closed_work(reading, a_field, holding)
+        # A person answers a field once, so a correction never follows an answer of her own. She
+        # changes an annotator's answer in its assignment while that runs (UC-18 E5, D-338).
+        if a_field.has_locked_answer_by(member) or (
+            her_open is None and a_field.answered_by(member)
+        ):
+            message = f"person {member} already answered field {field_of_a_sequence}"
+            raise AnswerLocked(message)
+        if her_open is None and not self._takes_a_correction(reading, a_field):
+            message = f"field {a_field.id} takes no answer from a person who does not hold it"
+            raise InvalidInputError(_ANSWER_INPUT, message)
         self._refuse_parts_that_name_nothing(a_field, answer)
         made_at = self._clock.now()
         new_answer = a_field.save_answer(member, answer, her_open, made_at=made_at)
@@ -11076,13 +11097,36 @@ class Annotation:
             self._own_record(new_answer.mark_not_public(medium), member, made_at)
             for medium in self._media_of_people(a_field, new_answer, answer)
         )
-        if her_open.opened_at is None:
+        if her_open is not None and her_open.opened_at is None:
             her_open.open(made_at)
             records.append(self._change_record(her_open, member, made_at))
         self._outbox.append(*records)
         # Her saved answer takes the place of the work kept before it. The work goes only once
         # the records are on disk, so an interruption between the two loses nothing (UC-16 E3).
         self._work.drop_work(member, field_of_a_sequence)
+
+    def _refuse_closed_work(
+        self,
+        reading: PersonReading,
+        a_field: FieldOfASequence,
+        holding: set[BatchAssignment | Escalation],
+    ) -> None:
+        # An assignment that was reassigned, handed back or cancelled refuses her answer (X3), and
+        # so does an escalation whose field she gave back (UC-19 E8). An expert who escalated the
+        # field on holds it no more, and she may still correct it.
+        closed = any(not each.is_open() for each in holding)
+        if closed or (holding and not self._takes_a_correction(reading, a_field)):
+            message = f"the assignment through which she held field {a_field.id} closed"
+            raise AssignmentNoLongerOpen(message)
+
+    def _takes_a_correction(self, reading: PersonReading, a_field: FieldOfASequence) -> bool:
+        # An answer through no assignment is an expert's correction of a Final field (I-19). The
+        # field may have reopened since she opened it, and it then waits in the review queue, so
+        # that wait admits her answer too (P4, UC-18 V1, D-235).
+        if Role.EXPERT not in reading.roles_in_force:
+            return False
+        waits = ReviewReads(self._own.connection).field_facts(a_field.id).waiting
+        return a_field.state is FieldState.FINAL or waits
 
     def record_individual_answer(
         self, member: PersonId, track: TrackId, answer: IndividualAnswer
@@ -14652,7 +14696,7 @@ class Annotation:
                 field=field,
                 track=None if row[2] is None else TrackId(UUID(str(row[2]))),
                 classified_by=annotator,
-                assignment=AssignmentId(UUID(str(row[3]))),
+                assignment=_assignment_of(row[3]),
                 classification_timestamp=dt.datetime.fromisoformat(str(row[4])),
                 answer_kind=AnswerKind(str(row[5])),
                 values=frozenset(FieldValueId(UUID(str(value[0]))) for value in values),
@@ -15772,14 +15816,18 @@ class Annotation:
         """Build how a field stands after her answer: her answer, the vote and what it still needs.
 
         Raises:
+            InvalidInputError: When the field is restricted, and its mark does not admit her.
             UnknownIdentifierError: When the file holds no such field, or she has no answer on it,
                 because the caller broke P2 or P3.
         """
+        self._refuse_unseen(self._find_field(field), self._roles_of(member))
         reads = ReviewReads(self._own.connection)
         facts = reads.field_facts(field)
         people = self._need(self._people, "the people view")
         hers = next((row for row in reads.answers_on(field) if row.author == member), None)
-        reading = FieldStates(self._own.connection).reading(field)
+        states = FieldStates(self._own.connection)
+        waits = hers is not None and states.waits_as_correction(hers.answer)
+        reading = states.reading(field, waiting=hers.answer if hers is not None and waits else None)
         if hers is None or reading is None:
             message = f"{member} has no answer on field {field}, or the rule in force is not known"
             raise UnknownIdentifierError(message)
@@ -15787,11 +15835,11 @@ class Annotation:
         return FieldOutcome(
             field=field,
             answer=self._answer_view(reads, hers, people.display_name_of(member), reading),
-            state=facts.state,
+            state=reading.judgement.state if waits else facts.state,
             standing=reviewing.rule_standing(reading),
             answers_needed=reviewing.answer_mixes(reading.judgement.mixes),
-            in_review_queue=facts.waiting,
-            waits_for_another_expert=facts.needs_another_expert,
+            in_review_queue=not waits and facts.waiting,
+            waits_for_another_expert=not waits and facts.needs_another_expert,
             was_final_when_answered=bool(final_before),
         )
 
@@ -15979,10 +16027,12 @@ class Annotation:
             (*each, state is FieldState.FINAL)
             for row, state in rows
             for each in connection.execute(
-                "SELECT a.classified_by, a.flagged, a.locked FROM answer a"
-                " JOIN observation o ON o.id = a.id WHERE o.field_of_a_sequence = ?"
+                "SELECT a.classified_by, a.flagged, a.locked, m.id IS NOT NULL FROM answer a"
+                " JOIN observation o ON o.id = a.id"
+                " LEFT JOIN assignment m ON m.id = a.assignment AND m.state IN (?, ?)"
+                " WHERE o.field_of_a_sequence = ?"
                 " AND a.id NOT IN (SELECT answer FROM discard_discarded_answers)",
-                (row,),
+                (*working, row),
             )
         ]
         # A doubt names a sequence and a field, and the review batch's holding names one row of
@@ -16010,7 +16060,7 @@ class Annotation:
         # also when open_reply opens her answer (UC-45 V3, D-717).
         flaggers = frozenset(person(each[0]) for each in answers if each[1])
         flagged_an_open_row = frozenset(
-            person(each[0]) for each in answers if each[1] and not each[3]
+            person(each[0]) for each in answers if each[1] and not each[4]
         )
 
         return replace(
@@ -16023,6 +16073,7 @@ class Annotation:
                 flaggers=flaggers,
                 final_flaggers=flaggers - flagged_an_open_row,
                 locked_by=frozenset(person(each[0]) for each in answers if each[2]),
+                closed_answerers=frozenset(person(each[0]) for each in answers if not each[3]),
                 review_holds=tuple(
                     (
                         person(who),
@@ -18086,7 +18137,7 @@ class Annotation:
             field=ObservationFieldId(UUID(str(row[2]))),
             track=None if row[3] is None else TrackId(UUID(str(row[3]))),
             classified_by=annotator,
-            assignment=AssignmentId(UUID(str(row[4]))),
+            assignment=_assignment_of(row[4]),
             classification_timestamp=dt.datetime.fromisoformat(str(row[5])),
             answer_kind=AnswerKind(str(row[6])),
             values=frozenset(FieldValueId(UUID(str(value[0]))) for value in values),
@@ -18136,7 +18187,7 @@ class Annotation:
                     track=track,
                     sequence=sequence,
                     author=author,
-                    assignment=AssignmentId(UUID(str(row[7]))),
+                    assignment=_assignment_of(row[7]),
                 )
             )
         return tuple(boxes)
@@ -18295,7 +18346,7 @@ class Annotation:
                 field=field,
                 track=track,
                 classified_by=annotator,
-                assignment=AssignmentId(UUID(str(row[4]))),
+                assignment=_assignment_of(row[4]),
                 classification_timestamp=dt.datetime.fromisoformat(str(row[5])),
                 answer_kind=AnswerKind(str(row[6])),
                 values=values,
@@ -18669,6 +18720,20 @@ class Annotation:
             message = "the field is restricted, and its mark does not admit this person"
             raise InvalidInputError(_FIELD_INPUT, message)
 
+    @staticmethod
+    def _refuse_unseen(a_field: FieldOfASequence, roles: Iterable[Role]) -> None:
+        """Refuse an act on a field of a sequence to a person whom its mark does not admit.
+
+        The screen offers her no such field, so only a call that comes round it arrives here
+        (UC-18 V5.2, UC-43 V5.2, D-955).
+
+        Raises:
+            InvalidInputError: The field's mark does not admit her.
+        """
+        if not a_field.admits(frozenset(roles)):
+            message = f"field {a_field.id} is restricted, and its mark does not admit this person"
+            raise InvalidInputError(_FIELD_INPUT, message)
+
     def _refuse_changed_meanwhile(self, member: PersonId, a_field: ObservationField) -> None:
         """Refuse a change over a field that someone saved after she read it (UC-43 E4).
 
@@ -18770,16 +18835,20 @@ _BOXES_SEEN_BY: Final = (
 # merge absorbed into it, however many merges deep (UC-49 V1, D-1015).
 _COUNTING_ANSWERS: Final = (
     HELD_BY_MERGES  # noqa: S608  # nosec B608  # The joined parts are module constants.
-    + " SELECT COUNT(*) FROM observation o JOIN answer a ON a.id = o.id"
+    + " SELECT COUNT(*)"  # noqa: S608  # nosec B608  # The joined parts are module constants.
+    " FROM observation o JOIN answer a ON a.id = o.id"
     " WHERE o.named_individual IN (SELECT id FROM held) AND a.counted = 1"
+    f" AND NOT {NAMES_ANOTHER_SPECIES}"
 )
 # The animals that the counting answers name the individual on. Nobody is asked the fields of a
 # track that a join or a give ended, so its answers make no appearance (UC-02 V7.4).
 _ANSWERED_APPEARANCES: Final = (
     HELD_BY_MERGES  # noqa: S608  # nosec B608  # The joined parts are module constants.
-    + " SELECT o.sequence, f.track FROM observation o JOIN answer a ON a.id = o.id"
+    + " SELECT o.sequence, f.track"  # noqa: S608  # nosec B608  # The joined parts are constants.
+    " FROM observation o JOIN answer a ON a.id = o.id"
     " JOIN field_of_a_sequence f ON f.id = o.field_of_a_sequence"
     " WHERE o.named_individual IN (SELECT id FROM held) AND a.counted = 1"
+    f" AND NOT {NAMES_ANOTHER_SPECIES}"
     " AND f.track NOT IN (SELECT removed FROM removal_record)"
 )
 

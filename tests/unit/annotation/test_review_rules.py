@@ -25,7 +25,6 @@ from pacha.shared_kernel.enumerations import (
     RefusalReason,
     Role,
 )
-from pacha.shared_kernel.errors import InvalidInputError
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BatchId,
@@ -68,6 +67,7 @@ def _holders(
         flaggers=flaggers,
         final_flaggers=frozenset(),
         locked_by=frozenset(),
+        closed_answerers=frozenset(),
         review_holds=review_holds,
         escalated_to=escalated_to,
     )
@@ -251,13 +251,14 @@ def test_a_person_who_holds_no_field_in_a_review_batch_ends_no_holding() -> None
         a_field.end_hold(_PERSON, _START)
 
 
-def test_an_answer_that_comes_through_no_assignment_is_refused() -> None:
+def test_a_correction_comes_through_no_assignment() -> None:
     answer = Answer(
         kind=AnswerKind.NOT_VISIBLE, value=None, rank=None, count=None, comment=None, tracks=()
     )
 
-    with pytest.raises(InvalidInputError):
-        _field().save_answer(_PERSON, answer, None, made_at=_START)
+    saved = _field().save_answer(_PERSON, answer, None, made_at=_START)
+
+    assert saved.assignment is None
 
 
 def test_a_field_that_nobody_read_the_holders_of_refuses_to_say_who_holds_it() -> None:

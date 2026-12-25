@@ -29,6 +29,7 @@ from tests.support.people import (
     RODENTS,
     add_person,
     founded_world,
+    grant_of,
     land_waiting,
     no_changes,
     specialist_grant_of,
@@ -212,3 +213,25 @@ def test_an_inactive_status_counts_from_its_records_arrival_while_the_record_cou
     assert refused == frozenset()
     # The grants stand, yet an inactive expert or specialist takes part in no check (D-742).
     assert active == NOBODY
+
+
+def test_a_coordinator_counts_once_the_record_of_her_grant_arrived(tmp_path: Path) -> None:
+    with founded_world(tmp_path) as (world, founder):
+        nuno = add_person(world, founder, NUNO)
+        land_waiting(world, LANDED)
+        world.service.update_person(
+            founder, nuno, _changes(roles_to_grant=(grant_of(Role.COORDINATOR),))
+        )
+        granted = LANDED + dt.timedelta(hours=1)
+        land_waiting(world, granted)
+        people = PeopleView(OwnerFile.of(world.folder, Module.SYNCHRONISATION), FakeClock())
+        organisation = people.organisation_of(founder)
+        experts = ExpertsInForceView(people)
+
+        readings = [
+            experts.coordinators_at(organisation, _after_every_record_of(at))
+            for at in (granted - dt.timedelta(seconds=1), granted)
+        ]
+
+    # Nuno is an expert from the start, and the founder is the first coordinator.
+    assert readings == [frozenset({founder}), frozenset({founder, nuno})]

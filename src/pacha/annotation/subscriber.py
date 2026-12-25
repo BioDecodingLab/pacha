@@ -127,6 +127,8 @@ from pacha.annotation.consensus.field_states import (
     TouchedFields,
     answered_field,
     ended_fields,
+    field_of_the_version,
+    fields_of_the_setting,
     flagged_field,
     recorded_field,
     ruled_fields,
@@ -1549,7 +1551,7 @@ def _answer_handler(
     # (C13 of D-1066).
     return partial(
         RoleAtArrival.over,
-        partial(AnswerHandler, coordinators=coordinators, people=people),
+        partial(AnswerHandler, coordinators=coordinators, experts=experts, people=people),
         experts=experts,
     )
 
@@ -1649,8 +1651,9 @@ def awaited_rows(
 ) -> list[FieldOfASequenceId]:
     """Give the fields that wait for an expert, whom a change of the people may give or take.
 
-    A grant of any role but the expert's changes nobody's right to take a doubtful field, so its
-    record names no field (D-941).
+    A grant of the expert role gives the right to take a doubtful field (D-941), and a grant of the
+    coordinator role lets an expert see a field kept to the coordinators (D-955). A grant of any
+    other role changes nobody's right, so its record names no field.
 
     Args:
         connection: The connection to Annotation's own file.
@@ -1661,7 +1664,10 @@ def awaited_rows(
         The fields with an entry that waits for an expert or listed as needing another expert,
         none while the record waits or for another role's grant.
     """
-    other_role = record.type == ROLE_GRANT and record.body.get("role") != Role.EXPERT.value
+    other_role = record.type == ROLE_GRANT and record.body.get("role") not in {
+        Role.EXPERT.value,
+        Role.COORDINATOR.value,
+    }
     if arrival is None or other_role:
         return []
     found = connection.execute(
@@ -1692,6 +1698,13 @@ JUDGED: Final[Mapping[str, tuple[HandlerFactory[OwnFile], TouchedFields]]] = Map
         RemovalRecord.record_type: (RemovalHandler, ended_fields),
         # A discard that a reassignment issued counts with the act's closing (UC-07 V1.2).
         DISCARD: (DiscardRecordHandler, discarded_fields),
+        # A field that the coordinators restrict, or open again, votes by another rule from the
+        # arrival of the change, so its rows are judged again (UC-18 V5, D-955).
+        OBSERVATION_FIELD: (ObservationFieldHandler, field_of_the_version),
+        # The agreeing answers of a restriction arrive in a record of their own, which may come
+        # after the restriction's, so its arrival judges the rows of its field again (D-370,
+        # D-1091).
+        FIELD_CONSENSUS_SETTING: (SettingHandler, fields_of_the_setting),
         # A merge, and its undoing, send the answers that name the absorbed code to the code kept
         # and back, so the individual fields they vote on are judged again (UC-49 V1.1, V5.2).
         MERGE: (MergeHandler, merged_fields),
@@ -1724,13 +1737,17 @@ def judged_handlers(
     Returns:
         One factory per record type of ``JUDGED``.
     """
-    # The answer and the field row read a role at an arrival, so they get their readers here
-    # (C12 of D-1066). A doubt that names nobody passes its field on, and may arrive after the
-    # end of its author's holding, so a message's arrival marks the field again (UC-19 V4,
-    # D-941, D-1091). Every other entry comes from the table as it is.
+    # The answer, the field row and the version of a field read a role at an arrival, so they get
+    # their readers here (C12 of D-1066). A change of readers and a blanking of answers count from
+    # an author who was a coordinator at the arrival (UC-43 V5, V7, QA-5, D-190). The arrival check
+    # refuses them from anyone else first, and the handlers are a second guard. A doubt that names
+    # nobody passes its field on, and may arrive after the end of its author's holding, so a
+    # message's arrival marks the field again (UC-19 V4, D-941, D-1091). Every other entry comes
+    # from the table as it is.
     factories = {kind: factory for kind, (factory, _) in JUDGED.items()}
     factories[ANSWER] = _answer_handler(coordinators, people, experts)
     factories[FIELD_OF_A_SEQUENCE] = partial(FieldOfASequenceHandler, people=people)
+    factories[OBSERVATION_FIELD] = partial(ObservationFieldHandler, coordinators=coordinators)
     factories[MESSAGE] = partial(ExpertsLeft.over, MessageHandler, message_rows, experts=experts)
     return {
         kind: partial(FieldJudge.over, factories[kind], touched, experts=experts)
@@ -1839,7 +1856,6 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
         CHARACTERISTIC: CharacteristicHandler,
         OBSERVATION_FIELD: ObservationFieldHandler,
         NUMBER_FIELD_SETTING: SettingHandler,
-        FIELD_CONSENSUS_SETTING: SettingHandler,
         SPECIES_CONSENSUS_SETTING: SettingHandler,
         ThreatCategoryProposal.record_type: ThreatCategoryProposalHandler,
         TRACK: TrackHandler,
@@ -1991,10 +2007,7 @@ class AnnotationSubscriber:
                 ThreatCategoryProposalHandler, people=people
             ),
             NOT_PUBLIC_MARK: partial(NotPublicMarkHandler, coordinators=coordinators),
-            # A change of readers and a blanking of answers count from an author who was a
-            # coordinator at the arrival (UC-43 V5, V7, QA-5, D-190). The arrival check refuses
-            # them from anyone else first, and these handlers are a second guard.
-            OBSERVATION_FIELD: partial(ObservationFieldHandler, coordinators=coordinators),
+            BOUNDING_BOX: partial(BoundingBoxHandler, experts=experts),
         }
         factories |= {
             kind: partial(CheckFollower.over, factories[kind], follow_up, experts=experts)

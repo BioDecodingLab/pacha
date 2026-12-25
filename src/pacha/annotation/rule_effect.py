@@ -170,8 +170,8 @@ class _Judged:
         kind: The kind of its observation field.
         before: The state that the file holds.
         after: The judgement under the proposed version.
-        sensitive_animal: Whether it names the individual of an animal of a species that the
-            proposed version marks sensitive (D-727).
+        sensitive_animal: Whether it describes an animal of a species that the proposed version
+            marks sensitive: its individual, its count, its sex or its life stage (D-727, D-948).
     """
 
     row: FieldOfASequenceId
@@ -450,7 +450,11 @@ class RuleEffects:
         )
         placement = {FieldValueId(each): group for each, group in groups.group_of.items()}
         weights = Weights(values.animal_answer_weight, values.blank_answer_weight)
-        proposed = ProposedVersion(version, weights, ArrivalKey(now, LAST_RECORD), placement)
+        agreeing = {
+            each.field: each.agreeing_answers for each in parameters.restricted_field_agreements
+        }
+        arrival = ArrivalKey(now, LAST_RECORD)
+        proposed = ProposedVersion(version, weights, arrival, placement, agreeing)
         return FieldStates(self._connection, self._experts, proposed)
 
     def _judge(self, organisation: OrganisationId, proposed: FieldStates) -> list[_Judged]:
@@ -700,7 +704,8 @@ def _judged_after(
 
 def _field_effect(judged: _Judged, parameters: RuleParameters) -> FieldEffect:
     # A field that names a sensitive species asks the sensitive target (D-741, D-948), and so does
-    # the individual field of an animal of one (D-727). Every other field asks the ordinary one.
+    # each field that depends on the species of such an animal (D-727). Every other field asks the
+    # ordinary one.
     asked = (
         parameters.sensitive_target
         if judged.after.names_sensitive_species or judged.sensitive_animal

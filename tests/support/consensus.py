@@ -47,7 +47,7 @@ from tests.support.take import Offer, Scene
 
 @dataclass
 class FakeExperts:
-    """Fakes the people view's grants of expert and specialist, each from its record's arrival.
+    """Fakes the people view's grants of the roles that the rule reads, each from its arrival.
 
     Attributes:
         grants: Each grant's person, role, first instant and its record's arrival key.
@@ -113,16 +113,34 @@ class FakeExperts:
             not after its stamp; a world holds one organisation, so every grant is its own.
         """
         self.asked.add(organisation)
-        held = [
-            (person, role)
-            for person, role, since, landed in self.grants
-            if landed <= arrival
+        return ExpertsOnHand(
+            experts=self._holding(Role.EXPERT, arrival),
+            specialists=self._holding(Role.SPECIALIST, arrival),
+        )
+
+    def coordinators_at(
+        self, organisation: OrganisationId, arrival: ArrivalKey
+    ) -> frozenset[PersonId]:
+        """Give the coordinators when a record arrived.
+
+        Args:
+            organisation: The organisation, which the fake keeps in ``asked``.
+            arrival: The record's arrival key.
+
+        Returns:
+            The people whose coordinator grant had arrived by then.
+        """
+        self.asked.add(organisation)
+        return self._holding(Role.COORDINATOR, arrival)
+
+    def _holding(self, role: Role, arrival: ArrivalKey) -> frozenset[PersonId]:
+        return frozenset(
+            person
+            for person, granted, since, landed in self.grants
+            if granted is role
+            and landed <= arrival
             and since <= arrival.stamp
             and not (person in self.removals and self.removals[person] <= arrival)
-        ]
-        return ExpertsOnHand(
-            experts=frozenset(person for person, role in held if role is Role.EXPERT),
-            specialists=frozenset(person for person, role in held if role is Role.SPECIALIST),
         )
 
     def active_experts_at(self, organisation: OrganisationId, arrival: ArrivalKey) -> ExpertsOnHand:

@@ -244,7 +244,8 @@ def test_an_answer_that_counts_as_none_keeps_no_threshold(
     scene.record()
     with scene.world.own.transaction() as connection:
         connection.execute(
-            "INSERT INTO discard (id, discarded_at, reason) VALUES ('discard', ?, 'mislabelled')",
+            "INSERT INTO discard (id, discarded_at, reason, arrived_stamp)"
+            " VALUES ('discard', ?1, 'mislabelled', ?1)",
             (_EARLY.isoformat(),),
         )
         connection.execute(makes_it_count_as_none)

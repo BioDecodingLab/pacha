@@ -287,6 +287,13 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         "D-1091 and D-1095: the draw reads the version in force at an arrival",
         (required("arrived_record", "TEXT", "RecordId: the record of its arrival"),),
     ),
+    # A discard that waits keeps no row, so every row has its arrival.
+    Addition(
+        "discard",
+        "D-184 and D-1091: an answer counted until the discard arrived, and an expert's correction "
+        "is compared with what was Final when it arrived",
+        (required("arrived_stamp", "TEXT", "DateTime (D-1091): its arrival"),),
+    ),
     # The author's computer handles her escalation while its record waits, so that she holds
     # nothing she handed on. A state that derives from what arrived reads only the escalations
     # that arrived and counted, and every computer then ends with the same rows (C52 of D-1079).

@@ -597,6 +597,20 @@ class ExpertsInForceView:
             experts=on_hand.experts - inactive, specialists=on_hand.specialists - inactive
         )
 
+    def coordinators_at(
+        self, organisation: OrganisationId, arrival: ArrivalKey
+    ) -> frozenset[PersonId]:
+        """Give the organisation's coordinators when a record arrived.
+
+        Args:
+            organisation: The organisation.
+            arrival: The record's arrival key (D-1091).
+
+        Returns:
+            The people whose coordinator grants the view counts then.
+        """
+        return self._people.with_role_on_arrival(organisation, Role.COORDINATOR, arrival)
+
 
 class ConsultViews:
     """Serves ``ConsultReads``: what Consult sequences reads of the data that other modules own.

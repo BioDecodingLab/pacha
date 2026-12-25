@@ -13,6 +13,7 @@ from dataclasses import dataclass, replace
 from pacha.annotation.consensus.detector import Detector
 from pacha.annotation.consensus.experts import Availability
 from pacha.annotation.consensus.judgement import FieldJudgement, RuleVersions, judge
+from pacha.annotation.consensus.restricted import by_agreement
 from pacha.annotation.consensus.rule import (
     CountedAnswer,
     FieldShape,
@@ -55,6 +56,8 @@ class FieldEvidence:  # pylint: disable=too-many-instance-attributes  # One per 
             field reads.
         waits_for_species: Whether the species of the field's animal is not Final yet, so the
             answers on its individual are left out of ``answers``.
+        agreeing_answers: The agreeing answers that make a restricted field Final (D-955), or None
+            for a field that every member reads, which votes by points.
     """
 
     place: FieldPlace
@@ -65,9 +68,14 @@ class FieldEvidence:  # pylint: disable=too-many-instance-attributes  # One per 
     detector: Detector
     moves: tuple[OptionMove, ...] = ()
     waits_for_species: bool = False
+    agreeing_answers: int | None = None
 
     def judged(self, availability: Availability | None = None) -> FieldJudgement:
         """Judge the field from this evidence.
+
+        A restricted field counts the people who agree in place of the points (D-955). Every
+        reading of a field judges it here, so the review screen, a calibration's result and the
+        validation report follow the same vote as the field's state.
 
         Args:
             availability: Who could still take the field now, or None.
@@ -75,7 +83,7 @@ class FieldEvidence:  # pylint: disable=too-many-instance-attributes  # One per 
         Returns:
             The judgement that the rule derives.
         """
-        return judge(
+        judgement = judge(
             self.answers,
             self.shape,
             self.versions,
@@ -84,6 +92,9 @@ class FieldEvidence:  # pylint: disable=too-many-instance-attributes  # One per 
             moves=self.moves,
             availability=availability,
         )
+        if self.agreeing_answers is None:
+            return judgement
+        return by_agreement(judgement, self.answers, self.agreeing_answers, self.moves)
 
     def current_answers(self) -> list[CountedAnswer]:
         """Give each author's newest counted answer, which the vote reads (D-241).

@@ -28,6 +28,8 @@ from typing import Final, Literal
 from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
 
 from pacha.annotation.batch_records import mark_completed
+from pacha.annotation.consensus.corrections import holds_expert_role
+from pacha.annotation.consensus.experts import ExpertsInForce
 from pacha.annotation.domain import Answer, BehaviourSpan, Message, NotPublicMark
 from pacha.annotation.escalation_records import settle_escalation_of_answer
 from pacha.annotation.ports import RolesOnArrival
@@ -121,7 +123,7 @@ class _AnswerBody(_Body):
 
     sequence: SequenceId
     field_of_a_sequence: FieldOfASequenceId
-    assignment: AssignmentId
+    assignment: AssignmentId | None
     classified_by: PersonId
     classification_timestamp: AwareDatetime
     answer_kind: AnswerKind
@@ -230,21 +232,26 @@ class AnswerHandler:
         self,
         own: OwnFile,
         coordinators: CoordinatorsInForce | None = None,
+        experts: ExpertsInForce | None = None,
         *,
         people: RolesOnArrival | None = None,
     ) -> None:
-        """Keep the module's own file and the two readers of the roles.
+        """Keep the module's own file and the three readers of the roles.
 
         Args:
             own: The module's own file, which the subscriber's transaction has open.
             coordinators: Tells whether the author of a blanking was a coordinator at its arrival.
                 None says that no reader is wired, and then no blanking counts, since nothing
                 shows its author's right (UC-43 E8, QA-5).
+            experts: Tells whether the author of a correction was an active expert at its
+                arrival (UC-18 E6). None says that no reader is wired, and then the record's own
+                verdict decides.
             people: Reads who held a role when a record arrived, which tells whether the author may
                 still answer a restricted field (UC-02 E15). None judges no restriction.
         """
         self._connection = own.connection
         self._coordinators = coordinators
+        self._experts = experts
         self._people = people
 
     @property
@@ -282,15 +289,7 @@ class AnswerHandler:
         ).fetchone()
         if judged is None or judged[0] is not None:
             return
-        if record.verdict is Verdict.NOT_COUNTED:
-            # The verdict carries no reason, so the row keeps none (NotCountedReason).
-            counted, reason = False, None
-        else:
-            counted = self._assignment_open(body.assignment)
-            reason = None if counted else NotCountedReason.ASSIGNMENT_CLOSED.value
-            if counted and self._answers_closed(body):
-                counted = False
-                reason = NotCountedReason.GIVEN_AFTER_HER_ANSWERS_CLOSED.value
+        counted, reason = self._judge_arrival(record, body, arrival)
         self._connection.execute(
             "UPDATE observation SET arrived_at = ? WHERE id = ?",
             (to_column(arrival.stamp), answer),
@@ -310,7 +309,47 @@ class AnswerHandler:
         # Her counted answer to the last field that her escalation holds closes the escalation as
         # Complete (UC-19 E8.2). The escalation derives its state from the answers that count, and
         # the rows of this one are written by now, so an answer that does not count moves nothing.
-        settle_escalation_of_answer(self._connection, str(to_column(body.assignment)))
+        if body.assignment is not None:
+            settle_escalation_of_answer(self._connection, str(to_column(body.assignment)))
+
+    def _judge_arrival(
+        self, record: Record, body: _AnswerBody, arrival: ArrivalKey
+    ) -> tuple[bool, str | None]:
+        if body.assignment is None:
+            return self._judge_correction(record, body, arrival)
+        if record.verdict is Verdict.NOT_COUNTED:
+            # The verdict carries no reason, so the row keeps none (NotCountedReason).
+            return False, None
+        if not self._assignment_open(body.assignment):
+            return False, NotCountedReason.ASSIGNMENT_CLOSED.value
+        if self._answers_closed(body):
+            return False, NotCountedReason.GIVEN_AFTER_HER_ANSWERS_CLOSED.value
+        return True, None
+
+    def _judge_correction(
+        self, record: Record, body: _AnswerBody, arrival: ArrivalKey
+    ) -> tuple[bool, str | None]:
+        # A correction comes through no assignment, so its author's role decides instead of an
+        # assignment's state, and the reason for a refusal is known (I-19, UC-18 E6, D-370).
+        if record.verdict is Verdict.NOT_COUNTED or not holds_expert_role(
+            self._experts, record.author, arrival
+        ):
+            return False, NotCountedReason.ROLE_OR_ACCESS_ENDED.value
+        # A person answers a field once, so her earlier answer on it bars a correction (UC-18 E5,
+        # D-338). The opening of a reply closes the answers that she gave on the sequence, and it
+        # bars no correction of a field that she never answered (D-717).
+        if self._answered_before(body):
+            return False, NotCountedReason.GIVEN_AFTER_HER_ANSWERS_CLOSED.value
+        return True, None
+
+    def _answered_before(self, body: _AnswerBody) -> bool:
+        # An answer counts only from its arrival, so the correction's own row never bars it.
+        row = self._connection.execute(
+            "SELECT 1 FROM observation o JOIN answer a ON a.id = o.id"
+            " WHERE o.field_of_a_sequence = ? AND a.classified_by = ? AND a.counted = 1 LIMIT 1",
+            (to_column(body.field_of_a_sequence), to_column(body.classified_by)),
+        ).fetchone()
+        return row is not None
 
     def _has_row(self, field: FieldOfASequenceId) -> bool:
         row = self._connection.execute(

@@ -13,6 +13,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Protocol
 
+from pacha.shared_kernel.enumerations import FieldReaders
 from pacha.shared_kernel.identifiers import OrganisationId, PersonId
 from pacha.shared_kernel.values import ArrivalKey
 
@@ -115,3 +116,71 @@ class ExpertsInForce(Protocol):
             arrival: The record's arrival key (D-1091). A person's status counts once the record
                 that sets it had arrived by this key.
         """
+
+    def coordinators_at(
+        self, organisation: OrganisationId, arrival: ArrivalKey
+    ) -> frozenset[PersonId]:
+        """Give the organisation's coordinators when a record arrived, who read every field.
+
+        Args:
+            organisation: The organisation.
+            arrival: The record's arrival key (D-1091).
+        """
+
+
+def people_admitted(
+    experts: ExpertsInForce,
+    organisation: OrganisationId,
+    readers: FieldReaders,
+    arrival: ArrivalKey,
+) -> frozenset[PersonId] | None:
+    """Name the people who may see and answer a restricted field at an arrival (D-955).
+
+    Example: a field is kept to the coordinators, and Lena is a coordinator and an expert. Lena is
+    admitted, and an expert who is no coordinator is not.
+
+    Args:
+        experts: Reads who held a role at an arrival.
+        organisation: The field's organisation.
+        readers: Who may read the field.
+        arrival: The arrival at which the roles are read.
+
+    Returns:
+        The people, or None for a field that every member reads.
+    """
+    if readers is FieldReaders.EVERY_MEMBER:
+        return None
+    coordinators = experts.coordinators_at(organisation, arrival)
+    if readers is FieldReaders.COORDINATORS_ONLY:
+        return coordinators
+    on_hand = experts.experts_at(organisation, arrival)
+    return coordinators | on_hand.experts | on_hand.specialists
+
+
+def experts_who_may_see(
+    experts: ExpertsInForce,
+    organisation: OrganisationId,
+    readers: FieldReaders,
+    arrival: ArrivalKey,
+) -> ExpertsOnHand:
+    """Give the active experts and specialists of an arrival whom a field admits.
+
+    An expert who may not see a restricted field cannot answer it, so the field never waits for
+    her (UC-18 V5.2, D-941, D-955).
+
+    Args:
+        experts: Reads who held a role at an arrival.
+        organisation: The field's organisation.
+        readers: Who may read the field.
+        arrival: The arrival at which the roles are read.
+
+    Returns:
+        The active experts and specialists, without those whom the field does not admit.
+    """
+    active = experts.active_experts_at(organisation, arrival)
+    admitted = people_admitted(experts, organisation, readers, arrival)
+    if admitted is None:
+        return active
+    return ExpertsOnHand(
+        experts=active.experts & admitted, specialists=active.specialists & admitted
+    )

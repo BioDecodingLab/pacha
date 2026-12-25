@@ -55,10 +55,11 @@ _LOCKING_KINDS: Final = tuple(kind.value for kind in LOCKING_WORK)
 # One placeholder for each kind of LOCKING_WORK, so SQLite refuses a statement that lost one.
 _LOCK_WORK_ANSWER: Final = (
     "UPDATE answer SET locked = 1 WHERE id = ?"
-    " AND assignment IN (SELECT id FROM assignment WHERE kind IN (?, ?))"
+    " AND (assignment IS NULL OR assignment IN (SELECT id FROM assignment WHERE kind IN (?, ?)))"
 )
 _SET_LOCKS: Final = (
     "UPDATE answer SET locked = CASE WHEN ? = 1"
+    " OR assignment IS NULL"
     " OR assignment IN (SELECT id FROM assignment WHERE kind IN (?, ?)) THEN 1 ELSE 0 END"
     " WHERE classified_by = ? AND id IN (SELECT id FROM observation WHERE sequence = ?)"
 )
@@ -184,6 +185,9 @@ def answer_is_not_blind(
 
 def lock_work_answer(connection: sqlite3.Connection, answer: ObservationId) -> None:
     """Lock an answer that her review or escalation assignment gave, once it is saved (D-737).
+
+    An expert's correction, which comes through no assignment, locks as well, since she saw the
+    answers before it (I-19).
 
     She sees the earlier answers as soon as she saves it, so a changed answer would count their
     evidence twice. The lock needs no arrival, since the author's computer handles the record

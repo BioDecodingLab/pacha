@@ -2455,7 +2455,8 @@ class Answer(Observation):
             diagram's query trackId() is this attribute, which step 3 of
             get_track_answered_with_individual reads.
         classified_by: The person who answered (A11).
-        assignment: The assignment it came through (A85, I-19).
+        assignment: The assignment it came through, or None for an expert's correction of a Final
+            field, which comes through none (A85, I-19).
         classification_timestamp: The trusted time of the answer (D-371).
         answer_kind: A value, not visible, or unknown, which an annotator's flag gives.
         values: The values she chose of a list field (A86); empty for any other answer.
@@ -2490,7 +2491,7 @@ class Answer(Observation):
     field: ObservationFieldId
     track: TrackId | None
     classified_by: PersonId
-    assignment: AssignmentId
+    assignment: AssignmentId | None
     classification_timestamp: dt.datetime
     answer_kind: AnswerKind
     values: frozenset[FieldValueId]
@@ -2512,7 +2513,7 @@ class Answer(Observation):
         cls,
         field_of_a_sequence: "FieldOfASequence",
         classified_by: PersonId,
-        assignment: AssignmentId,
+        assignment: AssignmentId | None,
         classification_timestamp: dt.datetime,
         *,
         field_answers: tuple[FieldAnswer, ...],
@@ -2673,7 +2674,7 @@ class Answer(Observation):
             "field": str(self.field),
             "track": None if self.track is None else str(self.track),
             "classified_by": str(self.classified_by),
-            "assignment": str(self.assignment),
+            "assignment": None if self.assignment is None else str(self.assignment),
             "classification_timestamp": _instant(self.classification_timestamp),
             "answer_kind": self.answer_kind.value,
             "values": _id_list(self.values),
@@ -3133,7 +3134,7 @@ class BoundingBox:  # pylint: disable=too-many-instance-attributes  # The record
     track: TrackId
     sequence: SequenceId
     author: PersonId
-    assignment: AssignmentId
+    assignment: AssignmentId | None
     supersedes: BoundingBoxId | None = None
     moved_from: tuple[ObservationId, TrackId] | None = None
 
@@ -3210,7 +3211,7 @@ class BoundingBox:  # pylint: disable=too-many-instance-attributes  # The record
             "track": str(self.track),
             "observation": str(self.observation),
             "author": str(self.author),
-            "assignment": str(self.assignment),
+            "assignment": None if self.assignment is None else str(self.assignment),
             "medium": str(self.medium),
             "box": [self.box.bbox_x, self.box.bbox_y, self.box.bbox_width, self.box.bbox_height],
             "kind": self.kind.value,
@@ -4817,7 +4818,7 @@ class BehaviourSpan:
 
 
 @dataclass(frozen=True, slots=True)
-class FieldHolders:
+class FieldHolders:  # pylint: disable=too-many-instance-attributes  # Each rule of an answer asks for a group of people.
     """Who may answer one field of a sequence, and who answered, flagged, locked or holds it.
 
     A service reads these for the acts of an expert, since her checks depend on the people around
@@ -4835,6 +4836,8 @@ class FieldHolders:
             rows are Final (D-717). Only a conversation reads it.
         locked_by: The people among them whose answer is locked, since she saw the earlier
             answers (D-737).
+        closed_answerers: The people among them who may change their answer no more, because it
+            came through no assignment or through one that no longer runs (UC-18 E5, D-428).
         review_holds: Each person who holds the field in a review batch of her open assignment,
             with the holding of the batch.
         escalated_to: The people who hold the field through an open escalation whose holder has
@@ -4846,6 +4849,7 @@ class FieldHolders:
     flaggers: frozenset[PersonId]
     final_flaggers: frozenset[PersonId]
     locked_by: frozenset[PersonId]
+    closed_answerers: frozenset[PersonId]
     review_holds: "tuple[tuple[PersonId, HeldField], ...]"
     escalated_to: frozenset[PersonId]
 
@@ -5041,10 +5045,10 @@ class FieldOfASequence:
     def can_be_answered_by(self, reading: PersonReading) -> bool:
         """Tell whether a person with this reading may still answer the field.
 
-        An active expert answers any field. An active specialist answers only a field that is not
-        Final, since a specialist never corrects a Final field (UC-16 V9, UC-18 E6). Her reading
-        holds the roles in force now, so a person whose role or access ended answers nothing (UC-16
-        E7).
+        An active expert answers a Final field and one that is not. An active specialist answers
+        only a field that is not Final, since a specialist never corrects a Final field (UC-16 V9,
+        UC-18 E6). Her reading holds the roles in force now, so a person whose role or access ended
+        answers nothing (UC-16 E7). ``admits`` tells whether a restricted field lets her see it.
 
         Steps that call it: record_answer 4.
 
@@ -5060,6 +5064,39 @@ class FieldOfASequence:
         return Role.EXPERT in roles or (
             Role.SPECIALIST in roles and self.state is not FieldState.FINAL
         )
+
+    def admits(self, roles: frozenset[Role]) -> bool:
+        """Tell whether a person with these roles may see and answer the field (D-955).
+
+        Example: a field kept to the coordinators admits no expert who is not a coordinator too.
+
+        Args:
+            roles: The roles she holds in force now.
+
+        Returns:
+            True for every role on an open field, and for the admitted roles on a restricted one.
+
+        Raises:
+            ValueError: When the field was read without its holders.
+        """
+        return may_answer(self._read_holders().readers, roles)
+
+    def has_closed_answer_by(self, member: PersonId) -> bool:
+        """Tell whether she answered the field through work that ended, or through none.
+
+        She may change such an answer no more (UC-18 E5).
+
+        Args:
+            member: The person.
+
+        Returns:
+            True when an answer of hers on the field came through an assignment that no longer runs
+            or was a correction.
+
+        Raises:
+            ValueError: When the field was read without its holders.
+        """
+        return member in self._read_holders().closed_answerers
 
     def has_locked_answer_by(self, member: PersonId) -> bool:
         """Tell whether she answered the field and saw the earlier answers, so her answer is locked.
@@ -5090,6 +5127,8 @@ class FieldOfASequence:
     ) -> Answer:
         """Create her answer on this field from what she gave, for the assignment she works.
 
+        An expert's correction comes through no assignment (I-19), so ``her_open`` is None.
+
         The answer is a value, not visible or unknown. A list field reads the value that she
         chose, and a number field reads the count. The field never takes both (UC-16 main.3, V2,
         V3).
@@ -5099,7 +5138,8 @@ class FieldOfASequence:
         Args:
             member: The expert or specialist who answers.
             answer: What she gave for the field.
-            her_open: The open assignment through which she holds the field.
+            her_open: The open assignment through which she holds the field, or None for a
+                correction.
             made_at: The trusted time of the answer (D-371).
 
         Returns:
@@ -5107,13 +5147,9 @@ class FieldOfASequence:
 
         Raises:
             InvalidInputError: When a value, or a count, is missing, or the field takes the
-                other, or the answer names no assignment. The screen offers no such answer, so the
-                caller broke P3.
+                other. The screen offers no such answer, so the caller broke P3.
             UnknownIdentifierError: When the value is none of the field's values, which breaks P3.
         """
-        if her_open is None:
-            message = f"an answer on field {self.id} comes through no assignment"
-            raise InvalidInputError(_ANSWER_INPUT, message)
         given = FieldAnswer(
             field=self.field,
             kind=answer.kind,
@@ -5125,7 +5161,7 @@ class FieldOfASequence:
         return Answer.create(
             self,
             member,
-            her_open.id,
+            None if her_open is None else her_open.id,
             made_at,
             field_answers=(given,),
             comment=answer.comment,
