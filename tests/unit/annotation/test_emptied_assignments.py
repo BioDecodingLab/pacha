@@ -20,9 +20,9 @@ from pacha.shared_kernel.identifiers import (
     PersonId,
     RecordId,
 )
-from pacha.shared_kernel.records import Record, Verdict, make_record
+from pacha.shared_kernel.records import Verdict
 from pacha.shared_kernel.values import ArrivalKey
-from tests.support.annotation import KEY, PartitionWorld
+from tests.support.annotation import PartitionWorld
 from tests.support.answers import START
 from tests.support.consensus import FakeExperts
 from tests.support.records import sample_record
@@ -121,22 +121,6 @@ def _escalated(
     return queue, specialist
 
 
-def _discard(world: PartitionWorld, coordinator: PersonId, flag: object) -> Record:
-    # A coordinator discards an annotator's flag, which made its field doubtful.
-    return make_record(
-        world.clock,
-        record_type="Discard",
-        version=1,
-        author=coordinator,
-        key=KEY,
-        body={
-            "answers": [str(flag)],
-            "discarded_at": str(to_column(world.clock.now())),
-            "reason": "the card was mislabelled",
-        },
-    )
-
-
 @pytest.mark.parametrize(
     "arrives", ["before", "after"], ids=["a discard after", "a discard before"]
 )
@@ -152,7 +136,7 @@ def test_an_escalation_whose_doubt_ends_completes_in_either_order_of_arrival(
         flag = ReviewVotes(queue).flag(queue.flagger, "the ears are hidden", row=scene.field)
         if arrives == "before":
             world.arrive(*escalation)
-        world.arrive(_discard(world, coordinator, flag))
+        world.arrive(ReviewVotes(queue).discard(coordinator, flag))
         if arrives == "after":
             world.arrive(*escalation)
 
@@ -204,7 +188,7 @@ def test_her_act_on_the_one_field_that_still_waits_completes_her_escalation(
         scene = queue.scene
         world.arrive(*world.outbox.appended[-1])
         flag = ReviewVotes(queue).flag(queue.flagger, "the ears are hidden", row=scene.field)
-        discard = _discard(world, scene.another_expert(Role.COORDINATOR), flag)
+        discard = ReviewVotes(queue).discard(scene.another_expert(Role.COORDINATOR), flag)
         if discard_first:
             world.arrive(discard)
         world.clock.advance(dt.timedelta(hours=1))
@@ -293,7 +277,7 @@ def test_each_of_her_escalations_completes_over_its_own_fields_alone(tmp_path: P
         world.arrive(*world.outbox.appended[-1])
         flag = ReviewVotes(queue).flag(queue.flagger, "the ears are hidden", row=scene.field)
 
-        world.arrive(_discard(world, scene.another_expert(Role.COORDINATOR), flag))
+        world.arrive(ReviewVotes(queue).discard(scene.another_expert(Role.COORDINATOR), flag))
 
         states = sorted(str(state) for state, _ in world.rows(_STATE_OF, str(holder)))
     # The field of the other escalation still waits, which leaves the first one complete.

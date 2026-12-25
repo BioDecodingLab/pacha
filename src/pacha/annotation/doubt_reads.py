@@ -163,7 +163,8 @@ _PASSED_TO_NOBODY: Final = (
 # A field that an expert escalated to a person waits on the coordinators' list «necesita otro
 # experto o un especialista» while its mark holds, and that expert is not offered it again
 # (UC-01 V1.2, D-941). One who passed it to nobody is never offered it again, mark or no mark,
-# since it returns to the queue for another expert alone (UC-19 V4.2).
+# since it returns to the queue for another expert alone (UC-19 V4.2). A coordinator who replaced
+# the person named passed nothing on, so the escalation of a replacement is left out (UC-19 E10.1).
 _ESCALATED_ROWS: Final = (
     f"{_PASSED_TO_NOBODY} AND s.sequence = ?1"  # noqa: S608  # nosec B608  # Fixed text, no value.
     " AND s.field = ?2 UNION "
@@ -171,6 +172,7 @@ _ESCALATED_ROWS: Final = (
     " JOIN escalation_escalated_fields x ON x.escalation = e.id"
     " JOIN field_of_a_sequence s ON s.id = x.field_of_a_sequence"
     " WHERE s.sequence = ?1 AND s.field = ?2 AND s.needs_another_expert = 1"
+    " AND NOT EXISTS (SELECT 1 FROM reassignment r WHERE r.id = a.id)"
 )
 _ROWS: Final = (
     "SELECT f.id, f.sequence, f.field, f.track, f.needs_another_expert, o.kind, o.readers"

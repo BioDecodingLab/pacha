@@ -160,12 +160,25 @@ def left_for_her(
     ]
 
 
-def anything_left(rows: Iterable[HeldRow]) -> bool:
-    """Tell whether an assignment still has a field for its holder to answer.
+def still_waiting(rows: Iterable[HeldRow]) -> list[HeldRow]:
+    """Keep the rows of an assignment whose field still waits for an answer of its holder.
 
     A field whose sequence is in repair counts, since it returns to her batch once its media open
     again (UC-16 E1.2). The fields that keep a batch open after a change of the rule are those
-    that still wait (UC-16 V14.1, D-731).
+    that still wait (UC-16 V14.1, D-731). The replacement of a person on an escalation reads these
+    rows too (UC-19 E10.1).
+
+    Args:
+        rows: The rows that the assignment holds.
+
+    Returns:
+        The rows in the order that the file gave them.
+    """
+    return [row for row in rows if row.waiting and not (row.answered or row.flagged or row.shown)]
+
+
+def anything_left(rows: Iterable[HeldRow]) -> bool:
+    """Tell whether an assignment still has a field for its holder to answer.
 
     Args:
         rows: The rows that the assignment holds.
@@ -173,7 +186,7 @@ def anything_left(rows: Iterable[HeldRow]) -> bool:
     Returns:
         True when a row still waits for her.
     """
-    return any(row.waiting and not (row.answered or row.flagged or row.shown) for row in rows)
+    return bool(still_waiting(rows))
 
 
 def next_in_order(

@@ -939,3 +939,29 @@ def test_each_record_that_can_end_a_wait_tells_of_the_settled_escalation(
         _to(person, NoticeKind.COMPLETED, assignment=str(ESCALATION))
         for person in (SPECIALIST, ESCALATOR)
     }
+
+
+def test_the_new_person_of_an_escalation_is_told_of_each_field_that_she_receives(
+    tmp_path: Path,
+) -> None:
+    record = act("Reassignment", COORDINATOR_ONE, reason=_WHY)
+    closed = ClosedAssignment(
+        ESCALATION,
+        SPECIALIST,
+        successor=_NEW_ASSIGNMENT,
+        successor_holder=EXPERT,
+        successor_fields=(FIELD_ONE, FIELD_TWO),
+    )
+    with shell_in(tmp_path) as shell:
+        _arrive(shell, FakeAudience(closed={record.identifier: closed}), record)
+
+        assert {told for told in _told(shell) if told[1] == NoticeKind.BATCH_ASSIGNED} == {
+            _to(
+                EXPERT,
+                NoticeKind.BATCH_ASSIGNED,
+                text=_WHY,
+                field=str(each),
+                assignment=str(_NEW_ASSIGNMENT),
+            )
+            for each in (FIELD_ONE, FIELD_TWO)
+        }

@@ -361,7 +361,11 @@ class ReviewReads:
     def latest_escalation(
         self, member: PersonId, fields: Iterable[FieldOfASequenceId]
     ) -> tuple[AssignmentId, PersonId] | None:
-        """Find the escalation she issued last over any of the fields.
+        """Find the latest escalation over any of the fields that comes from an escalation of hers.
+
+        A coordinator who replaces the person named issues a new escalation, so the read follows
+        each reassignment from her escalation to the one that replaced it (A202, UC-19 E10.1). A
+        replacement that she issued as a coordinator is no escalation of hers.
 
         Args:
             member: The expert who escalated.
@@ -370,9 +374,19 @@ class ReviewReads:
         Returns:
             The escalation and the person it names; None when she named nobody (UC-19 V1, V4).
         """
+        # UNION drops a row that the walk already gave, so a forged reassignment that names as its
+        # replacement the escalation that it closes cannot keep the walk going (RF-5 of the threat
+        # model).
         row = self._connection.execute(
-            "SELECT a.id, a.holder FROM assignment a JOIN escalation e ON e.id = a.id"
-            " WHERE a.assigned_by = ? AND EXISTS (SELECT 1 FROM escalation_escalated_fields ef"
+            "WITH RECURSIVE hers(id) AS ("
+            " SELECT a.id FROM assignment a JOIN escalation e ON e.id = a.id"
+            "  WHERE a.assigned_by = ?"
+            "  AND NOT EXISTS (SELECT 1 FROM reassignment r WHERE r.id = a.id)"
+            " UNION SELECT r.replacement FROM hers"
+            "  JOIN assignment_closing c ON c.assignment = hers.id"
+            "  JOIN reassignment r ON r.id = c.id)"
+            " SELECT a.id, a.holder FROM hers JOIN assignment a ON a.id = hers.id"
+            " WHERE EXISTS (SELECT 1 FROM escalation_escalated_fields ef"
             "  WHERE ef.escalation = a.id AND ef.field_of_a_sequence IN"
             "  (SELECT value FROM json_each(?)))"
             " ORDER BY a.issued_at DESC, a.id DESC LIMIT 1",
@@ -528,7 +542,8 @@ class ReviewReads:
         """Count the fields of a review batch that she answered and those she escalated.
 
         A review batch's holding of a field ends when she escalates it, so the count reads every
-        holding of the batch, ended or not (UC-16 V6.1).
+        holding of the batch, ended or not (UC-16 V6.1). The escalation of a replacement that she
+        issued as a coordinator is no escalation of hers (UC-19 E10.1).
 
         Args:
             assignment: Her review assignment.
@@ -543,7 +558,8 @@ class ReviewReads:
             "  AND x.id NOT IN (SELECT answer FROM discard_discarded_answers)),"
             " EXISTS (SELECT 1 FROM escalation_escalated_fields ef"
             "  JOIN assignment ea ON ea.id = ef.escalation"
-            "  WHERE ef.field_of_a_sequence = s.id AND ea.assigned_by = :member)"
+            "  WHERE ef.field_of_a_sequence = s.id AND ea.assigned_by = :member"
+            "  AND NOT EXISTS (SELECT 1 FROM reassignment r WHERE r.id = ea.id))"
             " FROM batch_assignment b JOIN held_field h ON h.review_batch = b.batch"
             " JOIN field_of_a_sequence held ON held.id = h.field_of_a_sequence"
             " JOIN field_of_a_sequence s ON s.sequence = held.sequence AND s.field = held.field"

@@ -7,7 +7,8 @@ a judgement ends a wait. A holder's own answer or escalation never completes her
 because it ends only by her choice (UC-16 V6, D-448): her act takes the field from her before the
 judge looks. The escalations that she holds are read before her act, since an answer, a give-back
 or an escalation on may take the last field that still waits (UC-19 E7.1). The step reads arrived
-records alone, so every computer completes the same assignments (C52 of D-1079).
+records alone, so every computer completes the same assignments (C52 of D-1079). A replacement of
+the person on an escalation hands on the fields that the same rule leaves open (UC-19 E10.1).
 """
 
 import json
@@ -78,10 +79,10 @@ class Holding:
 
 
 class EmptiedAssignments:
-    """Completes the assignments from which a record took the last field to answer."""
+    """Tells which assignments still have a field to answer, and completes the emptied ones."""
 
     def __init__(self, connection: sqlite3.Connection) -> None:
-        """Keep the connection to the module's own file, inside the subscriber's transaction.
+        """Keep the connection to the module's own file, which the caller opened.
 
         Args:
             connection: The connection to Annotation's own file.
@@ -116,6 +117,26 @@ class EmptiedAssignments:
         """
         found = self._connection.execute(_HELD_BY, (str(holder), *_OPEN))
         return frozenset(each for each in map(_holding, found) if self._left(each))
+
+    def waiting_fields(
+        self, escalation: AssignmentId, holder: PersonId
+    ) -> frozenset[FieldOfASequenceId]:
+        """Give the fields of an open escalation that still wait for an answer of its holder.
+
+        A field waits by the rule that keeps an assignment open (``reviewing.still_waiting``). A
+        field with no waiting entry in the review queue stays out, also when it holds no answer,
+        since a counted removal deletes the answers of a field that was judged (UC-02 V6.1). A
+        replacement hands on these fields alone (UC-19 E7, E10.1).
+
+        Args:
+            escalation: The escalation.
+            holder: The person who holds it.
+
+        Returns:
+            The fields of a sequence that wait.
+        """
+        rows = ReviewReads(self._connection).held_rows(holder, escalation, arrived_only=True)
+        return frozenset(row.field for row in reviewing.still_waiting(rows))
 
     def complete(self, working: Iterable[Holding], record: Record, arrival: ArrivalKey) -> None:
         """Complete each assignment that had work before the record and has none after it.

@@ -1617,6 +1617,32 @@ def message_rows(
     return [FieldOfASequenceId(uuid.UUID(str(row[0]))) for row in found]
 
 
+def closed_escalation_rows(
+    connection: sqlite3.Connection, record: Record, arrival: ArrivalKey | None
+) -> list[FieldOfASequenceId]:
+    """Give the fields of the escalation that a closing names, which it may leave to nobody.
+
+    A hand-back, a cancellation and a reassignment name the assignment that they close. Only an
+    escalation has escalated fields, so the closing of a batch assignment names none (UC-19 E5.1,
+    E10.1, D-941).
+
+    Args:
+        connection: The connection to Annotation's own file.
+        record: The closing's record.
+        arrival: The record's arrival key, or None while it waits.
+
+    Returns:
+        The escalated fields, none while the record waits.
+    """
+    if arrival is None:
+        return []
+    found = connection.execute(
+        "SELECT field_of_a_sequence FROM escalation_escalated_fields WHERE escalation = ?",
+        (str(record.body.get("assignment")),),
+    )
+    return [FieldOfASequenceId(uuid.UUID(str(row[0]))) for row in found]
+
+
 def awaited_rows(
     connection: sqlite3.Connection, record: Record, arrival: ArrivalKey | None
 ) -> list[FieldOfASequenceId]:
@@ -1709,6 +1735,31 @@ def judged_handlers(
     }
 
 
+def closing_handlers(experts: ExpertsInForce | None) -> dict[str, HandlerFactory[OwnFile]]:
+    """Compose the handlers of the closings that need no reader of the batches' limits.
+
+    A closing of an escalation returns its fields to the review queue, and one of them may then
+    have nobody left to take it (UC-19 E5.1, E10.1, D-941). The reassignment's handler reads the
+    limits too, so AnnotationSubscriber wires it.
+
+    Args:
+        experts: Reads the experts of an arrival; None where no reader is wired.
+
+    Returns:
+        One factory per record type of a hand-back and of a cancellation.
+    """
+    wired: dict[str, HandlerFactory[OwnFile]] = {
+        # A cancellation is either a batch's act or one assignment's closing (UC-07 V2), and its
+        # handler tells the two apart by the act's mark.
+        CANCELLATION: CancellationRecordHandler,
+        HAND_BACK: HandBackHandler,
+    }
+    return {
+        kind: partial(ExpertsLeft.over, factory, closed_escalation_rows, experts=experts)
+        for kind, factory in wired.items()
+    }
+
+
 def expert_handlers(experts: ExpertsInForce | None) -> dict[str, HandlerFactory[OwnFile]]:
     """Compose the handlers of the records that change who may still take a field.
 
@@ -1765,13 +1816,10 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
         PRIORITISED_SET: PrioritisedSetHandler,
         # A coordinator's acts on batches count once they arrive as the earliest (UC-06 V2, V6,
         # V8, V9; D-370). The discard is judged with the rule, among the other handlers above.
-        # A cancellation is either a batch's act or one assignment's closing (UC-07 V2), and its
-        # handler tells the two apart by the act's mark.
-        CANCELLATION: CancellationRecordHandler,
         FREEING: FreeingHandler,
         # A closing of one assignment counts when it arrives while the assignment still works
         # (UC-05 E2.1; D-370).
-        HAND_BACK: HandBackHandler,
+        **closing_handlers(None),
         OrganisationSettings.record_type: OrganisationSettingsHandler,
         # A coordinator's field whose answers she showed leaves her review work, and her answers
         # on a sequence she showed close (UC-52, UC-09 V3; D-744, D-1018).
@@ -1926,8 +1974,14 @@ class AnnotationSubscriber:
             **HANDLERS,
             **judged_handlers(experts, coordinators, people),
             **expert_handlers(experts),
+            **closing_handlers(experts),
             BatchAssignment.record_type: partial(assignment_handler, limits=limits),
-            REASSIGNMENT: partial(reassignment_handler, limits=limits),
+            REASSIGNMENT: partial(
+                ExpertsLeft.over,
+                partial(reassignment_handler, limits=limits),
+                closed_escalation_rows,
+                experts=experts,
+            ),
             ThreatCategoryProposal.record_type: partial(
                 ThreatCategoryProposalHandler, people=people
             ),

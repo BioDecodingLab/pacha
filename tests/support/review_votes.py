@@ -20,7 +20,8 @@ from pacha.shared_kernel.identifiers import (
     ObservationFieldId,
     PersonId,
 )
-from tests.support.annotation import PartitionWorld, wording_of
+from pacha.shared_kernel.records import Record, make_record
+from tests.support.annotation import KEY, PartitionWorld, wording_of
 from tests.support.answers import START
 from tests.support.bus import stamp_at
 from tests.support.review_queries import ReviewQueue
@@ -162,6 +163,32 @@ class ReviewVotes:
             doubt=doubt,
             comment=comment,
             identifier=identifier,
+        )
+
+    def discard(self, coordinator: PersonId, answer: str) -> Record:
+        """Write the record with which a coordinator discards a seeded answer, without landing it.
+
+        A discard of the only flag of a field ends the doubt that the flag raised (UC-19 E7).
+
+        Args:
+            coordinator: Who discards.
+            answer: The answer's identifier.
+
+        Returns:
+            The discard's record, made at the fake clock's time.
+        """
+        clock = self._queue.world.clock
+        return make_record(
+            clock,
+            record_type="Discard",
+            version=1,
+            author=coordinator,
+            key=KEY,
+            body={
+                "answers": [answer],
+                "discarded_at": str(to_column(clock.now())),
+                "reason": "the card was mislabelled",
+            },
         )
 
     def settle(self, row: FieldOfASequenceId | None = None) -> None:

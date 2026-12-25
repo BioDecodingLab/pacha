@@ -209,6 +209,12 @@ URGENT_ACTS: Final[Mapping[str, UrgentAct]] = MappingProxyType(
             "UC-10 V1, D-372, UC-19 main.1, escalate_fields Q1",
             _issues_assignment,
         ),
+        # The replacement of an escalation issues the new assignment in this record alone, so no
+        # record of another type would send it (UC-19 E10.1).
+        "Reassignment": UrgentAct(
+            "replacing the person on an assignment, which issues a new one",
+            "UC-10 V1, D-372, UC-07 V1, UC-19 E10.1, reassign_assignment",
+        ),
         "Cancellation": UrgentAct(
             "cancelling an open assignment, alone or with its batch",
             "UC-10 V1, D-372, cancel_batch Q2, cancel_assignment",

@@ -2883,6 +2883,77 @@ class Assignment:
             self.state = AssignmentState.BEING_WORKED
         return self
 
+    def hand_back_overdue(self, now: dt.datetime) -> "HandBack":
+        """Make the hand-back that PACHA writes when her time limit has passed (UC-05 V4.1).
+
+        Steps that call it: hand_back_overdue_assignments 3.
+
+        Args:
+            now: The trusted time that the caller read (P1 of hand_back_overdue_assignments).
+
+        Returns:
+            The hand-back, with the reason that her time ran out and no note.
+        """
+        return HandBack.create(self.id, now, HandBackReason.HER_TIME_RAN_OUT)
+
+    def is_overdue(self, now: dt.datetime) -> bool:
+        """Tell whether the assignment is still working and its time limit has passed.
+
+        Only a specialist's assignment has a time limit; it counts from the issue (D-511). The
+        limit passes strictly after its last instant: an assignment issued on 1 March at 10:00
+        with 14 days is still hers on 15 March at 10:00 and overdue one second later.
+
+        Args:
+            now: The trusted time (D-371).
+
+        Returns:
+            True when the assignment is Issued or Being worked and its limit lies before now.
+        """
+        working = self.state in WORKING_STATES
+        return working and self.time_limit is not None and self.issued_at + self.time_limit < now
+
+    def refuse_unless_open(self) -> None:
+        """Refuse an act of a coordinator on an assignment that no longer works.
+
+        An assignment that is closed or Complete has nothing left to close or to replace (P4 of
+        cancel_assignment, P5 of reassign_assignment). ``BatchAssignment.cancel`` and each
+        ``reassign`` call it, and reassign_assignment calls it before its checks, so that the
+        cause of a refusal is the closed assignment, not the person named.
+
+        Raises:
+            ValueError: When the assignment is not Issued or Being worked.
+        """
+        if self.state not in WORKING_STATES:
+            message = (
+                f"assignment {self.id} is {self.state.value}, and only an open one is closed or"
+                " replaced"
+            )
+            raise ValueError(message)
+
+    def close_as_cancelled(self, reason: str, closed_at: dt.datetime) -> "Cancellation":
+        """Close the assignment as cancelled, which an assignment does once and only while open.
+
+        The assignment holds its closing (A201), so it makes the cancellation. A cancelled
+        batch's assignment keeps the answers its person gave, whether PACHA keeps them or not
+        (UC-06 V6.2).
+
+        Steps that call it: cancel_batch 3.3 and, through ``cancel``, cancel_assignment 3.2.
+
+        Args:
+            reason: The coordinator's reason.
+            closed_at: The trusted time of the act.
+
+        Returns:
+            The cancellation.
+
+        Raises:
+            ValueError: When the assignment is neither Issued nor Being worked.
+        """
+        if self.state not in WORKING_STATES:
+            message = f"assignment {self.id} is {self.state}, and only an open one is cancelled"
+            raise ValueError(message)
+        return Cancellation.create(self.id, closed_at, reason)
+
     def next_doubtful_field(
         self, member: PersonId, *, local_media_only: bool
     ) -> "FieldOfASequence | None":
@@ -7242,54 +7313,23 @@ class BatchAssignment(Assignment):
             raise InvalidInputError(_REASON_INPUT, message)
         return HandBack.create(self.id, closed_at, reason, note=note)
 
-    def hand_back_overdue(self, now: dt.datetime) -> "HandBack":
-        """Make the hand-back that PACHA writes when her time limit has passed (UC-05 V4.1).
-
-        Steps that call it: hand_back_overdue_assignments 3.
-
-        Args:
-            now: The trusted time that the caller read (P1 of hand_back_overdue_assignments).
-
-        Returns:
-            The hand-back, with the reason that her time ran out and no note.
-        """
-        return HandBack.create(self.id, now, HandBackReason.HER_TIME_RAN_OUT)
-
-    def is_overdue(self, now: dt.datetime) -> bool:
-        """Tell whether the assignment is still working and its time limit has passed.
-
-        Only a specialist's assignment has a time limit; it counts from the issue (D-511). The
-        limit passes strictly after its last instant: an assignment issued on 1 March at 10:00
-        with 14 days is still hers on 15 March at 10:00 and overdue one second later.
-
-        Args:
-            now: The trusted time (D-371).
-
-        Returns:
-            True when the assignment is Issued or Being worked and its limit lies before now.
-        """
-        working = self.state in WORKING_STATES
-        return working and self.time_limit is not None and self.issued_at + self.time_limit < now
-
     def refuse_unless_open(self) -> None:
-        """Refuse an act of a coordinator on an assignment that no longer works.
+        """Refuse an act of a coordinator on a batch assignment that no longer works.
 
-        An assignment that is closed or Complete, or whose batch a coordinator cancelled, has
-        nothing left to close or to replace (P4 of cancel_assignment, P5 of reassign_assignment).
-        ``cancel`` and ``reassign`` call it, and reassign_assignment calls it before its checks, so
-        that the cause of a refusal is the closed assignment, not the person named.
+        A batch assignment also stops working when a coordinator cancels its batch, whatever its
+        own state says (P4 of cancel_assignment, P5 of reassign_assignment).
 
         Raises:
             ValueError: When the assignment is not Issued or Being worked, or its batch is
                 cancelled.
         """
-        if self.state not in WORKING_STATES or self.batch_cancelled:
+        if self.batch_cancelled:
             message = (
-                f"assignment {self.id} is {self.state.value}"
-                f"{', and its batch is cancelled' if self.batch_cancelled else ''}"
+                f"assignment {self.id} is {self.state.value}, and its batch is cancelled"
                 ", and only an open one is closed or replaced"
             )
             raise ValueError(message)
+        super().refuse_unless_open()
 
     def reassign(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # The service passes the clock and the rows (D-371).
         self,
@@ -7340,30 +7380,6 @@ class BatchAssignment(Assignment):
             else self.discard_answers(reason, discarded_at=reassigned_at, answers=answers)
         )
         return AssignmentReassignment(closing, new_assignment, discard)
-
-    def close_as_cancelled(self, reason: str, closed_at: dt.datetime) -> "Cancellation":
-        """Close the assignment as cancelled, which an assignment does once and only while open.
-
-        The assignment holds its closing (A201), so it makes the cancellation. A cancelled
-        batch's assignment keeps the answers its person gave, whether PACHA keeps them or not
-        (UC-06 V6.2).
-
-        Steps that call it: cancel_batch 3.3 and, through ``cancel``, cancel_assignment 3.2.
-
-        Args:
-            reason: The coordinator's reason.
-            closed_at: The trusted time of the act.
-
-        Returns:
-            The cancellation.
-
-        Raises:
-            ValueError: When the assignment is neither Issued nor Being worked.
-        """
-        if self.state not in WORKING_STATES:
-            message = f"assignment {self.id} is {self.state}, and only an open one is cancelled"
-            raise ValueError(message)
-        return Cancellation.create(self.id, closed_at, reason)
 
     def cancel(
         self,
@@ -7558,9 +7574,10 @@ class Escalation(Assignment):
         Args:
             identifier: The escalation's identifier, which is its record's identifier (D-580).
             holder: The expert or specialist who works the fields.
-            assigned_by: The expert who escalates them.
+            assigned_by: The person who issued it (A25): the expert who escalates them, or the
+                coordinator who replaces the person named on an escalation.
             issued_at: The trusted time of the escalation (D-371).
-            escalated_fields: The fields of a sequence that she hands on, at least one.
+            escalated_fields: The fields of a sequence that the escalation hands her, at least one.
             handed_on: The fields among them that its holder escalated on or gave back.
             time_limit: A specialist's time limit, or None.
 
@@ -7644,7 +7661,7 @@ class Escalation(Assignment):
         """Write the escalation as the body of its record.
 
         The kind and the state stay out, because both are derived and never set (D-235). The
-        record's author is the expert who escalates.
+        record's author is the issuer, ``assigned_by``.
 
         Returns:
             The escalation's fields as JSON values.
@@ -7674,6 +7691,72 @@ class Escalation(Assignment):
             "opened_at": None if self.opened_at is None else _instant(self.opened_at),
             "completed_at": None if self.completed_at is None else _instant(self.completed_at),
         }
+
+    def cancel(self, reason: str, *, cancelled_at: dt.datetime) -> "Cancellation":
+        """Close the escalation as cancelled, which a coordinator does while it works.
+
+        No batch asks its fields, so the cancellation discards no answer (UC-19 E10.1, UC-07 V2).
+
+        Steps that call it: cancel_assignment 3.
+
+        Args:
+            reason: The coordinator's reason.
+            cancelled_at: The trusted time of the act.
+
+        Returns:
+            The cancellation.
+
+        Raises:
+            ValueError: When the escalation is neither Issued nor Being worked (P4).
+        """
+        return self.close_as_cancelled(reason, cancelled_at)
+
+    def reassign(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # The service passes the clock and the rows (D-371).
+        self,
+        new_holder: PersonId,
+        coordinator: PersonId,
+        reason: str,
+        *,
+        fields: Collection[FieldOfASequenceId],
+        time_limit: dt.timedelta | None,
+        reassigned_at: dt.datetime,
+    ) -> "EscalationReassignment":
+        """Close the escalation as reassigned and issue a new one to the person named.
+
+        One record holds both acts, so the new escalation takes the identifier of the
+        reassignment's record (D-544). The coordinator issues it (Q8 of reassign_assignment,
+        A25). The expert who escalated stays on the escalation that the reassignment closes, so
+        a read that needs that expert follows the reassignment back to it (A202, UC-19 E10.1).
+
+        Steps that call it: reassign_assignment 8.
+
+        Args:
+            new_holder: The expert or specialist who takes over.
+            coordinator: The coordinator who replaces the holder.
+            reason: The coordinator's reason.
+            fields: The fields that the person named receives.
+            time_limit: A specialist's time limit, which starts again, or None.
+            reassigned_at: The trusted time of the act.
+
+        Returns:
+            The reassignment and the new escalation.
+
+        Raises:
+            ValueError: When the escalation is neither Issued nor Being worked (P5), or no field
+                goes to the person named.
+        """
+        self.refuse_unless_open()
+        identifier = RecordId(new_record_id(reassigned_at))
+        successor = Escalation(
+            AssignmentId(identifier),
+            new_holder,
+            coordinator,
+            reassigned_at,
+            escalated_fields=frozenset(fields),
+            time_limit=time_limit,
+        )
+        closing = Reassignment(identifier, self.id, reassigned_at, reason, successor.id)
+        return EscalationReassignment(closing, successor)
 
     def give_back(
         self, field_of_a_sequence: FieldOfASequenceId, reason: str, *, given_back_at: dt.datetime
@@ -7879,6 +7962,31 @@ class Reassignment(AssignmentClosing):
             "reason": self.reason,
             "replacement": str(self.replacement),
         }
+
+
+ESCALATION_KEY: Final = "escalation"
+"""The key of a reassignment's body that holds the escalation which the reassignment issues."""
+
+
+@dataclass(frozen=True)
+class EscalationReassignment:
+    """The reassignment of an escalation and the new escalation, which one record holds.
+
+    Attributes:
+        closing: The reassignment, which closes the old escalation.
+        escalation: The new escalation, whose identifier is the reassignment's.
+    """
+
+    closing: "Reassignment"
+    escalation: "Escalation"
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the reassignment's body with the new escalation under its own key.
+
+        Returns:
+            The body of the reassignment's record.
+        """
+        return {**self.closing.body(), ESCALATION_KEY: self.escalation.body()}
 
 
 class Cancellation(AssignmentClosing):
