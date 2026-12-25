@@ -78,6 +78,7 @@ from pacha.shared_kernel.identifiers import (
     SurveyId,
 )
 from pacha.shared_kernel.records import Record, Verdict, new_record_id
+from pacha.shared_kernel.seen_versions import SeenVersions
 from pacha.shared_kernel.services import OneFolder, RecordOutbox
 from pacha.shared_kernel.values import MultilingualText
 from tests.support.annotation_media import FakeMedia
@@ -773,6 +774,10 @@ class HandingOutbox:
         finally:
             self._held = None
 
+    def follow_the_outbox(self) -> None:
+        """Let the fake list of waiting records leave out what the real outbox gave up."""
+        self._waiting.kept = lambda: self.real.records_for(SHARED_FOLDER)
+
     def append(self, *records: Record) -> None:
         """Write the records to disk, then hand them to the subscribers.
 
@@ -900,6 +905,7 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
             consult=self.consult,
             heartbeats=self.heartbeats,
             work=self.work if work is None else work,
+            fields_read=SeenVersions.following(self.bus),
             people=self.people,
             experts=self.experts,
             media=media,

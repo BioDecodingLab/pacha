@@ -17,13 +17,16 @@ import logging
 import queue
 import threading
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from types import TracebackType
 from typing import TYPE_CHECKING, Final, Self
 
+from pacha.local_api.enforcement import CloudNeeded
 from pacha.local_api.operations import Operation, OperationInput
+from pacha.shared_kernel.bus import NeverReached
 from pacha.shared_kernel.work import ThreadApart, WorkApart
+from pacha.synchronisation.ports import CloudStoreUnreachableError
 
 if TYPE_CHECKING:
     from pacha.local_api.core import Core
@@ -53,6 +56,14 @@ def log_failure(what: str, step: Callable[[], object]) -> None:
     # pylint: disable-next=broad-exception-caught  # The log names every failure.
     except Exception as failure:  # noqa: BLE001  # The log names every failure.
         _LOG.warning("%s stopped: %s", what, type(failure).__name__)
+
+
+def _refusal_of(operation: str, why: NeverReached) -> Exception:
+    """Say about an act taken back what the enforcement point says before an act runs (D-594)."""
+    if why.writes is None:
+        message = f"the cloud store did not answer, so PACHA took {operation} back"
+        return CloudStoreUnreachableError(message)
+    return CloudNeeded(operation, why.writes)
 
 
 class Metronome:
@@ -244,8 +255,10 @@ class CoreThread:
     Calls therefore run one at a time. A long act returns once it has listed its background work,
     which runs apart, so the act never holds the other calls for long (D-1059). A sign-in to Google
     Drive or OneDrive is the exception: it holds them until the person finishes the storage's
-    page, for at most four minutes. A call that saved an urgent act returns first, and its
-    exchange runs next on the same thread (D-565, D-583).
+    page, for at most four minutes. An act that needs the cloud store gets its answer in the middle
+    of its exchange, once its send ended, since PACHA takes back an act that never reached the store
+    (UC-01 E6). Any other call returns first, and the exchange that it owes runs next (D-565,
+    D-583).
     """
 
     def __init__(self, open_core: Callable[[], "Core"], ticks: dt.timedelta | None = None) -> None:
@@ -280,8 +293,16 @@ class CoreThread:
 
         Returns:
             What the operation returns.
+
+        Raises:
+            CloudStoreUnreachableError: When the connection dropped before the act reached the
+                cloud store, so PACHA took the act back (UC-01 E6).
+            CloudNeeded: When the store answered and took no write of the act, so PACHA took the
+                act back (UC-10 E3).
         """
-        return await asyncio.wrap_future(self._thread.submit(self._call, operation, checked))
+        reply: Future[object] = Future()
+        self._thread.submit(self._call, operation, checked, reply)
+        return await asyncio.wrap_future(reply)
 
     def tick(self) -> bool:
         """Let the timers start on the core's thread what is due: an exchange and a look.
@@ -352,23 +373,49 @@ class CoreThread:
         with contextlib.suppress(RuntimeError):
             self._thread.submit(self._core.apart.run_waiting)
 
-    def _call(self, operation: Operation, checked: OperationInput) -> object:
+    def _call(self, operation: Operation, checked: OperationInput, reply: Future[object]) -> None:
+        # A caller that went away before the call began leaves no act behind.
+        if not reply.set_running_or_notify_cancel():
+            return
+        answer: object = None
+        failure: BaseException | None = None
         try:
             answer = self._core.call(operation, checked)
-        finally:
-            # The look for owed work comes before the exchange, so an imported card gets its run
-            # as soon as the call returned, however long the cloud store then takes (D-833).
-            self._thread.submit(log_failure, "the starts after a call", self._core.start_after_call)
-            # The act's records are already in the outbox, so its exchange may follow the reply;
-            # the person sees the act at once (D-577) and the next call waits behind the exchange.
-            # A call that fails in a subscriber still saved its records, so it owes the exchange
-            # too.
-            if self._core.exchanges.urgent_owed:
-                self._thread.submit(self._after_act)
+        # pylint: disable-next=broad-exception-caught  # The reply hands every failure on.
+        except BaseException as raised:  # noqa: BLE001  # The reply hands every failure on.
+            failure = raised
+
+        def give(why_taken_back: NeverReached | None) -> None:
+            if failure is not None:
+                reply.set_exception(failure)
+            elif why_taken_back is not None:
+                reply.set_exception(_refusal_of(operation.name, why_taken_back))
+            else:
+                reply.set_result(answer)
+
+        # The look for owed work comes before the exchange, so an imported card gets its run as
+        # soon as the call returned, however long the cloud store then takes (D-833). The work of an
+        # act that needs the store starts after the act's send, which runs inside this step.
+        self._thread.submit(log_failure, "the starts after a call", self._core.start_after_call)
+        log_failure("what follows a call", lambda: self._follow(operation, give))
+        # A failure of what follows a call never leaves the caller without an answer.
+        if not reply.done():
+            give(None)
+
+    def _follow(self, operation: Operation, give: Callable[[NeverReached | None], None]) -> None:
+        if self._core.sends.owed:
+            if self._automatic(lambda: self._core.sends.send(give)):
+                self._start_after_arrival()
+            return
+        # The records of any other act are already in the outbox, so its exchange may follow the
+        # reply; the person sees the act at once (D-577) and the next call waits behind the
+        # exchange. A call that fails in a subscriber still saved its records, so it owes the
+        # exchange too.
+        if self._core.exchanges.urgent_owed:
+            self._thread.submit(self._after_act)
         if operation.name == _SYNCHRONISE:
             # The person sees the exchange's result first, then the arrived records' work starts.
             self._thread.submit(self._start_after_arrival)
-        return answer
 
     @staticmethod
     def _automatic(start: Callable[[], bool]) -> bool:

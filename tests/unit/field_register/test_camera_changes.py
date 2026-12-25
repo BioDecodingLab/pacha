@@ -1,4 +1,4 @@
-"""Tests of the rules of a camera's change, deletion and restore, and of the read ledger."""
+"""Tests of the rules of a camera's change, deletion and restore."""
 
 import dataclasses
 import datetime as dt
@@ -9,18 +9,15 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from pacha.field_register.domain import Camera, CameraMake, CameraRestore, CameraSpelling
-from pacha.field_register.reads import ReadRecords
 from pacha.field_register.rules import name_after_fixes, written_since
 from pacha.shared_kernel.enumerations import CameraState
-from pacha.shared_kernel.identifiers import CameraId, OrganisationId, PersonId, RecordId
+from pacha.shared_kernel.identifiers import OrganisationId, RecordId
 from pacha.shared_kernel.records import new_record_id
 from tests.support.records import uuid7
 
 ORGANISATION = OrganisationId(uuid.UUID(int=7))
 DELETED = dt.datetime(2026, 10, 6, 9, 0, tzinfo=dt.UTC)
 RECORD = RecordId(uuid.UUID(int=11))
-READER = PersonId(uuid.UUID(int=1))
-SEEN = CameraId(uuid.UUID(int=5))
 RESTORED = dt.datetime(2026, 10, 19, 9, 0, tzinfo=dt.UTC)
 # The 62 random bits after the variant, all set, which is the highest that new_record_id draws.
 _ALL_ONES = (1 << 62) - 1
@@ -126,31 +123,6 @@ def test_the_first_fix_that_gives_a_name_wins(name: str, fixes: list[str | None]
 def test_fixes_without_a_name_keep_the_name() -> None:
     assert name_after_fixes("CAM 203", [None, None]) == "CAM 203"
     assert name_after_fixes("CAM 203", [None, "CAM 203-b", "CAM 203-c"]) == "CAM 203-b"
-
-
-def test_a_person_who_never_read_an_object_meets_no_refusal() -> None:
-    reads = ReadRecords()
-
-    assert not reads.changed_since(READER, SEEN, RECORD)
-
-
-@given(seen=st.uuids(), current=st.uuids())
-def test_only_a_record_other_than_the_one_she_read_refuses(
-    seen: uuid.UUID, current: uuid.UUID
-) -> None:
-    reads = ReadRecords()
-    reads.note(READER, SEEN, RecordId(seen))
-
-    changed = reads.changed_since(READER, SEEN, RecordId(current))
-
-    assert changed == (seen != current)
-
-
-def test_her_note_refuses_nobody_else() -> None:
-    reads = ReadRecords()
-    reads.note(READER, SEEN, RECORD)
-
-    assert not reads.changed_since(PersonId(uuid.UUID(int=2)), SEEN, None)
 
 
 @given(step=st.timedeltas(min_value=dt.timedelta(milliseconds=-90), max_value=dt.timedelta(days=9)))

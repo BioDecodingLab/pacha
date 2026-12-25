@@ -17,6 +17,7 @@ from pacha.local_api.core_thread import ThreadsApart
 from pacha.local_api.media_stores import RcloneNames
 from pacha.local_api.model_lines import ModelLines
 from pacha.local_api.module_starts import ModuleStarts
+from pacha.local_api.version_notes import VersionNotes
 from pacha.shared_kernel.bus import RecordBus
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import ComputerKeyId
@@ -62,6 +63,8 @@ class ComposedModule:  # pylint: disable=too-many-instance-attributes  # One fie
         starts: Where the module's wiring adds the starts of its long work, such as Media's
             erasure at PACHA's opening; every module of one composition shares the registry,
             which the core reads when the composition is done.
+        seen: The versions that each person last saw, one set for the whole core, so that a new
+            composition forgets none (CE-5).
     """
 
     module: Module
@@ -85,3 +88,4 @@ class ComposedModule:  # pylint: disable=too-many-instance-attributes  # One fie
     notices: StoreNotices
     lines: ModelLines
     starts: ModuleStarts
+    seen: VersionNotes

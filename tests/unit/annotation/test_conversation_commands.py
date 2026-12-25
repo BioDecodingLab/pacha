@@ -27,6 +27,7 @@ from pacha.shared_kernel.identifiers import (
     SequenceId,
 )
 from pacha.shared_kernel.records import new_record_id
+from pacha.shared_kernel.seen_versions import SeenVersions
 from tests.support.annotation import SEEDED_ARRIVAL, PartitionWorld
 from tests.support.bus import stamp_at
 from tests.support.conversation import ConversationScene
@@ -608,6 +609,7 @@ def test_a_core_that_lacks_a_part_of_the_erasure_refuses_before_it_writes_a_reco
             reads=world.reads,
             heartbeats=world.heartbeats,
             work=world.work,
+            fields_read=SeenVersions.following(world.bus),
             people=world.people,
             media=world.media,
             **parts,  # type: ignore[arg-type]  # Each part is a fake of its port or None.

@@ -22,6 +22,7 @@ from pacha.shared_kernel.identifiers import (
     PersonId,
     RecordId,
 )
+from pacha.shared_kernel.seen_versions import SeenVersions
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
 from pacha.shared_kernel.values import Fingerprint
 from pacha.synchronisation import records
@@ -108,18 +109,20 @@ def _replace_client(folder: Path) -> None:
 def _service(folder: Path, secrets: FakeComputerKeyStore) -> Iterator[Synchronisation]:
     """Open the file again from disk and compose the service over it and the fakes."""
     with open_own_file(folder) as own, RecordOutbox(folder / OUTBOX_FILE, OneFolder(SHARED)) as out:
+        bus = RecordBus(History(), Waiting(History()))
         collaborators = Collaborators(
             storage=ScriptedStorage(FakeCloudStore(), ConsoleScript()),
             secrets=secrets,
             clock=FakeClock(),
             settings=LocalSettings(FakeInterfaceLocale("en_US")),
             outbox=out,
-            bus=RecordBus(History(), Waiting(History())),
+            bus=bus,
             assignments=FakeOpenAssignments(),
             disk_lock=FakeDiskLock(),
             exchange=NoExchange(),
             activity=FakeActivity(),
             waiting=ThisComputersWaiting(own, out, FolderList((SHARED,))),
+            people_read=SeenVersions.following(bus),
         )
         yield Synchronisation(own, collaborators)
 

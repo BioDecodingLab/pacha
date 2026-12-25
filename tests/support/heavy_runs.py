@@ -19,7 +19,7 @@ from pydantic import JsonValue
 from pacha.desktop_shell.errors import TrainingPackUnavailableError
 from pacha.desktop_shell.runs import RunParts
 from pacha.desktop_shell.subscriber import DesktopShellSubscriber
-from pacha.shared_kernel.bus import RecordBus
+from pacha.shared_kernel.bus import RecordBus, WaitingRecord
 from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.work import TaskProgress
@@ -169,6 +169,11 @@ class RunShell:
         """Land a record whose file a notary stamped at the minute, and catch up."""
         self.history.land(arrival(record, minute, verdict))
         self.bus.catch_up()
+
+    def take_back(self, record: Record) -> None:
+        """Take back a waiting record that never reached the cloud store (UC-01 E6)."""
+        self.waiting.made.remove(record)
+        self.bus.take_back([WaitingRecord.stored(record)])
 
     def rows(self, table: str) -> list[tuple[object, ...]]:
         """Read every row of a table, in a fixed order."""

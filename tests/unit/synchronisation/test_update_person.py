@@ -448,6 +448,27 @@ def test_a_person_with_an_open_assignment_cannot_be_set_inactive_but_may_be_give
         assert _column(world, nuno, "status") == "Active"
 
 
+def _change_specialty_elsewhere(world: FoundingWorld, author: PersonId, person: PersonId) -> None:
+    # The record stands in for one that another coordinator's computer sent.
+    organisation = world.own.connection.execute('SELECT "id" FROM "organisation"').fetchone()
+    elsewhere = records.PersonBody(
+        person=person,
+        organisation=OrganisationId(uuid.UUID(organisation[0])),
+        specialties=frozenset({RODENTS}),
+    )
+    hand_in(world, author, records.PERSON, elsewhere)
+
+
+def test_a_person_whom_the_coordinator_confirmed_unchanged_counts_as_read(tmp_path: Path) -> None:
+    with founded_world(tmp_path) as (world, founder):
+        nuno = add_person(world, founder, NUNO)
+        world.service.update_person(founder, nuno, _changes())
+        _change_specialty_elsewhere(world, founder, nuno)
+
+        with pytest.raises(errors.PersonChangedMeanwhile):
+            world.service.update_person(founder, nuno, _changes(status=PersonStatus.INACTIVE))
+
+
 def test_a_change_after_another_act_changed_her_is_refused_until_the_coordinator_reads_again(
     tmp_path: Path,
 ) -> None:
@@ -455,14 +476,7 @@ def test_a_change_after_another_act_changed_her_is_refused_until_the_coordinator
         nuno = add_person(world, founder, NUNO)
         service = world.service
         service._note_read(founder, nuno)  # noqa: SLF001  # pylint: disable=protected-access  # Stands in for get_person.
-        # Another coordinator's computer sent a specialty that arrived after the coordinator read.
-        organisation = world.own.connection.execute('SELECT "id" FROM "organisation"').fetchone()
-        elsewhere = records.PersonBody(
-            person=nuno,
-            organisation=OrganisationId(uuid.UUID(organisation[0])),
-            specialties=frozenset({RODENTS}),
-        )
-        hand_in(world, founder, records.PERSON, elsewhere)
+        _change_specialty_elsewhere(world, founder, nuno)
 
         with pytest.raises(errors.PersonChangedMeanwhile):
             service.update_person(founder, nuno, _changes(status=PersonStatus.INACTIVE))

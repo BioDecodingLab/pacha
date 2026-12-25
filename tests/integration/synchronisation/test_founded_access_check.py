@@ -42,6 +42,7 @@ from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import ComputerKeyId, ObservationFieldId, PersonId, RecordId
 from pacha.shared_kernel.records import Record, decode_record, new_record_id
+from pacha.shared_kernel.seen_versions import SeenVersions
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
 from pacha.shared_kernel.values import ArrivalKey
 from pacha.synchronisation.adapters.notaries import NotaryList
@@ -203,6 +204,7 @@ def _founder(folder: Path, fields: MovedFields | None = None) -> Iterator[_Found
                 exchange=FoundedExchange(parts),
                 activity=FakeActivity(),
                 waiting=ThisComputersWaiting(own, outbox, folders),
+                people_read=SeenVersions.following(bus),
             ),
         )
         service.found_organisation(access(), PLACE, DETAILS)

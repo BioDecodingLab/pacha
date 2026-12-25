@@ -28,7 +28,7 @@ from pacha.shared_kernel.bus import (
     DerivedRows,
     WaitingRecord,
 )
-from pacha.shared_kernel.files import Module, Tables
+from pacha.shared_kernel.files import Module, OwnFile, Tables, TablesOutcome
 from pacha.shared_kernel.records import Record, Verdict, encode_record, fingerprint_of
 from pacha.shared_kernel.values import ArrivalKey
 from tests.support.clock import START
@@ -254,11 +254,14 @@ class Waiting:
         history: The arrived records, which no longer wait.
         some_missing: True while a record stands neither here nor in the history, as one does whose
             file went up and has not been read back.
+        kept: Gives the records that the outbox still holds, for a test in which PACHA takes an
+            act back; None keeps every record in the list until it arrives.
     """
 
     history: History
     made: list[Record] = field(default_factory=list)
     some_missing: bool = False
+    kept: Callable[[], list[Record]] | None = None
 
     def waiting(self) -> list[WaitingRecord]:
         """List the records made here that have not arrived, in the order they were made.
@@ -279,7 +282,11 @@ class Waiting:
             The records, in the order they were made.
         """
         arrived = {item.record.identifier for item in self.history.arrivals.values()}
-        return [record for record in self.made if record.identifier not in arrived]
+        waiting = [record for record in self.made if record.identifier not in arrived]
+        if self.kept is None:
+            return waiting
+        kept = {record.identifier for record in self.kept()}
+        return [record for record in waiting if record.identifier in kept]
 
 
 class PowerCutError(RuntimeError):
@@ -463,6 +470,21 @@ def add_member(connection: sqlite3.Connection) -> None:
         connection.execute(
             "INSERT INTO member VALUES (?, ?, ?, NULL)", (MEMBER, MEMBER_NAME, NO_STATUS)
         )
+
+
+@contextmanager
+def member_file() -> Iterator[OwnFile]:
+    """Open a module file in memory that holds the members' table and the row of ``MEMBER``.
+
+    Yields:
+        The file, which closes at the end of the ``with`` block.
+    """
+    connection = sqlite3.connect(":memory:")
+    for statement in (*ledger_tables(Module.SYNCHRONISATION).statements, MEMBER_STATEMENT):
+        connection.execute(statement)
+    add_member(connection)
+    with OwnFile(connection, TablesOutcome.CREATED) as file:
+        yield file
 
 
 def member_rows(connection: sqlite3.Connection) -> list[MemberRow]:

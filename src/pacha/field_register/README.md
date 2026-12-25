@@ -20,14 +20,15 @@ SQLite file.
 
 Four more files hold what the module adds to that layout: `rules.py` keeps the
 pure rules of codes, coordinates, nights and restores, and `records.py` turns
-each object into its record and each record into its row. `reads.py` keeps the
-record of each object that each person last read, so that a change refuses a
-stale version (UC-12 E5, UC-35 E5). `reactions.py` reads the records of Media
-and Annotation that protect a station, archive a deployment or mark a card's
-nights as worked without data. The columns that only coordinators
-read, such as a station's exact position, travel in a record for coordinators,
-whose type ends in «ForCoordinators», to the coordinators' folder. An act writes
-that record only when it creates the object or changes one of those columns.
+each object into its record and each record into its row. `reads.py` keeps what
+each coordinator's last table registered (UC-12 V3.2) and names the objects
+whose stale change the service refuses (UC-12 E5, UC-35 E5). `reactions.py`
+reads the records of Media and Annotation that protect a station, archive a
+deployment or mark a card's nights as worked without data. The columns that only
+coordinators read, such as a station's exact position, travel in a record for
+coordinators, whose type ends in «ForCoordinators», to the coordinators' folder.
+An act writes that record only when it creates the object or changes one of
+those columns.
 
 Four files serve the outside ports. `epicollect.py` reads the organisation's
 Epicollect5 project through its read-only interface, within its published

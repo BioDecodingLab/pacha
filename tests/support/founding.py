@@ -38,6 +38,7 @@ from pacha.shared_kernel.files import OwnFile, database_digest
 from pacha.shared_kernel.identifiers import ClientId, PersonId, StorageAccountId, StoragePlaceId
 from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.records import Record
+from pacha.shared_kernel.seen_versions import SeenVersions
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
 from pacha.synchronisation.adapters.organisation_folder import KeptOrganisationFolder
 from pacha.synchronisation.assignments import OpenAssignments
@@ -378,6 +379,7 @@ def founding_world(  # noqa: PLR0913  # pylint: disable=too-many-arguments,too-m
             # The queries read this computer's records that have not arrived from the outbox
             # and the module's file, as the composed core does (D-1091).
             waiting=kept,
+            people_read=SeenVersions.following(bus),
         )
         yield FoundingWorld(
             folder,

@@ -45,6 +45,12 @@ from tests.support.journey_core import shared_services
 ROOT: Final = Path(__file__).resolve().parents[2]
 """The repository's root, from which the core's package and the test helpers import."""
 
+_CORE: Final = "pacha.local_api"
+"""The module that runs the core, as the window starts it."""
+
+_CORE_WITHOUT_TICKS: Final = "tests.support.core_without_ticks"
+"""The module that runs the same core with a clock that starts no exchange."""
+
 _WAIT: Final = 300
 """The seconds that a call may take: an exchange waits for the notaries and for rclone."""
 _LAUNCH_KEY_BYTES: Final = 32
@@ -187,6 +193,7 @@ class Computers:
     folder: Path
     _environment: Mapping[str, str]
     _running: ExitStack
+    _program: str
     _started: dict[str, Computer] = field(default_factory=dict)
 
     def start(self, name: str) -> Computer:
@@ -205,7 +212,7 @@ class Computers:
             message = f"a computer named {name} already runs"
             raise ValueError(message)
         computer = self._running.enter_context(
-            _running_core(name, self.folder / name, self._environment)
+            _running_core(name, self.folder / name, self._environment, self._program)
         )
         self._started[name] = computer
         return computer
@@ -223,29 +230,33 @@ class Computers:
 
 
 @contextmanager
-def playing(folder: Path, *, listings: int = 1) -> Iterator[Computers]:
+def playing(folder: Path, *, listings: int = 1, ticks: bool = True) -> Iterator[Computers]:
     """Open the shared services of a test, so that it starts the computers it needs.
 
     Args:
         folder: The test's own folder, such as pytest's ``tmp_path``.
         listings: How many times each notary is listed, as ``shared_services`` takes it.
+        ticks: Whether each core's clock starts exchanges; False for a test that decides itself
+            when each exchange runs.
 
     Yields:
         The test's computers. Every core stops, then the services stop, when the block ends.
     """
     with shared_services(folder, listings=listings) as environment, ExitStack() as running:
-        yield Computers(folder, environment, running)
+        yield Computers(folder, environment, running, _CORE if ticks else _CORE_WITHOUT_TICKS)
 
 
 @contextmanager
-def _running_core(name: str, data: Path, shared: Mapping[str, str]) -> Iterator[Computer]:
+def _running_core(
+    name: str, data: Path, shared: Mapping[str, str], program: str
+) -> Iterator[Computer]:
     """Start the core of one computer as the window does, and stop it when the block ends."""
     key = secrets.token_urlsafe(_LAUNCH_KEY_BYTES)
     environment = {**os.environ, **shared, DATA_FOLDER_VARIABLE: str(data)}
     data.mkdir(parents=True, exist_ok=True)
     with (data.parent / f"{name}.err").open("wb") as errors:
-        core = subprocess.Popen(  # The command is this Python and the core's own module.
-            [sys.executable, "-m", "pacha.local_api"],
+        core = subprocess.Popen(  # noqa: S603  # The command is this Python and one of the two modules above.
+            [sys.executable, "-m", program],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=errors,

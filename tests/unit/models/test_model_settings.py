@@ -160,6 +160,30 @@ def test_choosing_the_model_in_use_again_records_nothing(tmp_path: Path) -> None
         assert _records(world, "CurrentModel link of the job") == 1
 
 
+def test_the_model_in_use_that_she_confirms_counts_as_seen(tmp_path: Path) -> None:
+    with ModelsWorld.open(tmp_path) as world:
+        detector, large = _two_detectors(world)
+        world.service.set_current_model(COLLEAGUE, OBSERVATION_TYPE, large, warning_confirmed=False)
+        world.service.set_current_model(EXPERT, OBSERVATION_TYPE, large, warning_confirmed=False)
+        world.service.set_current_model(
+            COLLEAGUE, OBSERVATION_TYPE, detector, warning_confirmed=False
+        )
+        with pytest.raises(CurrentModelChanged):
+            world.service.set_current_model(
+                EXPERT, OBSERVATION_TYPE, large, warning_confirmed=False
+            )
+
+
+def test_the_empty_slot_that_she_confirms_counts_as_seen(tmp_path: Path) -> None:
+    with ModelsWorld.open(tmp_path) as world:
+        detector, _ = species_in_use(world)
+        theirs = accepted_species_model(world, detector, "SpeciesNet theirs")
+        world.service.set_comparison_model(EXPERT, None)
+        world.service.set_comparison_model(COLLEAGUE, theirs)
+        with pytest.raises(ComparisonSettingChanged):
+            world.service.set_comparison_model(EXPERT, None)
+
+
 def test_a_model_that_does_not_do_the_job_is_refused(tmp_path: Path) -> None:
     with ModelsWorld.open(tmp_path) as world:
         detector = world.detector()
