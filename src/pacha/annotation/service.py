@@ -7786,6 +7786,9 @@ class Annotation:
 
         Returns:
             Each field of the result and the data it comes from:
+            assignment: the assignment's identifier.
+            holder: the holder's identifier (A8).
+            batch_id: the identifier of the batch that batch names by its code (A7).
             batch: the batch code (C7.code, A7).
             person: the holder's display name through the people view (A8).
             kind: a.kind (C8.kind, derived).
@@ -7824,6 +7827,9 @@ class Annotation:
             answered, total = reads.progress(line)
             rows.append(
                 AssignmentRow(
+                    assignment=line.assignment,
+                    holder=line.holder,
+                    batch_id=line.batch,
                     batch=BatchCode(code),
                     person=people.display_name_of(line.holder),
                     kind=line.kind,

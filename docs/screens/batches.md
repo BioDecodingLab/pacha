@@ -33,7 +33,7 @@ The following table defines each term that this page relies on, with one example
 | difficulty class | «Fácil», «Media» or «Difícil», each one third of the difficulty scale ([D-328](../decisions.md#phase-2-requirements-september-to-november-2026)). | A difficulty of 0.8 reads «Difícil». |
 | review batch | A batch of doubtful fields that a coordinator or an expert decides (V5). Its size counts doubtful fields. | A review batch of 30 doubts, badged «Revisión». |
 | holder | A person who has an assignment of the batch. | «Pilar Rivas» under «Quién lo tiene». |
-| silent assignment | An assignment with no answer for the days that the organisation set. | «1 asignación sin responder». |
+| silent assignment | An assignment with no answer for the days that the organisation set. | «Pilar Rivas sin responder desde el 28 sep 2025». |
 | waiting act | An act whose record has no time stamp yet, so no row has changed ([D-370](../decisions.md#records-and-trust)). | «PACHA envió el cambio de MON25-1002-0003. Contará cuando tenga su sello de tiempo». |
 
 ## Where the screen lives
@@ -42,6 +42,9 @@ The row «Lotes» of the sidebar, in the group «Coordinar», opens `#/lotes`. W
 at least one open batch, the page shows the reminders and the list. With none,
 the page says that no batch exists yet. The button «Partir en lotes» opens the
 sentence, and the breadcrumb then reads «Coordinar, Lotes, Partir en lotes».
+With batches on the list, «Asignar personas» is the primary button and the
+column «Elegir» chooses the batches to give out
+([Giving batches to people](assign-batches.md)).
 
 The screen «Secuencias» opens «Lotes» in two more ways
 ([UC-52](../use-cases/UC-52.md) V3 and V6). A partition that «Secuencias» hands
@@ -59,7 +62,9 @@ The following table lists what the screen shows in each state:
 | list | One row per open batch with its figures, ten rows a page, with a search and four filters. A banner counts the batches whose summary failed to load, and another says when the reminders failed. |
 | reminder of doubtful fields (V5) | The count, and the age of the oldest field once it waited more than 3 days. «Hacer lotes de revisión» opens a review sentence by species group, which repeats the count and adds «más de 50» above 50. |
 | reminder of reopened fields (V11) | The count, the surveys and the cause. «Partir estos campos» opens the sentence on the first of those surveys. |
-| menu of a row | «Ver el avance», «Cambiar», «Borrar» and «Cancelar…», each with its icon; a complete batch offers «Ver el avance» and «Descartar las respuestas…». A greyed item says why. |
+| menu of a row | «Ver el avance», «Cambiar», «Borrar», «Cancelar…» and «Personas y respuestas», each with its icon. A complete batch offers «Ver el avance», «Descartar las respuestas…» and «Personas y respuestas», and a greyed item says why. |
+| silent assignment (UC-07 V6) | Each row names its silent people with the date, and a band above the list names the longest silence. «Reemplazar a …» on the band opens the replacement. |
+| held off the offer (UC-07 V9) | The row names the person who handed the batch back for a media problem, with their note. |
 | delete (V2) | A dialog that says how many sequences become free. |
 | cancel or free (V6, V8) | A dialog that asks what to free, what to do with the answers and why. The freeing warns of a late answer only when somebody answered within the notice days, and a review batch is cancelled whole. |
 | discard (V10) | A dialog that lists the effects and asks for a reason. |
@@ -204,7 +209,7 @@ The following table groups the operations by what the screen does with them:
 | adjust | `get_adjusted_proposal`, `get_sequence_listing` |
 | accept or leave | `accept_partition`, `get_partition_result`, `list_created_batches`, `abandon_partition` |
 | show what still waits | `list_waiting_sequences`, `get_sequence_listing` |
-| follow the batches | `list_batches_to_distribute`, `get_batch_change_result`, `list_assignments`, `get_review_reminder`, `get_reopened_fields_reminder` |
+| follow the batches | `list_batches_to_distribute`, `get_batch_change_result`, `list_assignments`, `list_open_assignments`, `get_review_reminder`, `get_reopened_fields_reminder` |
 | delete, cancel, free and discard | `delete_batch`, `cancel_batch`, `free_unanswered_sequences`, `discard_batch_answers` |
 | change a batch | `lock_partition`, `get_lock_conflict`, `get_sequence_listing`, `list_batches_after_change`, `change_batch`, `abandon_partition` |
 
@@ -246,7 +251,9 @@ the reason it gives
 | The column «Grupo de especies» reads «Varios grupos o ninguno» when the core leaves the group empty. A created review batch with no group shows its survey. | A batch whose doubts span several groups has no single group, and UC-06 main.4 asks for the survey. |
 | The dialog of a change greys «Mover secuencias» and «Sacar secuencias» for a review batch. | The core moves and takes out sequences of annotation batches only, so a review batch only splits or merges. |
 | The list has no tabs of open, complete and cancelled batches, and no state filter. | No operation lists a complete or a cancelled batch. |
-| The list omits «Seguimiento del trabajo», «Repartir lotes» and the banner of a silent assignment with its button «Reemplazar». | Those parts open the screens of UC-07 and UC-42, which other tasks build. A row still counts the assignments with no answer. |
+| The list omits «Seguimiento del trabajo». | It opens the screen of [UC-42](../use-cases/UC-42.md), which another task builds. |
+| The band of a silent assignment names the longest silence only, with no count of days. | Each row names its own silent people, and the window takes no date from the computer's clock. |
+| The band says «reemplazar a la persona», where frame 52:2737 uses a pronoun for one gender. | The words hold for people of any gender. |
 | The share of the night reads in violet above one half. | The frames draw violet at 91 % and name no threshold. |
 | The table of the list carries the title «Todos los lotes». | The shared table of the design system needs a title, which also names the table for a screen reader ([D-1106](../decisions.md#rules-of-the-code)). |
 | The menus and dialogs omit the number of answers, the sequences without an answer and the people who answered. The banner gives the counts after the act. | No operation gives those numbers before the act. |

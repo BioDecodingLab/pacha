@@ -15,6 +15,11 @@
   width: min(680px, 100%);
 }
 
+/* Frame 739:100936 draws «Asignar personas» 760 px wide. */
+.frame-dialog--wide {
+  width: min(760px, 100%);
+}
+
 .frame-dialog--table {
   width: min(880px, 100%);
 }

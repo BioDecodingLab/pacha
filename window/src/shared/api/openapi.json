@@ -3007,9 +3007,26 @@
         "additionalProperties": false,
         "description": "Holds one assignment row, an item of what list_assignments returns.",
         "properties": {
+          "assignment": {
+            "format": "uuid",
+            "title": "Assignment",
+            "type": "string"
+          },
           "batch": {
             "title": "Batch",
             "type": "string"
+          },
+          "batch_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch Id"
           },
           "escalated_from": {
             "anyOf": [
@@ -3021,6 +3038,11 @@
               }
             ],
             "title": "Escalated From"
+          },
+          "holder": {
+            "format": "uuid",
+            "title": "Holder",
+            "type": "string"
           },
           "issued_by": {
             "title": "Issued By",
@@ -3074,6 +3096,9 @@
           }
         },
         "required": [
+          "assignment",
+          "holder",
+          "batch_id",
           "batch",
           "person",
           "kind",

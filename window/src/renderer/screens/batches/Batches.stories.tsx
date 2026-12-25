@@ -34,6 +34,7 @@ import {
   done,
   must,
 } from './fixtures.ts';
+import { assignmentSummary } from '../assign-batches/fixtures.ts';
 import { FOLLOWED, FollowCore, REVIEW_PROPOSAL } from './follow-fixtures.ts';
 import { EMPTY_DRAFT, NO_FILTERS } from './partition-view.ts';
 import { CallOutcome } from '../../api/local-api.ts';
@@ -134,6 +135,11 @@ const listedCore = (): FollowCore => {
     ],
   });
   core.figures.set(must(FOLLOWED[3]).batch, { open_fields: [SPECIES] });
+  // What the silent person still lacks, which the band above the list says.
+  core.inner.answer(
+    '/annotation/list_open_assignments',
+    done([assignmentSummary(1, { assignment: uuid(12, 1), sequences_left: 2 })]),
+  );
   return core;
 };
 

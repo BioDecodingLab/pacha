@@ -1406,6 +1406,12 @@ class AssignmentProgress(FrozenModel):
 class AssignmentRow(FrozenModel):
     """Holds one assignment row, an item of what list_assignments returns."""
 
+    # The acts that start from a row, such as the discard of its holder's answers, name the
+    # assignment, its holder and its batch by identifier (UC-07 V5, UC-42 V2; D-1114). The
+    # batch is None for an escalation whose fields left no review batch, and `batch` is empty.
+    assignment: AssignmentId
+    holder: PersonId
+    batch_id: BatchId | None
     batch: BatchCode
     person: str
     kind: AssignmentKind

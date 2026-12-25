@@ -146,7 +146,11 @@
   display: flex;
   gap: 12px;
   align-items: flex-start;
-  justify-content: space-between;
+}
+
+/* The menu goes to the end, and the checkbox keeps the code beside it (frame 157:15150). */
+.batch-card__head > :last-child {
+  margin-inline-start: auto;
 }
 
 .batch-card__line {
@@ -224,7 +228,9 @@
   position: sticky;
   bottom: 16px;
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
+  gap: 12px;
 }
 
 /* The medium columns are narrow, so the cells leave less space between them (D-403). */
@@ -410,4 +416,29 @@
 /* Each choice of a change puts its note under its name (frame 578:92755). */
 .follow-change .follow-question strong {
   display: block;
+}
+
+.batch-list__choose {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+}
+
+.batch-list__choose input {
+  width: 24px;
+  height: 24px;
+  accent-color: var(--color-marca-hoja-texto);
+}
+
+/* The band of a silent assignment sets its finding in bold on a line of its own, over a smaller
+   note, so that the finding stands out (frame 52:2737). */
+.batch-list__silent strong {
+  display: block;
+  font: var(--text-cuerpo-14-negrita);
+}
+
+.batch-list__silent > span {
+  font: var(--text-etiqueta-12-regular);
 }
