@@ -30,7 +30,10 @@ import pytest
 from pacha.media.adapters import CardFolder
 from pacha.media.card_files import CardFile
 from pacha.media.readers import PHOTO_READERS
-from pacha.media.rules import find_arrival_photo, first_visit_taking_out, natural_key
+from pacha.media.rules import (
+    find_arrival_photo,
+    first_visit_taking_out,
+)
 from pacha.shared_kernel.dtos import CardVisit
 from pacha.shared_kernel.enumerations import (
     DeploymentState,
@@ -39,6 +42,9 @@ from pacha.shared_kernel.enumerations import (
     VisitAction,
 )
 from pacha.shared_kernel.identifiers import CameraId, DeploymentId, VisitId
+from pacha.shared_kernel.numbering import (
+    natural_key,
+)
 from pacha.shared_kernel.values import Interval
 from tests.conftest import PRIVATE_DATA
 from tests.support.media_world import MediaWorld, deployment_view

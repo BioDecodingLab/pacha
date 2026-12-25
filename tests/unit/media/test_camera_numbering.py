@@ -18,11 +18,13 @@ from pacha.media.rules import (
     ClockReading,
     ReadingKind,
     TimeCorrection,
-    camera_numbering,
     find_arrival_photo,
     in_camera_numbering,
-    natural_key,
     plan_times,
+)
+from pacha.shared_kernel.numbering import (
+    camera_numbering,
+    natural_key,
     wrapped_folders,
 )
 from tests.support.media_world import invented_file, local
