@@ -240,6 +240,11 @@ def test_the_report_lists_each_assignment_with_its_progress_and_people(tmp_path:
         rows = scene.world.service.list_assignments(scene.coordinator, EVERYONE)
         assert sorted(row.person for row in rows) == ["Alba", "Hugo"]
         alba = next(row for row in rows if row.person == "Alba")
+        assert (alba.assignment, alba.holder, alba.batch_id) == (
+            scene.assignment,
+            scene.holder,
+            scene.act.offer.batch,
+        )
         assert (alba.kind, alba.progress.answered, alba.progress.total) == (
             AssignmentKind.ANNOTATION,
             2,
@@ -371,13 +376,18 @@ def test_an_escalation_is_listed_with_the_review_batch_that_its_field_left(tmp_p
         scene = queue.scene
         specialist = scene.another_expert(Role.SPECIALIST)
         world.people.names[specialist] = "Sara"
-        scene.escalate_to(specialist, scene.field, time_limit=dt.timedelta(days=30))
+        escalated = scene.escalate_to(specialist, scene.field, time_limit=dt.timedelta(days=30))
         issuer = world.rows("SELECT assigned_by FROM assignment WHERE kind = 'escalation'")[0][0]
         world.people.names[PersonId(uuid.UUID(str(issuer)))] = "Irene"
         coordinator = scene.scene.person("coordinator", Role.COORDINATOR)
         rows = world.service.list_assignments(coordinator, EVERYONE)
         escalation = next(row for row in rows if row.kind is AssignmentKind.ESCALATION)
         review = next(row for row in rows if row.kind is AssignmentKind.REVIEW)
+        assert (escalation.assignment, escalation.holder, escalation.batch_id) == (
+            escalated,
+            specialist,
+            scene.offer.batch,
+        )
         assert escalation.person == "Sara"
         assert escalation.issued_by == "Irene"
         assert escalation.escalated_from == review.batch == escalation.batch

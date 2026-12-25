@@ -1,0 +1,307 @@
+/* The dialogs that give batches to people (UC-07). */
+
+.assign-batch,
+.assign-before,
+.assign-compare {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: var(--radius-field);
+}
+
+.assign-question {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.assign-question h3 {
+  margin: 0;
+  font: var(--text-etiqueta-13-seminegrita);
+}
+
+.assign-compare {
+  background: var(--color-neutros-fondo);
+}
+
+.assign-compare__note {
+  color: var(--color-neutros-tinta-2);
+  font: var(--text-etiqueta-13-regular);
+}
+
+.assign-field .assign-field__head,
+.assign-field .assign-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.assign-bar__track {
+  position: relative;
+  width: min(200px, 100%);
+  height: 8px;
+  border-radius: 999px;
+  background: var(--color-neutros-linea);
+}
+
+.assign-bar__fill {
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  border-radius: inherit;
+  background: var(--color-estados-exito-tinta);
+}
+
+.assign-bar__fill--Discard {
+  background: var(--color-estados-aviso-tinta);
+}
+
+/* The mark of the others' share, on the person's bar. */
+.assign-bar__mark {
+  position: absolute;
+  inset-block: -3px;
+  width: 2px;
+  background: var(--color-neutros-tinta);
+}
+
+.assign-meanings {
+  display: grid;
+  gap: 8px;
+}
+
+.assign-batch p,
+.assign-before p,
+.assign-meanings p,
+.assign-compare p,
+.assign-field p {
+  margin: 0;
+}
+
+.assign-people {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.assign-person {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: var(--radius-field);
+}
+
+.assign-person--named {
+  border-color: var(--color-estados-aviso-linea);
+  background: var(--color-estados-aviso);
+}
+
+.assign-person label,
+.assign-field label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+}
+
+.assign-person input[type='checkbox'],
+.assign-field input[type='radio'] {
+  width: 24px;
+  height: 24px;
+}
+
+.assign-person__details {
+  color: var(--color-neutros-tinta-2);
+  font: var(--text-etiqueta-13-regular);
+}
+
+.assign-person__limit {
+  flex-wrap: wrap;
+}
+
+.assign-person__limit input {
+  width: 6rem;
+  min-height: 32px;
+}
+
+.assign-person__refusal {
+  margin: 0;
+  color: var(--color-estados-error-tinta);
+  font-weight: 600;
+}
+
+.assign-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.assign-field p {
+  width: 100%;
+}
+
+.assign-field legend {
+  padding: 0;
+}
+
+.assign-field .assign-field__suggestion {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius-field);
+  color: var(--color-estados-exito-tinta);
+  background: var(--color-estados-exito);
+}
+
+.assign-field__suggestion svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+
+/* A test too small to judge favours neither choice, so its box takes no status colour. */
+.assign-field .assign-field__suggestion--CannotJudgeYet {
+  color: var(--color-neutros-tinta-2);
+  background: transparent;
+  border: 1px solid var(--color-neutros-linea);
+}
+
+.assign-field .assign-field__suggestion--Discard {
+  color: var(--color-estados-aviso-tinta);
+  background: var(--color-estados-aviso);
+}
+
+.assign-compare > button {
+  align-self: flex-start;
+}
+
+.assign-answers {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.assign-answers th,
+.assign-answers td {
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--color-neutros-linea);
+}
+
+/* The buttons stand under the band's text, with room for their focus ring. */
+.assign-open {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block-start: 8px;
+}
+
+.assign-holdings,
+.assign-issued {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.assign-holdings li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: var(--radius-field);
+}
+
+.assign-holdings__who {
+  display: flex;
+  flex-direction: column;
+}
+
+.assign-holdings__acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.assign-release {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.assign-stepper {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.assign-stepper input {
+  width: 6rem;
+  text-align: center;
+}
+
+.assign-batch h3,
+.assign-before h3 {
+  margin: 0;
+  color: var(--color-neutros-tinta-2);
+  font: var(--text-etiqueta-13-regular);
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.assign-needs {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.assign-before ul {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.assign-level {
+  justify-self: start;
+}
+
+.assign-person input,
+.assign-field input {
+  accent-color: var(--color-marca-hoja-texto);
+}
+
+/* The frames set the buttons at the right, under a line. */
+.assign-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.assign-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 12px;
+  padding-block-start: 12px;
+  border-block-start: 1px solid var(--color-neutros-linea);
+}
+
+/* Frame 739:100936 sets leaving at the left edge and the confirmation at the right. */
+.assign-actions--split {
+  justify-content: space-between;
+}

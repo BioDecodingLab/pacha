@@ -14872,10 +14872,22 @@ export interface components {
          * @description Holds one assignment row, an item of what list_assignments returns.
          */
         AssignmentRow: {
+            /**
+             * Assignment
+             * Format: uuid
+             */
+            assignment: string;
             /** Batch */
             batch: string;
+            /** Batch Id */
+            batch_id: string | null;
             /** Escalated From */
             escalated_from: string | null;
+            /**
+             * Holder
+             * Format: uuid
+             */
+            holder: string;
             /** Issued By */
             issued_by: string;
             /**

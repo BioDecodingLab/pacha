@@ -58,14 +58,23 @@ import {
   type SentAct,
 } from './verdicts.ts';
 import './follow.css';
+import { AssignDialog } from '../assign-batches/AssignDialog.tsx';
+import { IdleDaysDialog } from '../assign-batches/IdleDaysDialog.tsx';
+import { PeopleDialog } from '../assign-batches/PeopleDialog.tsx';
+import type { ActedAssignment } from '../assign-batches/PersonActDialog.tsx';
+import { SilentBanner } from '../assign-batches/SilentBanner.tsx';
+import { ASSIGN, IDLE, PEOPLE } from '../assign-batches/texts.ts';
+import { dayWord } from '../assign-batches/view.ts';
 
 type Schemas = components['schemas'];
 
 /** The dialog the coordinator opened, and the control to give the focus back to. */
 interface Opened {
-  readonly act: BatchActName | 'see';
+  readonly act: BatchActName | 'see' | 'people';
   readonly batch: string;
   readonly opener: HTMLElement | null;
+  /** The assignment to replace at once, when the band of a silent assignment opened 'people'. */
+  readonly replacing?: ActedAssignment;
 }
 
 export interface BatchListProps {
@@ -77,6 +86,8 @@ export interface BatchListProps {
   readonly heartbeatMs: number;
   /** What the page says between its header and the list: the verdicts and the reminders. */
   readonly notices: ReactNode;
+  /** Reads the list again, after an act on the assignments of a batch. */
+  readonly onReload: () => void;
   /** Judges an act that reached the core. */
   readonly onSent: (sent: SentAct) => Promise<undefined>;
   readonly onPartition: () => void;
@@ -100,6 +111,22 @@ export function BatchList(props: BatchListProps): ReactNode {
   }));
   const [page, setPage] = useState(1);
   const [opened, setOpened] = useState<Opened>();
+  // The batches she chose in the column «Elegir», and the dialog of the distribution that is open.
+  const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
+  const [distributing, setDistributing] = useState<'assign' | 'idle'>();
+  const [notice, setNotice] = useState<string>();
+  // A batch that left the list, or that is complete, can no longer take people.
+  const chosenRows = data.rows.filter(
+    (item) => chosen.has(item.summary.batch) && item.summary.state !== 'Complete',
+  );
+  const toggle = (batch: string): void => {
+    const next = new Set(chosen);
+    if (!next.delete(batch)) {
+      next.add(batch);
+    }
+    setChosen(next);
+    setNotice(undefined);
+  };
   const row = data.rows.find((item) => item.summary.batch === opened?.batch);
   const filtered = filterRows(data.rows, filters, data.cameras);
   const shown = pageOf(filtered, page);
@@ -140,6 +167,17 @@ export function BatchList(props: BatchListProps): ReactNode {
     };
     const common = { batch: summary, onClose: close, opener: opened.opener };
     switch (opened.act) {
+      case 'people':
+        return (
+          <PeopleDialog
+            coordinator={coordinator}
+            row={row}
+            onClose={close}
+            opener={opened.opener}
+            onChanged={props.onReload}
+            replacing={opened.replacing}
+          />
+        );
       case 'see':
         return (
           <WaitingDialog
@@ -263,12 +301,25 @@ export function BatchList(props: BatchListProps): ReactNode {
     }
   };
 
-  const partition = (
+  // The frames of UC-07 draw «Asignar personas» as the one primary action of the page.
+  const assign = (
     <Button
       variant={ButtonVariant.Primary}
-      icon={<Glyph name="plus" />}
-      onClick={props.onPartition}
+      icon={<Glyph name="user-plus" />}
+      onClick={() => {
+        if (chosenRows.length === 0) {
+          setNotice(ASSIGN.chooseFirst);
+          return;
+        }
+        setNotice(undefined);
+        setDistributing('assign');
+      }}
     >
+      {ASSIGN.open}
+    </Button>
+  );
+  const partition = (
+    <Button variant={ButtonVariant.Soft} icon={<Glyph name="plus" />} onClick={props.onPartition}>
       {LANDING.partition}
     </Button>
   );
@@ -281,9 +332,31 @@ export function BatchList(props: BatchListProps): ReactNode {
           data.rows.length,
         )}
         // The narrow frame 157:15150 floats the button over the foot of the cards.
-        {...(narrow ? {} : { actions: partition })}
+        {...(narrow
+          ? {}
+          : {
+              actions: (
+                <>
+                  {partition}
+                  {assign}
+                </>
+              ),
+            })}
       />
       {props.notices}
+      <SilentBanner
+        coordinator={coordinator}
+        rows={data.rows}
+        people={data.people}
+        onReplace={(batch, replacing, opener) => {
+          setOpened({ act: 'people', batch, opener, replacing });
+        }}
+      />
+      {notice === undefined ? null : (
+        <p role="status" className="follow-note">
+          {notice}
+        </p>
+      )}
       <div className="batch-list">
         <DataTable
           title={FOLLOW.tableTitle}
@@ -341,10 +414,22 @@ export function BatchList(props: BatchListProps): ReactNode {
                 <Glyph name="warning" />
                 {FOLLOW.attention}
               </button>
+              <button
+                type="button"
+                className="batch-list__attention"
+                onClick={() => {
+                  setDistributing('idle');
+                }}
+              >
+                <Glyph name="clock" />
+                {IDLE.open}
+              </button>
             </div>
           }
-          columns={columnsOf(data, setOpened, layout)}
-          renderCard={(item) => <BatchCard row={item} data={data} onOpen={setOpened} />}
+          columns={columnsOf(data, setOpened, layout, { chosen, toggle })}
+          renderCard={(item) => (
+            <BatchCard row={item} data={data} onOpen={setOpened} choice={{ chosen, toggle }} />
+          )}
           rows={shown.rows}
           rowKey={(item) => item.summary.batch}
           empty={<p>{FOLLOW.noMatch}</p>}
@@ -358,6 +443,9 @@ export function BatchList(props: BatchListProps): ReactNode {
                     filtered.length,
                   )}
                 </span>
+                {chosenRows.length === 0 ? null : (
+                  <span role="status">{ASSIGN.chosen(chosenRows.length)}</span>
+                )}
                 {shown.pages === 1 ? null : (
                   <Pagination page={shown.page} pageCount={shown.pages} onPageChange={setPage} />
                 )}
@@ -366,8 +454,41 @@ export function BatchList(props: BatchListProps): ReactNode {
           }
         />
       </div>
-      {narrow ? <div className="batch-list__float">{partition}</div> : null}
+      {narrow ? (
+        <div className="batch-list__float">
+          {partition}
+          {assign}
+        </div>
+      ) : null}
       {dialog()}
+      {distributing === 'assign' ? (
+        <AssignDialog
+          coordinator={coordinator}
+          rows={chosenRows}
+          data={data}
+          onClose={(givenOut) => {
+            // The batches she gave out leave the choice, or the next distribution would name
+            // people on them again. A batch that got nobody stays chosen (UC-07 main.4).
+            setChosen(new Set([...chosen].filter((batch) => !givenOut.includes(batch))));
+            // Reading again shows who now holds each batch, whether she confirmed or not.
+            setDistributing(undefined);
+            props.onReload();
+          }}
+        />
+      ) : null}
+      {distributing === 'idle' ? (
+        <IdleDaysDialog
+          coordinator={coordinator}
+          onClose={() => {
+            setDistributing(undefined);
+          }}
+          onSaved={() => {
+            setDistributing(undefined);
+            setNotice(IDLE.saved);
+            props.onReload();
+          }}
+        />
+      ) : null}
     </>
   );
 }
@@ -488,7 +609,13 @@ function Progress({
 const MOSTLY_NIGHT = 0.5;
 
 // The second line of a row's code: what the batch holds, what it waits for and its state.
-function About({ row }: { readonly row: BatchRow }): ReactNode {
+function About({
+  row,
+  people,
+}: {
+  readonly row: BatchRow;
+  readonly people: ReadonlyMap<string, string>;
+}): ReactNode {
   const { summary, figures } = row;
   // The frame draws a complete batch with its badge alone.
   if (summary.state === 'Complete') {
@@ -522,6 +649,12 @@ function About({ row }: { readonly row: BatchRow }): ReactNode {
           {FOLLOW.waitsForOthers(figures.open_fields.length)}
         </span>
       ) : null}
+      {figures.held_off === null ? null : (
+        <span className="batch-list__waits">
+          <Glyph name="warning" />
+          {ASSIGN.heldOff(namesOf([figures.held_off.person], people), figures.held_off.note)}
+        </span>
+      )}
     </>
   );
 }
@@ -560,13 +693,16 @@ function holdingOf(
   people: ReadonlyMap<string, string>,
 ): { readonly who: string; readonly state: string | null } {
   const working = assignments.filter(isWorking);
-  const silent = figures.silent_assignments.length;
+  // PACHA marks the batch with each silent person and the date of her last answer (D-519).
+  const silent = figures.silent_assignments
+    .map((each) => FOLLOW.silentSince(namesOf([each.person], people), dayWord(each.since)))
+    .join(SEPARATOR);
   const [first, ...others] = working;
   if (first === undefined) {
     if (summary.holders.length > 0) {
       return {
         who: namesOf(summary.holders, people),
-        state: silent > 0 ? FOLLOW.silent(silent) : null,
+        state: silent === '' ? null : silent,
       };
     }
     return {
@@ -582,30 +718,65 @@ function holdingOf(
   const states = alone
     ? FOLLOW.assignment(word(first.state))
     : working.map((item) => FOLLOW.ofPerson(item.person, word(item.state))).join(SEPARATOR);
-  return { who, state: silent > 0 ? `${states}${SEPARATOR}${FOLLOW.silent(silent)}` : states };
+  return { who, state: silent === '' ? states : `${states}${SEPARATOR}${silent}` };
+}
+
+// The column «Elegir» of the frames of UC-07, a little wider than its control.
+const CHOOSE_WIDTH = 76;
+
+/** The batches she chose and how she changes them. */
+interface Choice {
+  readonly chosen: ReadonlySet<string>;
+  readonly toggle: (batch: string) => void;
+}
+
+// The box of one batch; a complete batch takes nobody, so its box stays off (UC-07 main.1).
+function Choose({ row, choice }: { readonly row: BatchRow; readonly choice: Choice }): ReactNode {
+  const { batch, code, state } = row.summary;
+  return (
+    <label className="batch-list__choose">
+      <input
+        type="checkbox"
+        aria-label={ASSIGN.pick(code)}
+        checked={choice.chosen.has(batch)}
+        disabled={state === 'Complete'}
+        onChange={() => {
+          choice.toggle(batch);
+        }}
+      />
+    </label>
+  );
 }
 
 // The widths of the columns: those of frame 52:2737, and narrower ones that still hold their
 // content between 1024 and 1439 px (D-402, D-403), in the order of the columns.
 const WIDTHS = {
-  [WindowLayout.Wide]: [250, 150, 60, 120, 230, 100, 130, 160, 48],
-  [WindowLayout.Medium]: [172, 104, 40, 100, 124, 74, 98, 120, 54],
-  [WindowLayout.Narrow]: [250, 150, 60, 120, 230, 100, 130, 160, 48],
+  [WindowLayout.Wide]: [200, 150, 60, 120, 230, 100, 130, 160, 48],
+  [WindowLayout.Medium]: [140, 104, 40, 100, 124, 74, 98, 120, 54],
+  [WindowLayout.Narrow]: [200, 150, 60, 120, 230, 100, 130, 160, 48],
 } as const;
 
 function columnsOf(
   data: FollowData,
   open: (opened: Opened) => void,
   layout: WindowLayout,
+  choice: Choice,
 ): readonly DataColumn<BatchRow>[] {
   const [code, cameras, sequences, night, progress, complete, missing, holder, menu] =
     WIDTHS[layout];
   return [
     {
+      key: 'choose',
+      header: ASSIGN.column,
+      width: CHOOSE_WIDTH,
+      render: (row) => <Choose row={row} choice={choice} />,
+    },
+    {
       key: 'code',
       header: FOLLOW.columns.code,
       width: code,
-      render: (row) => stacked(<Code summary={row.summary} />, <About row={row} />),
+      render: (row) =>
+        stacked(<Code summary={row.summary} />, <About row={row} people={data.people} />),
     },
     {
       key: 'cameras',
@@ -685,10 +856,12 @@ function BatchCard({
   row,
   data,
   onOpen,
+  choice,
 }: {
   readonly row: BatchRow;
   readonly data: FollowData;
   readonly onOpen: (opened: Opened) => void;
+  readonly choice: Choice;
 }): ReactNode {
   const { summary, figures } = row;
   const { who, state } = holdingOf(row, data.people);
@@ -699,7 +872,8 @@ function BatchCard({
   return (
     <div className="batch-card">
       <div className="batch-card__head">
-        {stacked(<Code summary={summary} />, <About row={row} />)}
+        <Choose row={row} choice={choice} />
+        {stacked(<Code summary={summary} />, <About row={row} people={data.people} />)}
         <RowMenu row={row} people={data.people} onOpen={onOpen} />
       </div>
       <p className="batch-card__line">
@@ -828,6 +1002,18 @@ function RowMenu({
               </DropdownMenu.Item>
             </Fragment>
           ))}
+          <DropdownMenu.Item
+            className="menu__item batch-menu__item"
+            onSelect={() => {
+              pick('people');
+            }}
+          >
+            <Glyph name="users" />
+            <span className="batch-menu__words">
+              <span>{PEOPLE.menu}</span>
+              <span className="batch-menu__hint">{PEOPLE.menuHint}</span>
+            </span>
+          </DropdownMenu.Item>
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>

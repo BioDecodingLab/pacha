@@ -113,7 +113,7 @@ describe('the list of batches (UC-06 main.4)', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Necesitan atención' }));
 
     expect(screen.getByText('1–1 de 1 lote')).toBeInTheDocument();
-    expect(await rowOf(2)).toHaveTextContent('1 asignación sin responder');
+    expect(await rowOf(2)).toHaveTextContent('Pilar Rivas sin responder desde el 28 sep 2026');
   });
 
   it('counts as needing her a held-off batch and one with a field that stays open', async () => {

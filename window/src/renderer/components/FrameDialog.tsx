@@ -17,9 +17,9 @@ import { Glyph } from './icons.tsx';
 
 /**
  * The widths that the frames draw: 560 px for a dialog of a conversation, 600 px for most, 680 px
- * for a form and 880 px for a table.
+ * for a form, 760 px for a dialog of choices and 880 px for a table.
  */
-export type FrameWidth = 'compact' | 'narrow' | 'form' | 'table';
+export type FrameWidth = 'compact' | 'narrow' | 'form' | 'wide' | 'table';
 
 /**
  * The colour of the icon's tile: amber for an addition or a warning, blue for information,
@@ -42,6 +42,11 @@ export interface FrameDialogProps {
   readonly iconTone?: FrameIconTone | undefined;
   /** How wide the dialog is. */
   readonly width?: FrameWidth | undefined;
+  /**
+   * The control that gets the focus back when the dialog closes. A caller names it when a menu
+   * opened the dialog, since the item that held the focus then leaves the page.
+   */
+  readonly opener?: HTMLElement | null | undefined;
   /** The body: the dialog's warnings, fields and actions. */
   readonly children: ReactNode;
 }
@@ -63,9 +68,10 @@ export function FrameDialog({
   icon,
   iconTone = 'amber',
   width = 'narrow',
+  opener,
   children,
 }: FrameDialogProps): ReactNode {
-  const opener = useRef<HTMLElement | null>(null);
+  const focused = useRef<HTMLElement | null>(null);
   return (
     <Dialog.Root
       open
@@ -80,12 +86,12 @@ export function FrameDialog({
           <Dialog.Content
             className={`dialog dialog--plain frame-dialog frame-dialog--${width}`}
             onOpenAutoFocus={() => {
-              opener.current =
+              focused.current =
                 document.activeElement instanceof HTMLElement ? document.activeElement : null;
             }}
             onCloseAutoFocus={(event) => {
               event.preventDefault();
-              opener.current?.focus();
+              (opener ?? focused.current)?.focus();
             }}
           >
             <div className="frame-dialog__head">

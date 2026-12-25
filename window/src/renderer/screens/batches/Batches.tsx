@@ -275,6 +275,7 @@ function Landing({
             {reminders}
           </>
         }
+        onReload={reload}
         onSent={verdicts.follow}
         onPartition={() => {
           onPartition({});

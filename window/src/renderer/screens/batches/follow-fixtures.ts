@@ -108,6 +108,9 @@ export function assignmentOf(
   over: Partial<Schemas['AssignmentRow']> = {},
 ): Schemas['AssignmentRow'] {
   return {
+    assignment: uuid(34, 1),
+    holder: HOLDER,
+    batch_id: summary.batch,
     batch: summary.code,
     person: 'Pilar Rivas',
     kind: 'annotation',
@@ -250,9 +253,11 @@ export class FollowCore extends FakeLocalApi {
   constructor(batches: readonly Schemas['BatchSummary'][] = FOLLOWED) {
     super();
     this.batches = batches;
-    this.assignments = batches.flatMap((batch) =>
+    this.assignments = batches.flatMap((batch, place) =>
       batch.holders.map((holder, index) =>
         assignmentOf(batch, {
+          assignment: uuid(34, place * 10 + index),
+          holder,
           person: holder === HOLDER ? 'Pilar Rivas' : 'Teo Lara',
           state: index === 0 ? 'Being worked' : 'Issued',
           progress: { answered: index === 0 ? 2 : 0, total: batch.sequences },
@@ -343,9 +348,13 @@ export class FollowCore extends FakeLocalApi {
     }
     if (path === '/annotation/list_assignments') {
       const { filter } = input as OperationInput<'/annotation/list_assignments'>;
-      const asked = this.batches.find((item) => item.batch === filter.batch);
       return done(
-        this.assignments.filter((row) => filter.batch === null || row.batch === asked?.code),
+        this.assignments.filter(
+          (row) =>
+            (filter.batch === null || row.batch_id === filter.batch) &&
+            (filter.person === null || row.holder === filter.person) &&
+            (filter.state === null || row.state === filter.state),
+        ),
       );
     }
     if (path === '/annotation/get_last_batch_size') {

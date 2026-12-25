@@ -64,8 +64,7 @@ export const FOLLOW = {
   assignment: (state: string): string => `Asignación ${state}`,
   ofPerson: (person: string, state: string): string => `${person} ${state}`,
   noAnswers: 'Sin respuestas todavía',
-  silent: (count: number): string =>
-    plural(count, 'asignación sin responder', 'asignaciones sin responder'),
+  silentSince: (name: string, day: string): string => `${name} sin responder desde el ${day}`,
   missing: (what: string): string => `Faltan: ${what}`,
   sequencesShort: (count: number): string => `${String(count)} sec.`,
   unreadRows: (count: number): string =>
