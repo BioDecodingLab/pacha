@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { LocalApiProvider } from '../../api/LocalApiContext.tsx';
 import type { FakeLocalApi } from '../../api/fake-local-api.ts';
 import { CallOutcome } from '../../api/local-api.ts';
+import { renderWithAnswers } from '../../testing/render-with-answers.ts';
 import { DatasetVersions, type DatasetVersionsProps, viewerOf } from './DatasetVersions.tsx';
 import { ListPage } from './ListPage.tsx';
 import {
@@ -40,15 +41,17 @@ afterAll(() => {
   }
 });
 
-function arrange(
+async function arrange(
   api: FakeLocalApi = versionsApi(),
   props: Partial<DatasetVersionsProps> = {},
-): { api: FakeLocalApi; user: UserEvent } {
-  render(
-    <LocalApiProvider api={api}>
-      <DatasetVersions member={MEMBER} coordinator practitioner={false} {...props} />
-    </LocalApiProvider>,
-  );
+): Promise<{ api: FakeLocalApi; user: UserEvent }> {
+  await renderWithAnswers(() => {
+    render(
+      <LocalApiProvider api={api}>
+        <DatasetVersions member={MEMBER} coordinator practitioner={false} {...props} />
+      </LocalApiProvider>,
+    );
+  });
   return { api, user: userEvent.setup() };
 }
 
@@ -99,11 +102,18 @@ async function save(user: UserEvent, line: string): Promise<void> {
   await user.click(within(dialog).getByRole('button', { name: TEXTS.save }));
 }
 
-describe('the list of versions (UC-38 main, V3, E1)', () => {
-  it('shows each version with its scope, categories, test places and use', async () => {
-    arrange();
+// The walk that narrows the list types two dates and chooses from two menus. It takes about 0.7 s
+// alone, and vitest's default of 5 s cut it in each of eight runs that shared one processor. Rule 10
+// of docs/testing.md therefore gives each test of this group up to 20 s. The waits keep
+// testing-library's 1 s, and a walk that hangs still fails (D-1119).
+const WALK = { timeout: 20_000 };
 
-    const header = await screen.findByRole('rowheader', { name: /selva-2025-v1/u });
+describe('the list of versions (UC-38 main, V3, E1)', WALK, () => {
+  it('shows each version with its scope, categories, test places and use', async () => {
+    await arrange();
+
+    // The first answers that this file reads: they show at once, or the opening ended too early.
+    const header = screen.getByRole('rowheader', { name: /selva-2025-v1/u });
     const row = header.closest('tr');
     expect(row).not.toBeNull();
     const cells = within(row as HTMLElement)
@@ -117,7 +127,7 @@ describe('the list of versions (UC-38 main, V3, E1)', () => {
   });
 
   it('says what changed from the parent of the newest version', async () => {
-    arrange();
+    await arrange();
 
     const changes = await screen.findByRole('region', {
       name: 'Qué cambió de selva-2025-v1 a selva-2026-v2',
@@ -127,7 +137,7 @@ describe('the list of versions (UC-38 main, V3, E1)', () => {
   });
 
   it('opens the report of a version with its categories named and its split notes', async () => {
-    const { user } = arrange();
+    const { user } = await arrange();
 
     await user.click(await screen.findByRole('button', { name: 'Ver informe de selva-2026-v2' }));
     const report = await screen.findByRole('region', { name: 'Informe de selva-2026-v2' });
@@ -139,7 +149,7 @@ describe('the list of versions (UC-38 main, V3, E1)', () => {
   });
 
   it('shows the versions no longer in use only when asked, newest first and marked (V3)', async () => {
-    const { api, user } = arrange();
+    const { api, user } = await arrange();
     await screen.findByRole('rowheader', { name: /selva-2025-v1/u });
     expect(inputsOf(api, '/models/list_dataset_versions_no_longer_in_use')).toEqual([]);
 
@@ -156,7 +166,7 @@ describe('the list of versions (UC-38 main, V3, E1)', () => {
 
   it('lists a hidden version at its own date among those in use (V3)', async () => {
     const between = { ...OLD_VERSION, generated_on: '2026-01-15' };
-    const { user } = arrange(
+    const { user } = await arrange(
       versionsApi().answer('/models/list_dataset_versions_no_longer_in_use', {
         outcome: CallOutcome.Done,
         answer: [between],
@@ -175,7 +185,7 @@ describe('the list of versions (UC-38 main, V3, E1)', () => {
   });
 
   it('narrows the list by survey and by a whole period only', async () => {
-    const { api, user } = arrange();
+    const { api, user } = await arrange();
     await screen.findByRole('rowheader', { name: /selva-2025-v1/u });
 
     await user.type(screen.getByLabelText('Periodo desde'), '2026-01-01');
@@ -196,7 +206,7 @@ describe('the list of versions (UC-38 main, V3, E1)', () => {
   });
 
   it('filters by no period while it ends before it starts', async () => {
-    const { api, user } = arrange();
+    const { api, user } = await arrange();
     await screen.findByRole('rowheader', { name: /selva-2025-v1/u });
 
     await user.type(screen.getByLabelText('Periodo desde'), '2026-12-31');
@@ -209,7 +219,7 @@ describe('the list of versions (UC-38 main, V3, E1)', () => {
   });
 
   it('searches a version by its name', async () => {
-    const { user } = arrange();
+    const { user } = await arrange();
     await screen.findByRole('rowheader', { name: /selva-2025-v1/u });
 
     await user.type(screen.getByRole('searchbox', { name: TEXTS.search }), '2026');
@@ -222,7 +232,7 @@ describe('the list of versions (UC-38 main, V3, E1)', () => {
     [0, TEXTS.noneMatch],
     [2, TEXTS.noneInUse],
   ])('says so when nothing matches and %s versions are left out (E1)', async (leftOut, text) => {
-    arrange(
+    await arrange(
       versionsApi().answer('/models/get_dataset_version_listing', {
         outcome: CallOutcome.Done,
         answer: { versions: [], versions_left_out: leftOut },
@@ -233,7 +243,7 @@ describe('the list of versions (UC-38 main, V3, E1)', () => {
   });
 
   it('says that no version matches at all once the old ones are shown (E1, V3)', async () => {
-    const { user } = arrange();
+    const { user } = await arrange();
     await screen.findByRole('rowheader', { name: /selva-2025-v1/u });
     await user.click(screen.getByRole('button', { name: 'Mostrar las antiguas (1)' }));
     await screen.findByRole('rowheader', { name: /selva-2024-v1/u });
@@ -249,16 +259,19 @@ describe('the list of versions (UC-38 main, V3, E1)', () => {
   ])(
     'says why no version can be asked for when the fields cannot be read (coordinator %s)',
     async (coordinator, path) => {
-      arrange(versionsApi().answer(path, refusedWith(501)), { coordinator });
+      await arrange(versionsApi().answer(path, refusedWith(501)), { coordinator });
 
-      expect(await screen.findByRole('alert')).toHaveTextContent(FAILURE_TEXTS.notBuilt);
+      // The same failed read brings a second alert, on the names that the list cannot show.
+      expect(screen.getAllByRole('alert').map((alert) => alert.textContent)).toContain(
+        FAILURE_TEXTS.notBuilt,
+      );
       expect(screen.getByRole('button', { name: TEXTS.generate })).toBeDisabled();
     },
   );
 
   it('words a refusal of the role and lets the person try again', async () => {
     const api = versionsApi().answer('/models/get_dataset_version_listing', refusedWith(403));
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     expect(await screen.findByRole('alert')).toHaveTextContent(FAILURE_TEXTS.role);
 
     api.answer('/models/get_dataset_version_listing', {
@@ -270,8 +283,8 @@ describe('the list of versions (UC-38 main, V3, E1)', () => {
     expect(await screen.findByRole('rowheader', { name: /selva-2025-v1/u })).toBeVisible();
   });
 
-  it('asks a person to identify herself and reads nothing', () => {
-    const { api } = arrange(versionsApi(), { member: undefined });
+  it('asks a person to identify herself and reads nothing', async () => {
+    const { api } = await arrange(versionsApi(), { member: undefined });
 
     expect(screen.getByText(TEXTS.noMember)).toBeVisible();
     expect(api.calls).toEqual([]);
@@ -280,7 +293,7 @@ describe('the list of versions (UC-38 main, V3, E1)', () => {
 
 describe('the sentence and the preview (UC-08 main 1 and 2)', () => {
   it('keeps the sentence and says what it lacks until a scope is chosen', async () => {
-    const { api, user } = arrange();
+    const { api, user } = await arrange();
     await screen.findByRole('rowheader', { name: /selva-2025-v1/u });
 
     await user.click(screen.getByRole('button', { name: TEXTS.generate }));
@@ -291,7 +304,7 @@ describe('the sentence and the preview (UC-08 main 1 and 2)', () => {
   });
 
   it('asks the coordination its own reads and names categories, fields and stations', async () => {
-    const { api, user } = arrange();
+    const { api, user } = await arrange();
 
     await openPreview(user);
 
@@ -317,7 +330,7 @@ describe('the sentence and the preview (UC-08 main 1 and 2)', () => {
   });
 
   it('asks an ML practitioner her own reads and numbers the stations', async () => {
-    const { api, user } = arrange(versionsApi(), { coordinator: false });
+    const { api, user } = await arrange(versionsApi(), { coordinator: false });
 
     await openPreview(user);
 
@@ -337,7 +350,7 @@ describe('the sentence and the preview (UC-08 main 1 and 2)', () => {
   });
 
   it('shows how PACHA drew the stations on request', async () => {
-    const { user } = arrange();
+    const { user } = await arrange();
     await openPreview(user);
     expect(screen.queryByRole('dialog')).toBeNull();
 
@@ -369,7 +382,7 @@ describe('the sentence and the preview (UC-08 main 1 and 2)', () => {
   });
 
   it('lists near-identical media and the warning of no agreement (E4, E5)', async () => {
-    const { user } = arrange(
+    const { user } = await arrange(
       versionsApi().answer('/models/get_dataset_preview', {
         outcome: CallOutcome.Done,
         answer: {
@@ -396,7 +409,7 @@ describe('the sentence and the preview (UC-08 main 1 and 2)', () => {
   ] as const)(
     'says why nothing can be trained on for %s and forbids saving (E1)',
     async (reason, words) => {
-      const { user } = arrange(
+      const { user } = await arrange(
         versionsApi().answer('/models/get_dataset_preview', {
           outcome: CallOutcome.Done,
           answer: { ...PREVIEW, categories: [], nothing_to_train_on: reason },
@@ -412,7 +425,7 @@ describe('the sentence and the preview (UC-08 main 1 and 2)', () => {
   );
 
   it('forbids saving a preview that holds no category', async () => {
-    const { user } = arrange(
+    const { user } = await arrange(
       versionsApi().answer('/models/get_dataset_preview', {
         outcome: CallOutcome.Done,
         answer: { ...PREVIEW, categories: [] },
@@ -427,7 +440,7 @@ describe('the sentence and the preview (UC-08 main 1 and 2)', () => {
 
   it('words a preview that fails and reads it again on request', async () => {
     const api = versionsApi().answer('/models/get_dataset_preview', refusedWith(501));
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     await chooseSurvey(user);
     await user.click(screen.getByRole('button', { name: TEXTS.generate }));
     expect(await screen.findByRole('alert')).toHaveTextContent(FAILURE_TEXTS.notBuilt);
@@ -453,7 +466,7 @@ function first(elements: readonly HTMLElement[]): HTMLElement {
 
 describe('the fixes of the preview (UC-08 V2, E2, E7)', () => {
   it('sends the confirmed proposals and draws the preview again (V2)', async () => {
-    const { api, user } = arrange();
+    const { api, user } = await arrange();
     await openPreview(user);
 
     await user.click(await screen.findByRole('button', { name: TEXTS.review }));
@@ -475,7 +488,7 @@ describe('the fixes of the preview (UC-08 V2, E2, E7)', () => {
   });
 
   it('asks for a whole number before it caps the larger categories (V2)', async () => {
-    const { api, user } = arrange();
+    const { api, user } = await arrange();
     await openPreview(user);
     await user.click(await screen.findByRole('button', { name: TEXTS.adjust }));
     await user.click(first(screen.getAllByRole('radio', { name: new RegExp(TEXTS.cap, 'u') })));
@@ -495,7 +508,7 @@ describe('the fixes of the preview (UC-08 V2, E2, E7)', () => {
   });
 
   it('shows the earlier cap of a category and takes it back when left as it is', async () => {
-    const { api, user } = arrange();
+    const { api, user } = await arrange();
     await openPreview(user);
     const reopen = async (): Promise<void> => {
       await user.click(await screen.findByRole('button', { name: TEXTS.adjust }));
@@ -518,7 +531,7 @@ describe('the fixes of the preview (UC-08 V2, E2, E7)', () => {
   });
 
   it('proposes no more for a category that she capped (V2)', async () => {
-    const { user } = arrange();
+    const { user } = await arrange();
     await openPreview(user);
     await user.click(await screen.findByRole('button', { name: TEXTS.review }));
     await user.click(screen.getByRole('radio', { name: new RegExp(TEXTS.cap, 'u') }));
@@ -531,7 +544,7 @@ describe('the fixes of the preview (UC-08 V2, E2, E7)', () => {
   });
 
   it('keeps a category with no test place, or drops it, naming its stations (E2)', async () => {
-    const { api, user } = arrange();
+    const { api, user } = await arrange();
     await openPreview(user);
     await user.click(screen.getByRole('button', { name: 'Revisar las categorías' }));
     const dialog = screen.getByRole('dialog', { name: TEXTS.noPlaceTitle });
@@ -548,7 +561,7 @@ describe('the fixes of the preview (UC-08 V2, E2, E7)', () => {
   });
 
   it('keeps an earlier decision when she confirms a proposal (V2, E2)', async () => {
-    const { api, user } = arrange();
+    const { api, user } = await arrange();
     await openPreview(user);
     await user.click(screen.getByRole('button', { name: 'Revisar las categorías' }));
     await user.click(screen.getByRole('radio', { name: new RegExp(TEXTS.drop, 'u') }));
@@ -573,7 +586,7 @@ describe('the fixes of the preview (UC-08 V2, E2, E7)', () => {
   it('counts the other proposals beyond the first (V2)', async () => {
     const [first] = PROPOSALS;
     const second = { ...first, category: { field: IDS.species, value: IDS.oncilla } };
-    const { user } = arrange(
+    const { user } = await arrange(
       versionsApi().answer('/models/list_category_proposals', {
         outcome: CallOutcome.Done,
         answer: [...PROPOSALS, second] as never,
@@ -585,7 +598,7 @@ describe('the fixes of the preview (UC-08 V2, E2, E7)', () => {
   });
 
   it('words a failed read of the proposals instead of a preview without them (V2)', async () => {
-    const { user } = arrange(
+    const { user } = await arrange(
       versionsApi().answer('/models/list_category_proposals', refusedWith(503)),
     );
     await chooseSurvey(user);
@@ -597,7 +610,7 @@ describe('the fixes of the preview (UC-08 V2, E2, E7)', () => {
   });
 
   it('asks for a whole number above zero to cap the categories (V2)', async () => {
-    const { user } = arrange();
+    const { user } = await arrange();
     await openPreview(user);
     await user.click(await screen.findByRole('button', { name: TEXTS.review }));
     await user.click(screen.getByRole('radio', { name: new RegExp(TEXTS.cap, 'u') }));
@@ -609,7 +622,7 @@ describe('the fixes of the preview (UC-08 V2, E2, E7)', () => {
   });
 
   it('keeps the category and sends no decision for it (E2)', async () => {
-    const { api, user } = arrange();
+    const { api, user } = await arrange();
     await openPreview(user);
     await user.click(screen.getByRole('button', { name: 'Revisar las categorías' }));
 
@@ -620,7 +633,7 @@ describe('the fixes of the preview (UC-08 V2, E2, E7)', () => {
   });
 
   it('says how many draws failed when none passes (E7)', async () => {
-    const { user } = arrange(
+    const { user } = await arrange(
       versionsApi().answer('/models/get_dataset_preview', {
         outcome: CallOutcome.Done,
         answer: {
@@ -649,7 +662,7 @@ describe('a page whose names are still being read', () => {
   it('keeps back the report and the changes of the list', async () => {
     const api = versionsApi();
     const release = holdValues(api);
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
 
     await user.click(await screen.findByRole('button', { name: 'Ver informe de selva-2026-v2' }));
 
@@ -662,7 +675,7 @@ describe('a page whose names are still being read', () => {
   });
 
   it('keeps back the preview', async () => {
-    const { api, user } = arrange();
+    const { api, user } = await arrange();
     await chooseSurvey(user);
     const release = holdValues(api);
 
@@ -681,7 +694,7 @@ describe('a page whose names are still being read', () => {
   });
 
   it('keeps back the details of the saved version', async () => {
-    const { api, user } = arrange();
+    const { api, user } = await arrange();
     await openPreview(user);
     const release = holdValues(api);
 
@@ -707,7 +720,9 @@ describe('what the screen says when something is missing', () => {
     });
 
   it('says that the split sets no station apart and fails its share (E3)', async () => {
-    const { user } = arrange(previewWith({ split: { ...PREVIEW.split, held_back_stations: [] } }));
+    const { user } = await arrange(
+      previewWith({ split: { ...PREVIEW.split, held_back_stations: [] } }),
+    );
 
     await openPreview(user);
 
@@ -715,7 +730,7 @@ describe('what the screen says when something is missing', () => {
   });
 
   it('says that too few test places miss the minimum', async () => {
-    const { user } = arrange(
+    const { user } = await arrange(
       previewWith({
         failed_checks: [{ check: 'MinimumHeldBackStations', station: null, test_share: null }],
       }),
@@ -727,7 +742,7 @@ describe('what the screen says when something is missing', () => {
   });
 
   it('counts the photos of people and compares categories only when there are two', async () => {
-    const { user } = arrange(previewWith({ categories: PREVIEW.categories.slice(0, 1) }));
+    const { user } = await arrange(previewWith({ categories: PREVIEW.categories.slice(0, 1) }));
     await chooseSurvey(user);
 
     await user.click(screen.getByRole('button', { name: TEXTS.generate }));
@@ -737,7 +752,7 @@ describe('what the screen says when something is missing', () => {
   });
 
   it('asks for no proposals when no category is thin', async () => {
-    const { api, user } = arrange(
+    const { api, user } = await arrange(
       previewWith({
         categories: PREVIEW.categories.map((found) => ({ ...found, warnings: [] })),
       }),
@@ -749,7 +764,7 @@ describe('what the screen says when something is missing', () => {
   });
 
   it('words a saved version that has no groups, draw, agreement or exclusions', async () => {
-    const { user } = arrange(
+    const { user } = await arrange(
       versionsApi().answer('/models/get_last_dataset_version', {
         outcome: CallOutcome.Done,
         answer: {
@@ -780,7 +795,7 @@ describe('what the screen says when something is missing', () => {
   });
 
   it('says that a version without a new place has no test there, and counts its frames', async () => {
-    const { user } = arrange(
+    const { user } = await arrange(
       versionsApi().answer('/models/get_last_dataset_version', {
         outcome: CallOutcome.Done,
         answer: { ...SAVED, no_test_at_new_place: true, frames_per_second: 2 },
@@ -796,7 +811,7 @@ describe('what the screen says when something is missing', () => {
   });
 
   it('forgets the decisions of a scope when the scope changes', async () => {
-    const { api, user } = arrange();
+    const { api, user } = await arrange();
     await openPreview(user);
     await user.click(screen.getByRole('button', { name: 'Revisar las categorías' }));
     await user.click(first(screen.getAllByRole('radio', { name: new RegExp(TEXTS.drop, 'u') })));
@@ -831,7 +846,7 @@ describe('what the screen says when something is missing', () => {
 
 describe('saving, abandoning and exporting (UC-08 main 4 and 5, E3, V3, V5)', () => {
   it('saves the version under a new line and shows it with its export', async () => {
-    const { api, user } = arrange(versionsApi(), { signature: 'Nora Salcedo, coordinación' });
+    const { api, user } = await arrange(versionsApi(), { signature: 'Nora Salcedo, coordinación' });
     await openPreview(user);
 
     await save(user, ' selva-2026 ');
@@ -863,7 +878,7 @@ describe('saving, abandoning and exporting (UC-08 main 4 and 5, E3, V3, V5)', ()
   });
 
   it('warns of no fair split and confirms it with the save (E3)', async () => {
-    const { api, user } = arrange(
+    const { api, user } = await arrange(
       versionsApi().answer('/models/get_dataset_preview', {
         outcome: CallOutcome.Done,
         answer: {
@@ -895,7 +910,7 @@ describe('saving, abandoning and exporting (UC-08 main 4 and 5, E3, V3, V5)', ()
       const result = call(path, input);
       return path === '/models/generate_dataset_version' ? new Promise(() => undefined) : result;
     };
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     await openPreview(user);
     await save(user, 'selva-2026');
 
@@ -905,7 +920,7 @@ describe('saving, abandoning and exporting (UC-08 main 4 and 5, E3, V3, V5)', ()
   });
 
   it('asks for a line name and reports one that is taken', async () => {
-    const { api, user } = arrange(
+    const { api, user } = await arrange(
       versionsApi().answer(
         '/models/generate_dataset_version',
         refusedWith(409, { exception: 'LineNameTaken' }),
@@ -924,7 +939,7 @@ describe('saving, abandoning and exporting (UC-08 main 4 and 5, E3, V3, V5)', ()
   });
 
   it('forgets the taken name when the dialog opens again', async () => {
-    const { user } = arrange(
+    const { user } = await arrange(
       versionsApi().answer(
         '/models/generate_dataset_version',
         refusedWith(409, { exception: 'LineNameTaken' }),
@@ -941,7 +956,7 @@ describe('saving, abandoning and exporting (UC-08 main 4 and 5, E3, V3, V5)', ()
   });
 
   it('words another conflict above the preview, not as a taken name', async () => {
-    const { user } = arrange(
+    const { user } = await arrange(
       versionsApi().answer(
         '/models/generate_dataset_version',
         refusedWith(409, { exception: 'Another' }),
@@ -962,7 +977,7 @@ describe('saving, abandoning and exporting (UC-08 main 4 and 5, E3, V3, V5)', ()
       const result = call(path, input);
       return path === '/models/get_dataset_export' ? new Promise(() => undefined) : result;
     };
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     await openPreview(user);
     await save(user, 'selva-2026');
     const exportButton = await screen.findByRole('button', { name: TEXTS.exportButton });
@@ -974,7 +989,7 @@ describe('saving, abandoning and exporting (UC-08 main 4 and 5, E3, V3, V5)', ()
   });
 
   it('closes the dialog and words any other refusal of the save', async () => {
-    const { user } = arrange(
+    const { user } = await arrange(
       versionsApi().answer('/models/generate_dataset_version', refusedWith(503)),
     );
     await openPreview(user);
@@ -986,7 +1001,7 @@ describe('saving, abandoning and exporting (UC-08 main 4 and 5, E3, V3, V5)', ()
   });
 
   it('abandons the version, saying that none was saved (V3)', async () => {
-    const { api, user } = arrange();
+    const { api, user } = await arrange();
     await openPreview(user);
 
     await user.click(screen.getByRole('button', { name: TEXTS.abandon }));
@@ -1000,7 +1015,7 @@ describe('saving, abandoning and exporting (UC-08 main 4 and 5, E3, V3, V5)', ()
   });
 
   it('keeps the preview when the abandon fails', async () => {
-    const { user } = arrange(
+    const { user } = await arrange(
       versionsApi().answer('/models/abandon_dataset_version', refusedWith(503)),
     );
     await openPreview(user);
@@ -1012,7 +1027,9 @@ describe('saving, abandoning and exporting (UC-08 main 4 and 5, E3, V3, V5)', ()
   });
 
   it('words a failed export under the report (V5)', async () => {
-    const { user } = arrange(versionsApi().answer('/models/get_dataset_export', refusedWith(404)));
+    const { user } = await arrange(
+      versionsApi().answer('/models/get_dataset_export', refusedWith(404)),
+    );
     await user.click(await screen.findByRole('button', { name: 'Ver informe de selva-2025-v1' }));
 
     await user.click(await screen.findByRole('button', { name: TEXTS.exportButton }));
@@ -1038,7 +1055,7 @@ async function tick(user: UserEvent, menu: string, item: string): Promise<void> 
 
 describe('the sentence (UC-08 main 1)', () => {
   it('sends a deployment, several fields, a period and the evidence level', async () => {
-    const { api, user } = arrange();
+    const { api, user } = await arrange();
 
     await tick(user, TEXTS.deployments, 'RIV02_R1');
     await tick(user, 'Especie · 1', 'Comportamiento');
@@ -1091,7 +1108,7 @@ describe('the sentence (UC-08 main 1)', () => {
   });
 
   it('offers an ML practitioner no deployment, which she cannot read', async () => {
-    arrange(versionsApi(), { coordinator: false, practitioner: true });
+    await arrange(versionsApi(), { coordinator: false, practitioner: true });
 
     await screen.findByRole('button', { name: 'Especie · 1' });
 
@@ -1101,7 +1118,7 @@ describe('the sentence (UC-08 main 1)', () => {
 
 describe('the facts of the list (UC-38 main 2, V3)', () => {
   it('gives each row its author, date and target field, and counts the hidden', async () => {
-    const { user } = arrange();
+    const { user } = await arrange();
 
     const header = await screen.findByRole('rowheader', { name: /selva-2025-v1/u });
 
@@ -1115,7 +1132,7 @@ describe('the facts of the list (UC-38 main 2, V3)', () => {
 
   it('compares the newest version that has a parent with that parent', async () => {
     const newer = { ...FIRST_VERSION, version: IDS.saved, name: 'selva-2027-v1' };
-    arrange(
+    await arrange(
       versionsApi().answer('/models/get_dataset_version_listing', {
         outcome: CallOutcome.Done,
         answer: { versions: [newer, SECOND_VERSION, FIRST_VERSION], versions_left_out: 0 },
@@ -1137,7 +1154,7 @@ describe('the facts of the list (UC-38 main 2, V3)', () => {
       ...SECOND_VERSION.changes_from_parent,
       answers_used: 4000,
     };
-    arrange(
+    await arrange(
       versionsApi().answer('/models/get_dataset_version_listing', {
         outcome: CallOutcome.Done,
         answer: {
@@ -1165,7 +1182,7 @@ describe('the facts of the list (UC-38 main 2, V3)', () => {
   });
 
   it('words a version with no test place', async () => {
-    arrange(
+    await arrange(
       versionsApi().answer('/models/get_dataset_version_listing', {
         outcome: CallOutcome.Done,
         answer: { versions: [OLD_VERSION], versions_left_out: 0 },
@@ -1180,7 +1197,7 @@ describe('the facts of the list (UC-38 main 2, V3)', () => {
 
 describe('the figures of the preview (UC-08 main 2)', () => {
   it('gives each category its counts, test stations and night', async () => {
-    const { user } = arrange();
+    const { user } = await arrange();
     await openPreview(user);
 
     const row = (await screen.findByRole('rowheader', { name: /Margay/u })).closest('tr');
@@ -1203,7 +1220,7 @@ describe('the figures of the preview (UC-08 main 2)', () => {
   });
 
   it('gives the figures of the whole scope under the table', async () => {
-    const { user } = arrange();
+    const { user } = await arrange();
     await openPreview(user);
 
     const page = document.body.textContent;
@@ -1235,7 +1252,7 @@ describe('the figures of the preview (UC-08 main 2)', () => {
   });
 
   it('reads the values of each carried field', async () => {
-    const { api, user } = arrange();
+    const { api, user } = await arrange();
 
     await openPreview(user);
 
@@ -1251,7 +1268,7 @@ describe('the figures of the preview (UC-08 main 2)', () => {
     const api = previewing({
       detectors: [detector, { ...detector, detector: IDS.saved, sequences_drawn: 1 }],
     });
-    const { user } = arrange(api, { coordinator: false, practitioner: true });
+    const { user } = await arrange(api, { coordinator: false, practitioner: true });
 
     await openPreview(user);
 
@@ -1262,7 +1279,7 @@ describe('the figures of the preview (UC-08 main 2)', () => {
   });
 
   it('asks a coordinator for no model, which her role cannot list', async () => {
-    const { api, user } = arrange();
+    const { api, user } = await arrange();
 
     await openPreview(user);
 
@@ -1275,7 +1292,7 @@ describe('the figures of the preview (UC-08 main 2)', () => {
     [403, false],
   ])('blames a failed read of names with status %i: %s', async (status, failed) => {
     const api = versionsApi().answer('/annotation/get_observation_field', refusedWith(status));
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
 
     await openPreview(user);
 
@@ -1290,7 +1307,7 @@ describe('the figures of the preview (UC-08 main 2)', () => {
     // The core lists every medium of the grouped stations, however few of them match.
     const stations = IDS.stations.slice(0, 2);
     const group = { media: everyMedium(1240), stations, tracks: 140 };
-    const { user } = arrange(previewing({ near_identical_groups: [group] }));
+    const { user } = await arrange(previewing({ near_identical_groups: [group] }));
 
     await openPreview(user);
 
@@ -1305,7 +1322,7 @@ describe('the figures of the preview (UC-08 main 2)', () => {
     [[], undefined],
   ])('words the crops of each track when they are %j', async (crops, sentence) => {
     const figures = { ...PREVIEW.box_figures, crops_per_track: crops };
-    const { user } = arrange(previewing({ box_figures: figures }));
+    const { user } = await arrange(previewing({ box_figures: figures }));
 
     await openPreview(user);
 
@@ -1324,7 +1341,7 @@ describe('the figures of the preview (UC-08 main 2)', () => {
         minimum_stations: 3,
       },
     });
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
 
     await openPreview(user);
 
@@ -1334,7 +1351,7 @@ describe('the figures of the preview (UC-08 main 2)', () => {
 
 describe('the decisions on categories (UC-08 main 4, V2)', () => {
   it('shows what PACHA knows of a thin category and returns the focus on «Volver»', async () => {
-    const { user } = arrange();
+    const { user } = await arrange();
     await openPreview(user);
     const review = await screen.findByRole('button', { name: TEXTS.review });
 
@@ -1350,7 +1367,7 @@ describe('the decisions on categories (UC-08 main 4, V2)', () => {
   });
 
   it('asks for one cap for the whole version (Q17)', async () => {
-    const { api, user } = arrange();
+    const { api, user } = await arrange();
     await openPreview(user);
     await user.click(await screen.findByRole('button', { name: TEXTS.adjust }));
     const [tapir, margay] = screen.getAllByRole('radio', { name: new RegExp(TEXTS.cap, 'u') }) as [
@@ -1386,7 +1403,7 @@ describe('the decisions on categories (UC-08 main 4, V2)', () => {
           })
         : result;
     }) as typeof api.call;
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     await openPreview(user);
     await user.click(screen.getByRole('button', { name: 'Revisar las categorías' }));
     await user.click(screen.getByRole('radio', { name: new RegExp(TEXTS.drop, 'u') }));
@@ -1418,7 +1435,7 @@ describe('the decisions on categories (UC-08 main 4, V2)', () => {
           })
         : result;
     }) as typeof api.call;
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     await openPreview(user);
     await user.click(screen.getByRole('button', { name: 'Revisar las categorías' }));
     await user.click(screen.getByRole('radio', { name: new RegExp(TEXTS.drop, 'u') }));
@@ -1455,7 +1472,7 @@ describe('the saved version and its export (UC-08 main 5, V5)', () => {
     });
 
   it('shows the figures, groups and exclusions of the version', async () => {
-    const { user } = arrange(answering());
+    const { user } = await arrange(answering());
     await openPreview(user);
 
     await save(user, 'selva-2026');
@@ -1483,7 +1500,7 @@ describe('the saved version and its export (UC-08 main 5, V5)', () => {
   });
 
   it('reads an ML practitioner the rank of each category', async () => {
-    const { user } = arrange(answering(), { coordinator: false, practitioner: true });
+    const { user } = await arrange(answering(), { coordinator: false, practitioner: true });
     await openPreview(user);
 
     await save(user, 'selva-2026');
@@ -1505,7 +1522,7 @@ describe('the saved version and its export (UC-08 main 5, V5)', () => {
         dropped_fields: [IDS.behaviour, IDS.saved],
       },
     });
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     await openPreview(user);
     await save(user, 'selva-2026');
 
@@ -1595,7 +1612,7 @@ async function applyChoices(user: UserEvent, categories: number): Promise<void> 
 describe('merges with a core that applies the decisions (UC-08 V2.1)', () => {
   it('merges a capped species, keeps the cap and gives it back with the merge', async () => {
     const api = applyingDecisions();
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     await openPreview(user);
 
     await choose(user, 'Tigrillo', TEXTS.cap);
@@ -1630,7 +1647,7 @@ describe('merges with a core that applies the decisions (UC-08 V2.1)', () => {
 
   it('shows a passed cap on the coarser category, where she changes and removes it', async () => {
     const api = applyingDecisions();
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     await openPreview(user);
     await choose(user, 'Tigrillo', TEXTS.cap);
     await user.type(screen.getByRole('textbox', { name: TEXTS.capLabel }), '500');
@@ -1668,7 +1685,7 @@ describe('merges with a core that applies the decisions (UC-08 V2.1)', () => {
         },
       ],
     });
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     await openPreview(user);
     await choose(user, 'Tigrillo', TEXTS.cap);
     await user.type(screen.getByRole('textbox', { name: TEXTS.capLabel }), '500');
@@ -1699,7 +1716,7 @@ describe('merges with a core that applies the decisions (UC-08 V2.1)', () => {
 
   it('merges a dropped species that comes back after its genus was merged', async () => {
     const api = applyingDecisions();
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     await openPreview(user);
 
     await choose(user, 'Tigrillo', TEXTS.drop);
@@ -1718,7 +1735,7 @@ describe('merges with a core that applies the decisions (UC-08 V2.1)', () => {
   });
 
   it('keeps an earlier cap when she keeps a category in the dialog of E2', async () => {
-    const { api, user } = arrange();
+    const { api, user } = await arrange();
     await openPreview(user);
     await choose(user, 'Pava andina', TEXTS.cap);
     await user.type(screen.getByRole('textbox', { name: TEXTS.capLabel }), '200');
@@ -1744,7 +1761,7 @@ describe('what a page says when a read of names fails (D-955)', () => {
   ] as const;
 
   it('warns on the list that the fields are unread', async () => {
-    arrange(versionsApi().answer('/annotation/list_observation_fields', refusedWith(503)));
+    await arrange(versionsApi().answer('/annotation/list_observation_fields', refusedWith(503)));
 
     expect(await screen.findByText(TEXTS.unreadNames, { exact: false })).toBeVisible();
   });
@@ -1759,7 +1776,7 @@ describe('what a page says when a read of names fails (D-955)', () => {
       saved ||= asked === '/models/generate_dataset_version';
       return saved && asked === path ? failing.call(asked, input) : call(asked, input);
     };
-    const { user } = arrange(api, roles);
+    const { user } = await arrange(api, roles);
     await openPreview(user);
 
     await save(user, 'selva-2026');
@@ -1770,7 +1787,7 @@ describe('what a page says when a read of names fails (D-955)', () => {
 
   it('warns that the deployments are unread and keeps surveys usable (UC-08 main 1)', async () => {
     const api = versionsApi().answer('/field_register/list_deployments', refusedWith(503));
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
 
     expect(await screen.findByText(TEXTS.unreadDeployments, { exact: false })).toBeVisible();
     expect(screen.queryByRole('button', { name: TEXTS.deployments })).toBeNull();
@@ -1789,7 +1806,7 @@ describe('what a page says when a read of names fails (D-955)', () => {
           dropped_fields: [IDS.behaviour],
         },
       });
-    const { user } = arrange(api);
+    const { user } = await arrange(api);
     await user.click(
       await screen.findByRole('button', { name: `${TEXTS.showReport} ${SECOND_VERSION.name}` }),
     );
@@ -1807,7 +1824,7 @@ describe('the figures of the list and of a saved version', () => {
       deployments: ['a', 'b'],
       period: { start: '2026-02-01', end: '2026-06-30' },
     };
-    arrange(
+    await arrange(
       versionsApi().answer('/models/get_dataset_version_listing', {
         outcome: CallOutcome.Done,
         answer: { versions: [{ ...SECOND_VERSION, scope }], versions_left_out: 0 },
@@ -1822,7 +1839,7 @@ describe('the figures of the list and of a saved version', () => {
   });
 
   it('writes the categories and a second target field’s α as neutral facts', async () => {
-    const { user } = arrange(
+    const { user } = await arrange(
       versionsApi().answer('/models/get_last_dataset_version', {
         outcome: CallOutcome.Done,
         answer: {
