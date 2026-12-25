@@ -39,11 +39,14 @@ export interface StartToAnnotateProps extends Pick<TakeABatchProps, 'settleMs' |
  * Gives the batch that the canvas needs for its trail and its paws.
  *
  * @param assignment - The assignment that the person starts on.
- * @returns The batch's code and size, or undefined when the core left either unknown.
+ * @returns The batch's code, size and bytes of media, or undefined when the core left the code or
+ *   the size unknown.
  */
 export function batchOf(assignment: Assignment): BatchOfAssignment | undefined {
   const { code, sequence_count: size } = assignment;
-  return code === null || size === null ? undefined : { code, size };
+  return code === null || size === null
+    ? undefined
+    : { code, size, mediaSize: assignment.media_size ?? undefined };
 }
 
 interface CanvasProps {
@@ -51,13 +54,22 @@ interface CanvasProps {
   readonly assignment: Assignment;
   readonly onTakeAnother: () => void;
   readonly onHandBack: (open: OpenWork) => void;
+  readonly onContinue: (other: Assignment) => void;
+  readonly handingBack: boolean;
 }
 
 // The canvas takes the focus when it replaces the page, because the button that the person
 // pressed leaves with the page and the focus would fall to the top of the window. Her letter keys
 // then work at once, and her next Tab reaches the first control (WCAG 2.2, criterion 2.4.3).
 // The wrapper draws no box, so the canvas keeps the height that the frame gives it.
-function Canvas({ annotator, assignment, onTakeAnother, onHandBack }: CanvasProps): ReactNode {
+function Canvas({
+  annotator,
+  assignment,
+  onTakeAnother,
+  onHandBack,
+  onContinue,
+  handingBack,
+}: CanvasProps): ReactNode {
   const wrapper = useRef<HTMLDivElement>(null);
   useEffect(() => {
     wrapper.current?.querySelector<HTMLElement>(`[aria-label="${TEXTS.screenLabel}"]`)?.focus();
@@ -70,6 +82,8 @@ function Canvas({ annotator, assignment, onTakeAnother, onHandBack }: CanvasProp
         batch={batchOf(assignment)}
         onTakeAnother={onTakeAnother}
         onHandBack={onHandBack}
+        onContinue={onContinue}
+        handingBack={handingBack}
       />
     </div>
   );
@@ -116,12 +130,16 @@ export function StartToAnnotate({ resume = false, ...waits }: StartToAnnotatePro
     return (
       <>
         <Canvas
+          // Another batch is another canvas, so nothing of the first one stays on it.
+          key={started.assignment}
           annotator={person}
           assignment={started}
           onTakeAnother={() => {
             setStarted(undefined);
           }}
           onHandBack={setLeaving}
+          onContinue={setStarted}
+          handingBack={leaving !== undefined}
         />
         {leaving === undefined ? null : (
           <HandBackDialog

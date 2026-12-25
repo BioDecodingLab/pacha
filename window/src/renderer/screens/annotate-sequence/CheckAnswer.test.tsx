@@ -8,6 +8,7 @@ import { screenId } from '../../shell/navigation.ts';
 import { RouteTable, ScreenGroup } from '../../shell/routes.tsx';
 import { AnnotateSequence, type AnnotateSequenceProps } from './AnnotateSequence.tsx';
 import { ANSWER_TEXTS } from './answer-texts.ts';
+import { DOUBT_TEXTS } from './changes-texts.ts';
 import {
   ANNOTATOR,
   ASSIGNMENT,
@@ -145,7 +146,7 @@ describe('a field without an answer blocks the save and is named (UC-02 E8)', ()
 
       const notice = await screen.findByRole('alert');
       expect(notice).toHaveTextContent(
-        'Falta responder «Qué hace» y «Sexo». Elige un valor o «No se ve»: todavía no se guardó nada.',
+        'Falta responder «Qué hace» y «Sexo». Elige un valor, «No se ve» o marca una duda: todavía no se guardó nada.',
       );
       expect(notice.closest('.annotate-canvas__notice')).not.toBeNull();
       expect(callsTo(core, CHECK)).toHaveLength(1);
@@ -218,7 +219,7 @@ describe('a field without an answer blocks the save and is named (UC-02 E8)', ()
   );
 
   it(
-    'keeps the band and her answer when she presses the key D while «Duda» waits',
+    'keeps the band and her answer when she opens «Duda» with the key D and cancels it',
     async () => {
       const core = arrange();
       core.answer(CHECK, {
@@ -230,10 +231,10 @@ describe('a field without an answer blocks the save and is named (UC-02 E8)', ()
       expect(await screen.findByRole('alert')).toHaveTextContent(
         /^Falta responder «Qué hace» y «Sexo»/u,
       );
-      expect(screen.getByRole('button', { name: /^Duda/u })).toBeDisabled();
       screen.getByRole('region', { name: TEXTS.screenLabel }).focus();
 
       await userEvent.keyboard('d');
+      await userEvent.click(await screen.findByRole('button', { name: DOUBT_TEXTS.cancel }));
 
       expect(screen.getByRole('alert')).toHaveTextContent(/^Falta responder «Qué hace» y «Sexo»/u);
       expect(within(yours()).getByText('Tapir de montaña')).toBeVisible();
@@ -363,7 +364,7 @@ describe('a field without an answer blocks the save and is named (UC-02 E8)', ()
 
       // An error blocks the save until she fixes it, whatever warning comes with it (UC-02 E5.1).
       expect(await screen.findByRole('alert')).toHaveTextContent(
-        'Falta responder «Sexo». Elige un valor o «No se ve»: todavía no se guardó nada.',
+        'Falta responder «Sexo». Elige un valor, «No se ve» o marca una duda: todavía no se guardó nada.',
       );
       expect(screen.queryByRole('dialog')).toBeNull();
       expect(callsTo(core, RECORD)).toHaveLength(0);

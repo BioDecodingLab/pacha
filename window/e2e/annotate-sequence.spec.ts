@@ -65,6 +65,24 @@ const STATES = [
   'recompute-nothing',
   'recompute-failed',
   'recompute-refused',
+  'doubt',
+  'doubt-saved',
+  'blank-over-proposals',
+  'person',
+  'comment-confirm',
+  'replaced',
+  'cancelled',
+  'freed',
+  'completed-by-others',
+  'restricted',
+  'offline',
+  'to-send',
+  'reminded',
+  'room-needed',
+  'handed-back',
+  'fetching-again',
+  'sent-to-repair',
+  'photo-waits',
 ] as const;
 
 // The states that the Figma draws, with a baseline at each width: frame 46:841 (sequence and
@@ -109,6 +127,31 @@ const BASELINES = [
   'recompute',
   'recomputing',
   'recomputed',
+  // The states of task WS12: frames 51:2494 (doubt), 925:138747 (doubt-saved), 513:91694
+  // (blank-over-proposals), 47:3888 (person), 305:39802 (comment-confirm), 183:17392 (replaced),
+  // 511:91753 (cancelled), 732:99938 (freed), 305:39768 (completed-by-others), 925:131701
+  // (restricted), 183:16912 (offline), 545:92306 (to-send), 395:703 (reminded), 925:130196
+  // (room-needed), 925:130703 (handed-back) and 183:15968 (fetching-again). No frame draws the
+  // canvas after a repair or a later photo that waits, so the baselines of sent-to-repair and
+  // photo-waits record the refinements.
+  'doubt',
+  'doubt-saved',
+  'blank-over-proposals',
+  'person',
+  'comment-confirm',
+  'replaced',
+  'cancelled',
+  'freed',
+  'completed-by-others',
+  'restricted',
+  'offline',
+  'to-send',
+  'reminded',
+  'room-needed',
+  'handed-back',
+  'fetching-again',
+  'sent-to-repair',
+  'photo-waits',
 ] as const;
 
 // The states whose dialog hides the screen from the accessibility tree and covers it with a veil.
@@ -138,6 +181,21 @@ const END_DIALOGS: Readonly<Record<string, readonly [string, string]>> = {
     'Terminar el lote necesita conexión. PACHA no terminó nada y tu asignación sigue abierta.',
   ],
   'batch-ended': ['¡Terminaste tu lote!', 'quedó Completada'],
+  doubt: ['¿Qué te hace dudar?', 'Enviar a los expertos'],
+  'doubt-saved': ['Guardada', 'Tu duda ya está con los expertos.'],
+  'blank-over-proposals': ['Guardada', 'Las propuestas del detector quedan registradas'],
+  'comment-confirm': ['¿Guardamos este comentario?', 'Lo leerá la coordinación.'],
+  replaced: ['Tu asignación se cerró: una coordinadora te reemplazó', 'cuentan'],
+  cancelled: ['La coordinadora canceló tu lote', 'preparo otro lote'],
+  freed: ['La coordinadora liberó parte de tu lote', 'Te quedan 57 por responder.'],
+  'completed-by-others': ['Tu asignación quedó Completada', 'PACHA liberó 1,8 GB'],
+  restricted: ['Ya no se pide un campo en tu lote', 'tu bandeja de salida'],
+  'to-send': ['Por enviar', 'llevas 1 h 05 min sin conexión'],
+  'room-needed': ['10 secuencias esperan sus fotos', 'Seguir anotando'],
+  'handed-back': [
+    'Tu asignación se cerró: devolviste el lote desde otra computadora',
+    'pierdes lo que no guardaste',
+  ],
 };
 
 test.skip(
@@ -176,6 +234,12 @@ async function settled(page: Page, state: string): Promise<void> {
   if (endDialog !== undefined) {
     const [name, text] = endDialog;
     await expect(page.getByRole('dialog', { name })).toContainText(text);
+    // The words of the doubt are typed one by one, and a textarea's value is no text content.
+    if (state === 'doubt') {
+      await expect(page.getByRole('textbox', { name: /^Tu duda/u })).toHaveValue(
+        'Parece macho, pero la foto es oscura.',
+      );
+    }
     await page.waitForFunction(() => document.getAnimations().length === 0);
     return;
   }
@@ -188,10 +252,16 @@ async function settled(page: Page, state: string): Promise<void> {
     // The dialog hides the screen behind it from the accessibility tree, so these two states wait
     // for its text and for the photo's pixels through the page's own elements.
     saved: 'Esto respondiste en esta secuencia. Te faltan 105.',
-    'blank-saved': 'Respondiste que no hay animal en esta secuencia. Te faltan 105.',
+    'blank-saved': 'Respondiste vacía: no hay ningún animal. Te faltan 105.',
     'moving-on': 'Buscando la próxima secuencia…',
     'animal-frames': 'Cuadro 1 de 2',
     'recompute-refused': 'No se pudo pedir el recálculo.',
+    person: 'Es el equipo instalando, revisando o retirando la cámara',
+    offline: 'Seguir con KUY26-0625-a71f',
+    reminded: 'sin conexión.',
+    'fetching-again': 'otra vez desde la nube',
+    'photo-waits': 'Esta foto espera la conexión.',
+    'sent-to-repair': 'fue a reparación',
   };
   // The answer panel reads its fields after the first paint, so each state of the panel waits
   // for the text that only that state shows. A story whose play function makes several clicks
@@ -206,7 +276,7 @@ async function settled(page: Page, state: string): Promise<void> {
     'fields-unreadable': 'PACHA no pudo leer los campos de tu lote.',
     'save-failed': 'No se guardó tu respuesta. Falta responder un campo en alguna pista.',
     'missing-answer':
-      'Falta responder «Qué hace» y «Sexo». Elige un valor o «No se ve»: todavía no se guardó nada.',
+      'Falta responder «Qué hace» y «Sexo». Elige un valor, «No se ve» o marca una duda: todavía no se guardó nada.',
     'flagged-species': 'Tu duda dice «No lo sé»',
     'coarser-rank': 'Mustelidae · familia · tu respuesta',
     'raised-count': 'Cuántos 7, más que las pistas',
@@ -268,6 +338,7 @@ async function settled(page: Page, state: string): Promise<void> {
     state !== 'nothing-left' &&
     state !== 'core-unavailable' &&
     state !== 'moving-on' &&
+    state !== 'offline' &&
     DIALOG_STATES[state] === undefined
   ) {
     await expect(
@@ -316,6 +387,10 @@ for (const state of STATES) {
 for (const state of [
   'sequence',
   'answering',
+  'doubt',
+  'comment-confirm',
+  'replaced',
+  'offline',
   'flagged-species',
   'coarser-rank',
   'people-and-vehicles',
@@ -359,7 +434,17 @@ for (const state of BASELINES) {
       await settled(page, state);
       // The dialog hides the stage from the accessibility tree and covers it with a veil, so the
       // frame's baseline of the dialog holds no check of the photo's place.
-      if (DIALOG_STATES[state] === undefined && END_DIALOGS[state] === undefined) {
+      // The person state rests at the camera setup mark. In the other five states of task WS12,
+      // the stage holds no photo, or a band or the reminder pushes it down on a narrow window.
+      const rests = [
+        'person',
+        'offline',
+        'reminded',
+        'fetching-again',
+        'sent-to-repair',
+        'photo-waits',
+      ].includes(state);
+      if (!rests && DIALOG_STATES[state] === undefined && END_DIALOGS[state] === undefined) {
         await stageIsInTheWindow(page, state);
       }
       // Below 1024 px the whole screen scrolls, and the story rests at its head, where the photo
@@ -508,6 +593,44 @@ test('an annotator answers a sequence field by field with the keyboard alone (UC
   );
 });
 
+test('an annotator sends a doubt about her animals with the keyboard alone (UC-02 V4)', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await openStory(page, origin, storyIds, `${STORY}sequence`);
+  await settled(page, 'sequence');
+  await startAtTheTop(page);
+  const all = page.getByRole('button', { name: 'Marcar todas' });
+  await tabTo(page, all);
+  await page.keyboard.press('Enter');
+
+  await tabTo(page, page.getByRole('button', { name: /^Duda/u }));
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog', { name: '¿Qué te hace dudar?' });
+  // The chips are one group of toggles: the arrow keys move between them, and Space chooses.
+  const species = dialog.getByRole('button', { name: 'Especie' });
+  await tabTo(page, species);
+  const rest = dialog.getByRole('button', { name: 'Todo lo que no respondiste' });
+  for (let presses = 0; presses < 6; presses += 1) {
+    await page.keyboard.press('ArrowRight');
+    if (await rest.evaluate((element) => element === document.activeElement)) {
+      break;
+    }
+  }
+  await expect(rest).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(rest).toHaveAttribute('aria-pressed', 'true');
+  await tabTo(page, dialog.getByRole('textbox', { name: /^Tu duda/u }));
+  await page.keyboard.type('La foto es muy oscura.');
+  await tabTo(page, dialog.getByRole('button', { name: 'Enviar a los expertos' }));
+  await page.keyboard.press('Enter');
+
+  // With every field answered by the doubt, the answer saves at once (UC-02 V4 step 3).
+  await expect(page.getByRole('dialog', { name: 'Guardada' })).toBeVisible();
+});
+
 test('an annotator flags a species she cannot name and answers a coarser rank with the keyboard alone (UC-02 V2 and V3)', async ({
   page,
   origin,
@@ -518,14 +641,20 @@ test('an annotator flags a species she cannot name and answers a coarser rank wi
   await settled(page, 'sequence');
   await startAtTheTop(page);
 
-  // «Duda» flags the species of the selected animal, and the act then waits.
+  // «Duda» opens the question of which fields she doubts, and Escape leaves it (UC-02 V4).
   const doubt = page.getByRole('button', { name: /^Duda/u });
   await tabTo(page, doubt);
   await page.keyboard.press('Enter');
+  await expect(page.getByRole('dialog', { name: '¿Qué te hace dudar?' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(doubt).toBeFocused();
+
+  // The row of the species flags the selected animal with the Space key (UC-02 V2).
   const flag = page.getByRole('button', { name: 'No sé qué animal es' });
+  await tabTo(page, flag);
+  await page.keyboard.press('Space');
   await expect(flag).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByText(/^Tu duda dice «No lo sé»/u)).toBeVisible();
-  await expect(doubt).toBeDisabled();
 
   // The same row takes the flag off with the Space key.
   await tabTo(page, flag);
@@ -604,7 +733,7 @@ test('an annotator saves her answer and meets the next sequence with the keyboar
   // «No hay animal» answers the new sequence with the key B, and Escape leaves the dialog.
   await page.keyboard.press('b');
   await expect(
-    page.getByRole('dialog', { name: 'Guardada' }).getByText(/Respondiste que no hay animal/u),
+    page.getByRole('dialog', { name: 'Guardada' }).getByText(/Respondiste vacía/u),
   ).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);

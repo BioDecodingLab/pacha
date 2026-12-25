@@ -49,7 +49,7 @@ export type FieldDraft =
   | { readonly kind: 'values'; readonly values: readonly string[] }
   | { readonly kind: 'not visible' }
   | { readonly kind: 'number'; readonly value: number }
-  | { readonly kind: 'doubt' };
+  | { readonly kind: 'doubt'; readonly words?: string };
 
 /** What she marked on each animal: the draft of each field, by track and by field. */
 export type AnswerDraft = Readonly<Record<string, Readonly<Record<string, FieldDraft>>>>;
@@ -65,6 +65,9 @@ const NO_BREAK_SPACE = '\u00a0';
 
 /** The kind of a field that holds the species. */
 export const SPECIES_KIND = 'species';
+
+/** The text that the core writes for a flag that comes with no words (UC-02 V2.1). */
+const READY_DOUBT = 'No lo sé';
 
 /**
  * Picks the text in Spanish: the translation when the author gave one, else the text as written.
@@ -239,7 +242,12 @@ export function draftOfSavedAnswers(
       if (answer.kind === 'not visible') {
         marked[field.field] = { kind: 'not visible' };
       } else if (answer.kind === 'unknown') {
-        marked[field.field] = { kind: 'doubt' };
+        // The ready text is what the core writes for a flag with no words, so it is no words of
+        // hers.
+        marked[field.field] =
+          answer.doubt === null || answer.doubt === READY_DOUBT
+            ? { kind: 'doubt' }
+            : { kind: 'doubt', words: answer.doubt };
       } else if (answer.value !== null) {
         const earlier = marked[field.field];
         if (field.kind === 'number') {
@@ -402,20 +410,22 @@ export function toggleNotVisible(
 }
 
 /**
- * Lists the fields that she may flag with a doubt now: the species, while the batch asks it and
- * it is not Done. A flag stands for a field she cannot answer (UC-02 V2), so a Done field has
- * none to flag; the other fields come with the task of UC-02 V4.
+ * Lists the fields that she may flag with a doubt now: every field that the batch asks and that
+ * is not Done. The count comes from the tracks and an individual has no screen yet, so neither
+ * carries a flag (UC-02 V4).
  *
- * @param fields - The fields that she answers.
- * @param statuses - The progress of each field on the sequence.
+ * @param fields - The fields of the batch.
+ * @param statuses - The fields of the sequence with her progress.
  * @returns The fields that carry a flag, in the order of the batch.
  */
 export function fieldsToFlag(
   fields: readonly FieldToAnswer[],
   statuses: readonly FieldStatus[],
 ): readonly FieldToAnswer[] {
-  const species = speciesFieldOf(fields);
-  return species === undefined || isDone(statuses, species) ? [] : [species];
+  return fields.filter(
+    (field) =>
+      field.kind !== 'individual' && !isCountField(field, fields) && !isDone(statuses, field),
+  );
 }
 
 /**
@@ -444,6 +454,36 @@ export function chooseDoubt(
   field: FieldToAnswer,
 ): AnswerDraft {
   return withEntry(draft, selected, field.field, () => ({ kind: 'doubt' }));
+}
+
+/**
+ * Marks her doubt on the fields she chose in the dialog, which replaces their answers, and, when
+ * she chose every field that she has not answered, on those too (UC-02 V4 step 1).
+ *
+ * @param draft - What she marked.
+ * @param selected - The animals that the doubt applies to.
+ * @param chosen - The fields that she ticked.
+ * @param rest - The fields that may carry a flag, when she ticked every unanswered one.
+ * @param words - Her words, or empty for the ready text of the core.
+ * @returns The new draft.
+ */
+export function markDoubts(
+  draft: AnswerDraft,
+  selected: readonly string[],
+  chosen: readonly FieldToAnswer[],
+  rest: readonly FieldToAnswer[],
+  words: string,
+): AnswerDraft {
+  const doubt: FieldDraft = words === '' ? { kind: 'doubt' } : { kind: 'doubt', words };
+  let marked = draft;
+  for (const field of chosen) {
+    marked = withEntry(marked, selected, field.field, () => doubt);
+  }
+  for (const field of rest) {
+    const without = selected.filter((track) => entryOf(marked, track, field.field) === undefined);
+    marked = withEntry(marked, without, field.field, () => doubt);
+  }
+  return marked;
 }
 
 /**

@@ -62,6 +62,10 @@ export interface SequenceCanvasProps {
   readonly boxes?: readonly StageBox[];
   /** The tool that asks for the proposals again (UC-02 V16), where the screen offers it. */
   readonly recompute?: RecomputeTool | undefined;
+  /** Called once when a medium did not open twice (UC-02 E1 step 2). */
+  readonly onBroken?: ((medium: string, held: boolean) => void) | undefined;
+  /** The medium whose file waits for the connection, if one does (UC-02 E3). */
+  readonly awaited?: string | undefined;
 }
 
 /**
@@ -79,6 +83,8 @@ export function SequenceCanvas({
   beforeZoom,
   boxes = [],
   recompute,
+  onBroken,
+  awaited,
 }: SequenceCanvasProps): ReactNode {
   const [index, setIndex] = useState(0);
   const [zoom, setZoom] = useState<Zoom>(100);
@@ -199,6 +205,9 @@ export function SequenceCanvas({
               videoRef={videoRef}
               onPlayingChange={setPlaying}
               boxes={boxes.filter((box) => box.medium === medium.medium)}
+              onBroken={onBroken}
+              waits={awaited === medium.medium}
+              place={position}
             />
           )}
         </div>

@@ -24,6 +24,7 @@ import {
   countAboveTracks,
   endingCore,
   FIELD_IDS,
+  FIELDS,
   fileOf,
   FINISHED_BATCH,
   FIRST_PHOTO,
@@ -38,6 +39,22 @@ import {
   TRACKS,
   VEHICLE_TRACK,
 } from './fixtures.ts';
+import {
+  assignmentIn,
+  changesCore,
+  notice,
+  outboxOf,
+  RepairingCore,
+  waitOf,
+  withChanges,
+  exchangeOf,
+  OTHER_BATCH,
+  OtherBatchCore,
+  RefetchingCore,
+  stalled,
+} from './changes-fixtures.ts';
+import type { components } from '../../../shared/api/schema.ts';
+import { ShellList } from '../../../shared/api/shell-lists.ts';
 import { ALL_PARTS, PROPOSED, proposalsCore, RUNNING_STAGES } from './proposal-fixtures.ts';
 import {
   GUIDE_TEXTS,
@@ -412,7 +429,7 @@ const oneAnimal = (): AnnotationCore =>
   sequenceCore(CONTENTS, { ...SEQUENCE, tracks: [required(TRACKS[0])] });
 
 /**
- * She cannot name the animal and presses «Duda», as frame 182:15693 draws it: the row «No sé qué
+ * She cannot name the animal and presses the row of the flag, as frame 182:15693 draws it: the row «No sé qué
  * animal es» stands pressed under «Especie», the note says that the flag is no vote, and «Tu
  * respuesta» counts the animal from its track (UC-02 V2).
  */
@@ -420,7 +437,7 @@ export const FlaggedSpecies: Story = {
   args: { api: oneAnimal() },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await userEvent.click(await canvas.findByRole('button', { name: /^Duda/ }));
+    await userEvent.click(await canvas.findByRole('button', { name: 'No sé qué animal es' }));
     await expect(canvas.getByRole('button', { name: 'No sé qué animal es' })).toHaveAttribute(
       'aria-pressed',
       'true',
@@ -546,9 +563,7 @@ export const BlankSaved: Story = {
     await userEvent.click(await canvas.findByRole('button', { name: /^No hay animal/ }));
     await expect(
       await within(document.body).findByRole('dialog', { name: 'Guardada' }),
-    ).toHaveAccessibleDescription(
-      'Respondiste que no hay animal en esta secuencia. Te faltan 105.',
-    );
+    ).toHaveAccessibleDescription('Respondiste vacía: no hay ningún animal. Te faltan 105.');
   },
 };
 
@@ -630,7 +645,7 @@ export const MissingAnswer: Story = {
     await userEvent.click(within(first).getByRole('radio', { name: /Tapir de montaña/ }));
     await userEvent.click(canvas.getByRole('button', { name: /^Listo, siguiente/ }));
     await expect(await canvas.findByRole('alert')).toHaveTextContent(
-      'Falta responder «Qué hace» y «Sexo». Elige un valor o «No se ve»: todavía no se guardó nada.',
+      'Falta responder «Qué hace» y «Sexo». Elige un valor, «No se ve» o marca una duda: todavía no se guardó nada.',
     );
     scrollToTheHead(canvasElement);
   },
@@ -898,5 +913,242 @@ export const RecomputeRefused: Story = {
   play: async (context) => {
     await recomputing(true)(context);
     await within(document.body).findByText(/^No se pudo pedir el recálculo/);
+  },
+};
+
+const openDoubt = async (canvasElement: HTMLElement): Promise<HTMLElement> => {
+  await userEvent.click(await within(canvasElement).findByRole('button', { name: /^Duda/ }));
+  return within(document.body).findByRole('dialog', { name: '¿Qué te hace dudar?' });
+};
+
+/** «Duda» asks which fields she doubts, as frame 51:2494 draws it (UC-02 V4). */
+export const Doubt: Story = {
+  args: { api: withChanges(oneAnimal()) },
+  play: async ({ canvasElement }) => {
+    const dialog = await openDoubt(canvasElement);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Sexo' }));
+    await userEvent.type(
+      within(dialog).getByRole('textbox', { name: /^Tu duda/ }),
+      'Parece macho, pero la foto es oscura.',
+    );
+  },
+};
+
+/** She flags every unanswered field, and «Guardada» says where her doubt went (925:138747). */
+export const DoubtSaved: Story = {
+  args: {
+    api: withChanges(
+      savingCore(CONTENTS).answer('/annotation/get_next_sequence', {
+        outcome: CallOutcome.Done,
+        answer: { ...SEQUENCE, tracks: [required(TRACKS[0])] },
+      }),
+    ),
+  },
+  play: async ({ canvasElement }) => {
+    const dialog = await openDoubt(canvasElement);
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: 'Todo lo que no respondiste' }),
+    );
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Enviar a los expertos' }));
+    await within(document.body).findByRole('dialog', { name: 'Guardada' });
+  },
+};
+
+/** «No hay animal» over the models' proposals, as frame 513:91694 draws it (UC-02 V6). */
+export const BlankOverProposals: Story = {
+  args: { api: withChanges(proposalsCore(CONTENTS)) },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(await canvas.findByRole('button', { name: /^No hay animal/ }));
+    await within(document.body).findByRole('dialog', { name: 'Guardada' });
+  },
+};
+
+/** A person is in the sequence, and she may mark the camera setup (frame 47:3888, UC-02 V8). */
+export const Person: Story = {
+  args: {
+    api: withChanges(
+      sequenceCore(CONTENTS, { ...SEQUENCE, tracks: [required(TRACKS[0]), PERSON_TRACK] }),
+    ),
+  },
+  play: async ({ canvasElement }) => {
+    const mark = await within(canvasElement).findByRole('checkbox', {
+      name: /^Es el equipo instalando/,
+    });
+    mark.scrollIntoView({ block: 'center' });
+  },
+};
+
+/** The second look at her comment, as frame 305:39802 draws it (UC-02 V20). */
+export const CommentConfirm: Story = {
+  args: { api: changesCore(CONTENTS) },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(await canvas.findByRole('button', { name: 'Añadir un comentario' }));
+    await userEvent.type(
+      canvas.getByRole('textbox', { name: 'Tu comentario' }),
+      'La cola se ve larga.',
+    );
+    await userEvent.click(canvas.getByRole('button', { name: 'Revisar el comentario' }));
+    await within(document.body).findByRole('dialog', { name: '¿Guardamos este comentario?' });
+  },
+};
+
+type Change = Partial<components['schemas']['AssignmentNotice']>;
+
+const noticed = (change: Change, state: components['schemas']['AssignmentState']): Story => ({
+  args: {
+    api: changesCore(CONTENTS)
+      .answer('/annotation/get_assignment_notice', {
+        outcome: CallOutcome.Done,
+        answer: notice(change),
+      })
+      .answer('/annotation/get_assignment', assignmentIn(state)),
+    onTakeAnother: fn(),
+    onHome: fn(),
+  },
+});
+
+/** A coordinator replaced her (frame 183:17392, UC-02 E4). */
+export const Replaced: Story = noticed({ reason: null }, 'Reassigned');
+
+/** A coordinator cancelled her batch (frame 511:91753, UC-02 E9). */
+export const Cancelled: Story = noticed(
+  { kind: 'BatchCancelled', reason: 'Las fotos tienen la hora mal; preparo otro lote' },
+  'Cancelled',
+);
+
+/** A coordinator freed the sequences that nobody had answered (frame 732:99938, UC-02 E10). */
+export const Freed: Story = noticed({ kind: 'SequencesFreed' }, 'Being worked');
+
+/** Other people's answers completed her sequences (frame 305:39768, UC-02 V19). */
+export const CompletedByOthers: Story = noticed(
+  { kind: 'Completed', reason: null, sequences_left: 0 },
+  'Complete',
+);
+
+/**
+ * A coordinator restricts a field of her batch while she works, with two answers that wait to be
+ * sent (frame 925:131701, UC-02 E15).
+ */
+export const Restricted: Story = {
+  args: {
+    api: changesCore(CONTENTS).answer('/synchronisation/get_outbox_summary', outboxOf(2, 'PT0S')),
+  },
+  play: async ({ args, canvasElement }) => {
+    await within(canvasElement).findByRole('radiogroup', { name: 'Sexo' });
+    const core = args.api as AnnotationCore;
+    core.answer('/annotation/list_fields_to_answer', {
+      outcome: CallOutcome.Done,
+      answer: FIELDS.filter((field) => field.name !== 'Sexo'),
+    });
+    core.announce(ShellList.Notices);
+    await within(document.body).findByRole('dialog', { name: 'Ya no se pide un campo en tu lote' });
+  },
+};
+
+const offlineCore = (core: AnnotationCore = changesCore(CONTENTS)): AnnotationCore =>
+  core
+    .answer('/synchronisation/get_exchange_status', exchangeOf('NotConnected'))
+    .answer('/synchronisation/get_outbox_summary', outboxOf(6, 'PT1H5M', true))
+    .answer('/media/get_media_wait', waitOf(12));
+
+/**
+ * No connection and nothing left but sequences that wait for their photos, with her other batch
+ * offered (frame 183:16912, UC-02 E3 step 2).
+ */
+export const Offline: Story = {
+  args: {
+    api: stalled(
+      offlineCore(withChanges(sequenceCore(CONTENTS, SEQUENCE, undefined, new OtherBatchCore()))),
+    ).answer('/annotation/list_open_assignments', {
+      outcome: CallOutcome.Done,
+      answer: [OTHER_BATCH],
+    }),
+    onContinue: fn(),
+  },
+  play: async ({ canvasElement }) => {
+    await within(canvasElement).findByRole('button', { name: `Seguir con ${OTHER_BATCH.code}` });
+  },
+};
+
+/** An hour offline, with the line that reminds her once (frame 395:703, UC-02 E3 step 1). */
+export const Reminded: Story = {
+  args: { api: offlineCore() },
+  play: async ({ canvasElement }) => {
+    await within(canvasElement).findByRole('button', { name: 'Ver las 6' });
+  },
+};
+
+/** The dialog «Por enviar», as frame 545:92306 draws it (UC-02 E3). */
+export const ToSend: Story = {
+  args: { api: offlineCore() },
+  play: async ({ canvasElement }) => {
+    await userEvent.click(await within(canvasElement).findByRole('button', { name: 'Ver las 6' }));
+    await within(document.body).findByRole('dialog', { name: 'Por enviar' });
+  },
+};
+
+/**
+ * The second photo is not here and she has no connection, so the stage says that it waits; no
+ * frame draws it (UC-02 E3 step 2).
+ */
+export const PhotoWaits: Story = {
+  args: {
+    api: changesCore(CONTENTS)
+      .answer('/synchronisation/get_exchange_status', exchangeOf('NotConnected'))
+      .answer('/media/get_media_wait', waitOf(12))
+      .file(required(MEDIA[1]).medium, {
+        outcome: CallOutcome.Done,
+        answer: fileOf(required(MEDIA[1]), null, false),
+      }),
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(await canvas.findByRole('button', { name: 'Foto o video siguiente' }));
+    await canvas.findByText('Esta foto espera la conexión.');
+  },
+};
+
+/** The photos of 10 sequences do not fit on her computer (frame 925:130196, UC-02 E11). */
+export const RoomNeeded: Story = {
+  args: {
+    api: changesCore(CONTENTS).answer('/media/get_media_wait', waitOf(10)),
+    batch: { ...BATCH, mediaSize: 1_800_000_000 },
+  },
+  play: async () => {
+    await within(document.body).findByRole('dialog', { name: /esperan sus fotos/ });
+  },
+};
+
+/** She handed the batch back from another computer (frame 925:130703, UC-02 E13). */
+export const HandedBack: Story = noticed({ kind: 'HandedBackElsewhere' }, 'Handed back');
+
+/** The first photo does not open and PACHA fetches it again (frame 183:15968, UC-02 E1). */
+export const FetchingAgain: Story = {
+  args: {
+    api: withChanges(sequenceCore(CONTENTS, SEQUENCE, undefined, new RefetchingCore())).file(
+      FIRST_PHOTO.medium,
+      { outcome: CallOutcome.Done, answer: fileOf(FIRST_PHOTO, null, false) },
+    ),
+  },
+  play: async ({ canvasElement }) => {
+    await within(canvasElement).findByText(/otra vez desde la nube…/);
+  },
+};
+
+/** The first photo did not open twice, so the sequence went to repair (UC-02 E1 step 2). */
+export const SentToRepair: Story = {
+  args: {
+    api: withChanges(sequenceCore(CONTENTS, SEQUENCE, undefined, new RepairingCore())).file(
+      FIRST_PHOTO.medium,
+      {
+        outcome: CallOutcome.Done,
+        answer: fileOf(FIRST_PHOTO, null, false),
+      },
+    ),
+  },
+  play: async ({ canvasElement }) => {
+    await within(canvasElement).findByText(/fue a reparación/);
   },
 };

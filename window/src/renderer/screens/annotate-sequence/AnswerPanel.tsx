@@ -72,6 +72,10 @@ export interface AnswerPanelProps {
   readonly raised: RaisedCounts;
   /** Called with the new counts after she raises one, lowers one or takes one away. */
   readonly onRaisedChange: (raised: RaisedCounts) => void;
+  /** The camera setup mark, which stands above the note on persons (frame 47:3888). */
+  readonly setup?: ReactNode;
+  /** What ends the card «Tu respuesta»: her comment. */
+  readonly extra?: ReactNode;
 }
 
 /**
@@ -128,6 +132,8 @@ export function AnswerPanel(props: AnswerPanelProps): ReactNode {
         onRaisedChange={onRaisedChange}
         preparing={props.preparing === true}
         stagesUnread={props.stagesUnread === true}
+        setup={props.setup}
+        extra={props.extra}
       />
       {species === undefined ? null : <SpeciesCard field={species} editing={editing} />}
       <FieldsCard fields={fields} editing={editing} />
@@ -263,7 +269,11 @@ function YourAnswerCard({
   onRaisedChange,
   preparing,
   stagesUnread,
+  setup,
+  extra,
 }: {
+  readonly setup: ReactNode;
+  readonly extra: ReactNode;
   readonly preparing: boolean;
   readonly stagesUnread: boolean;
   readonly tracks: readonly TrackView[];
@@ -358,14 +368,17 @@ function YourAnswerCard({
           tracks={tracks}
         />
       ))}
+      {setup}
       {others.length === 0 ? null : (
         <p className="answer-note">
-          <span>{ANSWER_TEXTS.peopleNotPublic}</span> <span>{ANSWER_TEXTS.noFieldsOfPeople}</span>
+          <span>{ANSWER_TEXTS.peopleNotPublic}</span> <span>{ANSWER_TEXTS.teamAtCamera}</span>{' '}
+          <span>{ANSWER_TEXTS.noFieldsOfPeople}</span>
         </p>
       )}
       {count === undefined || !anySpecies ? null : (
         <p className="answer-note">{ANSWER_TEXTS.countHint(fieldName(count))}</p>
       )}
+      {extra}
     </section>
   );
 }

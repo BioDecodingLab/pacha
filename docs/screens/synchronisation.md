@@ -92,7 +92,6 @@ The following points stay open:
 - The texts of E2 and E12 are short stand-ins. Issue #493 gives those exceptions their own frames and acts.
 - UC-10 V2 says that only after the first exchange can she start working. The window offers no such gate yet.
 - The core announces no list for exchanges. The pill reads again at each `background_tasks` message and each time the dialog opens, so an exchange that adds no task shows at the next opening.
-- The banner of the canvas, «1 hora sin conexión», belongs to UC-02 E3 and to issue #266.
 
 ## Tests
 

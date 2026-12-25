@@ -432,9 +432,11 @@ describe('a doubt flags the species of the animals she cannot name (UC-02 V2)', 
   );
 
   it('flags the species while the batch asks it, and nothing when it is Done or not asked', () => {
-    expect(fieldsToFlag(FIELDS, FIELD_STATUSES)).toEqual([SPECIES]);
-    expect(fieldsToFlag(FIELDS, doneSpecies)).toEqual([]);
-    expect(fieldsToFlag([BEHAVIOUR, SEX], FIELD_STATUSES)).toEqual([]);
+    expect(fieldsToFlag(FIELDS, FIELD_STATUSES)).toEqual(FIELDS.filter((one) => one !== COUNT));
+    expect(fieldsToFlag(FIELDS, doneSpecies)).not.toContain(SPECIES);
+    expect(fieldsToFlag([BEHAVIOUR, SEX], FIELD_STATUSES)).toEqual([BEHAVIOUR, SEX]);
+    const individual = { ...SEX, kind: 'individual' } as const;
+    expect(fieldsToFlag([BEHAVIOUR, individual], FIELD_STATUSES)).toEqual([BEHAVIOUR]);
   });
 
   it('replaces the answer of each selected animal and leaves the others as they were', () => {
@@ -685,6 +687,26 @@ describe('her saved answers start the draft', () => {
     };
 
     expect(draftOfSavedAnswers([flagged], FIELDS)).toEqual({
+      [ONE]: { [FIELD_IDS.sex]: { kind: 'doubt', words: 'quizá macho' } },
+    });
+  });
+
+  it('reads the ready text of the core as a doubt with no words of hers', () => {
+    const track: TrackView = {
+      ...required(TRACKS[0]),
+      field_answers: [
+        {
+          field: FIELD_IDS.sex,
+          kind: 'unknown',
+          value: null,
+          doubt: 'No lo sé',
+          model: null,
+          origin: 'ChosenByAnnotator',
+        },
+      ],
+    };
+
+    expect(draftOfSavedAnswers([track], FIELDS)).toStrictEqual({
       [ONE]: { [FIELD_IDS.sex]: { kind: 'doubt' } },
     });
   });

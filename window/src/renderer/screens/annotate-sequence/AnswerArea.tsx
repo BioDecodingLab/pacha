@@ -10,6 +10,9 @@
 
 import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 
+import { CallOutcome } from '../../api/local-api.ts';
+import { useLocalApi } from '../../api/LocalApiContext.tsx';
+
 import { Button, ButtonVariant } from '../../components/Button.tsx';
 import { blockedNotice, raisedLines, secondLookTexts } from './answer-checks.ts';
 import {
@@ -17,7 +20,7 @@ import {
   draftOfSavedAnswers,
   EMPTY_DRAFT,
   fieldLine,
-  flagUnanswered,
+  markDoubts,
   type FieldToAnswer,
   fieldsToFlag,
   isAnimal,
@@ -26,8 +29,12 @@ import {
   trackName,
 } from './answer-draft.ts';
 import { ANSWER_TEXTS } from './answer-texts.ts';
+import { COMMENT_TEXTS } from './changes-texts.ts';
+import { CommentBox, type CommentDraft, NO_COMMENT } from './CommentBox.tsx';
+import { type DoubtChoice, DoubtDialog } from './DoubtDialog.tsx';
 import { AnswerPanel } from './AnswerPanel.tsx';
 import { CheckNotice } from './CheckNotice.tsx';
+import { saveFailure } from './failure.ts';
 import { PreparingCard } from './Preparing.tsx';
 import { PreviewDialog } from './PreviewDialog.tsx';
 import { PREPARING_TEXTS } from './proposal-texts.ts';
@@ -44,12 +51,13 @@ import type { RecomputedProposal } from './recompute.ts';
 import { RecomputeStatus } from './RecomputeStatus.tsx';
 import { SavedDialog } from './SavedDialog.tsx';
 import { SecondLookDialog } from './SecondLookDialog.tsx';
-import { answerOfDraft, blankAnswer } from './save-answer.ts';
+import { answerOfDraft, blankAnswer, type SequenceAnswer as Answer } from './save-answer.ts';
 import { FOOTER_KEYS, type SequenceActions, SequenceFooter } from './SequenceFooter.tsx';
 import type { SequenceToAnswer } from './sequence-view.ts';
 import { type FieldsRead, useFieldsToAnswer } from './use-fields-to-answer.ts';
 import { useCardActs } from './use-card-acts.ts';
 import { useKeys } from './use-keys.ts';
+import { useLoaded } from '../surveys/loading.ts';
 import type { RecomputeOutcome } from './use-recompute.ts';
 import { useSaveAnswer } from './use-save-answer.ts';
 import { useTimeOnScreen } from './use-time-on-screen.ts';
@@ -79,6 +87,10 @@ export interface PreparationProps {
   readonly recompute?: RecomputeOutcome | undefined;
   /** Why the core refused her last recompute, once its dialog is closed. */
   readonly refusal?: string | undefined;
+  /** Raised at each change of the notices list, so the fields are read again (UC-02 E15). */
+  readonly fieldsVersion?: number | undefined;
+  /** Receives the names of fields that the new read no longer holds (UC-02 E15). */
+  readonly onRestricted?: ((names: readonly string[]) => void) | undefined;
 }
 
 /** What she marked on one sequence, with the fields that name it. */
@@ -89,6 +101,18 @@ export interface MarkedSequence {
   readonly draft: AnswerDraft;
   /** The fields that she answers, once they are read. */
   readonly fields: readonly FieldToAnswer[];
+  /** The counts that she raised above the tracks of a species. */
+  readonly raised: RaisedCounts;
+  /** The values that she accepted from a model, which keep the model's name. */
+  readonly accepted: AcceptedDraft['accepted'];
+  /** Whether she changed anything on the sequence since it showed, which a wait must not lose. */
+  readonly touched: boolean;
+  /** The comment that she reviewed and kept, or null. */
+  readonly comment: string | null;
+  /** Her camera setup mark. */
+  readonly cameraSetup: boolean;
+  /** Reads how long the sequence has been on her screen so far, in milliseconds. */
+  readonly timeOnScreen: () => number;
 }
 
 /** What the area needs. */
@@ -131,6 +155,8 @@ export function AnswerArea({
   made,
   recompute,
   refusal,
+  fieldsVersion,
+  onRestricted,
   ...actions
 }: AnswerAreaProps): ReactNode {
   const { read, retry } = useFieldsToAnswer(
@@ -138,6 +164,8 @@ export function AnswerArea({
     assignment,
     sequence?.sequence,
     sequence?.fields ?? [],
+    fieldsVersion,
+    onRestricted,
   );
   if (sequence === null) {
     return (
@@ -256,23 +284,77 @@ function SequenceAnswer({
     dismiss,
   } = useSaveAnswer(annotator, assignment, sequence.sequence);
   const timeOnScreen = useTimeOnScreen();
+  // Why the core refused to clear the proposals before a blank (UC-02 V6).
+  const [blankProblem, setBlankProblem] = useState<string | undefined>(undefined);
+  const clearing = useRef(false);
+  // The footer shows that the clearing is under way, so no save starts between it and the blank.
+  const [clearingNow, setClearingNow] = useState(false);
   const write = (next: AcceptedDraft): void => {
     dismiss();
+    setBlankProblem(undefined);
     latest.current = next;
     setEdited(next);
     // A count that the tracks reached, or whose species no animal holds now, is no raise. An
     // answer of the core writes later, so the counts are those of that moment.
     setRaised((earlier) => keepRaised(earlier ?? savedRaised, groupsOf(next.draft)));
   };
-  useEffect(() => {
-    if (fields !== undefined) {
-      onMarked?.({ sequence: sequence.sequence, draft, fields });
-    }
-  }, [onMarked, sequence.sequence, draft, fields]);
   const change = (next: AnswerDraft): void => {
     write({ draft: next, accepted: keepAccepted(latest.current.accepted, next) });
   };
   const [previewed, setPreviewed] = useState<string | undefined>(undefined);
+  const [doubting, setDoubting] = useState(false);
+  // Both stay undefined until her first act on them, as `edited` and `editedRaised` do.
+  const [herComment, setComment] = useState<CommentDraft | undefined>(undefined);
+  const comment = herComment ?? NO_COMMENT;
+  const [herSetupMark, setCameraSetup] = useState<boolean | undefined>(undefined);
+  const cameraSetup = herSetupMark ?? false;
+  // Each choice in the fields sets `editedRaised` too, through `write`, so it stands for `edited`.
+  const touched = [editedRaised, herComment, herSetupMark].some((one) => one !== undefined);
+  useEffect(() => {
+    if (fields !== undefined) {
+      onMarked?.({
+        sequence: sequence.sequence,
+        draft,
+        fields,
+        raised,
+        accepted: marks.accepted,
+        touched,
+        comment: comment.kept,
+        cameraSetup,
+        timeOnScreen,
+      });
+    }
+  }, [
+    onMarked,
+    sequence.sequence,
+    draft,
+    fields,
+    raised,
+    marks.accepted,
+    touched,
+    comment.kept,
+    cameraSetup,
+    timeOnScreen,
+  ]);
+  const api = useLocalApi();
+  const people = useLoaded<number>(async () => {
+    const result = await api.call('/annotation/get_people_in_sequence', {
+      annotator,
+      sequence: sequence.sequence,
+    });
+    return result.outcome === CallOutcome.Done
+      ? { kind: 'ready', value: result.answer.people_count }
+      : { kind: 'failed', message: '' };
+  }, sequence.sequence);
+  const withPeople =
+    sequence.tracks.some((track) => track.observation_type === 'person') ||
+    (people.kind === 'ready' && people.value > 0);
+  // What travels with the fields: her comment and the camera setup mark (UC-02 V20 and V8).
+  const extras = (answer: Answer): Answer => ({
+    ...answer,
+    comment: comment.kept,
+    marked_camera_setup: cameraSetup,
+  });
   const { waiting, problem, accept, remove, setAside } = useCardActs({
     annotator,
     assignment,
@@ -292,6 +374,9 @@ function SequenceAnswer({
   // A save before the core answers would leave out what she accepts or removes, and a save
   // before it says that every stage ended would leave out what a stage still brings.
   const unready = preparing || unread !== undefined || waiting;
+  // While the box of her comment is open, no act saves an answer without it (UC-02 V20).
+  const writing = comment.written !== null;
+  const held = unready || writing || clearingNow;
   const acceptSelected = (): void => {
     void accept(
       selected.map((track) => ({
@@ -316,39 +401,85 @@ function SequenceAnswer({
   // its tracks may still come, so frame 143:14526 draws «Listo, siguiente» and «Duda» disabled.
   const hasAnimal = animals.length > 0;
   const offersAnimalActs = hasAnimal || pending;
+  const saveDraft = (marked: AnswerDraft): void => {
+    if (fields === undefined) {
+      return;
+    }
+    const answer = answerOfDraft(
+      sequence,
+      fields,
+      marked,
+      timeOnScreen(),
+      raised,
+      keepAccepted(marks.accepted, marked),
+    );
+    if (answer !== undefined) {
+      save('done', extras(answer));
+    }
+  };
   const done =
     fields === undefined || !offersAnimalActs
       ? undefined
       : (): void => {
-          const answer = answerOfDraft(
-            sequence,
-            fields,
-            draft,
-            timeOnScreen(),
-            raised,
-            marks.accepted,
-          );
-          if (answer !== undefined) {
-            save('done', answer);
-          }
+          saveDraft(draft);
         };
+  // With proposals, the proposals are cleared before the blank is saved, so none of them stays
+  // on her work (UC-02 V6 step 1). A refusal to clear saves nothing.
+  const answerBlank = async (): Promise<void> => {
+    if (sequence.proposals.length > 0) {
+      clearing.current = true;
+      setClearingNow(true);
+      const cleared = await api.call('/annotation/clear_proposals', {
+        annotator,
+        sequence: sequence.sequence,
+      });
+      clearing.current = false;
+      setClearingNow(false);
+      if (cleared.outcome !== CallOutcome.Done) {
+        setBlankProblem(saveFailure(cleared));
+        return;
+      }
+    }
+    setBlankProblem(undefined);
+    save('blank', extras(blankAnswer(sequence, timeOnScreen())));
+  };
   const blank =
     fields === undefined
       ? undefined
       : (): void => {
-          save('blank', blankAnswer(sequence, timeOnScreen()));
+          if (!clearing.current) {
+            void answerBlank();
+          }
         };
-  // «Duda» flags the species of the selected animals that have no answer yet (UC-02 V2). It waits
-  // while nothing is selected or every selected animal has an answer, so a press never does
-  // nothing, and a sequence with no animal or no species to flag has no «Duda» at all.
-  const flagged = flagUnanswered(draft, selected, toFlag);
-  const nothingToFlag = flagged === draft;
+  // «Duda» asks which of the fields she doubts (UC-02 V4). It waits while no animal is selected,
+  // so a press never does nothing, and a sequence with no animal or no field to flag has none.
+  const nothingToFlag = selected.length === 0;
   const doubt =
     toFlag.length === 0 || !offersAnimalActs
       ? undefined
       : (): void => {
-          change(flagged);
+          setDoubting(true);
         };
+  const sendDoubt = (choice: DoubtChoice): void => {
+    if (fields === undefined) {
+      return;
+    }
+    const marked = markDoubts(
+      draft,
+      selected,
+      choice.fields,
+      choice.all ? toFlag : [],
+      choice.words,
+    );
+    change(marked);
+    setDoubting(false);
+    // With nothing left to answer, the doubt goes to the experts at once; else she answers the
+    // rest and presses «Listo, siguiente» (UC-02 V4 steps 3 and 4).
+    const rest = fieldLine(fields, sequence.fields, marked, sequence.tracks);
+    if (rest?.missing.length === 0 && !unready) {
+      saveDraft(marked);
+    }
+  };
   // At «Luego» on a sequence still in preparation, sets it aside with what she marked (UC-02
   // E7). The core returns it at the end of the batch unless she accepted a value, which counts
   // the sequence as answered. Once the sequence is ready, «Luego» is the host's act.
@@ -357,14 +488,14 @@ function SequenceAnswer({
       fields === undefined
         ? undefined
         : answerOfDraft(sequence, fields, draft, timeOnScreen(), raised, marks.accepted);
-    void setAside(marked ?? { ...blankAnswer(sequence, timeOnScreen()), blank: false });
+    void setAside(extras(marked ?? { ...blankAnswer(sequence, timeOnScreen()), blank: false }));
   };
   const hasProposals = sequence.proposals.length > 0;
   const previewedTrack = sequence.tracks.find((one) => one.track === previewed);
   useKeys(scope, {
-    [FOOTER_KEYS.done.toLowerCase()]: unready ? undefined : done,
-    [FOOTER_KEYS.doubt.toLowerCase()]: nothingToFlag || unready ? undefined : doubt,
-    [FOOTER_KEYS.blank.toLowerCase()]: unready ? undefined : blank,
+    [FOOTER_KEYS.done.toLowerCase()]: held ? undefined : done,
+    [FOOTER_KEYS.doubt.toLowerCase()]: nothingToFlag || held ? undefined : doubt,
+    [FOOTER_KEYS.blank.toLowerCase()]: held ? undefined : blank,
     enter: acceptSelected,
   });
   const lead = (): ReactNode => {
@@ -425,6 +556,28 @@ function SequenceAnswer({
               dismiss();
               setRaised(next);
             }}
+            setup={
+              withPeople ? (
+                <label className="answer-note change-setup">
+                  <input
+                    type="checkbox"
+                    checked={cameraSetup}
+                    onChange={(event) => {
+                      setCameraSetup(event.target.checked);
+                    }}
+                  />
+                  {COMMENT_TEXTS.cameraSetup}
+                </label>
+              ) : null
+            }
+            extra={
+              <CommentBox
+                annotator={annotator}
+                sequence={sequence.sequence}
+                comment={comment}
+                onChange={setComment}
+              />
+            }
           />
         )}
       </div>
@@ -436,7 +589,7 @@ function SequenceAnswer({
         onBlank={blank}
         onLater={pending ? later : actions.onLater}
         laterDisabled={waiting}
-        saveDisabled={unready}
+        saveDisabled={held}
         fields={
           pending
             ? {
@@ -448,10 +601,11 @@ function SequenceAnswer({
         problem={
           state.kind === 'failed'
             ? state.message
-            : ((hasProposals ? undefined : problem) ??
+            : (blankProblem ??
+              (hasProposals ? undefined : problem) ??
               (unread === 'refused' ? PREPARING_TEXTS.unreadable : undefined))
         }
-        saving={state.kind === 'saving' ? state.act : undefined}
+        saving={clearingNow ? 'blank' : state.kind === 'saving' ? state.act : undefined}
       />
       {previewedTrack === undefined ? null : (
         <PreviewDialog
@@ -470,6 +624,15 @@ function SequenceAnswer({
           }}
         />
       )}
+      {doubting ? (
+        <DoubtDialog
+          fields={toFlag}
+          onSend={sendDoubt}
+          onClose={() => {
+            setDoubting(false);
+          }}
+        />
+      ) : null}
       {state.kind === 'broken' && fields !== undefined ? (
         <CheckNotice text={blockedNotice(state.errors, fields, toFlag)} slot={noticeSlot} />
       ) : null}
@@ -493,6 +656,7 @@ function SequenceAnswer({
           saved={confirmation}
           fields={fields ?? []}
           tracks={sequence.tracks}
+          overrodeProposals={hasProposals}
           onNext={onNext}
         />
       )}
