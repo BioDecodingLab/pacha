@@ -4968,8 +4968,8 @@ class FieldRegister:
                 overlaps another deployment of the camera (UC-13 E2, I-06).
             CoordinatesInvalid: The coordinates are missing, or latitude or longitude is out of
                 range (UC-13 E4).
-            DatesExcludeImportedMedia: The new start is later than the first medium, or the new end
-                is earlier than the last medium with a confirmed time (UC-13 E6, D-664).
+            DatesExcludeImportedMedia: The new start is later than the first medium with a confirmed
+                time, or the new end is earlier than the last one (UC-13 E6, D-664).
             WarningNotConfirmed: A far coordinate, dates outside the periods of its surveys, or a
                 change of the trap-nights that a survey already counts, with no confirmation (UC-13
                 E4, UC-13 E5, UC-35 E3, D-792).
@@ -7712,8 +7712,8 @@ class FieldRegister:
     def _refuse_excluded_media(self, current: Deployment, change: DeploymentChange) -> None:
         """Raise DatesExcludeImportedMedia when the dates leave out imported media (UC-13 E6).
 
-        A later photo whose time is not confirmed sets nothing, so the end reads only the last
-        confirmed time (D-664).
+        A later photo whose time is not confirmed sets nothing, so the start reads the first
+        confirmed time and the end the last one (D-664).
         """
         first = self._ports.media.first_medium_time(current.id)
         last = self._ports.confirmed_times.last_confirmed_time(current.id)

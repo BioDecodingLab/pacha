@@ -323,13 +323,13 @@ class DeploymentMedia(Protocol):
         """
 
     def first_medium_time(self, deployment: DeploymentId) -> dt.datetime | None:
-        """Give the time of the deployment's first medium (UC-13 E6).
+        """Give the time of the deployment's first medium with a confirmed time (UC-13 E6).
 
         Args:
             deployment: The deployment.
 
         Returns:
-            That time, or None while the deployment holds no medium.
+            That time, or None while no medium of the deployment has one (D-664).
         """
 
     def media_count_in(self, deployment: DeploymentId, period: Interval[dt.datetime]) -> int:
@@ -429,7 +429,7 @@ class People(Protocol):
             person: The member.
 
         Returns:
-            The member's display name.
+            The member's display name, empty for a member who has none.
         """
 
 

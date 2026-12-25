@@ -132,12 +132,12 @@ def test_a_later_photo_with_an_unconfirmed_time_sets_no_last_confirmed_time() ->
     assert bounds.card == "CAM03_R1"
 
 
-def test_the_first_time_counts_a_photo_whose_time_is_unconfirmed() -> None:
+def test_a_photo_with_an_unconfirmed_time_sets_no_first_time() -> None:
     media = [_photo(0, confirmed=False), _photo(5, confirmed=True, name="b")]
 
     bounds = time_bounds(media, _LABELS)
 
-    assert bounds.first_medium_time == _FIRST
+    assert bounds.first_medium_time == _FIRST + dt.timedelta(minutes=5)
 
 
 def test_two_media_at_the_last_time_name_the_card_of_the_smallest_path() -> None:
@@ -152,11 +152,11 @@ def test_two_media_at_the_last_time_name_the_card_of_the_smallest_path() -> None
     assert bounds.card == "CAM03_R1"
 
 
-def test_a_deployment_without_a_confirmed_time_names_no_card() -> None:
+def test_a_deployment_without_a_confirmed_time_has_empty_bounds() -> None:
     bounds = time_bounds([_photo(0, confirmed=False)], _LABELS)
 
     assert (bounds.first_medium_time, bounds.last_confirmed_medium_time, bounds.card) == (
-        _FIRST,
+        None,
         None,
         None,
     )
