@@ -16,7 +16,7 @@ from typing import Final, Self
 
 from pacha.media import records
 from pacha.shared_kernel.dtos import AnimalToIdentify, IndividualAnswer, UnsavedWork
-from pacha.shared_kernel.enumerations import Flank, IndividualAnswerKind, NoticeKind, Role
+from pacha.shared_kernel.enumerations import IndividualAnswerKind, NoticeKind, Role
 from pacha.shared_kernel.identifiers import FieldOfASequenceId, MediaId, PersonId, TrackId
 from tests.acceptance.steps.scenario import Step
 from tests.support.annotation import PartitionWorld
@@ -76,7 +76,7 @@ class RepairFlow:
         with world.own.transaction() as connection:
             connection.execute(
                 "INSERT INTO track (id, number, kind, origin, sequence, individual)"
-                " VALUES (?, 1, 'Animal', 'Annotator', ?, NULL)",
+                " VALUES (?, 1, 'animal', 'drawn', ?, NULL)",
                 (str(track), str(review.offer.sequences[1])),
             )
             connection.execute(
@@ -85,7 +85,8 @@ class RepairFlow:
         scene.scene.settle_species(track)
         scene.wait_in_queue(second)
         give_facts(world, [review.offer.sequences[1]])
-        world.media.views[track] = ((beside.medium_of(_THIRD), Flank.LEFT),)
+        world.media.orders[review.offer.sequences[1]] = (beside.medium_of(_THIRD),)
+        scene.scene.film([beside.medium_of(_THIRD)], track=track)
         beside.media.people.give(review.expert, Role.EXPERT)
         beside.media.people.give(_VALERIA, Role.COORDINATOR)
         return cls(scene, beside, second, track)

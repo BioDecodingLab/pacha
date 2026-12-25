@@ -8,14 +8,13 @@ reads the expert's notice reads it through ``list_notices``. Flow V7 runs in
 """
 
 import re
-import uuid
 from dataclasses import dataclass, field
 from typing import Final, NoReturn, Self
 
 from pacha.annotation.escalation_records import held_fields
 from pacha.shared_kernel.dtos import Doubt
 from pacha.shared_kernel.enumerations import NoticeKind, Role
-from pacha.shared_kernel.identifiers import AssignmentId, PersonId
+from pacha.shared_kernel.identifiers import PersonId
 from tests.acceptance.steps.scenario import Step
 from tests.support.annotation import PartitionWorld
 from tests.support.review_answers import ReviewScene
@@ -127,12 +126,6 @@ class BearWorld:
                 self.people[escalates["holder"]],
             )
             self.world.arrive(*self.world.outbox.appended[-1])
-            ((escalation, *_),) = held_fields(
-                self.world.own.connection, field=str(self.scene.field)
-            )
-            self.shell.issued_by(
-                AssignmentId(uuid.UUID(escalation)), self.people[escalates["sender"]]
-            )
             return
         if (nobody := _TO_NOBODY.fullmatch(text)) is not None:
             assert self.second is not None, "a Given takes the second batch"

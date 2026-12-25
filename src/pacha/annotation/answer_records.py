@@ -45,6 +45,7 @@ from pacha.shared_kernel.enumerations import (
     AssignmentState,
     BatchState,
     ClassificationMethod,
+    Flank,
     NotCountedReason,
     Role,
 )
@@ -83,6 +84,7 @@ ANSWER_TABLES: Final = (
     "observation_values",
     "answer_accepted_proposals",
     "answer_marking",
+    "answer_view_flank",
     "answer_reply_opening",
     "message",
     "behaviour_span",
@@ -107,6 +109,13 @@ class _Body(BaseModel):
     model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
 
 
+class _ViewFlankBody(_Body):
+    """The flank of one view of the animal, as Answer.body writes it."""
+
+    medium: MediaId
+    flank: Flank
+
+
 class _AnswerBody(_Body):
     """The keys of an answer's body, as Answer.body writes them."""
 
@@ -129,6 +138,8 @@ class _AnswerBody(_Body):
     # Only an expert's answer on the individual field names an individual or picks views.
     named_individual: IndividualId | None = None
     picked_views: tuple[MediaId, ...] = ()
+    # An answer on an individual written before this key existed marks no flank (D-1093).
+    view_flanks: tuple[_ViewFlankBody, ...] = ()
 
 
 class _BlankingBody(_Body):
@@ -521,6 +532,10 @@ class AnswerHandler:
         self._connection.executemany(
             "INSERT OR IGNORE INTO answer_accepted_proposals (answer, proposal) VALUES (?, ?)",
             [(answer, to_column(proposal)) for proposal in body.accepted_proposals],
+        )
+        self._connection.executemany(
+            "INSERT OR IGNORE INTO answer_view_flank (answer, medium, flank) VALUES (?, ?, ?)",
+            [(answer, to_column(mark.medium), mark.flank.value) for mark in body.view_flanks],
         )
         # The assignment's last answer is derived from its answers (D-235).
         self._connection.execute(

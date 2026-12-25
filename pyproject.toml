@@ -105,6 +105,8 @@ training = [
 # samples of the tests with its encoder, which never ships (TC-2). hypothesis[zoneinfo] adds
 # tzdata 2026.6, released on 28 October 2026, on Windows only: Windows holds no time-zone
 # database, and the strategy st.timezones() of the tests needs one (D-1119).
+# identify 2.6.20, released on 26 September 2026, tells pre-commit the kinds of each file; a test
+# asks it which files a hook would read (D-1114).
 # mypy reads Peewee's types from Peewee itself, so types-peewee stays out: both install the file
 # peewee-stubs/__init__.pyi, and since uv installs packages at the same time, chance would decide
 # which one mypy reads (D-1105).
@@ -116,6 +118,7 @@ dev = [
   "gherkin-official>=42.0.1",
   "httpx2>=2.16.0",
   "hypothesis[zoneinfo]>=6.170.15",
+  "identify>=2.6.20",
   "import-linter>=2.16",
   "mypy>=2.4.1",
   "onnx>=1.23.2",
@@ -221,7 +224,8 @@ max-complexity = 10
 [tool.mypy]
 python_version = "3.12"
 strict = true
-# typings/ holds the stubs of packages that ship no type information, such as pi-heif.
+# typings/ holds the stubs of packages that ship no type information, such as pi-heif, and of
+# mutmut, which ships its own types but which only the nightly run installs.
 mypy_path = ["src", ".", "typings"]
 explicit_package_bases = true
 files = ["src", "tests", "tools"]
@@ -351,7 +355,21 @@ also_copy = ["src/pacha/", "src/pacha_worker/", "tools/", "rust/tests/fixtures/"
 # (D-1119). The tests marked network stay out too: they call no function of the scored code,
 # and on 17 December 2026 two of them failed when the node could not reach a notary, which
 # would have stopped mutmut's stats run. The nightly test runs still run them.
-pytest_add_cli_args = ["--benchmark-skip", "-m", "not network"]
+# The plugin gives ONNX Runtime, DuckDB and x265 one thread each, as in the check «tests», and
+# scripts/nightly.sh limits the libraries that read the environment. Without the limits, each
+# process of the mutation step held 113 threads on 24 December 2026, one per CPU that the step
+# may use.
+pytest_add_cli_args = ["--benchmark-skip", "-m", "not network", "-p", "tests.support.one_thread"]
+# mutmut ends a mutant that has run for (the estimated time of its tests + timeout_constant) ×
+# timeout_multiplier seconds and counts it as caught. The estimate is the sum of the times that
+# the tests took without a mutant, 339 s for the median mutant on 24 December 2026, so mutmut's
+# defaults, 1 and 15, would let that mutant hold a worker for 85 minutes when it hangs. A mutant
+# that survives runs its tests once. The slowest of that day's 403 survivors reached 43% of six
+# times the estimate plus a minute, though the node had more work than while the tests were
+# timed, so a slow survivor keeps its verdict. The 10 seconds give that minute, which a mutant
+# with short tests spends on pytest's start; mutmut's defaults give it 15 seconds.
+timeout_constant = 10.0
+timeout_multiplier = 6.0
 # mutmut stops at the first failing test, so a test that cannot pass in its copy leaves every
 # mutant unchecked. The following tests stay out, since none checks how a module behaves: they
 # check the repository's hooks and scripts, its tools, the Rust loops that cargo-mutants

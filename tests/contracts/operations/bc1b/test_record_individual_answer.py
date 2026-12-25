@@ -55,13 +55,13 @@ CONTRACT = Contract(
         Clause.precondition(
             "P3",
             (
-                "The individual she names exists, and every view she picks is a medium of the "
-                "animal's sequence (UC-48 main.3, UC-48 V1.1, I-66)."
+                "The individual she names exists, and every view that she picks or marks is a "
+                "medium of the animal's sequence (UC-48 main.3, UC-48 V1.1, I-66)."
             ),
             ocl=(
                 "answer.individual->notEmpty() implies individuals[answer.individual]->notEmpty() "
-                "and answer.views->forAll(m | MediaView.mediaOf(a_track.sequence)->exists(x | x.id "
-                "= m))"
+                "and answer.views->union(answer.flanks->collect(v | v.medium))->forAll(m | "
+                "MediaView.mediaOf(a_track.sequence)->exists(x | x.id = m))"
             ),
             param="answer",
         ),
@@ -97,6 +97,18 @@ CONTRACT = Contract(
                 "(answer.kind = #CatalogueIndividual) = answer.individual->notEmpty() and "
                 "(answer.kind = #NewIndividual implies answer.views->notEmpty()) and (answer.kind "
                 "= #NotIdentifiable implies answer.individual->isEmpty())"
+            ),
+            param=None,
+        ),
+        Clause.precondition(
+            "P7",
+            (
+                "Each view that she picks has its flank, and no view has two (UC-48 main.2, UC-48 "
+                "V1.2, D-1114)."
+            ),
+            ocl=(
+                "answer.views->forAll(m | answer.flanks->exists(v | v.medium = m)) and "
+                "answer.flanks->isUnique(v | v.medium)"
             ),
             param=None,
         ),
@@ -191,6 +203,12 @@ CONTRACT = Contract(
             "The answer picks the views that show the marks best.",
             ocl="answer.views->forAll(m | new_answer^add_pickedViews(m))",
             guard="she picked views",
+        ),
+        Clause.postcondition(
+            "Q11",
+            "The answer keeps the flank that she marked on each view.",
+            ocl="new_answer^set_viewFlanks(answer.flanks)",
+            guard="she marked the flank of a view",
         ),
     ),
 )

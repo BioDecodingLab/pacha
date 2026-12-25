@@ -1,8 +1,8 @@
 """The scenario binding of UC-16, Review sequence, for the flows whose steps it can perform.
 
-The flows main, V1 to V9, V11 to V14, E1, E2 and E4 to E8 run now; E8 runs up to its last step,
-which waits for Media. V10 and E9 run up to a step that uc_16_counts.py does not perform yet and
-report pending there. E3 and E10 report pending with their reasons from ``_WAITING``.
+The flows main, V1 to V9, V11 to V14 and E1 to E8 run now; E8 runs up to its last step, which waits
+for Media. V10 and E9 run up to a step that uc_16_counts.py does not perform yet and report pending
+there. E10 reports pending with its reason from ``_WAITING``.
 Each flow builds an expert's review batch with the queue entries of
 tests/support/review_queries.py and performs its steps through the service.
 Every other flow reports pending with its reason from ``_WAITING``, and the task that binds a
@@ -54,6 +54,8 @@ from tests.scenario_bindings.annotation.uc_16_offline import FLOWS as OFFLINE_FL
 from tests.scenario_bindings.annotation.uc_16_offline import OfflineSteps
 from tests.scenario_bindings.annotation.uc_16_reassigned import FLOWS as REASSIGNED_FLOWS
 from tests.scenario_bindings.annotation.uc_16_reassigned import ReassignedSteps
+from tests.scenario_bindings.annotation.uc_16_recovery import FLOWS as RECOVERY_FLOWS
+from tests.scenario_bindings.annotation.uc_16_recovery import RecoverySteps
 from tests.scenario_bindings.annotation.uc_16_repair import RepairSteps
 from tests.scenario_bindings.annotation.uc_16_rule_change import FLOWS as RULE_FLOWS
 from tests.scenario_bindings.annotation.uc_16_rule_change import RuleChangeSteps
@@ -89,15 +91,11 @@ _MINE: Final = (
     | OFFLINE_FLOWS
     | CLOSED_FLOWS
     | REASSIGNED_FLOWS
+    | RECOVERY_FLOWS
 )
 """The flows whose steps this binding performs; every other flow reports pending."""
 _STEPS_WAIT: Final = "its steps wait for the task that binds the rest of UC-16"
 _WAITING: Final = {
-    "E3": (
-        "the contract of record_answer hands boundary failure B1 (UC-16 E3) to the window and"
-        " the local work file, and no operation keeps a reviewer's unsaved answer;"
-        " keep_partial_answer of task A-KEEP (#627) keeps an annotator's sequence only (UC-02 E2)"
-    ),
     "E10": (
         "send_sequence_to_repair writes no record yet for a medium in «Papelera» (RP14 in"
         " docs/design/media.md), so Annotation sets nothing aside and the shell tells no"
@@ -111,6 +109,8 @@ class _StepModule(Protocol):
     def given(self, step: Step) -> bool: ...
 
     def when(self, step: Step) -> bool: ...
+
+    def then(self, step: Step) -> bool | None: ...
 
 
 @dataclass
@@ -148,6 +148,7 @@ class ReviewWorld:  # pylint: disable=too-many-instance-attributes  # One expert
     offline: OfflineSteps = field(init=False)
     closed: ClosedSteps = field(init=False)
     reassigned: ReassignedSteps = field(init=False)
+    recovery: RecoverySteps = field(init=False)
 
     def __post_init__(self) -> None:
         """Make the steps that read how a vote stands and how a repair goes, over this world."""
@@ -159,6 +160,7 @@ class ReviewWorld:  # pylint: disable=too-many-instance-attributes  # One expert
         self.offline = OfflineSteps(self)
         self.closed = ClosedSteps(self)
         self.reassigned = ReassignedSteps(self)
+        self.recovery = RecoverySteps(self)
 
     @classmethod
     @contextmanager
@@ -189,12 +191,14 @@ class ReviewWorld:  # pylint: disable=too-many-instance-attributes  # One expert
 
     @property
     def _parts(self) -> tuple[_StepModule, ...]:
-        # The step modules asked before the steps of this one, each naming whether it took a step.
+        # The step modules asked before the steps of this one. Each says whether it arranged or
+        # performed a step, and its ``then`` gives None for a step that it does not read.
         return (
             self.rule_change,
             self.offline,
             self.closed,
             self.reassigned,
+            self.recovery,
             self.flows,
             self.votes,
             self.counts,
@@ -554,23 +558,13 @@ class ReviewWorld:  # pylint: disable=too-many-instance-attributes  # One expert
             True when it holds.
         """
         _refuse_other_flows(step)
-        voted = self.rule_change.then(step)
-        if voted is None:
-            voted = self.offline.then(step)
-        if voted is None:
-            voted = self.closed.then(step)
-        if voted is None:
-            voted = self.reassigned.then(step)
-        if voted is None:
-            voted = self.flows.then(step)
-        if voted is None:
-            voted = self.votes.then(step)
-        if voted is None:
-            voted = self.counts.then(step)
-        if voted is None:
-            voted = self.repair.then(step)
-        if voted is not None:
-            return voted
+        for part in self._parts:
+            read = part.then(step)
+            if read is not None:
+                return read
+        repaired = self.repair.then(step)
+        if repaired is not None:
+            return repaired
         holds: dict[str, Callable[[Step], bool]] = {
             "PACHA keeps Greta's box and her choice on her computer, unsaved": self._kept_aside,
             "PACHA shows the 14th field": self._shows_the_fourteenth,
@@ -629,7 +623,7 @@ class ReviewWorld:  # pylint: disable=too-many-instance-attributes  # One expert
 
     def _comes_back_last(self, step: Step) -> bool:
         # Each field that she reads next is resolved for the walk and restored after it, so the
-        # last one that comes is the one she set aside, with her work kept beside it (UC-16 V5.2).
+        # last one that comes is the one she set aside, with her work on it (UC-16 V5.2).
         del step
         scene = self.queue_now.scene
         last: SequenceUnderReview | None = None
@@ -645,7 +639,13 @@ class ReviewWorld:  # pylint: disable=too-many-instance-attributes  # One expert
             self.set_waiting(resolved, waiting=0)
         self.set_waiting(resolved, waiting=1)
         kept = self.world.work.open_work(scene.assignment).fields.get(scene.field)
-        return last is not None and last.sequence == scene.sequence and kept is not None
+        return (
+            last is not None
+            and last.sequence == scene.sequence
+            and kept is not None
+            and last.kept_work == kept
+            and not last.recovered
+        )
 
     def set_waiting(self, entries: list[str], *, waiting: int) -> None:
         """Mark queue entries as waiting or answered, as the walk of a Then step needs."""

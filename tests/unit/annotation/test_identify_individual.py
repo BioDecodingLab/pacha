@@ -12,13 +12,15 @@ from pathlib import Path
 import pytest
 
 from pacha.annotation import errors
+from pacha.annotation.subscriber import REBUILT
+from pacha.shared_kernel.bus import EVERY_ROW
 from pacha.shared_kernel.enumerations import IndividualAnswerKind
 from pacha.shared_kernel.errors import InvalidInputError, UnknownIdentifierError
 from pacha.shared_kernel.identifiers import MediaId, TrackId
 from pacha.shared_kernel.records import Record
 from tests.support.annotation import PartitionWorld
 from tests.support.catalogue import RIVAL_EXPERT
-from tests.support.identification import IdentificationScene, left_and_right
+from tests.support.identification import IdentificationScene, left_and_right, marked_in_turn
 
 _CATALOGUE = IndividualAnswerKind.CATALOGUE_INDIVIDUAL
 _NEW = IndividualAnswerKind.NEW_INDIVIDUAL
@@ -51,6 +53,12 @@ def test_an_answer_that_names_a_catalogue_individual_writes_one_answer_record(
     assert answer.type == "Answer"
     assert answer.body["named_individual"] == str(bear)
     assert answer.body["picked_views"] == sorted(str(view) for view in scene.views)
+    # The body lists the marks by their media, so one answer always gives one body (D-1092).
+    first, second = scene.views
+    assert answer.body["view_flanks"] == sorted(
+        [{"medium": str(first), "flank": "left"}, {"medium": str(second), "flank": "right"}],
+        key=lambda mark: mark["medium"],
+    )
     assert answer.body["answer_kind"] == "value"
 
 
@@ -61,6 +69,7 @@ def test_not_identifiable_is_an_unknown_that_names_nothing(scene: Identification
     assert answer.body["answer_kind"] == "unknown"
     assert "named_individual" not in answer.body
     assert "picked_views" not in answer.body
+    assert "view_flanks" not in answer.body
 
 
 def test_a_new_individual_is_proposed_in_the_species_of_the_animal_before_the_answer(
@@ -179,6 +188,24 @@ def test_a_view_that_is_no_medium_of_the_sequence_is_refused(scene: Identificati
         )
 
     assert _acts(scene) == acts
+
+
+def test_a_mark_on_a_medium_outside_the_sequence_is_refused(scene: IdentificationScene) -> None:
+    bear = scene.individual("Bear 1")
+    answer = scene.name(_CATALOGUE, bear).model_copy(
+        update={"flanks": marked_in_turn([MediaId(uuid.uuid4())])}
+    )
+    acts = _acts(scene)
+
+    with pytest.raises(InvalidInputError):
+        scene.world.service.record_individual_answer(scene.expert, scene.track, answer)
+
+    assert _acts(scene) == acts
+
+
+def test_a_replay_clears_the_flanks_of_the_views_before_it_writes_them_again() -> None:
+    # Only the answer's handler writes these rows, so a replay may clear them all (C52 of D-1079).
+    assert REBUILT["answer_view_flank"] is EVERY_ROW
 
 
 def test_a_track_without_an_individual_field_is_unknown(scene: IdentificationScene) -> None:

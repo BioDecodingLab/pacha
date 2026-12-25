@@ -26,7 +26,7 @@ from pacha.shared_kernel.work import TaskProgress
 from tests.support.bus import History, Waiting, arrival
 from tests.support.clock import START
 from tests.support.desktop_shell import ShellSetup, shell_in
-from tests.support.records import sample_record
+from tests.support.records import OneKey, sample_record
 
 # The key of the computer under test is the key that sample_record gives every record.
 HERE: Final = ComputerKeyId("ab" * 32)
@@ -156,7 +156,7 @@ class RunShell:
         self.history = History()
         self.waiting = Waiting(self.history)
         self.bus = RecordBus(self.history, self.waiting)
-        parts = RunParts(this_computer=HERE, training_pack=pack)
+        parts = RunParts(this_computer=OneKey(HERE), training_pack=pack)
         self.subscriber = DesktopShellSubscriber(shell.own, runs=parts)
         self.bus.subscribe(self.subscriber.subscriber)
 

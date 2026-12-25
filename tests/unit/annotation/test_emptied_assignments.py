@@ -30,6 +30,9 @@ from tests.support.review_queries import ReviewQueue
 from tests.support.review_votes import ReviewVotes
 
 _STATE_OF = "SELECT state, completed_at FROM assignment WHERE holder = ?"
+_SETTLED_BY = (
+    "SELECT e.settled_by FROM escalation e JOIN assignment a ON a.id = e.id WHERE a.holder = ?"
+)
 _ARRIVAL = ArrivalKey(START + dt.timedelta(days=3), RecordId(uuid.UUID(int=7)))
 
 
@@ -86,7 +89,7 @@ def test_a_record_that_takes_the_last_field_completes_the_review_batch(
 
     with world.own.transaction() as connection:
         record = world.outbox.appended[-1][-1]
-        EmptiedAssignments(connection).complete(working, record, _ARRIVAL)
+        EmptiedAssignments(connection).complete(working, record, _ARRIVAL, hers=())
 
     ((found, completed_at),) = world.rows(_STATE_OF, str(scene.expert))
     assert found == state.value
@@ -136,12 +139,18 @@ def test_an_escalation_whose_doubt_ends_completes_in_either_order_of_arrival(
         flag = ReviewVotes(queue).flag(queue.flagger, "the ears are hidden", row=scene.field)
         if arrives == "before":
             world.arrive(*escalation)
-        world.arrive(ReviewVotes(queue).discard(coordinator, flag))
+        discard = ReviewVotes(queue).discard(coordinator, flag)
+        world.arrive(discard)
         if arrives == "after":
             world.arrive(*escalation)
 
         ((found, _),) = world.rows(_STATE_OF, str(specialist))
+        settled_by = world.rows(_SETTLED_BY, str(specialist))
+    (issued,) = (record for record in escalation if record.type == "Escalation")
+    last = discard if arrives == "before" else issued
     assert found == AssignmentState.COMPLETE.value
+    # The record that arrives last tells the person named and the expert (UC-19 E7.1).
+    assert settled_by == [(str(last.identifier),)]
 
 
 @pytest.mark.parametrize(
@@ -149,7 +158,7 @@ def test_an_escalation_whose_doubt_ends_completes_in_either_order_of_arrival(
     [(True, AssignmentState.COMPLETE), (False, AssignmentState.ISSUED)],
     ids=["arrived", "waiting in her outbox"],
 )
-def test_other_answers_complete_an_escalation_only_once_it_arrived(
+def test_other_answers_settle_an_escalation_only_once_it_arrived(
     tmp_path: Path, *, arrived: bool, state: AssignmentState
 ) -> None:
     experts = FakeExperts()
@@ -163,16 +172,44 @@ def test_other_answers_complete_an_escalation_only_once_it_arrived(
             emptied = EmptiedAssignments(connection)
             # The judge reads both sets, the second for a record that the holder herself wrote.
             working = emptied.with_work_left([scene.field])
-            working |= emptied.escalations_with_work(specialist)
+            hers = emptied.escalations_with_work(specialist)
             # Other people's answers end the wait of the escalated field.
             connection.execute(
                 "UPDATE review_queue_entry SET waiting = 0 WHERE field_of_a_sequence = ?",
                 (str(scene.field),),
             )
-            emptied.complete(working, sample_record(), _ARRIVAL)
+            settling = sample_record()
+            emptied.complete(working, settling, _ARRIVAL, hers=hers)
 
         ((found, _),) = world.rows(_STATE_OF, str(specialist))
+        settled_by = world.rows(_SETTLED_BY, str(specialist))
     assert found == state.value
+    # The shell tells her and the expert by this record that no answer is needed (UC-19 E7.1).
+    assert settled_by == [(str(settling.identifier) if arrived else None,)]
+
+
+def test_an_escalation_that_closed_before_its_last_field_settles_by_no_record(
+    tmp_path: Path,
+) -> None:
+    experts = FakeExperts()
+    with PartitionWorld.open(tmp_path, experts=experts) as world:
+        queue, specialist = _escalated(world, experts)
+        world.arrive(*world.outbox.appended[-1])
+        with world.own.transaction() as connection:
+            emptied = EmptiedAssignments(connection)
+            working = emptied.with_work_left([queue.scene.field])
+            # The record's own handler closed the escalation, and took its last field with it.
+            connection.execute(
+                "UPDATE assignment SET state = ? WHERE holder = ?",
+                (AssignmentState.CANCELLED.value, str(specialist)),
+            )
+            connection.execute("UPDATE review_queue_entry SET waiting = 0")
+            emptied.complete(working, sample_record(), _ARRIVAL, hers=())
+
+        ((found, _),) = world.rows(_STATE_OF, str(specialist))
+        settled_by = world.rows(_SETTLED_BY, str(specialist))
+    # The closing tells her in its own words, so she hears of the escalation once.
+    assert (found, settled_by) == (AssignmentState.CANCELLED.value, [(None,)])
 
 
 @pytest.mark.parametrize("act", ["answers", "gives back", "escalates on"])
@@ -206,8 +243,31 @@ def test_her_act_on_the_one_field_that_still_waits_completes_her_escalation(
             world.arrive(discard)
 
         ((found, _),) = world.rows(_STATE_OF, str(holder))
+        settled_by = world.rows(_SETTLED_BY, str(holder))
     # She did not give back every field, so the escalation is Complete (UC-19 E8.2).
     assert found == AssignmentState.COMPLETE.value
+    # The discard settles what is left when it comes last. Her own act tells her nothing new.
+    assert settled_by == [(None if discard_first else str(discard.identifier),)]
+
+
+def test_a_holder_who_ends_the_doubt_as_a_coordinator_settles_her_escalation(
+    tmp_path: Path,
+) -> None:
+    experts = FakeExperts()
+    with PartitionWorld.open(tmp_path, experts=experts) as world:
+        queue, holder = _escalated(world, experts)
+        world.arrive(*world.outbox.appended[-1])
+        world.people.give(holder, Role.SPECIALIST, Role.COORDINATOR)
+        votes = ReviewVotes(queue)
+        flag = votes.flag(queue.flagger, "the ears are hidden", row=queue.scene.field)
+        discard = votes.discard(holder, flag)
+
+        world.arrive(discard)
+
+        ((found, _),) = world.rows(_STATE_OF, str(holder))
+        settled_by = world.rows(_SETTLED_BY, str(holder))
+    # She answered nothing, so she and the expert are told as after anyone's discard (UC-19 E7.1).
+    assert (found, settled_by) == (AssignmentState.COMPLETE.value, [(str(discard.identifier),)])
 
 
 @pytest.mark.parametrize(
@@ -260,7 +320,7 @@ def test_her_escalation_on_that_still_waits_leaves_her_escalation_open(tmp_path:
         world.service.escalate_fields(holder, {scene.field}, doubt, specialist)
 
         with world.own.transaction() as connection:
-            EmptiedAssignments(connection).complete(working, sample_record(), _ARRIVAL)
+            EmptiedAssignments(connection).complete(working, sample_record(), _ARRIVAL, hers=())
 
         ((found, _),) = world.rows(_STATE_OF, str(holder))
     assert found == AssignmentState.ISSUED.value

@@ -677,16 +677,17 @@ class MediaService:
         """Sends files to the recycle bin, restores them or erases them.
 
         A coordinator takes a photo or a clip out of use with her reason, one by one or for a whole
-        card or deployment. She may bring it back while it waits in the recycle bin, or delete it
-        for good. Use-case steps: UC-10 V7.1, UC-10 V7.2, UC-10 E3.1.
+        card or deployment. She may bring it back while it waits in the recycle bin, delete it for
+        good, or keep it for coordinators only. Use-case steps: UC-10 V7.1, UC-10 V7.2, UC-10 E3.1.
 
         Preconditions:
             P3: The present state of each file allows the change: from available, unverified or
-                unreadable to in the recycle bin or erased, and from in the recycle bin to available
-                or erased. No file becomes retained, since no operation moves a file to the
-                coordinators' folder yet (UC-10 V7.1, UC-10 V7.2, D-956, D-1114).
-            P4: A reason is given when files go to the recycle bin and when a file outside the bin
-                is erased, and a restore takes none (UC-10 V7.1, UC-10 V7.2, D-956, D-1114).
+                unreadable to in the recycle bin, erased or retained, and from in the recycle bin to
+                available or erased. A retained file changes no more, since no flow undoes the mark
+                «retener» (UC-10 V7.1, UC-10 V7.2, D-956, D-1114).
+            P4: A reason is given when files go to the recycle bin or become retained and when a
+                file outside the bin is erased, and a restore takes none (UC-10 V7.1, UC-10 V7.2,
+                D-956, D-1114).
 
         Postconditions:
             Q1: For each m of selected: the file takes the new state; a restored file takes back the
@@ -2161,7 +2162,7 @@ class MediaService:
         del coordinator
         place = self._existing_place(backup_place)
         with self._own.bound():
-            placed = backup_rows.find_placed_media(place)
+            placed = backup_rows.find_placed_media(place.id)
             leftover = self._places_not_yet_cleaned().get(place.id)
         cards, deployments = left_without_copy(placed)
         archived = (self._ports.visits.find_deployment(deployment) for deployment in deployments)

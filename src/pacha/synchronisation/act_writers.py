@@ -392,7 +392,10 @@ RECORD_WRITERS: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType(
         "RegisterNotesAnswer": ("answer_register_notes_line",),
         "RegistrationRejection": ("reject_key_registration",),
         "Rejection": ("reject_model",),
-        "ReleaseRecord": ("export_package",),
+        "ReleaseRecord": (
+            "export_analysis_inputs",
+            "export_package",
+        ),
         "RequestWithdrawal": ("withdraw_retraining_request",),
         "RetrainingRequest": ("trigger_retraining",),
         "RetrainingScope": ("add_scope_to_retraining_request",),

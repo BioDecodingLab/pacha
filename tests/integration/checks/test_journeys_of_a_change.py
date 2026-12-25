@@ -27,7 +27,7 @@ from typing import Final
 
 import pytest
 
-from tests.support.throwaway_git import isolated_git_environment
+from tests.support.throwaway_git import isolated_git_environment, write_changes
 
 REPOSITORY = Path(__file__).resolve().parents[3]
 SCRIPTS = REPOSITORY / "scripts"
@@ -131,13 +131,7 @@ class ThrowawayRepository:
 
     def write(self, changes: Mapping[str, str | None]) -> None:
         """Write each file to its text, or delete it at None."""
-        for name, text in changes.items():
-            path = self.root / name
-            if text is None:
-                path.unlink()
-            else:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(text, encoding="utf-8")
+        write_changes(self.root, changes)
 
     def branch(self, changes: Mapping[str, str | None]) -> None:
         """Commit the changes on a branch that leaves main."""

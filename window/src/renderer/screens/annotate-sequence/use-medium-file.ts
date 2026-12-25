@@ -33,7 +33,11 @@ export type Shown =
  * @param attempt - Raised by the caller to read the file again after the page failed to decode it.
  * @returns The address once the file opens, or why the caller has none.
  */
-export function useMediumFile(annotator: string, medium: CanvasMedium, attempt = 0): Shown {
+export function useMediumFile(
+  annotator: string,
+  medium: Pick<CanvasMedium, 'medium'>,
+  attempt = 0,
+): Shown {
   const api = useLocalApi();
   const id = `${medium.medium}/${String(attempt)}`;
   const [shown, setShown] = useState<{ readonly id: string; readonly value: Shown }>({

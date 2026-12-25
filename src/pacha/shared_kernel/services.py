@@ -196,6 +196,20 @@ class TypeFolderRule:
         return self.folders[self.table.get(record.type, FolderKind.SHARED_FOLDER)]
 
 
+class KeyMemory(Protocol):
+    """Remembers the keys that this computer held, as ``RecordOutbox`` does (C12 of D-1066)."""
+
+    def remembers_key(self, key: ComputerKeyId) -> bool:
+        """Say whether this computer ever made a record under a key.
+
+        Args:
+            key: The key that an act names.
+
+        Returns:
+            True for the present key and for every earlier key of this computer.
+        """
+
+
 class RecordOutbox:
     """Holds the records that wait to be sent, in the order they were made.
 

@@ -1,9 +1,10 @@
 """The contract tests of get_next_doubtful_field, an operation of Annotation.
 
 The operation returns the next doubtful field that waits for the person, with its sequence, media,
-place and reasons, and shows nothing of the earlier answers. The generator tools/contract_tests
-wrote this file from the operation's design contract, so a change of the contract reaches the file
-only through the generator; a coder's pull request never changes it (D-1047, D-1119).
+place, reasons and her unsaved work on it, and shows nothing of the earlier answers. The generator
+tools/contract_tests wrote this file from the operation's design contract, so a change of the
+contract reaches the file only through the generator; a coder's pull request never changes it
+(D-1047, D-1119).
 """
 
 # pylint: disable=duplicate-code  # Contracts of related operations share clause texts.
@@ -39,12 +40,29 @@ CONTRACT = Contract(
             ),
         ),
         Definition(
+            "recovered_fields",
+            ocl="LocalWorkStore.leftOpen(member)",
+            reads=(
+                "the fields on which her computer keeps work that she neither saved nor set aside, "
+                "the latest first"
+            ),
+        ),
+        Definition(
+            "aside_fields",
+            ocl="LocalWorkStore.setAsideFields(member)",
+            reads="the fields that she set aside, in her order",
+        ),
+        Definition(
             "next",
             ocl=(
-                "left_for_her->sortedBy(f | Tuple{later = not f.escalatedTo(member), lead = "
+                "left_for_her->sortedBy(f | Tuple{recovered = recovered_fields->indexOf(f), aside "
+                "= aside_fields->indexOf(f), later = not f.escalatedTo(member), lead = "
                 "f.lead})->first()"
             ),
-            reads="own store",
+            reads=(
+                "own store; a recovered field comes first, and a field that she set aside comes "
+                "last"
+            ),
         ),
     ),
     clauses=(
@@ -79,7 +97,8 @@ CONTRACT = Contract(
         Clause.result(
             (
                 "The result holds the fields that its definition gives: sequence, assignment, "
-                "batch, media, place, fields, tracks, position, sequences_left."
+                "batch, media, place, fields, tracks, position, sequences_left, kept_work, "
+                "recovered."
             ),
             ocl=(
                 "if next->isEmpty() then None else Tuple{sequence = next.sequence.id, assignment = "
@@ -89,7 +108,9 @@ CONTRACT = Contract(
                 "fields = left_for_her->select(g | g.sequence = next.sequence)->collect(g | "
                 "g.doubtfulField()), tracks = next.sequence.tracks->collect(t | t.summary()), "
                 "position = next.positionIn(held), sequences_left = left_for_her->collect(g | "
-                "g.sequence.id)->asSet()->excluding(next.sequence.id)} endif"
+                "g.sequence.id)->asSet()->excluding(next.sequence.id), kept_work = "
+                "LocalWorkStore.workOn(member, next), recovered = "
+                "recovered_fields->includes(next)} endif"
             ),
         ),
     ),

@@ -133,6 +133,7 @@ _WHILE_STORE_REFUSES: Final[Mapping[str, StoreAct]] = MappingProxyType(
         "synchronise": StoreAct(_GOES_ON, "UC-10 E3.2: a coordinator learns at her exchange"),
         "close_guide": StoreAct(_GOES_ON, _NO_RECORD),
         "keep_partial_answer": StoreAct(_GOES_ON, _NO_RECORD),
+        "keep_partial_work": StoreAct(_GOES_ON, _NO_RECORD),
         "free_space": StoreAct(_GOES_ON, _NO_RECORD),
         "cancel_task": StoreAct(_GOES_ON, _NO_RECORD),
         "dismiss_task": StoreAct(_GOES_ON, _NO_RECORD),

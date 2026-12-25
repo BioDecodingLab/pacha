@@ -11,13 +11,13 @@
 # four checks of dependencies write «skipped», which fails nothing. mypy and the Rust checks keep
 # lasting caches, which scripts/lib/caches.sh describes. When a signal stops the run, the log names
 # it and the trap of scripts/lib/stop.sh stops the checks. The Rust checks need cargo;
-# scripts/install-rust-tools.sh adds the cargo subcommands they use. The check «pre-commit» gives
-# the hooks of .pre-commit-config.yaml the files that the branch changes, or on main those of the
-# last merge, so a hook that would stop a commit fails the pull request first. The tool of each hook
-# also runs below as a check of its own over the whole repository; only the checks of commit
-# messages and «cargo-mutants» read the branch alone. A later task adds its tool as a check function
-# and one start line before the first wait below, and as a hook only when a person edits the hooks
-# file. The journeys and then the benchmarks run alone after that wait, since both measure time.
+# scripts/install-rust-tools.sh adds the cargo subcommands they use. The check «pre-commit» leaves
+# out each hook of .pre-commit-config.yaml that another check below covers, and gives the other hooks
+# the files that the branch changes, or on main those of the last merge. When the run changes a file
+# that starts the hooks, the check tries every hook on every tracked file (D-1114). A later task adds
+# its tool as a check function and one start line before the first wait below, and as a hook only
+# when a person edits the hooks file. The journeys and then the benchmarks run alone after that wait,
+# since both measure time.
 #
 # Usage: bash scripts/check.sh
 #
@@ -59,6 +59,8 @@ cd "$(dirname "$0")/.." || exit 1
 . scripts/lib/caches.sh
 # shellcheck source=scripts/lib/browsers.sh
 . scripts/lib/browsers.sh
+# shellcheck source=scripts/lib/hooks.sh
+. scripts/lib/hooks.sh
 # shellcheck source=scripts/lib/pull_request.sh
 . scripts/lib/pull_request.sh
 
@@ -173,10 +175,9 @@ run() {
 # hand or on a version tag. This check therefore runs mypy as each of the three systems, and
 # mypy reads `sys.platform` as the system named, so it finds a name that one system lacks,
 # such as signal.SIGKILL on Windows (D-1119). Each line of mypy's output starts with its system.
-# The hook «mypy» of the check «pre-commit» runs whenever the branch changes a Python file,
-# pyproject.toml or uv.lock. It then starts within seconds of this check and keeps its cache in
-# .mypy_cache. Two mypy runs on one cache can read each other's half-written entries, and on
-# 20 November 2026 the hook crashed on main with an «INTERNAL ERROR» while this check passed.
+# When the check «pre-commit» tries every hook, its hook «mypy» runs beside this check and keeps its
+# cache in .mypy_cache. Two mypy runs on one cache can read each other's half-written entries, and
+# on 20 November 2026 the hook crashed on main with an «INTERNAL ERROR» while this check passed.
 # Each system therefore takes a slot of its own lasting cache, such as «mypy-win32», which no
 # other run writes while this one holds it; without a free slot, it starts an empty cache under
 # build/checks/, which each run clears. mypy reuses a cache entry without reading its file when
@@ -215,9 +216,9 @@ check_tests() {
   # held a median of 97 threads on 48 cores of affinity on 27 November 2026 (D-1119).
   # OpenBLAS behind NumPy, OpenMP behind PyTorch and rayon behind the media digests read their
   # limit here, and the plugin tests.support.one_thread limits ONNX Runtime, DuckDB and x265;
-  # the benchmarks and the nightly run keep each default. pytest-benchmark runs six git commands
-  # as each worker starts, and git's reading of its configuration in the home folder took 30
-  # to 75 s on the node. The tests give git their own identity and need no such file.
+  # the benchmarks and the nightly test runs keep each default. pytest-benchmark runs six git
+  # commands as each worker starts, and git's reading of its configuration in the home folder
+  # took 30 to 75 s on the node. The tests give git their own identity and need no such file.
   OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 RAYON_NUM_THREADS=1 GIT_CONFIG_GLOBAL=/dev/null \
     run pytest -n "$JOBS" --dist worksteal \
     -m "not network and not private_data and not nightly and not installer" \
@@ -308,8 +309,10 @@ check_rust_format() {
 
 # clippy reads the crate twice: with the Python binding, as maturin builds it, and without,
 # as cargo test builds it. The fuzz targets compile on the stable toolchain too. clippy, cargo
-# test and the hooks of the check «pre-commit» build in the folder that take_rust_target chose
-# below: the run's slot of the lasting cache «rust-target», or rust/target.
+# test and the clippy hooks, when the check «pre-commit» tries every hook, build in the folder that
+# take_rust_target chose below: the run's slot of the lasting cache «rust-target», or rust/target.
+# This check covers both clippy hooks. The fuzz crate has no feature, so the hook with every feature
+# would build nothing more of it, and a test fails once it gains one.
 check_clippy() {
   echo "cargo builds in $RUST_TARGET"
   export CARGO_TARGET_DIR=$RUST_TARGET
@@ -320,13 +323,12 @@ check_clippy() {
 
 # cargo-deny reads the crate of the loops and the fuzz crate, each with the deny.toml beside
 # its manifest (D-1047). The fuzz crate never ships, but its own crates, such as
-# libfuzzer-sys, build on the node. The hook «cargo-deny» reads the fuzz crate only when a
-# branch changes its Cargo files or its deny.toml, so this check reads it on every run, and a
-# new flaw or a yanked version there still fails the pull request (D-1119). Each call waits
-# for its own turn in the queue of scripts/lib/advisories.sh, because every check run on the
-# node shares cargo-deny's advisory database. Within its turn, a call whose download of that
-# database fails runs again. A failed audit of the loops ends the check before the fuzz crate's
-# turn.
+# libfuzzer-sys, build on the node. At a commit, the hook «cargo-deny» reads a crate only when the
+# commit changes its Cargo files or its deny.toml. This check reads both crates on every run, so a
+# new flaw or a yanked version still fails the pull request (D-1119). Each call waits for its own
+# turn in the queue of scripts/lib/advisories.sh, because every check run on the node shares
+# cargo-deny's advisory database. Within its turn, a call whose download of that database fails
+# runs again. A failed audit of the loops ends the check before the fuzz crate's turn.
 check_cargo_deny() {
   in_advisory_queue with_fetch_retries cargo deny --manifest-path "$RUST" check || return 1
   in_advisory_queue with_fetch_retries cargo deny --manifest-path "$FUZZ" check
@@ -382,8 +384,8 @@ run_cargo_mutants() {
 
 # stubtest imports the built module and compares each function with the stub that mypy reads.
 # stubtest builds the stub with mypy, which keeps its cache in SQLite files under .mypy_cache.
-# The hook «mypy» of the check «pre-commit» can start in the same second and open those files
-# too. stubtest once failed there with «database is locked», when the check «mypy» still used
+# When the check «pre-commit» tries every hook, its hook «mypy» can open those files at the same
+# time. stubtest once failed there with «database is locked», when the check «mypy» still used
 # them. stubtest reads no mypy settings unless it is given a file, so its own file moves its
 # cache under build/checks/ (D-1119).
 check_stubtest() {
@@ -560,85 +562,100 @@ check_commitlint_packages() {
   )
 }
 
-# The pattern of the files that the hook vitest reads, as its «files» line in
-# .pre-commit-config.yaml gives it; a test keeps the two equal.
-VITEST_HOOK_FILES='\.(ts|tsx|mts|cts)$'
+# Each hook that a check of this run covers, followed by that check, which reads at least the files
+# that the hook would read, by the same rules. The check «pre-commit» leaves these hooks out, since
+# they would run their tools a second time: in seven checks of the merge queue on 24 December 2026
+# it took 460 to 1,241 s (D-1114). tests/unit/architecture/test_covered_hooks.py holds a row for
+# each pair and fails when the hook or its check changes, so a person then judges the pair again.
+# gitleaks has no pair, because that hook alone reads the text that git has staged.
+COVERED_HOOKS=(
+  "ruff-lint ruff-lint"
+  "ruff-format ruff-format"
+  "mypy mypy"
+  "pylint pylint"
+  "bandit bandit"
+  "import-linter import-linter"
+  "prettier window-prettier"
+  "eslint window-eslint"
+  "tsc window-types"
+  "vitest window-tests"
+  "rustfmt rust-format"
+  "clippy clippy"
+  "clippy-default-features clippy"
+  "cargo-deny cargo-deny"
+  "vale vale"
+  "markdownlint markdownlint"
+  "actionlint actionlint"
+  "forbidden-paths forbidden-paths"
+  "names names"
+  "silenced-checks silenced-checks"
+  "scenario-flows scenario-flows"
+)
 
-# Succeed when a hook with the given pattern would read a file of the selection that follows:
-# --all-files, or --files and a list that holds a file matching the pattern.
-selection_reaches() {
-  local pattern=$1 file
-  shift
-  if [ "$1" = --all-files ]; then
-    return 0
-  fi
-  for file in "${@:2}"; do
-    if [[ $file =~ $pattern ]]; then
-      return 0
-    fi
-  done
-  return 1
-}
+# The files that start the hooks: their settings, the scripts that they call, and the helper that
+# starts eight of them in the folder of their project. A change of one can break a hook whose check
+# still passes, so the check «pre-commit» then tries every hook.
+HOOK_STARTERS=(.pre-commit-config.yaml scripts/hooks tools/run_in_project.py)
 
-# The hooks read each tracked file that differs on disk from the base of scripts/lib/base.sh:
-# on a branch, what the branch changed since main; on main, the files of the last merge. A
-# commit likewise hands its hooks only the files it changes. The tool of each hook also runs
-# as a check of this script over the whole repository, so the hooks no longer repeat that work
-# on unchanged files (D-1119). A hook that reads a whole project, such as mypy, tsc or clippy,
-# still runs whole once the list holds one of its files, as in a commit.
+# The check leaves out the hooks of COVERED_HOOKS and hands every other hook each tracked file that
+# differs on disk from the base of scripts/lib/base.sh: on a branch, what the branch changed since
+# main; on main, the files of the last merge. A commit likewise hands its hooks only the files it
+# changes. A hook without a pair, such as one that a person adds, thus never drops out by itself.
+# The script sets SKIP, in which pre-commit reads the hooks to leave out, so a value from the
+# environment leaves no hook out (D-1114).
+#
+# When a file of HOOK_STARTERS differs on disk from the base, committed or not and a deleted one
+# included, the check tries every hook on every tracked file, as try_every_hook of
+# scripts/lib/hooks.sh says. The check does the same when git cannot compare the files, so a doubt
+# never leaves a hook out. That try builds Rust code in the run's slot of the lasting cache.
 #
 # pre-commit 4.7.0 stashes the changes that are not staged unless it runs with --files or
 # --all-files: it saves them as a patch and checks out the index until its hooks end. With
 # --from-ref and --to-ref it would therefore hide those changes from the checks that run beside
 # it. With --files, it hands the list to its hooks as given and drops a name that is not on
 # disk. Given no name, it would read only the staged files and stash the rest, so a run that
-# changed no file runs the hooks with --all-files instead: every hook then reads every tracked
-# file, and a wrong base never passes without a hook. The 2,397 paths of the repository took
-# 127 KB on 27 November 2026, against Linux's 2 MB for one command.
+# changed no file runs the hooks with --all-files instead: they then read every tracked file, and a
+# wrong base never passes without a hook. The 2,397 paths of the repository took 127 KB on
+# 27 November 2026, against Linux's 2 MB for one command.
 #
-# pre-commit splits each hook's files into groups of at least four and runs one group per
-# core, 16 on the node. A hook that checks a whole project, such as tsc or clippy, then repeats
-# its check once per group: 14 runs of the window's typecheck at once. PRE_COMMIT_NO_CONCURRENCY
-# runs one process per hook at a time, so each project's check runs once and the check stays
-# within the six cores that the test strategy gives one check run (D-1119). The hooks of commit
-# messages and of pushes run at their own stages, which the checks «names» and «commitlint»
+# scripts/lib/hooks.sh gives the reasons of PRE_COMMIT_NO_CONCURRENCY and UV_NO_SYNC. The hooks of
+# commit messages and of pushes run at their own stages, which the checks «names» and «commitlint»
 # cover here.
-#
-# The hook vitest starts Chromium for the stories of the files it reads, so it runs after the
-# other hooks, in the queue of scripts/lib/browsers.sh. It takes a turn only when the selection
-# holds a file that matches its pattern, VITEST_HOOK_FILES, or under --all-files; pre-commit
-# would otherwise skip it. The hook cargo-deny runs last and alone, in the queue of
-# scripts/lib/advisories.sh, because every check run on the node shares its advisory database;
-# it runs again within its turn while its download of that database fails.
-# The hooks file stays as a person approved it. Both hooks read the same selection as the other
-# hooks, so cargo-deny runs only when the list holds a Cargo file or a deny.toml, or under
-# --all-files. The check keeps the status of every call, so a failing hook fails it after every
-# hook ran.
 check_pre_commit() {
-  local base files selection list="$OUT/hook-files" status=0
+  local base files selection pair hook check left_out='' list="$OUT/hook-files" compared=0
   base=$(run_base) || {
     echo "$base"
     return 1
   }
+  export CARGO_TARGET_DIR=$RUST_TARGET
+  # git diff --quiet exits with 1 on a difference and with 128 on an error.
+  git diff --quiet --no-renames --no-ext-diff "$base" -- "${HOOK_STARTERS[@]}" || compared=$?
+  if [ "$compared" -ne 0 ]; then
+    if [ "$compared" -eq 1 ]; then
+      echo "a file that starts the hooks changed since $base"
+    else
+      echo "git could not compare the files that start the hooks with $base"
+    fi
+    echo "every hook reads every tracked file"
+    try_every_hook
+    return
+  fi
+  for pair in "${COVERED_HOOKS[@]}"; do
+    read -r hook check <<<"$pair"
+    echo "the hook $hook is left out, since the check $check covers it"
+    left_out+=${left_out:+,}$hook
+  done
   changed_files "$base" >"$list" || return 1
   mapfile -d '' -t files <"$list"
   if [ "${#files[@]}" -eq 0 ]; then
-    echo "no file changed since $base, so every hook reads every tracked file"
+    echo "no file changed since $base, so the other hooks read every tracked file"
     selection=(--all-files)
   else
-    echo "the hooks read the ${#files[@]} files changed since $base"
+    echo "the other hooks read the ${#files[@]} files changed since $base"
     selection=(--files "${files[@]}")
   fi
-  export CARGO_TARGET_DIR=$RUST_TARGET
-  PRE_COMMIT_NO_CONCURRENCY=1 SKIP=cargo-deny,vitest run pre-commit run --color never \
-    "${selection[@]}" || status=1
-  if selection_reaches "$VITEST_HOOK_FILES" "${selection[@]}"; then
-    PRE_COMMIT_NO_CONCURRENCY=1 in_browser_queue run pre-commit run vitest --color never \
-      "${selection[@]}" || status=1
-  fi
-  PRE_COMMIT_NO_CONCURRENCY=1 in_advisory_queue with_fetch_retries run pre-commit run cargo-deny \
-    --color never "${selection[@]}" || status=1
-  return "$status"
+  SKIP=$left_out PRE_COMMIT_NO_CONCURRENCY=1 UV_NO_SYNC=1 \
+    run pre-commit run --color never "${selection[@]}"
 }
 
 # The files that decide the verdicts of npm-audit and npm-licences: the window's lock file and
@@ -691,9 +708,10 @@ take_rust_target() {
 }
 
 # The three checks that build the Rust crate start while the run holds its slot of the lasting
-# Rust build folder, and each keeps the lock that it inherits until it ends. The run then lets go
-# of its own descriptor before any other check starts, so no other check, nor a process that
-# one leaves behind, keeps the slot from the next run.
+# Rust build folder, and each keeps the lock that it inherits until it ends. The check «pre-commit»
+# builds the crate only when it tries every hook, yet a run cannot tell that before it starts the
+# check. The run then lets go of its own descriptor before any other check starts, so no other
+# check, nor a process that one leaves behind, keeps the slot from the next run.
 take_rust_target >"$OUT/rust-target.log" 2>&1
 start clippy check_clippy
 start cargo-test check_cargo_test

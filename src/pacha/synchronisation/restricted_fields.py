@@ -40,7 +40,7 @@ from pacha.shared_kernel.identifiers import (
     RecordId,
 )
 from pacha.shared_kernel.records import Record
-from pacha.shared_kernel.services import FolderRule
+from pacha.shared_kernel.services import FolderRule, KeyMemory
 from pacha.shared_kernel.values import ArrivalKey
 from pacha.synchronisation.domain import ORGANISATION_FOLDER, THIRD_FOLDER
 from pacha.synchronisation.ports import CloudStore
@@ -112,21 +112,6 @@ class FieldVersionsSource(Protocol):
         Returns:
             True when the version and every version before it arrived and Annotation counts each
             of them; False otherwise.
-        """
-        raise NotImplementedError
-
-
-class KeyMemory(Protocol):
-    """Remembers the keys that this computer held, as ``RecordOutbox`` does (C12 of D-1066)."""
-
-    def remembers_key(self, key: ComputerKeyId) -> bool:
-        """Say whether this computer ever made a record under a key.
-
-        Args:
-            key: The key that an act names.
-
-        Returns:
-            True for the present key and for every earlier key of this computer.
         """
         raise NotImplementedError
 

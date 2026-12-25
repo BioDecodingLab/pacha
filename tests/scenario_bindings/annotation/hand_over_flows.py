@@ -6,27 +6,38 @@ people and answers through the service, as the flows of ``assign_flows`` do, rea
 the list of answers that the queries of task Q-A6 give, and carries out the act through the
 commands of the module. The person whose assignment changed reads why through
 ``get_assignment_notice`` (UC-02 E4.1, E9.1), and the person newly named finds her assignment
-through ``get_open_assignment`` (UC-01 main.4). Two kinds of step report their flow pending: a step
-that moves the media waits for Media's part of the core, which this world does not hold, and the
-step that tells the other authors waits for the audience of the Desktop shell's notice of a
-reopened field, which no merged task built.
+through ``get_open_assignment`` (UC-01 main.4). The Desktop shell stands beside the world when a
+discard may reopen a field, and tells the other authors and the coordinators (D-943). A step that
+moves the media reports its flow pending, since it waits for Media's part of the core, which this
+world does not hold.
 """
 
 import re
 import uuid
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from typing import Any, Final, NoReturn
 
 from pacha.annotation.service import Annotation
-from pacha.shared_kernel.dtos import AnswerSummary, AssignmentNotice, BatchNaming, NamedPerson
+from pacha.shared_kernel.dtos import (
+    AnswerSummary,
+    AssignmentNotice,
+    BatchNaming,
+    NamedPerson,
+    Notice,
+)
 from pacha.shared_kernel.enumerations import (
+    AssignmentKind,
     AssignmentState,
+    BatchFilter,
     DiscardSuggestion,
+    NotCountedReason,
     NoticeKind,
     Role,
 )
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
+    BatchId,
     FieldOfASequenceId,
     ObservationFieldId,
     PersonId,
@@ -36,6 +47,7 @@ from tests.scenario_bindings.annotation.assign_flows import DAY, MEDIA_WAIT, Ass
 from tests.support.answering import chose
 from tests.support.answers import given_value
 from tests.support.offer_scene import MEDIA_BYTES, OfferScene
+from tests.support.scenario_worlds import ShellBeside
 
 _REASON: Final = "does not answer"
 """The reason that Alma gives when she replaces the assignment of a silent person."""
@@ -43,12 +55,6 @@ _CANCELLATION: Final = "stopped volunteering without handing the batch back"
 """The reason that Alma gives when she cancels the assignment of Tobias."""
 _SILENT_ANSWERS: Final = 2
 """How many of its 3 sequences the silent person of V1 answered."""
-_AUDIENCE_WAIT: Final = (
-    "the audience of the Desktop shell's notice of a reopened field,"
-    " NoticeAudience.reopened_fields, which only NobodyKnown answers until PACHA's start composes"
-    " the port from the views (D-943)"
-)
-"""What the step that tells the other authors of a reopened count waits for."""
 _TOBIAS_ANSWERS: Final = 30
 """How many of the 40 sequences of V2 Tobias answered before he stopped volunteering."""
 _SEQUENCES_OF_V5: Final = 50
@@ -70,11 +76,13 @@ class HandOverFlows:  # pylint: disable=too-many-public-methods  # One method fo
 
     Attributes:
         flows: The world of the flows that assign batches, whose people and batches it shares.
+        stack: Closes the shell at the scenario's end.
         shown: What the last When step read, by what it read.
         answered_at: When the person under review last answered.
     """
 
     flows: AssignFlows
+    stack: ExitStack
     shown: dict[str, Any] = field(default_factory=dict)
     answered_at: Any = None
 
@@ -281,6 +289,20 @@ class HandOverFlows:  # pylint: disable=too-many-public-methods  # One method fo
     def _discards_counts(self, found: re.Match[str], step: Step) -> None:
         del found, step
         self.shown["final_counts"] = self._final_counts()
+        self.shown["kept"] = self._answers_beside_the_counts()
+        self.shown["offered"] = self._offered("Iker")
+        world = self.flows.world
+        shell = self.stack.enter_context(ShellBeside.beside(world, world.folder / "shell"))
+        shell.audience.coordinator_set = frozenset({self._alma()})
+        self.shown["shell"] = shell
+        # Cleo's answers had already taken some fields out of Final, which the shell told while it
+        # caught up. The discard's own notices are the ones that come after these.
+        self.flows.answering.land_all()
+        self.shown["told_before"] = {
+            notice.notice
+            for name in ("Alma", "Iker", *_OTHERS_OF_V5)
+            for notice in shell.notices_of(self._person(name))
+        }
         offer = next(iter(self.flows.batches.values()))
         self._service.discard_assignment_answers(
             self._alma(),
@@ -288,6 +310,63 @@ class HandOverFlows:  # pylint: disable=too-many-public-methods  # One method fo
             "Iker counted from the wrong photos",
             {offer.fields[1]},
         )
+        self.flows.answering.land_all()
+
+    def _answers_beside_the_counts(self) -> list[tuple[object, ...]]:
+        # Every answer but the counts of Iker, with what a change of it would alter.
+        offer = next(iter(self.flows.batches.values()))
+        return self.flows.world.rows(
+            "SELECT o.id, a.classified_by, f.field, a.counted, a.state, o.number_value"
+            " FROM answer a JOIN observation o ON o.id = a.id"
+            " JOIN field_of_a_sequence f ON f.id = o.field_of_a_sequence"
+            " WHERE NOT (a.classified_by = ? AND f.field = ?) ORDER BY o.id",
+            str(self._person("Iker")),
+            str(offer.fields[1]),
+        )
+
+    def _offered(self, name: str) -> list[tuple[BatchId, int]]:
+        # Each batch that the start screen offers a person, with the sequences left for her.
+        offers = self._service.list_offered_batches(self._person(name), BatchFilter.ALL)
+        return [(offer.batch, offer.sequences_left) for offer in offers]
+
+    def _gives_a_new_assignment(self, found: re.Match[str], step: Step) -> None:
+        # What Alma explains to Iker happens outside PACHA.
+        del step
+        offer = next(iter(self.flows.batches.values()))
+        named = NamedPerson(person=self._person(found[1]), time_limit=None)
+        naming = BatchNaming(batch=offer.batch, people=frozenset({named}))
+        self._service.assign_batch(self._alma(), {naming})
+        self.flows.answering.land_all()
+
+    def _counts_again(self, found: re.Match[str], step: Step) -> None:
+        # PACHA asks Iker for each sequence whose count is not Final. The save takes an answer to
+        # each field that the batch asks, so he gives his species again beside the new count.
+        del step
+        offer = next(iter(self.flows.batches.values()))
+        species, count = offer.fields
+        issued = self._service.get_open_assignment(
+            self._person(found[1]), AssignmentKind.ANNOTATION
+        )
+        assert issued is not None, f"{found[1]} holds no assignment"
+        final = self._final_counts()
+        rows = self.flows.world.rows(
+            "SELECT id, sequence FROM field_of_a_sequence WHERE field = ?", str(count)
+        )
+        asked = {str(row[1]) for row in rows if str(row[0]) not in final}
+        for index, sequence in enumerate(offer.sequences):
+            if str(sequence) not in asked:
+                continue
+            kind, _ = self._answer_of(found[1], index, found[1])
+            self.flows.answering.answer(
+                self._person(found[1]),
+                issued.assignment,
+                sequence,
+                chose(species, self.flows.value(offer, kind)),
+                given_value(count, "2"),
+                land=False,
+                check_rules=True,
+            )
+        self.shown["counted_again"] = len(asked)
         self.flows.answering.land_all()
 
     # --- Then
@@ -462,9 +541,81 @@ class HandOverFlows:  # pylint: disable=too-many-public-methods  # One method fo
         stopped = self.shown["final_counts"] - self._final_counts()
         return bool(stopped) and stopped == needed
 
-    def _others_told(self, found: re.Match[str], step: Step) -> NoReturn:
-        del found
-        self.flows.pend(step, _AUDIENCE_WAIT)
+    def _reopened(self, name: str) -> list[Notice]:
+        # What the discard told a person of the fields that it took out of Final.
+        shell: ShellBeside = self.shown["shell"]
+        return [
+            notice
+            for notice in shell.notices_of(self._person(name))
+            if notice.kind is NoticeKind.FIELD_REOPENED
+            and notice.notice not in self.shown["told_before"]
+        ]
+
+    def _others_told(self, found: re.Match[str], step: Step) -> bool:
+        # Ana and Bruno answered each count that stopped being Final, and Cleo none of them. Iker
+        # has no count left to check again, and Annotation already told him of the discard.
+        del found, step
+        stopped = self.shown["final_counts"] - self._final_counts()
+        told = {name: {str(each.field) for each in self._reopened(name)} for name in _OTHERS_OF_V5}
+        needs = [
+            self._service.get_field_outcome(
+                self._person("Ana"), FieldOfASequenceId(uuid.UUID(row))
+            ).answers_needed
+            for row in stopped
+        ]
+        return (
+            told == {"Ana": stopped, "Bruno": stopped, "Cleo": set()}
+            and self._reopened("Iker") == []
+            and [each.text for each in self._reopened("Alma")] == [str(len(stopped))]
+            and all(needs)
+        )
+
+    def _others_unchanged(self, found: re.Match[str], step: Step) -> bool:
+        del step
+        species = next(iter(self.flows.batches.values())).fields[0]
+        kept = self._answers_beside_the_counts()
+        his = [row for row in kept if row[1:4] == (str(self._person(found[1])), str(species), 1)]
+        return kept == self.shown["kept"] and len(his) == _SEQUENCES_OF_V5
+
+    def _stays_complete(self, found: re.Match[str], step: Step) -> bool:
+        del step
+        return self._state_of(found[1]) == [(AssignmentState.COMPLETE.value,)]
+
+    def _asks_again(self, found: re.Match[str], step: Step) -> bool:
+        # Iker had nothing left to answer, so the batch was off his offer. PACHA offers him the
+        # batch again, with one sequence for each count that is not Final.
+        del found, step
+        batch = next(iter(self.flows.batches.values())).batch
+        held = self.flows.world.rows(
+            "SELECT COUNT(*) FROM batch_membership WHERE batch = ? AND held = 1", str(batch)
+        )
+        asked = _SEQUENCES_OF_V5 - len(self._final_counts())
+        return (
+            held == [(_SEQUENCES_OF_V5,)]
+            and self.shown["offered"] == []
+            and self._offered("Iker") == [(batch, asked)]
+        )
+
+    def _issues_again(self, found: re.Match[str], step: Step) -> bool:
+        del step
+        return self.flows.finds_issued(found[1], next(iter(self.flows.batches.values())).batch)
+
+    def _new_counts_count(self, found: re.Match[str], step: Step) -> bool:
+        del found, step
+        offer = next(iter(self.flows.batches.values()))
+        rows = self.flows.world.rows(
+            "SELECT a.assignment = ?, a.counted, a.not_counted_reason, COUNT(*) FROM answer a"
+            " JOIN observation o ON o.id = a.id"
+            " JOIN field_of_a_sequence f ON f.id = o.field_of_a_sequence"
+            " WHERE a.classified_by = ? AND f.field = ? GROUP BY 1, 2, 3 ORDER BY 1",
+            str(self._held("Iker")),
+            str(self._person("Iker")),
+            str(offer.fields[1]),
+        )
+        return rows == [
+            (0, 1, None, self.shown["counted_again"]),
+            (1, 0, NotCountedReason.DISCARDED_BY_A_COORDINATOR.value, _SEQUENCES_OF_V5),
+        ]
 
     def snapshot(self) -> bytes:
         """Digest the module's file and the records that the outbox received."""
@@ -520,6 +671,11 @@ _WHEN: Final = _table(
         ),
         "_discards_counts",
     ),
+    (
+        r"Alma explains the count to (\w+) and gives \w+ a new assignment on the same batch",
+        "_gives_a_new_assignment",
+    ),
+    (r"(\w+) answers the counts again in the new assignment", "_counts_again"),
 )
 _THEN: Final = _table(
     (r"PACHA shows when (\w+) last answered", "_last_answer_shown"),
@@ -569,5 +725,28 @@ _THEN: Final = _table(
             r" shows what it still needs"
         ),
         "_others_told",
+    ),
+    (
+        (
+            r"the species answers of (\w+) stay and count, and no other person's answer"
+            r" changes"
+        ),
+        "_others_unchanged",
+    ),
+    (r"the assignment of (\w+) stays Complete in the history", "_stays_complete"),
+    (
+        (
+            r"the batch still holds those sequences, asks their counts again and is on offer"
+            r" again"
+        ),
+        "_asks_again",
+    ),
+    (r"PACHA issues the new assignment, Issued, to (\w+)", "_issues_again"),
+    (
+        (
+            r"the new counts of \w+ count, and the discarded counts stay in the history, not"
+            r" counted"
+        ),
+        "_new_counts_count",
     ),
 )

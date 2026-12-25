@@ -50,8 +50,8 @@ DISCARD: Final = "Discard"
 EXCLUDE_PERSON_ANSWERS: Final = "exclude_person_answers"
 """The word that the discard of a person's answers carries as its act (UC-36 V12.3).
 
-The Desktop shell reads it to tell this discard from the five that come with a batch or an
-assignment (pacha.desktop_shell.reactions), so the word never changes.
+The discard joins no act on a batch, so the word stands where a batch's discard carries the mark of
+its act. Records of earlier releases carry the word, so it never changes (D-1093).
 """
 
 ROLE_REMOVED_REASON: Final = "role removed"

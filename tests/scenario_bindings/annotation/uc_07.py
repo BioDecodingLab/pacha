@@ -12,14 +12,13 @@ Each flow has the steps of one of five worlds, or reports pending:
   pending at the step that moves the media of the batch.
 - V1, V2 and V5 replace, cancel or discard an assignment, in ``HandOverFlows``. The person whose
   assignment changed reads why through ``get_assignment_notice``. V1 and V2 report pending at the
-  step that moves the media, and V5 at the step that tells the other authors of a reopened count.
+  step that moves the media. V5 passes whole: the Desktop shell stands beside the world and tells
+  the other authors of a reopened count.
 - V3 gives a review batch of sensitive species to experts, in ``ReviewFlows``. It runs through the
   needs of the batch and reports pending at the finality warning, where the contract of
   ``list_finality_warnings`` and the step ask for different fields.
-- The pending steps wait for Media's part of the core, which moves the files after each exchange
-  and which this world of Annotation alone does not hold, and for the audience of the Desktop
-  shell's notice of a reopened field, which only ``NobodyKnown`` answers until PACHA's start
-  composes it.
+- The steps that move the media wait for Media's part of the core, which moves the files after each
+  exchange and which this world of Annotation alone does not hold.
 - V4 and E1 to E7 leave the coordinator with nothing assigned or refuse a person, in
   ``RefusalFlows``.
 - E7 runs through the refusal and reports pending at the step where new answers make the batch
@@ -33,7 +32,7 @@ A typed value reaches the service through the local API's strict input, as the w
 import hashlib
 import re
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final, NoReturn, Self
@@ -263,16 +262,17 @@ class UC07World:
     A flow that no world binds reports pending, naming the task that binds it.
     """
 
-    def __init__(self, notice: NoticeWorld, flows: AssignFlows) -> None:
+    def __init__(self, notice: NoticeWorld, flows: AssignFlows, stack: ExitStack) -> None:
         """Keep the worlds, which share one wired module.
 
         Args:
             notice: The world of the flows that change the days of the notice.
             flows: The world of the flows that assign batches.
+            stack: Closes at the scenario's end what a flow opens beside the module.
         """
         self._notice = notice
         self._flows = flows
-        self._hand_over = HandOverFlows(flows)
+        self._hand_over = HandOverFlows(flows, stack)
         self._review = ReviewFlows(flows)
         self._refusals = RefusalFlows(flows)
 
@@ -287,9 +287,9 @@ class UC07World:
         Yields:
             The world.
         """
-        with PartitionWorld.open(folder) as world:
+        with PartitionWorld.open(folder) as world, ExitStack() as stack:
             scene = Scene(world)
-            yield cls(NoticeWorld(scene), AssignFlows(scene))
+            yield cls(NoticeWorld(scene), AssignFlows(scene), stack)
 
     def _world_of(
         self, step: Step

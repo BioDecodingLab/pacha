@@ -119,7 +119,7 @@ def find_erased_copies() -> list[ErasedCopy]:
     ]
 
 
-def find_placed_media(place: domain.BackupPlace) -> list[PlacedMedium]:
+def find_placed_media(place: BackupPlaceId) -> list[PlacedMedium]:
     """Load every file that still exists of the deployments with a counting copy on a place.
 
     Read it inside ``own.bound()``. Each file says whether the place holds a counting copy of it
@@ -134,9 +134,9 @@ def find_placed_media(place: domain.BackupPlace) -> list[PlacedMedium]:
         The files.
     """
     here = VerifiedCopyRow.select(VerifiedCopyRow.media).where(
-        VerifiedCopyRow.counts_as_verified & (VerifiedCopyRow.backup_place == str(place.id))
+        VerifiedCopyRow.counts_as_verified & (VerifiedCopyRow.backup_place == str(place))
     )
-    elsewhere = _counting_copies().where(VerifiedCopyRow.backup_place != str(place.id))
+    elsewhere = _counting_copies().where(VerifiedCopyRow.backup_place != str(place))
     touched = CardMediumRow.select(CardMediumRow.deployment).where(CardMediumRow.id.in_(here))
     rows = (
         CardMediumRow.select(

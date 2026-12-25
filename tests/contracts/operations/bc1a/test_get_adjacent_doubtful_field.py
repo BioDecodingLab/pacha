@@ -55,7 +55,8 @@ CONTRACT = Contract(
         Clause.result(
             (
                 "The result holds the fields that its definition gives: sequence, assignment, "
-                "batch, media, place, fields, tracks, position, sequences_left."
+                "batch, media, place, fields, tracks, position, sequences_left, kept_work, "
+                "recovered."
             ),
             ocl=(
                 "let n = held.doubtfulFieldsInOrder()->neighbour(a_field, direction) in "
@@ -65,7 +66,9 @@ CONTRACT = Contract(
                 "n.sequence)->collect(g | g.doubtfulField()), tracks = "
                 "n.sequence.tracks->collect(t | t.summary()), position = n.positionIn(held), "
                 "sequences_left = held.doubtfulFieldsInOrder()->collect(g | "
-                "g.sequence.id)->asSet()->excluding(n.sequence.id)}"
+                "g.sequence.id)->asSet()->excluding(n.sequence.id), kept_work = "
+                "LocalWorkStore.workOn(member, n), recovered = "
+                "LocalWorkStore.leftOpen(member)->includes(n)}"
             ),
         ),
     ),

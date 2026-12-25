@@ -11,6 +11,7 @@ import { ApplicationFrame } from '../../shell/ApplicationFrame.tsx';
 import { screenId } from '../../shell/navigation.ts';
 import { RouteTable } from '../../shell/routes.tsx';
 import { storyRows } from '../../shell/story-rows.ts';
+import { CardsScreen } from '../card-media/CardsScreen.tsx';
 import {
   anotherVisitPreview,
   COORDINATOR,
@@ -58,6 +59,9 @@ function ScreenStory({ api, signedIn }: ScreenStoryProps): ReactNode {
 const meta = {
   title: 'Screens/Import a card',
   component: ScreenStory,
+  // The route «tarjetas» draws the tabs of another folder around this screen. Naming them here lets
+  // tools/journey_scope.py run this journey when they or the screen change (D-1119).
+  subcomponents: { CardsScreen },
   args: { api: mainFlowApi(), signedIn: true },
   beforeEach: () => {
     window.location.hash = '#/tarjetas';

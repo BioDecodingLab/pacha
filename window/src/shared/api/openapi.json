@@ -1683,13 +1683,20 @@
       },
       "AnimalView": {
         "additionalProperties": false,
-        "description": "Holds the animal view, a part of the animal to identify.",
+        "description": "Holds the animal view, a part of the animal to identify.\n\nThe flank is empty while no counted answer marks it, because nobody knows the flank before a\nperson marks it.",
         "properties": {
           "file_state": {
             "$ref": "#/components/schemas/FileState"
           },
           "flank": {
-            "$ref": "#/components/schemas/Flank"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Flank"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "medium": {
             "format": "uuid",
@@ -13541,6 +13548,27 @@
         "title": "DeploymentMark",
         "type": "string"
       },
+      "DeploymentNights": {
+        "additionalProperties": false,
+        "description": "Holds the nights that one deployment would lose, a part of the file state warning.",
+        "properties": {
+          "deployment": {
+            "format": "uuid",
+            "title": "Deployment",
+            "type": "string"
+          },
+          "nights": {
+            "title": "Nights",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "deployment",
+          "nights"
+        ],
+        "title": "DeploymentNights",
+        "type": "object"
+      },
       "DeploymentOption": {
         "additionalProperties": false,
         "description": "Holds one deployment option, a part of the inference options.",
@@ -17288,6 +17316,25 @@
         "title": "ExpertsCheckTrigger",
         "type": "string"
       },
+      "ExportAnalysisInputsInput": {
+        "additionalProperties": false,
+        "properties": {
+          "coordinator": {
+            "format": "uuid",
+            "title": "Coordinator",
+            "type": "string"
+          },
+          "request": {
+            "$ref": "#/components/schemas/AnalysisInputsRequest"
+          }
+        },
+        "required": [
+          "coordinator",
+          "request"
+        ],
+        "title": "ExportAnalysisInputsInput",
+        "type": "object"
+      },
       "ExportFile": {
         "additionalProperties": false,
         "description": "Holds the export file, a part of the rinputs.",
@@ -19190,7 +19237,7 @@
         "type": "object"
       },
       "FileState": {
-        "description": "The values that AnimalView.file_state takes.\n\nThe same values serve MediaView.state, MediumRecord.file_state, PhotoView.file_state,\nReferencePhotoView.file_state and 5 more.\n\nNobody answers from damaged media; a sequence whose medium still fails is set aside until the\nfile is repaired (D-301). A medium with no copy left is marked lost with its reason; its record\nstays; its sequence is annotated incomplete or withdrawn (D-302). 'Borrar el archivo': the\nmedium's record stays marked 'borrado' while the file leaves; 'retener' moves a file to the\ncoordinators (D-956).\n\nSpanish marks on screen: «Papelera», «borrado», «retener».",
+        "description": "The values that AnimalView.file_state takes.\n\nThe same values serve MediaView.state, MediumRecord.file_state, PhotoView.file_state,\nReferencePhotoView.file_state and 6 more.\n\nNobody answers from damaged media; a sequence whose medium still fails is set aside until the\nfile is repaired (D-301). A medium with no copy left is marked lost with its reason; its record\nstays; its sequence is annotated incomplete or withdrawn (D-302). 'Borrar el archivo': the\nmedium's record stays marked 'borrado' while the file leaves; 'retener' moves a file to the\ncoordinators (D-956).\n\nSpanish marks on screen: «Papelera», «borrado», «retener».",
         "enum": [
           "available",
           "unverified",
@@ -19202,6 +19249,42 @@
         ],
         "title": "FileState",
         "type": "string"
+      },
+      "FileStateWarning": {
+        "additionalProperties": false,
+        "description": "Holds the file state warning that get_file_state_warning returns.\n\nIts three parts are empty when the files would come back, and when nothing would stop counting.",
+        "properties": {
+          "detections": {
+            "items": {
+              "$ref": "#/components/schemas/SpeciesDetections"
+            },
+            "title": "Detections",
+            "type": "array"
+          },
+          "nights": {
+            "items": {
+              "$ref": "#/components/schemas/DeploymentNights"
+            },
+            "title": "Nights",
+            "type": "array"
+          },
+          "versions": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Versions",
+            "type": "array",
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "nights",
+          "detections",
+          "versions"
+        ],
+        "title": "FileStateWarning",
+        "type": "object"
       },
       "FileTimestampIssue": {
         "additionalProperties": false,
@@ -19499,7 +19582,7 @@
         "type": "object"
       },
       "Flank": {
-        "description": "The values that AnimalView.flank takes.\n\nThe same values serve IndividualDetail.flanks_without_photo, PhotoUpload.flank, PhotoView.flank,\nReferencePhotoView.flank and ReferencePhoto.flank.\n\nIndividuals are identified (UC-48) and kept in a catalogue with code, marks, reference photos\nand sightings (UC-49).",
+        "description": "The values that AnimalView.flank takes.\n\nThe same values serve ViewFlank.flank, IndividualDetail.flanks_without_photo, PhotoUpload.flank,\nPhotoView.flank and 2 more.\n\nIndividuals are identified (UC-48) and kept in a catalogue with code, marks, reference photos\nand sightings (UC-49).",
         "enum": [
           "left",
           "right"
@@ -22932,6 +23015,29 @@
           "track"
         ],
         "title": "GetFieldStandingInput",
+        "type": "object"
+      },
+      "GetFileStateWarningInput": {
+        "additionalProperties": false,
+        "properties": {
+          "coordinator": {
+            "format": "uuid",
+            "title": "Coordinator",
+            "type": "string"
+          },
+          "media": {
+            "$ref": "#/components/schemas/MediaSelection"
+          },
+          "state": {
+            "$ref": "#/components/schemas/FileState"
+          }
+        },
+        "required": [
+          "coordinator",
+          "media",
+          "state"
+        ],
+        "title": "GetFileStateWarningInput",
         "type": "object"
       },
       "GetFirstSynchronisationPlanInput": {
@@ -28109,8 +28215,17 @@
       },
       "IndividualAnswer": {
         "additionalProperties": false,
-        "description": "Holds the individual answer that record_individual_answer receives.",
+        "description": "Holds the individual answer that record_individual_answer receives.\n\nEach view that she picks needs its flank, because a picked view may become a reference photo;\nan answer written before the flanks existed has none.",
         "properties": {
+          "flanks": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ViewFlank"
+            },
+            "title": "Flanks",
+            "type": "array",
+            "uniqueItems": true
+          },
           "individual": {
             "anyOf": [
               {
@@ -29607,6 +29722,46 @@
           "exception"
         ],
         "title": "KeepPartialAnswerRefusal",
+        "type": "object"
+      },
+      "KeepPartialWorkInput": {
+        "additionalProperties": false,
+        "properties": {
+          "field_of_a_sequence": {
+            "format": "uuid",
+            "title": "Field Of A Sequence",
+            "type": "string"
+          },
+          "member": {
+            "format": "uuid",
+            "title": "Member",
+            "type": "string"
+          },
+          "work": {
+            "$ref": "#/components/schemas/UnsavedWork"
+          }
+        },
+        "required": [
+          "member",
+          "field_of_a_sequence",
+          "work"
+        ],
+        "title": "KeepPartialWorkInput",
+        "type": "object"
+      },
+      "KeepPartialWorkRefusal": {
+        "additionalProperties": false,
+        "properties": {
+          "exception": {
+            "const": "AssignmentNoLongerOpen",
+            "title": "Exception",
+            "type": "string"
+          }
+        },
+        "required": [
+          "exception"
+        ],
+        "title": "KeepPartialWorkRefusal",
         "type": "object"
       },
       "KeepViewInput": {
@@ -46557,7 +46712,7 @@
       },
       "SequenceUnderReview": {
         "additionalProperties": false,
-        "description": "Holds the sequence under review that get_next_doubtful_field returns.",
+        "description": "Holds the sequence under review that get_next_doubtful_field returns.\n\nThe kept work is what her computer keeps of the first field in fields, and recovered says that\nher last session ended before she saved it or set it aside.",
         "properties": {
           "assignment": {
             "format": "uuid",
@@ -46583,6 +46738,16 @@
             "title": "Fields",
             "type": "array"
           },
+          "kept_work": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UnsavedWork"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "media": {
             "items": {
               "$ref": "#/components/schemas/MediaSummary"
@@ -46595,6 +46760,10 @@
           },
           "position": {
             "$ref": "#/components/schemas/BatchPosition"
+          },
+          "recovered": {
+            "title": "Recovered",
+            "type": "boolean"
           },
           "sequence": {
             "format": "uuid",
@@ -46626,7 +46795,9 @@
           "fields",
           "tracks",
           "position",
-          "sequences_left"
+          "sequences_left",
+          "kept_work",
+          "recovered"
         ],
         "title": "SequenceUnderReview",
         "type": "object"
@@ -47750,7 +47921,7 @@
       },
       "SpeciesDetections": {
         "additionalProperties": false,
-        "description": "Holds the species detections, a part of the analysis results.",
+        "description": "Holds the species detections, a part of the analysis results and of the file state warning.\n\nThe rate is empty in a warning, which counts detections only.",
         "properties": {
           "detection_rate": {
             "anyOf": [
@@ -51931,7 +52102,7 @@
       },
       "UnsavedWork": {
         "additionalProperties": false,
-        "description": "Holds the unsaved work that set_aside_field receives.\n\nIts track answers are filled in UC-02 E1.2 and empty in UC-16.",
+        "description": "Holds the unsaved work that set_aside_field and keep_partial_work receive.\n\nIts track answers are filled in UC-02 E1.2 and empty in UC-16.",
         "properties": {
           "chosen_value": {
             "anyOf": [
@@ -53036,6 +53207,26 @@
           "alpha"
         ],
         "title": "VersionFigure",
+        "type": "object"
+      },
+      "ViewFlank": {
+        "additionalProperties": false,
+        "description": "Holds the flank that one view of an animal shows, a part of the individual answer.",
+        "properties": {
+          "flank": {
+            "$ref": "#/components/schemas/Flank"
+          },
+          "medium": {
+            "format": "uuid",
+            "title": "Medium",
+            "type": "string"
+          }
+        },
+        "required": [
+          "medium",
+          "flank"
+        ],
+        "title": "ViewFlank",
         "type": "object"
       },
       "ViolationSeverity": {
@@ -66380,6 +66571,111 @@
           }
         },
         "summary": "Keeps the annotator's unsaved answer on the open sequence, in place of the earlier one.",
+        "tags": [
+          "annotation"
+        ]
+      }
+    },
+    "/annotation/keep_partial_work": {
+      "post": {
+        "description": "Describe the input for the OpenAPI document; the route's own handler answers.",
+        "operationId": "keep_partial_work",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KeepPartialWorkInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleRefusal"
+                }
+              }
+            },
+            "description": "The act is outside a role."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnknownIdentifierRefusal"
+                }
+              }
+            },
+            "description": "The input names nothing."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeepPartialWorkRefusal"
+                }
+              }
+            },
+            "description": "A condition of the contract forbids the act."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InputRefusal"
+                }
+              }
+            },
+            "description": "The input is not valid."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoreFault"
+                }
+              }
+            },
+            "description": "The result broke its type."
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotBuiltRefusal"
+                }
+              }
+            },
+            "description": "No task built it yet."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableRefusal"
+                }
+              }
+            },
+            "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
+          }
+        },
+        "summary": "Keeps a reviewer's unsaved work on the open field, in place of the earlier work.",
         "tags": [
           "annotation"
         ]
@@ -110505,6 +110801,101 @@
         ]
       }
     },
+    "/publication/export_analysis_inputs": {
+      "post": {
+        "description": "Describe the input for the OpenAPI document; the route's own handler answers.",
+        "operationId": "export_analysis_inputs",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExportAnalysisInputsInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleRefusal"
+                }
+              }
+            },
+            "description": "The act is outside a role."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnknownIdentifierRefusal"
+                }
+              }
+            },
+            "description": "The input names nothing."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InputRefusal"
+                }
+              }
+            },
+            "description": "The input is not valid."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoreFault"
+                }
+              }
+            },
+            "description": "The result broke its type."
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotBuiltRefusal"
+                }
+              }
+            },
+            "description": "No task built it yet."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableRefusal"
+                }
+              }
+            },
+            "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
+          }
+        },
+        "summary": "Writes the files for R of the request to the destination, all together.",
+        "tags": [
+          "publication"
+        ]
+      }
+    },
     "/publication/export_package": {
       "post": {
         "description": "Describe the input for the OpenAPI document; the route's own handler answers.",
@@ -111631,6 +112022,98 @@
           }
         },
         "summary": "Returns what the package would hold for the request, with its warnings.",
+        "tags": [
+          "publication"
+        ]
+      }
+    },
+    "/publication/get_file_state_warning": {
+      "post": {
+        "description": "Describe the input for the OpenAPI document; the route's own handler answers.",
+        "operationId": "get_file_state_warning",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GetFileStateWarningInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileStateWarning"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleRefusal"
+                }
+              }
+            },
+            "description": "The act is outside a role."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnknownIdentifierRefusal"
+                }
+              }
+            },
+            "description": "The input names nothing."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InputRefusal"
+                }
+              }
+            },
+            "description": "The input is not valid."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoreFault"
+                }
+              }
+            },
+            "description": "The result broke its type."
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotBuiltRefusal"
+                }
+              }
+            },
+            "description": "No task built it yet."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableRefusal"
+                }
+              }
+            },
+            "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          }
+        },
+        "summary": "Returns what stops counting if the files take the new state.",
         "tags": [
           "publication"
         ]

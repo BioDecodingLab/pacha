@@ -1,4 +1,4 @@
-"""A work store with one sequence left open and the field that only the window knows (UC-05)."""
+"""A work store with one sequence and one field that the holder left open (UC-05)."""
 
 import datetime as dt
 from typing import Final
@@ -14,7 +14,7 @@ from pacha.shared_kernel.identifiers import (
 from tests.support.annotation import FakeWork
 
 _LEFT_AT: Final = dt.datetime(2030, 1, 7, 10, 0, tzinfo=dt.UTC)
-"""When the holder last changed the open sequence; the hand-back preview does not read it."""
+"""When the holder last changed what she left open; the hand-back preview does not read it."""
 
 
 class WindowWork(FakeWork):
@@ -75,5 +75,5 @@ class WindowWork(FakeWork):
             answers=kept.answers,
             fields=kept.fields,
             left_open={} if self.open_sequence is None else {self.open_sequence: _LEFT_AT},
-            open_field=self.open_field,
+            fields_left_open={} if self.open_field is None else {self.open_field: _LEFT_AT},
         )

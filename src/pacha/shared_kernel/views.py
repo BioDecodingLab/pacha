@@ -22,6 +22,7 @@ import json
 import math
 import shutil
 import sqlite3
+from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from functools import cache
@@ -36,7 +37,6 @@ from pacha.shared_kernel.bus import ArrivedRecords
 from pacha.shared_kernel.dtos import (
     AgreementScope,
     AnalysisFilters,
-    AnimalView,
     ArchiveSource,
     AssignmentSummary,
     BackupHeld,
@@ -123,6 +123,7 @@ from pacha.shared_kernel.files import (
 from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
+    BackupPlaceId,
     BatchCode,
     BatchId,
     CameraId,
@@ -174,6 +175,7 @@ from pacha.shared_kernel.values import (
     AnnotationBatchReading,
     ArrivalKey,
     CameraNames,
+    ClosedAssignment,
     CorrectionRow,
     DatasetVersionReading,
     DeploymentReading,
@@ -193,6 +195,7 @@ from pacha.shared_kernel.values import (
     PersonReading,
     PersonView,
     QueuedTask,
+    ReopenedField,
     RoleHolder,
     Schedule,
     SequenceFacts,
@@ -233,13 +236,16 @@ class OwnerFile:
     (D-1057, D-1038). The owner keeps the file in WAL mode, so a read never waits for a write.
     """
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, held: sqlite3.Connection | None = None) -> None:
         """Name the owner's file, which may not exist yet.
 
         Args:
             path: The file's path, such as ``<data folder>/media.sqlite3``.
+            held: The read-only connection that ``held_open`` keeps open for every read, or None
+                to open the file at each read.
         """
         self._path = path.resolve()
+        self._held = held
 
     @classmethod
     def of(cls, folder: Path, module: Module) -> "OwnerFile":
@@ -261,6 +267,10 @@ class OwnerFile:
         Yields:
             A connection that reads the file and cannot write it.
         """
+        if self._held is not None:
+            # The block of ``held_open`` closes it, after the last read.
+            yield self._held
+            return
         # A URI escapes the characters that a plain path may hold, such as «?» and «#».
         connection = sqlite3.connect(f"{self._path.as_uri()}?mode=ro", uri=True)
         try:
@@ -312,6 +322,22 @@ class OwnerFile:
         """
         with self.reading() as connection:
             return database_digest(connection)
+
+    @contextmanager
+    def held_open(self) -> Iterator["OwnerFile"]:
+        """Open the file read-only once for every read of a with block.
+
+        Opening Annotation's file takes about 1.5 ms and a read by its key about 5 microseconds, so
+        a reader that asks something for each record of a replay opens the file once. No
+        transaction stays open between two reads, so the reader still keeps no snapshot while the
+        owner writes, and each read finds what the owner committed last (D-1057).
+
+        Yields:
+            The same file, whose reads share one connection until the block ends. The reads run on
+            the thread that opened it.
+        """
+        with self.reading() as connection:
+            yield OwnerFile(self._path, held=connection)
 
 
 def _declared_training_of(
@@ -1076,12 +1102,27 @@ class AnswerView(ReadOnlyView):
         return [copy_of(UncountedAnswer, row) for row in rows]
 
 
+# The expert who escalated the fields of the assignment «a», for the statements of AssignmentView;
+# NULL for the assignment of a batch. A replacement writes one record, so the new escalation and the
+# closing of the replaced one share that record's identifier (D-544). The walk therefore steps from
+# an escalation to the assignment that the closing of the same identifier closed, and ends at the
+# escalation without one, which the expert issued. The walk always ends, because a record closes
+# only an assignment that an earlier record issued.
+_ESCALATING_EXPERT: Final = (
+    "(WITH RECURSIVE line(id) AS (SELECT a.id"
+    " UNION SELECT c.assignment FROM line JOIN assignment_closing c ON c.id = line.id)"
+    " SELECT origin.assigned_by FROM line JOIN escalation x ON x.id = line.id"
+    " JOIN assignment origin ON origin.id = x.id"
+    " WHERE NOT EXISTS (SELECT 1 FROM assignment_closing c WHERE c.id = x.id))"
+)
+
+
 class AssignmentView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read AssignmentView: Media; Models and datasets; Synchronisation and
-    membership. Each method reads the owner's SQLite file, opened read-only, and never writes it
-    (D-1038, D-1057).
+    membership; Desktop shell. Each method reads the owner's SQLite file, opened read-only, and
+    never writes it (D-1038, D-1057).
     """
 
     def open_of(self, person: PersonId) -> list[AssignmentSummary]:
@@ -1178,12 +1219,98 @@ class AssignmentView(ReadOnlyView):
         )
         return bool(rows)
 
+    def escalating_expert(self, escalation: AssignmentId) -> PersonId | None:
+        """Give the expert who escalated the fields of an assignment (UC-19 main.1).
+
+        A coordinator who replaces the person named issues the new escalation, so the read follows
+        each replacement back to the escalation that the expert issued (A202, UC-19 E10.1). The
+        class diagrams lack the method, as they lack ``closed_by`` and ``settled_by``; the change
+        that tells the Desktop shell whom each notice concerns added the three (D-1114).
+
+        Args:
+            escalation: The assignment that holds the escalated fields.
+
+        Returns:
+            The expert, or None when Annotation's file holds no such escalation.
+        """
+        rows = self._owner_file.rows(
+            f"SELECT {_ESCALATING_EXPERT}"  # noqa: S608  # nosec B608  # Joins a constant only.
+            " FROM assignment a WHERE a.id = ?",
+            (to_column(escalation),),
+        )
+        expert = rows[0][0] if rows else None
+        return None if expert is None else PersonId(UUID(str(expert)))
+
+    def closed_by(self, record: RecordId) -> ClosedAssignment | None:
+        """Give the assignment that a cancellation, a reassignment or a hand-back closed.
+
+        A closing that lost to an earlier one has no row (UC-05 E2.1), so the answer never
+        changes.
+
+        Args:
+            record: The closing's record.
+
+        Returns:
+            The assignment with its people, or None when the record closed none.
+        """
+        rows = self._owner_file.rows(
+            f"SELECT {_ESCALATING_EXPERT},"  # noqa: S608  # nosec B608  # Joins a constant only.
+            " a.id, a.holder, c.fields_left, r.replacement, n.holder,"
+            " (SELECT json_group_array(f.field_of_a_sequence ORDER BY f.field_of_a_sequence)"
+            "  FROM escalation_escalated_fields f WHERE f.escalation = r.replacement)"
+            " FROM assignment_closing c JOIN assignment a ON a.id = c.assignment"
+            " LEFT JOIN reassignment r ON r.id = c.id"
+            " LEFT JOIN assignment n ON n.id = r.replacement WHERE c.id = ?",
+            (to_column(record),),
+        )
+        return _closed_assignment(rows[0]) if rows else None
+
+    def settled_by(self, record: RecordId) -> tuple[ClosedAssignment, ...]:
+        """List the escalations that a record left with nothing for their holder to answer.
+
+        Args:
+            record: The record, such as the answer that made the last field Final (UC-19 E7).
+
+        Returns:
+            Each escalation that became Complete through it, in the order of their identifiers.
+        """
+        rows = self._owner_file.rows(
+            f"SELECT {_ESCALATING_EXPERT},"  # noqa: S608  # nosec B608  # Joins a constant only.
+            " a.id, a.holder, NULL, NULL, NULL, NULL FROM escalation e"
+            " JOIN assignment a ON a.id = e.id WHERE e.settled_by = ? ORDER BY a.id",
+            (to_column(record),),
+        )
+        return tuple(_closed_assignment(row) for row in rows)
+
+
+def _closed_assignment(row: tuple[ColumnValue, ...]) -> ClosedAssignment:
+    """Read a closed assignment from the columns that ``closed_by`` and ``settled_by`` select."""
+    expert, assignment, holder, fields, successor, successor_holder, successor_fields = row
+    return ClosedAssignment(
+        assignment=AssignmentId(UUID(str(assignment))),
+        holder=PersonId(UUID(str(holder))),
+        escalating_expert=None if expert is None else PersonId(UUID(str(expert))),
+        fields=_fields_listed(fields),
+        successor=None if successor is None else AssignmentId(UUID(str(successor))),
+        successor_holder=None
+        if successor_holder is None
+        else PersonId(UUID(str(successor_holder))),
+        successor_fields=_fields_listed(successor_fields),
+    )
+
+
+def _fields_listed(listed: ColumnValue) -> tuple[FieldOfASequenceId, ...]:
+    """Read a JSON list of fields of a sequence; a column without a value lists none."""
+    if listed is None:
+        return ()
+    return tuple(FieldOfASequenceId(UUID(field)) for field in json.loads(str(listed)))
+
 
 class BackupView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
-    The following modules read BackupView: Synchronisation and membership. Each method reads the
-    owner's SQLite file, opened read-only, and never writes it (D-1038, D-1057).
+    The following modules read BackupView: Synchronisation and membership; Desktop shell. Each
+    method reads the owner's SQLite file, opened read-only, and never writes it (D-1038, D-1057).
     """
 
     def holding_person_files(self, person: PersonId) -> list[BackupHeld]:
@@ -1192,6 +1319,26 @@ class BackupView(ReadOnlyView):
         Steps that call it: get_person_removal 3 and get_anonymisation_warning 3.
         """
         raise NotImplementedError
+
+    def deployments_left_by(self, loss: RecordId, place: BackupPlaceId) -> int:
+        """Count the deployments that a lost place left without a verified copy (UC-15 V6.2).
+
+        Media counts them when it handles the record of the loss, so a backup made since then
+        changes no answer. The class diagrams lack the method; the change that tells the Desktop
+        shell whom each notice concerns added it (D-1114).
+
+        Args:
+            loss: The record that recorded the place lost.
+            place: The backup place.
+
+        Returns:
+            The number of deployments; 0 when Media's file holds no such loss.
+        """
+        rows = self._owner_file.rows(
+            "SELECT deployments_left FROM lost_backup_place WHERE record = ? AND backup_place = ?",
+            (to_column(loss), to_column(place)),
+        )
+        return int(str(rows[0][0])) if rows else 0
 
 
 HELD_SEQUENCES: Final = (
@@ -2304,8 +2451,8 @@ class FieldView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read FieldView: Models and datasets; Publication and analysis;
-    Synchronisation and membership. Each method reads the owner's SQLite file, opened read-only, and
-    never writes it (D-1038, D-1057).
+    Synchronisation and membership; Desktop shell. Each method reads the owner's SQLite file, opened
+    read-only, and never writes it (D-1038, D-1057).
     """
 
     def changed_by(self, exchange: ExchangeLog) -> list[FieldStateChange]:
@@ -2326,6 +2473,32 @@ class FieldView(ReadOnlyView):
             True once Annotation's file holds one species.
         """
         return bool(self._owner_file.rows('SELECT 1 FROM "species" LIMIT 1'))
+
+    def reopened_by(self, record: RecordId) -> tuple[ReopenedField, ...]:
+        """List the fields that a record took out of Final, with the authors to tell (D-943).
+
+        Annotation notes them when it judges the fields, so an answer that arrived since then
+        changes no answer. The class diagrams lack the method; the change that tells the Desktop
+        shell whom each notice concerns added it (D-1114).
+
+        Args:
+            record: The record, such as a late answer or a discard.
+
+        Returns:
+            Each field, in the order of their identifiers; empty when the record reopened none.
+        """
+        rows = self._owner_file.rows(
+            "SELECT field_of_a_sequence, authors FROM reopened_field WHERE record = ?"
+            " ORDER BY field_of_a_sequence",
+            (to_column(record),),
+        )
+        return tuple(
+            ReopenedField(
+                FieldOfASequenceId(UUID(str(field))),
+                frozenset(PersonId(UUID(author)) for author in json.loads(str(authors))),
+            )
+            for field, authors in rows
+        )
 
     def species_field(self) -> ObservationFieldId:
         """Reads data that another module offers through this read-only view.
@@ -3143,7 +3316,8 @@ class MediaView(ReadOnlyView):
         although no card holds it (UC-49 main-create.2).
 
         Steps that call it: get_individual 3.1.1, get_individual_by_code 3.1.1,
-        list_candidate_individuals 4.1 and list_known_individuals 5.2.1.
+        list_candidate_individuals 4.1, list_known_individuals 5.2.1 and
+        get_next_animal_to_identify 3.1.
 
         Args:
             medium: The medium.
@@ -3180,13 +3354,6 @@ class MediaView(ReadOnlyView):
 
         Steps that call it: get_individual_detail 3.2.1, list_individual_sightings 4,
         get_people_in_sequence 4 and get_people_and_vehicles 6.
-        """
-        raise NotImplementedError
-
-    def views_of(self, track: TrackId) -> list[AnimalView]:
-        """Reads data that another module offers through this read-only view.
-
-        Steps that call it: get_next_animal_to_identify 3.1.
         """
         raise NotImplementedError
 
@@ -4160,9 +4327,9 @@ place in that order yet, and the row of a record that the arrival check refused 
 class OrganisationView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
-    The following modules read OrganisationView: Annotation; Field register; Media; Models and
-    datasets; Publication and analysis; Synchronisation and membership. Each method reads the
-    owner's SQLite file, opened read-only, and never writes it (D-1038, D-1057).
+    The following modules read OrganisationView: Annotation; Desktop shell; Field register; Media;
+    Models and datasets; Publication and analysis; Synchronisation and membership. Each method
+    reads the owner's SQLite file, opened read-only, and never writes it (D-1038, D-1057).
     """
 
     def commitment_text(self, organisation: OrganisationId) -> str:
@@ -5073,12 +5240,48 @@ class SearchView(ReadOnlyView):
         raise NotImplementedError
 
 
+CARD_SEQUENCES: Final = (
+    'SELECT s."id", c."id", c."label" FROM "sequence" s'
+    ' JOIN "card_medium" m ON m."sequence" = s."id" JOIN "card" c ON c."id" = m."card"'
+    ' WHERE m."card" IN (SELECT DISTINCT "card" FROM "card_medium"'
+    '  WHERE "sequence" IN (SELECT "value" FROM json_each(?)))'
+    ' GROUP BY s."id" ORDER BY m."card", s."captured_at", s."id"'
+)
+"""The statement that lists the sequences of some cards in the camera's order, over Media's file.
+
+It takes a JSON list of sequences and lists every sequence of their cards, each with its card and
+the card's label. ``sequence_codes`` names each one from these rows. Media's note of a medium in
+repair and ``SequenceView.rows_of`` both run it, so the two never name one sequence two ways.
+"""
+
+
+def sequence_codes(
+    rows: collections.abc.Iterable[tuple[ColumnValue, ...]],
+) -> dict[str, str]:
+    """Name each sequence by its card's label and its place among the card's sequences (UC-52).
+
+    For example, the 133rd sequence of the card «ST07_R2» is «ST07_R2-0133».
+
+    Args:
+        rows: The rows of ``CARD_SEQUENCES``, in its order.
+
+    Returns:
+        The code of each sequence, by its identifier.
+    """
+    named: Counter[str] = Counter()
+    codes: dict[str, str] = {}
+    for sequence, card, label in rows:
+        named[str(card)] += 1
+        codes[str(sequence)] = f"{label!s}-{named[str(card)]:04d}"
+    return codes
+
+
 class SequenceView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read SequenceView: Field register; Models and datasets; Publication and
-    analysis. Each method reads the owner's SQLite file, opened read-only, and never writes it
-    (D-1038, D-1057).
+    analysis; Desktop shell. Each method reads the owner's SQLite file, opened read-only, and never
+    writes it (D-1038, D-1057).
     """
 
     def sequences_of(self, card: CardId) -> set[dtos.SequenceView]:
@@ -5204,6 +5407,26 @@ class SequenceView(ReadOnlyView):
         )
         return {SequenceId(UUID(str(sequence))): CardId(UUID(str(card))) for sequence, card in rows}
 
+    def code_in_repair(self, record: RecordId, medium: MediaId) -> str | None:
+        """Give the code of the sequence of a medium that a record sent to repair (UC-02 E1.2).
+
+        Media notes the code when it handles the record, since a medium of the same card that
+        arrives later may change it. The class diagrams lack the method; the change that tells
+        the Desktop shell whom each notice concerns added it (D-1114).
+
+        Args:
+            record: The record that sent the medium to repair.
+            medium: The medium.
+
+        Returns:
+            The code, such as «ST07_R2-0133», or None when Media's file holds no such repair.
+        """
+        rows = self._owner_file.rows(
+            "SELECT sequence_code FROM medium_in_repair WHERE record = ? AND medium = ?",
+            (to_column(record), to_column(medium)),
+        )
+        return str(rows[0][0]) if rows else None
+
     def rows_of(self, sequences: set[SequenceId]) -> dict[SequenceId, SequenceRow]:
         """Read what Consult sequences shows of each sequence: its code, media and import.
 
@@ -5223,29 +5446,16 @@ class SequenceView(ReadOnlyView):
             UnknownIdentifierError: When the file lacks a sequence or its media.
         """
         rows = self._owner_file.rows(
-            'SELECT s."id", s."captured_at", s."confidence", m."deployment", m."card", c."label",'
+            'SELECT s."id", s."captured_at", s."confidence", m."deployment", m."card",'
             ' m."id", f."file_state", m."time_unrecoverable", m."is_night", f."file_state_reason",'
             ' f."imported_at", f."imported_by" FROM "sequence" s'
             ' JOIN "card_medium" m ON m."sequence" = s."id" JOIN "media" f ON f."id" = m."id"'
-            ' JOIN "card" c ON c."id" = m."card"'
             ' WHERE s."id" IN (SELECT "value" FROM json_each(?))'
             ' ORDER BY s."id", m."timestamp", m."id"',
             (identifier_list(sequences),),
         )
-        order = self._owner_file.rows(
-            'SELECT s."id", m."card" FROM "sequence" s'
-            ' JOIN "card_medium" m ON m."sequence" = s."id"'
-            ' WHERE m."card" IN (SELECT DISTINCT "card" FROM "card_medium"'
-            '  WHERE "sequence" IN (SELECT "value" FROM json_each(?)))'
-            ' GROUP BY s."id" ORDER BY m."card", s."captured_at", s."id"',
-            (identifier_list(sequences),),
-        )
-        place: dict[str, int] = {}
-        taken: dict[str, int] = {}
-        for sequence, card in order:
-            taken[str(card)] = taken.get(str(card), 0) + 1
-            place[str(sequence)] = taken[str(card)]
-        found = _sequence_rows(rows, place)
+        order = self._owner_file.rows(CARD_SEQUENCES, (identifier_list(sequences),))
+        found = _sequence_rows(rows, sequence_codes(order))
         missing = sequences - found.keys()
         if missing:
             message = f"no sequence with media has the identifier {min(map(str, missing))}"
@@ -6106,7 +6316,7 @@ def _height_to_a_hundred_metres(altitude: float) -> float:
 
 
 def _sequence_rows(
-    rows: collections.abc.Iterable[tuple[ColumnValue, ...]], place: dict[str, int]
+    rows: collections.abc.Iterable[tuple[ColumnValue, ...]], codes: Mapping[str, str]
 ) -> dict[SequenceId, SequenceRow]:
     """Gather the rows of each sequence, one per medium in time order, into its row."""
     media: dict[SequenceId, list[MediumRow]] = {}
@@ -6114,11 +6324,11 @@ def _sequence_rows(
     for row in rows:
         sequence = SequenceId(UUID(str(row[0])))
         first.setdefault(sequence, row)
-        unrecoverable, night, reason = row[8:11]
+        unrecoverable, night, reason = row[7:10]
         media.setdefault(sequence, []).append(
             MediumRow(
-                medium=MediaId(UUID(str(row[6]))),
-                state=FileState(str(row[7])),
+                medium=MediaId(UUID(str(row[5]))),
+                state=FileState(str(row[6])),
                 is_night=None if unrecoverable or night is None else bool(night),
                 erase_reason=None if reason is None else str(reason),
             )
@@ -6126,7 +6336,7 @@ def _sequence_rows(
     return {
         sequence: SequenceRow(
             sequence=sequence,
-            code=f"{label!s}-{place[str(sequence)]:04d}",
+            code=codes[str(sequence)],
             deployment=DeploymentId(UUID(str(deployment))),
             card=CardId(UUID(str(card))),
             captured_at=dt.datetime.fromisoformat(str(captured_at)),
@@ -6141,7 +6351,6 @@ def _sequence_rows(
             confidence,
             deployment,
             card,
-            label,
             _medium,
             _state,
             _unrecoverable,

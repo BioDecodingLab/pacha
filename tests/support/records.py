@@ -7,6 +7,7 @@ store, which no test reaches (C12 of D-1066).
 
 import datetime as dt
 import uuid
+from dataclasses import dataclass
 from typing import Final
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -39,6 +40,21 @@ def uuid7(milliseconds: int, random_a: int, random_b: int) -> RecordId:
     """
     value = milliseconds << 80 | _VERSION_7 << 76 | random_a << 64 | _VARIANT << 62 | random_b
     return RecordId(uuid.UUID(int=value))
+
+
+@dataclass(frozen=True)
+class OneKey:
+    """A computer that held one key only, as the outbox would remember it.
+
+    Attributes:
+        key: The key.
+    """
+
+    key: ComputerKeyId
+
+    def remembers_key(self, key: ComputerKeyId) -> bool:
+        """Tell whether a key is the computer's one key."""
+        return key == self.key
 
 
 def signer_for_test() -> Ed25519Signer:

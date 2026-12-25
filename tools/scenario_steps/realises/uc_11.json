@@ -18,10 +18,17 @@
   },
   "V3": {
     "Greta, a coordinator, asks for the detection histories of the Andean bear in «Survey 2025» at the evidence level Final fields only": "V3.1",
-    "PACHA presents the detection history, one row per station and one column per occasion": "V3.2",
-    "Greta asks for the capture histories of the Andean bear with the camera file, for secr, with the exact places, and gives a password": "V3.1",
-    "Greta asks for the camtrapR record table": "V3.1",
-    "PACHA also presents the camera table": "V3.2"
+    "Greta sets occasions of 7 days and gives the habitat and the altitude as covariates": "V3.2:export_analysis_inputs",
+    "PACHA presents the detection history, one row per station and one column per occasion": "V3.2:get_analysis_inputs",
+    "Greta asks for the capture histories of the Andean bear with the camera file, for secr, with the exact places, and gives a password": [
+      "V3.1",
+      "V3.2:export_analysis_inputs"
+    ],
+    "Greta asks for the camtrapR record table": [
+      "V3.1",
+      "V3.2:export_analysis_inputs"
+    ],
+    "PACHA also presents the camera table": "V3.2:get_analysis_inputs"
   },
   "V4": {
     "Greta, a coordinator, sets the organisation's default licences: CC BY 4.0 for the data and CC BY-NC 4.0 for the media": "V4.1",

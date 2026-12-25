@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Final
 
 import pytest
 
-from pacha.shared_kernel.dtos import BatchChange, BatchChangeResult, PartitionScope
+from pacha.shared_kernel.dtos import BatchChange, BatchChangeResult, Notice, PartitionScope
 from pacha.shared_kernel.enumerations import (
     AnswerDisposition,
     AssignmentState,
@@ -26,6 +26,7 @@ from pacha.shared_kernel.enumerations import (
     BatchState,
     ChangeKind,
     FieldState,
+    NoticeKind,
     Role,
 )
 from pacha.shared_kernel.identifiers import (
@@ -44,6 +45,7 @@ from tests.support.batch_acts import batch_change
 from tests.support.clock import START
 from tests.support.media_world import MediaWorld, jpeg, local
 from tests.support.partition_data import field_id, hold, station
+from tests.support.scenario_worlds import ShellBeside
 from tests.support.take import Scene
 
 if TYPE_CHECKING:
@@ -66,11 +68,6 @@ def _card_with_the_right_time(count: int) -> dict[str, bytes]:
     }
 
 
-_AUDIENCE: Final = (
-    "the audience of the Desktop shell's notice of a reopened field,"
-    " NoticeAudience.reopened_fields, which only NobodyKnown answers until PACHA's start composes"
-    " the port from the views (D-943)"
-)
 _COUNT_AGAIN: Final = (
     "the command that counts discarded answers again, which no merged task builds (UC-06 V6.4)"
 )
@@ -107,6 +104,7 @@ class ChangeSteps:  # pylint: disable=too-many-public-methods,too-many-instance-
         self._counter = 0
         self._parts: list[BatchId] = []
         self._freed: list[SequenceId] = []
+        self._told: dict[str, list[Notice]] = {}
         self._steps: list[tuple[Keyword, re.Pattern[str], Callable[[re.Match[str]], None]]] = (
             [(Keyword.GIVEN, re.compile(pattern), method) for pattern, method in self._givens()]
             + [(Keyword.WHEN, re.compile(pattern), method) for pattern, method in self._whens()]
@@ -444,7 +442,10 @@ class ChangeSteps:  # pylint: disable=too-many-public-methods,too-many-instance-
     def _final_with_tobias(self, found: re.Match[str]) -> None:
         del found
         (observation_field,) = self._fields
-        self._scene.finalise(self._sequences[self._current][0], observation_field)
+        sequence = self._sequences[self._current][0]
+        # Vera answered the field outside the batch, so her answer stays when the batch's go.
+        self._scene.seed_answer(self._person("Vera"), sequence, observation_field)
+        self._scene.finalise(sequence, observation_field)
 
     def _three_answered(self, found: re.Match[str]) -> None:
         self._cut(found[5], int(found[4]), code=found[5])
@@ -511,7 +512,18 @@ class ChangeSteps:  # pylint: disable=too-many-public-methods,too-many-instance-
             "it showed the proposals of a faulty model",
             AnswerDisposition.DISCARD,
         )
-        self._land()
+        # The shell reads whom to tell from Annotation's file, as in PACHA (D-1056).
+        with ShellBeside.beside(self._world, self._world.folder / "shell") as shell:
+            shell.audience.coordinator_set = frozenset({self._alma})
+            self._land()
+            self._told = {
+                name: [
+                    notice
+                    for notice in shell.notices_of(person)
+                    if notice.kind is NoticeKind.FIELD_REOPENED
+                ]
+                for name, person in {**self._people, "Alma": self._alma}.items()
+            }
 
     @staticmethod
     def _counts_again(found: re.Match[str]) -> None:
@@ -681,10 +693,17 @@ class ChangeSteps:  # pylint: disable=too-many-public-methods,too-many-instance-
         assert states[0][0] != FieldState.FINAL.value
         assert self._result().fields_reopened >= 1
 
-    @staticmethod
-    def _tell_the_others(found: re.Match[str]) -> None:
+    def _tell_the_others(self, found: re.Match[str]) -> None:
         del found
-        pytest.skip(f"{PENDING} UC-06 flow V6 waits for {_AUDIENCE}")
+        ((row,),) = self._rows(
+            "SELECT id FROM field_of_a_sequence WHERE sequence = ? AND field = ?",
+            str(self._sequences[self._current][0]),
+            str(next(iter(self._fields))),
+        )
+        assert [str(notice.field) for notice in self._told["Vera"]] == [row]
+        assert [notice.text for notice in self._told["Alma"]] == ["1"]
+        # Tobias has no answer left on the field to check again; another notice told him why.
+        assert self._told["Tobias"] == []
 
     @staticmethod
     def _count_again(found: re.Match[str]) -> None:

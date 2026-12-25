@@ -12,7 +12,7 @@ from types import MappingProxyType
 from typing import Final
 from uuid import UUID
 
-from pacha.annotation.domain import LocalWork
+from pacha.annotation.domain import CLOSED_STATES, LocalWork
 from pacha.shared_kernel.dtos import SequenceAnswer, UnsavedWork
 from pacha.shared_kernel.enumerations import BatchKind
 from pacha.shared_kernel.files import OwnFile, to_column
@@ -27,16 +27,21 @@ from pacha.shared_kernel.identifiers import (
 # Each kept answer or field work takes the place after the highest place of its table, so the
 # places give the order in which a person kept her work, and a sequence or field that she sets
 # aside again moves to the end (UC-02 V11.2, UC-16 V5.2). The assignment and the time of her last
-# change go only into the row of a sequence that she left open. Setting the sequence aside replaces
-# the row without the two, so the row holds one of the two states and never both (UC-02 E2, V11).
+# change go only into the row of a sequence or field that she left open. Setting it aside replaces
+# the row without the two, so the row holds one of the two states and never both (UC-02 E2, V11,
+# UC-16 E3, V5).
 _KEEP_ANSWER: Final = (
     "INSERT OR REPLACE INTO unsaved_answer"
     " (annotator, sequence, answer, left_open_in, left_open_at, place)"
     " VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(place), 0) + 1 FROM unsaved_answer))"
 )
 _KEEP_FIELD_WORK: Final = (
-    "INSERT OR REPLACE INTO unsaved_field_work (member, field_of_a_sequence, work, place)"
-    " VALUES (?, ?, ?, (SELECT COALESCE(MAX(place), 0) + 1 FROM unsaved_field_work))"
+    "INSERT OR REPLACE INTO unsaved_field_work"
+    " (member, field_of_a_sequence, work, left_open_in, left_open_at, place)"
+    " VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(place), 0) + 1 FROM unsaved_field_work))"
+)
+_DROP_FIELD_WORK: Final = (
+    "DELETE FROM unsaved_field_work WHERE member = ? AND field_of_a_sequence = ?"
 )
 _KEPT_ANSWER: Final = "SELECT answer FROM unsaved_answer WHERE annotator = ? AND sequence = ?"
 _DROP_ANSWER: Final = "DELETE FROM unsaved_answer WHERE annotator = ? AND sequence = ?"
@@ -62,17 +67,24 @@ _ANSWERS_OF: Final = (
     " WHERE m.batch = b.batch AND m.sequence = u.sequence AND m.held = 1)"
     " ORDER BY u.place"
 )
-# A person sets a field aside only while a review batch or an escalation holds it for her
+# A person works a field only while a review batch or an escalation holds it for her
 # (set_aside_field P4; UC-16 V5.1, UC-48 V5.1), so her field work belongs to the review batch that
 # holds the field now or to the escalation that names it. An annotation batch claims no field
 # work: an annotator sets aside whole sequences (UC-02 V11.1). Two review batches of one expert may
 # hold different fields of one sequence, so a review batch never claims a field by its sequence. It
 # claims the row of every animal of a field that it holds (UC-16 V4).
+# When the assignment through which she worked a field closes, her unsaved work on it is lost
+# (UC-16 E8). While that assignment is open, another one of hers that holds the same field claims
+# the work too, because a field of her review batch may also be escalated to her by name, and she
+# must find her work whichever of the two the screen asks for (UC-16 E3.1, UC-19).
 _FIELD_WORK_OF: Final = (
-    "SELECT w.field_of_a_sequence, w.work FROM unsaved_field_work AS w"
+    "SELECT w.field_of_a_sequence, w.work, w.left_open_at FROM unsaved_field_work AS w"
     " JOIN assignment AS a ON a.holder = w.member"
     " LEFT JOIN batch_assignment AS b ON b.id = a.id"
-    " WHERE a.id = ? AND (EXISTS (SELECT 1 FROM held_field AS h"
+    " WHERE a.id = :assignment"
+    " AND (w.left_open_in IS NULL OR EXISTS (SELECT 1 FROM assignment AS o"
+    " WHERE o.id = w.left_open_in AND o.state NOT IN (SELECT value FROM json_each(:closed))))"
+    " AND (EXISTS (SELECT 1 FROM held_field AS h"
     " JOIN field_of_a_sequence AS named ON named.id = h.field_of_a_sequence"
     " JOIN field_of_a_sequence AS f ON f.sequence = named.sequence AND f.field = named.field"
     " WHERE h.review_batch = b.batch AND h.held = 1 AND f.id = w.field_of_a_sequence)"
@@ -103,16 +115,22 @@ def read_open_work(connection: sqlite3.Connection, assignment: AssignmentId) -> 
         answers[sequence] = SequenceAnswer.model_validate_json(str(text))
         if left_open_at is not None:
             changes.append((sequence, dt.datetime.fromisoformat(str(left_open_at))))
-    fields = {
-        FieldOfASequenceId(UUID(str(field))): UnsavedWork.model_validate_json(str(text))
-        for field, text in connection.execute(_FIELD_WORK_OF, (str(assignment),))
-    }
+    fields: dict[FieldOfASequenceId, UnsavedWork] = {}
+    field_changes: list[tuple[FieldOfASequenceId, dt.datetime]] = []
+    for held, text, left_open_at in connection.execute(
+        _FIELD_WORK_OF, {"assignment": str(assignment), "closed": to_column(CLOSED_STATES)}
+    ):
+        field = FieldOfASequenceId(UUID(str(held)))
+        fields[field] = UnsavedWork.model_validate_json(str(text))
+        if left_open_at is not None:
+            field_changes.append((field, dt.datetime.fromisoformat(str(left_open_at))))
     return LocalWork(
         answers=MappingProxyType(answers),
         fields=MappingProxyType(fields),
-        # The rows come in the order she changed them, and the sequence she changed last is
-        # the one that was on her screen when the session ended (UC-02 E2).
+        # The rows come in the order she changed them, and the sequence or field she changed last
+        # is the one that was on her screen when the session ended (UC-02 E2, UC-16 E3).
         left_open=MappingProxyType(dict(reversed(changes))),
+        fields_left_open=MappingProxyType(dict(reversed(field_changes))),
     )
 
 
@@ -238,8 +256,52 @@ class LocalWorkTables:
         """
         with self._own.transaction() as connection:
             connection.execute(
-                _KEEP_FIELD_WORK, (str(member), str(field_of_a_sequence), work.model_dump_json())
+                _KEEP_FIELD_WORK,
+                (str(member), str(field_of_a_sequence), work.model_dump_json(), None, None),
             )
+
+    def keep_open_work(
+        self,
+        member: PersonId,
+        field_of_a_sequence: FieldOfASequenceId,
+        work: UnsavedWork,
+        *,
+        assignment: AssignmentId,
+        changed_at: dt.datetime,
+    ) -> None:
+        """Keep a member's work on the field open on her screen, in place of earlier work.
+
+        Args:
+            member: The member.
+            field_of_a_sequence: The field that she works on.
+            work: Her tracks, answers and chosen value so far (UC-16 E3.1).
+            assignment: The review assignment or the escalation through which she works the field.
+            changed_at: When she made the change, by the trusted time.
+        """
+        with self._own.transaction() as connection:
+            connection.execute(
+                _KEEP_FIELD_WORK,
+                (
+                    str(member),
+                    str(field_of_a_sequence),
+                    work.model_dump_json(),
+                    str(assignment),
+                    to_column(changed_at),
+                ),
+            )
+
+    def drop_work(self, member: PersonId, field_of_a_sequence: FieldOfASequenceId) -> None:
+        """Drop the work that a member kept on a field, set aside or left open.
+
+        ``record_answer`` and ``record_individual_answer`` saved her answer, so no unsaved work is
+        left on the field (UC-16 E3). A field with no kept work changes nothing.
+
+        Args:
+            member: The member.
+            field_of_a_sequence: The field that she answered.
+        """
+        with self._own.transaction() as connection:
+            connection.execute(_DROP_FIELD_WORK, (str(member), str(field_of_a_sequence)))
 
     def open_work(self, assignment: AssignmentId) -> LocalWork:
         """Give the unsaved work of an assignment's holder on its sequences and fields.

@@ -9,6 +9,7 @@ import datetime as dt
 import itertools
 import random
 import uuid
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from typing import Any, Final
 
@@ -99,6 +100,15 @@ rows = st.lists(
 )
 
 
+def _ordered(
+    held: list[HeldRow],
+    *,
+    set_aside: Sequence[FieldOfASequenceId] = (),
+    left_open: Mapping[FieldOfASequenceId, dt.datetime] | None = None,
+) -> list[HeldRow]:
+    return next_in_order(held, set_aside=set_aside, left_open=left_open or {})
+
+
 def _taken(held: list[HeldRow]) -> dict[SequenceId, dt.datetime]:
     return {
         row.sequence: _BEGIN + dt.timedelta(minutes=int(row.sequence.int % 1_000)) for row in held
@@ -155,14 +165,14 @@ def test_a_row_is_left_only_when_every_condition_holds(held: list[HeldRow]) -> N
 
 @given(rows)
 def test_the_next_row_is_an_escalated_one_when_any_is_left(held: list[HeldRow]) -> None:
-    first = next_in_order(held, ())[0]
+    first = _ordered(held)[0]
 
     assert first.escalated == any(row.escalated for row in held)
 
 
 @given(rows)
 def test_among_rows_of_one_kind_the_least_certain_comes_first(held: list[HeldRow]) -> None:
-    ordered = next_in_order(held, ())
+    ordered = _ordered(held)
 
     for earlier, later in itertools.pairwise(ordered):
         if earlier.escalated == later.escalated:
@@ -176,7 +186,7 @@ def test_the_order_does_not_depend_on_the_order_the_file_gave_the_rows(
     shuffled = list(held)
     shuffler.shuffle(shuffled)
 
-    assert next_in_order(shuffled, ()) == next_in_order(held, ())
+    assert _ordered(shuffled) == _ordered(held)
 
 
 @given(rows)
@@ -185,7 +195,7 @@ def test_a_field_she_set_aside_comes_back_after_the_others_in_the_order_she_set_
 ) -> None:
     aside = [row.field for row in held[::2]]
 
-    ordered = [row.field for row in next_in_order(held, aside)]
+    ordered = [row.field for row in _ordered(held, set_aside=aside)]
 
     assert ordered[len(ordered) - len(aside) :] == aside
     assert set(ordered[: len(ordered) - len(aside)]).isdisjoint(aside)
@@ -197,7 +207,7 @@ def test_a_field_that_came_back_from_repair_comes_last_in_the_order_it_came_back
     kept = _row(2, returned_at=_BEGIN + 2 * _MINUTE)
     plain = _row(4, returned_at=_BEGIN + _MINUTE)
 
-    ordered = next_in_order([plain, kept, later_aside, fresh], [kept.field, later_aside.field])
+    ordered = _ordered([plain, kept, later_aside, fresh], set_aside=[kept.field, later_aside.field])
 
     assert ordered == [fresh, later_aside, plain, kept]
 
@@ -208,7 +218,35 @@ def test_fields_that_came_back_together_come_in_the_order_of_their_identifiers()
     first = _row(1, returned_at=_BEGIN + _MINUTE)
     second = _row(2, sequence=first.sequence, returned_at=_BEGIN + _MINUTE)
 
-    assert next_in_order([second, first], []) == [first, second]
+    assert _ordered([second, first]) == [first, second]
+
+
+@given(rows, st.randoms())
+def test_the_fields_she_left_open_come_first_the_latest_change_before_the_others(
+    held: list[HeldRow], shuffler: random.Random
+) -> None:
+    fields = [row.field for row in held]
+    shuffler.shuffle(fields)
+    opened, aside = fields[::3], fields[1::3]
+    changes = {field: _BEGIN - place * _MINUTE for place, field in enumerate(opened)}
+
+    ordered = [row.field for row in _ordered(held, set_aside=aside, left_open=changes)]
+
+    assert ordered[: len(opened)] == opened
+    assert sorted(ordered) == sorted(fields)
+
+
+def test_a_field_she_left_open_comes_first_only_when_she_changed_it_after_the_repair() -> None:
+    # The sequences of three fields came back from repair in minute 5. She changed one field before
+    # that, one in the same instant and one after it.
+    back = _BEGIN + 5 * _MINUTE
+    fresh = _row(1)
+    before, same, after = (_row(number, returned_at=back) for number in (2, 3, 4))
+    changes = {after.field: back + _MINUTE, same.field: back, before.field: back - _MINUTE}
+
+    ordered = _ordered([before, fresh, same, after], left_open=changes)
+
+    assert ordered == [after, same, fresh, before]
 
 
 # The place of a field in its batch.

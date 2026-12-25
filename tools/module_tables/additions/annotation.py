@@ -56,6 +56,15 @@ _AHEAD: Final = (
     "what the consensus rule puts ahead, which the second and third evidence levels take (D-530)"
 )
 
+# The Desktop shell reads whom a record concerns when it handles the record, which on a computer
+# that catches up comes after Annotation handled every later one. The state of a field or of an
+# escalation has then moved on, so Annotation notes, beside the state that a record changed, which
+# record changed it (docs/design/desktop-shell.md, «Who each notice goes to»).
+_WHOM_TO_TELL: Final = (
+    "C52 of D-1079 and D-1091: the Desktop shell tells the people whom a record concerns as of "
+    "that record's arrival, and a later record changes the rows that would name them"
+)
+
 # The experts answer the same Final sequences blind to measure their own error, and every computer
 # draws them alike from arrivals, so no record carries a check (UC-47 V6, D-1085).
 _EXPERTS_CHECK: Final = (
@@ -176,11 +185,34 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         indexes=(("answer",), ("author",)),
     ),
     Addition(
+        "answer_view_flank",
+        "UC-48 main.2 and D-1114: an answer on an individual marks the flank that each view of "
+        "the animal shows, and the next person sees the latest mark that counts, so the answer "
+        "keeps one row for each view that she marked",
+        (
+            required("answer", "TEXT", "ObservationId: the answer that marks the view"),
+            required("medium", "TEXT", "MediaId: the view"),
+            required("flank", "TEXT", "Flank: the flank that the view shows"),
+        ),
+        key=("answer", "medium"),
+    ),
+    Addition(
         "assignment",
         "C52 of D-1079: the completion step reads the open escalations of the author of each "
         "record, so a long replay reads them for every record",
         (),
         indexes=(("holder",),),
+    ),
+    Addition(
+        "assignment_closing",
+        _WHOM_TO_TELL,
+        (
+            optional(
+                "fields_left",
+                "TEXT",
+                "Optional[JSON]: the escalated fields that still waited; none for a batch",
+            ),
+        ),
     ),
     Addition(
         "batch",
@@ -273,6 +305,18 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         "C52 of D-1079 and D-1091: a field leaves an escalation, for the state of that "
         "escalation, only when the later escalation that took it has arrived and counted",
         (flag("arrived", "bool: its record arrived and counted; false while it waits"),),
+    ),
+    Addition(
+        "escalation",
+        _WHOM_TO_TELL,
+        (
+            optional(
+                "settled_by",
+                "TEXT",
+                "Optional[RecordId]: the record that left it nothing to answer (UC-19 E7)",
+            ),
+        ),
+        indexes=(("settled_by",),),
     ),
     # An organisation starts one experts' check at most at each arrival stamp, which the records of
     # one file share. The file keeps what each check served, whom it asked and what it drew, so a
@@ -517,6 +561,18 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         indexes=(("removed",),),
     ),
     Addition(
+        "reopened_field",
+        _WHOM_TO_TELL,
+        (
+            required("record", "TEXT", "RecordId: the record that took the field out of Final"),
+            required("field_of_a_sequence", "TEXT", "FieldOfASequenceId"),
+            required(
+                "authors", "TEXT", "JSON: each PersonId whose answer still counts after the record"
+            ),
+        ),
+        key=("record", "field_of_a_sequence"),
+    ),
+    Addition(
         "review_batch",
         _EXPERTS_CHECK,
         (optional("checked_by", "TEXT", "Optional[PersonId]: the expert of an experts' check"),),
@@ -651,10 +707,27 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         "unsaved_field_work",
         _UNSAVED_WORK,
         (
-            required("member", "TEXT", "PersonId: who set the field aside"),
-            required("field_of_a_sequence", "TEXT", "FieldOfASequenceId"),
+            required("member", "TEXT", "PersonId: whose work it is"),
+            required(
+                "field_of_a_sequence",
+                "TEXT",
+                "FieldOfASequenceId: the field set aside or left open",
+            ),
             required("work", "TEXT", "JSON: her UnsavedWork so far"),
             required("place", "INTEGER", "int: the order in which the work was kept, from 1"),
+            # The next session opens first the field that she left open, and a field set aside
+            # waits for the end of the batch, so the row tells the two apart (UC-16 E3, V5). The
+            # assignment tells whether the work still counts: a closing loses it (UC-16 E8).
+            optional(
+                "left_open_in",
+                "TEXT",
+                "AssignmentId: where she left it open; none once she set it aside",
+            ),
+            optional(
+                "left_open_at",
+                "TEXT",
+                "DateTime: her last change while it was open; none once she set it aside",
+            ),
         ),
         key=("member", "field_of_a_sequence"),
     ),

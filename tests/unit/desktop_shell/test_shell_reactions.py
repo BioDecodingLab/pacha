@@ -14,12 +14,13 @@ from typing import Final
 
 import pytest
 
-from pacha.desktop_shell.audience import ClosedAssignment, NobodyKnown, ReopenedField
+from pacha.desktop_shell.audience import NobodyKnown
 from pacha.desktop_shell.subscriber import DesktopShellSubscriber
 from pacha.shared_kernel.enumerations import HandBackReason, NoticeKind, Role
 from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import AssignmentId, ModelId, PersonId
 from pacha.shared_kernel.records import Record, Verdict
+from pacha.shared_kernel.values import ClosedAssignment, ReopenedField
 from tests.support.bus import History, Waiting, arrival, stamp_at
 from tests.support.desktop_shell import ShellSetup, shell_in
 from tests.support.notice_audience import (
@@ -346,20 +347,24 @@ def test_a_body_without_the_keys_lists_nothing_and_stops_no_other_record(tmp_pat
         assert len(_told(shell)) == 1
 
 
-def test_an_exclusion_tells_each_author_of_a_reopened_field_and_each_coordinator(
-    tmp_path: Path,
+# Six commands discard answers, and each may take a field out of Final (UC-06 V6.2, UC-07 V1.2,
+# V2.2 and V5.2, UC-36 V12.4). Only the exclusion of a person's answers names itself in the record,
+# so the notice must not depend on that name.
+@pytest.mark.parametrize("command", ["exclude_person_answers", None])
+def test_a_discard_tells_each_author_of_a_reopened_field_and_each_coordinator(
+    tmp_path: Path, command: str | None
 ) -> None:
-    exclusion = discard("exclude_person_answers")
+    discarded = discard(command)
     audience = FakeAudience(
         reopened={
-            exclusion.identifier: (
+            discarded.identifier: (
                 ReopenedField(FIELD_ONE, frozenset({ANNOTATOR, ANNOTATOR_TWO})),
                 ReopenedField(FIELD_TWO, frozenset({ANNOTATOR})),
             )
         }
     )
     with shell_in(tmp_path) as shell:
-        _arrive(shell, audience, exclusion)
+        _arrive(shell, audience, discarded)
 
         assert _told(shell) == {
             _to(ANNOTATOR, NoticeKind.FIELD_REOPENED, field=str(FIELD_ONE)),
@@ -370,36 +375,11 @@ def test_an_exclusion_tells_each_author_of_a_reopened_field_and_each_coordinator
         }
 
 
-def test_an_exclusion_that_reopens_no_field_lists_nothing(tmp_path: Path) -> None:
+def test_a_discard_that_reopens_no_field_lists_nothing(tmp_path: Path) -> None:
     with shell_in(tmp_path) as shell:
         _arrive(shell, FakeAudience(), discard("exclude_person_answers"))
 
         assert not _told(shell)
-
-
-@pytest.mark.parametrize(
-    "command",
-    [
-        "cancel_batch",
-        "discard_batch_answers",
-        "reassign_assignment",
-        "cancel_assignment",
-        "discard_assignment_answers",
-        None,
-    ],
-)
-def test_a_discard_of_another_command_lists_nothing_though_fields_reopen(
-    tmp_path: Path, command: str | None
-) -> None:
-    other = discard(command)
-    audience = FakeAudience(
-        reopened={other.identifier: (ReopenedField(FIELD_ONE, frozenset({ANNOTATOR})),)}
-    )
-    with shell_in(tmp_path) as shell:
-        _arrive(shell, audience, other)
-
-        assert not _told(shell)
-        assert set(audience.asked) == {"settled_escalations"}
 
 
 def test_a_merge_still_in_force_lists_nothing_though_the_view_reports_reopened_fields(
@@ -928,7 +908,10 @@ def test_one_record_that_completes_two_escalations_of_a_person_lists_two_notices
 
 
 @pytest.mark.parametrize(
-    "record_type", sorted({*_SETTLE_ONLY, "Answer", "Calibration", "Discard", "GiveBack", "Merge"})
+    "record_type",
+    sorted(
+        {*_SETTLE_ONLY, "Answer", "Calibration", "Discard", "GiveBack", "Merge", "Reassignment"}
+    ),
 )
 def test_each_record_that_can_end_a_wait_tells_of_the_settled_escalation(
     tmp_path: Path, record_type: str

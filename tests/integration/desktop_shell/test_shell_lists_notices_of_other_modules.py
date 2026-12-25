@@ -10,13 +10,13 @@ read (C52 of D-1079, D-1091; D-1059).
 from pathlib import Path
 from uuid import UUID
 
-from pacha.desktop_shell.audience import ReopenedField
 from pacha.desktop_shell.subscriber import DesktopShellSubscriber
 from pacha.shared_kernel.bus import RecordBus
 from pacha.shared_kernel.enumerations import NoticeKind
 from pacha.shared_kernel.identifiers import NoticeId
 from pacha.shared_kernel.record_files import write_record_file
 from pacha.shared_kernel.records import Record, decode_record, encode_record
+from pacha.shared_kernel.values import ReopenedField
 from tests.support.bus import History, Waiting, arrival, stamp_at
 from tests.support.desktop_shell import ShellSetup, shell_in
 from tests.support.notice_audience import (

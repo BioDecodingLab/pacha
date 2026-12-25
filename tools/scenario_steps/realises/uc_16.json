@@ -83,7 +83,8 @@
     "Hanna asks for the next doubtful field": "main.1"
   },
   "E3": {
-    "Hanna opens PACHA again": "main.1"
+    "Hanna's laptop battery dies before she saves": "E3.1:keep_partial_work",
+    "Hanna opens PACHA again": "E3.1:get_next_doubtful_field"
   },
   "E4": {
     "PACHA gives Olga the next field whose photos are on her computer, naming no files": "E4.1:get_next_doubtful_field",

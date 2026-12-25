@@ -1098,7 +1098,7 @@ class FileState(StrEnum):
     """The values that AnimalView.file_state takes.
 
     The same values serve MediaView.state, MediumRecord.file_state, PhotoView.file_state,
-    ReferencePhotoView.file_state and 5 more.
+    ReferencePhotoView.file_state and 6 more.
 
     Nobody answers from damaged media; a sequence whose medium still fails is set aside until the
     file is repaired (D-301). A medium with no copy left is marked lost with its reason; its record
@@ -1138,8 +1138,8 @@ class FinalityCase(StrEnum):
 class Flank(StrEnum):
     """The values that AnimalView.flank takes.
 
-    The same values serve IndividualDetail.flanks_without_photo, PhotoUpload.flank, PhotoView.flank,
-    ReferencePhotoView.flank and ReferencePhoto.flank.
+    The same values serve ViewFlank.flank, IndividualDetail.flanks_without_photo, PhotoUpload.flank,
+    PhotoView.flank and 2 more.
 
     Individuals are identified (UC-48) and kept in a catalogue with code, marks, reference photos
     and sightings (UC-49).

@@ -96,6 +96,12 @@ export function FieldFrame({
   check,
   children,
 }: FieldFrameProps): ReactNode {
+  const aside =
+    hint === undefined ? null : (
+      <span className="field__optional" id={hintId}>
+        {hint}
+      </span>
+    );
   return (
     <div className="field">
       <div className={labelHidden ? 'visually-hidden' : 'field__label-row'}>
@@ -103,13 +109,11 @@ export function FieldFrame({
           {label}
         </label>
         {optional ? <span className="field__optional">opcional</span> : null}
-        {hint === undefined ? null : (
-          <span className="field__optional" id={hintId}>
-            {hint}
-          </span>
-        )}
+        {labelHidden ? null : aside}
       </div>
       {children}
+      {/* A hidden label leaves its hint in sight, under the control that it describes. */}
+      {labelHidden ? aside : null}
       {check?.kind === 'warning' ? (
         <p className="field__message field__message--warning" id={messageId}>
           {check.message}

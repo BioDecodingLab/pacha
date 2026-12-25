@@ -20,10 +20,11 @@ from pacha.shared_kernel.identifiers import (
     ObservationFieldId,
     PersonId,
 )
-from pacha.shared_kernel.records import Record, make_record
-from tests.support.annotation import KEY, PartitionWorld, wording_of
+from pacha.shared_kernel.records import Record
+from tests.support.annotation import PartitionWorld, wording_of
 from tests.support.answers import START
 from tests.support.bus import stamp_at
+from tests.support.discards import discard_record
 from tests.support.review_queries import ReviewQueue
 
 
@@ -177,19 +178,7 @@ class ReviewVotes:
         Returns:
             The discard's record, made at the fake clock's time.
         """
-        clock = self._queue.world.clock
-        return make_record(
-            clock,
-            record_type="Discard",
-            version=1,
-            author=coordinator,
-            key=KEY,
-            body={
-                "answers": [answer],
-                "discarded_at": str(to_column(clock.now())),
-                "reason": "the card was mislabelled",
-            },
-        )
+        return discard_record(self._queue.world, coordinator, answer)
 
     def settle(self, row: FieldOfASequenceId | None = None) -> None:
         """Judge a field with the answers that were seeded and write the state that results.

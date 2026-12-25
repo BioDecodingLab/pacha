@@ -1,10 +1,10 @@
 """The contract tests of change_file_state, an operation of MediaService.
 
 A coordinator takes a photo or a clip out of use with her reason, one by one or for a whole card or
-deployment. She may bring it back while it waits in the recycle bin, or delete it for good. The
-generator tools/contract_tests wrote this file from the operation's design contract, so a change of
-the contract reaches the file only through the generator; a coder's pull request never changes it
-(D-1047, D-1119).
+deployment. She may bring it back while it waits in the recycle bin, delete it for good, or keep it
+for coordinators only. The generator tools/contract_tests wrote this file from the operation's
+design contract, so a change of the contract reaches the file only through the generator; a coder's
+pull request never changes it (D-1047, D-1119).
 """
 
 # pylint: disable=duplicate-code  # Contracts of related operations share clause texts.
@@ -77,27 +77,29 @@ CONTRACT = Contract(
             "P3",
             (
                 "The present state of each file allows the change: from available, unverified or "
-                "unreadable to in the recycle bin or erased, and from in the recycle bin to "
-                "available or erased. No file becomes retained, since no operation moves a file to "
-                "the coordinators' folder yet (UC-10 V7.1, UC-10 V7.2, D-956, D-1114)."
+                "unreadable to in the recycle bin, erased or retained, and from in the recycle bin "
+                "to available or erased. A retained file changes no more, since no flow undoes the "
+                "mark «retener» (UC-10 V7.1, UC-10 V7.2, D-956, D-1114)."
             ),
             ocl=(
-                "selected->forAll(m | outside_bin->includes(m) or in_bin->includes(m)) and (state "
-                "= #inTheRecycleBin implies in_bin->isEmpty()) and (state = #available implies "
-                "outside_bin->isEmpty()) and (state = #inTheRecycleBin or state = #available or "
-                "state = #erased)"
+                "selected->forAll(m | outside_bin->includes(m) or in_bin->includes(m)) and ((state "
+                "= #inTheRecycleBin or state = #retained) implies in_bin->isEmpty()) and (state = "
+                "#available implies outside_bin->isEmpty()) and (state = #inTheRecycleBin or state "
+                "= #available or state = #erased or state = #retained)"
             ),
             param=None,
         ),
         Clause.precondition(
             "P4",
             (
-                "A reason is given when files go to the recycle bin and when a file outside the "
-                "bin is erased, and a restore takes none (UC-10 V7.1, UC-10 V7.2, D-956, D-1114)."
+                "A reason is given when files go to the recycle bin or become retained and when a "
+                "file outside the bin is erased, and a restore takes none (UC-10 V7.1, UC-10 V7.2, "
+                "D-956, D-1114)."
             ),
             ocl=(
-                "((state = #inTheRecycleBin or (state = #erased and outside_bin->notEmpty())) "
-                "implies reason->notEmpty()) and (state = #available implies reason->isEmpty())"
+                "((state = #inTheRecycleBin or state = #retained or (state = #erased and "
+                "outside_bin->notEmpty())) implies reason->notEmpty()) and (state = #available "
+                "implies reason->isEmpty())"
             ),
             param=None,
         ),

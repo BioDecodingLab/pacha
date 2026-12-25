@@ -7,20 +7,19 @@
 # worktree on the computer shares. Each run locks that copy for its whole check, and a run that
 # waits 60 s for the lock fails; cargo-deny 0.20.2 offers no option to wait longer. One
 # cargo-deny on the loaded node took 94 s, and between 19:11 and 19:14 on 27 November 2026
-# three check runs failed their hook cargo-deny on the lock (D-1119). A run of these scripts
-# therefore first waits for its turn on a lock of its own, beside the database, and starts
-# cargo-deny only once no other run holds that lock. Every run still fetches the database and
-# checks every crate; only its start waits.
+# three check runs, which then ran the hook cargo-deny too, failed it on the lock (D-1119). A
+# run of these scripts therefore first waits for its turn on a lock of its own, beside the
+# database, and starts cargo-deny only once no other run holds that lock. Every run still fetches
+# the database and checks every crate; only its start waits.
 
 # A turn holds the queue for one command. The check «cargo-deny» takes one turn for rust/ and
-# then one for rust/fuzz/, and the nightly audit one for rust/. The hook cargo-deny of the check
-# «pre-commit» takes one turn and checks in it each crate whose Cargo files or deny.toml its
-# list holds: none, one or both, and both under --all-files. In 633 check runs logged on the
-# node, the check «cargo-deny», which then read rust/ alone, took 6 s at the median, 13 s at the
-# 90th percentile and 136 s at most, cargo-deny's own wait for its lock included. A turn of one
-# crate thus lasts about 13 s at that percentile and 136 s at worst, and a turn of the hook over
-# both crates about 26 s and 270 s. A wait of 30 minutes therefore leaves room for about 70
-# turns of two crates ahead, or 6 of the slowest.
+# then one for rust/fuzz/, and the nightly audit one for rust/. The hook cargo-deny runs only when
+# scripts/lib/hooks.sh tries every hook, and it checks both crates in one turn. In 633 check runs
+# logged on the node, the check «cargo-deny», which then read rust/ alone, took 6 s at the median,
+# 13 s at the 90th percentile and 136 s at most, cargo-deny's own wait for its lock included. A
+# turn of one crate thus lasts about 13 s at that percentile and 136 s at worst, and a turn of the
+# hook over both crates about 26 s and 270 s. A wait of 30 minutes therefore leaves room for about
+# 70 turns of two crates ahead, or 6 of the slowest.
 ADVISORY_QUEUE_SECONDS=${ADVISORY_QUEUE_SECONDS:-1800}
 
 # Run a command, such as `cargo deny check`, while it holds the queue, and return its status.
@@ -54,8 +53,8 @@ in_advisory_queue() {
 #
 # A retried command passes only through an attempt that downloads the database and finds
 # nothing in the crates it reads, so a retry never turns a finding into a pass (D-1119). The
-# hook cargo-deny reads in one attempt every crate that its list holds, so a failed download
-# for rust/fuzz/ also repeats the check of rust/. A check that passed hides no failure when it
+# hook cargo-deny reads both crates in one attempt, so a failed download for rust/fuzz/ also
+# repeats the check of rust/. A check that passed hides no failure when it
 # runs again. While github.com stays out of reach, a turn of one crate lasts about 7.5 minutes,
 # three attempts of 130 s and two pauses, and a turn of the hook over both crates about 14.
 ADVISORY_FETCH_ATTEMPTS=${ADVISORY_FETCH_ATTEMPTS:-3}
