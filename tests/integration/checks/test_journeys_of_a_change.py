@@ -6,7 +6,8 @@ own run, whose environment lacks PACHA_CHECK_JOBS, chooses from its own change, 
 the merge base alone, and runs every journey when it changed nothing (D-1114). A change that
 reaches no spec ends «skipped» without a turn of the browser queue. The other runs of the program,
 and any doubt about the choice, run every journey (D-1119). Every run sets or removes both
-variables, since the node's check holds PACHA_CHECK_JOBS and an agent's run lacks it.
+variables, since the node's check holds PACHA_CHECK_JOBS and an agent's run lacks it. Every run
+also removes PACHA_OWN_JOBS, which an agent's run may hold.
 
 Each test arranges a throwaway repository whose window holds two story specs and one spec that
 drives Electron. It runs the check's functions as check.sh defines them and starts the step with
@@ -192,7 +193,7 @@ class ThrowawayRepository:
         environment = {
             k: v
             for k, v in self.environment.items()
-            if k not in {"PACHA_CHECK_KIND", "PACHA_CHECK_JOBS"}
+            if k not in {"PACHA_CHECK_KIND", "PACHA_CHECK_JOBS", "PACHA_OWN_JOBS"}
         }
         if kind is not None:
             environment["PACHA_CHECK_KIND"] = kind

@@ -7,8 +7,9 @@ environment sets PACHA_CHECK_JOBS, takes the next turn before any own run, since
 runs gate each merge (D-1114). These tests stand in an invented command for a browser step and
 point PACHA_CHECK_CACHE, the folder of the queue's lock, at the test's own folder. Each test sets
 or removes PACHA_CHECK_JOBS itself, because the node's check sets it and an agent's run does not.
-The queue's lock is held either by the test itself or by a queued run. The last test runs the
-function start of scripts/check.sh, whose status lines the summary prints.
+It also removes PACHA_OWN_JOBS, which an agent's run may set and which marks no run. The queue's
+lock is held either by the test itself or by a queued run. The last test runs the function start
+of scripts/check.sh, whose status lines the summary prints.
 """
 
 import fcntl
@@ -206,8 +207,9 @@ def _environment(
 ) -> dict[str, str]:
     """Give the run's environment, without BROWSER_QUEUE_SECONDS when the wait is None.
 
-    A run of the program gets PACHA_CHECK_JOBS, as the program sets it, and an own run loses the
-    variable that the test's process may hold. The extra variables, such as a PATH, come last.
+    A run of the program gets PACHA_CHECK_JOBS, as the program sets it. An own run loses that
+    variable, and every run loses PACHA_OWN_JOBS, since the test's process may hold both. The
+    extra variables, such as a PATH, come last.
     """
     environment = {
         name: value
@@ -218,6 +220,7 @@ def _environment(
             "BROWSER_POLL_SECONDS",
             "BROWSER_WAITS",
             "PACHA_CHECK_JOBS",
+            "PACHA_OWN_JOBS",
         }
     }
     environment["PACHA_CHECK_CACHE"] = str(root)
@@ -281,15 +284,21 @@ def test_a_free_queue_runs_the_step_and_returns_its_status(tmp_path: Path, run: 
 @needs_flock
 @pytest.mark.parametrize(
     ("run", "extra"),
-    [(RunClass.PROGRAM, {}), (RunClass.OWN, {}), (RunClass.OWN, {"PACHA_CHECK_JOBS": ""})],
-    ids=["program-run", "own-run", "own-run-with-an-empty-mark"],
+    [
+        (RunClass.PROGRAM, {}),
+        (RunClass.OWN, {}),
+        (RunClass.OWN, {"PACHA_CHECK_JOBS": ""}),
+        (RunClass.OWN, {"PACHA_OWN_JOBS": "12"}),
+    ],
+    ids=["program-run", "own-run", "own-run-with-an-empty-mark", "own-run-with-twelve-workers"],
 )
 def test_the_step_log_gives_the_wait_and_the_class_apart_from_the_run_and_adds_the_wait(
     tmp_path: Path, run: RunClass, extra: dict[str, str]
 ) -> None:
     # The step's earlier turn left its wait in the file, and the summary sums every turn's. A
     # person who writes `PACHA_CHECK_JOBS= bash scripts/check.sh` starts an own run, since
-    # check.sh then uses its default number of workers and only the program sets a number.
+    # check.sh counts an empty value as none and only the program sets a number there. A coder's
+    # PACHA_OWN_JOBS gives the run more test workers and never the program's turn.
     waits = tmp_path / "journeys.browser-waits"
     waits.write_text("12\n", encoding="utf-8")
 

@@ -21,11 +21,15 @@
 #
 # Usage: bash scripts/check.sh
 #
-# A coder's run before the commit, an own run, sets no variable. The program sets
-# PACHA_CHECK_JOBS on every run that it starts, as in PACHA_CHECK_JOBS=6 bash scripts/check.sh.
-# The variable sets the number of test workers, six by default, as the strategy gives one check
-# run six cores. A non-empty value also marks a run of the program, whose browser steps take
-# their turns before an own run's, as scripts/lib/browsers.sh explains (D-1114).
+# Two variables set the number of test workers, six without either, as the strategy gives one
+# check run six cores. The program sets PACHA_CHECK_JOBS on every run that it starts, as in
+# PACHA_CHECK_JOBS=6 bash scripts/check.sh. A non-empty value also marks a run of the program,
+# whose browser steps take their turns before an own run's, as scripts/lib/browsers.sh explains.
+# A coder's run before the commit, an own run, may set PACHA_OWN_JOBS, as in
+# PACHA_OWN_JOBS=12 bash scripts/check.sh. The run then ends sooner on a node with idle cores and
+# stays an own run, since PACHA_OWN_JOBS marks nothing. PACHA_CHECK_JOBS wins over PACHA_OWN_JOBS,
+# so a run of the program keeps the number that the program chose, whatever the node's environment
+# holds. An empty value counts as none (D-1114).
 
 set -uo pipefail
 
@@ -63,7 +67,7 @@ cd "$(dirname "$0")/.." || exit 1
 # without it and leave the started checks running; a test keeps this order.
 stop_on_signal
 
-JOBS="${PACHA_CHECK_JOBS:-6}"
+JOBS="${PACHA_CHECK_JOBS:-${PACHA_OWN_JOBS:-6}}"
 OUT=build/checks
 CHECKS=()
 # Allure Report 3.33.0, released on 5 November 2026, gathers each run into one page (D-1047).
