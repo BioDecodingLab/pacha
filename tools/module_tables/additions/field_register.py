@@ -105,12 +105,18 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
     ),
     # The register keeps the species that an answer names and drops its other values, since another
     # field may be restricted and its values stay with its readers (D-360, D-955). This table tells
-    # a species from any other value.
+    # a species from any other value, and the species field from any other field, since a value of
+    # that field can reach the register before the species' own record (UC-10 E11).
     Addition(
         "known_species",
         "species of the list (D-949)",
-        (required("species", "TEXT", "FieldValueId: the species, a value of its field"),),
+        (
+            required("species", "TEXT", "FieldValueId: the species, a value of its field"),
+            required("field", "TEXT", "ObservationFieldId: the species field"),
+            optional("arrived_at", "TEXT", "Optional[DateTime]: when its own record arrived"),
+        ),
         key=("species",),
+        indexes=(("field",),),
     ),
     Addition(
         "lost_backup_place",
@@ -197,7 +203,7 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         "species_mark",
         "period of a sensitive species (D-949)",
         (
-            required("record", "TEXT", "RecordId: the version or the setting that marks it"),
+            required("record", "TEXT", "RecordId: the record that marks it"),
             required("species", "TEXT", "FieldValueId"),
             required("starts", "TEXT", "DateTime: that record's arrival"),
             optional("ends", "TEXT", "Optional[DateTime]: the next version's arrival"),
@@ -244,6 +250,15 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             optional("superseded_record", "TEXT", "RecordId: the one that record superseded"),
             optional("last_restore", "TEXT", "SurveyRestore: what its undo puts back"),
         ),
+    ),
+    # Her own computer shows the whole of a waiting record, and the arrival of a record that a
+    # person who is no coordinator signed gives the design alone. This table tells the register
+    # whether the wait gave more, so that only then the subscriber replays.
+    Addition(
+        "survey_beyond_design",
+        "change beyond a design (D-606)",
+        (required("record", "TEXT", "RecordId: the survey's record that waits"),),
+        key=("record",),
     ),
     Addition(
         "visit",

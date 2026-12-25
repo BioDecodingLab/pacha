@@ -36,6 +36,7 @@ class FakePeople:  # pylint: disable=too-many-instance-attributes  # One table f
         access_ends: The last day of each specialist's access.
         time_limits: The days that each specialist has for a review batch.
         lost_access: The people whose specialist grant ended.
+        removals: The arrival of the record that removed a role from a person, by both.
     """
 
     readings: dict[PersonId, PersonReading] = field(default_factory=dict)
@@ -46,6 +47,7 @@ class FakePeople:  # pylint: disable=too-many-instance-attributes  # One table f
     access_ends: dict[PersonId, dt.date] = field(default_factory=dict)
     time_limits: dict[PersonId, dt.timedelta] = field(default_factory=dict)
     lost_access: set[PersonId] = field(default_factory=set)
+    removals: dict[tuple[PersonId, Role], ArrivalKey] = field(default_factory=dict)
 
     def give(
         self, person: PersonId, *roles: Role, status: PersonStatus = PersonStatus.ACTIVE
@@ -120,13 +122,35 @@ class FakePeople:  # pylint: disable=too-many-instance-attributes  # One table f
         self.get_person(person)  # A person the test did not give fails, as the view would.
         return self.organisation
 
+    def organisation_on_record(self, person: PersonId) -> OrganisationId | None:
+        """Give the organisation of a person, or None for one whom the test did not give.
+
+        Args:
+            person: The person.
+
+        Returns:
+            The one organisation of this world, or None.
+        """
+        return self.organisation if person in self.readings else None
+
     def with_role_on_arrival(
         self, organisation: OrganisationId, role: Role, arrival: ArrivalKey
     ) -> frozenset[PersonId]:
-        """Give the people of this world's organisation whom the test gave the role."""
-        del arrival  # The fake keeps the roles that hold now, with no history of grants.
+        """Give the people of this world's organisation who held the role at an arrival.
+
+        A role in ``removals`` counts from the start until the arrival kept there, whatever the
+        person holds now, and any other role counts at every arrival while she holds it.
+        """
         given = self.readings.items() if organisation == self.organisation else ()
-        return frozenset(person for person, reading in given if role in reading.roles_in_force)
+        return frozenset(
+            person
+            for person, reading in given
+            if (
+                arrival < self.removals[person, role]
+                if (person, role) in self.removals
+                else role in reading.roles_in_force
+            )
+        )
 
     def person_of(self, key: ComputerKeyId) -> PersonId | None:
         """Give the person whom the test gave the key, or None for a key it did not give.

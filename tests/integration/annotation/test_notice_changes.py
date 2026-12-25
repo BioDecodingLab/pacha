@@ -82,8 +82,9 @@ def _version(
     body = {} if readers is None else {"readers": readers.value}
     with scene.world.own.transaction() as connection:
         connection.execute(
-            "INSERT INTO field_version (id, entity, record_type, number, supersedes, body,"
-            " arrived_stamp, counts) VALUES (?, ?, 'ObservationField', 2, NULL, ?, ?, ?)",
+            "INSERT INTO field_version (id, entity, record_type, number, supersedes, author, body,"
+            " arrived_stamp, counts) VALUES (?, ?, 'ObservationField', 2, NULL, 'its author',"
+            " ?, ?, ?)",
             (str(uuid.uuid4()), str(field or scene.listed), json.dumps(body), arrived, counts),
         )
 

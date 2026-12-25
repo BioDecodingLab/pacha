@@ -196,10 +196,12 @@ membership comes first: its subscriber writes the grants that Annotation's conse
 def _subscribers(people: PeopleView) -> dict[Module, Callable[[Any], HoldsSubscriber]]:
     """Give the maker of every subscriber but the Desktop shell's, in the order of ``WIRING``.
 
-    Annotation's consensus rule reads the experts on hand when each answer arrived. Annotation's
+    Annotation's consensus rule reads the experts on hand when each answer arrived, and its
+    handlers of answers and takes read the role that the author held then (UC-10 E9). Annotation's
     handlers of threat category proposals and of the not-public mark read the coordinators when a
     rejection or a lift arrived. Models and datasets' handler of answers reads them when a
-    blanking arrived. Only the start holds the people view that they read, so both makers take
+    blanking arrived, and the Field register's handler of surveys when a survey's record arrived
+    (D-606). Only the start holds the people view that they read, so the three makers take
     it (D-273, D-947, UC-37 P1, UC-11 V5, UC-43 E8).
 
     Args:
@@ -216,6 +218,7 @@ def _subscribers(people: PeopleView) -> dict[Module, Callable[[Any], HoldsSubscr
     return makers | {
         Module.ANNOTATION: AnnotationSubscriber.reading_people(people),
         Module.MODELS: ModelsSubscriber.reading_people(people),
+        Module.FIELD_REGISTER: FieldRegisterSubscriber.reading_people(people),
     }
 
 

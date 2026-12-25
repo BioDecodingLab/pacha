@@ -228,8 +228,9 @@ def _seed_version(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # The
 ) -> None:
     with world.own.transaction() as connection:
         connection.execute(
-            "INSERT INTO field_version (id, entity, record_type, number, supersedes, body,"
-            " arrived_stamp, counts) VALUES (?, ?, 'ObservationField', 2, NULL, ?, ?, ?)",
+            "INSERT INTO field_version (id, entity, record_type, number, supersedes, author, body,"
+            " arrived_stamp, counts) VALUES (?, ?, 'ObservationField', 2, NULL, 'its author',"
+            " ?, ?, ?)",
             (
                 identifier or str(uuid.uuid4()),
                 str(field),
@@ -295,8 +296,8 @@ def test_the_version_in_force_at_the_arrival_admits_the_roles_it_names(
     counted: int,
 ) -> None:
     scene, world = restricting.scene, restricting.world
-    world.people.give(scene.holder, role)
     world.arrive(*restricting.answer_apart())
+    world.people.give(scene.holder, role)
     for number, (readers, counts) in enumerate(versions):
         _seed_version(world, scene.listed, readers, _early(number + 1), counts=counts)
 
@@ -388,6 +389,7 @@ def test_only_a_counted_answer_completes_an_escalation(
     scene, world = restricting.scene, restricting.world
     with world.own.transaction() as connection:
         connection.execute("DELETE FROM field_of_a_sequence WHERE field = ?", (str(scene.listed),))
+    world.people.give(scene.holder, Role.ANNOTATOR, Role.SPECIALIST)
     records = restricting.answer_apart()
     escalation = _escalate_to_holder(restricting, records)
     _seed_version(world, scene.listed, readers)

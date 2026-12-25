@@ -63,6 +63,7 @@ from pacha.annotation.answer_records import (
     MessageHandler,
     NotPublicMarkHandler,
 )
+from pacha.annotation.arrival_roles import RolesHeld
 from pacha.annotation.batch_records import (
     CANCELLATION,
     DISCARD,
@@ -152,6 +153,7 @@ from pacha.annotation.defaults import (
     FieldRole,
 )
 from pacha.annotation.domain import (
+    ASSIGNMENT_KIND,
     BatchAssignment,
     BatchPeople,
     ConsensusRule,
@@ -210,13 +212,18 @@ from pacha.annotation.queue_records import (
     ReviewQueueEntryHandler,
 )
 from pacha.annotation.rule_records import RULE_SETTING_TABLES, ConsensusRuleHandler
-from pacha.annotation.shown_records import SHOWN_FIELD, SHOWN_TABLES, ShownFieldHandler
+from pacha.annotation.shown_records import (
+    SHOWN_FIELD,
+    SHOWN_TABLES,
+    ShownFieldHandler,
+    set_locks_of_the_assignment,
+)
 from pacha.annotation.value_records import TaxonomicGroupHandler, ThreatCategoryProposalHandler
 from pacha.shared_kernel.bus import EVERY_ROW, DerivedRows, HandlerFactory, Subscriber
 from pacha.shared_kernel.coordinators import CoordinatorsInForce, CoordinatorsInForceView
 from pacha.shared_kernel.enumerations import (
-    AssignmentKind,
     AssignmentState,
+    BatchKind,
     BatchState,
     FieldReaders,
     Role,
@@ -1074,8 +1081,9 @@ _WAITING_KEY: Final = "waiting"
 
 # The name under which the module's file declares the handler of the takes (C52 of D-1079). A
 # version that judges takes in another way changes this text, and every file then replays once.
-_TAKES_BY_PLACES: Final = (
-    "pacha.annotation.subscriber.BatchAssignmentHandler by the places of the batch"
+_TAKES_BY_ROLE_AND_PLACES: Final = (
+    "pacha.annotation.subscriber.BatchAssignmentHandler by the taker's role at the arrival and the"
+    " places of the batch"
 )
 
 # The states in which an assignment holds its place in the batch's limit: its holder works the
@@ -1107,9 +1115,13 @@ class BatchAssignmentHandler:
     one's, and a take that counted keeps the verdict of its arrival, so a record handed twice
     leaves the same rows (C52 of D-1079).
 
-    The handler does not judge the holder's standing at arrival, because the people view reads the
-    present, and a replay would then drop a take that was right when it arrived. A take that the
-    arrival check marks not counted loses its rows all the same (UC-01 E4).
+    A take that its holder made herself also needs the role of the batch's kind at its arrival
+    (UC-01 V1, E4). The arrival check cannot see which kind of batch a take names, so an
+    annotator's take of a review batch reaches this handler, and each answer that she gave there
+    would weigh as an expert's (CE-7, D-1114). The role is judged before the places, so a refused
+    take fills none (D-901). It reads the grants that counted at the arrival, so a replay keeps the
+    same takes. An assignment that a coordinator gives to someone else follows her choice of
+    people (UC-07). A take that the arrival check marks not counted loses its rows all the same.
 
     A take that counts covers the sequences of its record that no counted freeing took from the
     batch before its arrival, and it becomes Complete at its own stamp when nothing is left for
@@ -1136,27 +1148,35 @@ class BatchAssignmentHandler:
     state in which a second handing would drop the waiting take.
     """
 
-    def __init__(self, own: OwnFile, limits: BatchLimits | None = None) -> None:
+    def __init__(
+        self,
+        own: OwnFile,
+        limits: BatchLimits | None = None,
+        people: RolesOnArrival | None = None,
+    ) -> None:
         """Keep the module's own file, which the subscriber's transaction has open.
 
         Args:
             own: The module's own file.
             limits: How many people may hold a batch, or None when no adapter gives it; no take
                 then loses by the limit.
+            people: Reads who held a role when a take arrived, or None when no reader is wired; no
+                take then loses by the role.
         """
         self._connection = own.connection
         self._limits = limits
+        self._roles = RolesHeld(people)
         self._reassignments = ReassignmentJudge(own.connection)
 
     @property
     def reaction(self) -> str:
         """The name of the reaction, which stays the same whichever limit judges the takes.
 
-        The class judged takes before the places were counted, so its own name would let a file of
-        that time keep takes beyond them. The limit stays out of the name, so that one record
-        store gives one file whatever limit reads it (C52 of D-1079).
+        The class judged takes before the places and the role counted, so its own name would let a
+        file of that time keep takes beyond them. The limit and the reader of the roles stay out
+        of the name, so that one record store gives one file whatever reads it (C52 of D-1079).
         """
-        return _TAKES_BY_PLACES
+        return _TAKES_BY_ROLE_AND_PLACES
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
         """Keep, move forward or forget the rows of one take.
@@ -1176,6 +1196,9 @@ class BatchAssignmentHandler:
             counts_at = self._position_of_replacement(record, identifier, batch, arrival)
             if counts_at is None:
                 return
+        if counts_at is not None and self._lacks_the_role(record.author, body, batch, counts_at):
+            self._forget(identifier)
+            return
         self._judge_and_keep(body, identifier, batch, counts_at)
 
     def issue(
@@ -1197,7 +1220,11 @@ class BatchAssignmentHandler:
         waiting = self._waiting_body(replacement)
         if waiting is None:
             return
-        if waiting["assigned_by"] != str(issued_by) or waiting["batch"] != str(batch):
+        if (
+            waiting["assigned_by"] != str(issued_by)
+            or waiting["batch"] != str(batch)
+            or self._lacks_the_role(issued_by, waiting, batch, at)
+        ):
             self._forget(replacement)
             return
         self._judge_and_keep(waiting, replacement, batch, at)
@@ -1304,7 +1331,7 @@ class BatchAssignmentHandler:
             PersonId(_uuid(body, "holder")),
             PersonId(_uuid(body, "assigned_by")),
             dt.datetime.fromisoformat(_text(body, "issued_at")),
-            kind=kind,
+            kind=ASSIGNMENT_KIND[kind],
             batch=batch,
             covered_sequences=covered,
             arrival=arrival,
@@ -1357,7 +1384,18 @@ class BatchAssignmentHandler:
                 placed.append((PersonId(uuid.UUID(str(holder))), finished))
         return BatchPeople.of(placed)
 
-    def _kind_of(self, batch: BatchId) -> AssignmentKind | None:
+    def _lacks_the_role(
+        self, author: PersonId, body: Mapping[str, object], batch: BatchId, at: ArrivalKey
+    ) -> bool:
+        # The record's author says who made the take. The body's «assigned_by» does not, since a
+        # changed copy of PACHA can write a coordinator's name there. The holder compares as an
+        # identifier, since a text in capitals names the same person.
+        if author != _uuid(body, "holder"):
+            return False
+        kind = self._kind_of(batch)
+        return kind is not None and not self._roles.may_take(author, kind, at)
+
+    def _kind_of(self, batch: BatchId) -> BatchKind | None:
         if (
             self._connection.execute("SELECT 1 FROM batch WHERE id = ?", (str(batch),)).fetchone()
             is None
@@ -1366,7 +1404,7 @@ class BatchAssignmentHandler:
         is_review = self._connection.execute(
             "SELECT 1 FROM review_batch WHERE id = ?", (str(batch),)
         ).fetchone()
-        return AssignmentKind.ANNOTATION if is_review is None else AssignmentKind.REVIEW
+        return BatchKind.ANNOTATION if is_review is None else BatchKind.REVIEW
 
     def _write(self, taken: BatchAssignment, time_limit: int | None) -> None:
         # The assignment's own row never changes once written, since a later record of another
@@ -1400,6 +1438,8 @@ class BatchAssignmentHandler:
     def _forget(self, take: AssignmentId) -> None:
         self._connection.execute("DELETE FROM batch_assignment WHERE id = ?", (str(take),))
         self._connection.execute("DELETE FROM assignment WHERE id = ?", (str(take),))
+        # Her own computer locked the answers that she gave in a review while the take waited.
+        set_locks_of_the_assignment(self._connection, take)
 
 
 def escalation_change_handler(own: OwnFile) -> AssignmentRecordHandler:
@@ -1414,30 +1454,36 @@ def escalation_change_handler(own: OwnFile) -> AssignmentRecordHandler:
     return AssignmentRecordHandler(own, NoFirstVersion())
 
 
-def reassignment_handler(own: OwnFile, limits: BatchLimits | None = None) -> ReassignmentHandler:
+def reassignment_handler(
+    own: OwnFile, limits: BatchLimits | None = None, people: RolesOnArrival | None = None
+) -> ReassignmentHandler:
     """Make the handler of a reassignment's record, which issues the new assignment that waits.
 
     Args:
         own: The module's own file.
         limits: How many people may hold a batch, or None when no adapter gives it.
+        people: Reads who held a role at an arrival, or None when no reader is wired.
 
     Returns:
         The handler.
     """
-    return ReassignmentHandler(own, BatchAssignmentHandler(own, limits))
+    return ReassignmentHandler(own, BatchAssignmentHandler(own, limits, people))
 
 
-def assignment_handler(own: OwnFile, limits: BatchLimits | None = None) -> AssignmentRecordHandler:
+def assignment_handler(
+    own: OwnFile, limits: BatchLimits | None = None, people: RolesOnArrival | None = None
+) -> AssignmentRecordHandler:
     """Make the handler of a batch assignment's records: its take and its changes.
 
     Args:
         own: The module's own file.
         limits: How many people may hold a batch, or None when no adapter gives it.
+        people: Reads who held a role at an arrival, or None when no reader is wired.
 
     Returns:
         The handler.
     """
-    return AssignmentRecordHandler(own, BatchAssignmentHandler(own, limits))
+    return AssignmentRecordHandler(own, BatchAssignmentHandler(own, limits, people))
 
 
 class OrganisationSettingsHandler:
@@ -1953,11 +1999,12 @@ class AnnotationSubscriber:
                 waived.
             people: Reads who held a role in an organisation at a record's arrival. The handler
                 of the threat category proposals counts a rejection only from a coordinator of
-                its proposal's organisation (UC-37 P1), and the handlers of the answers stop
-                counting one on a field restricted from its author (UC-02 E15). None when no
-                reader is wired: no rejection then counts at its arrival, and no restriction
-                stops an answer. The reader takes the organisation, so it stays apart from
-                ``coordinators``.
+                its proposal's organisation (UC-37 P1). The handlers of the answers and of the
+                takes count one only from a person who held the role that the work needs (UC-10
+                E9), and an answer on a field restricted from its author stops counting (UC-02
+                E15). None when no reader is wired: no rejection then counts at its arrival, and
+                neither a role nor a restriction stops an answer or a take. The reader takes the
+                organisation, so it stays apart from ``coordinators``.
             coordinators: Tells whether the author of a lift of the not-public mark was a
                 coordinator of her own organisation at its arrival; None when no reader is wired,
                 and then no lift counts. A lift asks only about its author (UC-11 V5), so this
@@ -1973,17 +2020,17 @@ class AnnotationSubscriber:
         # - the records of FOLLOW_UPS, whose arrival may make such a check due;
         # - the threat category proposals;
         # - the lifts of the not-public mark;
-        # - the answers and the field rows, which read the author's roles for a restriction.
+        # - the answers and the field rows, which read the author's roles.
         # Every other handler comes from the table as it is.
         factories: dict[str, HandlerFactory[OwnFile]] = {
             **HANDLERS,
             **judged_handlers(experts, coordinators, people),
             **expert_handlers(experts),
             **closing_handlers(experts),
-            BatchAssignment.record_type: partial(assignment_handler, limits=limits),
+            BatchAssignment.record_type: partial(assignment_handler, limits=limits, people=people),
             REASSIGNMENT: partial(
                 ExpertsLeft.over,
-                partial(reassignment_handler, limits=limits),
+                partial(reassignment_handler, limits=limits, people=people),
                 closed_escalation_rows,
                 experts=experts,
             ),

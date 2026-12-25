@@ -24,8 +24,9 @@ readers set the keys of the following types:
 - A Proposal may carry ``names_sensitive_species``, whose 1 protects whatever the rule marks.
 
 A reaction skips a record that the arrival check refused and applies a waiting one, as the
-module's own records do (pacha.field_register.records). A version of the consensus rule, a setting
-and a merge count from their arrival instead, so their reactions skip a waiting one (D-698, D-370).
+module's own records do (pacha.field_register.records). A version of the consensus rule and a
+merge or a split count from their arrival instead, so their reactions skip a waiting one (D-698,
+D-370).
 A mapping names guesses at once, and ends the namings of the mappings before it from its arrival.
 A record handled twice, or first waiting and then arrived, leaves the same rows (C52 of D-1079).
 """
@@ -46,6 +47,7 @@ from pacha.field_register.records import derive_ingested, refresh_deployment_sta
 from pacha.field_register.rules import nights_in
 from pacha.field_register.station_protection import (
     ProtectionRows,
+    SpeciesVersion,
     carries_a_naming,
     refresh_station_protection,
 )
@@ -68,7 +70,7 @@ from pacha.shared_kernel.identifiers import (
     FieldValueId,
     MediaId,
     ModelId,
-    RecordId,
+    ObservationFieldId,
     RuleVersionNumber,
     SequenceId,
     SpeciesId,
@@ -147,15 +149,17 @@ class PlaceLostBody(_Reading):
 
 
 class SpeciesBody(_Reading):
-    """The key of a Species that names it, by which an answer's values are told apart (D-949)."""
+    """The keys of a Species, by which the values of answers are told apart (D-949)."""
 
     value: SpeciesId
+    field: ObservationFieldId
 
 
 class AnswerBody(_Reading):
     """The keys of an Answer that give a sequence its values, the species among them (D-949)."""
 
     sequence: SequenceId
+    field: ObservationFieldId | None = None
     values: tuple[FieldValueId, ...]
 
 
@@ -169,6 +173,7 @@ class ProposalBody(_Reading):
     """
 
     sequence: SequenceId
+    field: ObservationFieldId | None = None
     value: FieldValueId | None = None
     proposed_by: ModelId | None = None
     model_category: str | None = None
@@ -196,21 +201,14 @@ class RuleVersionBody(_Reading):
     species: tuple[SpeciesOfVersion, ...]
 
 
-class NewSpeciesBody(_Reading):
-    """The keys of a SpeciesConsensusSetting that mark a new species (UC-43 V3, D-946)."""
-
-    rule: RecordId
-    species: SpeciesId
-    sensitive: bool
-
-
 class ReplacedValueBody(_Reading):
-    """The keys of a FieldValue that name what replaced the value (UC-43 V3).
+    """The keys of a value's version that name what replaced the value (UC-43 V3).
 
     The key ``replaced_by`` appears only once a merge or a split replaced the value.
     """
 
     value: SpeciesId
+    field: ObservationFieldId | None = None
     replaced_by: tuple[SpeciesId, ...] = ()
 
 
@@ -451,22 +449,65 @@ class _ProtectionReaction(_Reaction):
 
 
 class SpeciesListed(_ProtectionReaction):
-    """Keeps a species of the organisation's list, which answers and mappings name (D-949)."""
+    """Keeps a species of the organisation's list, which answers and mappings name (D-949).
+
+    PACHA writes each later version of a species as a FieldValue. Annotation also counts one that a
+    changed copy of PACHA sends as a Species, so this reaction reads what replaces the species too.
+    A new species would otherwise show in Annotation and protect no station (UC-43 V3.2, D-1114).
+    """
+
+    def __init__(self, own: OwnRows) -> None:
+        """Keep the module's own file and the reaction to a species that another replaces.
+
+        Args:
+            own: The module's own file, open for writing.
+        """
+        super().__init__(own)
+        self._replaced = SpeciesReplaced(own)
+
+    @property
+    def reaction(self) -> str:
+        """The name of the reaction, with the arrival of the species and with what replaces it.
+
+        A file that read a split only from a FieldValue, or that marked no species at the arrival
+        of its own record, replays once (C52 of D-1079).
+        """
+        kind = type(self)
+        return f"{kind.__module__}.{kind.__qualname__} with its arrival and with what replaces it"
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
-        """Keep the species.
+        """Keep the species, then what replaces it once the record arrives.
 
         Args:
             record: A Species record; its verdict is None while it waits.
             arrival: The record's arrival key, or None while it waits.
         """
-        del arrival  # An expert may add a species and answer with it before either arrives.
         body = read_body(SpeciesBody, record)
-        if body is not None:
-            self._rows.keep_species(body.value)
+        if body is None:
+            return
+        # An expert may add a species and answer with it before either arrives, so the list needs
+        # no arrival. Only the species' own record carries the species' identifier.
+        own_arrival = arrival if record.identifier == body.value else None
+        self._rows.keep_species(
+            body.value, body.field, None if own_arrival is None else _stamp(own_arrival)
+        )
+        self._replaced.handle(record, arrival)
 
 
-class SpeciesAnswered(_ProtectionReaction):
+class _NamingReaction(_ProtectionReaction):
+    """Keeps the species that a record gives its sequence, for the reactions to such records."""
+
+    @property
+    def reaction(self) -> str:
+        """The name of the reaction, with the species whose own record has not arrived.
+
+        A file that dropped such a species from an answer or a guess replays once (C52 of D-1079).
+        """
+        kind = type(self)
+        return f"{kind.__module__}.{kind.__qualname__} with each value of the species field"
+
+
+class SpeciesAnswered(_NamingReaction):
     """Keeps the species that an answer gives its sequence, then what they protect (D-949)."""
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
@@ -479,10 +520,10 @@ class SpeciesAnswered(_ProtectionReaction):
         del arrival  # The naming takes the record's time, which never changes.
         body = read_body(AnswerBody, record)
         if body is not None:
-            self._rows.keep_namings(body.sequence, body.values, _time(record))
+            self._rows.keep_namings(body.sequence, body.field, body.values, _time(record))
 
 
-class SpeciesGuessed(_ProtectionReaction):
+class SpeciesGuessed(_NamingReaction):
     """Keeps the species that a model's guess gives its sequence, then what it protects (D-949)."""
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
@@ -497,7 +538,7 @@ class SpeciesGuessed(_ProtectionReaction):
         if body is None:
             return
         if body.value is not None:
-            self._rows.keep_namings(body.sequence, (body.value,), _time(record))
+            self._rows.keep_namings(body.sequence, body.field, (body.value,), _time(record))
         if body.proposed_by is not None and body.model_category is not None:
             self._rows.keep_guess(
                 body.proposed_by, body.model_category, body.sequence, _time(record)
@@ -547,44 +588,46 @@ class RuleVersionArrived(_ProtectionReaction):
         self._rows.put_in_force(record.identifier, body.replaces, sensitive, _stamp(arrival))
 
 
-class NewSpeciesMarked(_ProtectionReaction):
-    """Marks a species that a split or a merge made, then protects its stations (UC-43 V3)."""
-
-    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
-        """Mark the new species once the setting's record arrives and counts.
-
-        Args:
-            record: A SpeciesConsensusSetting record; its verdict is None while it waits.
-            arrival: The record's arrival key, or None while it waits.
-        """
-        body = read_body(NewSpeciesBody, record)
-        if arrival is None or body is None or not body.sensitive:
-            return
-        self._rows.mark_new_species(record.identifier, body.rule, body.species, _stamp(arrival))
-
-
 class SpeciesReplaced(_ProtectionReaction):
     """Keeps the species into which a merge turned another, whose answers now name both.
 
-    A FieldValue of another field changes nothing, since its value is no species.
+    A species that replaces a marked one takes its mark. The register reads no
+    SpeciesConsensusSetting, which an expert signs beside her split or merge. Only a coordinator
+    marks a species, and a protection never ends, so a forged setting would hide stations for good
+    (UC-37, D-949, D-1114). A FieldValue of another field changes nothing, since its value is no
+    species.
     """
+
+    @property
+    def reaction(self) -> str:
+        """The name of the reaction, with the mark that a new species takes in any order.
+
+        A file that marked a new species only from the record of its setting, or that left out a
+        version which arrived before the one that it replaces, replays once (C52 of D-1079).
+        """
+        kind = type(self)
+        rule = "with the mark of what a species replaces, in any order of arrival"
+        return f"{kind.__module__}.{kind.__qualname__} {rule}"
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
         """Keep the version once its record arrives and counts (UC-43 V3.2, D-370).
 
         Args:
-            record: A FieldValue record; its verdict is None while it waits.
+            record: A version of the species; its verdict is None while it waits.
             arrival: The record's arrival key, or None while it waits.
         """
         body = read_body(ReplacedValueBody, record)
         if arrival is None or body is None:
             return
         self._rows.keep_version(
-            record.identifier,
-            body.value,
-            record.superseded_record,
-            body.replaced_by,
-            _stamp(arrival),
+            SpeciesVersion(
+                record=record.identifier,
+                species=body.value,
+                field=body.field,
+                supersedes=record.superseded_record,
+                replaced_by=body.replaced_by,
+                arrived_at=_stamp(arrival),
+            )
         )
 
 
@@ -768,7 +811,6 @@ REACTIONS: Final[Mapping[str, HandlerFactory[OwnRows]]] = MappingProxyType(
         # mapping, which names the guesses made before it too (UC-28 V4.2).
         "Model": ModelMapped,
         "ConsensusRule": RuleVersionArrived,
-        "SpeciesConsensusSetting": NewSpeciesMarked,
         "FieldValue": SpeciesReplaced,
         # A Card record also links the card to the visit that took it out (D-679), so its
         # handler is CardTakenOut, which keeps the card's place through CardPlaced.

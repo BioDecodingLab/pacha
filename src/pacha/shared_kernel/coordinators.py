@@ -1,15 +1,15 @@
 """Tells whether a record's author was a coordinator when the record arrived (D-190).
 
 The arrival check refuses an act that its author's role forbids, such as an annotator's blanking of
-an answer (UC-43 E8). A handler that obeys such a record only from a coordinator asks here too, as
-a second guard. Annotation and Models and datasets both ask, so the rule lives in the shared kernel
-once.
+an answer (UC-43 E8). Annotation and Models and datasets obey such a record only from a
+coordinator, so they ask here too, as a second guard. The Field register asks about each record of
+a survey, and there the question is the only guard: the check counts an expert's record, which may
+change the design alone (D-606). Three modules ask, so the rule lives in the shared kernel once.
 """
 
 from typing import Protocol
 
 from pacha.shared_kernel.enumerations import Role
-from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.identifiers import PersonId
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey
@@ -59,11 +59,11 @@ class CoordinatorsInForceView:
 
         Returns:
             True when the person was a coordinator then; a person whom the people's file lacks
-            is none.
+            is none. A person whose row a deletion took away still was one, so a replay after the
+            deletion judges her records alike (D-228, C52 of D-1079).
         """
-        try:
-            organisation = self._people.organisation_of(person)
-        except UnknownIdentifierError:
+        organisation = self._people.organisation_on_record(person)
+        if organisation is None:
             return False
         return person in self._people.with_role_on_arrival(organisation, Role.COORDINATOR, arrival)
 

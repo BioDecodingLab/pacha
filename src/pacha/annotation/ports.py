@@ -686,10 +686,20 @@ class StationReads(Protocol):
 class RolesOnArrival(Protocol):
     """Reads who held a role in an organisation when a record arrived.
 
-    The read-only people view serves it, and its method keeps the signature of
-    ``PeopleView.with_role_on_arrival`` (D-1038, D-1057). Example: the handler of a threat category
-    proposal counts a rejection only when its author was a coordinator at its arrival (UC-37 P1).
+    The read-only people view serves it, and each method keeps the signature of the same method of
+    ``PeopleView`` (D-1038, D-1057). Example: the handler of a threat category proposal counts a
+    rejection only when its author was a coordinator at its arrival (UC-37 P1).
     """
+
+    def organisation_on_record(self, person: PersonId) -> OrganisationId | None:
+        """Give the organisation that a person's arrived records name, even after her deletion.
+
+        Args:
+            person: The person.
+
+        Returns:
+            Her organisation, or None when no record of hers arrived and counts.
+        """
 
     def with_role_on_arrival(
         self, organisation: OrganisationId, role: Role, arrival: ArrivalKey

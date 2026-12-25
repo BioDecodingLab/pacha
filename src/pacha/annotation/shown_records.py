@@ -13,11 +13,12 @@ rows that derive from it follow three rules:
   answers, or when she showed every field of the sequence that a removal did not end.
 
 Both marks of an answer are a function of the rows of ``shown_field``, ``field_of_a_sequence``,
-``removal_record`` and the answers' own ``reply_opened_at``, since the reply that an annotator
-opened also closes her answers on its sequence (D-717). Each handler that changes one of those rows
-therefore sets the marks again for the answers it can touch, and the handler of an answer sets them
-as it writes. Any arrival order of the records leaves the same rows, and so does the refusal of a
-record that already marked answers on the computer that wrote it (C52 of D-1079, D-1091).
+``removal_record``, ``assignment`` and the answers' own ``reply_opened_at``, since the reply that
+an annotator opened also closes her answers on its sequence (D-717). Each handler that changes one
+of those rows therefore sets the marks again for the answers it can touch, and the handler of an
+answer sets them as it writes. Any arrival order of the records leaves the same rows, and so does
+the refusal of a record that already marked answers on the computer that wrote it (C52 of D-1079,
+D-1091).
 
 The handler writes with ``INSERT OR IGNORE`` on the record's identifier, so a second handing
 leaves the same rows. A body without its keys changes no row, since one wrong body must not hold
@@ -35,7 +36,13 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
 from pacha.annotation.domain import ShownField
 from pacha.shared_kernel.enumerations import AssignmentKind
 from pacha.shared_kernel.files import OwnFile, to_column
-from pacha.shared_kernel.identifiers import FieldOfASequenceId, ObservationId, PersonId, SequenceId
+from pacha.shared_kernel.identifiers import (
+    AssignmentId,
+    FieldOfASequenceId,
+    ObservationId,
+    PersonId,
+    SequenceId,
+)
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey
 
@@ -230,6 +237,28 @@ def set_locks_of_the_sequence(connection: sqlite3.Connection, sequence: Sequence
     ).fetchall()
     for (person,) in people:
         set_locks(connection, PersonId(uuid.UUID(str(person))), sequence)
+
+
+def set_locks_of_the_assignment(connection: sqlite3.Connection, assignment: AssignmentId) -> None:
+    """Set the locks again on each sequence that the answers of an assignment belong to.
+
+    A review's answer locks on its author's computer as she saves it (D-737). Her take may then
+    lose its rows at its arrival, and every other computer reads her answers without one, so they
+    lock nowhere else (D-370, D-1091).
+
+    Args:
+        connection: The connection to Annotation's own file.
+        assignment: The assignment, whose own row the caller changed or deleted.
+    """
+    answered = connection.execute(
+        "SELECT DISTINCT a.classified_by, o.sequence FROM answer a"
+        " JOIN observation o ON o.id = a.id WHERE a.assignment = ?",
+        (str(assignment),),
+    ).fetchall()
+    for person, sequence in answered:
+        set_locks(
+            connection, PersonId(uuid.UUID(str(person))), SequenceId(uuid.UUID(str(sequence)))
+        )
 
 
 def set_blindness(connection: sqlite3.Connection, field: FieldOfASequenceId) -> None:

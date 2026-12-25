@@ -17,7 +17,7 @@ import pytest
 from pacha.field_register.tables import SpeciesNamingRow, SpeciesVersionRow
 from pacha.shared_kernel.dtos import StationPositionChange
 from pacha.shared_kernel.files import Module
-from pacha.shared_kernel.identifiers import RecordId, SpeciesId
+from pacha.shared_kernel.identifiers import ObservationFieldId, RecordId, SpeciesId
 from pacha.shared_kernel.records import Verdict
 from pacha.shared_kernel.views import OwnerFile, StationView
 from tests.support.field_register_reactions import (
@@ -43,6 +43,7 @@ from tests.support.field_register_reactions import (
 
 COATI: Final = SpeciesId(uuid.UUID("0190f2a4-0000-7000-8000-000000008003"))
 """A third species, which a merge or a split gives the list."""
+_ANOTHER_FIELD: Final = ObservationFieldId(ident(9102))
 _ON_THE_WAY: Final = 10
 """The minutes between the signature of a version, a setting or a merge and its arrival."""
 
@@ -68,11 +69,6 @@ def _version(scene: Scene, replaces: int, *marked: SpeciesId, minute: int) -> Re
     made = rule_version(scene.world, replaces, *marked, minute=minute - _ON_THE_WAY)
     arrive(scene.world, made, minute=minute)
     return made.identifier
-
-
-def _set(scene: Scene, rule: RecordId, *, minute: int, sensitive: bool = True) -> None:
-    made = setting(scene.world, rule, DEER, minute - _ON_THE_WAY, sensitive=sensitive)
-    arrive(scene.world, made, minute=minute)
 
 
 def _replaced(
@@ -152,7 +148,7 @@ def _an_earlier_answer_that_arrives_after_a_later_one(scene: Scene) -> None:
     arrive(scene.world, answer(scene.world, 40, 45, DEER), minute=55)
 
 
-# Rule 2: which versions and settings count.
+# Rule 2: which versions count, and a setting marks no species.
 
 
 def _a_version_that_lost_to_an_earlier_one(scene: Scene) -> None:
@@ -177,36 +173,12 @@ def _a_refused_version(scene: Scene) -> None:
     arrive(scene.world, made, minute=30, verdict=Verdict.NOT_COUNTED)
 
 
-def _a_setting_under_the_version_in_force(scene: Scene) -> None:
+def _a_setting_that_marks_a_species_which_replaces_none(scene: Scene) -> None:
+    # An expert signs this record, and only a coordinator marks a species (UC-37, D-949).
     _answered(scene, 10)
     rule = _version(scene, 2, minute=15)
-    _set(scene, rule, minute=30)
-
-
-def _a_setting_that_waits(scene: Scene) -> None:
-    _answered(scene, 10)
-    rule = _version(scene, 2, minute=15)
-    hand(scene.world, setting(scene.world, rule, DEER, 30))
-
-
-def _a_setting_that_marks_nothing(scene: Scene) -> None:
-    _answered(scene, 10)
-    rule = _version(scene, 2, minute=15)
-    _set(scene, rule, minute=30, sensitive=False)
-
-
-def _a_setting_under_a_version_that_ended(scene: Scene) -> None:
-    rule = _version(scene, 2, minute=20)
-    _version(scene, 3, minute=25)
-    _answered(scene, 27)
-    _set(scene, rule, minute=30)
-
-
-def _a_setting_that_the_next_version_ends(scene: Scene) -> None:
-    rule = _version(scene, 2, minute=20)
-    _set(scene, rule, minute=30)
-    _version(scene, 3, minute=60)
-    _answered(scene, 75)
+    made = setting(scene.world, rule, DEER, 30 - _ON_THE_WAY)
+    arrive(scene.world, made, minute=30)
 
 
 # Rule 4: what a merge and a split make an answer name.
@@ -238,6 +210,51 @@ def _an_answer_with_a_marked_value_that_was_merged(scene: Scene) -> None:
     _version(scene, 2, DEER, minute=20)
     _replaced(scene, COATI, minute=30)
     _answered(scene, 45)
+
+
+def _an_answer_with_a_species_split_from_a_marked_one(scene: Scene) -> None:
+    # No setting of the new species arrives, so its mark comes from the deer that it replaces.
+    _version(scene, 2, DEER, minute=20)
+    _replaced(scene, COATI, PACA, minute=30)
+    _answered(scene, 45, COATI)
+
+
+def _an_answer_with_the_new_species_before_its_split(scene: Scene) -> None:
+    # The mark starts at the split, so the earlier answer protects from that moment (FR9-10).
+    _version(scene, 2, DEER, minute=20)
+    _answered(scene, 25, COATI)
+    _replaced(scene, COATI, PACA, minute=30)
+
+
+def _an_answer_with_a_species_that_no_record_listed_yet(scene: Scene) -> None:
+    # Neither the split nor the record of the new species has arrived when the answer does.
+    unlisted = SpeciesId(ident(8004))
+    _version(scene, 2, DEER, minute=20)
+    _answered(scene, 25, unlisted)
+    _replaced(scene, unlisted, PACA, minute=30)
+
+
+def _an_answer_with_a_species_of_a_split_that_lost_to_a_rival(scene: Scene) -> None:
+    _version(scene, 2, DEER, minute=20)
+    _replaced(scene, PACA, minute=25)
+    _replaced(scene, COATI, minute=30)
+    _answered(scene, 45, COATI)
+
+
+def _an_answer_with_a_species_split_from_one_whose_mark_ended(scene: Scene) -> None:
+    _version(scene, 2, DEER, minute=20)
+    _version(scene, 3, minute=25)
+    _replaced(scene, COATI, PACA, minute=30)
+    _answered(scene, 45, COATI)
+
+
+def _an_answer_after_a_version_left_the_new_species_out(scene: Scene) -> None:
+    _version(scene, 2, DEER, minute=20)
+    split = _replaced(scene, COATI, PACA, minute=30)
+    _version(scene, 3, DEER, minute=60)
+    # A later version of the deer names what replaced it again, and adds nothing.
+    _replaced(scene, COATI, PACA, minute=65, over=split)
+    _answered(scene, 75, COATI)
 
 
 def _a_chain_of_two_merges(scene: Scene) -> None:
@@ -289,6 +306,13 @@ def _a_merge_after_a_change_of_name(scene: Scene) -> None:
     _replaced(scene, PACA, minute=30, over=renamed)
 
 
+def _a_merge_that_arrives_before_the_change_of_name_that_it_follows(scene: Scene) -> None:
+    _answered(scene, 10)
+    renamed = replaced(scene.world, DEER, minute=5)
+    _replaced(scene, PACA, minute=20, over=renamed.identifier)
+    arrive(scene.world, renamed, minute=30)
+
+
 def _a_split_that_a_later_version_adds_one_value_to(scene: Scene) -> None:
     _answered(scene, 10)
     split = _replaced(scene, COATI, SpeciesId(ident(8004)), minute=20)
@@ -313,16 +337,18 @@ def _a_split_that_a_later_version_adds_one_value_to(scene: Scene) -> None:
         (_a_version_over_one_that_nobody_signed, None),
         (_a_version_that_waits, None),
         (_a_refused_version, None),
-        (_a_setting_under_the_version_in_force, 30),
-        (_a_setting_that_waits, None),
-        (_a_setting_that_marks_nothing, None),
-        (_a_setting_under_a_version_that_ended, None),
-        (_a_setting_that_the_next_version_ends, None),
+        (_a_setting_that_marks_a_species_which_replaces_none, None),
         (_a_merge_into_a_marked_species, 30),
         (_a_merge_that_waits, None),
         (_a_merge_into_a_species_whose_mark_ended, None),
         (_an_answer_with_the_merged_value, 45),
         (_an_answer_with_a_marked_value_that_was_merged, 45),
+        (_an_answer_with_a_species_split_from_a_marked_one, 45),
+        (_an_answer_with_the_new_species_before_its_split, 30),
+        (_an_answer_with_a_species_that_no_record_listed_yet, 30),
+        (_an_answer_with_a_species_of_a_split_that_lost_to_a_rival, 45),
+        (_an_answer_with_a_species_split_from_one_whose_mark_ended, None),
+        (_an_answer_after_a_version_left_the_new_species_out, None),
         (_a_chain_of_two_merges, 30),
         (_a_chain_whose_second_merge_arrived_first, 30),
         (_a_chain_whose_last_species_a_version_marks, 30),
@@ -331,6 +357,7 @@ def _a_split_that_a_later_version_adds_one_value_to(scene: Scene) -> None:
         (_a_merge_over_a_version_that_does_not_count, None),
         (_a_later_version_that_repeats_the_merge, 30),
         (_a_merge_after_a_change_of_name, 30),
+        (_a_merge_that_arrives_before_the_change_of_name_that_it_follows, 20),
         (_a_split_that_a_later_version_adds_one_value_to, 30),
     ],
 )
@@ -341,20 +368,6 @@ def test_a_naming_protects_from_its_time_or_the_later_start_of_the_mark(
 
     since = protected_since(scene.world, scene.world.station_of(scene.first))
     assert since == (None if protected_from is None else at(protected_from))
-
-
-def test_a_setting_marks_a_new_species_while_the_founding_version_rules(tmp_path: Path) -> None:
-    # Version 1 has no record of its own, so the setting names a version that no record gave the
-    # register.
-    with Scene.open(tmp_path, marked=False) as scene:
-        world = scene.world
-        hand(world, medium(world, 1, Placed(scene.first, sequence=40), 0))
-        arrive_waiting(world, minute=1)
-        arrive(world, answer(world, 40, 10, DEER), minute=10)
-
-        arrive(world, setting(world, RecordId(ident(7001)), DEER, 20), minute=30)
-
-        assert protected_since(world, world.station_of(scene.first)) == at(30)
 
 
 def test_a_photo_that_moved_before_the_mark_protects_the_station_where_it_stands_then(
@@ -434,15 +447,19 @@ def test_the_first_flagged_guess_of_a_sequence_decides_after_a_later_version_too
 
 def test_the_register_keeps_no_value_of_an_answer_that_is_not_a_species(scene: Scene) -> None:
     # The other value could belong to a restricted field, whose answers stay with its readers.
-    other = ident(6001)
+    made = answer(scene.world, 40, 10, ident(6001), DEER, field=_ANOTHER_FIELD)
 
-    arrive(scene.world, answer(scene.world, 40, 10, other, DEER), minute=10)
+    arrive(scene.world, made, minute=10)
 
     assert [row.species for row in scene.world.rows(SpeciesNamingRow)] == [str(DEER)]
 
 
 def test_the_register_keeps_no_version_of_a_value_that_is_not_a_species(scene: Scene) -> None:
-    _replaced(scene, PACA, minute=10, old=SpeciesId(ident(6001)))
+    other = SpeciesId(ident(6001))
+
+    arrive(
+        scene.world, replaced(scene.world, other, PACA, minute=10, field=_ANOTHER_FIELD), minute=10
+    )
 
     assert scene.world.rows(SpeciesVersionRow) == []
 

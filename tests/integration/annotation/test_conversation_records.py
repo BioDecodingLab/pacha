@@ -5,6 +5,7 @@ come from the subscriber, as on a computer that receives the record files (D-105
 """
 
 import datetime as dt
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Self
@@ -13,13 +14,19 @@ from pacha.annotation.answer_records import AnswerHandler, MessageHandler
 from pacha.shared_kernel.dtos import MessageDraft
 from pacha.shared_kernel.enumerations import AssignmentState, NotCountedReason, Role
 from pacha.shared_kernel.files import database_digest, to_column
-from pacha.shared_kernel.identifiers import MessageId, PersonId, SequenceId
+from pacha.shared_kernel.identifiers import (
+    FieldOfASequenceId,
+    MessageId,
+    PersonId,
+    SequenceId,
+)
 from pacha.shared_kernel.records import Record, Verdict, new_record_id
 from tests.support.annotation import PartitionWorld
 from tests.support.annotation_records import replayed_digest, write_and_check
 from tests.support.answers import AnswerScene, given_value
 from tests.support.record_check import FileVerdict
 from tests.support.records import signer_for_test
+from tests.support.seeded_escalations import seed_escalation
 from tests.support.take import Scene
 
 _REASON = "a landowner's phone number"
@@ -150,6 +157,16 @@ def _by(record: Record, person: PersonId) -> Record:
     """Copy a record as if another person had written and signed it, body and signature alike."""
     body = {**record.body, "classified_by": str(person)}
     return record.model_copy(update={"author": person, "body": body})
+
+
+def _through_his_own_work(talk: _Talk, record: Record) -> Record:
+    """Copy the annotator's answer as the expert's, given through an escalation that he holds."""
+    row = FieldOfASequenceId(uuid.UUID(str(record.body["field_of_a_sequence"])))
+    escalation = seed_escalation(
+        talk.world.own, holder=talk.expert, sender=talk.coordinator, field=row
+    )
+    his = _by(record, talk.expert)
+    return his.model_copy(update={"body": {**his.body, "assignment": escalation}})
 
 
 def _elsewhere(
@@ -487,7 +504,7 @@ def test_an_opening_signed_by_the_expert_for_an_annotator_s_answer_opens_nothing
         [opening] = talk.open_reply()
         # The expert signs a version that still names the annotator as the one who classified.
         forged = _forged(opening, talk.expert)
-        later = _by(talk.answer_again(), talk.expert)
+        later = _through_his_own_work(talk, talk.answer_again())
 
         world.arrive(forged)
         world.arrive(later)
@@ -546,7 +563,7 @@ def test_an_answer_of_another_person_on_the_sequence_still_counts_after_the_open
         world.arrive(*talk.records())
         talk.make_final()
         opening = talk.open_reply()
-        later = _by(talk.answer_again(), talk.expert)
+        later = _through_his_own_work(talk, talk.answer_again())
 
         world.arrive(*opening)
         world.arrive(later)

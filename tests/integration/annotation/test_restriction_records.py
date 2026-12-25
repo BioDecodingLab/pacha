@@ -17,7 +17,13 @@ from pacha.annotation.field_reads import FieldReads
 from pacha.shared_kernel.enumerations import FieldReaders
 from pacha.shared_kernel.errors import InvalidInputError
 from pacha.shared_kernel.files import database_digest
-from pacha.shared_kernel.identifiers import ObservationFieldId, ObservationId, PersonId, RecordId
+from pacha.shared_kernel.identifiers import (
+    ObservationFieldId,
+    ObservationId,
+    PersonId,
+    RecordId,
+    RuleVersionNumber,
+)
 from pacha.shared_kernel.records import Record, Verdict, new_record_id
 from tests.support.annotation_founding import founding_record
 from tests.support.annotation_records import replayed_digest
@@ -38,6 +44,7 @@ from tests.support.field_update_contract import (
     two_computers,
 )
 from tests.support.fields import COORDINATOR, EXPERT, FieldScene, draft, value_row
+from tests.support.rule_contract import bare_parameters
 
 _FOUNDING = founding_record(FakeClock())
 _ADMITTED = FieldReaders.COORDINATORS_EXPERTS_AND_SPECIALISTS
@@ -451,6 +458,29 @@ def test_a_second_restriction_shows_only_the_setting_of_the_last_one(tmp_path: P
         scene.world.arrive(*scene.acts_from())
 
         assert [count for _rule, count in _setting_rows(scene, field)] == [5]
+
+
+def test_a_version_of_the_rule_carries_no_setting_of_a_restriction_that_waits(
+    tmp_path: Path,
+) -> None:
+    with FieldScene.open(tmp_path / "author") as scene:
+        field = create_burrow(scene)
+        scene.world.arrive(*scene.acts_from())
+        with scene.world.outbox.held() as version_2:
+            scene.world.service.update_consensus_rule(
+                COORDINATOR, RuleVersionNumber(1), bare_parameters()
+            )
+        restrict(scene.world.service, field)
+        version_1 = str(scene.rule_in_force())
+
+        # Version 2 arrives while the restriction still waits.
+        scene.world.arrive(*list(version_2), *scene.last_act())
+
+        assert _setting_rows(scene, field) == [(version_1, 2)]
+        records = [each.record for each in scene.world.history.arrivals.values()]
+        assert database_digest(scene.world.own.connection) == replayed_digest(
+            tmp_path / "replay", records, live=scene.world
+        )
 
 
 def test_of_two_restrictions_of_one_version_the_first_to_arrive_keeps_its_setting(

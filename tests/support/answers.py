@@ -549,8 +549,9 @@ def give_field_record(world: PartitionWorld, field: ObservationFieldId) -> None:
         seeded = FieldReads(world.own.connection).find(field)
         assert seeded is not None, "the field is seeded before its record"
         rows.execute(
-            "INSERT INTO field_version (id, entity, record_type, number, supersedes, body,"
-            " arrived_stamp, counts) VALUES (?, ?, 'ObservationField', 1, NULL, ?, ?, 1)",
+            "INSERT INTO field_version (id, entity, record_type, number, supersedes, author, body,"
+            " arrived_stamp, counts) VALUES (?, ?, 'ObservationField', 1, NULL, 'its author',"
+            " ?, ?, 1)",
             (str(new_record_id(START)), str(field), json.dumps(seeded.body()), SEEDED_ARRIVAL),
         )
 

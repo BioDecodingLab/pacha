@@ -595,13 +595,13 @@ READY_DOUBT: Final = "No lo sé"
 # The role that a batch of each kind needs: only the annotator role takes an annotation batch, and
 # only the expert role a review batch (QA-5, D-413). An expert who takes an annotation batch holds
 # the annotator role too (UC-01 actors). A new kind of batch adds one line here (C13 of D-1066).
-_NEEDED_ROLE: Final = MappingProxyType(
+NEEDED_ROLE: Final = MappingProxyType(
     {BatchKind.ANNOTATION: Role.ANNOTATOR, BatchKind.REVIEW: Role.EXPERT}
 )
 # The roles that a coordinator may name on a batch of each kind. A specialist counts as an expert
 # on a review batch, and only a coordinator names her there (D-511, D-504); a specialist whose
 # access ended no longer holds the role in force (UC-07 E2).
-_HOLDING_ROLES: Final[Mapping[BatchKind, frozenset[Role]]] = MappingProxyType(
+HOLDING_ROLES: Final[Mapping[BatchKind, frozenset[Role]]] = MappingProxyType(
     {
         BatchKind.ANNOTATION: frozenset({Role.ANNOTATOR}),
         BatchKind.REVIEW: frozenset({Role.EXPERT, Role.SPECIALIST}),
@@ -609,7 +609,7 @@ _HOLDING_ROLES: Final[Mapping[BatchKind, frozenset[Role]]] = MappingProxyType(
 )
 # The kind of assignment that a take of each kind of batch creates; the assignment's kind is
 # derived and never set by a person (D-235).
-_ASSIGNMENT_KIND: Final = MappingProxyType(
+ASSIGNMENT_KIND: Final = MappingProxyType(
     {
         BatchKind.ANNOTATION: AssignmentKind.ANNOTATION,
         BatchKind.REVIEW: AssignmentKind.REVIEW,
@@ -1903,7 +1903,7 @@ class Batch:
         Returns:
             The annotator role for an annotation batch, the expert role for a review batch.
         """
-        return _NEEDED_ROLE[self.kind]
+        return NEEDED_ROLE[self.kind]
 
     def holding_roles(self) -> frozenset[Role]:
         """Give the roles of the people whom a coordinator may name on a batch of this kind.
@@ -1912,7 +1912,7 @@ class Batch:
             The annotator role for an annotation batch; the expert and specialist roles for a
             review batch, since a specialist counts as an expert there (D-504, D-511).
         """
-        return _HOLDING_ROLES[self.kind]
+        return HOLDING_ROLES[self.kind]
 
     def assignment_kind(self) -> AssignmentKind:
         """Give the kind of the assignments of this batch; the kind is derived, never set (D-235).
@@ -1920,7 +1920,7 @@ class Batch:
         Returns:
             The annotation kind for an annotation batch, the review kind for a review batch.
         """
-        return _ASSIGNMENT_KIND[self.kind]
+        return ASSIGNMENT_KIND[self.kind]
 
     def can_be_taken_by(self, holder: PersonId, roles: set[Role]) -> bool:
         """Tell whether the batch is on offer and holds work that the person can still do.
@@ -2077,7 +2077,7 @@ class Batch:
         """
         if reading.status is not PersonStatus.ACTIVE:
             return False
-        if _HOLDING_ROLES[self.kind].isdisjoint(reading.roles_in_force):
+        if HOLDING_ROLES[self.kind].isdisjoint(reading.roles_in_force):
             return False
         return not self.fields_hidden_from(reading.roles_in_force)
 

@@ -15,17 +15,13 @@ the boundaries of that reading.
 Three types count from an expert although QA-0 gives a part of each to a coordinator alone:
 
 - A species' consensus setting carries the sensitive mark and the two threat categories, and an
-  expert who splits or merges species writes one for each new species (UC-43 V3). The gap is open:
-  Annotation shows the setting as the record gives it. A forged setting can therefore mark a
-  species that no coordinator listed, or leave a new species without the mark or the threat
-  categories of the species that it replaces. Annotation still has to take the mark and the
-  categories of the replaced species from the rule in force, whatever the expert's record says: a
-  refusal of the record would leave the new species without its mark (D-946).
+  expert who splits or merges species writes one for each new species (UC-43 V3). Annotation takes
+  the mark and the categories from the species replaced and the rule in force, whatever the record
+  says (D-946).
 - A number field's setting carries the field's range and tolerance, and an expert who creates the
-  field writes its first one (UC-43 main-create.1, D-932). The gap is open: Annotation shows every
-  later one too, so a forged setting can change the range and the tolerance of a field that exists.
-  Annotation still has to count an expert's setting only as the first of a field, signed by the
-  person who created the field. A coordinator alone changes the two values later (UC-37).
+  field writes its first one (UC-43 main-create.1, D-932). Annotation counts an expert's setting
+  only as the first of a field, signed by the person who created the field. A coordinator alone
+  changes the two values later (UC-37).
 - An acceptance target is one figure that a model's evaluation is held to. An expert raises one
   kind, a species' minimum of test tracks for F1 (UC-25 V6, D-964). A coordinator alone changes
   five others, such as the animal recall, in the organisation's settings (UC-25 V5). No module
@@ -174,8 +170,8 @@ def test_a_role_that_may_write_each_type_with_acts_may_not_make_one_of_them() ->
         pytest.param("ObservationField", EXPERT_OR_COORDINATOR, id="observation fields"),
         pytest.param("FieldConsensusSetting", COORDINATOR_ALONE, id="field marked restricted"),
         # One act of an expert writes each of these three types, and QA-0 gives the other values
-        # that the type holds to a coordinator alone. The expert in each is therefore an open gap,
-        # which the docstring of this module states.
+        # that the type holds to a coordinator alone. The module that applies the record tells the
+        # two apart, as the docstring of this module states.
         pytest.param(
             "SpeciesConsensusSetting",
             EXPERT_OR_COORDINATOR,

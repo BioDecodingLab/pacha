@@ -7,9 +7,12 @@ A naming gives a sequence a species in one of three ways:
 - A mapping gives the species to the model's category of a guess, before or after the guess
   (UC-28 V4.2).
 
-A species is marked while the version of the consensus rule in force lists it as sensitive. The
-module's file keeps the namings, the marks, the mappings and the merges of species, and two moments
-follow from them:
+A species is marked while the version of the consensus rule in force lists it as sensitive. A
+species that a split or a merge puts in the place of a marked one is marked too, until the next
+version. The records of a split can arrive in several files and in any order, those of an earlier
+split after those of a later one included (UC-10 E11), so the last of them to arrive gives the mark.
+The module's file keeps the namings, the marks, the mappings and the versions of species, and two
+moments follow from them:
 
 - A naming holds from the time of its answer or guess. A naming that a mapping gives holds from the
   later of the guess and the mapping, until a later mapping of the model arrives. A naming
@@ -25,14 +28,16 @@ a category guessed on 2 March protects the station of that guess from 10 March. 
 marked only after a later mapping dropped it from the category, that guess protects nothing.
 
 An answer, a guess or a mapping counts at once on the computer that made it. A version of the rule,
-a setting and a merge count from their arrival, as Annotation counts them (D-698, D-370). The
+a merge and a split count from their arrival, as Annotation counts them (D-698, D-370). The
 reactions call this module inside the subscriber's transaction (pacha.field_register.reactions).
 """
 
 import json
 import sqlite3
 import typing
+import uuid
 from collections.abc import Callable, Collection, Iterable, Mapping
+from dataclasses import dataclass
 from typing import Final
 
 import peewee
@@ -53,6 +58,7 @@ from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import (
     FieldValueId,
     ModelId,
+    ObservationFieldId,
     RecordId,
     RuleVersionNumber,
     SequenceId,
@@ -189,6 +195,34 @@ _OF_GUESS: Final = (
 _OF_MODEL: Final = "mapping.model = :model"
 _OF_SPECIES: Final = "mapping.value = :species"
 
+# The marks that a record gives when it arrives as a part of a split or a merge. «reached» holds
+# the given species and each one that replaced it, along a chain of splits. A reached species is
+# marked when any species that it replaces is marked, and it passes the mark on to what replaced
+# it in turn. A second mark of one species changes nothing, since the earlier start decides. The
+# statement gives back each species that it marks. UNION drops the repeated rows, so it ends on a
+# loop of replacements too, which only a changed copy of PACHA writes.
+_MARK_REPLACING: Final = """
+WITH RECURSIVE replacement(old, new) AS (
+  SELECT version.species, named.value
+  FROM species_version AS version, json_each(version.replaced_by) AS named
+),
+reached(species) AS (
+  SELECT value FROM json_each(:species)
+  UNION
+  SELECT replacement.new FROM reached JOIN replacement ON replacement.old = reached.species
+),
+marked(species) AS (
+  SELECT reached.species
+  FROM reached JOIN replacement ON replacement.new = reached.species
+  JOIN species_mark AS mark ON mark.species = replacement.old AND mark.ends IS NULL
+  UNION
+  SELECT replacement.new FROM marked JOIN replacement ON replacement.old = marked.species
+)
+INSERT INTO species_mark (record, species, starts, ends)
+SELECT :record, species, :arrived_at, NULL FROM marked
+RETURNING species
+"""
+
 _KEEP_MAPPING: Final = """
 INSERT INTO model_mapping (record, model, category, value, since, arrived_at)
 VALUES (?, ?, ?, ?, ?, ?)
@@ -230,6 +264,27 @@ def carries_a_naming(database: peewee.Database, medium: str) -> bool:
     return bool(carries)
 
 
+@dataclass(frozen=True, slots=True)
+class SpeciesVersion:
+    """An arrived version of a species, with the keys that decide what its namings protect.
+
+    Attributes:
+        record: The version's record.
+        species: The species that it changes.
+        field: The field that it names, or None when its record names none.
+        supersedes: The record of the version that it replaces, or None when it replaces none.
+        replaced_by: Every species that replaced it so far, those of earlier versions included.
+        arrived_at: When it arrived, as the columns keep it.
+    """
+
+    record: RecordId
+    species: SpeciesId
+    field: ObservationFieldId | None
+    supersedes: RecordId | None
+    replaced_by: Collection[SpeciesId]
+    arrived_at: str
+
+
 class ProtectionRows:
     """Keeps the facts that protect stations, and derives the protection again from them.
 
@@ -247,37 +302,58 @@ class ProtectionRows:
         """
         self._database = database
 
-    def keep_species(self, species: SpeciesId) -> None:
+    def keep_species(
+        self, species: SpeciesId, field: ObservationFieldId, arrived_at: str | None
+    ) -> None:
         """Keep a species of the organisation's list, which answers and mappings may name.
 
         A mapping may give the species before the species arrives, so the guesses that such a
-        mapping reaches are named now.
+        mapping reaches are named now. The own record of a new species can also be the last one of
+        its split to arrive, and then it gives the mark of what the species replaces.
 
         Args:
             species: The species.
+            field: The species field.
+            arrived_at: When the species' own record arrived, as the columns keep it, or None while
+                it waits and for any other record of the species.
         """
         # pylint: disable-next=no-value-for-parameter  # Peewee's database_required fills it.
-        KnownSpeciesRow.insert(species=str(species)).on_conflict_ignore().execute()
+        KnownSpeciesRow.insert(
+            species=str(species), field=str(field), arrived_at=None
+        ).on_conflict_ignore().execute()
         self._name_by_mappings(_OF_SPECIES, {"species": str(species)})
+        if arrived_at is None:
+            return
+        # The arrival counts once, since a second handing meets later versions of the rule, which
+        # may have left the species out (C52 of D-1079).
+        arrives = KnownSpeciesRow.update(arrived_at=arrived_at).where(
+            (KnownSpeciesRow.species == str(species)) & KnownSpeciesRow.arrived_at.is_null()
+        )
+        if arrives.execute():
+            self._derive_again(self._mark_replacing(RecordId(species), {str(species)}, arrived_at))
 
     def keep_namings(
-        self, sequence: SequenceId, values: Iterable[FieldValueId], named_at: str
+        self,
+        sequence: SequenceId,
+        field: ObservationFieldId | None,
+        values: Iterable[FieldValueId],
+        named_at: str,
     ) -> None:
         """Keep the species that an answer or a guess gives a sequence, and what they protect.
 
-        Any other value is dropped here, because it may belong to a restricted field, whose values
-        stay with its readers (D-360, D-955). The earliest naming of a species in a sequence
-        decides, since an earlier one never protects less than a later one.
+        A value of the species field counts before the species' own record arrives, since an answer
+        can reach this computer before the split that made its species (UC-10 E11). Any other value
+        is dropped here, because it may belong to a restricted field, whose values stay with its
+        readers (D-360, D-955). The earliest naming of a species in a sequence decides, since an
+        earlier one never protects less than a later one.
 
         Args:
             sequence: The sequence.
+            field: The field that the answer or the guess names, or None when its record names none.
             values: The values that the answer or the guess gives.
             named_at: The record's trusted time, as the columns keep it.
         """
-        given = [str(value) for value in values]
-        known = KnownSpeciesRow.select().where(KnownSpeciesRow.species.in_(given))
-        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
-        species = [row.species for row in known]
+        species = [str(value) for value in values if self._is_species(value, field)]
         named_before = SpeciesNamingRow.select().where(
             (SpeciesNamingRow.sequence == str(sequence))
             & SpeciesNamingRow.species.in_(species)
@@ -427,36 +503,63 @@ class ProtectionRows:
             self._mark(version, species, arrived_at)
         self._derive_again(ended | marked)
 
-    def mark_new_species(
-        self, setting: RecordId, rule: RecordId, species: SpeciesId, arrived_at: str
-    ) -> None:
-        """Mark a species that a split or a merge made, while the version that it names rules.
+    def keep_version(self, version: SpeciesVersion) -> None:
+        """Keep an arrived version of a species, which may merge the species into another.
 
-        Version 1 has no record of its own, so the register cannot tell that a setting names it.
-        Before any version arrives, a setting can name only version 1, so the setting counts
-        (UC-43 V3, D-946).
+        The register keeps every version, since one can arrive before the version that it replaces
+        or before the species' own record (UC-10 E11). ``_count_merges`` tells which of them count.
+
+        A replacement of a species that is marked takes the mark at once, whichever version
+        counts, since a rival that loses still leaves its new species in the list. An expert signs
+        the act, so the stations cannot depend on the setting that her computer sends beside it
+        (D-949, D-1114). The next version of the rule decides for the new species as for any other,
+        and a later version of the old species that repeats the replacement marks nothing.
 
         Args:
-            setting: The setting's record.
-            rule: The version of the rule that the setting names.
-            species: The new species.
-            arrived_at: When the setting arrived, as the columns keep it.
+            version: The version. One of a value that is no species is left out, and so is one that
+                replaces no version, since only a species' first record replaces none.
         """
-        ruling = self._ruling()
-        if ruling is not None and ruling.record != str(rule):
+        if version.supersedes is None or not self._is_species(version.species, version.field):
             return
-        self._mark(setting, str(species), arrived_at)
-        self._derive_again({str(species)})
+        kept = self._versions_of(version.species)
+        if any(each.record == str(version.record) for each in kept):
+            return
+        named = {str(each) for each in version.replaced_by}
+        added = named.difference(*(json.loads(each.replaced_by) for each in kept))
+        # pylint: disable-next=no-value-for-parameter  # Peewee's database_required fills it.
+        SpeciesVersionRow.insert(
+            record=str(version.record),
+            species=str(version.species),
+            supersedes=str(version.supersedes),
+            replaced_by=to_column(sorted(named)),
+            merged_into=None,
+            arrived_at=version.arrived_at,
+        ).execute()
+        marked = self._mark_replacing(version.record, added, version.arrived_at)
+        self._derive_again(marked | self._count_merges(version.species))
 
-    def keep_version(
-        self,
-        version: RecordId,
-        species: SpeciesId,
-        supersedes: RecordId | None,
-        replaced_by: Collection[SpeciesId],
-        arrived_at: str,
-    ) -> None:
-        """Keep an arrived version of a species, which may merge the species into another.
+    def _is_species(self, value: uuid.UUID, field: ObservationFieldId | None) -> bool:
+        """Tell whether a value is a species, by its own record or by the field that holds it.
+
+        An organisation has one species field. The register learns it from the first Species record,
+        which every split brings beside its other records.
+        """
+        return bool(
+            KnownSpeciesRow.select()
+            .where((KnownSpeciesRow.species == str(value)) | (KnownSpeciesRow.field == str(field)))
+            .exists()
+        )
+
+    def _versions_of(self, species: SpeciesId) -> list[SpeciesVersionRow]:
+        """Give the versions kept of a species, in the order of their arrivals."""
+        return list(
+            SpeciesVersionRow.select()
+            .where(SpeciesVersionRow.species == str(species))
+            .order_by(SpeciesVersionRow.arrived_at, SpeciesVersionRow.record)
+        )
+
+    def _count_merges(self, species: SpeciesId) -> set[str]:
+        """Note each version of a species that counts as a merge, and give what they merge into.
 
         The first version to arrive over the same earlier one counts, and a version over one that
         does not count is not counted either, as pacha.annotation.versions states (D-370). A version
@@ -465,42 +568,51 @@ class ProtectionRows:
         (UC-43 V3).
 
         Args:
-            version: The version's record.
-            species: The species that it changes.
-            supersedes: The record of the version that it replaces.
-            replaced_by: Every species that replaced it so far, those of earlier versions included.
-            arrived_at: When it arrived, as the columns keep it.
+            species: The species, whose version arrived.
+
+        Returns:
+            The species of each merge that counts only since this arrival.
         """
-        # A species' first version is the species' own record, so its identifier is the species'.
-        if not KnownSpeciesRow.select().where(KnownSpeciesRow.species == str(species)).exists():
-            return
-        replaced = SpeciesVersionRow.get_or_none(
-            (SpeciesVersionRow.record == str(supersedes))
-            & (SpeciesVersionRow.species == str(species))
+        first_over: dict[str, SpeciesVersionRow] = {}
+        for each in self._versions_of(species):
+            first_over.setdefault(each.supersedes, each)
+        merged = set()
+        # The chain starts at the species' own record, whose identifier is the species'.
+        replaced, before = str(species), set[str]()
+        while (version := first_over.pop(replaced, None)) is not None:
+            named = set(json.loads(version.replaced_by))
+            added = named - before
+            if len(added) == 1 and version.merged_into is None:
+                (version.merged_into,) = added
+                version.save()
+                merged |= added
+            replaced, before = version.record, named
+        return merged
+
+    def _mark_replacing(
+        self, record: RecordId, species: Collection[str], arrived_at: str
+    ) -> set[str]:
+        """Mark the given species, and what replaced them, where they replace a marked one.
+
+        Args:
+            record: The record whose arrival gives the marks.
+            species: The species whose split or merge the record belongs to.
+            arrived_at: When it arrived, as the columns keep it.
+
+        Returns:
+            The species that it marks.
+        """
+        if not species:
+            return set()
+        marked = self._execute(
+            _MARK_REPLACING,
+            {
+                "record": str(record),
+                "species": json.dumps(sorted(species)),
+                "arrived_at": arrived_at,
+            },
         )
-        if replaced is None and str(supersedes) != str(species):
-            return
-        if (
-            SpeciesVersionRow.select()
-            .where(SpeciesVersionRow.supersedes == str(supersedes))
-            .exists()
-        ):
-            return
-        before = set() if replaced is None else set(json.loads(replaced.replaced_by))
-        now = {str(each) for each in replaced_by}
-        added = now - before
-        merged_into = next(iter(added)) if len(added) == 1 else None
-        # pylint: disable-next=no-value-for-parameter  # Peewee's database_required fills it.
-        SpeciesVersionRow.insert(
-            record=str(version),
-            species=str(species),
-            supersedes=str(supersedes),
-            replaced_by=to_column(sorted(now)),
-            merged_into=merged_into,
-            arrived_at=arrived_at,
-        ).execute()
-        if merged_into is not None:
-            self._derive_again({merged_into})
+        return {each for (each,) in marked.fetchall()}
 
     def _protect_new_namings(self, sequence: SequenceId, species: list[str]) -> None:
         """Derive what the new namings of a sequence protect.
@@ -551,6 +663,8 @@ class ProtectionRows:
         A version, a split and a merge are rare acts of a coordinator or an expert, and one of them
         can touch every station, so one pass over all of them costs less than one pass for each.
         """
+        if not species:
+            return
         rows = self._execute(_LEADING_TO, (json.dumps(sorted(species)),)).fetchall()
         self._execute(_DERIVE_NAMINGS, {"species": json.dumps([each for (each,) in rows])})
         refresh_station_protection(self._database, None)

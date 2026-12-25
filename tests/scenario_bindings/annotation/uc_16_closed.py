@@ -17,9 +17,10 @@ from pacha.annotation.errors import AnswererLostRole
 from pacha.shared_kernel.enumerations import NoticeKind, Role
 from pacha.shared_kernel.identifiers import AssignmentId, PersonId
 from pacha.shared_kernel.records import Record, Verdict, make_record
-from pacha.shared_kernel.values import KeptActs
+from pacha.shared_kernel.values import ArrivalKey, KeptActs
 from tests.scenario_bindings.annotation.step_tables import TabledSteps
 from tests.support.annotation import KEY
+from tests.support.bus import stamp_at
 from tests.support.notice_audience import FakeKeptActs
 from tests.support.scenario_worlds import ShellBeside
 
@@ -102,6 +103,9 @@ class ClosedSteps(TabledSteps):  # pylint: disable=too-many-instance-attributes 
             },
         )
         world.people.give(scene.expert)
+        world.people.removals[scene.expert, Role.EXPERT] = ArrivalKey(
+            stamp_at(world.minutes + 1), removal.identifier
+        )
         world.arrive(removal)
 
     def _connection_returns(self) -> None:
