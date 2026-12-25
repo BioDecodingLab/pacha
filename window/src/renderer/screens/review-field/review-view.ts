@@ -79,7 +79,7 @@ const FILE_STATES: Readonly<Record<MediaFileStatus, FileState>> = {
  * @returns The two parts that the canvas draws; a medium with no status is available, and one
  *   with no time of taking keeps null, which the line above the stage leaves out.
  */
-export function canvasOf(under: SequenceUnderReview): CanvasSequence {
+export function canvasOf(under: Pick<SequenceUnderReview, 'media' | 'place'>): CanvasSequence {
   return {
     media: under.media.map((medium) => ({
       medium: medium.medium,
