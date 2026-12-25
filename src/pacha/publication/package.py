@@ -28,6 +28,7 @@ rows with each file's place in the package.
 """
 
 import dataclasses
+import os
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -223,6 +224,10 @@ def stage_files(
 ) -> StagedFiles:
     """Copy the files that the plan lets leave into the package's folder, and note where each sits.
 
+    A file that the folder already holds under its name stays as it is, since each file takes its
+    name only once it is whole: a retry restores those that a stopped export finished (UC-11
+    E6.2).
+
     A JPEG, or a HEIC whose boxes the reader can follow, goes in without its tags. A still of
     another format, or a HEIC that the reader cannot follow, goes in as it is, with its other tags.
     A clip goes in as the copy that ``write_clip_copy`` makes, without its tags and, where the
@@ -285,17 +290,31 @@ def _copy(
     medium: MediumRow, store: Path, folder: Path, *, keeps_sound: bool
 ) -> str | Withheld | None:
     """Copy one file; give its path in the package, the reason it stays out, or None if absent."""
+    suffix = PurePosixPath(medium.file_name).suffix.lower()
+    path = MEDIA_FOLDER / f"{medium.id}{suffix if _SUFFIX.fullmatch(suffix) else ''}"
+    target = folder / path
+    if target.is_file():
+        return path.as_posix()
     source = store / medium.store_path
     # A path that leaves the store names a file that Media never put there, so it counts as absent.
     if not source.resolve().is_relative_to(store.resolve()) or not source.is_file():
         return None
-    suffix = PurePosixPath(medium.file_name).suffix.lower()
-    path = MEDIA_FOLDER / f"{medium.id}{suffix if _SUFFIX.fullmatch(suffix) else ''}"
-    target = folder / path
     target.parent.mkdir(parents=True, exist_ok=True)
+    # The copy takes the file's name only once it is whole and on the disk, so a stop in the
+    # middle leaves no file that a retry would take for finished. The dot marks it unfinished.
+    partial = target.with_name(f".{target.stem}.part{target.suffix}")
     if medium.kind is MediaKind.CLIP:
-        kept_out = _copy_clip(source, target, keeps_sound=keeps_sound)
-        return path.as_posix() if kept_out is None else kept_out
+        kept_out = _copy_clip(source, partial, keeps_sound=keeps_sound)
+    else:
+        kept_out = _copy_still(source, partial)
+    if kept_out is not None:
+        return kept_out
+    _take_name(partial, target)
+    return path.as_posix()
+
+
+def _copy_still(source: Path, target: Path) -> Withheld | None:
+    """Write a photo's copy without its tags; give the reason it stays out, or None."""
     content = source.read_bytes()
     cut = without_tags(content)
     leaving = content if cut is None else cut
@@ -305,7 +324,14 @@ def _copy(
     except UnreadableStillError:
         return Withheld.NO_FILE
     target.write_bytes(leaving)
-    return path.as_posix()
+    return None
+
+
+def _take_name(partial: Path, target: Path) -> None:
+    """Flush a finished copy to the disk and give it its name."""
+    with partial.open("rb+") as written:
+        os.fsync(written.fileno())
+    partial.replace(target)
 
 
 def _copy_clip(source: Path, target: Path, *, keeps_sound: bool) -> Withheld | None:

@@ -4,8 +4,8 @@ An export writes each package into a folder of the data folder and validates it 
 copies the package to the destination only when its problems are empty, so a package that fails
 Camtrap DP validation leaves nothing behind outside PACHA's own folder (UC-11 main.4, E3, E6).
 Each export owns a folder that no other export reads, so two exports at once never meet, and the
-folder is deleted when the export ends, whatever the end, unless the export asks to keep its
-finished files because the destination could not take them (UC-11 E6, D-880).
+folder is deleted when the export ends, whatever the end. A stopped export locks its finished
+files elsewhere first (``pacha.publication.kept``; UC-11 E6, D-880).
 """
 
 import contextlib
@@ -31,10 +31,6 @@ _LOG: Final = logging.getLogger(__name__)
 
 _REQUEST_INPUT: Final = "request"
 """The input of ``export_package`` that a refused second export names."""
-
-KEPT_FOLDER: Final = "kept"
-"""The folder of the staging folder that holds the finished files of an export that the
-destination could not take, until a coordinator retries or discards them (UC-11 E6)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,7 +89,6 @@ class StagedExport:
         """
         self._folder = folder
         self._packages: list[StagedPackage] = []
-        self.kept = False
 
     @property
     def packages(self) -> tuple[StagedPackage, ...]:
@@ -107,6 +102,7 @@ class StagedExport:
         *,
         copy: FileCopy | None = None,
         exact_places: Iterable[Position] = (),
+        restore: Callable[[Path], None] | None = None,
     ) -> StagedPackage:
         """Write a package into a folder of its own and validate it.
 
@@ -117,6 +113,8 @@ class StagedExport:
                 package that copies none.
             exact_places: The exact place of each station, which the scan for exact coordinates
                 looks for later.
+            restore: Puts the files that a stopped export finished into the package's folder
+                before the copy, which then copies only the others (UC-11 E6.2).
 
         Returns:
             The package, with the problems that the validation found.
@@ -128,6 +126,8 @@ class StagedExport:
         name = package_name(metadata.title, sources.design)
         folder = self._folder / name
         folder.mkdir()
+        if restore is not None:
+            restore(folder)
         # The copy comes first because it gives each row the place of its file, which the tables
         # write, and turns a file that stayed out into a reference that is not public.
         copied = None
@@ -147,20 +147,6 @@ class StagedExport:
         self._packages.append(staged)
         return staged
 
-    def keep(self, kept_folder: Path) -> None:
-        """Move the folder of this export out of the staging folder, so it outlives the export.
-
-        The destination may lack room or fail halfway, and the finished files stay on this
-        computer in `export-staging/kept/`, beside the copy of the coordinators' folder (UC-11 E6,
-        D-880).
-
-        Args:
-            kept_folder: The folder to move to, which does not exist and whose parent does.
-        """
-        shutil.move(self._folder, kept_folder)
-        self._folder = kept_folder
-        self.kept = True
-
 
 class Staging:
     """The staging folder of one data folder."""
@@ -174,20 +160,27 @@ class Staging:
         self._folder = folder
         self._open: dict[ExportRequest, StagedExport] = {}
 
+    @property
+    def folder(self) -> Path:
+        """The staging folder."""
+        return self._folder
+
     @contextlib.contextmanager
-    def export(self) -> Iterator[StagedExport]:
+    def export(self, name: str | None = None) -> Iterator[StagedExport]:
         """Open the folder of a new export and delete it, with every package in it, at the end.
 
         The folder goes away when the block ends by an error, a cancel or a copy that finished,
         so nothing that an export staged outlives it. A file that the system refuses to delete is
-        logged as a warning with its path, and the block still ends as it would have. A task that
-        must keep the finished files after a failed copy moves them out before the block ends
-        (UC-11 E6).
+        logged as a warning with its path, and the block still ends as it would have. A stopped
+        export locks its finished files elsewhere before the block ends (UC-11 E6).
+
+        Args:
+            name: The folder's name, such as the export's task; a new name by default.
 
         Yields:
             The export's folder, which is empty.
         """
-        folder = self._folder / uuid.uuid4().hex
+        folder = self._folder / (name or uuid.uuid4().hex)
         folder.mkdir(parents=True)
         export = StagedExport(folder)
         try:
@@ -196,11 +189,10 @@ class Staging:
             # A folder that cannot be deleted must not hide the error that ended the export, and
             # must not pass unseen when the export ended well: an internal package may hold exact
             # places (UC-11 main.2), so the log names what stayed behind.
-            if not export.kept:
-                shutil.rmtree(folder, onexc=_log_leftover)
+            shutil.rmtree(folder, onexc=_log_leftover)
 
     @contextlib.contextmanager
-    def export_for(self, request: ExportRequest) -> Iterator[StagedExport]:
+    def export_for(self, request: ExportRequest, name: str | None = None) -> Iterator[StagedExport]:
         """Open the folder of the export that a request asks for, and let ``staged`` find it.
 
         The destination receives only the request (``ExportDestinationPort.write_package``), so
@@ -208,6 +200,7 @@ class Staging:
 
         Args:
             request: The export's request.
+            name: The folder's name, such as the export's task; a new name by default.
 
         Yields:
             The export's folder, which is empty.
@@ -217,7 +210,7 @@ class Staging:
                 click on the button. The destination finds the packages by the request alone, so
                 two exports of one request would write each other's packages.
         """
-        with self.export() as export:
+        with self.export(name) as export:
             # One step both tests and claims the request, so two exports of it at once cannot both
             # pass. The refused export's folder goes with its context.
             if self._open.setdefault(request, export) is not export:
@@ -245,21 +238,6 @@ class Staging:
             message = "no export of this request is open in the staging folder"
             raise LookupError(message)
         return found
-
-    def keep(self, export: StagedExport) -> Path:
-        """Keep the finished files of an export in the folder of kept exports.
-
-        Args:
-            export: An export that this staging opened and that has not ended.
-
-        Returns:
-            The folder that holds the export's files now.
-        """
-        kept = self._folder / KEPT_FOLDER
-        kept.mkdir(parents=True, exist_ok=True)
-        target = kept / uuid.uuid4().hex
-        export.keep(target)
-        return target
 
 
 def _log_leftover(_delete: Callable[..., object], path: str, failure: BaseException) -> None:

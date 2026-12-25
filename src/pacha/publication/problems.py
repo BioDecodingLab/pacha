@@ -149,6 +149,23 @@ def _checked(problem: Problem, kind: ExportProblemKind) -> ExportProblem:
     return ExportProblem(kind=kind, file=problem.file, field=problem.field, message=message)
 
 
+def unsynchronised_problem() -> ExportProblem:
+    """Say that a package for publication needs this computer synchronised (UC-11 E7.1).
+
+    Returns:
+        The problem of the kind CloudStoreUnreachable.
+    """
+    return ExportProblem(
+        kind=ExportProblemKind.CLOUD_STORE_UNREACHABLE,
+        file=None,
+        field=None,
+        message=(
+            "a package for publication needs this computer synchronised with the cloud store"
+            " at this moment"
+        ),
+    )
+
+
 def stopped_problem(error: OSError | None) -> ExportProblem:
     """Say why an export stopped: the destination lacks room, or the work stopped (UC-11 E6).
 

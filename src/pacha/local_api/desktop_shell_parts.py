@@ -22,13 +22,16 @@ from pacha.desktop_shell.subscriber import DesktopShellSubscriber
 from pacha.local_api.composed_module import ComposedModule
 from pacha.local_api.notice_audience import open_audience
 from pacha.local_api.pending_work import PendingWorkOfOwners
+from pacha.local_api.publication_parts import STAGING_FOLDER
 from pacha.local_api.shell_disk_lock import ShellDiskLock
 from pacha.local_api.stand_ins import SearchNotBuilt, not_built
+from pacha.publication.facts import DataFolderFacts
+from pacha.publication.kept import KeptExports
 from pacha.shared_kernel.enumerations import RestartReason, TaskKind
 from pacha.shared_kernel.files import Module, OwnFile
 from pacha.shared_kernel.identifiers import PersonId, TaskId
 from pacha.shared_kernel.services import KeyMemory
-from pacha.shared_kernel.views import OwnerFile, PeopleView, RefusedActView
+from pacha.shared_kernel.views import OrganisationView, OwnerFile, PeopleView, RefusedActView
 from pacha.synchronisation.adapters.disk_lock import OsDiskLock
 
 if TYPE_CHECKING:
@@ -42,8 +45,34 @@ RESTARTING_ACTS: Final[Mapping[TaskKind, ActFinder]] = MappingProxyType({})
 retry start from the beginning.
 
 Such an act anonymises, blanks, erases or marks the task's data (UC-50 V2.2). No module records
-one yet, so the table is empty; the task that builds the first such act adds its view's reading
-here as one line (C13 of D-1066)."""
+one in the table yet; the export's own reading, which needs the data folder, joins it in
+``desktop_shell_wiring`` (C13 of D-1066)."""
+
+
+def export_restart_finder(folder: Path, people: PeopleView) -> ActFinder:
+    """Make the reading that tells why a retried export starts again (UC-11 E6.2, UC-50 V2.2).
+
+    The export compares what stands now with what it kept, so the instant of the stop plays no
+    part.
+
+    Args:
+        folder: PACHA's data folder.
+        people: Synchronisation and membership's view of who holds which role in force.
+
+    Returns:
+        The reading.
+    """
+    kept = KeptExports(folder / STAGING_FOLDER)
+    choice = OrganisationView(OwnerFile.of(folder, Module.SYNCHRONISATION))
+    facts = DataFolderFacts(folder, people, choice)
+
+    def find(task: TaskId, since: dt.datetime) -> RestartReason | None:
+        del since  # The kept facts date the comparison, not the stop.
+        export = kept.load(task)
+        return None if export is None else facts.read().reason_since(export.job.facts)
+
+    return find
+
 
 type FactsFinder = Callable[[TaskId], OutsideFacts]
 
@@ -69,13 +98,17 @@ class ViewReadings:
     runs raise NotImplementedError, so only an evaluation's cancel warning answers 501.
     """
 
-    def __init__(self, people: PeopleView) -> None:
+    def __init__(
+        self, people: PeopleView, own_acts: Mapping[TaskKind, ActFinder] | None = None
+    ) -> None:
         """Read through Synchronisation's people view.
 
         Args:
             people: The view of each person's roles in force.
+            own_acts: The readings that need the data folder, which join ``RESTARTING_ACTS``.
         """
         self._people = people
+        self._own_acts: Mapping[TaskKind, ActFinder] = own_acts or {}
 
     def access_in_force(self, person: PersonId) -> bool:
         """Tell whether a person still holds access, that is a role in force (UC-50 V3.1).
@@ -99,7 +132,7 @@ class ViewReadings:
         Returns:
             The act's reason, or None when no reading covers the kind or none finds an act.
         """
-        find = RESTARTING_ACTS.get(kind)
+        find = {**RESTARTING_ACTS, **self._own_acts}.get(kind)
         return None if find is None else find(task, since)
 
     def facts_of(self, task: TaskId, kind: TaskKind) -> OutsideFacts:
@@ -169,7 +202,8 @@ def desktop_shell_wiring(parts: ComposedModule) -> DesktopShell:
         The service, which reads the other modules through ``ViewReadings``.
     """
     disk_lock: ShellDiskLockPort = ShellDiskLock(OsDiskLock(parts.folder))
-    readings: ShellReadings = ViewReadings(parts.people)
+    export_acts = {TaskKind.EXPORT: export_restart_finder(parts.folder, parts.people)}
+    readings: ShellReadings = ViewReadings(parts.people, export_acts)
     return DesktopShell(
         parts.own,
         parts.clock,

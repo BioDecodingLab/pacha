@@ -9,9 +9,9 @@ behind it. A body raises NotImplementedError until the task that builds the oper
 # pylint: disable=duplicate-code  # Every skeleton has the same body until its task fills it.
 # pylint: disable=too-many-lines  # The generator writes every item of the design here.
 
+import contextlib
 import datetime as dt
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Iterator
 from functools import partial
 from types import MappingProxyType
 from typing import Final
@@ -21,6 +21,7 @@ from pydantic import JsonValue
 from pacha.publication import domain
 from pacha.publication.analysis_files import files_for, species_name
 from pacha.publication.checks import Problem, scan_for_exact_coordinates
+from pacha.publication.destination import PackageLock
 from pacha.publication.domain import (
     Detection,
     ExportDestination,
@@ -31,7 +32,11 @@ from pacha.publication.domain import (
     ReleaseRecord,
     checked_version,
 )
-from pacha.publication.errors import ExactCoordinateFound, PackageFailsValidation
+from pacha.publication.errors import (
+    CloudStoreNotSynchronised,
+    ExactCoordinateFound,
+    PackageFailsValidation,
+)
 from pacha.publication.export_run import EXPORT_WORK, ExportRun
 from pacha.publication.exporting import (
     ExportStopped,
@@ -43,9 +48,10 @@ from pacha.publication.exporting import (
     refusal_text,
     showing_failure,
 )
+from pacha.publication.jobs import ExportJob, PackagePlan
+from pacha.publication.kept import KeptExport, KeptExports
 from pacha.publication.levels import NO_AUTOMATION
-from pacha.publication.metadata import Contributor
-from pacha.publication.package import FilePlan, OrganisationChoices, marks_of, plan_files
+from pacha.publication.package import OrganisationChoices, marks_of, plan_files
 from pacha.publication.places import (
     ProtectedStationWithoutCodeError,
     carries_exact_places,
@@ -59,6 +65,7 @@ from pacha.publication.problems import (
     coordinate_problems,
     metadata_problems,
     stopped_problem,
+    unsynchronised_problem,
     validation_problems,
 )
 from pacha.publication.records import (
@@ -68,7 +75,7 @@ from pacha.publication.records import (
     package_body,
     release_body,
 )
-from pacha.publication.rows import PackageSources
+from pacha.publication.resume import ExportSteps, StoppedExports
 from pacha.publication.sources import read_packages
 from pacha.publication.staging import FileCopy, StagedExport
 from pacha.publication.survey_reads import read_surveys
@@ -101,7 +108,6 @@ from pacha.shared_kernel.dtos import (
     ModelOnlyAnalysis,
     OpenedView,
     OverlapCoefficient,
-    Position,
     RateRequest,
     RInputs,
     RInputsRequest,
@@ -122,12 +128,12 @@ from pacha.shared_kernel.enumerations import (
 from pacha.shared_kernel.errors import InvalidInputError, UnknownIdentifierError
 from pacha.shared_kernel.identifiers import (
     DeploymentId,
-    ObservationFieldId,
     PersonId,
     PublishedPackageId,
     RuleVersionNumber,
     SpeciesId,
     SurveyId,
+    TaskId,
 )
 from pacha.shared_kernel.records import Record, make_record
 from pacha.shared_kernel.views import Deployment, Sequence
@@ -142,59 +148,6 @@ _DESTINATION_INPUT: Final = "destination"
 def _names_any(scope: ExportScope) -> bool:
     """Tell whether a scope names a survey or a deployment."""
     return bool(scope.surveys or scope.deployments)
-
-
-@dataclass(frozen=True, slots=True)
-class _Plan:
-    """What the export decided for one package before it moves a file.
-
-    Attributes:
-        exact: The exact place of each station, which the scan for exact coordinates looks for.
-        sources: The rows of the package after the stations were protected.
-        contributors: The people and institutions that the package's surveys credit.
-        files: The files that leave and the reason for each that stays.
-        published: The package that PACHA keeps for it when it is for publication, else None.
-    """
-
-    exact: tuple[Position, ...]
-    sources: PackageSources
-    contributors: tuple[Contributor, ...]
-    files: FilePlan
-    published: PublishedPackage | None
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class _Job:  # pylint: disable=too-many-instance-attributes  # One per fact that the thread apart needs from the core's thread.
-    """What the export reads on the core's thread before its work goes apart.
-
-    The thread apart reads no view of another module and no clock: every answer that it needs
-    from them is here, so the work that runs apart only copies the rows that DuckDB
-    reads, builds the packages in the staging folder and writes the destination.
-
-    Attributes:
-        coordinator: The person who exports, who signs the records.
-        request: The export's request.
-        designs: The surveys of each sampling design that the scope reaches (D-766), fixed once
-            the core's thread built the job, so neither thread changes what the other reads (C8
-            of D-1066).
-        rule: The version of the consensus rule in force, which «classifiedBy» names (Q8).
-        files_used: The record files that count, which the release record names (Q8).
-        created: The moment of the export, which ends the deployments that still run.
-        choices: The organisation's two choices about the files that may leave.
-        tags: The observation fields that Annotation offers as tags (Q7).
-        versions: The version number of each design's package; empty for an internal package. It
-            is fixed once built, as ``designs`` is.
-    """
-
-    coordinator: PersonId
-    request: ExportRequest
-    designs: Mapping[SamplingDesign, frozenset[SurveyId]]
-    rule: RuleVersionNumber
-    files_used: tuple[str, ...]
-    created: dt.datetime
-    choices: OrganisationChoices
-    tags: frozenset[ObservationFieldId]
-    versions: Mapping[SamplingDesign, str]
 
 
 # pylint: disable-next=too-many-public-methods  # The design gives each method.
@@ -216,6 +169,14 @@ class Publication:
         self._ports = ports
         # The last run of each request, which the list of problems reads (UC-11 E3.1, E6.1, E8.1).
         self._last_runs = LastRuns()
+        self._kept = KeptExports(ports.export.staging.folder)
+        # The retry of a stopped export is no operation of the catalog, so it hangs beside them
+        # and the core calls it (UC-11 E6.2).
+        self.stopped = StoppedExports(
+            ports,
+            self._kept,
+            ExportSteps(self._prepared, self._export_apart, self._require_the_cloud_store),
+        )
 
     def export_analysis_inputs(self, coordinator: PersonId, request: AnalysisInputsRequest) -> None:
         """Writes the files for R of the request to the destination, all together.
@@ -259,6 +220,11 @@ class Publication:
         A refusal that the work finds, such as X1, X2 and a protected station without its random
         code, shows in the list as the task's failure, and the work raises it from the call only
         when it runs on the calling thread, as the tests run it.
+
+        A package for publication is refused before the list shows a task while the last exchange
+        did not complete or a record still waits to be sent, and then the last run holds
+        CloudStoreUnreachable (UC-11 E7, B2 of the contract). The window synchronises first. An
+        export that stops keeps its finished files, locked, for a retry (UC-11 E6, D-880).
 
         Use-case steps: UC-11 main.3.
 
@@ -310,6 +276,8 @@ class Publication:
                 carry the exact places by her choice (UC-11 E8, QA-0).
             ValueError: Another export still runs, the scope reaches no sampling design, or a
                 typed version is no number (UC-11 V2.2, D-766).
+            ConnectionError: The package is for publication and this computer is not
+                synchronised with the cloud store, as ``CloudStoreNotSynchronised`` (UC-11 E7).
         """
         ports = self._ports.export
         designs = ports.deployments.sampling_designs_of(request.scope)
@@ -319,12 +287,15 @@ class Publication:
         if ports.apart.runs(EXPORT_WORK):
             problem = "another export is still running; export again when it ends"
             raise InvalidInputError(_SCOPE_INPUT, problem)
+        if is_publication(request):
+            self._require_the_cloud_store(request)
         progress = ports.work.start(TaskKind.EXPORT, coordinator, None)
         with showing_failure(progress):
             job = self._prepared(coordinator, request, designs)
             # The long part, which builds, copies, validates, scans and writes, runs on a thread of
             # its own and hands its reports and its records back to this thread (D-1055, D-1059).
-            if not ports.apart.run_apart(EXPORT_WORK, partial(self._export_apart, job, progress)):
+            build = partial(self._export_apart, job, progress, None)
+            if not ports.apart.run_apart(EXPORT_WORK, build):
                 # Only a core that closes refuses, and nothing was built yet, so the task ends
                 # with nothing kept (D-1059).
                 progress.stopped()
@@ -1198,7 +1169,7 @@ class Publication:
         coordinator: PersonId,
         request: ExportRequest,
         designs: dict[SamplingDesign, frozenset[SurveyId]],
-    ) -> _Job:
+    ) -> ExportJob:
         """Read, on the core's thread, what the work apart needs, and refuse what fails already.
 
         The rule and the record files are read here, before the packages are, so the release
@@ -1228,7 +1199,15 @@ class Publication:
                     request.version
                     or ports.packages.next_version_number(request.earlier_package, design)
                 )
-        return _Job(
+        # Read before any row, so a change between the two reads starts a retry again.
+        facts = ports.facts.read()
+        locks: tuple[PackageLock, ...] = ()
+        if marks_of(request) and request.password:
+            # One package for each design, and each draws a salt of its own.
+            locks = tuple(PackageLock.of_password(request.password) for _ in designs)
+        return ExportJob(
+            facts=facts,
+            locks=locks,
             coordinator=coordinator,
             request=request,
             designs=MappingProxyType(dict(designs)),
@@ -1243,7 +1222,30 @@ class Publication:
             versions=MappingProxyType(versions),
         )
 
-    def _export_apart(self, job: _Job, progress: TaskProgress, apart: ThreadApart) -> None:
+    def _require_the_cloud_store(self, request: ExportRequest) -> None:
+        """Refuse a package for publication while this computer is not synchronised (UC-11 E7).
+
+        Args:
+            request: The export's request, whose last run keeps the problem.
+
+        Raises:
+            CloudStoreNotSynchronised: When the last exchange did not complete or a record still
+                waits in the outbox.
+        """
+        cloud = self._ports.export.cloud
+        if cloud.last_exchange_completed() and not cloud.records_waiting():
+            return
+        problem = unsynchronised_problem()
+        self._last_runs.note(request, [problem])
+        raise CloudStoreNotSynchronised(problem.message)
+
+    def _export_apart(
+        self,
+        job: ExportJob,
+        progress: TaskProgress,
+        plans: tuple[PackagePlan, ...] | None,
+        apart: ThreadApart,
+    ) -> None:
         """Run the long part of an export on its own thread, and hand every write back.
 
         The thread reads files and writes the staging folder and the destination. The list of
@@ -1253,6 +1255,7 @@ class Publication:
         Args:
             job: What the core's thread read before the work went apart.
             progress: The export's report in the list of background work.
+            plans: The plans that a stopped export kept, or None to read them.
             apart: The way back to the core's thread.
 
         Raises:
@@ -1260,7 +1263,7 @@ class Publication:
         """
         run = ExportRun(progress, apart)
         try:
-            made = self._build_and_write(job, run)
+            made = self._build_and_write(job, run, progress.task, plans)
         except ExportStopped:
             self._last_runs.note(job.request, [stopped_problem(None)])
             run.stopped()
@@ -1273,7 +1276,13 @@ class Publication:
         # nothing would name the package (Q1, Q8; D-587, D-1059).
         apart.hand_back_conclusion(partial(self._conclude, job, progress, made))
 
-    def _build_and_write(self, job: _Job, run: ExportRun) -> list[PublishedPackage]:
+    def _build_and_write(
+        self,
+        job: ExportJob,
+        run: ExportRun,
+        task: TaskId,
+        plans: tuple[PackagePlan, ...] | None,
+    ) -> list[PublishedPackage]:
         """Build, check and write the packages, and give the published package of each design.
 
         Everything that can fail is built and checked before the first byte reaches the
@@ -1282,6 +1291,8 @@ class Publication:
         Args:
             job: What the core's thread read before the work went apart.
             run: The export's reports to the core's thread.
+            task: The export's task, which names its folders.
+            plans: The plans that a stopped export kept, or None to read them.
 
         Returns:
             The published package of each design when the request is for publication (Q1 to Q7).
@@ -1292,8 +1303,9 @@ class Publication:
             ExportStopped: The coordinator cancelled the export, or PACHA is closing.
         """
         request = job.request
-        with self._ports.export.staging.export_for(request) as staged:
-            made = self._build_packages(job, staged, run)
+        staging = self._ports.export.staging
+        with staging.export_for(request, task.hex) as staged, self._keeping(task, run):
+            made = self._build_packages(job, staged, run, task, plans)
             # A refusal keeps its problems for the list that the coordinator reads next, and a
             # run that gets past both checks and writes clears them (UC-11 E3.1, E8.1).
             if not self._validates_against_camtrap_dp(request):
@@ -1311,11 +1323,41 @@ class Publication:
             # next unit (UC-50 E2; D-1059). The copy itself runs to its end, and its records then
             # follow through the conclusion handed back below.
             run.stop_when_asked()
-            self._write_package(request, staged)
+            self._write_package(request, job.locks or None)
             self._last_runs.note(request, [])
         return made
 
-    def _conclude(self, job: _Job, progress: TaskProgress, made: list[PublishedPackage]) -> None:
+    @contextlib.contextmanager
+    def _keeping(self, task: TaskId, run: ExportRun) -> Iterator[None]:
+        """Lock the finished files of an export that stops, and drop them when nothing goes on.
+
+        A refusal of the package is no stop, so the next export starts again (UC-11 E3, E8), and a
+        cancelled export goes whole (UC-50 V1). The destination that failed, a quit of PACHA or a
+        file that cannot be written leaves the finished files for a retry (UC-11 E6, D-880).
+
+        Args:
+            task: The export's task, which names its folders.
+            run: The export's reports, which know whether its person cancelled it.
+
+        Yields:
+            Nothing; the block is the export.
+        """
+        try:
+            yield
+        except (PackageFailsValidation, ExactCoordinateFound, InvalidInputError):
+            self._kept.discard(task)
+            raise
+        except Exception as stop:
+            if isinstance(stop, ExportStopped) and run.cancelled:
+                self._kept.discard(task)
+            else:
+                self._kept.lock_finished(task)
+            raise
+        self._kept.discard(task)
+
+    def _conclude(
+        self, job: ExportJob, progress: TaskProgress, made: list[PublishedPackage]
+    ) -> None:
         """Run on the core's thread: append the records of the finished export, then end its task.
 
         Args:
@@ -1335,7 +1377,12 @@ class Publication:
         progress.finish()
 
     def _build_packages(
-        self, job: _Job, staged: StagedExport, run: ExportRun
+        self,
+        job: ExportJob,
+        staged: StagedExport,
+        run: ExportRun,
+        task: TaskId,
+        plans: tuple[PackagePlan, ...] | None,
     ) -> list[PublishedPackage]:
         """Build and check one package for each design in the staging folder (UC-11 main.4).
 
@@ -1343,6 +1390,8 @@ class Publication:
             job: What the core's thread read before the work went apart.
             staged: The export's folder in the staging folder.
             run: The export's reports to the core's thread.
+            task: The export's task, which names its folders.
+            plans: The plans that a stopped export kept, or None to read them.
 
         Returns:
             The published package of each design when the request is for publication (Q1 to
@@ -1353,7 +1402,10 @@ class Publication:
             ExportStopped: When the coordinator cancelled the export, or PACHA is closing.
         """
         ports = self._ports.export
-        plans = self._plans(job)
+        plans = self._plans(job) if plans is None else plans
+        # Kept before the first copy, so that a stop at any file, a power cut included, leaves
+        # what a retry builds from (UC-11 E6.2).
+        self._kept.save(task, KeptExport(job, plans))
         # A unit is a file that leaves and a package built, so the list shows how far it got.
         run.set_total(sum(len(plan.files.leaving) for plan in plans) + len(plans))
         for plan in plans:
@@ -1366,12 +1418,16 @@ class Publication:
             )
             files = FileCopy(plan.files, ports.media_store, run.one_more)
             staged.add(
-                ended_at(plan.sources, job.created), metadata, copy=files, exact_places=plan.exact
+                ended_at(plan.sources, job.created),
+                metadata,
+                copy=files,
+                exact_places=plan.exact,
+                restore=partial(self._kept.restore, task),
             )
             run.one_more()
         return [plan.published for plan in plans if plan.published is not None]
 
-    def _plans(self, job: _Job) -> list[_Plan]:
+    def _plans(self, job: ExportJob) -> tuple[PackagePlan, ...]:
         """Read the rows of each design's package and decide what leaves, before any file moves."""
         request = job.request
         read = read_packages(
@@ -1400,7 +1456,7 @@ class Publication:
                     job.tags & package.tag_fields,
                 )
             plans.append(
-                _Plan(
+                PackagePlan(
                     exact=exact_places(package),
                     sources=protected,
                     contributors=contributors_of(self._ports.export.files, protected.surveys),
@@ -1408,29 +1464,25 @@ class Publication:
                     published=published,
                 )
             )
-        return plans
+        return tuple(plans)
 
-    def _write_package(self, request: ExportRequest, staged: StagedExport) -> None:
+    def _write_package(self, request: ExportRequest, locks: tuple[PackageLock, ...] | None) -> None:
         """Write the staged packages to the destination whole, locked when they must be.
 
         Args:
             request: The export's request.
-            staged: The export's folder in the staging folder.
+            locks: What locks each package, in the order of its build, or None.
 
         Raises:
-            OSError: When the destination lacks room or fails; its files stay on this computer.
+            OSError: When the destination lacks room or fails; nothing stays there (B1).
         """
         ports = self._ports.export
         try:
-            ports.destination.write_package(request)
+            ports.destination.write_package(request, locks)
             if marks_of(request):
                 ports.destination.lock_package(request)
         except OSError as error:
             self._last_runs.note(request, [stopped_problem(error)])
-            # The destination could not take the finished files. They stay in the staging folder
-            # of the data folder, `export-staging/kept/`, beside the copy of the coordinators'
-            # folder, and nothing stays at the destination (UC-11 E6, B1 of export_package; D-880).
-            ports.staging.keep(staged)
             raise
 
     def _release_record(
