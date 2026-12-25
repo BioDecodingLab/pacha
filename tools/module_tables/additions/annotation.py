@@ -490,6 +490,16 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         key=("coordinator", "kind"),
     ),
     Addition(
+        "late_answer_decision",
+        "CE-7 and D-370: a coordinator's decision counts the late answers that it names, and it "
+        "may arrive before one of them, so each named answer waits here for its own record",
+        (
+            required("record", "TEXT", "RecordId: the decision to count"),
+            required("answer", "TEXT", "ObservationId: an answer that it names"),
+        ),
+        key=("record", "answer"),
+    ),
+    Addition(
         "medium_file_state",
         _MEDIA_FACTS,
         (

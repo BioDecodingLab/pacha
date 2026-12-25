@@ -1,14 +1,15 @@
-"""A restricted field's answers wait for their folder, through the bus and the real files.
+"""A restricted field's answers and messages wait for their folder, through the real files.
 
 Annotation's world keeps its field rows in its own SQLite file, and the coordinator's mark lands
 through the bus as a file of another computer does (D-1056, D-1091). Synchronisation's subscriber
-listens on the same bus, and the outbox files each answer by the running core's rule, which reads
-the field's readers through Annotation's ``FieldView`` (UC-43 V5.2, V7.4; D-955). The fields and
-the organisation are invented.
+listens on the same bus, and the outbox files each answer and message by the running core's rule,
+which reads the field's readers through Annotation's ``FieldView`` (UC-43 V5.2, V7.4; UC-45 V9;
+D-955). The fields and the organisation are invented.
 """
 
 import dataclasses
 import datetime as dt
+import uuid
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
@@ -19,9 +20,14 @@ import pytest
 
 from pacha.annotation.tables import open_own_file as open_annotation_file
 from pacha.local_api.running import running_parts
-from pacha.shared_kernel.enumerations import FieldReaders, FolderKind, StorageKind
+from pacha.shared_kernel.enumerations import FieldReaders, FolderKind, LateActsChoice, StorageKind
 from pacha.shared_kernel.files import Module, OwnFile
-from pacha.shared_kernel.identifiers import ComputerKeyId, ObservationFieldId, PersonId
+from pacha.shared_kernel.identifiers import (
+    ComputerKeyId,
+    ObservationFieldId,
+    PersonId,
+    RecordId,
+)
 from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.records import (
     Record,
@@ -33,6 +39,7 @@ from pacha.shared_kernel.views import FieldView, OwnerFile
 from pacha.synchronisation.adapters.organisation_folder import KeptOrganisationFolder
 from pacha.synchronisation.exchange_sources import ORGANISATION_FOLDERS
 from pacha.synchronisation.ports import CloudStoreError
+from pacha.synchronisation.records import LATE_ACTS_DECISION, MESSAGE, LateActsDecisionBody
 from pacha.synchronisation.restricted_fields import ANSWER, ThirdFolder, ThirdFolderMaker
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
 from pacha.synchronisation.tables import open_own_file
@@ -77,11 +84,30 @@ class _Computer:
         self.outbox.append(answer)
         return answer
 
-    def folder_of(self, answer: Record) -> str:
-        """Read the folder for which an answer waits in the outbox's own file."""
+    def say(self, field: ObservationFieldId) -> Record:
+        """Save the doubt of a first answer to a field, whose conversation it starts (UC-45).
+
+        The act that writes the doubt also starts the conversation, so Annotation's file holds no
+        row of the conversation yet when the outbox files the doubt.
+        """
+        conversation = str(uuid.uuid4())
+        message = sample_record(record_type=MESSAGE).model_copy(
+            update={
+                "body": {
+                    "field_of_a_sequence": conversation,
+                    "field": str(field),
+                    "text": "It drinks at night.",
+                }
+            }
+        )
+        self.outbox.append(message)
+        return message
+
+    def folder_of(self, saved: Record) -> str:
+        """Read the folder for which a record waits in the outbox's own file."""
         with closing(open_file(self.outbox_file)) as connection:
             (row,) = connection.execute(
-                "SELECT folder FROM outbox_records WHERE identifier = ?", (str(answer.identifier),)
+                "SELECT folder FROM outbox_records WHERE identifier = ?", (str(saved.identifier),)
             ).fetchall()
         return str(row[0])
 
@@ -154,6 +180,56 @@ def test_a_mark_that_admits_experts_and_specialists_sends_answers_to_the_third_f
 
         assert computer.folder_of(answer) == _THIRD
         assert computer.third().admitted()
+
+
+@pytest.mark.parametrize(
+    ("readers", "folder"),
+    [
+        (FieldReaders.COORDINATORS_ONLY, FolderKind.COORDINATORS_FOLDER),
+        (FieldReaders.COORDINATORS_EXPERTS_AND_SPECIALISTS, FolderKind.THIRD_FOLDER),
+        (FieldReaders.EVERY_MEMBER, FolderKind.SHARED_FOLDER),
+    ],
+)
+def test_a_message_waits_for_the_folder_of_the_readers_of_its_field(
+    tmp_path: Path, readers: FieldReaders, folder: FolderKind
+) -> None:
+    # A message about a restricted field can give an answer away, so it never waits for the shared
+    # folder (UC-45 V9).
+    with _computer(tmp_path) as computer:
+        field = _field(computer)
+        computer.scene.world.arrive(computer.restrict(field, readers))
+
+        message = computer.say(field)
+
+        assert computer.folder_of(message) == _FOLDERS[folder].folder
+
+
+def test_a_message_on_a_field_that_the_computer_does_not_know_waits_for_the_coordinators(
+    tmp_path: Path,
+) -> None:
+    # The shared folder never takes a text back, so the folder of the fewest readers holds one
+    # whose readers nobody knows here (D-955, QA-0).
+    with _computer(tmp_path) as computer:
+        message = computer.say(ObservationFieldId(uuid.uuid4()))
+
+        assert computer.folder_of(message) == _FOLDERS[FolderKind.COORDINATORS_FOLDER].folder
+
+
+@pytest.mark.parametrize("folder", FolderKind)
+def test_a_decision_on_late_acts_waits_for_the_folder_that_it_names(
+    tmp_path: Path, folder: FolderKind
+) -> None:
+    with _computer(tmp_path) as computer:
+        body = LateActsDecisionBody(
+            records=(RecordId(uuid.uuid4()),), choice=LateActsChoice.COUNT, folder=folder
+        )
+        decision = sample_record(record_type=LATE_ACTS_DECISION).model_copy(
+            update={"body": body.model_dump(mode="json")}
+        )
+
+        computer.outbox.append(decision)
+
+        assert computer.folder_of(decision) == _FOLDERS[folder].folder
 
 
 def test_a_lifted_mark_sends_the_next_answer_to_the_shared_folder(tmp_path: Path) -> None:

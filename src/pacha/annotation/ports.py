@@ -665,10 +665,10 @@ class TimeLimitReads(Protocol):
 
 
 class StationReads(Protocol):
-    """Reads the stations that a sensitive species would protect, for the rule page's preview.
+    """Reads the stations that a sensitive species would protect, for a coordinator's previews.
 
-    The Field register's read-only station view serves it, and its method keeps the signature that
-    the class diagram gives ``StationView.positions_under`` (D-1038, D-1057).
+    The Field register's read-only station view serves it, and ``positions_under`` keeps the
+    signature that the class diagram gives it (D-1038, D-1057).
     """
 
     def positions_under(self, species: SpeciesId) -> list[StationPositionChange]:
@@ -680,6 +680,21 @@ class StationReads(Protocol):
         Returns:
             Each station with a position, by its code, with the precision of that position now and
             under the mark.
+        """
+
+    def positions_if_named(
+        self, species: SpeciesId, sequence: SequenceId, named_at: dt.datetime
+    ) -> list[StationPositionChange]:
+        """List the stations that a late answer would protect if a coordinator counted it (CE-7).
+
+        Args:
+            species: The species that the answer names.
+            sequence: The sequence that it answers.
+            named_at: When its author gave it.
+
+        Returns:
+            Each station that nothing protects yet, by its code, with the precision of its position
+            now and once the answer counts.
         """
 
 

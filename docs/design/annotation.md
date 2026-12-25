@@ -615,7 +615,8 @@ A sequence is complete once every field its batch asks is Final ([D-269](../deci
 
 | Point | Decision |
 |---|---|
-| Role of an answer | The answer keeps, at its arrival, the role of the work it was made in: an annotation assignment gives the annotator's role, and a review assignment the expert's, since only experts take review batches ([D-914](../decisions.md#phase-2-requirements-september-to-november-2026)). An escalated answer takes the role of its holder's grant in force when it arrives, the expert's when she holds both and none when she holds neither ([D-270](../decisions.md#phase-2-requirements-september-to-november-2026), [D-371](../decisions.md#records-and-trust)). |
+| Role of an answer | The answer keeps, at its arrival, the role of the work it was made in: an annotation assignment gives the annotator's role, and a review assignment the expert's, since only experts take review batches ([D-914](../decisions.md#phase-2-requirements-september-to-november-2026)). An escalated answer takes the role of its holder's grant in force when it arrives, the expert's when she holds both ([D-270](../decisions.md#phase-2-requirements-september-to-november-2026), [D-371](../decisions.md#records-and-trust)). |
+| An escalated answer without a grant | An answer that arrives once its author holds neither role keeps none, although she may keep the annotator's ([UC-36 V2](../use-cases/UC-36.md)). Once a coordinator's decision counts the answer, it takes the role that its author held when the escalation was issued ([CE-7](../use-cases/common-exceptions.md#ce-7)). |
 | Newer answer | Only a counted answer supersedes, and it supersedes the answers she wrote earlier whether they count or not. A newer answer that does not count replaces nothing, and a waiting answer stays Current until it arrives. |
 | Rule in force | The version that rules the organisation at each arrival (A204), read with every earlier version and its arrival ([D-1095](../decisions.md#design-points-fixed-before-the-code)). A field whose organisation has no rule yet waits, and the founding's rule judges it on arrival. |
 | Reliability | An answer counts at its author's figure in the calibration in force: her figure for the group of the species she named, or for the field ([D-715](../decisions.md#phase-2-requirements-september-to-november-2026)). Without a figure it counts at her role's starting reliability in the rule version in force, before and after any calibration ([D-695](../decisions.md#phase-2-requirements-september-to-november-2026)). |
@@ -1031,13 +1032,13 @@ The code decides the following points that the design leaves open. The planner m
 | A flag that is gone | A replaced, removed or discarded answer lists no doubt, so neither list of doubts names its field. |
 | The methods of the sequence diagrams | The domain model has no method for these reads. `conversation_reads.py` selects the rows, and `conversation_access.py` says who reads them. |
 
-No task has built the following parts of [UC-45](../use-cases/UC-45.md). The scenarios of V1, V7, V9 and E2 stay pending, while the main flow passes because its binding writes the lock by hand:
+No task has built the following parts of [UC-45](../use-cases/UC-45.md). The scenarios of V1 and V7 stay pending, while the main flow passes because its binding writes the lock by hand:
 
 - Main flow 2: the lock on the answer of an expert or a specialist who reads a field's messages ([D-737](../decisions.md#phase-2-requirements-september-to-november-2026)). Only review and escalation work locks an answer as it is saved, so an expert who answered in an annotation batch can read the messages and then change the answer.
 - V1: the list of a person's unread messages, and the notice that a message names her.
 - V7: a backup run that copies the record files and drops an erased text from them.
-- V9: the third folder for a message on a restricted field. The outbox files every `Message` in the shared folder today, so the text reaches people whom the field is kept from, which breaks [D-955](../decisions.md#privacy-and-storage).
-- E2: the act that counts a record from the list of records not counted.
+
+V9 and E2 pass. The outbox files a `Message` in the folder of its field's readers, and a message on a field that the computer does not know in the coordinators' folder ([D-955](../decisions.md#privacy-and-storage)). The record of a message names its observation field, because one act may write a first answer, its conversation and its doubt before any file holds the conversation. `decide_late_acts` is the act that counts a record from the list of late acts.
 
 ## How a specialist gives a field back and four more acts reach the queue and the packages
 
@@ -1218,7 +1219,22 @@ The following table gives the points that the code decides beyond the design ([D
 | The species' categories | `get_species_threat` reads the setting of the version in force and the species row's mark, since a `Species` holds no category. It reads the row in the service, where the internal sequence diagram calls `_find_species` and `Species.threat`, because both keep their skeleton bodies. |
 | A proposal's time | The proposal's identifier starts with its record's trusted time, so the list gives that time to the millisecond and runs from the oldest proposal ([D-580](../decisions.md#records-and-trust)). |
 
-`get_late_acts_effect` stands beside `get_rule_preview` and gives the same `RuleEffect`, for answers in place of rule values. The query shows a coordinator which fields would become Final or stop being Final if a group of late acts counted, before she [counts or leaves the group](synchronisation-and-membership.md#how-a-coordinator-counts-or-leaves-the-acts-that-arrived-too-late) ([CE-7](../use-cases/common-exceptions.md#ce-7)). A message casts no vote, so a group of messages gives an empty effect. The arbiter decided the contract on 24 December 2026, reopenable, and S-LATE-ACTS (#1011) writes the body ([D-1114](../decisions.md#how-the-coding-runs)).
+`get_late_acts_effect` stands beside `get_rule_preview` and gives the same `RuleEffect`, for answers in place of rule values. The query shows a coordinator which fields would become Final or stop being Final if a group of late acts counted, before she [counts or leaves the group](synchronisation-and-membership.md#how-a-coordinator-counts-or-leaves-the-acts-that-arrived-too-late) ([CE-7](../use-cases/common-exceptions.md#ce-7)). The arbiter decided the contract on 24 December 2026, reopenable ([D-1114](../decisions.md#how-the-coding-runs)).
+
+The query counts the answers inside a savepoint, a part of a transaction that SQLite can undo by itself. It judges every field of their sequences under the rule in force, the species first, because an individual's answer votes only while its species is Final ([UC-48 E9](../use-cases/UC-48.md)). It then undoes the savepoint, so the file keeps nothing. A message casts no vote, so a group of messages gives an empty effect. The query refuses an answer that counts already and an answer that names an individual of a corrected species.
+
+Once she counts the group, `LateActsDecisionHandler` counts the named answers that Annotation keeps as not counted. `answer.counted_later_at` keeps the arrival of the decision, and the vote of each answer takes its place by that arrival.
+
+The effect differs from the rule page's in the following parts:
+
+| Part | What the query gives |
+|---|---|
+| `stations_changing` | The stations that a sensitive species of the answers would protect, from about 1 to about 11 km ([D-949](../decisions.md#privacy-and-storage)). The Field register keeps no species of a refused answer, so its `StationView.positions_if_named` derives them from the answer's species, sequence and time. |
+| `batches_needing_more` | The batches that would take a further person, with `people_difference` counted as the batch's offer counts it ([D-541](../decisions.md#phase-2-requirements-september-to-november-2026)). A holder who has still to answer gives one of the answers that a field lacks, and a person who gave her place back fills none. |
+| `batches_holding_more` | The batches that would hold more people than they need. `people_difference` is the number of holders whom no field needs any more, as a number below 0 ([D-690](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| `assignments_becoming_complete` | The open assignments that have something left for their person now and would have nothing left. A review batch gives none, as on the rule page. |
+| `number_fields_leaving_final` | Empty, because it holds the ranges that a new tolerance reopens. A number field that a late answer reopens stands in `leaving_final`. |
+| `boxes_changing` | Empty, because a late answer moves no box. |
 
 ## How an annotator draws boxes and shapes the tracks of a sequence
 
@@ -1390,7 +1406,7 @@ The following table lists what the code decides beyond the design ([D-1114](../d
 | Nothing left to free | `free_unanswered_sequences` raises `ValueError` when every sequence has an answer, and writes nothing. The contract states no such precondition and its Q1 has no guard, but a freeing of no sequence ends no membership and still tells the people who hold the batch. |
 | A take-out that empties a batch | A take-out of every sequence of a batch raises `ValueError` that says to delete the batch instead. [UC-06 V9.1](../use-cases/UC-06.md) says only that a move never leaves a batch empty; the code applies it to a take-out too, since a batch is never empty and `delete_batch` ends a batch by its own rules ([D-518](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | Refusals | A precondition that the contract states and the caller owns raises `ValueError` and writes nothing; the three rows above add refusals that the contract does not state. A lock that is missing, held by another person or lapsed raises `PartitionLockLapsed`. |
-| Scenarios | UC-06 V2, V8, V9 and V10 pass, and V6 waits for the command that counts discarded answers again, as the section on the reads below says. |
+| Scenarios | UC-06 V2, V6, V8, V9 and V10 pass. |
 
 ## How an assignment closes and how answers are discarded
 
@@ -1444,9 +1460,9 @@ The following table lists what the code decides beyond the design ([D-1114](../d
 | Who calls the command | After each clock exchange that completed, `CoreThread.tick` in `local_api/core_thread.py` calls `Core.hand_back_overdue_assignments`, since a hand-back needs the cloud store ([CE-4](../use-cases/common-exceptions.md#ce-4)). The core passes the act through the enforcement point and reads the trusted time, so it hands back nothing while the store refuses writes or counts as full, or while the core has no trusted time ([D-594](../decisions.md#phase-2-requirements-september-to-november-2026), [D-371](../decisions.md#records-and-trust)). |
 | PACHA's hand-back again | An offline computer writes none, since its clock exchanges end Unreachable. Every online computer writes its own hand-back after each completed exchange until the first hand-back arrives, so 12 computers online write at least 12 records, and only the first to arrive counts ([D-370](../decisions.md#records-and-trust)). |
 | A Complete assignment | Its hand-back's record changes nothing when it arrives. `get_hand_back_preview` refuses it ([UC-05](../use-cases/UC-05.md) E1). |
-| Scenarios | `tests/scenario_bindings/annotation/uc_05.py` runs main and E3 in `hand_back_flows.py`, and V2, V5 and E2 in `hand_back_others.py`. V4 runs up to its third Given, where the specialist's answers are not arranged. |
+| Scenarios | `tests/scenario_bindings/annotation/uc_05.py` runs main and E3 in `hand_back_flows.py`, and V2, V5 and E2 in `hand_back_others.py`. V4 passes, and a coordinator counts the specialist's late answers from her list. |
 | Scenarios that wait | UC-05 V5 waits at the hold that a counted hand-back for a media problem puts on an annotation batch, which no merged operation writes. UC-05 E1 waits for `get_answer_summary` and `list_person_answers` of task Q-A6 (#161), and UC-16 E8 runs up to the step that removes the field's clip, which waits for task M-ESCALATE (#510). |
-| Who the hand-back tells | The Desktop shell has no reaction to a hand-back record, so the steps «PACHA tells the coordinators» read what the record carries and whether it counted. A hand-back that lost to a cancellation leaves no row, so no notice is owed. |
+| Who the hand-back tells | The Desktop shell reacts only to the hand-back that PACHA makes at a time limit (UC-05 V4). In V2 and V5, the steps «PACHA tells the coordinators» therefore read what the record carries and whether it counted; a hand-back that lost to a cancellation leaves no row and owes no notice. |
 | Scenarios of UC-07 | V1, V2 and V5 run through `reassign_assignment`, `cancel_assignment` and `discard_assignment_answers`, and wait at the step that tells a person (see the section on what a coordinator needs to assign batches). `open_field_answers` and `open_sequence_answers` have bodies, and the flows call them. |
 
 ## How the catalogue of individuals keeps its versions
@@ -1607,7 +1623,7 @@ The scenarios of [UC-48](../use-cases/UC-48.md) main, V4, V5, V6, E1, E4, E5 and
 | V1, V2, V3 | Their step definitions, which no task wrote. |
 | V7 | The task that binds the coordinators' list to the item `FieldNeedingAnotherExpert` of the Desktop shell's `get_pending_work`. |
 | E3 | The clauses of `record_sequence_answers` on the individual of a track, which A-INDIVIDUAL-RULE (#1012) writes. Then a Desktop shell reaction that sends the notice of a reopened field, and the task that binds the coordinators' list. |
-| E2, E9, E10 | A reaction of the Desktop shell that sends the notice of an answer that stops counting, or of a time limit that passed. E10 also waits for the list of late acts, which S-LATE-ACTS (#1011) builds. |
+| E2, E9, E10 | A reaction of the Desktop shell that sends the notice of an answer that stops counting. E10 also waits for the binding of its steps on the list of late acts. |
 | E8 | The clause of `mark_medium_lost` on a medium in «Papelera» or erased, which M-ERASE (#1010) writes ([GF7](media.md#how-a-coordinator-sends-files-to-the-recycle-bin-restores-them-and-erases-them)). |
 
 ## How a coordinator shows the answers of a field on purpose
@@ -2179,7 +2195,7 @@ Fourteen queries of UC-05, UC-06, UC-09, UC-20 and UC-42 read Annotation's own f
 | Large batches | A batch with more than 200,000 pairs of boxes from different photos compares one pair in every n, from the first, where n is the least number that brings the count to 200,000 pairs or fewer. The same pairs then serve on every computer, so the score repeats, and the design names no limit of its own. |
 | Left to other tasks | The keep-or-fix alpha and the shares of boxes kept and corrected stay empty, since no merged operation stores which detector box two people kept or changed ([D-799](../decisions.md#phase-2-requirements-september-to-november-2026)). The track agreement stays empty since none stores whether a person judged a track a real animal, and the figure recorded on a dataset version waits for [UC-08](../use-cases/UC-08.md). |
 | Scenarios | UC-05 main, V1, V2, V3, E2 and E3, UC-06 V2, V3, V7, V8, V9, V10 and V11, UC-09 E2, UC-20 E6 and UC-42 main, V2, E1 and E2 pass. In UC-06 V2 Media imports the card again in a world of its own, and the fake reads then report the sequences that it made. |
-| Scenarios that wait | UC-06 V6 waits for the command that counts discarded answers again. UC-09 main, V1 to V3 wait for the figure recorded on a dataset version, the keep-or-fix alpha and the record of a reveal. |
+| Scenarios that wait | UC-09 main, V1 to V3 wait for the figure recorded on a dataset version, the keep-or-fix alpha and the record of a reveal. |
 | More scenarios that wait | UC-20 main, V1 and E4 wait for task #666 and for a world that makes a model current, while UC-06 E5 and the other flows of UC-05 and UC-20 have no world yet. |
 
 ## How a person's home reads what waits for her

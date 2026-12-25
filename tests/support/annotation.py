@@ -32,7 +32,7 @@ from pacha.annotation.ports import (
 from pacha.annotation.service import Annotation
 from pacha.annotation.subscriber import AnnotationSubscriber
 from pacha.annotation.tables import open_own_file
-from pacha.shared_kernel.bus import RecordBus
+from pacha.shared_kernel.bus import ArrivedRecords, RecordBus, Subscriber
 from pacha.shared_kernel.coordinators import CoordinatorsInForce
 from pacha.shared_kernel.dtos import (
     AgreementScope,
@@ -773,6 +773,24 @@ class HandingOutbox:
         finally:
             self._held = None
 
+    def hear(self, arrivals: ArrivedRecords) -> RecordBus:
+        """Give a bus that reads another history, and hand every later act to it.
+
+        Args:
+            arrivals: The history, such as the real store's.
+
+        Returns:
+            The bus, still without a subscriber.
+        """
+        self._bus = RecordBus(arrivals, self._waiting)
+        return self._bus
+
+    def arrived(self, record: Record) -> None:
+        """Drop a record from the waiting ones, once a history that the fake cannot read has it."""
+        self._waiting.made[:] = [
+            each for each in self._waiting.made if each.identifier != record.identifier
+        ]
+
     def append(self, *records: Record) -> None:
         """Write the records to disk, then hand them to the subscribers.
 
@@ -858,15 +876,26 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
         """
         self.rows_by_hand = RowsByHand(self.own)
         self.history.at_replay = self.rows_by_hand.write_again
-        subscriber = AnnotationSubscriber(
+        self.bus.subscribe(self._subscriber())
+        self.service = self.wired(self.media)
+
+    def _subscriber(self) -> Subscriber:
+        return AnnotationSubscriber(
             self.own,
             limits=self.limits_in_use(),
             experts=self.experts,
             people=self.people,
             coordinators=self.coordinators,
-        )
-        self.bus.subscribe(subscriber.subscriber)
-        self.service = self.wired(self.media)
+        ).subscriber
+
+    def listen_to(self, arrivals: ArrivedRecords) -> None:
+        """Let Annotation hear the acts of another history from now on.
+
+        Args:
+            arrivals: The history, which must hold every arrival that Annotation already heard.
+        """
+        self.bus = self.outbox.hear(arrivals)
+        self.bus.subscribe(self._subscriber())
 
     def limits_in_use(self) -> BatchLimits:
         """Give the limits that the world's subscriber and service read.

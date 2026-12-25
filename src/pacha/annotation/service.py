@@ -289,6 +289,7 @@ from pacha.annotation.identifying_reads import IdentifyingReads, IndividualAnswe
 from pacha.annotation.individual_reads import HELD_BY_MERGES, IndividualReads, KnownIndividual
 from pacha.annotation.job_values import job_values
 from pacha.annotation.kind_reads import read_answers_on_final_fields
+from pacha.annotation.late_answers import holds_uncountable
 from pacha.annotation.merges import individual_kept
 from pacha.annotation.notice_changes import last_change
 from pacha.annotation.offers import (
@@ -5602,7 +5603,18 @@ class Annotation:
             number_fields_leaving_final: the number fields that would stop being Final.
             stations_changing: the stations whose generalised position would change.
         """
-        raise NotImplementedError
+        del coordinator  # The role matrix judged her (D-190).
+        with self._own.transaction() as connection:
+            if holds_uncountable(connection, json.dumps([str(record) for record in records])):
+                parameter, message = "records", "each act must stand in the list of late acts"
+                raise InvalidInputError(parameter, message)
+            stations = self._need(self._stations, "the station view")
+            return RuleEffects(connection, self._experts).effect_of_counting(
+                records,
+                self._clock.now(),
+                self._need(self._people, "the people view").display_name_of,
+                positions_if_named=stations.positions_if_named,
+            )
 
     def get_latest_prioritised_set(self, expert: PersonId) -> PrioritisedSetSummary:
         """Returns the prioritised set that the expert released last.
@@ -16242,9 +16254,10 @@ class Annotation:
                 P2.
         """
         row = self._own.connection.execute(
-            "SELECT text, written_at, author_role, instant, erased, sequence, author,"
-            " addressed_to, points_to, field_of_a_sequence, flagged_answer, replies_to, escalation"
-            " FROM message WHERE id = ?",
+            "SELECT m.text, m.written_at, m.author_role, m.instant, m.erased, m.sequence,"
+            " m.author, m.addressed_to, m.points_to, m.field_of_a_sequence, m.flagged_answer,"
+            " m.replies_to, m.escalation, f.field FROM message m"
+            " LEFT JOIN field_of_a_sequence f ON f.id = m.field_of_a_sequence WHERE m.id = ?",
             (str(message),),
         ).fetchone()
         if row is None:
@@ -16262,6 +16275,7 @@ class Annotation:
             addressed_to=None if row[7] is None else PersonId(UUID(str(row[7]))),
             points_to=None if row[8] is None else MediaId(UUID(str(row[8]))),
             field_of_a_sequence=FieldOfASequenceId(UUID(str(row[9]))),
+            field=None if row[13] is None else ObservationFieldId(UUID(str(row[13]))),
             flagged_answer=None if row[10] is None else ObservationId(UUID(str(row[10]))),
             replies_to=None if row[11] is None else MessageId(UUID(str(row[11]))),
             escalation=None if row[12] is None else AssignmentId(UUID(str(row[12]))),

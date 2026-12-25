@@ -29,12 +29,16 @@ check of acts then lets it wait (UC-10 E5), and the history lists it as a place 
 hears. Once the replaced version is judged, a vacated place makes each subscriber that went past
 the waiting one replay and hear it.
 
+A refused act that a coordinator's decision counts also leaves its place vacant, and the history
+lists it at the arrival of the decision (``late_counts``, CE-7).
+
 An answer copy brings the answer that it carries into the history, at the place where the answer
-itself arrived (``answer_copies``). The answer counts from its original while this computer holds
-one, and otherwise from the first copy that counts. A later record that reuses the answer's
-identifier with other content loses to that copy, as it loses to the original on a computer that
-holds it (UC-10 E17.2, ``overtaken_records``). A record that a coordinator's act blanked leaves
-the history, so a carried answer then counts from its copy (``blankings``, D-953).
+itself arrived, or at the arrival of the decision that counted a late one (``answer_copies``). The
+answer counts from its original while this computer holds one, and otherwise from the first copy
+that counts. A later record that reuses the answer's identifier with other content loses to that
+copy, as it loses to the original on a computer that holds it (UC-10 E17.2, ``overtaken_records``).
+A record that a coordinator's act blanked leaves the history, so a carried answer then counts from
+its copy (``blankings``, D-953).
 """
 
 # pylint: disable=too-many-lines  # One transaction writes several tables of the exchange, so their statements stay together (D-577).
@@ -66,7 +70,7 @@ from pacha.shared_kernel.records import Record, Verdict, decode_record, fingerpr
 from pacha.shared_kernel.services import RecordOutbox
 from pacha.shared_kernel.values import ArrivalKey, Fingerprint
 from pacha.synchronisation.act_check import AWAITS_VERSION, ActCheck, ActRefusal, ArrivedAct
-from pacha.synchronisation.answer_copies import keep_answer_rows
+from pacha.synchronisation.answer_copies import keep_answer_rows, note_fields_of_decisions
 from pacha.synchronisation.blanked_lines import (
     ListedLine,
     blank_records,
@@ -81,6 +85,7 @@ from pacha.synchronisation.file_parts import (
     store_name_matches,
 )
 from pacha.synchronisation.held_files import HeldFile, HeldFiles
+from pacha.synchronisation.late_counts import count_decided, refuse_again
 from pacha.synchronisation.records import COMPUTER_KEY_REVOCATION, FILE_STAMPS, WITNESS_RECORD
 from pacha.synchronisation.restricted_fields import OBSERVATION_FIELD
 
@@ -434,12 +439,14 @@ _OVERTAKING_VERSIONS: Final = (
     " AND replaced.arrived_at > version.arrived_at ORDER BY version.arrived_at DESC"
 )
 # The refused versions of a field come too, since a version that builds on a refused one does not
-# wait for it. A version that waits stays out, as if it had not arrived.
+# wait for it. A version that waits stays out, as if it had not arrived. A late act comes marked,
+# since a decision among the acts to judge may count it (CE-7).
 _RECORDS_BEFORE: Final = (
     "SELECT identifier, type, version, author, key, time, superseded_record, body, verdict,"
-    " reason, arrived_at, line, file FROM record WHERE arrived_at < ?1"
-    " AND type IN (SELECT value FROM json_each(?3))"
-    " AND (verdict = ?2 OR (type = ?4 AND reason <> ?5)) ORDER BY arrived_at, identifier"
+    " reason, arrived_at, line, file, EXISTS (SELECT 1 FROM refused_act"
+    " WHERE refused_act.id = record.id AND refused_act.coordinator_may_count = 1) AS late"
+    " FROM record WHERE arrived_at < ?1 AND type IN (SELECT value FROM json_each(?3))"
+    " AND (verdict = ?2 OR (type = ?4 AND reason <> ?5) OR late) ORDER BY arrived_at, identifier"
 )
 _RECORDS_FROM: Final = (
     "SELECT identifier, type, version, author, key, time, superseded_record, body, verdict,"
@@ -490,28 +497,38 @@ _VACATED_AFTER: Final = (
 )
 # The bus reads a copy's answer once the arrival check judged the copy, so no module hears an answer
 # that the check has still to refuse (D-370). Every carried row gives one arrival at the answer's
-# own place, which no handler hears when the copy does not count, when another copy comes first or
-# when the record table holds the identifier in a record that no copy overtakes. A copy gains or
-# loses the count only when some record lands before it or leaves. A module that finished its last
-# pass lies past the copy, so that record changes the count of its arrivals and the module replays
-# (C52 of D-1079). The replay rests on a copy that states its answer's true arrival, which comes
-# before its own. A false copy that states a later one may gain the count while a stopped module
-# lies before that place, and the module then hears the answer there with no replay.
+# own place, or at the arrival of the decision that counted a late answer. No handler hears it when
+# the copy does not count, when another copy comes first or when the record table holds the
+# identifier in a record that no copy overtakes. Of the copies of one line, the last to arrive
+# speaks among those that state the arrival of a decision, since its writer knew the most decisions
+# (``answer_moves``). A copy gains or loses the count only when some record lands before it or
+# leaves, or when a copy that states another arrival lands, which vacates its place. A module that
+# finished its last pass lies past the copy, so each case changes the count of its arrivals and the
+# module replays (C52 of D-1079). The replay rests on a copy that states its answer's true place,
+# which comes before its own. A false copy that states a later one may gain the count while a
+# stopped module lies before that place, and the module then hears the answer there with no replay.
 _CARRIED_AFTER: Final = (
     "SELECT carried.identifier, carried.type, carried.version, carried.author, carried.key,"
-    " carried.time, carried.superseded_record, carried.body, ?4, NULL, carried.arrived_at,"
-    " carried.line, copy.verdict <> ?4"
+    " carried.time, carried.superseded_record, carried.body, ?4, NULL,"
+    " COALESCE(carried.counted_from, carried.arrived_at),"
+    " carried.line, carried.counted_from IS NOT NULL, copy.verdict <> ?4"
     " OR EXISTS (SELECT 1 FROM record AS original WHERE original.id = carried.identifier"
     " AND original.line NOT IN (SELECT line FROM blanked_record)"
     " AND original.id NOT IN (SELECT value FROM json_each(?5)))"
     " OR EXISTS (SELECT 1 FROM carried_answer AS other"
     " JOIN record AS twin ON twin.id = other.copy AND twin.verdict = ?4"
-    " WHERE other.identifier = carried.identifier AND (other.arrived_at, other.line, other.copy)"
-    " < (carried.arrived_at, carried.line, carried.copy)) AS silent"
+    " WHERE other.identifier = carried.identifier"
+    " AND ((other.arrived_at, other.line) < (carried.arrived_at, carried.line)"
+    " OR (other.arrived_at, other.line) = (carried.arrived_at, carried.line)"
+    " AND (other.counted_from IS NOT NULL, twin.arrived_at, twin.id)"
+    " > (carried.counted_from IS NOT NULL, copy.arrived_at, copy.id))) AS silent"
     " FROM carried_answer AS carried JOIN record AS copy ON copy.id = carried.copy"
-    " WHERE (?1 IS NULL OR (carried.arrived_at, carried.identifier) > (?1, ?2))"
-    " AND (?3 IS NULL OR (copy.arrived_at < ?3 AND carried.arrived_at < ?3))"
-    " ORDER BY carried.arrived_at, carried.identifier, silent, carried.line, carried.copy"
+    " WHERE (?1 IS NULL"
+    " OR (COALESCE(carried.counted_from, carried.arrived_at), carried.identifier) > (?1, ?2))"
+    " AND (?3 IS NULL OR (copy.arrived_at < ?3"
+    " AND COALESCE(carried.counted_from, carried.arrived_at) < ?3))"
+    " ORDER BY COALESCE(carried.counted_from, carried.arrived_at), carried.identifier, silent,"
+    " carried.line, carried.copy"
 )
 # Of two records with one identifier and other content, the one that arrived first counts, and two
 # with one stamp count by their lines (UC-10 E17.2, ``_keep_record``). The first copy that counts
@@ -533,6 +550,18 @@ _OVERTAKEN: Final = (
     " WHERE other.identifier = carried.identifier AND (other.arrived_at, other.line, other.copy)"
     " < (carried.arrived_at, carried.line, carried.copy))"
 )
+# A late act that a coordinator counted stands at the arrival of her decision. No handler hears it
+# there when another copy of the record comes first (``_OVERTAKEN``).
+_LATE_AFTER: Final = (
+    "SELECT record.identifier, record.type, record.version, record.author, record.key,"
+    " record.time, record.superseded_record, record.body, record.verdict, record.reason,"
+    " late_count.counted_from, record.line"
+    " FROM late_count JOIN record ON record.id = late_count.id"
+    " WHERE (?1 IS NULL OR (late_count.counted_from, late_count.id) > (?1, ?2))"
+    " AND (?3 IS NULL OR late_count.counted_from < ?3)"
+    " AND record.line NOT IN (SELECT line FROM blanked_record)"
+    " ORDER BY late_count.counted_from, late_count.id"
+)
 _VACATE: Final = "INSERT INTO vacated_place (arrived_at, identifier) VALUES (?, ?)"
 # The count takes a carried answer once its copy is judged, as the list above does.
 _COUNT_THROUGH: Final = (
@@ -542,8 +571,16 @@ _COUNT_THROUGH: Final = (
     " + (SELECT COUNT(*) FROM vacated_place WHERE (arrived_at, identifier) <= (?1, ?2))"
     " + (SELECT COUNT(*) FROM carried_answer AS carried"
     " JOIN record AS copy ON copy.id = carried.copy"
-    " WHERE (carried.arrived_at, carried.identifier) <= (?1, ?2)"
+    " WHERE (COALESCE(carried.counted_from, carried.arrived_at), carried.identifier) <= (?1, ?2)"
     " AND (?3 IS NULL OR copy.arrived_at < ?3))"
+    " + (SELECT COUNT(*) FROM late_count JOIN record ON record.id = late_count.id"
+    " WHERE (late_count.counted_from, late_count.id) <= (?1, ?2)"
+    " AND record.line NOT IN (SELECT line FROM blanked_record))"
+)
+_LATE_COUNTED: Final = "SELECT id FROM late_count"
+_LATE_AMONG: Final = (
+    "SELECT COUNT(*) FROM late_count JOIN record ON record.id = late_count.id"
+    " WHERE record.line IN (SELECT value FROM json_each(?))"
 )
 # A withdrawal takes out the copies that its file brought and every vacated place of their
 # identifiers, so no vacated place stays without the record that the history lists it with.
@@ -1234,6 +1271,7 @@ class ExchangeStore:
         # modules, and leaves at most a copy that a rejected row names (D-577, C52 of D-1079).
         self.held.note_withdrawn(fingerprint, int(leaving))
         with self._own.transaction() as connection:
+            refuse_again(connection)
             connection.execute(_REPLACE_FILE, _file_row(row))
             connection.execute(
                 "DELETE FROM refused_act WHERE id IN (SELECT id FROM record WHERE file = ?)",
@@ -1263,6 +1301,9 @@ class ExchangeStore:
                 for read in records:
                     _keep_record(connection, read, stamp, fingerprint)
             _judge_again_from(connection, str(to_column(arrived_at)), brought)
+            # No pass of the check may follow, as when the file of a decision was the last to
+            # arrive, so the acts that this decision counted lose their count here.
+            count_decided(connection)
 
     def blank(self, identifiers: AbstractSet[RecordId], goes: Callable[[Record, str], bool]) -> int:
         """Take the body of some records out of every kept file and out of their rows.
@@ -1291,7 +1332,10 @@ class ExchangeStore:
             if not lines:
                 continue
             first = first_line_of(content)
-            self.held.note_withdrawn(fingerprint, len(lines))
+            (late,) = (
+                self.held.connection().execute(_LATE_AMONG, (json.dumps(sorted(lines)),)).fetchone()
+            )
+            self.held.note_withdrawn(fingerprint, len(lines) + int(late))
             self.held.remember_taken(lines)
             self.held.hold(fingerprint, (first.key, first.folder, first.number), content)
             with self._own.transaction() as connection:
@@ -1530,7 +1574,12 @@ class ExchangeStore:
             (since,) = connection.execute(_UNJUDGED_FROM, (_NOT_COUNTED, _UNJUDGED)).fetchone()
             if since is None:
                 return 0
-            return _judge_acts(connection, acts, _first_decided(connection, str(since)), holders)
+            refuse_again(connection)
+            first = _first_decided(connection, str(since))
+            changed = _judge_acts(connection, acts, first, holders)
+            count_decided(connection)
+            note_fields_of_decisions(connection, first)
+            return changed
 
     def every_act_judged(self) -> bool:
         """Tell whether the arrival check of acts judged every record that arrived.
@@ -1747,9 +1796,14 @@ class ArrivalHistory(ArrivedRecords):
         carried = connection.execute(
             _CARRIED_AFTER, (stamp, identifier, unjudged, _COUNTS, named)
         ).fetchall()
+        late = connection.execute(_LATE_AFTER, (stamp, identifier, unjudged)).fetchall()
+        counted_late = {
+            RecordId(uuid.UUID(str(act))) for (act,) in connection.execute(_LATE_COUNTED)
+        }
         return list(
             heapq.merge(
-                (_marked(_arrival(row), overtaken) for row in rows),
+                (_marked(_arrival(row), overtaken, counted_late) for row in rows),
+                (_late_arrival(row, overtaken) for row in late),
                 (_reused_arrival(row) for row in reused),
                 (_vacated_arrival(row) for row in vacated),
                 (_carried_arrival(row) for row in carried),
@@ -2203,7 +2257,7 @@ def _judge_acts(
     # The rows stream from SQLite's sort, so a season never sits in memory whole (QA-4).
     types = json.dumps(sorted(acts.types))
     earlier = [
-        ArrivedAct(_arrival(row[:-1]), signers[str(row[-1])])
+        ArrivedAct(_arrival(row[:-2]), signers[str(row[-2])], coordinator_may_count=bool(row[-1]))
         for row in connection.execute(
             _RECORDS_BEFORE, (since, _COUNTS, types, OBSERVATION_FIELD, AWAITS_VERSION.words)
         ).fetchall()
@@ -2297,10 +2351,20 @@ def _reused_arrival(row: Sequence[object]) -> Arrival:
     return Arrival(arrival.key, arrival.record, arrival.fingerprint, files)
 
 
-def _marked(arrival: Arrival, overtaken: Mapping[RecordId, ReusedCopy]) -> Arrival:
-    """Mark a record that a copied answer overtakes as reused, and one that waits as unheard."""
+def _marked(
+    arrival: Arrival,
+    overtaken: Mapping[RecordId, ReusedCopy],
+    counted_late: AbstractSet[RecordId],
+) -> Arrival:
+    """Mark a record that a copied answer overtakes as reused, and one that waits as unheard.
+
+    A late act that a coordinator counted is unheard here too, since the history lists it again at
+    the arrival of her decision (CE-7).
+    """
     files = overtaken.get(arrival.key.record)
     if files is None:
+        if arrival.key.record in counted_late:
+            return replace(arrival, vacated=True)
         # PACHA keeps such a version waiting, so it neither applies it nor tells anyone that it
         # was refused (UC-10 E5.1).
         waits = arrival.record.reason == AWAITS_VERSION.words
@@ -2315,9 +2379,20 @@ def _vacated_arrival(row: Sequence[object]) -> Arrival:
     return Arrival(arrival.key, arrival.record, arrival.fingerprint, vacated=True)
 
 
+def _late_arrival(row: Sequence[object], overtaken: Mapping[RecordId, ReusedCopy]) -> Arrival:
+    arrival = _by_decision(_arrival(row))
+    return replace(arrival, vacated=arrival.key.record in overtaken)
+
+
 def _carried_arrival(row: Sequence[object]) -> Arrival:
-    arrival = _arrival(row[:12])
-    return Arrival(arrival.key, arrival.record, arrival.fingerprint, vacated=bool(row[12]))
+    *stored, by_decision, silent = row
+    arrival = _by_decision(_arrival(stored)) if by_decision else _arrival(stored)
+    return replace(arrival, vacated=bool(silent))
+
+
+def _by_decision(arrival: Arrival) -> Arrival:
+    """Mark a record that counts only because a coordinator decided so (CE-7)."""
+    return replace(arrival, record=arrival.record.model_copy(update={"counted_by_decision": True}))
 
 
 def _arrival_order(arrival: Arrival) -> tuple[str, str, int, str]:

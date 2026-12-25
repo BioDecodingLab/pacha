@@ -3,9 +3,7 @@
 The flows that cut a scope into batches and report them run against Annotation's own file, its
 subscriber and the real outbox, with fakes for what Media and the Field register tell it (C12 of
 D-1066). They are the main flow, V1, V4, E1, E2, E3, E4 and E6. The flows that change or end a
-batch, V2, V6, V8, V9 and V10, run in ``uc_06_changes.py``: V2, V8, V9 and V10 pass. V6
-reports pending before its first step, because the three operations on late acts that it names
-stay skeletons until task S-LATE-ACTS (#1011) builds them. V3 cuts a released set in
+batch, V2, V6, V8, V9 and V10, run in ``uc_06_changes.py``. V3 cuts a released set in
 ``uc_06_ranked.py``, V5 makes review batches in ``uc_06_review.py``, V7 makes a blind batch in
 ``uc_06_blind.py`` and V11 reminds of reopened counts in ``uc_06_reminder.py``. E5 has no world
 yet.

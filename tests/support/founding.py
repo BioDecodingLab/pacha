@@ -39,10 +39,12 @@ from pacha.shared_kernel.identifiers import ClientId, PersonId, StorageAccountId
 from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
+from pacha.shared_kernel.values import UncountedAnswer
 from pacha.synchronisation.adapters.organisation_folder import KeptOrganisationFolder
 from pacha.synchronisation.assignments import OpenAssignments
 from pacha.synchronisation.domain import LocalSettings
 from pacha.synchronisation.exchange_sources import ExchangeRun, FolderList, ThisComputersWaiting
+from pacha.synchronisation.late_acts import UncountedAnswersSource
 from pacha.synchronisation.records import FOUNDING_RECORD
 from pacha.synchronisation.service import Collaborators, Synchronisation
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
@@ -180,6 +182,23 @@ class FakeOpenAssignments(OpenAssignments):
 
 
 @dataclass
+class FakeLateWork:
+    """Stands in for Annotation's view of the late answers (``UncountedAnswersSource``).
+
+    Attributes:
+        uncounted: The answers that Annotation keeps as not counted.
+        source: Annotation's real view, when a test opens its file beside this computer.
+    """
+
+    uncounted: list[UncountedAnswer] = field(default_factory=list)
+    source: UncountedAnswersSource | None = None
+
+    def uncounted_answers(self) -> list[UncountedAnswer]:
+        """Give the answers that do not count."""
+        return self.uncounted if self.source is None else self.source.uncounted_answers()
+
+
+@dataclass
 class FakeActivity:
     """Stands in for the views of other modules that count a person's work (C12 of D-1066).
 
@@ -279,6 +298,7 @@ class FoundingWorld:  # pylint: disable=too-many-instance-attributes  # One hand
         arrivals: The records that arrived, which the bus reads; a test lands a record here and
             calls ``bus.catch_up``, as the exchange does once a file passes the check.
         activity: What the views of other modules say of each person's work and backups.
+        late_work: What Annotation's views say of the late acts.
     """
 
     folder: Path
@@ -293,6 +313,7 @@ class FoundingWorld:  # pylint: disable=too-many-instance-attributes  # One hand
     service: Synchronisation
     arrivals: History = field(default_factory=History)
     activity: FakeActivity = field(default_factory=FakeActivity)
+    late_work: FakeLateWork = field(default_factory=FakeLateWork)
 
     def snapshot(self) -> bytes:
         """Digest the module's file, the waiting records, the cloud store and the secure store.
@@ -359,6 +380,7 @@ def founding_world(  # noqa: PLR0913  # pylint: disable=too-many-arguments,too-m
         kept = ThisComputersWaiting(own, out, FolderList((SHARED,)))
         bus = RecordBus(arrivals, _NotLanded(kept, arrivals))
         bus.subscribe(SynchronisationSubscriber(own).subscriber)
+        late_work = FakeLateWork()
         collaborators = Collaborators(
             storage=ScriptedStorage(
                 cloud,
@@ -378,6 +400,7 @@ def founding_world(  # noqa: PLR0913  # pylint: disable=too-many-arguments,too-m
             # The queries read this computer's records that have not arrived from the outbox
             # and the module's file, as the composed core does (D-1091).
             waiting=kept,
+            annotation=late_work,
         )
         yield FoundingWorld(
             folder,
@@ -392,6 +415,7 @@ def founding_world(  # noqa: PLR0913  # pylint: disable=too-many-arguments,too-m
             Synchronisation(own, collaborators),
             arrivals,
             activity,
+            late_work=late_work,
         )
 
 

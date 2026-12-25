@@ -105,7 +105,7 @@ The following table gives each part of UC-05 that the dialog does not cover, and
 
 | Gap | Who closes it |
 | --- | --- |
-| Frames [734:100348], [735:100480] and [736:101065] show V4 on the homes: the coordinator's before and after the time limit, and the specialist's with the notice «Se acabó tu plazo». | The [home](home.md#refinements-of-the-figma-with-their-reasons) shows each notice with the core's text and records what it leaves out. Task [#1011](https://github.com/BioDecodingLab/pacha/issues/1011) words the notice of V4, which its scenario demands. |
+| Frames [734:100348], [735:100480] and [736:101065] show V4 on the homes: the coordinator's before and after the time limit, and the specialist's with the notice «Se acabó tu plazo». | The [home](home.md#refinements-of-the-figma-with-their-reasons) shows each notice with the core's text and records what it leaves out. The scenario of V4 checks that PACHA tells the specialist and the coordinator. |
 | The notices of V5 to the coordinators, in [398:88234], are not the dialog's. | The [home](home.md) shows each notice with the core's text. Task [#1009](https://github.com/BioDecodingLab/pacha/issues/1009) words these notices, which its scenario demands. |
 | A batch handed back for a media problem stays on offer, so the result can say so above the warning that it stays off. | Task #1009, which writes the hold of a media problem. |
 | The core saves a hand-back without a connection, so the dialog guards V1 with an exchange. | Task #556. |

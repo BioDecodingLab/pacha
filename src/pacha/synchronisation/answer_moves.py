@@ -11,9 +11,10 @@ parts make the move:
 - ``readers_acts`` names the act that gave the field its readers, and the acts that wait after it.
 - ``AnswerMover`` writes the copies that a noted field lacks before each send packs a record file.
 - ``AnswerMover`` also names the records that must wait in the outbox: her later answers while
-  her restriction waits, and an act whose third folder the store refuses.
+  her restriction waits, an act whose third folder the store refuses, and every act on readers
+  while Annotation has still to judge a decision on late acts.
 
-The following four rules decide when the copies and her later answers go up:
+The following five rules decide when the copies and her later answers go up:
 
 - An act that takes readers away sends its copies before it leaves, because the blankings that she
   saved with it leave at the same time (UC-10 V7). A rival may still win over the act (UC-43 E10),
@@ -31,9 +32,14 @@ The following four rules decide when the copies and her later answers go up:
 - No act that counts copies anything while a version of the field lies in a file without proof of
   its place: two stamps or a coordinator's valid witness. A late stamp may still change which
   version counts (UC-10 E11.1), and no folder gives a copy back (QA-0).
+- No copy leaves, and every act on readers waits, while Annotation has still to judge a decision on
+  late acts that arrived. A copy states the instant from which a coordinator's decision counts its
+  answer, because the new readers may not hold the decision (CE-7, D-694).
 
 An answer that arrives after the act, such as one of a computer that was offline, notes its field
-again, so the next exchange of the same computer copies that answer too.
+again, so the next exchange of the same computer copies that answer too. A decision on late acts
+notes every field again (``answer_copies.note_fields_of_decisions``). A coordinator may count an
+answer after its copy left, and the mover then writes another copy, which states the instant.
 """
 
 import datetime as dt
@@ -64,7 +70,7 @@ from pacha.synchronisation.exchange_store import (
 )
 from pacha.synchronisation.file_parts import record_lines_of
 from pacha.synchronisation.held_files import HeldFiles
-from pacha.synchronisation.records import RecordMaker
+from pacha.synchronisation.records import LATE_ACTS_DECISION, RecordMaker
 from pacha.synchronisation.restricted_fields import (
     ANSWER,
     FOLDER_OF_READERS,
@@ -102,12 +108,15 @@ _LAST_ARRIVAL: Final = (
     "SELECT arrival_stamp, record FROM field_readers WHERE field = ? AND arrival_stamp IS NOT NULL"
     " ORDER BY arrival_stamp DESC, record DESC LIMIT 1"
 )
+_LAST_DECISION: Final = (
+    "SELECT arrived_at, id FROM record WHERE type = ? ORDER BY arrived_at DESC, id DESC LIMIT 1"
+)
 _WAITING_FIELDS: Final = (
     "SELECT DISTINCT field FROM field_readers WHERE arrival_stamp IS NULL ORDER BY field"
 )
 _WAITING_VERSIONS: Final = (
-    "SELECT field, record FROM field_readers WHERE arrival_stamp IS NULL AND readers = ?"
-    " ORDER BY number, record"
+    "SELECT field, record FROM field_readers WHERE arrival_stamp IS NULL"
+    " AND readers IN (SELECT value FROM json_each(?)) ORDER BY number, record"
 )
 
 
@@ -288,7 +297,23 @@ def _folders_read_by_more(readers: FieldReaders) -> frozenset[FolderKind]:
     return frozenset(FOLDER_OF_READERS[each] for each in wider)
 
 
-def _copy_lies(answer: str, line: str, folder: str) -> str:
+def _states_the_instant(answer: str, stated: str) -> str:
+    """Give the SQL condition that a copy states the instant from which a decision counts an answer.
+
+    ?6 maps each answer that a decision counted to that instant. Any copy will do for an answer that
+    this computer knows no decision of, since the copy of another computer may know one.
+
+    Args:
+        answer: The column of the answer's identifier.
+        stated: The column of the instant that the copy states.
+    """
+    return (
+        "NOT EXISTS (SELECT 1 FROM json_each(?6) AS decided"  # noqa: S608  # nosec B608  # Fixed columns, no value.
+        f" WHERE decided.key = {answer} AND decided.value IS NOT {stated})"
+    )
+
+
+def _copy_lies(answer: str, line: str, folder: str, also: str = "TRUE") -> str:
     """Give the SQL condition that a copy which counts brings an answer's line into a folder.
 
     A line names one record, so the identifier beside it only lets SQLite use the table's index.
@@ -297,19 +322,40 @@ def _copy_lies(answer: str, line: str, folder: str) -> str:
         answer: The column of the answer's identifier.
         line: The column of its line's fingerprint.
         folder: The comparison that the copy's folder has to pass.
+        also: A further condition on the copy's row, ``other``.
     """
     return (
         "EXISTS (SELECT 1 FROM carried_answer AS other"  # noqa: S608  # nosec B608  # Fixed columns, no value.
         " JOIN record AS twin ON twin.id = other.copy AND twin.verdict = ?1"
         " JOIN received_file AS place ON place.fingerprint = twin.file"
-        f" WHERE other.identifier = {answer} AND other.line = {line} AND place.folder {folder})"
+        f" WHERE other.identifier = {answer} AND other.line = {line} AND place.folder {folder}"
+        f" AND {also})"
     )
 
 
-_THERE: Final = "= ?3"
+def _has_its_copy(answer: str, line: str) -> str:
+    """Give the SQL condition that the folder ?3 needs no copy of an answer's line from here.
+
+    This computer wrote the copy already, or a copy that counts lies there, and it states the
+    instant from which a decision counts the answer.
+
+    Args:
+        answer: The column of the answer's identifier.
+        line: The column of its line's fingerprint.
+    """
+    stated_there = _states_the_instant(answer, "other.counted_from")
+    return (
+        "(EXISTS (SELECT 1 FROM copied_answer AS done"  # noqa: S608  # nosec B608  # Fixed columns, no value.
+        f" WHERE done.line = {line} AND done.folder = ?3"
+        f" AND {_states_the_instant(answer, 'done.counted_from')})"
+        f" OR {_copy_lies(answer, line, '= ?3', stated_there)})"
+    )
+
+
 _IN_SOURCES: Final = "IN (SELECT value FROM json_each(?5))"
 
-# The answers that this computer holds as originals outside the folder, without a copy in it. A
+# The answers that this computer holds as originals outside the folder, without a copy in it that
+# states the instant from which a decision counts the answer (``_states_the_instant``). A
 # blanking carries the type «Answer» too and holds no value, so it takes no copy (D-953). A copy
 # that another computer wrote into the folder serves its readers as well as one of this computer.
 # The file has a row for each path where the store holds its bytes, so DISTINCT takes an answer
@@ -320,13 +366,11 @@ _ORIGINALS_LACKING: Final = (
     "SELECT DISTINCT record.id,"  # noqa: S608  # nosec B608  # Fixed columns, no value.
     " record.line, record.arrived_at, record.file FROM record"
     " JOIN received_file ON received_file.fingerprint = record.file"
-    " WHERE record.type = ?6 AND record.verdict = ?1 AND received_file.folder <> ?3"
+    " WHERE record.type = ?7 AND record.verdict = ?1 AND received_file.folder <> ?3"
     " AND json_extract(record.body, '$.field') = ?2"
     " AND json_extract(record.body, '$.blanked') IS NULL"
     " AND record.id NOT IN (SELECT value FROM json_each(?4))"
-    " AND NOT EXISTS (SELECT 1 FROM copied_answer AS done"
-    " WHERE done.line = record.line AND done.folder = ?3)"
-    f" AND NOT {_copy_lies('record.id', 'record.line', _THERE)}"
+    f" AND NOT {_has_its_copy('record.id', 'record.line')}"
     f" AND (received_file.folder {_IN_SOURCES}"
     f" OR {_copy_lies('record.id', 'record.line', _IN_SOURCES)})"
 )
@@ -345,12 +389,13 @@ _CARRIED_LACKING: Final = (
     " JOIN record AS twin ON twin.id = other.copy AND twin.verdict = ?1"
     " WHERE other.identifier = carried.identifier AND (other.arrived_at, other.line, other.copy)"
     " < (carried.arrived_at, carried.line, carried.copy))"
-    " AND NOT EXISTS (SELECT 1 FROM copied_answer AS done"
-    " WHERE done.line = carried.line AND done.folder = ?3)"
-    f" AND NOT {_copy_lies('carried.identifier', 'carried.line', _THERE)}"
+    f" AND NOT {_has_its_copy('carried.identifier', 'carried.line')}"
     f" AND {_copy_lies('carried.identifier', 'carried.line', _IN_SOURCES)}"
 )
-_NOTE_COPIED: Final = "INSERT INTO copied_answer (line, folder) VALUES (?, ?)"
+_NOTE_COPIED: Final = (
+    "INSERT INTO copied_answer (line, folder, counted_from) VALUES (?, ?, ?)"
+    " ON CONFLICT (line, folder) DO UPDATE SET counted_from = excluded.counted_from"
+)
 
 
 class MovedFields(FieldVersionsSource, Protocol):
@@ -368,6 +413,17 @@ class MovedFields(FieldVersionsSource, Protocol):
 
         Returns:
             False while Annotation has still to judge a record up to that place.
+        """
+        raise NotImplementedError
+
+    def counted_by_decision(self, field: ObservationFieldId) -> Mapping[RecordId, dt.datetime]:
+        """Give the answers to a field that a coordinator's decision counted (CE-7).
+
+        Args:
+            field: The field.
+
+        Returns:
+            Each such answer with the instant from which it counts.
         """
         raise NotImplementedError
 
@@ -396,9 +452,9 @@ class AnswerMover:
         """Write the copies that each noted field lacks, on the computer that signed its act.
 
         A field stays noted for the next exchange while an act of hers waits, while Annotation has
-        still to judge a version of it, while the store lacks the folder of its copies, while a
-        file of the store may be missing here, and while a version of the field lies in a file
-        without proof of its place.
+        still to judge a version of it or a decision on late acts, while the store lacks the folder
+        of its copies, while a file of the store may be missing here, and while a version of the
+        field lies in a file without proof of its place.
 
         Args:
             holds_every_file: Whether the last exchange received and applied every file that it
@@ -443,9 +499,12 @@ class AnswerMover:
         acts = readers_acts(self.own.connection, self.fields, field)
         waiting = [act for act in acts if act.waits]
         if waiting:
-            for act in waiting:
-                if act.takes_readers_away:
-                    self._copy(field, act, _folders_read_by_more(act.readers))
+            # A copy made now could lack the instant of a decision that Annotation has still to
+            # judge, so the act waits for its copies (``_behind_its_copies``).
+            if self._decisions_judged():
+                for act in waiting:
+                    if act.takes_readers_away:
+                        self._copy(field, act, _folders_read_by_more(act.readers))
             return False
         if may_change or not self._annotation_judged(field):
             return False
@@ -457,26 +516,35 @@ class AnswerMover:
         return self._copy(field, acts[-1], FolderKind)
 
     def _annotation_judged(self, field: ObservationFieldId) -> bool:
-        """Tell whether Annotation judged every version of a field that arrived.
+        """Tell whether Annotation judged every version of a field and every decision on late acts.
 
         A version that Annotation has still to judge counts for nothing yet, so an earlier act of
         another computer would seem in force, and this computer would forget the field for good.
+        A copy of a late answer states the instant from which a decision counts it, and no folder
+        gives a copy back, so Annotation has to know every decision first (CE-7).
         """
-        last = self.own.connection.execute(_LAST_ARRIVAL, (str(field),)).fetchone()
-        if last is None:
+        return self._judged_last(_LAST_ARRIVAL, str(field)) and self._decisions_judged()
+
+    def _decisions_judged(self) -> bool:
+        """Tell whether Annotation judged every decision on late acts that arrived (CE-7)."""
+        return self._judged_last(_LAST_DECISION, LATE_ACTS_DECISION)
+
+    def _judged_last(self, query: str, parameter: str) -> bool:
+        """Tell whether Annotation judged the record that a query gives as the last to arrive."""
+        row = self.own.connection.execute(query, (parameter,)).fetchone()
+        if row is None:
             return True
-        stamp, record = last
-        arrival = ArrivalKey(dt.datetime.fromisoformat(stamp), RecordId(uuid.UUID(record)))
-        return self.fields.has_reached(arrival, ArrivalHistory(self.own))
+        last = ArrivalKey(dt.datetime.fromisoformat(str(row[0])), RecordId(uuid.UUID(str(row[1]))))
+        return self.fields.has_reached(last, ArrivalHistory(self.own))
 
     def held_back(self) -> frozenset[RecordId]:
         """Name the records that no file may carry now, as this computer holds its acts.
 
         Returns:
-            Her answers behind a restriction that waits, and the records of an act that waits for
-            the third folder.
+            Her answers behind a restriction that waits, and the records of an act whose copies
+            this computer cannot write yet.
         """
-        return self._behind_a_restriction() | self._behind_the_third_folder()
+        return self._behind_a_restriction() | self._behind_its_copies()
 
     def _behind_a_restriction(self) -> frozenset[RecordId]:
         """Name her answers to each field from which a waiting act of hers takes readers away.
@@ -508,25 +576,30 @@ class AnswerMover:
             if record.type == ANSWER and str(record.body.get("field")) in restricted
         )
 
-    def _behind_the_third_folder(self) -> frozenset[RecordId]:
-        """Name the records that wait in the outbox while the store refuses the third folder.
+    def _behind_its_copies(self) -> frozenset[RecordId]:
+        """Name the records of each act whose copies this computer cannot write yet.
 
-        Every computer takes the third folder as made once an act that admits experts and
-        specialists arrived and counts (``ThirdFolder``), so such an act waits for the folder. Every
-        later record that names its field waits too: the setting and the blankings that she saved
-        with the act, since a blanking must not leave before the copies (UC-10 V7), and any later
-        version of the field, since it replaces the act's version.
+        An act that admits experts and specialists waits while the store refuses the third folder,
+        since every computer takes that folder as made once such an act arrived and counts
+        (``ThirdFolder``). Every act waits while Annotation has still to judge a decision on late
+        acts, whose instant the copies state (CE-7). Every later record that names the act's field
+        waits too: the setting and the blankings that she saved with the act, since a blanking must
+        not leave before the copies (UC-10 V7), and any later version of the field, since it
+        replaces the act's version.
 
         Returns:
-            The records that no file of this exchange may carry; none once the store holds the
-            folder.
+            The records that no file of this exchange may carry.
         """
         held = self.held()
-        if FolderKind.THIRD_FOLDER in held:
+        if not self._decisions_judged():
+            waiting = list(FieldReaders)
+        elif FolderKind.THIRD_FOLDER not in held:
+            waiting = [FieldReaders.COORDINATORS_EXPERTS_AND_SPECIALISTS]
+        else:
             return frozenset()
-        admits = FieldReaders.COORDINATORS_EXPERTS_AND_SPECIALISTS.value
+        readers = json.dumps([each.value for each in waiting])
         first: dict[str, str] = {}
-        for field, act in self.own.connection.execute(_WAITING_VERSIONS, (admits,)):
+        for field, act in self.own.connection.execute(_WAITING_VERSIONS, (readers,)):
             first.setdefault(str(field), str(act))
         waits: set[RecordId] = set()
         begun: set[str] = set()
@@ -556,7 +629,14 @@ class AnswerMover:
         if folder is None:
             return False
         sources = json.dumps([self.folders[kind].folder for kind in lying_in])
-        bodies = [*self._originals(folder, field, sources), *self._carried(folder, field, sources)]
+        # Whoever reads the new folder may read no folder that holds the decision, so the copy
+        # states the instant from which the decision counts the answer (CE-7, D-694).
+        decided = self.fields.counted_by_decision(field)
+        asked = self._asked(folder, field, sources, decided)
+        bodies = [
+            body.model_copy(update={"counted_from": decided.get(body.answer)})
+            for body in (*self._originals(field, asked), *self._carried(asked))
+        ]
         if not bodies:
             return True
         # The folder rule knows no copies, so ``append`` would file each one in the shared folder,
@@ -569,16 +649,16 @@ class AnswerMover:
         # the next exchange copy these answers again; each still counts once (D-577).
         with self.own.transaction() as connection:
             connection.executemany(
-                _NOTE_COPIED, [(body.fingerprint, folder.folder) for body in bodies]
+                _NOTE_COPIED,
+                [
+                    (body.fingerprint, folder.folder, to_column(body.counted_from))
+                    for body in bodies
+                ],
             )
         return True
 
-    def _originals(
-        self, folder: SharedFolder, field: ObservationFieldId, sources: str
-    ) -> list[AnswerCopyBody]:
-        rows = self.own.connection.execute(
-            _ORIGINALS_LACKING, (*self._asked(folder, field, sources), ANSWER)
-        ).fetchall()
+    def _originals(self, field: ObservationFieldId, asked: tuple[str, ...]) -> list[AnswerCopyBody]:
+        rows = self.own.connection.execute(_ORIGINALS_LACKING, (*asked, ANSWER)).fetchall()
         # One pass over each held file gives the lines of all its answers.
         lines: dict[str, bytes] = {}
         held = HeldFiles(self.own)
@@ -596,20 +676,28 @@ class AnswerMover:
             if str(named) in lines
         ]
 
-    def _carried(
-        self, folder: SharedFolder, field: ObservationFieldId, sources: str
-    ) -> list[AnswerCopyBody]:
-        rows = self.own.connection.execute(
-            _CARRIED_LACKING, self._asked(folder, field, sources)
-        ).fetchall()
+    def _carried(self, asked: tuple[str, ...]) -> list[AnswerCopyBody]:
+        rows = self.own.connection.execute(_CARRIED_LACKING, asked).fetchall()
         return [_body(answer, named, str(line), stamp) for answer, named, stamp, line in rows]
 
     def _asked(
-        self, folder: SharedFolder, field: ObservationFieldId, sources: str
+        self,
+        folder: SharedFolder,
+        field: ObservationFieldId,
+        sources: str,
+        decided: Mapping[RecordId, dt.datetime],
     ) -> tuple[str, ...]:
-        """Give the parameters ?1 to ?5, which both queries read."""
+        """Give the parameters ?1 to ?6, which both queries read."""
         overtaken = [str(record) for record in overtaken_records(self.own.connection)]
-        return (_COUNTS, str(field), folder.folder, json.dumps(overtaken), sources)
+        instants = {str(answer): to_column(since) for answer, since in decided.items()}
+        return (
+            _COUNTS,
+            str(field),
+            folder.folder,
+            json.dumps(overtaken),
+            sources,
+            json.dumps(instants),
+        )
 
 
 def _body(answer: object, fingerprint: object, line: str, stamp: object) -> AnswerCopyBody:

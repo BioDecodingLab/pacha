@@ -15,6 +15,7 @@ from pacha.local_api.stand_ins import PersonActivityNotBuilt
 from pacha.media.shared_copies import shared_copy_of
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.views import (
+    AnswerView,
     AssignmentView,
     ComputerView,
     FieldView,
@@ -92,6 +93,9 @@ def synchronisation_wiring(parts: ComposedModule) -> Synchronisation:
         exchange=exchange,
         activity=PersonActivityNotBuilt(),
         waiting=ThisComputersWaiting(parts.own, parts.outbox, parts.exchange.folders),
+        # Annotation knows the answers that arrived and do not count. The list of late acts reads
+        # them from its file, opened read-only (CE-7, D-1057).
+        annotation=AnswerView(OwnerFile.of(parts.folder, Module.ANNOTATION)),
     )
     return Synchronisation(parts.own, collaborators)
 

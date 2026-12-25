@@ -593,6 +593,13 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "late_answer_decision" (\n'
+            '  "record" TEXT NOT NULL, -- RecordId: the decision to count\n'
+            '  "answer" TEXT NOT NULL, -- ObservationId: an answer that it names\n'
+            '  PRIMARY KEY ("record", "answer")\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "medium_file_state" (\n'
             '  "record" TEXT NOT NULL PRIMARY KEY, -- RecordId: one counted CardMedium record\n'
             '  "medium" TEXT NOT NULL, -- MediaId: the medium that the record gives\n'

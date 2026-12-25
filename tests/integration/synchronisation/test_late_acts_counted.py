@@ -1,0 +1,407 @@
+"""The store counts a late act from the arrival of a coordinator's decision (UC-10 E18, CE-7).
+
+The files land, move and leave straight in ``ExchangeStore``, whose arrival check judges the acts,
+and one module hears them through the bus. Olga is the coordinator. She removed the role of Iker,
+an annotator, and the coordinator role of Nadia. Iker's answer and Nadia's decision then arrive
+too late (the people are invented).
+"""
+
+import tempfile
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import ExitStack
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Final
+
+import pytest
+from hypothesis import example, given
+from hypothesis import strategies as st
+
+from pacha.shared_kernel.enumerations import FolderKind, LateActsChoice, Role
+from pacha.shared_kernel.records import Record, Verdict
+from pacha.shared_kernel.values import ArrivalKey
+from pacha.synchronisation.answer_copies import ANSWER_COPY
+from pacha.synchronisation.exchange_store import ArrivalHistory
+from pacha.synchronisation.late_counts import count_decided, refuse_again
+from pacha.synchronisation.records import LATE_ACTS_DECISION, LateActsDecisionBody
+from pacha.synchronisation.restricted_fields import ANSWER
+from tests.support.answer_history import copy_body
+from tests.support.bus import stamp_at
+from tests.support.exchange_world import SHARED, Computer, world_in
+from tests.support.membership import found, grant, person_of, sign_up
+from tests.support.store_reading import StoreReading
+
+
+@dataclass(frozen=True)
+class _Team:
+    """The files that admit the three members, and the records whose files each test lands.
+
+    Attributes:
+        people: The files that admit the members and end the two roles.
+        made: The records by a name of the test.
+    """
+
+    people: Sequence[Sequence[Record]]
+    made: Mapping[str, Record]
+
+
+def _decision(author: Computer, act: Record, choice: LateActsChoice) -> Record:
+    body = LateActsDecisionBody(
+        records=(act.identifier,), choice=choice, folder=FolderKind.SHARED_FOLDER
+    )
+    return author.record(LATE_ACTS_DECISION).model_copy(
+        update={"body": body.model_dump(mode="json")}
+    )
+
+
+def _copy(
+    author: Computer, answer: Record, *, minute: int, counted_from: int | None = None
+) -> Record:
+    """Copy an answer of a minute, and the minute of the decision that counted it (UC-10 V7)."""
+    since = None if counted_from is None else stamp_at(counted_from)
+    body = copy_body(answer, minute).model_copy(update={"counted_from": since})
+    return author.record(ANSWER_COPY).model_copy(update={"body": body.model_dump(mode="json")})
+
+
+def _with_another_body(answer: Record) -> Record:
+    return answer.model_copy(update={"body": {**answer.body, "value": "Bebe"}})
+
+
+@pytest.fixture(scope="module")
+def team(tmp_path_factory: pytest.TempPathFactory) -> Iterator[_Team]:
+    with world_in(tmp_path_factory.mktemp("team")) as world:
+        olga, iker, nadia = (
+            world.computer(name, author=person_of(name)) for name in ("olga", "iker", "nadia")
+        )
+        found(olga)
+        sign_up(iker)
+        sign_up(nadia)
+        now = world.clock.now()
+        grant(olga, olga.author, Role.COORDINATOR, now)
+        held = ((iker.author, Role.ANNOTATOR), (nadia.author, Role.COORDINATOR))
+        roles = [grant(olga, person, role, now) for person, role in held]
+        admitted = [tuple(each.outbox.records_for(SHARED)) for each in (olga, iker, nadia)]
+        # The two roles end with a later file, so each end arrives after the role that it removes.
+        ends = [
+            grant(olga, person, role, now, removing=given_role.identifier)
+            for (person, role), given_role in zip(held, roles, strict=True)
+        ]
+        answer = iker.record(ANSWER)
+        to_iker = grant(nadia, iker.author, Role.ANNOTATOR, now)
+        by_nadia = _decision(nadia, answer, LateActsChoice.COUNT)
+        yield _Team(
+            [*admitted, ends],
+            {
+                "answer": answer,
+                "count": _decision(olga, answer, LateActsChoice.COUNT),
+                "leave": _decision(olga, answer, LateActsChoice.LEAVE),
+                "copy": _copy(olga, answer, minute=5, counted_from=8),
+                "copy without a decision": _copy(olga, answer, minute=5),
+                "copy of a later decision": _copy(olga, answer, minute=5, counted_from=9),
+                "of a minute between": iker.record(ANSWER),
+                "copy of the last answer": _copy(olga, iker.record(ANSWER), minute=7),
+                "copy of another": _copy(olga, _with_another_body(answer), minute=4),
+                "count by nadia": by_nadia,
+                "count nadia's": _decision(olga, by_nadia, LateActsChoice.COUNT),
+                "grant by nadia": to_iker,
+                "count grant": _decision(olga, to_iker, LateActsChoice.COUNT),
+            },
+        )
+
+
+@pytest.fixture
+def computer(tmp_path: Path, team: _Team) -> Iterator[StoreReading]:
+    with ExitStack() as stack:
+        yield StoreReading(
+            tmp_path / "computer", stack, team.people, hears=(ANSWER, LATE_ACTS_DECISION)
+        )
+
+
+def _verdict_on(computer: StoreReading, record: Record) -> tuple[object, ...]:
+    """Read the verdict and the reason of a record."""
+    (state,) = [row[2:4] for row in computer.verdicts() if row[0] == str(record.identifier)]
+    return state
+
+
+def _land(computer: StoreReading, team: _Team, **minutes: int) -> None:
+    """Land the file of each named record at its minute, and let the module hear it."""
+    for name, minute in minutes.items():
+        computer.land(name, minute, [team.made[name]])
+        computer.hear()
+
+
+def test_a_counted_act_is_heard_again_at_the_arrival_of_the_decision(
+    computer: StoreReading, team: _Team
+) -> None:
+    answer = team.made["answer"]
+    _land(computer, team, answer=5)
+    refused = _verdict_on(computer, answer)
+    computer.heard(answer)
+
+    _land(computer, team, count=8)
+
+    assert refused[0] == Verdict.NOT_COUNTED.value
+    assert _verdict_on(computer, answer) == (Verdict.COUNTS.value, None)
+    # The module replays without the act at its own place, so no handler undoes a refusal.
+    assert computer.heard(answer) == [ArrivalKey(stamp_at(8), answer.identifier)]
+
+
+def test_a_decision_to_leave_an_act_changes_nothing(computer: StoreReading, team: _Team) -> None:
+    answer = team.made["answer"]
+    _land(computer, team, answer=5)
+    refused = _verdict_on(computer, answer)
+
+    _land(computer, team, leave=8)
+
+    assert _verdict_on(computer, answer) == refused
+
+
+def test_a_grant_counted_before_the_pass_admits_the_person_in_it(
+    computer: StoreReading, team: _Team
+) -> None:
+    # Each file starts a pass of its own, so the last pass knows the grant from the file alone.
+    _land(computer, team, **{"grant by nadia": 5, "count grant": 6})
+
+    _land(computer, team, answer=8)
+
+    assert _verdict_on(computer, team.made["answer"]) == (Verdict.COUNTS.value, None)
+
+
+def test_the_history_holds_a_counted_act_back_while_an_earlier_record_waits_for_its_verdict(
+    computer: StoreReading, team: _Team
+) -> None:
+    answer = team.made["answer"]
+    _land(computer, team, answer=5, count=8)
+    before = answer.identifier in computer.history()
+
+    computer.land("leave", 6, [team.made["leave"]])
+
+    assert (before, answer.identifier in computer.history()) == (True, False)
+
+
+def test_an_act_that_loses_its_count_raises_the_count_of_the_arrivals(
+    computer: StoreReading, team: _Team
+) -> None:
+    # The modules compare that count alone, so one that stayed the same would start no replay.
+    _land(computer, team, answer=5, count=8)
+    before = computer.arrivals_through(8)
+
+    with computer.own.transaction() as connection:
+        connection.execute(
+            "UPDATE record SET verdict = ? WHERE id = ?",
+            (Verdict.NOT_COUNTED.value, str(team.made["count"].identifier)),
+        )
+        refuse_again(connection)
+        count_decided(connection)
+
+    assert computer.arrivals_through(8) > before
+
+
+def test_a_decision_that_arrives_first_waits_for_the_act(
+    computer: StoreReading, team: _Team
+) -> None:
+    answer = team.made["answer"]
+
+    _land(computer, team, count=5, answer=8)
+
+    assert _verdict_on(computer, answer) == (Verdict.COUNTS.value, None)
+    assert computer.heard(answer) == [ArrivalKey(stamp_at(8), answer.identifier)]
+
+
+def test_an_act_loses_its_count_with_the_file_of_the_decision(
+    computer: StoreReading, team: _Team
+) -> None:
+    answer = team.made["answer"]
+    _land(computer, team, answer=5)
+    refused = _verdict_on(computer, answer)
+    _land(computer, team, count=8)
+    computer.heard(answer)
+
+    computer.withdraw("count")
+    computer.hear()
+
+    assert _verdict_on(computer, answer) == refused
+    assert computer.heard(answer) == [ArrivalKey(stamp_at(5), answer.identifier)]
+
+
+@pytest.mark.parametrize("moved", [True, False], ids=["answer and copy", "copy alone"])
+def test_a_counted_answer_that_moved_counts_from_the_decision(
+    computer: StoreReading, team: _Team, *, moved: bool
+) -> None:
+    answer = team.made["answer"]
+    if moved:
+        _land(computer, team, answer=5, count=8)
+
+    _land(computer, team, copy=10)
+
+    beside = computer.places_of(answer)
+    computer.blank(answer)
+    computer.hear()
+    counted = (ArrivalKey(stamp_at(8), answer.identifier), True)
+    assert (beside, computer.places_of(answer)) == ([counted], [counted])
+
+
+def test_a_module_that_went_past_a_late_answer_hears_its_copy_at_the_decision(
+    computer: StoreReading, team: _Team
+) -> None:
+    # A computer in use handled a record between the answer's arrival and the decision's.
+    _land(computer, team, **{"of a minute between": 6})
+    computer.ledger.handings.clear()
+
+    # Both copies land before the module hears again, so nothing makes it start over.
+    for name, minute in (("copy", 10), ("copy of the last answer", 11)):
+        computer.land(name, minute, [team.made[name]])
+    computer.hear()
+
+    heard = [key.stamp for _, key in computer.ledger.handings if key is not None]
+    assert heard == [stamp_at(7), stamp_at(8)]
+    listed = [each.key.stamp for each in ArrivalHistory(computer.own).after(None)]
+    assert listed == sorted(listed)
+    assert [computer.arrivals_through(minute) for minute in range(12)] == [
+        sum(stamp <= stamp_at(minute) for stamp in listed) for minute in range(12)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("copies", "counted"),
+    [
+        (("copy without a decision", "copy"), 8),
+        (("copy", "copy without a decision"), 8),
+        (("copy", "copy of a later decision"), 9),
+        (("copy of a later decision", "copy"), 8),
+    ],
+)
+def test_the_last_copy_that_states_a_decision_places_the_answer(
+    computer: StoreReading, team: _Team, copies: tuple[str, str], counted: int
+) -> None:
+    # The first copy left before the decision reached the answer, or a further decision moved it.
+    _land(computer, team, **{copies[0]: 10, copies[1]: 11})
+
+    place = ArrivalKey(stamp_at(counted), team.made["answer"].identifier)
+    assert computer.places_of(team.made["answer"]) == [(place, True)]
+
+
+def test_a_module_starts_over_once_a_copy_moves_an_answer_that_it_heard(
+    computer: StoreReading, team: _Team
+) -> None:
+    # The module stopped at minute 6, before the decision of minute 8, when the first copy landed.
+    first = team.made["of a minute between"]
+    _land(computer, team, **{"copy without a decision": 6, "of a minute between": 6})
+    computer.ledger.handings.clear()
+
+    _land(computer, team, copy=10)
+
+    # Without the new start, the module would keep the answer from minute 5 as well.
+    assert computer.heard(first) == [ArrivalKey(stamp_at(6), first.identifier)]
+
+
+def test_a_decision_notes_the_fields_again_each_time_that_the_check_judges_it(
+    computer: StoreReading, team: _Team
+) -> None:
+    # A decision may count or stop counting by a record that arrived before it and landed later.
+    with computer.own.transaction() as connection:
+        connection.execute(
+            "INSERT INTO field_readers (record, field, number, author, computer_key)"
+            " VALUES ('version', 'nest', 1, 'olga', 'key')"
+        )
+    noted = []
+
+    for name, minute in (("count", 8), ("answer", 5), ("of a minute between", 9)):
+        _land(computer, team, **{name: minute})
+        with computer.own.transaction() as connection:
+            noted.append(connection.execute("DELETE FROM field_to_move RETURNING field").fetchall())
+
+    assert noted == [[("nest",)], [("nest",)], []]
+
+
+def test_a_counted_answer_gives_way_to_a_copy_of_an_answer_that_came_first(
+    computer: StoreReading, team: _Team
+) -> None:
+    # Two answers carry one identifier, and the one that arrived first counts (UC-10 E17.2).
+    answer = team.made["answer"]
+    _land(computer, team, answer=5, count=8)
+
+    _land(computer, team, **{"copy of another": 10})
+
+    first = ArrivalKey(stamp_at(4), answer.identifier)
+    assert computer.places_of(answer) == [(first, False)]
+
+
+def test_a_counted_act_whose_body_was_blanked_leaves_the_module(
+    computer: StoreReading, team: _Team
+) -> None:
+    answer, count = team.made["answer"], team.made["count"]
+    _land(computer, team, answer=5, count=8)
+    before = {row[0] for row in computer.ledger.rows()}
+
+    computer.blank(answer)
+    computer.hear()
+
+    # The act leaves its own place and the place of the decision, so the module must replay.
+    assert before == {str(answer.identifier), str(count.identifier)}
+    assert {row[0] for row in computer.ledger.rows()} == {str(count.identifier)}
+    # Each of the two arrivals that left counts twice for good, so the count never falls (C52).
+    assert computer.arrivals_through(9) == computer.listed() + 2 * len(before)
+
+
+_NAMES: Final = ("answer", "count", "leave", "count by nadia", "count nadia's")
+_MINUTES: Final = st.integers(min_value=4, max_value=9)
+
+
+@example(
+    # Nadia's decision counts from minute 7, once Olga counts it, and the answer counts with it.
+    minutes={"answer": 4, "count by nadia": 5, "count nadia's": 7},
+    order=("count nadia's", "count by nadia", "answer", "count", "leave"),
+    later=None,
+)
+@example(
+    # Olga's first decision leaves with its file, so the answer counts from the second one.
+    minutes={"answer": 4, "count": 5, "count by nadia": 6, "count nadia's": 7},
+    order=_NAMES,
+    later=("count", None),
+)
+@example(
+    # The decision moves to an earlier arrival, and the answer counts from there.
+    minutes={"answer": 4, "count": 8},
+    order=_NAMES,
+    later=("count", 6),
+)
+@given(
+    minutes=st.dictionaries(st.sampled_from(_NAMES), _MINUTES, min_size=2),
+    order=st.permutations(_NAMES),
+    later=st.none() | st.tuples(st.sampled_from(_NAMES), st.none() | _MINUTES),
+)
+def test_late_acts_and_decisions_in_any_order_end_as_one_reading_of_what_stayed(
+    team: _Team,
+    minutes: dict[str, int],
+    order: Sequence[str],
+    later: tuple[str, int | None] | None,
+) -> None:
+    stayed = dict(minutes)
+    with tempfile.TemporaryDirectory() as folder, ExitStack() as stack:
+        any_order, at_once = (
+            StoreReading(
+                Path(folder) / name, stack, team.people, hears=(ANSWER, LATE_ACTS_DECISION)
+            )
+            for name in ("any", "once")
+        )
+
+        for name in order:
+            if name in minutes:
+                any_order.land(name, minutes[name], [team.made[name]])
+                any_order.hear()
+        if later is not None and later[0] in minutes:
+            name, minute = later
+            if minute is None:
+                del stayed[name]
+                any_order.withdraw(name)
+            else:
+                stayed[name] = minute
+                any_order.move(name, minute, [team.made[name]])
+            any_order.hear()
+        for name, minute in stayed.items():
+            at_once.land(name, minute, [team.made[name]])
+        at_once.hear()
+
+        assert any_order.verdicts() == at_once.verdicts()
+        assert any_order.ledger.rows() == at_once.ledger.rows()

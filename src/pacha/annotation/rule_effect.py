@@ -22,8 +22,10 @@ The effect names the stations of each species that she adds to the sensitive one
 them. A station counts as protected from the first naming of a sensitive species there and stays
 protected (D-949), so a species that leaves changes no position.
 """
+# pylint: disable=too-many-lines  # Both previews read the fields and the held batches below.
 
 import datetime as dt
+import json
 import sqlite3
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping
@@ -41,10 +43,12 @@ from pacha.annotation.consensus.experts import ExpertsInForce
 from pacha.annotation.consensus.field_states import FieldStates
 from pacha.annotation.consensus.finality import finality_requirements, sureness
 from pacha.annotation.consensus.judgement import FieldJudgement, RuleVersion
+from pacha.annotation.consensus.limits import FieldNeeds, people_lacking
 from pacha.annotation.consensus.proposed import ProposedVersion
 from pacha.annotation.consensus.rule import EXPERT_ROLES, Rule
-from pacha.annotation.domain import BatchAssignment
+from pacha.annotation.domain import BatchAssignment, BatchPeople, ConsensusRule
 from pacha.annotation.doubt_reads import DoubtRows
+from pacha.annotation.late_answers import counted_for_now
 from pacha.annotation.rule_reading import values_of
 from pacha.annotation.rule_records import RuleReads
 from pacha.annotation.species_groups import NO_GROUPS, SpeciesGroups
@@ -77,6 +81,7 @@ from pacha.shared_kernel.identifiers import (
     ObservationFieldId,
     OrganisationId,
     PersonId,
+    RecordId,
     SequenceId,
     SpeciesId,
 )
@@ -86,6 +91,29 @@ _FIELDS: Final = (
     "SELECT f.id, f.sequence, f.field, f.state, o.kind FROM field_of_a_sequence f"
     " JOIN observation_field o ON o.id = f.field WHERE o.organisation = ?"
     " ORDER BY f.sequence, f.field, f.id"
+)
+
+# Every field of the sequences of some answers. The species of an animal decides its individual,
+# so a late answer to one field can move another field of its sequence (UC-48 E9).
+_FIELDS_OF_ANSWERS: Final = (
+    "SELECT f.id, f.sequence, f.field, f.state, o.kind FROM field_of_a_sequence f"
+    " JOIN observation_field o ON o.id = f.field WHERE f.sequence IN ("
+    "  SELECT s.sequence FROM observation b JOIN field_of_a_sequence s"
+    "  ON s.id = b.field_of_a_sequence WHERE b.id IN (SELECT value FROM json_each(?)))"
+    " ORDER BY f.sequence, f.field, f.id"
+)
+_VALUES_OF_ANSWERS: Final = (
+    "SELECT v.field_value, b.sequence, b.classification_timestamp FROM observation b"
+    " JOIN observation_values v ON v.observation = b.id"
+    " JOIN field_of_a_sequence s ON s.id = b.field_of_a_sequence"
+    " JOIN observation_field o ON o.id = s.field AND o.kind = ?"
+    " WHERE b.id IN (SELECT value FROM json_each(?))"
+)
+_ORGANISATION_OF_ANSWERS: Final = (
+    "SELECT o.organisation FROM observation b"
+    " JOIN field_of_a_sequence s ON s.id = b.field_of_a_sequence"
+    " JOIN observation_field o ON o.id = s.field"
+    " WHERE b.id IN (SELECT value FROM json_each(?)) LIMIT 1"
 )
 
 # The open batches of the organisation. An annotation batch is found through the fields that it
@@ -102,9 +130,20 @@ _OPEN_BATCHES: Final = (
     " ORDER BY b.code"
 )
 
-_STILL_HELD: Final = (
-    "SELECT sequence FROM batch_membership WHERE batch = ? AND held = 1"
-    " AND freed_because IS NULL ORDER BY sequence"
+# The batches that change once a field of some sequences does: those that hold a sequence or freed
+# it as complete, and the review batches that hold a doubtful field of it.
+_BATCHES_WITH_SEQUENCES: Final = (
+    "SELECT batch FROM batch_membership WHERE sequence IN (SELECT value FROM json_each(?1))"
+    " AND (held = 1 OR freed_because = ?2)"
+    " UNION SELECT h.review_batch FROM held_field h"
+    " JOIN field_of_a_sequence s ON s.id = h.field_of_a_sequence"
+    " WHERE h.held = 1 AND s.sequence IN (SELECT value FROM json_each(?1))"
+)
+
+# A batch holds a sequence again once a complete one that it freed is complete no more (D-904).
+_SEQUENCES_OF_BATCH: Final = (
+    "SELECT sequence, freed_because IS NULL FROM batch_membership WHERE batch = ?"
+    " AND (held = 1 AND freed_because IS NULL OR freed_because = ?) ORDER BY sequence"
 )
 
 _TAKES: Final = (
@@ -207,12 +246,15 @@ class _Take:
         holder: Its person.
         state: Its state.
         covered: The sequences that it covers.
+        finished: Whether its completion arrived. Until then its person counts as a holder, as in
+            the offer of the batch (D-370).
     """
 
     assignment: AssignmentId
     holder: PersonId
     state: AssignmentState
     covered: frozenset[SequenceId]
+    finished: bool
 
 
 @dataclass(frozen=True)
@@ -237,7 +279,8 @@ class _HeldBatch:
         batch: The batch's identifier, as the file keeps it.
         code: The batch's code.
         review: Whether it is a review batch, whose doubtful fields take experts (D-545).
-        sequences: The sequences it still holds; a review batch holds doubtful fields instead.
+        sequences: The sequences it still holds and those that it freed as complete, which come
+            back once they are not; a review batch holds doubtful fields instead.
         asked: The rows that it asks of its sequences, or its doubtful fields.
         unanswered: The fields that it asks of a sequence with no row for them yet.
         takes: Its takes that arrived.
@@ -252,9 +295,11 @@ class _HeldBatch:
     takes: tuple[_Take, ...]
 
     @property
-    def places(self) -> int:
+    def people(self) -> BatchPeople:
         """The people who fill a place of the batch, each counted once (D-541, D-901)."""
-        return len({take.holder for take in self.takes if take.state in _FILLS_A_PLACE})
+        return BatchPeople.of(
+            (take.holder, take.finished) for take in self.takes if take.state in _FILLS_A_PLACE
+        )
 
     def need(
         self,
@@ -283,6 +328,49 @@ class _HeldBatch:
         if judgement is None:
             return 0
         return judgement.more_experts if self.review else judgement.more_annotators
+
+
+@dataclass(frozen=True)
+class _AskedSequence:
+    """A sequence that an open annotation batch asks, with the states that the file holds.
+
+    Attributes:
+        sequence: The sequence.
+        batch: The batch's code.
+        asked: The fields that the batch asks.
+        rows: Each field of the sequence, with its observation field and its stored state.
+    """
+
+    sequence: SequenceId
+    batch: BatchCode
+    asked: tuple[ObservationFieldId, ...]
+    rows: tuple[tuple[FieldOfASequenceId, ObservationFieldId, FieldState], ...]
+
+    def is_done(self, state_of: Callable[[FieldOfASequenceId, FieldState], FieldState]) -> bool:
+        """Tell whether the batch finds the sequence complete under the states given (D-904)."""
+        return is_complete(self.asked, _states_by_field(self.rows, state_of))
+
+
+@dataclass(frozen=True)
+class _Targets:
+    """The leads that a field asks: an ordinary one, and one that names a sensitive species."""
+
+    ordinary: float
+    sensitive: float
+
+
+NO_EFFECT: Final = RuleEffect(
+    becoming_final=(),
+    leaving_final=(),
+    batches_needing_more=(),
+    batches_holding_more=(),
+    assignments_becoming_complete=(),
+    sequences_done_changing=(),
+    boxes_changing=(),
+    number_fields_leaving_final=(),
+    stations_changing=(),
+)
+"""The effect of a change that moves nothing, such as counting a message."""
 
 
 class RuleEffects:
@@ -332,23 +420,34 @@ class RuleEffects:
         in_force = self._groups_in_force(organisation)
         groups = SpeciesGroups.of(parameters.accepted_ranks, organisation, in_force, made_at=now)
         proposed = self._proposed(parameters, groups, now)
-        judged = {each.row: each for each in self._judge(organisation, proposed)}
+        fields = self._connection.execute(_FIELDS, (str(organisation),)).fetchall()
+        judged = {each.row: each for each in self._judge(fields, proposed)}
         held = list(self._held_batches(organisation))
         changes = [
             change
             for batch in held
-            if (change := self._batch_change(batch, judged, proposed)) is not None
+            if (
+                change := _batch_change(
+                    batch,
+                    before=batch.need(self._states.judgement, self._states.unanswered),
+                    after=batch.need(partial(_judged_after, judged), proposed.unanswered),
+                )
+            )
+            is not None
         ]
+        targets = _Targets(parameters.ordinary_target, parameters.sensitive_target)
         return RuleEffect(
             becoming_final=tuple(
-                _field_effect(each, parameters) for each in judged.values() if each.becomes_final
+                _field_effect(each, targets) for each in judged.values() if each.becomes_final
             ),
             leaving_final=tuple(
-                _field_effect(each, parameters) for each in judged.values() if each.leaves_final
+                _field_effect(each, targets) for each in judged.values() if each.leaves_final
             ),
             batches_needing_more=tuple(each for each in changes if each.people_difference > 0),
             batches_holding_more=tuple(each for each in changes if each.people_difference < 0),
-            assignments_becoming_complete=tuple(self._completing(held, judged, name_of)),
+            assignments_becoming_complete=tuple(
+                self._completing(self._unfinished(held), judged, name_of)
+            ),
             sequences_done_changing=()
             if _group_alike(groups, in_force)
             else tuple(self._done_changing(judged, self._proposed(parameters, in_force, now))),
@@ -359,6 +458,152 @@ class RuleEffects:
                 entered=parameters.sensitive_species,
                 positions_under=positions_under,
             ),
+        )
+
+    def effect_of_counting(  # pylint: disable=too-many-locals  # Each part of the effect has a name.
+        self,
+        answers: AbstractSet[RecordId],
+        now: dt.datetime,
+        name_of: Callable[[PersonId], str],
+        *,
+        positions_if_named: Callable[
+            [SpeciesId, SequenceId, dt.datetime], Iterable[StationPositionChange]
+        ],
+    ) -> RuleEffect:
+        """Give what the fields and the held batches would change if late answers counted (CE-7).
+
+        The rule in force judges the sequences of the answers twice, without them and with them.
+        The second reading holds the answers as a decision that arrived now would leave them, and
+        the file keeps nothing of it (``counted_for_now``).
+
+        Args:
+            answers: The late acts. An act that is no answer, such as a message, moves no field.
+            now: The trusted time, at which the decision would arrive.
+            name_of: Gives a person's display name.
+            positions_if_named: Gives the stations that an answer would protect by the species that
+                it names, which the Field register holds.
+
+        Returns:
+            The fields that would become Final or leave it, the held batches that would need more
+            people or hold more than they need, the assignments that would become Complete, the
+            sequences that would be done or no longer done, and the stations that a sensitive
+            species of the answers would protect. Late answers change no box and no range of a
+            number field, so those two parts stay empty. A number field that leaves Final stands
+            among the fields that leave it.
+        """
+        named = json.dumps(sorted(str(answer) for answer in answers))
+        rule = self._rule_over(named)
+        if rule is None:
+            return NO_EFFECT
+        fields = self._connection.execute(_FIELDS_OF_ANSWERS, (named,)).fetchall()
+        held = self._batches_with({str(each[1]) for each in fields}, rule.organisation)
+        # The file holds the answers as counted inside the block below, so what each batch lacks and
+        # what is left for each holder without them is read first.
+        lacked = [self._people_lacking(batch, self._states) for batch in held]
+        unfinished = self._unfinished(held)
+        with counted_for_now(self._connection, answers, now):
+            states = FieldStates(self._connection, self._experts)
+            # The individual of an animal votes only while the file holds its species as Final, so
+            # the species takes its new state before the other fields are judged (UC-48 E9).
+            self._hold(self._judge(_species_among(fields), states))
+            judged = {each.row: each for each in self._judge(fields, states)}
+            self._hold(judged.values())
+            lacking = [self._people_lacking(batch, states) for batch in held]
+            completing = tuple(self._completing(unfinished, judged, name_of))
+        changes = [
+            BatchEffect(batch=batch.code, people_difference=after)
+            for batch, before, after in zip(held, lacked, lacking, strict=True)
+            if after != before
+        ]
+        targets = _Targets(rule.values.ordinary_target, rule.values.sensitive_target)
+        return NO_EFFECT.model_copy(
+            update={
+                "becoming_final": tuple(
+                    _field_effect(each, targets) for each in judged.values() if each.becomes_final
+                ),
+                "leaving_final": tuple(
+                    _field_effect(each, targets) for each in judged.values() if each.leaves_final
+                ),
+                "batches_needing_more": tuple(c for c in changes if c.people_difference > 0),
+                "batches_holding_more": tuple(c for c in changes if c.people_difference < 0),
+                "assignments_becoming_complete": completing,
+                "sequences_done_changing": tuple(
+                    SequenceDoneChange(sequence=each.sequence, becomes_done=done, batch=each.batch)
+                    for each in self._sequences_moving(judged)
+                    if (done := each.is_done(partial(_state_under, judged)))
+                    is not each.is_done(_as_stored)
+                ),
+                "stations_changing": self._newly_protected(named, positions_if_named),
+            }
+        )
+
+    def _newly_protected(
+        self,
+        answers: str,
+        positions_if_named: Callable[
+            [SpeciesId, SequenceId, dt.datetime], Iterable[StationPositionChange]
+        ],
+    ) -> tuple[StationPositionChange, ...]:
+        """Give each station that a species of some answers would protect, in the codes' order."""
+        found = {
+            change.station: change
+            for value, sequence, given_at in self._connection.execute(
+                _VALUES_OF_ANSWERS, (FieldKind.SPECIES.value, answers)
+            ).fetchall()
+            for change in positions_if_named(
+                SpeciesId(uuid.UUID(str(value))),
+                SequenceId(uuid.UUID(str(sequence))),
+                dt.datetime.fromisoformat(str(given_at)),
+            )
+        }
+        return tuple(change for _, change in sorted(found.items()))
+
+    def _rule_over(self, answers: str) -> ConsensusRule | None:
+        """Give the rule in force that judges some answers, or None when the acts hold no answer.
+
+        Args:
+            answers: The acts, as a JSON list of their identifiers.
+        """
+        found = self._connection.execute(_ORGANISATION_OF_ANSWERS, (answers,)).fetchone()
+        if found is None:
+            return None
+        return RuleReads(self._connection).in_force(OrganisationId(uuid.UUID(str(found[0]))))
+
+    def _batches_with(
+        self, sequences: AbstractSet[str], organisation: OrganisationId
+    ) -> list[_HeldBatch]:
+        """Give each held batch of the organisation that a change of some sequences may touch."""
+        named = json.dumps(sorted(sequences))
+        found = {
+            str(batch)
+            for (batch,) in self._connection.execute(
+                _BATCHES_WITH_SEQUENCES, (named, MembershipEnd.COMPLETE.value)
+            )
+        }
+        return [batch for batch in self._held_batches(organisation) if batch.batch in found]
+
+    def _people_lacking(self, batch: _HeldBatch, states: FieldStates) -> int:
+        """Count the further people that a batch takes, as its offer would count them (D-541).
+
+        Args:
+            batch: The batch, with the people who held it before the late answers counted.
+            states: The reader of the states that the file holds now.
+
+        Returns:
+            The further people; below 0, how many people hold the batch beyond its need.
+        """
+        return people_lacking(
+            FieldNeeds(self._connection, states, closed_too=True),
+            BatchId(uuid.UUID(batch.batch)),
+            batch.people,
+            review=batch.review,
+        )
+
+    def _hold(self, judged: Iterable[_Judged]) -> None:
+        """Write the state of each judged field, which ``counted_for_now`` takes back."""
+        self._connection.executemany(
+            "UPDATE field_of_a_sequence SET state = ? WHERE id = ?",
+            [(each.after.state.value, str(each.row)) for each in judged],
         )
 
     def warning(
@@ -413,7 +658,10 @@ class RuleEffects:
             return None
         waiting = [
             each
-            for each in self._judge(organisation, self._proposed(parameters, groups, now))
+            for each in self._judge(
+                self._connection.execute(_FIELDS, (str(organisation),)).fetchall(),
+                self._proposed(parameters, groups, now),
+            )
             if each.after.state is not FieldState.FINAL
         ]
         stuck = 0 if sensitive else sum(1 for each in waiting if each.sensitive_species_field)
@@ -453,13 +701,11 @@ class RuleEffects:
         proposed = ProposedVersion(version, weights, ArrivalKey(now, LAST_RECORD), placement)
         return FieldStates(self._connection, self._experts, proposed)
 
-    def _judge(self, organisation: OrganisationId, proposed: FieldStates) -> list[_Judged]:
+    def _judge(self, fields: Iterable[tuple[object, ...]], states: FieldStates) -> list[_Judged]:
         judged: list[_Judged] = []
-        for row, sequence, field, state, kind in self._connection.execute(
-            _FIELDS, (str(organisation),)
-        ).fetchall():
+        for row, sequence, field, state, kind in fields:
             identifier = FieldOfASequenceId(uuid.UUID(str(row)))
-            reading = proposed.reading(identifier)
+            reading = states.reading(identifier)
             if reading is None:
                 continue
             judged.append(
@@ -482,11 +728,23 @@ class RuleEffects:
         # complete, under her version, and it would not under her other values with the groups in
         # force. A sequence that a raised target alone reopens stays with the fields that leave
         # Final (D-702).
+        for held in self._sequences_moving(judged):
+            done_as_proposed = held.is_done(partial(_state_under, judged))
+            done_with_groups_in_force = held.is_done(partial(_state_judged, with_groups_in_force))
+            if done_as_proposed not in (held.is_done(_as_stored), done_with_groups_in_force):
+                yield SequenceDoneChange(
+                    sequence=held.sequence, becomes_done=done_as_proposed, batch=held.batch
+                )
+
+    def _sequences_moving(
+        self, judged: Mapping[FieldOfASequenceId, _Judged]
+    ) -> Iterator[_AskedSequence]:
+        """Give each sequence with a field that becomes or leaves Final, once per open batch."""
         moving = {
             each.sequence for each in judged.values() if each.becomes_final or each.leaves_final
         }
         for sequence in sorted(moving, key=str):
-            rows = [
+            rows = tuple(
                 (
                     FieldOfASequenceId(uuid.UUID(str(row))),
                     ObservationFieldId(uuid.UUID(str(field))),
@@ -495,27 +753,16 @@ class RuleEffects:
                 for row, field, stored in self._connection.execute(
                     STATES_OF_SEQUENCE, (str(sequence),)
                 )
-            ]
+            )
             for batch, code in self._connection.execute(
                 _BATCHES_OF_SEQUENCE,
                 (str(sequence), BatchState.OPEN.value, MembershipEnd.COMPLETE.value),
             ).fetchall():
-                asked = [
+                asked = tuple(
                     ObservationFieldId(uuid.UUID(str(field)))
                     for (field,) in self._connection.execute(_ASKED_BY, (str(batch),))
-                ]
-                done_now, done_as_proposed, done_with_groups_in_force = (
-                    is_complete(asked, _states_by_field(rows, state_of))
-                    for state_of in (
-                        lambda _, stored: stored,
-                        partial(_state_under, judged),
-                        partial(_state_judged, with_groups_in_force),
-                    )
                 )
-                if done_as_proposed not in (done_now, done_with_groups_in_force):
-                    yield SequenceDoneChange(
-                        sequence=sequence, becomes_done=done_as_proposed, batch=BatchCode(str(code))
-                    )
+                yield _AskedSequence(sequence, BatchCode(str(code)), asked, rows)
 
     def _held_batches(self, organisation: OrganisationId) -> Iterator[_HeldBatch]:
         rows = self._connection.execute(
@@ -544,26 +791,29 @@ class RuleEffects:
     def _annotation_batch(
         self, batch: str, code: BatchCode, takes: tuple[_Take, ...]
     ) -> _HeldBatch:
-        sequences = tuple(
-            SequenceId(uuid.UUID(str(row[0])))
-            for row in self._connection.execute(_STILL_HELD, (batch,))
-        )
+        stays = {
+            SequenceId(uuid.UUID(str(sequence))): bool(is_held)
+            for sequence, is_held in self._connection.execute(
+                _SEQUENCES_OF_BATCH, (batch, MembershipEnd.COMPLETE.value)
+            )
+        }
+        still_held = [sequence for sequence, is_held in stays.items() if is_held]
         # The rows are those of the batch's own rule, which leaves out a removed animal.
         asked = tuple(
             self._asked(str(row), review=False)
-            for sequence in sequences
+            for sequence in still_held
             for row, _ in self._connection.execute(ASKED_FIELDS, (str(sequence), batch))
         )
         unanswered = frozenset(
             ObservationFieldId(uuid.UUID(str(field)))
-            for sequence in sequences
+            for sequence in still_held
             for (field,) in self._connection.execute(_UNANSWERED, (batch, str(sequence)))
         )
         return _HeldBatch(
             batch,
             code,
             review=False,
-            sequences=sequences,
+            sequences=tuple(stays),
             asked=asked,
             unanswered=unanswered,
             takes=takes,
@@ -591,29 +841,21 @@ class RuleEffects:
                 PersonId(uuid.UUID(str(holder))),
                 AssignmentState(str(state)),
                 covered,
+                BatchAssignment.completion_arrived(str(column)),
             )
 
-    def _batch_change(
-        self,
-        batch: _HeldBatch,
-        judged: Mapping[FieldOfASequenceId, _Judged],
-        proposed: FieldStates,
-    ) -> BatchEffect | None:
-        # The values change what a held batch needs, never who fills its places, so a batch
-        # whose need stays the same is no change of the values (D-690). Its people difference
-        # is its need under the values less its people: positive when it would need more people,
-        # negative when it would hold more than it needs, and 0 when it would hold just enough.
-        # Every row of the organisation was judged under the values already, so the new need
-        # reads those judgements instead of judging each row again (QA-8).
-        before = batch.need(self._states.judgement, self._states.unanswered)
-        after = batch.need(partial(_judged_after, judged), proposed.unanswered)
-        if after == before:
-            return None
-        return BatchEffect(batch=batch.code, people_difference=after - batch.places)
+    def _unfinished(self, held: Iterable[_HeldBatch]) -> list[tuple[_HeldBatch, _Take]]:
+        """Give each open assignment that has something left for its person, with its batch."""
+        return [
+            (batch, take)
+            for batch in held
+            for take in batch.takes
+            if take.state in _HOLDS and self._left(batch, take, None)
+        ]
 
     def _completing(
         self,
-        held: Iterable[_HeldBatch],
+        unfinished: Iterable[tuple[_HeldBatch, _Take]],
         judged: Mapping[FieldOfASequenceId, _Judged],
         name_of: Callable[[PersonId], str],
     ) -> Iterator[AssignmentEffect]:
@@ -622,28 +864,22 @@ class RuleEffects:
         # is the one that completes an assignment when a record arrives (batch_records). That
         # rule reads the sequences that a batch holds through its memberships, and a review
         # batch has none, so the preview lists no assignment of a review batch either.
-        for batch in held:
-            for take in batch.takes:
-                if take.state not in _HOLDS:
-                    continue
-                sequences = [each for each in batch.sequences if each in take.covered]
-                holder = str(take.holder)
-                if self._left(batch, holder, sequences, None) and not self._left(
-                    batch, holder, sequences, judged
-                ):
-                    yield AssignmentEffect(
-                        assignment=take.assignment, batch=batch.code, person=name_of(take.holder)
-                    )
+        for batch, take in unfinished:
+            if not self._left(batch, take, judged):
+                yield AssignmentEffect(
+                    assignment=take.assignment, batch=batch.code, person=name_of(take.holder)
+                )
 
     def _left(
         self,
         batch: _HeldBatch,
-        holder: str,
-        sequences: Iterable[SequenceId],
+        take: _Take,
         judged: Mapping[FieldOfASequenceId, _Judged] | None,
     ) -> bool:
         # Without a judgement the file's states decide, as they decide now.
-        for sequence in sequences:
+        for sequence in batch.sequences:
+            if sequence not in take.covered:
+                continue
             rows = self._connection.execute(ASKED_FIELDS, (str(sequence), batch.batch)).fetchall()
             states = [
                 _state_under(
@@ -652,10 +888,24 @@ class RuleEffects:
                 for row, stored in rows
             ]
             if field_state(states) is not FieldState.FINAL and not answered_by(
-                self._connection, holder, sequence
+                self._connection, str(take.holder), sequence
             ):
                 return True
         return False
+
+
+def _species_among(fields: Iterable[tuple[object, ...]]) -> list[tuple[object, ...]]:
+    return [each for each in fields if each[-1] == FieldKind.SPECIES.value]
+
+
+def _batch_change(batch: _HeldBatch, *, before: int, after: int) -> BatchEffect | None:
+    # The values change what a held batch needs, never who fills its places, so a batch
+    # whose need stays the same is no change of the values (D-690). Its people difference
+    # is its need under the values less its people: positive when it would need more people,
+    # negative when it would hold more than it needs, and 0 when it would hold just enough.
+    if after == before:
+        return None
+    return BatchEffect(batch=batch.code, people_difference=after - len(batch.people))
 
 
 def _group_alike(one: SpeciesGroups, other: SpeciesGroups) -> bool:
@@ -682,6 +932,10 @@ def _state_judged(states: FieldStates, row: FieldOfASequenceId, stored: FieldSta
     return stored if judgement is None else judgement.state
 
 
+def _as_stored(_row: FieldOfASequenceId, stored: FieldState) -> FieldState:
+    return stored
+
+
 def _state_under(
     judged: Mapping[FieldOfASequenceId, _Judged] | None,
     row: FieldOfASequenceId,
@@ -698,13 +952,13 @@ def _judged_after(
     return None if found is None else found.after
 
 
-def _field_effect(judged: _Judged, parameters: RuleParameters) -> FieldEffect:
+def _field_effect(judged: _Judged, targets: _Targets) -> FieldEffect:
     # A field that names a sensitive species asks the sensitive target (D-741, D-948), and so does
     # the individual field of an animal of one (D-727). Every other field asks the ordinary one.
     asked = (
-        parameters.sensitive_target
+        targets.sensitive
         if judged.after.names_sensitive_species or judged.sensitive_animal
-        else parameters.ordinary_target
+        else targets.ordinary
     )
     return FieldEffect(
         sequence=judged.sequence,

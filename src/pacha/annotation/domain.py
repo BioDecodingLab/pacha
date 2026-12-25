@@ -6537,6 +6537,8 @@ class Message:
     Attributes:
         id: The message's identifier, which is its record's identifier.
         field_of_a_sequence: The field of the sequence it concerns (A95).
+        field: The observation field of that conversation, whose readers may read the message. It is
+            None only for a message read back before this computer holds its conversation.
         flagged_answer: The answer whose flag it holds, or None (A102).
         replies_to: The message it answers, or None (A100).
         escalation: The escalation it explains, or None (A103).
@@ -6555,6 +6557,7 @@ class Message:
     points_to: MediaId | None
     id: MessageId
     field_of_a_sequence: FieldOfASequenceId
+    field: ObservationFieldId | None
     flagged_answer: ObservationId | None
     replies_to: MessageId | None
     escalation: AssignmentId | None
@@ -6608,6 +6611,7 @@ class Message:
             addressed_to=addressed_to,
             points_to=points_to,
             field_of_a_sequence=field_of_a_sequence.id,
+            field=field_of_a_sequence.field,
             flagged_answer=None if flagged_answer is None else flagged_answer.id,
             replies_to=replies_to,
             escalation=None if escalation is None else escalation.id,
@@ -6631,6 +6635,7 @@ class Message:
             "addressed_to": None if self.addressed_to is None else str(self.addressed_to),
             "points_to": None if self.points_to is None else str(self.points_to),
             "field_of_a_sequence": str(self.field_of_a_sequence),
+            "field": None if self.field is None else str(self.field),
             "flagged_answer": None if self.flagged_answer is None else str(self.flagged_answer),
             "replies_to": None if self.replies_to is None else str(self.replies_to),
             "escalation": None if self.escalation is None else str(self.escalation),

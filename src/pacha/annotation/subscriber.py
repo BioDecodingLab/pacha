@@ -124,6 +124,7 @@ from pacha.annotation.consensus.field_states import (
     ExpertsLeft,
     FieldJudge,
     RoleAtArrival,
+    RoleOfDecidedAnswers,
     TouchedFields,
     answered_field,
     ended_fields,
@@ -193,6 +194,11 @@ from pacha.annotation.field_records import (
     ObservationFieldHandler,
     SettingHandler,
 )
+from pacha.annotation.late_answers import (
+    LATE_ACTS_DECISION,
+    LateActsDecisionHandler,
+    decided_fields,
+)
 from pacha.annotation.media_records import (
     CARD_MEDIUM,
     MEDIA_TABLES,
@@ -212,7 +218,13 @@ from pacha.annotation.queue_records import (
 from pacha.annotation.rule_records import RULE_SETTING_TABLES, ConsensusRuleHandler
 from pacha.annotation.shown_records import SHOWN_FIELD, SHOWN_TABLES, ShownFieldHandler
 from pacha.annotation.value_records import TaxonomicGroupHandler, ThreatCategoryProposalHandler
-from pacha.shared_kernel.bus import EVERY_ROW, DerivedRows, HandlerFactory, Subscriber
+from pacha.shared_kernel.bus import (
+    EVERY_ROW,
+    DerivedRows,
+    HandlerFactory,
+    RecordHandler,
+    Subscriber,
+)
 from pacha.shared_kernel.coordinators import CoordinatorsInForce, CoordinatorsInForceView
 from pacha.shared_kernel.enumerations import (
     AssignmentKind,
@@ -1554,6 +1566,11 @@ def _answer_handler(
     )
 
 
+def _decision_handler(own: OwnFile, *, experts: ExpertsInForce | None = None) -> RecordHandler:
+    # A counted escalated answer votes in a role, which only the readers of the experts tell.
+    return RoleOfDecidedAnswers(LateActsDecisionHandler(own), own, experts)
+
+
 def ended_holding_rows(
     connection: sqlite3.Connection, record: Record, arrival: ArrivalKey | None
 ) -> list[FieldOfASequenceId]:
@@ -1692,6 +1709,8 @@ JUDGED: Final[Mapping[str, tuple[HandlerFactory[OwnFile], TouchedFields]]] = Map
         RemovalRecord.record_type: (RemovalHandler, ended_fields),
         # A discard that a reassignment issued counts with the act's closing (UC-07 V1.2).
         DISCARD: (DiscardRecordHandler, discarded_fields),
+        # A coordinator counts late or discarded answers, whose fields are judged again (CE-7).
+        LATE_ACTS_DECISION: (LateActsDecisionHandler, decided_fields),
         # A merge, and its undoing, send the answers that name the absorbed code to the code kept
         # and back, so the individual fields they vote on are judged again (UC-49 V1.1, V5.2).
         MERGE: (MergeHandler, merged_fields),
@@ -1724,13 +1743,14 @@ def judged_handlers(
     Returns:
         One factory per record type of ``JUDGED``.
     """
-    # The answer and the field row read a role at an arrival, so they get their readers here
-    # (C12 of D-1066). A doubt that names nobody passes its field on, and may arrive after the
-    # end of its author's holding, so a message's arrival marks the field again (UC-19 V4,
-    # D-941, D-1091). Every other entry comes from the table as it is.
+    # The answer, the field row and the decision on late answers read a role at an arrival, so they
+    # get their readers here (C12 of D-1066). A doubt that names nobody passes its field on, and may
+    # arrive after the end of its author's holding, so a message's arrival marks the field again
+    # (UC-19 V4, D-941, D-1091). Every other entry comes from the table as it is.
     factories = {kind: factory for kind, (factory, _) in JUDGED.items()}
     factories[ANSWER] = _answer_handler(coordinators, people, experts)
     factories[FIELD_OF_A_SEQUENCE] = partial(FieldOfASequenceHandler, people=people)
+    factories[LATE_ACTS_DECISION] = partial(_decision_handler, experts=experts)
     factories[MESSAGE] = partial(ExpertsLeft.over, MessageHandler, message_rows, experts=experts)
     return {
         kind: partial(FieldJudge.over, factories[kind], touched, experts=experts)
@@ -1890,6 +1910,7 @@ REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
                 "freeing",
                 "discard",
                 "discard_discarded_answers",
+                "late_answer_decision",
                 "organisation_settings",
                 # Every field of a sequence comes from a record (D-1114). The judge writes the state
                 # of each field again as its answers replay.

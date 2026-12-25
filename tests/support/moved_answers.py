@@ -5,6 +5,7 @@ which version of it Annotation refused. ``FieldMoves`` wires the folder rule, th
 the answer copies over it, as the running core does over the real view (UC-43 V7.4, D-955).
 """
 
+import datetime as dt
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Final
@@ -35,11 +36,15 @@ class FieldRows:
         readers: The readers of each field that this computer holds; any other field is unknown.
         refused: The versions that Annotation does not count.
         behind: Whether Annotation has still to judge the last versions that arrived.
+        unjudged: A record that Annotation has still to judge, or None.
+        decided: The answers that a coordinator's decision counted, each from its instant.
     """
 
     readers: dict[ObservationFieldId, FieldReaders] = field(default_factory=dict)
     refused: set[RecordId] = field(default_factory=set)
     behind: bool = False
+    unjudged: RecordId | None = None
+    decided: dict[RecordId, dt.datetime] = field(default_factory=dict)
 
     def readers_of(self, field: ObservationFieldId) -> FieldReaders | None:
         """Give a field's readers, or None for a field that this computer does not hold."""
@@ -51,8 +56,13 @@ class FieldRows:
 
     def has_reached(self, arrival: ArrivalKey, history: ArrivedRecords) -> bool:
         """Tell whether Annotation judged every version, which the test decides for all."""
-        del arrival, history  # The test names no place in the history.
-        return not self.behind
+        del history  # The test names the one record that Annotation has not reached.
+        return not self.behind and arrival.record != self.unjudged
+
+    def counted_by_decision(self, field: ObservationFieldId) -> dict[RecordId, dt.datetime]:
+        """Give the answers that a decision counted, whatever their field."""
+        del field  # These tests move the answers of one field.
+        return self.decided
 
 
 @dataclass(frozen=True)

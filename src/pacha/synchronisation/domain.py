@@ -68,9 +68,11 @@ from pacha.shared_kernel.identifiers import (
     ClientId,
     ComputerId,
     ComputerKeyId,
+    ObservationFieldId,
     OrganisationId,
     PersonId,
     RecordId,
+    SequenceId,
     StorageAccountId,
     TaxonomicGroupId,
 )
@@ -2710,25 +2712,55 @@ class RefusedAct:
 
 
 @dataclass(frozen=True, slots=True)
+class LateAct:
+    """An act that does not count and that a coordinator may count (CE-7).
+
+    The act carries no value of an answer and no text of a message, since the coordinator decides
+    on the work and never on what it says (UC-09 V3).
+
+    Attributes:
+        record: The act's record.
+        author: Its author.
+        record_type: The type of the record, such as «Answer».
+        arrived_at: The instant at which it arrived (D-371).
+        sequence: The sequence that an answer or a message is about; None for any other act.
+        field: The observation field that an answer or a message is about; None for any other act.
+    """
+
+    record: RecordId
+    author: PersonId
+    record_type: str
+    arrived_at: dt.datetime
+    sequence: SequenceId | None = None
+    field: ObservationFieldId | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class LateActGroup:
     """A group of the acts that arrived too late to count, by batch, person and reason.
 
     A coordinator counts or leaves each group in one act (UC-51; strike S13, D-370). The class
-    diagram gives the group no attributes, so these hold what her home shows of it (D-1114).
+    diagram gives the group no attributes, so these hold what her home and the list of late acts
+    show of it (D-1114).
 
     Attributes:
         author: The person who made the acts.
         batch: The code of the batch, or None for acts outside any batch, such as a message.
         reason: Why they do not count.
-        acts: Their records, in arrival order.
-        since: The instant at which the first of them arrived.
+        left: Whether a coordinator already decided that they stay out of the work.
+        acts: The acts, in arrival order; a group holds at least one.
     """
 
     author: PersonId
     batch: BatchCode | None
     reason: NotCountedReason
-    acts: tuple[RecordId, ...]
-    since: dt.datetime
+    left: bool
+    acts: tuple[LateAct, ...]
+
+    @property
+    def since(self) -> dt.datetime:
+        """The instant at which the first of the acts arrived."""
+        return self.acts[0].arrived_at
 
 
 class ExchangeLog:

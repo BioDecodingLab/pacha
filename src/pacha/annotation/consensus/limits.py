@@ -179,6 +179,38 @@ def count_places(people: BatchPeople, needs: Iterable[PeopleNeed]) -> int:
     return len(people) + max([0, *(need.free_places(people) for need in needs)])
 
 
+def people_lacking(
+    fields: "FieldNeeds", batch: BatchId, people: BatchPeople, *, review: bool
+) -> int:
+    """Count the further people that a batch takes, or the holders whom no field of it needs.
+
+    The offer closes at the people of the batch, since PACHA takes a batch from nobody
+    (``count_places``). The preview of late answers also tells a coordinator how many holders the
+    answers would leave without a use (CE-7, D-690).
+
+    Example: two annotators hold a batch whose one field takes 1 more person, and neither answered
+    it. The batch lacks -1 people, so one of the two is one more than it needs. Once the field is
+    Final, nobody needs either of them, and the batch lacks -2.
+
+    Args:
+        fields: Reads what each field of the batch needs.
+        batch: The batch.
+        people: The people of the batch.
+        review: Whether it is a review batch, whose fields need experts.
+
+    Returns:
+        The further people that its neediest field takes beyond those whom its holders give; below
+        0, how many people hold the batch beyond its need. A batch without any field that the rule
+        judges lacks nobody.
+    """
+    found = fields.of_experts(batch) if review else fields.of_annotators(batch)
+    needs = [need for need in found if need is not None]
+    wanted = [need.free_places(people) for need in needs if need.more_people > 0]
+    if wanted:
+        return max(wanted)
+    return -len(frozenset().union(*(people.holders - need.asked_no_more for need in needs)))
+
+
 class ConsensusLimits(BatchLimits):
     """Counts the places of a batch over Annotation's own file."""
 
@@ -214,7 +246,7 @@ class ConsensusLimits(BatchLimits):
             return _PEOPLE_OF_A_CHECK
         # One reader of the rule serves one count, since its caches hold until a record arrives.
         states = FieldStates(self._connection, self._experts)
-        fields = _FieldNeeds(self._connection, states, discarded)
+        fields = FieldNeeds(self._connection, states, discarded)
         needs = list(fields.of_annotators(batch) if kind is None else fields.of_experts(batch))
         # A field whose creation has not arrived, or whose deletion has, takes nobody (D-904). When
         # no field has a judgement, the founding's rule has not arrived (D-1098).
@@ -240,18 +272,33 @@ class _Given:
     counts: bool
 
 
-class _FieldNeeds:
+class FieldNeeds:
     """Reads, for one count, what each field of a batch still needs.
 
     A field that the rule cannot judge gives None in place of its need.
     """
 
     def __init__(
-        self, connection: Connection, states: FieldStates, discarded: frozenset[ObservationId]
+        self,
+        connection: Connection,
+        states: FieldStates,
+        discarded: frozenset[ObservationId] = frozenset(),
+        *,
+        closed_too: bool = False,
     ) -> None:
+        """Keep the connection, the reader of the states and what an act not yet in the file does.
+
+        Args:
+            connection: The connection to Annotation's own file.
+            states: Judges the fields; its caches hold until a record arrives.
+            discarded: The answers that the act discards, which count as given by nobody.
+            closed_too: Whether a field that takes nobody gives a need of 0 people, with those who
+                have nothing left to answer on it. The offer leaves such a field out.
+        """
         self._connection = connection
         self._states = states
         self._discarded = discarded
+        self._closed_too = closed_too
         # A field with no row takes the same people on every sequence, so the rule judges it once.
         self._without_row: dict[str, FieldJudgement | None] = {}
 
@@ -283,6 +330,8 @@ class _FieldNeeds:
             takes_people = not spared if row is None else self._may_be_open(state)
             if takes_people:
                 yield self._annotators_on(str(field), None if row is None else str(row), answers)
+            elif self._closed_too:
+                yield PeopleNeed(0, frozenset(given.author for given in answers))
 
     def _annotators_on(
         self, field: str, row: str | None, answers: list[_Given]
@@ -314,15 +363,16 @@ class _FieldNeeds:
         Yields:
             The need of each doubtful field on each animal that waits for an expert.
         """
-        held = DoubtRows(self._connection).held_by(
-            batch, self._states.without(self._discarded), until_arrival=True
-        )
+        left = self._states.without(self._discarded)
+        held = DoubtRows(self._connection).held_by(batch, left, until_arrival=True)
         sequences = identifier_list({each.doubt.sequence for each in held})
         opening = {
             str(value) for (value,) in self._connection.execute(_SEQUENCES_THAT_OPEN, (sequences,))
         }
         for each in held:
-            if each.asks_an_expert and str(each.doubt.sequence) in opening:
+            if str(each.doubt.sequence) not in opening:
+                continue
+            if each.asks_an_expert or self._closed_too:
                 yield self._experts_on(each)
 
     def _experts_on(self, doubted: RowInReview) -> PeopleNeed | None:

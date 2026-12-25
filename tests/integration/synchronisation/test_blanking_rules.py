@@ -24,6 +24,7 @@ from pacha.synchronisation.repairs import StoreRepair
 from tests.support.blanked_records import (
     FIELD,
     GRETA,
+    OPEN_FIELD,
     SHARED_WITH_ALL,
     FieldModule,
     FieldWorld,
@@ -111,7 +112,7 @@ def test_each_act_takes_the_records_of_its_own_types_alone(
     world: World, fields: FieldWorld
 ) -> None:
     nadia, greta = fields.computer("nadia"), _greta(fields)
-    message = nadia.record("Message", text=_PHONE)
+    message = nadia.record("Message", field=str(OPEN_FIELD), text=_PHONE)
     save(nadia, message)
     answer = fields.answer(nadia, _DEN)
     exchange(world, nadia, greta)

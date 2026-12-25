@@ -8,7 +8,7 @@ arrive, so each case tells the arrival, which counts, from the signature.
 """
 
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Final
 
@@ -17,7 +17,7 @@ import pytest
 from pacha.field_register.tables import SpeciesNamingRow, SpeciesVersionRow
 from pacha.shared_kernel.dtos import StationPositionChange
 from pacha.shared_kernel.files import Module
-from pacha.shared_kernel.identifiers import RecordId, SpeciesId
+from pacha.shared_kernel.identifiers import RecordId, SequenceId, SpeciesId
 from pacha.shared_kernel.records import Verdict
 from pacha.shared_kernel.views import OwnerFile, StationView
 from tests.support.field_register_reactions import (
@@ -295,45 +295,46 @@ def _a_split_that_a_later_version_adds_one_value_to(scene: Scene) -> None:
     _replaced(scene, COATI, SpeciesId(ident(8004)), PACA, minute=30, over=split)
 
 
-@pytest.mark.parametrize(
-    ("acts", "protected_from"),
-    [
-        (_an_answer_before_the_mark, 30),
-        (_a_guess_before_the_mark, 30),
-        (_an_answer_while_marked, 45),
-        (_an_answer_after_the_mark_ended, None),
-        (_an_answer_when_the_mark_ends, None),
-        (_an_answer_of_the_mark_that_arrives_after_its_end, 45),
-        (_an_answer_before_a_mark_that_ended_since, 30),
-        (_an_answer_between_two_marks, 90),
-        (_a_waiting_answer_of_a_moment_after_the_mark_ended, None),
-        (_two_answers_while_marked, 45),
-        (_an_earlier_answer_that_arrives_after_a_later_one, 45),
-        (_a_version_that_lost_to_an_earlier_one, None),
-        (_a_version_over_one_that_nobody_signed, None),
-        (_a_version_that_waits, None),
-        (_a_refused_version, None),
-        (_a_setting_under_the_version_in_force, 30),
-        (_a_setting_that_waits, None),
-        (_a_setting_that_marks_nothing, None),
-        (_a_setting_under_a_version_that_ended, None),
-        (_a_setting_that_the_next_version_ends, None),
-        (_a_merge_into_a_marked_species, 30),
-        (_a_merge_that_waits, None),
-        (_a_merge_into_a_species_whose_mark_ended, None),
-        (_an_answer_with_the_merged_value, 45),
-        (_an_answer_with_a_marked_value_that_was_merged, 45),
-        (_a_chain_of_two_merges, 30),
-        (_a_chain_whose_second_merge_arrived_first, 30),
-        (_a_chain_whose_last_species_a_version_marks, 30),
-        (_a_split_into_two_marked_species, None),
-        (_a_merge_that_arrived_after_a_rival, None),
-        (_a_merge_over_a_version_that_does_not_count, None),
-        (_a_later_version_that_repeats_the_merge, 30),
-        (_a_merge_after_a_change_of_name, 30),
-        (_a_split_that_a_later_version_adds_one_value_to, 30),
-    ],
-)
+_ACTS: Final[Sequence[tuple[Callable[[Scene], None], int | None]]] = [
+    (_an_answer_before_the_mark, 30),
+    (_a_guess_before_the_mark, 30),
+    (_an_answer_while_marked, 45),
+    (_an_answer_after_the_mark_ended, None),
+    (_an_answer_when_the_mark_ends, None),
+    (_an_answer_of_the_mark_that_arrives_after_its_end, 45),
+    (_an_answer_before_a_mark_that_ended_since, 30),
+    (_an_answer_between_two_marks, 90),
+    (_a_waiting_answer_of_a_moment_after_the_mark_ended, None),
+    (_two_answers_while_marked, 45),
+    (_an_earlier_answer_that_arrives_after_a_later_one, 45),
+    (_a_version_that_lost_to_an_earlier_one, None),
+    (_a_version_over_one_that_nobody_signed, None),
+    (_a_version_that_waits, None),
+    (_a_refused_version, None),
+    (_a_setting_under_the_version_in_force, 30),
+    (_a_setting_that_waits, None),
+    (_a_setting_that_marks_nothing, None),
+    (_a_setting_under_a_version_that_ended, None),
+    (_a_setting_that_the_next_version_ends, None),
+    (_a_merge_into_a_marked_species, 30),
+    (_a_merge_that_waits, None),
+    (_a_merge_into_a_species_whose_mark_ended, None),
+    (_an_answer_with_the_merged_value, 45),
+    (_an_answer_with_a_marked_value_that_was_merged, 45),
+    (_a_chain_of_two_merges, 30),
+    (_a_chain_whose_second_merge_arrived_first, 30),
+    (_a_chain_whose_last_species_a_version_marks, 30),
+    (_a_split_into_two_marked_species, None),
+    (_a_merge_that_arrived_after_a_rival, None),
+    (_a_merge_over_a_version_that_does_not_count, None),
+    (_a_later_version_that_repeats_the_merge, 30),
+    (_a_merge_after_a_change_of_name, 30),
+    (_a_split_that_a_later_version_adds_one_value_to, 30),
+]
+"""What reached the register, with the minute from which it protects the station."""
+
+
+@pytest.mark.parametrize(("acts", "protected_from"), _ACTS)
 def test_a_naming_protects_from_its_time_or_the_later_start_of_the_mark(
     scene: Scene, acts: Callable[[Scene], None], protected_from: int | None
 ) -> None:
@@ -518,3 +519,112 @@ def test_the_view_leaves_out_a_station_that_shows_no_position(scene: Scene) -> N
         connection.execute("UPDATE station SET generalised_position = NULL")
 
     assert _stations_under(scene, DEER) == []
+
+
+def _a_mark(scene: Scene) -> None:
+    _version(scene, 2, DEER, minute=30)
+
+
+def _a_mark_after_the_naming(scene: Scene) -> None:
+    _version(scene, 2, DEER, minute=60)
+
+
+def _a_merge_after_the_mark_of_the_other_species_ended(scene: Scene) -> None:
+    _version(scene, 2, PACA, minute=30)
+    _version(scene, 3, minute=60)
+    _replaced(scene, PACA, minute=100)
+
+
+def _nothing(scene: Scene) -> None:
+    del scene
+
+
+def _no_position(scene: Scene) -> None:
+    with scene.world.own.transaction() as connection:
+        connection.execute("UPDATE station SET generalised_position = NULL")
+
+
+def _moved_at(minute: int) -> Callable[[Scene], None]:
+    def move(scene: Scene) -> None:
+        hand(scene.world, medium(scene.world, 1, Placed(scene.second, sequence=43), minute))
+
+    return move
+
+
+def _another_medium_joins_the_sequence(scene: Scene) -> None:
+    # The medium stood at the second station when the author named the species.
+    hand(scene.world, medium(scene.world, 2, Placed(scene.second, sequence=43), 5))
+    hand(scene.world, medium(scene.world, 2, Placed(scene.first, sequence=40), 50))
+
+
+def _a_merge_alone(scene: Scene) -> None:
+    # Nobody named the deer before, so the late answer alone brings the mark of the paca here.
+    _replaced(scene, PACA, minute=30)
+
+
+_LATE: Final = [
+    (_a_mark, _nothing, ["ST22"]),
+    (_a_mark, _moved_at(40), []),
+    (_a_mark, _moved_at(50), ["ST22", "ST23"]),
+    (_a_mark, _another_medium_joins_the_sequence, ["ST22"]),
+    (_a_mark_after_the_naming, _moved_at(50), ["ST23"]),
+    (_a_merge_alone, _nothing, ["ST22"]),
+    (_a_merge_after_the_mark_of_the_other_species_ended, _nothing, []),
+    (_an_answer_while_marked, _nothing, []),
+    (_an_answer_after_the_mark_ended, _nothing, ["ST22"]),
+    (_a_merge_that_arrived_after_a_rival, _nothing, []),
+]
+
+
+@pytest.mark.parametrize(("acts", "move", "expected"), _LATE)
+def test_the_view_names_the_stations_that_a_late_answer_would_protect(
+    scene: Scene,
+    acts: Callable[[Scene], None],
+    move: Callable[[Scene], None],
+    expected: Sequence[str],
+) -> None:
+    acts(scene)
+    move(scene)
+
+    assert _if_named(scene) == [_change(station, 1) for station in expected]
+
+
+@pytest.mark.parametrize(
+    "move", [_nothing, _moved_at(40), _moved_at(50), _another_medium_joins_the_sequence]
+)
+@pytest.mark.parametrize("acts", [_nothing, _a_mark, _a_merge_alone, *(acts for acts, _ in _ACTS)])
+def test_the_view_names_the_stations_that_the_register_protects_once_the_answer_counts(
+    scene: Scene, acts: Callable[[Scene], None], move: Callable[[Scene], None]
+) -> None:
+    # Two parts of the code decide which stations a naming protects, so one checks the other.
+    acts(scene)
+    move(scene)
+    before = _protected(scene)
+    found = _if_named(scene)
+
+    arrive(scene.world, answer(scene.world, 40, 45, DEER), minute=120)
+
+    assert [change.station for change in found] == sorted(_protected(scene) - before)
+
+
+def test_the_view_names_no_late_station_that_shows_no_position(scene: Scene) -> None:
+    _a_mark(scene)
+    _no_position(scene)
+
+    assert _if_named(scene) == []
+
+
+def _if_named(scene: Scene) -> list[StationPositionChange]:
+    """Ask the view what an answer of minute 45 that names the deer in sequence 40 would change."""
+    view = StationView(OwnerFile.of(scene.world.folder, Module.FIELD_REGISTER))
+    return view.positions_if_named(DEER, SequenceId(ident(40)), at(45))
+
+
+def _protected(scene: Scene) -> set[str]:
+    stations = {"ST22": scene.first, "ST23": scene.second}
+    world = scene.world
+    return {
+        code
+        for code, deployment in stations.items()
+        if protected_since(world, world.station_of(deployment)) is not None
+    }

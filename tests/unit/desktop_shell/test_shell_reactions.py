@@ -218,10 +218,17 @@ def _role_removed_case() -> Case:
     return _role_record(removed=True), FakeAudience()
 
 
-def _answer_case() -> Case:
-    answer = act("Answer", EXPERT)
+def _reopening_case(record: Record) -> Case:
     reopened = (ReopenedField(FIELD_ONE, frozenset({ANNOTATOR, EXPERT})),)
-    return answer, FakeAudience(reopened={answer.identifier: reopened})
+    return record, FakeAudience(reopened={record.identifier: reopened})
+
+
+def _answer_case() -> Case:
+    return _reopening_case(act("Answer", EXPERT))
+
+
+def _late_acts_case() -> Case:
+    return _reopening_case(act("LateActsDecision", COORDINATOR_ONE))
 
 
 def _settling_case(record_type: str) -> Case:
@@ -242,6 +249,7 @@ _SETTLE_ONLY = (
 
 _CASES: dict[str, Callable[[], Case]] = {
     "Answer": _answer_case,
+    "LateActsDecision": _late_acts_case,
     "Cancellation": _cancellation_case,
     "Reassignment": _reassignment_case,
     "HandBack": _hand_back_case,
@@ -800,7 +808,9 @@ def test_a_time_limit_tells_the_holder_and_the_escalating_expert_of_each_field(
     }
 
 
-def test_a_time_limit_of_a_review_batch_names_the_assignment_to_its_holder(tmp_path: Path) -> None:
+def test_a_time_limit_of_a_review_batch_tells_its_holder_and_the_coordinators(
+    tmp_path: Path,
+) -> None:
     hand_back = act("HandBack", COORDINATOR_ONE, reason=_TIME_RAN_OUT)
     closed = ClosedAssignment(ESCALATION, SPECIALIST)
 
@@ -808,11 +818,12 @@ def test_a_time_limit_of_a_review_batch_names_the_assignment_to_its_holder(tmp_p
 
     assert told == {
         _to(
-            SPECIALIST,
+            person,
             NoticeKind.TIME_LIMIT_PASSED,
             text=_TIME_RAN_OUT,
             assignment=str(ESCALATION),
         )
+        for person in (SPECIALIST, COORDINATOR_ONE, COORDINATOR_TWO)
     }
 
 
@@ -878,10 +889,11 @@ def test_a_role_that_is_given_tells_nobody(tmp_path: Path) -> None:
     assert _listed(tmp_path, (_role_record(removed=False), FakeAudience())) == set()
 
 
+@pytest.mark.parametrize("case", [_answer_case, _late_acts_case])
 def test_a_late_answer_tells_each_author_and_each_coordinator_how_many_fields_left_final(
-    tmp_path: Path,
+    tmp_path: Path, case: Callable[[], Case]
 ) -> None:
-    told = _listed(tmp_path, _answer_case())
+    told = _listed(tmp_path, case())
 
     assert told == {
         _to(ANNOTATOR, NoticeKind.FIELD_REOPENED, field=str(FIELD_ONE)),
@@ -912,7 +924,16 @@ def test_one_record_that_completes_two_escalations_of_a_person_lists_two_notices
 @pytest.mark.parametrize(
     "record_type",
     sorted(
-        {*_SETTLE_ONLY, "Answer", "Calibration", "Discard", "GiveBack", "Merge", "Reassignment"}
+        {
+            *_SETTLE_ONLY,
+            "Answer",
+            "Calibration",
+            "Discard",
+            "GiveBack",
+            "LateActsDecision",
+            "Merge",
+            "Reassignment",
+        }
     ),
 )
 def test_each_record_that_can_end_a_wait_tells_of_the_settled_escalation(

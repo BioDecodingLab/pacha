@@ -103,7 +103,7 @@ from pacha.synchronisation.witnesses import (
     Witnessing,
 )
 from tests.support.clock import START, FakeClock
-from tests.support.founding import FakeActivity, FakeOpenAssignments
+from tests.support.founding import FakeActivity, FakeLateWork, FakeOpenAssignments
 from tests.support.moved_answers import FieldMoves
 from tests.support.records import signer_for_test
 from tests.support.secret_stores import FakeComputerKeyStore
@@ -931,6 +931,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
                     exchange=exchange,
                     activity=FakeActivity(),
                     waiting=waiting,
+                    annotation=FakeLateWork(),
                 ),
             ),
             collector=collector,

@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from pacha.annotation.late_answers import LATE_ACTS_DECISION
 from pacha.annotation.restricted_answers import refuse_restricted_answers
 from pacha.annotation.subscriber import judged_handlers
 from pacha.shared_kernel.bus import reaction_name
@@ -27,6 +28,7 @@ from pacha.shared_kernel.errors import InvalidInputError
 from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import FieldOfASequenceId, ObservationFieldId, OrganisationId
 from pacha.shared_kernel.records import Record, Verdict
+from pacha.synchronisation.restricted_fields import ANSWER
 from tests.support.annotation import PartitionWorld
 from tests.support.annotation_founding import ORGANISATION, founding_record
 from tests.support.annotation_records import created_field
@@ -34,6 +36,7 @@ from tests.support.answers import AnswerScene, give_field_record, given_value
 from tests.support.bus import stamp_at
 from tests.support.coordinators import FakeCoordinators
 from tests.support.people_view_scene import promoted_scene
+from tests.support.records import sample_record
 from tests.support.seeded_escalations import seed_escalation
 from tests.support.take import Scene
 
@@ -510,27 +513,37 @@ def test_the_tracks_of_the_open_sequence_give_no_individual_of_a_restricted_fiel
     assert [track.individual for track in (*before, *after)] == ["TAP-007", None]
 
 
-def test_an_answer_that_a_coordinator_counted_again_stays_counted(
-    restricting: _Restricting,
+@pytest.mark.parametrize("cause", ["Annotation", "the arrival check", "the arrival check, copied"])
+def test_an_answer_that_a_coordinator_counted_stays_counted_once_the_field_is_judged_again(
+    restricting: _Restricting, cause: str
 ) -> None:
-    # CE-7, D-900: judging the field again at its next answer leaves the coordinator's act.
+    # The history hands an answer that the arrival check refused only once the decision counts it.
+    # A copy states the decision, which its readers may not hold (CE-7, D-900).
     records = restricting.answer_apart()
     restricting.restrict()
-    restricting.world.arrive(*records)
-    with restricting.world.own.transaction() as connection:
-        connection.execute(
-            "UPDATE answer SET counted = 1, not_counted_reason = NULL, counted_later_at = ?",
-            (to_column(stamp_at(9)),),
+    (answer,) = [
+        each
+        for each in records
+        if each.body.get("field") == str(restricting.scene.listed) and each.type == ANSWER
+    ]
+    body = {"records": [str(answer.identifier)], "choice": "Count", "folder": "SharedFolder"}
+    decision = sample_record(record_type=LATE_ACTS_DECISION).model_copy(update={"body": body})
+    if cause == "Annotation":
+        restricting.world.arrive(*records, decision)
+    elif cause == "the arrival check":
+        restricting.world.arrive(decision, *records)
+    else:
+        restricting.world.arrive(
+            *(each.model_copy(update={"counted_by_decision": True}) for each in records)
         )
+    counted = restricting.verdicts()
     ((field,),) = restricting.world.rows(
         "SELECT id FROM field_of_a_sequence WHERE field = ?", str(restricting.scene.listed)
     )
 
     with restricting.world.own.transaction() as connection:
         refuse_restricted_answers(
-            connection,
-            restricting.world.people,
-            FieldOfASequenceId(uuid.UUID(str(field))),
+            connection, restricting.world.people, FieldOfASequenceId(uuid.UUID(str(field)))
         )
 
-    assert restricting.verdicts() == [(1, None)]
+    assert (counted, restricting.verdicts()) == ([(1, None)], [(1, None)])
