@@ -139,10 +139,11 @@ def build_deployment(entries: Collection[Entry], utc_offset: dt.timedelta) -> En
     return EntryDeployment(camera_label=labels.pop(), start=start, end=end, visits=visits)
 
 
-def shown_deployment(
+def shown_deployment(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One input per fact that places a visit.
     ordered: Sequence[Entry],
     utc_offset: dt.timedelta,
     *,
+    label: str,
     end: dt.datetime | None,
     start: dt.datetime | None = None,
     worked: dt.datetime | None = None,
@@ -157,11 +158,15 @@ def shown_deployment(
     preview and confirm_import give a period without work the same start (D-664, D-666).
 
     Args:
-        ordered: One camera's entries of the deployment, in the order of their visits.
+        ordered: One camera's entries of the deployment, in the order of their visits. A
+            deployment that a swap starts may hold none yet.
         utc_offset: The deployment's offset from UTC.
+        label: The camera of the deployment, which a swap or her resolution may give entries
+            that name another one.
         end: The moment of the visit that ends it; None while it runs.
-        start: The start of the recorded deployment that these visits continue; None when they
-            continue none.
+        start: The moment that opens the deployment before its first visit: the swap that
+            brings its camera, or the start of the recorded deployment that these visits
+            continue; None when the first visit opens it.
         worked: The last moment that the register knows the camera worked before these visits;
             None when only the start counts.
 
@@ -185,9 +190,7 @@ def shown_deployment(
         )
         for n, (moment, entry) in enumerate(pairs)
     )
-    return EntryDeployment(
-        camera_label=ordered[0].camera_label, start=begun, end=end, visits=visits
-    )
+    return EntryDeployment(camera_label=label, start=begun, end=end, visits=visits)
 
 
 def _last_working(start: dt.datetime, earlier: Sequence[tuple[dt.datetime, Entry]]) -> dt.datetime:

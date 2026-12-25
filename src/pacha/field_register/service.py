@@ -108,9 +108,11 @@ from pacha.field_register.errors import (
 )
 from pacha.field_register.import_doubts import (
     EntryDoubt,
+    Naming,
     Place,
     RecordedRun,
     ShownDeployment,
+    SwappedIn,
     WalkPlaces,
     entry_doubt_id,
     held_only,
@@ -135,6 +137,15 @@ from pacha.field_register.imports import (
     doubt_id,
     rebuilt_period,
     visit_doubt_id,
+)
+from pacha.field_register.named_cameras import (
+    CameraLabels,
+    Walked,
+    carry_over,
+    date_the_earlier,
+    naming_of,
+    refuse_split_swaps,
+    refuse_unresolved,
 )
 from pacha.field_register.ports import RegisterPorts
 from pacha.field_register.reactions import worked_without_data
@@ -710,8 +721,14 @@ class FieldRegister:
         nothing, when a precondition breaks.
 
         Preconditions:
+            P2: Every camera that a resolution names exists and is not deleted (UC-13 V9.3).
             P3: Every doubt of a confirmed deployment has a resolution she chose, because PACHA
                 never fixes a visit silently (UC-13 V9.3, UC-13 E14, D-652).
+
+        A resolution that names a camera moves visits between deployments, so the command walks
+        the entries again with her cameras and records what that walk builds (named_cameras).
+        A swap that brings a camera ends one deployment and starts another at its station, as
+        add_visit_by_hand records it (D-613, D-649); she confirms both or neither.
 
         Postconditions:
             Q1: If the camera is new to PACHA: a new camera exists for each camera that the
@@ -832,24 +849,20 @@ class FieldRegister:
         Raises:
             EntryAlreadyRegistered: An entry of a confirmed deployment is already registered (UC-13
                 E11, D-647, D-654).
-            ValueError: A confirmed deployment is none of the preview's, which P2 forbids; one of
-                its doubts has no resolution, which P3 forbids; or a resolution asks for what
-                PACHA cannot record, such as a camera named for a swap (row FRC-3).
+            ValueError: A confirmed deployment is none of the preview's, or a resolution names a
+                deleted camera, which P2 forbids. One of its doubts has no resolution, which P3
+                forbids, or its resolution does not fit the doubt's case (row FRC-3). She
+                confirmed one side of a swap, or her cameras give a doubt that the preview did
+                not show (rows FRN-1 to FRN-7).
+            shared_kernel.errors.UnknownIdentifierError: A resolution names a camera that the
+                register lacks (P2).
         """
         organisation = self._ports.organisations.current()
         request = confirmation.request
-        walk = self._walk(request)
-        confirmed = [s for s in walk.shown if s.planned.id in confirmation.confirmed_deployments]
+        walk, confirmation = self._resolved_walk(confirmation)
+        confirmed = _confirmed_of(walk, confirmation)
         with self._own.bound():
-            self._refuse_registered_entries(
-                {v.entry.id for s in confirmed for v in s.planned.built.visits}
-            )
-            views = {
-                view.built_deployment: view
-                for view in self._preview(walk.offered(), request.utc_offset).deployments
-            }
-            _refuse_unshown(confirmation.confirmed_deployments, views)
-            _refuse_unresolved([views[s.planned.id] for s in confirmed], confirmation)
+            views = self._walked(walk, request.utc_offset).views
             found = self._import_reads(confirmed, confirmation)
         act = _ImportAct(
             organisation=organisation,
@@ -7189,10 +7202,19 @@ class FieldRegister:
         that cuts a run of registered entries names the recorded deployment that holds them.
         """
         entries = self._ports.epicollect.read_entries(request)
+        return self._walk_entries(entries, request.utc_offset, Naming())
+
+    def _walk_entries(
+        self, entries: list[Entry], utc_offset: dt.timedelta, naming: Naming
+    ) -> "_Walk":
+        """Build the deployments of entries read, with the cameras that her resolutions name.
+
+        Steps that call it: _walk, and confirm_import again when a resolution names a camera.
+        """
         with self._own.bound():
             registered = self._find_entries({e.id for e in entries})
             holders = _holders(registered)
-            cameras = {e.camera_label: self._camera_for_label(e.camera_label) for e in entries}
+            cameras = {label: self._camera_for_label(label) for label in naming.labels_of(entries)}
             running = _open_deployments({c.id for c in cameras.values() if c is not None})
             stations = [entity_of(Station, row) for row in StationRow.select()]
             codes = {station.id: station.code for station in stations}
@@ -7207,24 +7229,97 @@ class FieldRegister:
                 for label, camera in cameras.items()
                 if camera is not None and (d := running.get(camera.id)) is not None
             }
-            places = WalkPlaces(stations=stations, limits=STATION_JOIN_DEFAULTS)
-        shown = walk_import(entries, request.utc_offset, places, recorded)
         held = frozenset(entry.identifier for entry in registered)
+        places = WalkPlaces(stations=stations, limits=STATION_JOIN_DEFAULTS)
+        shown = walk_import(entries, utc_offset, places, recorded, held=held, naming=naming)
         return _Walk(
+            entries=entries,
+            cameras={label: c.id for label, c in cameras.items() if c is not None},
             shown=_held_cuts(shown, held, holders, {r.deployment for r in recorded.values()}),
             held=held,
             stations=tuple(stations),
             recorded=tuple(recorded.values()),
         )
 
+    def _resolved_walk(
+        self, confirmation: ImportConfirmation
+    ) -> tuple["_Walk", ImportConfirmation]:
+        """Give the walk that her confirmation records, with the confirmation that fits it.
+
+        The first walk is the one that the preview showed. When a resolution names a camera,
+        the entries are walked again with her cameras, and her confirmation moves to what that
+        walk builds. Steps that call it: confirm_import 3.
+
+        Raises:
+            ValueError: A confirmed entry is registered already, or the confirmation does not
+                fit what the preview showed or what her cameras build.
+            UnknownIdentifierError: A resolution names a camera that the register lacks.
+        """
+        request = confirmation.request
+        walk = self._walk(request)
+        confirmed = _confirmed_of(walk, confirmation)
+        with self._own.bound():
+            self._refuse_registered_entries(
+                {v.entry.id for s in confirmed for v in s.planned.built.visits}
+            )
+            before = self._walked(walk, request.utc_offset)
+            _refuse_unshown(confirmation.confirmed_deployments, before.views)
+            refuse_unresolved([before.views[s.planned.id] for s in confirmed], confirmation)
+            refuse_split_swaps(before.shown, confirmation.confirmed_deployments)
+            confirmation = date_the_earlier(before, confirmation)
+            naming = naming_of(before, confirmation, self._camera_labels(walk, confirmation))
+        if naming == Naming():
+            return walk, confirmation
+        # Her cameras move visits between deployments, so the walk builds them again. The entries
+        # of the deployments that carry_over confirms are those checked above.
+        walk = self._walk_entries(walk.entries, request.utc_offset, naming)
+        with self._own.bound():
+            after = self._walked(walk, request.utc_offset)
+            return walk, carry_over(confirmation, before, after)
+
+    def _walked(self, walk: "_Walk", utc_offset: dt.timedelta) -> Walked:
+        """Give the offered deployments of a walk with the preview of each.
+
+        Steps that call it: confirm_import 3.
+        """
+        shown = walk.offered()
+        preview = self._preview(shown, utc_offset)
+        return Walked(shown=shown, views={v.built_deployment: v for v in preview.deployments})
+
+    def _camera_labels(self, walk: "_Walk", confirmation: ImportConfirmation) -> CameraLabels:
+        """Give the label under which the walk follows each camera that a resolution names.
+
+        A camera that the import already follows keeps its label, so a visit that she moves to
+        it joins its deployments. Steps that call it: confirm_import 8.
+
+        Raises:
+            ValueError: A resolution names a deleted camera, which takes no new work (D-228).
+            UnknownIdentifierError: A resolution names a camera that the register lacks.
+        """
+        known = dict(walk.cameras)
+        for correction in confirmation.grouping_corrections:
+            if correction.kind is GroupingKind.CAMERA and correction.camera is not None:
+                known[correction.typed_label] = correction.camera
+        named: dict[CameraId, str] = {}
+        for resolution in confirmation.doubt_resolutions:
+            if resolution.camera is None:
+                continue
+            camera = self._find_camera(resolution.camera)
+            if camera.deleted_at is not None:
+                message = f"the camera {camera.identifier} is deleted: name another one"
+                raise ValueError(message)
+            labels = sorted(label for label, found in known.items() if found == camera.id)
+            named[camera.id] = labels[0] if labels else camera.identifier
+        return CameraLabels(named=named, known=known)
+
     def _preview(self, shown: list[ShownDeployment], utc_offset: dt.timedelta) -> ImportPreview:
         """Show the planned deployments with their visits, doubts and groupings (D-647, D-652).
 
         Steps that call it: get_import_preview 4 and list_import_doubts 2.
         """
-        plan = [s.planned for s in shown]
         cameras = {
-            label: self._camera_for_label(label) for label in {b.built.camera_label for b in plan}
+            label: self._camera_for_label(label)
+            for label in {s.planned.built.camera_label for s in shown}
         }
         listed = [entity_of(Station, row) for row in StationRow.select()]
         # A recorded deployment that the visits continue stands at its own station, wherever
@@ -7241,6 +7336,13 @@ class FieldRegister:
                 else StationJoin(station=one.recorded.station, far_from_name=False)
             )
             for one in shown
+            if one.follows is None
+        }
+        places = _with_swapped_in(shown, places)
+        brought = {
+            one.follows.entry: _camera_id_of(one.planned.built.camera_label, cameras)
+            for one in shown
+            if one.follows is not None
         }
         recorded = _open_deployments({c.id for c in cameras.values() if c is not None})
         deployments = []
@@ -7252,12 +7354,11 @@ class FieldRegister:
             # A first visit of another action continues or ends the recorded deployment, which
             # then carries its own doubts (import_doubts.walk_import).
             running = None if camera is None else recorded.get(camera.id)
-            opens = planned.built.visits[0].entry.action is VisitAction.PLACEMENT
             if running is not None and (
                 one.recorded is not None or running.period.start < planned.built.start
             ):
                 del recorded[running.camera]
-                if not opens:
+                if not one.opens_afresh:
                     running = None
             else:
                 running = None
@@ -7268,12 +7369,13 @@ class FieldRegister:
                     camera=camera,
                     running=running,
                     station_doubt=_far_station_doubt(planned, places[planned.id]),
+                    brought=brought,
                 )
             )
         return ImportPreview(
             deployments=tuple(deployments),
             cameras=_camera_groupings(cameras),
-            stations=_station_groupings(plan, places),
+            stations=_station_groupings([s.planned for s in shown if s.follows is None], places),
             # Entry carries no answer on the cards, so the preview groups none (QFR4-3).
             cards=(),
         )
@@ -8424,7 +8526,8 @@ def _entry_records(
     if off and entry.action in _FINDS_OFF:
         period = Interval(visit.last_working, visit.moment)
         found.append(PeriodWithoutWork.create(period, deployment, found_at=new_visit))
-    if entry.action is VisitAction.RETRIEVAL:
+    # A swap takes the camera out as a retrieval does (D-649).
+    if entry.action in _RETRIEVES:
         day = local_date(visit.moment, deployment.utc_offset)
         found.append(
             CameraEvent.create(_entry_retrieval_kind(off=off), day, camera, visit=new_visit)
@@ -8502,12 +8605,16 @@ class _Walk:
     """Every deployment that an import's entries describe, with what the walk read to build them.
 
     Attributes:
+        entries: The entries that Epicollect gave for the import.
+        cameras: The register's camera of each label of the entries that names one.
         shown: The deployments of ``import_doubts.walk_import``, in its order.
         held: The Epicollect identifiers of the entries that the register holds already.
         stations: The listed stations that placed each entry.
         recorded: The Active deployment of each camera that the walk could continue.
     """
 
+    entries: list[Entry]
+    cameras: Mapping[str, CameraId]
     shown: list[ShownDeployment]
     held: frozenset[str]
     stations: tuple[Station, ...]
@@ -8610,21 +8717,32 @@ def _held_cuts(
     ]
 
 
-# The doubts that she resolves by naming a camera, which the import of named cameras records
-# (task FR-NAMED, D-1114). Until then a deployment that carries one is refused (row FRC-3).
-_NAMED_CAMERA_DOUBTS: Final = frozenset(
-    {
-        DoubtKind.SWAP_WITHOUT_CAMERA_BROUGHT,
-        DoubtKind.SAME_CAMERA_AT_TWO_PLACES,
-        DoubtKind.ENTRY_WITHOUT_CAMERA_LABEL,
-    }
-)
-# The doubts that only their fix lets PACHA record as shown: the resolution carries no start
-# for a deployment without its placement, and a visit kept out of the camera's open deployment
-# goes to another camera (UC-13 E14.1, row FRC-3).
-_FIX_ONLY_DOUBTS: Final = frozenset(
-    {DoubtKind.PLACEMENT_NOT_IN_REGISTER, DoubtKind.VISIT_WITHOUT_DEPLOYMENT}
-)
+def _with_swapped_in(
+    shown: Sequence[ShownDeployment], places: Mapping[DeploymentId, StationJoin]
+) -> dict[DeploymentId, StationJoin]:
+    """Add the station of each deployment that a swap starts: that of the one the swap ends.
+
+    Such a deployment stands where the camera taken out stood (D-613). It proposes no grouping
+    of its own, so the preview flags no name of it.
+    """
+    joined = dict(places)
+    # A chain of swaps places each deployment after the one that it follows.
+    for one in sorted(shown, key=lambda s: s.planned.built.start):
+        if one.follows is not None:
+            station = joined[one.follows.deployment].station
+            joined[one.planned.id] = StationJoin(station=station, far_from_name=False)
+    return joined
+
+
+def _confirmed_of(walk: _Walk, confirmation: ImportConfirmation) -> list[ShownDeployment]:
+    """Give the deployments of the walk that she confirmed, in the walk's order."""
+    return [s for s in walk.shown if s.planned.id in confirmation.confirmed_deployments]
+
+
+def _camera_id_of(label: str, cameras: Mapping[str, Camera | None]) -> CameraId:
+    """Give the identifier of a label's camera, or the one that a new camera takes."""
+    camera = cameras[label]
+    return planned_camera_id(label) if camera is None else camera.id
 
 
 def _refuse_unshown(
@@ -8643,30 +8761,14 @@ def _refuse_unshown(
         raise ValueError(message)
 
 
-def _refuse_unresolved(views: Sequence[BuiltDeployment], confirmation: ImportConfirmation) -> None:
-    """Refuse a confirmation that leaves a doubt without the resolution PACHA can record (P3).
+def _build_order(shown: ShownDeployment) -> tuple[dt.datetime, bool]:
+    """Order deployments so that each comes after the one that a move or a swap ends.
 
-    PACHA never fixes a visit silently, so every doubt that the preview shows in a confirmed
-    deployment needs her resolution (UC-13 E14, D-652). A resolution that names a camera, and
-    a refused fix of a doubt that only its fix records, stay refused until task FR-NAMED.
-
-    Raises:
-        ValueError: A doubt has no resolution, or its resolution is one that PACHA cannot record.
+    A move or a swap ends a deployment that started before it, so the order of the starts puts
+    the ended one first. A swap that no placement opens starts both at one moment, and there the
+    one that the swap starts comes last.
     """
-    resolutions = {r.doubt: r for r in confirmation.doubt_resolutions}
-    for view in views:
-        for doubt in view.doubts:
-            named = f"the doubt {doubt.doubt} ({doubt.kind.value}) of {view.built_deployment}"
-            resolution = resolutions.get(doubt.doubt)
-            if resolution is None:
-                message = f"{named} has no resolution, and PACHA fixes no visit silently"
-                raise ValueError(message)
-            if doubt.kind in _NAMED_CAMERA_DOUBTS or resolution.camera is not None:
-                message = f"{named} waits for a camera that she names, which PACHA records later"
-                raise ValueError(message)
-            if doubt.kind in _FIX_ONLY_DOUBTS and not resolution.accepted_fix:
-                message = f"{named} can be recorded only with its proposed fix"
-                raise ValueError(message)
+    return shown.planned.built.start, shown.follows is not None
 
 
 def _station_keys(
@@ -8677,7 +8779,8 @@ def _station_keys(
     Each deployment stands where the walk places it (UC-13 V9.2), unless her correction of its
     typed name names another station. Her resolution decides a deployment whose far point
     carries a doubt. A move within 30 m keeps the station of the deployment it cuts, and so does
-    a move whose fix she refuses (UC-13 E14.1). The walk puts each cut deployment first.
+    a move whose fix she refuses (UC-13 E14.1). A deployment that a swap starts takes the
+    station of the one the swap ends (D-613).
 
     Args:
         walk: The deployments of the import.
@@ -8690,7 +8793,13 @@ def _station_keys(
     accepted = {r.doubt for r in confirmation.doubt_resolutions if r.accepted_fix}
     keys: dict[DeploymentId, _StationKey] = {r.deployment: r.station for r in walk.recorded}
     places: dict[DeploymentId, Place] = {r.deployment: r.station for r in walk.recorded}
-    for shown in walk.shown:
+    # The deployment that a move or a swap ends must have its station before the one it starts,
+    # whatever the order of the cameras' labels.
+    for shown in sorted(walk.shown, key=_build_order):
+        if shown.follows is not None:
+            keys[shown.planned.id] = keys[shown.follows.deployment]
+            places[shown.planned.id] = places[shown.follows.deployment]
+            continue
         view = views.get(shown.planned.id)
         fixed = {d.kind: d.doubt in accepted for d in view.doubts} if view else {}
         corrected = _station_correction(
@@ -8802,6 +8911,7 @@ class _ImportLists:
         open_deployments: The Active deployment of each camera that no deployment of the act
             has met yet.
         taken: The codes of the live deployments and of those that the act creates (I-81).
+        made: The visit that each entry became, with its deployment, by the entry's identifier.
     """
 
     cameras: dict[str, Camera]
@@ -8810,6 +8920,7 @@ class _ImportLists:
     purposes: dict[str, Purpose]
     open_deployments: dict[CameraId, _OpenDeployment]
     taken: set[str]
+    made: dict[str, tuple[Deployment, Visit]] = dataclasses.field(default_factory=dict)
 
     @classmethod
     def of(cls, found: _ImportFound) -> "_ImportLists":
@@ -8867,7 +8978,8 @@ class _ImportAct:
         """
         created: list[Entity] = list(self.found.corrected)
         lists = _ImportLists.of(self.found)
-        for shown in confirmed:
+        # The deployment that a swap ends comes before the one it starts, which links to it.
+        for shown in sorted(confirmed, key=_build_order):
             created += self._new_named(shown.planned, lists)
             camera = lists.cameras[shown.planned.built.camera_label]
             running = lists.open_deployments.pop(camera.id, None)
@@ -8901,7 +9013,7 @@ class _ImportAct:
         deployment = running.deployment
         if shown.cuts == deployment.id:
             return [_relocated(deployment, shown.planned.built.start)], None
-        if shown.planned.built.visits[0].entry.action is not VisitAction.PLACEMENT:
+        if not shown.opens_afresh:
             # The preview shows no doubt of the running deployment here, so the act ends nothing,
             # and I-06 refuses an overlap that the deployment would leave (_refuse_overlaps).
             return [], None
@@ -8932,11 +9044,7 @@ class _ImportAct:
             )
             raise ValueError(message)
         planned, deployment = shown.planned, running.deployment
-        records = [
-            record
-            for visit in planned.built.visits
-            for record in self._visit_records(visit, deployment, camera, lists.purposes)
-        ]
+        records = self._all_visit_records(planned, deployment, camera, lists)
         ended = self._ending(planned, deployment, records, running.last_confirmed)
         return records if ended is None else [ended, *records]
 
@@ -8978,6 +9086,22 @@ class _ImportAct:
         lists.stations[key] = station
         lists.station_codes.add(code)
         return station, [station]
+
+    def _all_visit_records(
+        self,
+        planned: PlannedDeployment,
+        deployment: Deployment,
+        camera: Camera,
+        lists: _ImportLists,
+    ) -> list[Entity]:
+        """Create the records of a deployment's visits, noting the visit of each entry."""
+        records: list[Entity] = []
+        for visit in planned.built.visits:
+            found = self._visit_records(visit, deployment, camera, lists.purposes)
+            new_visit = next(r for r in found if isinstance(r, Visit))
+            lists.made[visit.entry.identifier] = (deployment, new_visit)
+            records += found
+        return records
 
     def _visit_records(
         self,
@@ -9035,12 +9159,16 @@ class _ImportAct:
         built = planned.built
         if built.end is not None:
             events = [e for e in records if isinstance(e, CameraEvent) and e.visit is not None]
-            # The walk lets only the last visit retrieve the camera, so one event at most has a
-            # visit; a deployment that ends without one ends at the next deployment's move.
-            if events:
-                (event,) = events
-                return _retrieved(deployment, built.end, event)
-            return _relocated(deployment, built.end)
+            # The walk lets only the last visit retrieve or swap the camera, so one event at
+            # most has a visit; a deployment that ends without one ends at the next
+            # deployment's move.
+            if not events:
+                return _relocated(deployment, built.end)
+            (event,) = events
+            ended = _retrieved(deployment, built.end, event)
+            if built.visits[-1].entry.action is VisitAction.SWAP:
+                return dataclasses.replace(ended, end_cause=_END_CAUSE[VisitAction.SWAP])
+            return ended
         if planned.missing_retrieval:
             doubt = doubt_id(DoubtKind.MISSING_RETRIEVAL, planned.id)
             return _ended_on(deployment, self._end_of(doubt, last_confirmed))
@@ -9077,12 +9205,10 @@ class _ImportAct:
         camera = lists.cameras[built.camera_label]
         station, created = self._station(shown, lists)
         deployment = self._started(built.start, camera, station, lists)
-        records = [
-            record
-            for visit in built.visits
-            for record in self._visit_records(visit, deployment, camera, lists.purposes)
-        ]
-        if built.visits[0].entry.action is VisitAction.RELOCATION:
+        if shown.follows is not None:
+            deployment = self._swapped_in(shown.follows, deployment, lists)
+        records = self._all_visit_records(planned, deployment, camera, lists)
+        if built.visits and built.visits[0].entry.action is VisitAction.RELOCATION:
             moving = next(record for record in records if isinstance(record, Visit))
             deployment = dataclasses.replace(deployment, starting_visit=moving.id)
         ended = self._ending(planned, deployment, records, None)
@@ -9091,6 +9217,20 @@ class _ImportAct:
             doubt = doubt_id(DoubtKind.MISSING_RETRIEVAL, planned.id)
             ended = _ended_on(deployment, self._end_of(doubt, None))
         return [*created, ended or deployment, *records]
+
+    def _swapped_in(
+        self, follows: SwappedIn, deployment: Deployment, lists: _ImportLists
+    ) -> Deployment:
+        """Link a deployment that a swap starts to the one it ends and to the swap visit.
+
+        It follows the old one in the station's group, takes its offset, and starts at the
+        swap visit (D-613, D-649). Its surveys stay those of her request, as for every
+        deployment of an import (D-785).
+        """
+        ended, swap = lists.made[follows.entry]
+        return dataclasses.replace(
+            deployment, utc_offset=ended.utc_offset, previous=ended.id, starting_visit=swap.id
+        )
 
 
 def _refuse_overlaps(recorded: Mapping[CameraId, list[Deployment]], created: list[Entity]) -> None:
@@ -9251,13 +9391,14 @@ def _answer_records(entry: Entry, visit: Visit) -> list[Entity]:
     return records
 
 
-def _built_view(
+def _built_view(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One input per part of the view.
     shown: ShownDeployment,
     utc_offset: dt.timedelta,
     *,
     camera: Camera | None,
     running: Deployment | None,
     station_doubt: ImportDoubt | None,
+    brought: Mapping[str, CameraId],
 ) -> BuiltDeployment:
     """Show one planned deployment with its visits and doubts (UC-13 V9.2, E14.1, D-652)."""
     planned = shown.planned
@@ -9290,7 +9431,10 @@ def _built_view(
         station_label=planned.station_label,
         start=planned.built.start,
         end=planned.built.end,
-        visits=tuple(_entry_view(visit, camera_id, utc_offset) for visit in planned.built.visits),
+        visits=tuple(
+            _entry_view(visit, camera_id, utc_offset, brought.get(visit.entry.identifier))
+            for visit in planned.built.visits
+        ),
         doubts=tuple(doubts),
     )
 
@@ -9371,7 +9515,9 @@ _ENTRY_DOUBT_TEXTS: Final[Mapping[DoubtKind, tuple[str, str]]] = MappingProxyTyp
 )
 
 
-def _entry_view(visit: EntryVisit, camera: CameraId, utc_offset: dt.timedelta) -> VisitView:
+def _entry_view(
+    visit: EntryVisit, camera: CameraId, utc_offset: dt.timedelta, brought: CameraId | None
+) -> VisitView:
     """Show a visit that an entry would create, under the identifier the entry gives it."""
     entry = visit.entry
     return VisitView(
@@ -9384,7 +9530,7 @@ def _entry_view(visit: EntryVisit, camera: CameraId, utc_offset: dt.timedelta) -
         camera_time_before_correction=_placed(entry.camera_time_before_correction, utc_offset),
         cards_out=frozenset(),
         cards_in=frozenset(),
-        camera_brought=None,
+        camera_brought=brought,
         added_by_hand=False,
         no_longer_in_epicollect=False,
         answers=tuple(

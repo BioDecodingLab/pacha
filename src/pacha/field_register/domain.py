@@ -190,6 +190,8 @@ class Entry:
         kept_answers: The answers that no mapped question reads, kept as written (D-650).
         control_photos: The names of the control photos that the entry holds (D-1036, D-1086).
         team_names: The names of the field team, which only coordinators read (D-874).
+        camera_brought: The camera that a swap brings, read by its owner and number like
+            camera_label; None for any other action and when the entry names none (D-650).
     """
 
     identifier: str
@@ -209,6 +211,7 @@ class Entry:
     kept_answers: tuple[WrittenAnswer, ...] = ()
     control_photos: tuple[str, ...] = ()
     team_names: tuple[str, ...] = ()
+    camera_brought: str | None = None
 
     @property
     def id(self) -> EpicollectEntryId:

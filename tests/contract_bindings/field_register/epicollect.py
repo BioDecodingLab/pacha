@@ -89,10 +89,11 @@ def visit_entry(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One k
     station: str = "ST41",
     camera_on: bool | None = True,
     rich: bool = False,
+    brought: str | None = None,
 ) -> Entry:
     """Give an invented entry; a rich one answers every optional question of the form."""
     plain = entry(number + 7000, action, typed, camera_on=camera_on, camera_label=camera)
-    found = dataclasses.replace(plain, station_name=station)
+    found = dataclasses.replace(plain, station_name=station, camera_brought=brought)
     if not rich:
         return found
     return dataclasses.replace(
