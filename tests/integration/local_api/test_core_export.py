@@ -21,6 +21,7 @@ from uuid import UUID
 import keyring
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import TypeAdapter
 
 from pacha.desktop_shell import store
 from pacha.desktop_shell.domain import BackgroundTask
@@ -37,6 +38,7 @@ from pacha.publication import service
 from pacha.publication.destination import FolderDestination
 from pacha.publication.records import RecordType
 from pacha.publication.staging import FileCopy
+from pacha.shared_kernel.dtos import BackgroundTask as ListedTask
 from pacha.shared_kernel.dtos import ExportRequest
 from pacha.shared_kernel.enumerations import (
     EvidenceLevel,
@@ -117,15 +119,32 @@ def _the_task(files: ModuleFiles) -> BackgroundTask:
     return task
 
 
-def _wait_for(files: ModuleFiles, reached: Callable[[BackgroundTask], bool]) -> BackgroundTask:
-    """Read the export's task until it reaches a state that the test waits for."""
+def _listed_task(client: TestClient) -> ListedTask:
+    """Ask the running core for the one task that it lists, which is the export."""
+    answer = client.post(
+        "/desktop_shell/list_background_tasks",
+        json={"member": str(SEASON_COORDINATOR)},
+        headers=HEADERS,
+    )
+    (task,) = TypeAdapter(list[ListedTask]).validate_json(answer.content)
+    return task
+
+
+def _wait_for(client: TestClient, reached: Callable[[ListedTask], bool]) -> ListedTask:
+    """Ask the running core for the export's task until it is where the test waits for it.
+
+    The wait never reads the shell's file. The core's step for a copied file commits the unit there
+    first and tells the export of a cancel after that, so a test that read the file could go on
+    between the two. The core's thread runs one step or call at a time, so its answer shows the
+    unit only once the whole step has run (D-1057, D-1119).
+    """
     waiting = threading.Event()
     for _ in range(int(_PATIENCE / 0.05)):
-        task = _the_task(files)
+        task = _listed_task(client)
         if reached(task):
             return task
         waiting.wait(0.05)
-    message = f"the export's task did not get where the test waits: {_the_task(files)}"
+    message = f"the export's task did not get where the test waits: {_listed_task(client)}"
     raise AssertionError(message)
 
 
@@ -142,7 +161,7 @@ def _export(
     with _running_core(files) as client:
         status = _post_export(client, request)
         # The call answers once the export is listed, and the export goes on apart (D-1059).
-        _wait_for(files, lambda task: task.state in _ENDED)
+        _wait_for(client, lambda task: task.state in _ENDED)
     return status, _waiting_records(files)
 
 
@@ -264,23 +283,16 @@ def test_a_cancel_reaches_an_export_that_runs_and_stops_it_whole(
             ).status_code
             stopping = _the_task(files)
             # The export learns of the cancel when the core runs the report of its first file, and
-            # it stops at the next file, so the test lets the files through one at a time.
+            # it stops at the next file. The test therefore lets the second file through only once
+            # the core has answered that the first one is done.
             gate.let_one_through()
-            _wait_for(files, lambda task: task.progress.units_done >= 1)
-            # The report's row shows in the file before the report ends, and only its end tells
-            # the export of the cancel. The core's thread runs one thing at a time, so its answer
-            # to a further call comes after that end.
-            listed = client.post(
-                "/desktop_shell/list_background_tasks",
-                json={"member": str(SEASON_COORDINATOR)},
-                headers=HEADERS,
-            ).status_code
+            _wait_for(client, lambda task: (task.units_done or 0) >= 1)
             gate.let_one_through()
-            ended = _wait_for(files, lambda task: task.state in _ENDED)
+            ended = _wait_for(client, lambda task: task.state in _ENDED)
         finally:
             gate.open_for_good()
 
-    assert (posted, cancelled, listed) == (204, 204, 200)
+    assert (posted, cancelled) == (204, 204)
     assert (running.state, stopping.state) == (TaskState.RUNNING, TaskState.STOPPING)
     assert (ended.state, ended.failure) == (TaskState.CANCELLED, None)
     assert not destination.exists() or not any(destination.iterdir())
