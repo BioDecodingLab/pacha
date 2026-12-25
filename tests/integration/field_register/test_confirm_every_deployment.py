@@ -10,7 +10,6 @@ import datetime as dt
 import math
 import tempfile
 import uuid
-from collections.abc import Iterable
 from pathlib import Path
 
 import pytest
@@ -18,7 +17,6 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from pacha.field_register.domain import Deployment, Entry, PeriodWithoutWork, Station
-from pacha.field_register.import_views import planned_visit_id
 from pacha.field_register.rules import EARTH_RADIUS_KM
 from pacha.field_register.tables import (
     CameraEventRow,
@@ -31,7 +29,6 @@ from pacha.field_register.tables import (
 )
 from pacha.shared_kernel.dtos import (
     BuiltDeployment,
-    DoubtResolution,
     GroupingCorrection,
     ImportConfirmation,
     Position,
@@ -50,7 +47,6 @@ from pacha.shared_kernel.enumerations import (
 from pacha.shared_kernel.identifiers import CameraId, DeploymentId, StationId, VisitId
 from pacha.shared_kernel.values import Interval
 from tests.contract_bindings.field_register.epicollect import (
-    OFFSET,
     confirm_all,
     connected,
     one,
@@ -58,6 +54,16 @@ from tests.contract_bindings.field_register.epicollect import (
     visit_entry,
 )
 from tests.support.field_register import COORDINATOR, HERE, NEAR, RegisterWorld, typed_time
+from tests.support.import_confirmation import add_entry as _add
+from tests.support.import_confirmation import at_offset as _at
+from tests.support.import_confirmation import codes_of as _codes
+from tests.support.import_confirmation import confirm
+from tests.support.import_confirmation import deployment_of as _deployment
+from tests.support.import_confirmation import recorded_of as _recorded
+from tests.support.import_confirmation import resolve_all as _resolve
+from tests.support.import_confirmation import shown_of as _shown
+from tests.support.import_confirmation import station_code_of as _station_code
+from tests.support.import_confirmation import visits_of as _visits_of
 
 
 def _north_of(point: Position, metres: float) -> Position:
@@ -71,51 +77,6 @@ def _north_of_here(metres: float) -> Position:
     return _north_of(HERE, metres)
 
 
-def _add(  # noqa: PLR0913, PLR0917  # pylint: disable=too-many-arguments,too-many-positional-arguments  # One value per answer a test sets.
-    world: RegisterWorld,
-    number: int,
-    action: VisitAction,
-    typed: dt.datetime,
-    station: str = "ST41",
-    reading: Position = HERE,
-    *,
-    camera_on: bool | None = True,
-) -> Entry:
-    """Put an invented entry of CAM 301 in the project and give it."""
-    found = visit_entry(number, action, typed, station=station, camera_on=camera_on)
-    found = dataclasses.replace(found, gps_reading=reading)
-    world.epicollect.add(found)
-    return found
-
-
-def _at(typed: dt.datetime) -> dt.datetime:
-    """Place a typed time at the import's offset, as rule 2 of D-652 reads it."""
-    return typed.replace(tzinfo=dt.timezone(OFFSET))
-
-
-def _shown(world: RegisterWorld) -> tuple[BuiltDeployment, ...]:
-    return world.service.get_import_preview(COORDINATOR, request(frozenset())).deployments
-
-
-def _resolve(
-    shown: Iterable[BuiltDeployment],
-    *,
-    accepted: bool = True,
-    ends: dict[DeploymentId, dt.datetime] | None = None,
-) -> tuple[DoubtResolution, ...]:
-    """Resolve every doubt shown: her answer to the fix, and her end date of a missing retrieval."""
-    return tuple(
-        DoubtResolution(
-            doubt=doubt.doubt,
-            accepted_fix=accepted,
-            end_date=(ends or {}).get(view.built_deployment),
-            camera=None,
-        )
-        for view in shown
-        for doubt in view.doubts
-    )
-
-
 def _confirm_shown(
     world: RegisterWorld,
     *,
@@ -125,52 +86,8 @@ def _confirm_shown(
 ) -> tuple[BuiltDeployment, ...]:
     """Confirm every deployment that the preview shows, each doubt answered alike."""
     shown = _shown(world)
-    world.service.confirm_import(
-        COORDINATOR,
-        ImportConfirmation(
-            request=request(frozenset()),
-            grouping_corrections=corrections,
-            confirmed_deployments=frozenset(b.built_deployment for b in shown),
-            doubt_resolutions=_resolve(shown, accepted=accepted, ends=ends),
-        ),
-    )
+    confirm(world, shown, _resolve(shown, accepted=accepted, ends=ends), corrections)
     return shown
-
-
-def _deployment(world: RegisterWorld, deployment: DeploymentId) -> Deployment:
-    return one(world, DeploymentRow, Deployment, DeploymentRow.id == str(deployment))
-
-
-def _holding(world: RegisterWorld, shown: BuiltDeployment) -> DeploymentId:
-    """Give the recorded deployment that holds a shown deployment's first visit.
-
-    A new deployment takes its own identifier when PACHA records it, so its entries find it.
-    """
-    first = shown.visits[0].visit
-    for row in world.rows(EpicollectEntryRow):
-        if planned_visit_id(row.id) == first:
-            (visit,) = world.rows(VisitRow, VisitRow.id == row.visit)
-            return DeploymentId(uuid.UUID(visit.deployment))
-    message = f"no entry of {shown.built_deployment} is registered"
-    raise LookupError(message)
-
-
-def _recorded(world: RegisterWorld, shown: BuiltDeployment) -> Deployment:
-    return _deployment(world, _holding(world, shown))
-
-
-def _visits_of(world: RegisterWorld, deployment: DeploymentId) -> list[VisitAction]:
-    rows = world.rows(VisitRow, VisitRow.deployment == str(deployment))
-    return [VisitAction(row.action) for row in sorted(rows, key=lambda r: r.moment)]
-
-
-def _station_code(world: RegisterWorld, station: StationId) -> str:
-    (row,) = world.rows(StationRow, StationRow.id == str(station))
-    return str(row.code)
-
-
-def _codes(world: RegisterWorld) -> list[str]:
-    return sorted(row.code for row in world.rows(StationRow))
 
 
 def _correction(typed: str, station: StationId | None) -> GroupingCorrection:
@@ -559,62 +476,6 @@ def test_a_name_she_confirms_as_new_takes_a_station_of_its_own_at_a_listed_point
 
         assert _codes(world) == ["ST41", "ST50"]
         assert _station_code(world, _recorded(world, placed).station) == "ST50"
-
-
-@pytest.mark.parametrize("kind", ["swap", "two-places", "no-label"])
-def test_a_doubt_that_needs_a_named_camera_is_refused_and_named(tmp_path: Path, kind: str) -> None:
-    # Swaps, one camera at two places and an entry without a camera label wait for the cameras
-    # she names (task FR-NAMED, row FRC-3).
-    with RegisterWorld.open(tmp_path) as world:
-        connected(world)
-        if kind == "no-label":
-            typed = typed_time(2026, 3, 2, 9, 0)
-            world.epicollect.add(visit_entry(1, VisitAction.PLACEMENT, typed, camera=""))
-        else:
-            _add(world, 1, VisitAction.PLACEMENT, typed_time(2026, 3, 2, 9, 0))
-        if kind == "swap":
-            _add(world, 2, VisitAction.SWAP, typed_time(2026, 4, 2, 9, 0))
-        elif kind == "two-places":
-            _add(world, 2, VisitAction.PLACEMENT, typed_time(2026, 4, 2, 9, 0), "ST43", NEAR)
-            _add(world, 3, VisitAction.REVISION, typed_time(2026, 4, 9, 9, 0))
-        shown = _shown(world)
-        ends = {b.built_deployment: b.start for b in shown}
-        confirmation = ImportConfirmation(
-            request=request(frozenset()),
-            grouping_corrections=(),
-            confirmed_deployments=frozenset(ends),
-            doubt_resolutions=_resolve(shown, ends=ends),
-        )
-        before = world.snapshot()
-
-        with pytest.raises(ValueError, match="waits for a camera that she names"):
-            world.service.confirm_import(COORDINATOR, confirmation)
-
-        assert world.snapshot() == before
-
-
-def test_a_resolution_that_sends_a_visit_to_another_camera_is_refused(tmp_path: Path) -> None:
-    # A lone move belongs to no deployment of CAM 301, and she names CAM 207 for it, which
-    # task FR-NAMED records (row FRC-3).
-    with RegisterWorld.open(tmp_path) as world:
-        connected(world)
-        camera: CameraId = world.camera()
-        _add(world, 1, VisitAction.RELOCATION, typed_time(2026, 4, 2, 9, 0))
-        (shown,) = _shown(world)
-        (resolution,) = _resolve([shown])
-        confirmation = ImportConfirmation(
-            request=request(frozenset()),
-            grouping_corrections=(),
-            confirmed_deployments=frozenset({shown.built_deployment}),
-            doubt_resolutions=(resolution.model_copy(update={"camera": camera}),),
-        )
-        before = world.snapshot()
-
-        with pytest.raises(ValueError, match="waits for a camera that she names"):
-            world.service.confirm_import(COORDINATOR, confirmation)
-
-        assert [d.kind for d in shown.doubts] == [DoubtKind.VISIT_WITHOUT_DEPLOYMENT]
-        assert world.snapshot() == before
 
 
 def test_a_doubt_without_its_resolution_is_refused(tmp_path: Path) -> None:

@@ -154,6 +154,23 @@ def test_a_card_answer_stays_as_written_while_no_field_of_the_entry_holds_it() -
 
 
 @pytest.mark.parametrize(
+    ("action", "brought", "kept"),
+    [
+        (VisitAction.SWAP, "CAM 302", ()),
+        (VisitAction.REVISION, None, (WrittenAnswer(question=NOTES, text="CAM 302"),)),
+    ],
+)
+def test_the_camera_brought_is_read_from_a_swap_and_kept_as_written_on_any_other_visit(
+    action: VisitAction, brought: str | None, kept: tuple[WrittenAnswer, ...]
+) -> None:
+    answers = raw_entry(entry(3, action, typed_time(2026, 1, 16, 9, 45)))
+
+    read = _read({**answers, NOTES: "CAM 302"}, (NOTES, VisitAnswerKind.CAMERA_BROUGHT))
+
+    assert (read.camera_brought, read.kept_answers) == (brought, kept)
+
+
+@pytest.mark.parametrize(
     ("answer", "name"),
     [
         ("https://five.example/api/export/media/p?type=photo&name=1f3c_9081.jpg", "1f3c_9081.jpg"),
