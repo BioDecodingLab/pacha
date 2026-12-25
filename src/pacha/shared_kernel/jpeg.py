@@ -2,9 +2,10 @@
 
 A photo from a camera holds its place in a GPS block of its EXIF tags, and EXIF and XMP live in
 segments of the JPEG file. Two modules need the same cut: Media writes the shared copy of a photo
-that carries GPS coordinates (D-881), and Publication copies each still into a package without its
-tags (UC-11 main.4). The rule lives here, once, because a module imports no other module's code
-(C14 of D-1066), and Media's shared copy and Publication's still must lose the same segments.
+that carries GPS coordinates (D-881), and Publication copies each still, and each frame of a
+Motion JPEG clip, into a package without its tags (UC-11 main.4). The rule lives here, once,
+because a module imports no other module's code (C14 of D-1066), and Media's shared copy and
+Publication's files must lose the same segments.
 """
 
 from typing import Final

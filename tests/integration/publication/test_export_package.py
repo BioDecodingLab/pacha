@@ -12,6 +12,7 @@ from collections.abc import Iterable, Iterator
 from contextlib import closing
 from pathlib import Path
 
+import av
 import pytest
 
 from pacha.desktop_shell import store
@@ -41,6 +42,7 @@ from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import SurveyId
 from pacha.shared_kernel.values import Interval
 from pacha.shared_kernel.views import AnalysisFiles
+from tests.support.clip_samples import PLACE, PLACE_TAGS, Recording, recorded_clip
 from tests.support.export_fakes import FakeDestination, ParkedApart, ScriptedWork
 from tests.support.media_samples import INVENTED_POSITION, exif, photo
 from tests.support.publication import RULE_VERSION, PublicationWorld, arrange_earlier_package
@@ -611,17 +613,26 @@ def test_the_organisations_two_choices_reach_the_files_that_leave(tmp_path: Path
         assert len(list((package / "media").iterdir())) == 3
 
 
-@pytest.mark.parametrize("allowed", [False, True])
-def test_a_clip_leaves_a_publication_only_when_the_organisation_allows_its_sound(
-    tmp_path: Path, *, allowed: bool
+@pytest.mark.parametrize(
+    ("purpose", "allowed", "has_sound"),
+    [
+        (ExportPurpose.PUBLICATION, False, False),
+        (ExportPurpose.PUBLICATION, True, True),
+        (ExportPurpose.INTERNAL, False, True),
+    ],
+    ids=["publication, sound not allowed", "publication, sound allowed", "internal"],
+)
+def test_a_clip_goes_into_a_package_with_its_sound_only_where_the_rules_allow_it(
+    tmp_path: Path, purpose: ExportPurpose, *, allowed: bool, has_sound: bool
 ) -> None:
     with PublicationWorld.open(tmp_path / "data") as world:
         world.season()
         world.arrange_export()
         cards = world.files.folder / "media" / "cards"
         cards.mkdir(parents=True)
-        (cards / "CLIP_0001.MP4").write_bytes(b"an invented clip")
-        # The first medium of the season becomes a clip; the choice of sound is the organisation's.
+        recorded = recorded_clip(Recording("mp4", tags=PLACE_TAGS))
+        (cards / "CLIP_0001.MP4").write_bytes(recorded)
+        # The first medium of the season becomes a clip that Media says holds a position.
         medium = uuid.UUID(int=1101)
         world.change(Module.MEDIA, "media", medium, kind=MediaKind.CLIP)
         world.change(
@@ -630,17 +641,23 @@ def test_a_clip_leaves_a_publication_only_when_the_organisation_allows_its_sound
             medium,
             file_name="CLIP_0001.MP4",
             store_path="cards/CLIP_0001.MP4",
+            carries_gps=True,
         )
         with closing(sqlite3.connect(world.files.path(Module.SYNCHRONISATION))) as connection:
             connection.execute('UPDATE "organisation" SET "allows_clip_sound" = ?', (int(allowed),))
             connection.commit()
-        request = world.request(purpose=ExportPurpose.PUBLICATION, media_content=MediaContent.FILES)
+        request = world.request(purpose=purpose, media_content=MediaContent.FILES)
 
         world.service.export_package(world.coordinator, request)
 
-        leaving = list((_written(world.out) / "media").iterdir()) if allowed else []
-        assert [path.read_bytes() for path in leaving] == ([b"an invented clip"] if allowed else [])
-        assert allowed or not (_written(world.out) / "media").exists()
+        package = _written(world.out)
+        leaving = package / "media" / f"{medium}.mp4"
+        with av.open(leaving) as clip:
+            assert bool(clip.streams.audio) is has_sound
+            assert "location" not in clip.metadata
+        assert PLACE.encode() not in leaving.read_bytes()
+        assert validate_package(package) == ()
+        assert (cards / "CLIP_0001.MP4").read_bytes() == recorded
 
 
 def test_the_package_credits_the_named_contributors_of_its_surveys_in_the_order_of_their_names(

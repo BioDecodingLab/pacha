@@ -32,6 +32,9 @@ Camtrap DP package from those rows. `standard.py` reads the copy of Camtrap DP
 the network, and `staging.py` builds each package in a folder of the data folder
 before anything reaches the destination.
 `places.py` rounds each station's place and hides a protected station,
-`package.py` decides which media files leave and copies them, and `gps.py` cuts
-the tags, the GPS block among them, out of a still, so that no package carries
-an exact place, a protected name or a person.
+`package.py` decides which media files leave and copies them. `gps.py` cuts the
+tags, the GPS block among them, out of a still, and `clips.py` copies a clip
+without its tags and, where the rules say so, without its sound, with
+`picture_notes.py` cutting the user data inside H.264 and H.265 pictures.
+Together they keep out of a package each exact place, protected name, person and
+recorded voice that the rules withhold.

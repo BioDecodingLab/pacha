@@ -26,9 +26,12 @@ from PIL import ExifTags, Image, UnidentifiedImageError
 
 from pacha.shared_kernel.jpeg import without_tag_segments
 
-# An XMP packet names a position by these words, which no binary EXIF block holds as text, so a
-# file that carries one holds a position even where Pillow reads no GPS block.
-_XMP_POSITION: Final = (b"GPSLatitude", b"GPSLongitude")
+XMP_POSITION_WORDS: Final = (b"GPSLatitude", b"GPSLongitude")
+"""The words by which an XMP packet names a position.
+
+No binary EXIF block holds them as text, so a file that carries one holds a position even where
+Pillow reads no GPS block. The check of a clip's copy looks for them too.
+"""
 # The tags of a block that holds none: the byte order, the TIFF magic number, the offset of the
 # first directory, which follows at once, an empty directory and no next directory.
 _EMPTY_TAGS: Final = b"MM\x00*\x00\x00\x00\x08\x00\x00\x00\x00\x00\x00"
@@ -77,7 +80,7 @@ def holds_gps(content: bytes) -> bool:
         UnreadableStillError: When neither Pillow nor pi-heif opens the bytes, so the file's tags
             cannot be read.
     """
-    if any(word in content for word in _XMP_POSITION):
+    if any(word in content for word in XMP_POSITION_WORDS):
         return True
     return bool(_tags_of(content).get_ifd(ExifTags.IFD.GPSInfo))
 

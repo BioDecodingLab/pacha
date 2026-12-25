@@ -39,7 +39,6 @@ from pacha.shared_kernel.identifiers import ObservationFieldId, StationId
 _FILE_REASONS: Final[Mapping[Withheld, ExportLeftOutReason]] = {
     Withheld.NO_PERSON_ANSWER: ExportLeftOutReason.NO_PERSON_ANSWER,
     Withheld.PROTECTED_STATION: ExportLeftOutReason.PROTECTED_STATION,
-    Withheld.CLIP_SOUND: ExportLeftOutReason.CLIP_SOUND,
 }
 _MARKS: Final[Mapping[Mark, PackageMark]] = {
     Mark.PEOPLE: PackageMark.INTERNAL_PEOPLE,
@@ -118,7 +117,7 @@ def preview_of(
 def _count_files(
     left: Counter[ExportLeftOutReason], plan: FilePlan, request: ExportRequest
 ) -> None:
-    """Add the files that stay out of one package to the counts, each under its reason."""
+    """Add what stays out of one package's files to the counts, each under its reason."""
     # The same files stay out of an internal package by the coordinator's choice and out of a
     # package for publication by the rule of D-760, so the preview names the reason that fits the
     # purpose.
@@ -130,6 +129,8 @@ def _count_files(
     left[people] += plan.count(Withheld.PERSON_OR_VEHICLE)
     for withheld, reason in _FILE_REASONS.items():
         left[reason] += plan.count(withheld)
+    # The sound stays out of a clip whose file goes in, so the preview counts those clips.
+    left[ExportLeftOutReason.CLIP_SOUND] += len(plan.silenced)
 
 
 def _package_line(design: SamplingDesign, package: PackageSources) -> PackagePreview:

@@ -40,10 +40,7 @@ _WAITS: Final = {
         "P1-SPLIT (#724) and P1-NAMES (#725), which write the rows of «hora no "
         "recuperable» and the people's names"
     ),
-    "V1": (
-        "P1-CLIPS (#726), which copies a clip without its sound, and the window's "
-        "task (#491), which synchronises first"
-    ),
+    "V1": "the window's task (#491), which synchronises with the cloud store first",
     "V2": (
         "the window's task (#491), which synchronises with the cloud store before a "
         "package for publication"

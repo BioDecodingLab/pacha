@@ -105,7 +105,7 @@ def _store(folder: Path) -> Path:
     files = {
         "IMG_0001.JPG": samples.photo("JPEG"),
         "IMG_0002.JPG": samples.photo("JPEG", tags=gps),
-        "IMG_0004.MP4": b"an invented clip",
+        "IMG_0004.MP4": samples.clip("mp4", "mpeg4"),
         "IMG_0005.JPG": samples.photo("JPEG", tags=gps),
         "ST09_0001.JPG": samples.photo("JPEG", tags=gps),
     }
@@ -185,13 +185,14 @@ def test_a_package_for_publication_carries_only_the_files_that_every_rule_lets_l
 ) -> None:
     written = scene.write(PUBLICATION)
 
-    assert written.files() == [f"{TAPIR}.jpg", f"{TAPIR_AGAIN}.jpg"]
+    stills = [f"{TAPIR}.jpg", f"{TAPIR_AGAIN}.jpg"]
+    assert written.files() == sorted([*stills, f"{CLIP}.mp4"])
     assert written.plan.withheld == {
-        CLIP: Withheld.CLIP_SOUND,
         PERSON: Withheld.PERSON_OR_VEHICLE,
         PROTECTED: Withheld.PROTECTED_STATION,
     }
-    for name in written.files():
+    assert written.plan.silenced == {CLIP}
+    for name in stills:
         assert not holds_gps((written.folder / "media" / name).read_bytes())
 
 
@@ -205,7 +206,7 @@ def test_a_package_for_publication_marks_the_rows_without_a_file_as_not_public(
     assert {name: (row[4], row[5]) for name, row in by_name.items()} == {
         "IMG_0001.JPG": (f"media/{TAPIR}.jpg", "true"),
         "IMG_0002.JPG": (f"media/{TAPIR_AGAIN}.jpg", "true"),
-        "IMG_0004.MP4": ("IMG_0004.MP4", "false"),
+        "IMG_0004.MP4": (f"media/{CLIP}.mp4", "true"),
         "IMG_0005.JPG": ("IMG_0005.JPG", "false"),
         "X7Q2_0001.JPG": ("X7Q2_0001.JPG", "false"),
     }

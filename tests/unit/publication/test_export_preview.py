@@ -152,6 +152,19 @@ def test_a_publication_counts_the_files_that_no_person_answered_and_the_clips_wi
     assert (counts[_REASONS.NO_PERSON_ANSWER], counts[_REASONS.CLIP_SOUND]) == (1, 1)
 
 
+def test_a_publication_that_may_carry_the_sound_counts_no_clip_without_it() -> None:
+    clip = dataclasses.replace(medium(), answered=True, kind=MediaKind.CLIP)
+
+    preview = preview_of(
+        {SamplingDesign.SIMPLE_RANDOM: sources(media=(clip,))},
+        request(purpose=ExportPurpose.PUBLICATION, **_FILES),
+        OrganisationChoices(clip_sound=True),
+        frozenset(),
+    )
+
+    assert _REASONS.CLIP_SOUND not in _counts(preview)
+
+
 def test_the_files_left_out_add_up_over_the_packages() -> None:
     unanswered = dataclasses.replace(medium(1), answered=False)
     clip = dataclasses.replace(medium(2), answered=True, kind=MediaKind.CLIP)
