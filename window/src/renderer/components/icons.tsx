@@ -45,6 +45,7 @@ const GLYPH_PATHS = {
   copy: 'M8 8h12v12H8zM16 8V4H4v12h4',
   compass: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM16 8l-2.2 5.8L8 16l2.2-5.8z',
   'corners-out': 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5',
+  cursor: 'M6 3l12 9-5.5 1L16 20l-3 1-3-7-4 4z',
   cpu: 'M7 7h10v10H7zM10 10h4v4h-4zM9 3v4M15 3v4M9 17v4M15 17v4M3 9h4M3 15h4M17 9h4M17 15h4',
   download: 'M12 4v12M7 11l5 5 5-5M4 16v4h16v-4',
   database:

@@ -30,7 +30,7 @@ import { type ScreenBar, useScreenBar } from '../../shell/screen-bar.tsx';
 import { countLabel } from '../import-card/format.ts';
 import { SyncGlyph } from '../synchronisation/glyphs.tsx';
 import { type Loaded, useLoaded } from '../surveys/loading.ts';
-import { EMPTY_DRAFT } from './answer-draft.ts';
+import { choiceName, EMPTY_DRAFT } from './answer-draft.ts';
 import { BatchPaws } from './BatchPaws.tsx';
 import { NOTICE_TEXTS, OFFLINE_TEXTS, REPAIR_TEXTS } from './changes-texts.ts';
 import { NoticeDialog, noticeWords } from './NoticeDialog.tsx';
@@ -40,7 +40,12 @@ import { useOpenSequenceCheck } from './use-open-sequence.ts';
 import { type OtherBatch, useOtherBatch } from './use-other-batch.ts';
 import { lacksRoom, roomText, WaitingReminder, waitingText } from './Waits.tsx';
 import { SequenceCanvas } from './Canvas.tsx';
-import { AnswerArea, type MarkedSequence } from './AnswerArea.tsx';
+import { AnswerArea, type AnswerHandle, type MarkedSequence } from './AnswerArea.tsx';
+import { rangedFieldsOf } from './behaviour-spans.ts';
+import type { CanvasEditing } from './Canvas.tsx';
+import { TracksPanel } from './TracksPanel.tsx';
+import { TRACK_TEXTS } from './track-texts.ts';
+import { useTrackEditing } from './use-track-editing.ts';
 import { failure } from './failure.ts';
 import { Guide } from './Guide.tsx';
 import { NothingLeft } from './NothingLeft.tsx';
@@ -49,7 +54,7 @@ import { RecomputeDialog } from './RecomputeDialog.tsx';
 import { withRecomputed } from './recompute.ts';
 import { type LabelledBox, labelledBoxes } from './proposals.ts';
 import type { SequenceActions } from './SequenceFooter.tsx';
-import { ACCEPT_ROW, type ShortcutRow, SHORTCUT_ROWS } from './shortcuts.ts';
+import { ACCEPT_ROW, EDIT_ROWS, type ShortcutRow, SHORTCUT_ROWS } from './shortcuts.ts';
 import { ShortcutsDialog } from './ShortcutsDialog.tsx';
 import {
   asksForFile,
@@ -176,7 +181,9 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
     unread,
     behind,
     removeAnimal,
+    restoreAnimal,
     readTracks,
+    keepTracks,
   } = useShownSequence(annotator, assignment, sequence.kind === 'ready' ? sequence.value : null);
   // A blind batch shows no program's proposal, so it reads and offers no recompute (UC-02 V17).
   const asks = base !== null && !base.blind;
@@ -209,6 +216,70 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
     );
   }, [shown, marked]);
   const guide = useGuide(annotator, assignment, shown);
+  const answer = useRef<AnswerHandle | null>(null);
+  const work = useTrackEditing({
+    annotator,
+    sequence: shown,
+    onTracks: keepTracks,
+    // The same condition that holds the save: a stage may still bring tracks (UC-02 E7.2).
+    held: preparing || unread !== undefined,
+    marks: {
+      snapshot: (tracks) => answer.current?.snapshot(tracks) ?? {},
+      restore: (written) => {
+        answer.current?.restore(written);
+      },
+    },
+    onRemoveAnimal: removeAnimal,
+    onRestoreAnimal: restoreAnimal,
+  });
+  const mine = marked !== undefined && marked.sequence === shown?.sequence ? marked : undefined;
+  const ranged = rangedFieldsOf(mine?.fields ?? []);
+  const markBehaviour = (value: string): void => {
+    const stretch = work.stretch;
+    const track = stretch?.track ?? work.active?.track;
+    if (track === undefined) {
+      return;
+    }
+    const change = answer.current?.markBehaviour(
+      track,
+      value,
+      stretch === undefined
+        ? undefined
+        : {
+            start: work.frames[stretch.first]?.offset ?? 0,
+            end: work.frames[stretch.last]?.offset ?? 0,
+          },
+    );
+    const choice = ranged.flatMap((field) => field.choices).find((one) => one.value === value);
+    if (change === undefined) {
+      return;
+    }
+    work.record(change, {
+      text: TRACK_TEXTS.did.behaviour(
+        choice === undefined ? value : choiceName(choice),
+        work.nameOf(track),
+      ),
+    });
+  };
+  const editing: CanvasEditing | undefined =
+    shown === null
+      ? undefined
+      : {
+          work,
+          labels: boxes,
+          blind: shown.blind,
+          ranged,
+          draft: mine?.draft ?? EMPTY_DRAFT,
+          spans: mine?.spans ?? {},
+          onBehaviour: markBehaviour,
+          onBehaviourMove: (track, place, ends, gesture) => {
+            const change = answer.current?.moveBehaviour(track, place, ends);
+            if (change !== undefined) {
+              const text = TRACK_TEXTS.did.movedBehaviour(work.nameOf(track));
+              work.record(change, { text }, gesture);
+            }
+          },
+        };
   // The button «Atajos» stands in the top bar, so the screen hands it up with the batch's levels.
   // Below 1440 px its word leaves the page and the icon stays, so the crumbs keep their room
   // (annotate-sequence.css). Its name «Atajos de teclado» then shows in a Radix Primitives
@@ -457,6 +528,7 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
           onEnded={changes.ended}
           sequence={sequence.kind === 'ready' ? { kind: 'ready', value: shown } : sequence}
           boxes={boxes}
+          editing={editing}
           recompute={
             asks
               ? {
@@ -499,8 +571,15 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
           made={added?.made}
           recompute={recompute.outcome}
           refusal={recomputeOpen ? undefined : recompute.refusal}
-          onRemoveAnimal={removeAnimal}
+          // The bin of the proposals card removes as «Quitar el animal» does, so undo brings
+          // the animal back (UC-02 V14.3, D-437).
+          onRemoveAnimal={work.takeOut}
+          acting={work.busy}
           onMarked={setMarked}
+          picked={work.selected}
+          onPick={work.select}
+          tracksTab={shown === null ? undefined : <TracksPanel editing={work} />}
+          handle={answer}
           scope={scope}
           noticeSlot={noticeSlot}
           onNext={() => {
@@ -598,7 +677,11 @@ function shortcutRows(shown: SequenceToAnswer | null, asks: boolean): readonly S
   const rows = SHORTCUT_ROWS.filter(
     (row) => asks || !row.controls.includes(RECOMPUTE_KEY.toUpperCase()),
   );
-  return shown === null || shown.proposals.length === 0 ? rows : [...rows, ACCEPT_ROW];
+  if (shown === null) {
+    return rows;
+  }
+  const accept = shown.proposals.length === 0 ? [] : [ACCEPT_ROW];
+  return [...rows, ...accept, ...EDIT_ROWS];
 }
 
 /**
@@ -665,6 +748,7 @@ function SequenceArea({
   boxes,
   beforeZoom,
   recompute,
+  editing,
   closed,
   waiting,
   other,
@@ -673,6 +757,7 @@ function SequenceArea({
   onBroken,
   onEnded,
 }: {
+  readonly editing: CanvasEditing | undefined;
   readonly awaited: string | undefined;
   readonly other: OtherBatch | undefined;
   readonly onContinue: ((other: OtherBatch) => void) | undefined;
@@ -782,6 +867,7 @@ function SequenceArea({
       boxes={boxes}
       beforeZoom={beforeZoom}
       recompute={recompute}
+      editing={editing}
       awaited={awaited}
       onBroken={onBroken}
     />

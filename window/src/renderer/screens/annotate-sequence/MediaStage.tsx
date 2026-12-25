@@ -58,6 +58,16 @@ export interface MediaStageProps {
   readonly onPlayingChange: (playing: boolean) => void;
   /** The boxes of the animals on this medium, which a photo draws over itself. */
   readonly boxes?: readonly StageBox[];
+  /** Her boxes over the medium, which she can change; they replace the fixed boxes. */
+  readonly overlay?: ReactNode;
+  /** Takes the width and height of the medium in pixels once the stage opens it. */
+  readonly onSize?: (medium: string, size: { width: number; height: number }) => void;
+  /** Where in the clip she is, in milliseconds, which a paused clip shows. */
+  readonly clipTime?: number | undefined;
+  /** Follows the clip while it plays. */
+  readonly onClipTime?: (milliseconds: number) => void;
+  /** Takes the length of the clip, in milliseconds. */
+  readonly onClipLength?: (medium: string, milliseconds: number) => void;
   /** Called once when the medium did not open twice (UC-02 E1 step 2). */
   readonly onBroken?: ((medium: string, held: boolean) => void) | undefined;
   /** The medium's number among those of its kind, which the words of a failed file name. */
@@ -192,6 +202,11 @@ function ShownMedium({
   videoRef,
   onPlayingChange,
   boxes = [],
+  overlay,
+  onSize,
+  clipTime,
+  onClipTime,
+  onClipLength,
   onBroken,
   place,
   waits = false,
@@ -230,6 +245,18 @@ function ShownMedium({
       video.playbackRate = speed;
     }
   }, [videoRef, speed, shown.kind]);
+  // A paused clip stands on the frame of the timeline; a playing clip leads it.
+  useEffect(() => {
+    const video = videoRef.current;
+    if (
+      video !== null &&
+      clipTime !== undefined &&
+      video.paused &&
+      Math.abs(video.currentTime * 1000 - clipTime) > 50
+    ) {
+      video.currentTime = clipTime / 1000;
+    }
+  }, [videoRef, clipTime, shown.kind]);
   const [levels, setLevels] = useState<Levels | undefined>(undefined);
   const [lens, setLens] = useState<{ readonly size: string; readonly position: string }>();
   const [lensAt, setLensAt] = useState<{ readonly x: number; readonly y: number }>();
@@ -291,18 +318,33 @@ function ShownMedium({
           muted
           playsInline
           onLoadedData={(event) => {
-            setLevels(sampleLevels(event.currentTarget));
+            const video = event.currentTarget;
+            setLevels(sampleLevels(video));
+            if (video.videoHeight > 0) {
+              setRatio(video.videoWidth / video.videoHeight);
+              onSize?.(medium.medium, { width: video.videoWidth, height: video.videoHeight });
+            }
+            onClipLength?.(medium.medium, video.duration * 1000);
+          }}
+          onTimeUpdate={(event) => {
+            if (!event.currentTarget.paused) {
+              onClipTime?.(event.currentTarget.currentTime * 1000);
+            }
           }}
           onPlay={() => {
             onPlayingChange(true);
           }}
-          onPause={() => {
+          onPause={(event) => {
             onPlayingChange(false);
+            // The last time update comes before the shown frame, so a box that she draws after
+            // a pause would go to an earlier one (UC-02 V9).
+            onClipTime?.(event.currentTarget.currentTime * 1000);
           }}
           onError={() => {
             setDecodeFailures((count) => count + 1);
           }}
         />
+        {overlay === undefined ? null : <Layer ratio={ratio}>{overlay}</Layer>}
       </div>
     );
   }
@@ -341,13 +383,18 @@ function ShownMedium({
           setLevels(sampleLevels(image));
           if (image.naturalHeight > 0) {
             setRatio(image.naturalWidth / image.naturalHeight);
+            onSize?.(medium.medium, {
+              width: image.naturalWidth,
+              height: image.naturalHeight,
+            });
           }
         }}
         onError={() => {
           setDecodeFailures((count) => count + 1);
         }}
       />
-      {boxes.length === 0 ? null : <Boxes boxes={boxes} ratio={ratio} />}
+      {overlay === undefined && boxes.length > 0 ? <Boxes boxes={boxes} ratio={ratio} /> : null}
+      {overlay === undefined ? null : <Layer ratio={ratio}>{overlay}</Layer>}
       {magnifier && lens !== undefined && lensAt !== undefined ? (
         <div
           className="annotate-stage__lens"
@@ -365,6 +412,22 @@ function ShownMedium({
           />
         </div>
       ) : null}
+    </div>
+  );
+}
+
+// The layer of her boxes covers the medium as object-fit: contain draws it.
+function Layer({
+  ratio,
+  children,
+}: {
+  readonly ratio: number | undefined;
+  readonly children: ReactNode;
+}): ReactNode {
+  const size = ratio === undefined ? {} : ({ '--photo-ratio': String(ratio) } as CSSProperties);
+  return (
+    <div className="annotate-stage__boxes annotate-stage__boxes--editable" style={size}>
+      {children}
     </div>
   );
 }

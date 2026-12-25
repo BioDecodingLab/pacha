@@ -151,6 +151,11 @@ export function useCardActs({
   // The card's bin is disabled while an act waits, so a removal needs no check of its own.
   const remove = async (track: string): Promise<void> => {
     rememberFocus();
+    // The panel takes the focus before the card goes, or the canvas would take it for the band
+    // of the removal (WCAG 2.2, 2.4.3; D-1106).
+    if (fromPanel.current) {
+      panel.current?.focus();
+    }
     setWaiting(true);
     setProblem(await onRemoveAnimal?.(track));
     setWaiting(false);
