@@ -1,0 +1,194 @@
+/*
+ * The states that reach the annotation screen from outside her answer: notices, waits, her doubt
+ * and her comment (UC-02 V4, V19, V20, E1, E3 and E11).
+ */
+
+.change-band {
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--color-estados-aviso-linea);
+  background: var(--color-estados-aviso);
+  color: var(--color-estados-aviso-tinta);
+  font: var(--text-cuerpo-14-regular);
+}
+
+.change-band p {
+  margin: 0;
+}
+
+.change-band__title {
+  font: var(--text-cuerpo-14-seminegrita);
+}
+
+.change-note {
+  margin: 8px 0 0;
+}
+
+/* The note of «Por enviar» stands in an amber frame after its icon (frame 545:92306). */
+.change-note--framed {
+  display: flex;
+  gap: 12px;
+  margin-top: 16px;
+  border: 1px solid var(--color-estados-aviso-linea);
+  border-radius: 14px;
+  padding: 14px 16px;
+  background: var(--color-estados-aviso);
+  color: var(--color-estados-aviso-tinta);
+}
+
+.change-note--framed svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.change-words {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 12px 0 0;
+}
+
+/* The label of the doubt is semibold, as frame 51:2494 draws it. */
+.change-words--strong {
+  font: var(--text-etiqueta-13-seminegrita);
+}
+
+.change-words textarea,
+.change-framed {
+  min-height: 72px;
+  border: 1.5px solid var(--color-neutros-linea);
+  border-radius: var(--radius-field);
+  padding: 12px 16px;
+  background: var(--color-neutros-superficie);
+  color: var(--color-neutros-tinta);
+  font: var(--text-cuerpo-14-regular);
+}
+
+/* The line of a text box is a control's border, so it takes «Neutros/tinta 2», as field.css does
+   for the other boxes (WCAG 2.2 criterion 1.4.11). */
+.change-words textarea {
+  border-color: var(--color-neutros-tinta-2);
+  resize: vertical;
+}
+
+.change-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.change-actions--ruled {
+  margin-top: 20px;
+  border-top: 1px solid var(--color-neutros-linea);
+  padding-top: 20px;
+}
+
+/* The save of a comment stands alone at the left, away from the usual place (frame 305:39802). */
+.change-actions--ruled .button--primary:first-child {
+  margin-right: auto;
+}
+
+.change-comment {
+  margin-top: 8px;
+}
+
+.change-comment .button--text .button__label {
+  text-decoration: underline;
+}
+
+.change-dialog__chip {
+  margin: 0 0 12px;
+}
+
+/* The notices leave 12 px between the title, the text and the buttons (frame 183:17392). */
+.change-dialog .dialog__description,
+.change-dialog .change-actions {
+  margin-top: 12px;
+}
+
+.change-dialog__seal {
+  display: block;
+  margin-bottom: 12px;
+  color: var(--color-estados-exito-tinta);
+}
+
+.change-dialog__seal svg {
+  width: 40px;
+  height: 40px;
+}
+
+.change-dialog .end-counts {
+  margin: 12px 0;
+}
+
+/* The dark stage of the states in which no medium shows (frames 183:16912 and 183:15968). */
+.change-stage {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin: 16px;
+  border-radius: 14px;
+  padding: 32px;
+  background: var(--color-lienzo-de-anotacion-panel-oscuro);
+  color: var(--color-lienzo-de-anotacion-tinta);
+  text-align: center;
+  font: var(--text-cuerpo-14-regular);
+}
+
+.change-stage h2,
+.change-stage p {
+  max-width: 56ch;
+  margin: 0;
+}
+
+.change-stage h2 {
+  font: var(--text-cuerpo-15-seminegrita);
+}
+
+.change-stage__icon {
+  color: var(--color-marca-ambar);
+}
+
+.change-stage__icon svg {
+  width: 40px;
+  height: 40px;
+}
+
+.change-again__band {
+  display: flex;
+  justify-self: stretch;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid var(--color-estados-aviso-linea);
+  border-radius: 14px;
+  padding: 12px 20px;
+  background: var(--color-estados-aviso);
+  color: var(--color-estados-aviso-tinta);
+  text-align: left;
+}
+
+.change-again__band svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.annotate__waits {
+  flex: none;
+}
+
+.annotate__reminder {
+  margin: 8px 16px;
+}
+
+.change-setup {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+}

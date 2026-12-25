@@ -8,6 +8,7 @@ import { screenId } from '../../shell/navigation.ts';
 import { RouteTable, ScreenGroup } from '../../shell/routes.tsx';
 import { AnnotateSequence, type AnnotateSequenceProps } from './AnnotateSequence.tsx';
 import { ANSWER_TEXTS } from './answer-texts.ts';
+import { DOUBT_TEXTS } from './changes-texts.ts';
 import {
   ANNOTATOR,
   ASSIGNMENT,
@@ -224,10 +225,14 @@ describe('«Listo, siguiente» saves her answer (UC-02 step 3)', () => {
       arrange();
       await screen.findByRole('region', { name: 'Especie' });
       await userEvent.click(screen.getByRole('button', { name: /^Duda/u }));
+      const doubt = await screen.findByRole('dialog', { name: DOUBT_TEXTS.title });
+      await userEvent.click(within(doubt).getByRole('button', { name: 'Especie' }));
+      await userEvent.click(within(doubt).getByRole('button', { name: DOUBT_TEXTS.send }));
 
       await userEvent.click(doneButton());
 
       const saved = await dialog();
+      expect(within(saved).getByText(DOUBT_TEXTS.saved)).toBeVisible();
       const rows = within(within(saved).getByRole('group', { name: SAVE_TEXTS.rowsLabel }));
       expect(rows.getAllByRole('term').map((term) => term.textContent)).toEqual([
         'Especie',
@@ -698,9 +703,12 @@ describe('«No hay animal» saves the answer blank (UC-02 step 3, V6)', () => {
 
       const saved = await dialog();
       expect(saved).toHaveAccessibleDescription(
-        'Respondiste que no hay animal en esta secuencia. Te faltan 105.',
+        'Respondiste vacía: no hay ningún animal. Te faltan 105.',
       );
-      expect(within(saved).queryByRole('group', { name: SAVE_TEXTS.rowsLabel })).toBeNull();
+      // The one row says the answer itself (frame 513:91694).
+      expect(within(saved).getByRole('group', { name: SAVE_TEXTS.rowsLabel })).toHaveTextContent(
+        /^Respuesta\s*vacía$/u,
+      );
       expect(callsTo(core, '/annotation/get_current_answer')).toHaveLength(0);
     },
     WALK,

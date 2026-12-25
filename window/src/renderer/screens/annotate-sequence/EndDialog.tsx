@@ -82,7 +82,13 @@ export function Shell({ icon, title, onOpenChange, onClosed, children }: ShellPr
   );
 }
 
-function Counts({ counts }: { readonly counts: AnswerCounts }): ReactNode {
+/**
+ * Draws her counts as the tiles of the end of a batch, which the notice of a completed assignment
+ * shows too (frames 183:17881 and 305:39768).
+ *
+ * @returns The row of tiles.
+ */
+export function CountTiles({ counts }: { readonly counts: AnswerCounts }): ReactNode {
   return (
     <ul className="end-counts" aria-label={END_TEXTS.countsLabel}>
       {countTiles(counts).map((tile) => (
@@ -154,7 +160,7 @@ export function QuestionDialog({
       {read.kind === 'ready' ? (
         <>
           <Dialog.Description className="end-dialog__text">{END_TEXTS.hint}</Dialog.Description>
-          <Counts counts={read.facts.counts} />
+          <CountTiles counts={read.facts.counts} />
           <p className="end-dialog__text">
             {END_TEXTS.summary(read.facts.size, read.facts.code)} {END_TEXTS.consequence}
           </p>
@@ -221,7 +227,7 @@ export function EndedDialog({ ended, onTakeAnother, onHome }: EndedDialogProps):
         // The batch is ended and the canvas has nothing left to show, so Escape closes nothing.
       }}
     >
-      <Counts counts={ended.counts} />
+      <CountTiles counts={ended.counts} />
       <Dialog.Description className="end-dialog__text">{endedParagraph(ended)}</Dialog.Description>
       {onHome === undefined && onTakeAnother === undefined ? null : (
         <ActionBar placement={ActionBarPlacement.Bare}>

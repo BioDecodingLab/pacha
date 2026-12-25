@@ -249,11 +249,10 @@ function Frame({
       video.current.currentTime = seconds;
     }
   }, [seconds]);
+  const lost = shown.kind === 'failed' || shown.kind === 'broken';
   if (shown.kind !== 'ready') {
     return (
-      <p role={shown.kind === 'failed' ? 'alert' : 'status'}>
-        {shown.kind === 'failed' ? PREVIEW_TEXTS.failed : PREVIEW_TEXTS.loading}
-      </p>
+      <p role={lost ? 'alert' : 'status'}>{lost ? PREVIEW_TEXTS.failed : PREVIEW_TEXTS.loading}</p>
     );
   }
   return (

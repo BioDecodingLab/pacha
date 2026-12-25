@@ -42,7 +42,7 @@ function Still({ person, medium, name }: PictureProps): ReactNode {
   }
   return (
     <span className="media-picture__note">
-      {file.kind === 'opening' ? CARD_TEXTS.opening : CARD_TEXTS.failed}
+      {file.kind === 'opening' || file.kind === 'again' ? CARD_TEXTS.opening : CARD_TEXTS.failed}
     </span>
   );
 }

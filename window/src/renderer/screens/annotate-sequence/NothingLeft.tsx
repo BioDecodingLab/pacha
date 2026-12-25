@@ -38,6 +38,8 @@ export interface NothingLeftProps {
   readonly onTakeAnother?: (() => void) | undefined;
   /** Takes her to the home, once hers has ended. */
   readonly onHome?: (() => void) | undefined;
+  /** Called once she ended her batch, so its completion brings no notice (UC-02 V19). */
+  readonly onFinished?: (() => void) | undefined;
 }
 
 /**
@@ -51,6 +53,7 @@ export function NothingLeft({
   assignment,
   onTakeAnother,
   onHome,
+  onFinished,
 }: NothingLeftProps): ReactNode {
   const [phase, setPhase] = useState<Phase>({ kind: 'asking' });
   const [attempt, setAttempt] = useState(0);
@@ -59,9 +62,13 @@ export function NothingLeft({
   // The first question opens by itself, so no control started that read. Every later read starts
   // from this button or from «Volver a intentarlo», and the dialog leaves while it runs.
   const rereading = attempt > 0 && read.kind === 'loading';
-  const onEnded = useCallback((batch: EndedBatch) => {
-    setPhase({ kind: 'ended', batch });
-  }, []);
+  const onEnded = useCallback(
+    (batch: EndedBatch) => {
+      onFinished?.();
+      setPhase({ kind: 'ended', batch });
+    },
+    [onFinished],
+  );
   return (
     <div className="annotate__state">
       <EmptyState

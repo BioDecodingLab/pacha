@@ -20,10 +20,12 @@ import { Glyph } from '../../components/icons.tsx';
 import { countLabel } from '../import-card/format.ts';
 import type { FieldToAnswer, TrackView } from './answer-draft.ts';
 import { savedGroups } from './save-answer.ts';
+import { DOUBT_TEXTS } from './changes-texts.ts';
 import { SAVE_TEXTS } from './texts.ts';
 import type { SavedSequence } from './use-save-answer.ts';
 
 import '../../components/dialog.css';
+import './changes.css';
 import './saved-dialog.css';
 
 /** What the dialog needs. */
@@ -36,6 +38,8 @@ export interface SavedDialogProps {
   readonly tracks: readonly TrackView[];
   /** Shows the next sequence. */
   readonly onNext: () => void;
+  /** Whether the blank overrode proposals of a program (UC-02 V6). */
+  readonly overrodeProposals?: boolean | undefined;
 }
 
 function summaryOf(saved: SavedSequence): string {
@@ -52,8 +56,22 @@ function summaryOf(saved: SavedSequence): string {
  *   that moves on.
  * @returns The dialog, drawn in a portal at the end of the page.
  */
-export function SavedDialog({ saved, fields, tracks, onNext }: SavedDialogProps): ReactNode {
-  const groups = saved.answer === undefined ? [] : savedGroups(saved.answer, fields, tracks);
+export function SavedDialog({
+  saved,
+  fields,
+  tracks,
+  overrodeProposals = false,
+  onNext,
+}: SavedDialogProps): ReactNode {
+  const doubted = saved.answer?.track_answers.some((track) =>
+    track.field_answers.some((one) => one.kind === 'unknown'),
+  );
+  // A blank names no animal, so its one row says the answer itself (frame 513:91694).
+  const blankGroups = [
+    { tracks: [], lines: [{ field: SAVE_TEXTS.blankField, values: [SAVE_TEXTS.blankValue] }] },
+  ];
+  const answered = saved.answer === undefined ? [] : savedGroups(saved.answer, fields, tracks);
+  const groups = saved.act === 'blank' ? blankGroups : answered;
   const left =
     saved.left === undefined ? '' : ` ${SAVE_TEXTS.left(saved.left, countLabel(saved.left))}`;
   return (
@@ -96,6 +114,10 @@ export function SavedDialog({ saved, fields, tracks, onNext }: SavedDialogProps)
                 ))}
               </div>
             )}
+            {doubted === true ? <p className="change-note">{DOUBT_TEXTS.saved}</p> : null}
+            {saved.act === 'blank' && overrodeProposals ? (
+              <p className="change-note">{SAVE_TEXTS.overrode}</p>
+            ) : null}
             <ActionBar placement={ActionBarPlacement.Screen}>
               <Button
                 variant={ButtonVariant.Primary}

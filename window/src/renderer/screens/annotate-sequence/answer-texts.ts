@@ -45,6 +45,8 @@ export const ANSWER_TEXTS = {
   noSelection: 'Marca al menos una pista para responder.',
   peopleNotPublic:
     'Las fotos con personas quedan como no públicas: ningún paquete para publicar las lleva.',
+  teamAtCamera:
+    'Las del equipo en la cámara le sirven a la coordinadora para corregir la hora de la cámara.',
   noFieldsOfPeople: 'Una persona o un vehículo no lleva especie, sexo, edad ni comportamiento.',
   speciesDoneGroup: 'Especie resuelta',
   yourTitle: 'Tu respuesta',

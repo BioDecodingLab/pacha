@@ -376,14 +376,16 @@ const NO_STAGE_LEFT: OperationResult<'/media/get_preparation_progress'> = {
  * @param contents - The file of each medium, in URL-safe base64.
  * @param sequence - The sequence that get_next_sequence returns.
  * @param fields - The fields that list_fields_to_answer returns.
+ * @param fake - The fake core to set up, when a test needs one that answers on its own.
  * @returns The fake core.
  */
 export function sequenceCore(
   contents: Readonly<Record<string, string>>,
   sequence: SequenceToAnswer | null = SEQUENCE,
   fields: readonly FieldToAnswer[] = FIELDS,
+  fake: AnnotationCore = new AnnotationCore(),
 ): AnnotationCore {
-  const core = new AnnotationCore()
+  const core = fake
     .answer('/annotation/get_next_sequence', { outcome: CallOutcome.Done, answer: sequence })
     .answer('/annotation/list_fields_to_answer', { outcome: CallOutcome.Done, answer: [...fields] })
     .answer('/annotation/count_sequences_left', { outcome: CallOutcome.Done, answer: 106 })

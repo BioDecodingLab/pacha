@@ -455,6 +455,35 @@ describe('what the card view shows', () => {
     expect(inputsOf(api, '/media/get_medium')).toEqual([]);
   });
 
+  it('shows a photo as opening while PACHA fetches it again (UC-02 E1)', async () => {
+    const api = cardsApi();
+    const reads: unknown[] = [];
+    reply(api, '/media/get_medium', (input) => {
+      const first = !reads.some((read) => JSON.stringify(read) === JSON.stringify(input));
+      reads.push(input);
+      // The second read stays open, so the tile keeps what it shows between the two.
+      return first
+        ? Promise.resolve(
+            done<'/media/get_medium'>({
+              medium: 'm-1',
+              kind: 'still',
+              content: 'AAAA',
+              opens: false,
+            }),
+          )
+        : new Promise(() => undefined);
+    });
+    const user = show(api);
+    await openCard(user);
+    await vi.waitFor(() => {
+      expect(reads.length).toBeGreaterThan(new Set(reads.map((read) => JSON.stringify(read))).size);
+    });
+    await act(() => Promise.resolve());
+
+    expect(screen.getAllByText('Abriendo…').length).toBeGreaterThan(0);
+    expect(screen.queryByText('PACHA no pudo abrir este archivo.')).toBeNull();
+  });
+
   it('offers no move for a card of which PACHA holds no medium', async () => {
     const api = cardsApi().answer('/media/list_card_sequences', done([]));
     const user = show(api);

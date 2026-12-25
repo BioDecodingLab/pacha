@@ -7,6 +7,7 @@ import { CallOutcome } from '../../api/local-api.ts';
 import { LocalApiProvider } from '../../api/LocalApiContext.tsx';
 import type { FieldToAnswer, TrackView } from './answer-draft.ts';
 import { ANSWER_TEXTS } from './answer-texts.ts';
+import { COMMENT_TEXTS } from './changes-texts.ts';
 import { AnswerArea } from './AnswerArea.tsx';
 import {
   type AnnotationCore,
@@ -94,7 +95,7 @@ describe('the band that names a missing field (UC-02 E8)', () => {
     await userEvent.click(screen.getByRole('button', { name: /^Listo, siguiente/ }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Falta responder «Sexo». Elige un valor o «No se ve»: todavía no se guardó nada.',
+      'Falta responder «Sexo». Elige un valor, «No se ve» o marca una duda: todavía no se guardó nada.',
     );
   });
 });
@@ -887,7 +888,13 @@ describe('a person or a vehicle takes no field (frame 490:948)', () => {
 
     const hint = within(yours()).getByText(ANSWER_TEXTS.countHint('Cuántos'));
     expect(hint).toBeVisible();
-    expect(yours().lastElementChild).toBe(hint);
+    // The camera setup mark stands above the note on persons, which says what the mark is for,
+    // and after the hint comes only the comment (frames 47:3888 and 490:948).
+    const mark = within(yours()).getByRole('checkbox', { name: COMMENT_TEXTS.cameraSetup });
+    expect(mark.parentElement?.nextElementSibling).toHaveTextContent(ANSWER_TEXTS.teamAtCamera);
+    expect(hint.nextElementSibling).toBe(
+      within(yours()).getByRole('button', { name: COMMENT_TEXTS.add }).parentElement,
+    );
   });
 
   it('leaves the person out of the missing fields once the animal has every answer', async () => {

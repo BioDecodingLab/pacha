@@ -92,14 +92,14 @@ function notVisibleAnswer(field: string): FieldAnswer {
   };
 }
 
-// A flag carries no value and no words of hers: the core writes the ready text «No lo sé» as the
-// doubt of a flag that comes with none (UC-02 V2.1, V4.1), so the text lives in one place.
-function doubtAnswer(field: string): FieldAnswer {
+// A flag carries no value. With no words of hers, the core writes the ready text «No lo sé» as
+// her doubt (UC-02 V2.1, V4.1), so the text lives in one place.
+function doubtAnswer(field: string, words: string | undefined): FieldAnswer {
   return {
     field,
     kind: 'unknown',
     value: null,
-    doubt: null,
+    doubt: words ?? null,
     origin: 'ChosenByAnnotator',
     model: null,
   };
@@ -114,7 +114,7 @@ function answersOfEntry(
     case 'not visible':
       return [notVisibleAnswer(field.field)];
     case 'doubt':
-      return [doubtAnswer(field.field)];
+      return [doubtAnswer(field.field, entry.words)];
     case 'number':
       return [valueAnswer(field.field, String(entry.value), models?.[String(entry.value)])];
     case 'values':

@@ -7,6 +7,7 @@ import { type OperationInput, type OperationPath } from '../../api/local-api.ts'
 import { LocalApiProvider } from '../../api/LocalApiContext.tsx';
 import type { FieldToAnswer } from './answer-draft.ts';
 import { ANSWER_TEXTS } from './answer-texts.ts';
+import { DOUBT_TEXTS } from './changes-texts.ts';
 import { AnswerArea } from './AnswerArea.tsx';
 import {
   type AnnotationCore,
@@ -30,7 +31,7 @@ const SCOPE = createRef<HTMLElement>();
 const RECORD = '/annotation/record_sequence_answers';
 const CHECK = '/annotation/list_rule_violations';
 
-const [ONE, TWO, THREE] = TRACKS.map((track) => track.track) as [string, string, string];
+const [ONE] = TRACKS.map((track) => track.track) as [string];
 const TAPIR = required(SPECIES_CHOICES[0]);
 const rankOf = (rank: string) => required(SPECIES_CHOICES.find((choice) => choice.rank === rank));
 const GENUS = rankOf('genus');
@@ -234,33 +235,91 @@ describe('she flags the species of an animal she cannot name (UC-02 V2)', () => 
   });
 });
 
-describe('the act «Duda» flags the species of the animals that have no answer (UC-02 V2, V4)', () => {
-  it('flags the selected animal and then waits, since nothing is left to flag', async () => {
-    await arranged();
-    expect(doubtAct()).toBeEnabled();
-
+describe('the act «Duda» asks which fields she doubts (UC-02 V4)', () => {
+  const openDoubt = async (): Promise<HTMLElement> => {
     await userEvent.click(doubtAct());
+    return screen.findByRole('dialog', { name: DOUBT_TEXTS.title });
+  };
+  const tick = async (dialog: HTMLElement, name: string): Promise<void> => {
+    await userEvent.click(within(dialog).getByRole('button', { name }));
+  };
+  const send = async (dialog: HTMLElement): Promise<void> => {
+    await userEvent.click(within(dialog).getByRole('button', { name: DOUBT_TEXTS.send }));
+  };
 
-    expect(flagRow()).toHaveAttribute('aria-pressed', 'true');
-    expect(doubtAct()).toBeDisabled();
+  it('offers every field of the batch but the count, and sends nothing until one is ticked', async () => {
+    await arranged();
+
+    const dialog = await openDoubt();
+
+    expect(within(dialog).getByRole('button', { name: 'Especie' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
+    expect(within(dialog).getByRole('button', { name: 'Sexo' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
+    expect(within(dialog).queryByRole('button', { name: 'Cuántos' })).toBeNull();
+    expect(within(dialog).getByRole('button', { name: DOUBT_TEXTS.send })).toBeDisabled();
   });
 
-  it('leaves the animals that have an answer as they are', async () => {
+  it('marks her doubt on the ticked field and saves nothing while other fields have no answer', async () => {
     const core = await arranged();
+    const dialog = await openDoubt();
+    await tick(dialog, 'Especie');
+
+    await send(dialog);
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(flagRow()).toHaveAttribute('aria-pressed', 'true');
+    expect(core.calls.filter((call) => call.path === RECORD)).toHaveLength(0);
+  });
+
+  it('flags every field without an answer in her words, keeps her answers and saves at once', async () => {
+    const core = await arranged({ sequence: { ...SEQUENCE, tracks: [required(TRACKS[0])] } });
     const first = screen.getByRole('radiogroup', { name: ANSWER_TEXTS.firstOfList });
     await userEvent.click(within(first).getByRole('radio', { name: /Tapir de montaña/u }));
-    await userEvent.click(track('Animal 2'));
-    await userEvent.click(track('Animal 3'));
+    const dialog = await openDoubt();
+    await tick(dialog, DOUBT_TEXTS.all);
+    await userEvent.type(
+      within(dialog).getByRole('textbox', { name: DOUBT_TEXTS.words }),
+      '  Puede ser macho.  ',
+    );
 
-    await userEvent.click(doubtAct());
-    await userEvent.click(doneAct());
+    await send(dialog);
 
     await waitFor(() => {
       expect(core.calls.filter((call) => call.path === RECORD)).toHaveLength(1);
     });
     expect(speciesAnswerOn(core, ONE)).toMatchObject({ kind: 'value', value: TAPIR.value });
-    expect(speciesAnswerOn(core, TWO)).toMatchObject({ kind: 'unknown', value: null });
-    expect(speciesAnswerOn(core, THREE)).toMatchObject({ kind: 'unknown', value: null });
+    const given = required(inputOf(core, RECORD).answer.track_answers[0]).field_answers;
+    expect(given.find((one) => one.field === FIELD_IDS.sex)).toMatchObject({
+      kind: 'unknown',
+      doubt: 'Puede ser macho.',
+    });
+  });
+
+  it('takes the place of an answer on a field that she ticks', async () => {
+    await arranged();
+    const sex = screen.getByRole('radiogroup', { name: 'Sexo' });
+    await userEvent.click(within(sex).getByRole('radio', { name: 'Macho' }));
+    const dialog = await openDoubt();
+    await tick(dialog, 'Sexo');
+
+    await send(dialog);
+
+    expect(within(sex).getByRole('radio', { name: 'Macho' })).not.toBeChecked();
+  });
+
+  it('closes without a change at «Cancelar»', async () => {
+    await arranged();
+    const dialog = await openDoubt();
+    await tick(dialog, 'Especie');
+
+    await userEvent.click(within(dialog).getByRole('button', { name: DOUBT_TEXTS.cancel }));
+
+    expect(flagRow()).toHaveAttribute('aria-pressed', 'false');
   });
 
   it('waits while no animal is selected', async () => {
@@ -271,31 +330,16 @@ describe('the act «Duda» flags the species of the animals that have no answer 
     expect(doubtAct()).toBeDisabled();
   });
 
-  it('waits while every selected animal has an answer in the species', async () => {
-    await arranged();
-    const first = screen.getByRole('radiogroup', { name: ANSWER_TEXTS.firstOfList });
-
-    await userEvent.click(within(first).getByRole('radio', { name: /Tapir de montaña/u }));
-
-    expect(doubtAct()).toBeDisabled();
-  });
-
-  it('has no «Duda» and no flag row for a species that is Done', async () => {
+  it('offers no species that is Done, which has no flag row either', async () => {
     const done = FIELD_STATUSES.map((status) =>
       status.field === FIELD_IDS.species ? { ...status, progress: 'Done' as const } : status,
     );
-
     await arranged({ sequence: { ...SEQUENCE, fields: done } });
 
-    expect(screen.queryByRole('button', { name: /^Duda/u })).toBeNull();
-    expect(screen.queryByRole('button', { name: ANSWER_TEXTS.flagTitle })).toBeNull();
-  });
+    const dialog = await openDoubt();
 
-  it('has no «Duda» for a batch that asks no species', async () => {
-    arrange({ fields: FIELDS.filter((field) => field.kind !== 'species') });
-    await screen.findByRole('region', { name: 'Lo que pide el lote' });
-
-    expect(screen.queryByRole('button', { name: /^Duda/u })).toBeNull();
+    expect(within(dialog).queryByRole('button', { name: 'Especie' })).toBeNull();
+    expect(screen.queryByRole('button', { name: ANSWER_TEXTS.flagTitle, hidden: true })).toBeNull();
   });
 
   it('has no «Duda» for a sequence with no animal, which only «No hay animal» answers', async () => {
@@ -354,7 +398,6 @@ describe('she answers a genus, a family or an order when she cannot name the spe
     const row = screen.getByRole('list', { name: ANSWER_TEXTS.coarserLabel });
     expect(within(row).getByText('Mustelidae · familia · tu respuesta')).toBeVisible();
     expect(screen.queryByText(ANSWER_TEXTS.flagNote)).toBeNull();
-    expect(doubtAct()).toBeDisabled();
   });
 
   it('counts the animal at that rank, from the tracks, in «Tu respuesta»', async () => {

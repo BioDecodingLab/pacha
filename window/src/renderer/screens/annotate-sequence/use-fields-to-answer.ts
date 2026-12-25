@@ -4,12 +4,17 @@
  * of list_fields_to_answer lacked (UC-02 step 3).
  */
 
-import { useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 
 import { CallOutcome } from '../../api/local-api.ts';
 import { useLocalApi } from '../../api/LocalApiContext.tsx';
 import { type Loaded, useLoaded } from '../surveys/loading.ts';
-import { type FieldStatus, type FieldToAnswer, lacksFieldsOrValues } from './answer-draft.ts';
+import {
+  fieldName,
+  type FieldStatus,
+  type FieldToAnswer,
+  lacksFieldsOrValues,
+} from './answer-draft.ts';
 import { failure } from './failure.ts';
 
 /** What the panel knows of the batch's fields. */
@@ -34,6 +39,8 @@ export interface FieldsToAnswer {
  * @param assignment - Her assignment on the batch.
  * @param sequence - The identifier of the sequence on the canvas, or undefined while none shows.
  * @param statuses - The fields of that sequence with her progress and the values each one offers.
+ * @param version - Raised at each change of the notices list, which reads the fields again.
+ * @param onRemoved - Receives the names of the fields that a new read no longer holds.
  * @returns The state of the read and the way to retry it.
  */
 export function useFieldsToAnswer(
@@ -41,6 +48,8 @@ export function useFieldsToAnswer(
   assignment: string,
   sequence: string | undefined,
   statuses: readonly FieldStatus[],
+  version = 0,
+  onRemoved?: (names: readonly string[]) => void,
 ): FieldsToAnswer {
   const api = useLocalApi();
   const [attempt, setAttempt] = useState(0);
@@ -52,8 +61,23 @@ export function useFieldsToAnswer(
         ? { kind: 'ready', value: result.answer }
         : { kind: 'failed', message: failure(result) };
     },
-    `${annotator}/${assignment}/${String(attempt)}/${rereadFor ?? ''}`,
+    `${annotator}/${assignment}/${String(attempt)}/${String(version)}/${rereadFor ?? ''}`,
   );
+  // A field that a coordinator restricted leaves the list of the next read (UC-02 E15).
+  const held = useRef<readonly FieldToAnswer[]>([]);
+  const tell = useEffectEvent((names: readonly string[]) => onRemoved?.(names));
+  useEffect(() => {
+    if (read.kind !== 'ready') {
+      return;
+    }
+    const gone = held.current.filter(
+      (field) => !read.value.some((one) => one.field === field.field),
+    );
+    held.current = read.value;
+    if (gone.length > 0) {
+      tell(gone.map(fieldName));
+    }
+  }, [read]);
   // React lets a component set its own state while it renders, so the second read starts at
   // once and the next render already holds the key that runs it.
   if (

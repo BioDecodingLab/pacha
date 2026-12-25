@@ -22,6 +22,7 @@ import {
   sequenceCore,
 } from './fixtures.ts';
 import { ANSWER_TEXTS } from './answer-texts.ts';
+import { DOUBT_TEXTS } from './changes-texts.ts';
 import type { SequenceToAnswer } from './sequence-view.ts';
 import { FAILURE_TEXTS, TEXTS } from './texts.ts';
 
@@ -285,6 +286,11 @@ describe('a medium that cannot show says why in its place (UC-02 E1, E14)', () =
     const photo = await screen.findByRole('img', { name: LINE_1 });
 
     fireEvent.error(photo);
+    // The window reads the file once more before it says that it does not open (UC-02 E1).
+    await waitFor(() => {
+      expect(screen.getByRole('img', { name: LINE_1 })).not.toBe(photo);
+    });
+    fireEvent.error(screen.getByRole('img', { name: LINE_1 }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Esta foto no se abre.');
   });
@@ -521,7 +527,7 @@ describe('the fixed footer shows the acts that its handlers give', () => {
     expect(footer).toHaveTextContent('Falta: Especie, Cuántos, Qué hace, Sexo');
   });
 
-  it('shows her fields and each act, and the key D flags the species of the selected animal', async () => {
+  it('shows her fields and each act, and the key D asks which fields she doubts', async () => {
     arrange(sequenceCore(CONTENTS), { onLater: vi.fn(), onHandBack: vi.fn() });
     await screen.findByRole('img', { name: LINE_1 });
     await screen.findByRole('region', { name: 'Especie' });
@@ -529,15 +535,11 @@ describe('the fixed footer shows the acts that its handlers give', () => {
     focusTheCanvas();
     await userEvent.keyboard('d');
 
-    expect(
-      screen.getByRole('button', { name: ANSWER_TEXTS.flagTitle, pressed: true }),
-    ).toBeVisible();
-    expect(
-      within(screen.getByRole('region', { name: ANSWER_TEXTS.yourTitle })).getByText(
-        ANSWER_TEXTS.doubt,
-      ),
-    ).toBeVisible();
-    expect(screen.getByRole('button', { name: /Duda/ })).toBeDisabled();
+    await userEvent.click(
+      within(screen.getByRole('dialog', { name: DOUBT_TEXTS.title })).getByRole('button', {
+        name: DOUBT_TEXTS.cancel,
+      }),
+    );
     expect(screen.getByRole('button', { name: /Luego/ })).toBeVisible();
     expect(screen.getByRole('button', { name: /Devolver el lote/ })).toBeVisible();
   });

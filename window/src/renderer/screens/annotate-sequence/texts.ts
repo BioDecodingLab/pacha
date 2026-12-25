@@ -95,7 +95,12 @@ export const SAVE_TEXTS = {
   saved: 'Guardada',
   summary: 'Esto respondiste en esta secuencia.',
   summaryUnread: 'Tu respuesta quedó guardada.',
-  summaryBlank: 'Respondiste que no hay animal en esta secuencia.',
+  overrode:
+    'Las propuestas del detector quedan registradas y tu respuesta las reemplaza; PACHA no pide confirmarlo. Si el detector o alguien más vio un animal aquí, la revisión de vacías la mira otra vez.',
+  summaryBlank: 'Respondiste vacía: no hay ningún animal.',
+  // The one row of the confirmation of a blank, as frame 513:91694 draws it.
+  blankField: 'Respuesta',
+  blankValue: 'vacía',
   left: (count: number, label: string) => {
     if (count === 0) {
       return 'No te falta ninguna.';
@@ -173,7 +178,7 @@ export const SHORTCUT_TEXTS = {
     accept: 'Aceptar las propuestas de los animales resaltados',
     done: 'Listo, siguiente; cuando todas tienen respuesta, PACHA pregunta si terminas el lote',
     blank: 'No hay animal: la secuencia queda vacía',
-    doubt: 'Duda: marca con tu duda los campos que aún no tienen respuesta',
+    doubt: 'Duda: elige los campos que dudas y escribe tu duda',
     magnifier: 'Lupa: agranda el detalle bajo el puntero, solo en fotos',
     brightness: 'Brillo y contraste: abre o cierra la tarjeta',
     recompute: 'Recalcular las propuestas',

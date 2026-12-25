@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -20,6 +20,15 @@ import { PLAIN_CONTENTS, StartCore } from './fixtures.ts';
 import type { LocalApi } from '../../api/local-api.ts';
 import { answeringHandBack, handBackCore } from '../hand-back/fixtures.ts';
 import { batchOf, StartToAnnotate } from './StartToAnnotate.tsx';
+import {
+  assignmentIn,
+  exchangeOf,
+  notice,
+  OTHER_BATCH,
+  waitOf,
+} from '../annotate-sequence/changes-fixtures.ts';
+import { NOTICE_TEXTS } from '../annotate-sequence/changes-texts.ts';
+import { ShellList } from '../../../shared/api/shell-lists.ts';
 
 // Radix's slider, which the canvas holds, measures itself with ResizeObserver, which jsdom lacks.
 class StillObserver {
@@ -126,11 +135,14 @@ async function start(core: StartCore): Promise<ReturnType<typeof userEvent.setup
   return user;
 }
 
+const PREVIEW_PATH = '/annotation/get_hand_back_preview';
+
 describe('batchOf', () => {
   it('gives the code and the size that the canvas shows in the top bar', () => {
     expect(batchOf({ ...OPEN, code: 'RIV25-1003-5b02', sequence_count: 120 })).toStrictEqual({
       code: 'RIV25-1003-5b02',
       size: 120,
+      mediaSize: OPEN.media_size,
     });
   });
 
@@ -146,6 +158,7 @@ describe('batchOf', () => {
     expect(batchOf({ ...OPEN, sequence_count: 0 })).toStrictEqual({
       code: 'RIV25-1003-5b02',
       size: 0,
+      mediaSize: OPEN.media_size,
     });
   });
 });
@@ -390,14 +403,36 @@ describe('«Devolver el lote» on the canvas opens the hand-back (UC-05 step 1)'
     const closeAssignment = (): void => {
       delete held.open;
     };
-    return { user, hand, dialog, closeAssignment };
+    return { core, user, hand, dialog, closeAssignment };
   }
+
+  it('keeps the notice of a hand-back to itself only while she hands the batch back here', async () => {
+    const { core, user, dialog } = await askToHandBack();
+    core.canvas
+      .answer('/annotation/get_assignment_notice', {
+        outcome: 'done',
+        answer: notice({ kind: 'HandedBackElsewhere' }),
+      })
+      .answer('/annotation/get_assignment', assignmentIn('Handed back'));
+    const title = { name: NOTICE_TEXTS.handedBackTitle, hidden: true };
+
+    act(() => {
+      core.batches.announce(ShellList.Notices);
+    });
+
+    await expect(screen.findByRole('dialog', title, { timeout: 200 })).rejects.toThrow();
+    await user.click(within(dialog).getByRole('button', { name: 'Seguir con el lote' }));
+    expect(await screen.findByRole('dialog', title)).toBeInTheDocument();
+  });
 
   it('names the sequence on the canvas by its place in the batch', async () => {
     const { dialog, hand } = await askToHandBack();
 
     expect(await within(dialog).findByText(/^La secuencia 15, que tienes abierta/u)).toBeVisible();
-    expect(hand.calls[0]?.input).toEqual({ holder: ANNOTATOR, assignment: OPEN.assignment });
+    expect(hand.calls.find((call) => call.path === PREVIEW_PATH)?.input).toEqual({
+      holder: ANNOTATOR,
+      assignment: OPEN.assignment,
+    });
   });
 
   it('keeps the canvas as it was when she goes on with the batch (V3)', async () => {
@@ -408,7 +443,12 @@ describe('«Devolver el lote» on the canvas opens the hand-back (UC-05 step 1)'
 
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(canvas()).toBeVisible();
-    expect(hand.calls.map((call) => call.path)).toEqual(['/annotation/get_hand_back_preview']);
+    // The canvas reads the connection through the same operation as the hand-back dialog.
+    expect(
+      hand.calls
+        .map((call) => call.path)
+        .filter((path) => path !== '/synchronisation/get_exchange_status'),
+    ).toEqual([PREVIEW_PATH]);
   });
 
   it('brings her to the choice of a batch once she handed it back', async () => {
@@ -426,5 +466,66 @@ describe('«Devolver el lote» on the canvas opens the hand-back (UC-05 step 1)'
     await waitFor(() => {
       expect(screen.getByRole('heading', { level: 1 })).toHaveFocus();
     });
+  });
+});
+
+describe('«Seguir con …» opens her other batch (UC-02 E3 step 2)', () => {
+  it('shows the canvas of the other batch, with nothing of the first one on it', async () => {
+    const core = new StartCore(PLAIN_CONTENTS, (setup) => {
+      setup.open = OPEN;
+    });
+    const asked: string[] = [];
+    let repaired = false;
+    // The first photo of the first sequence is broken. Once it went to repair, the next one is
+    // not on this computer, which has no connection.
+    const api: LocalApi = {
+      call: async (path, input) => {
+        const { assignment, medium } = input as {
+          readonly assignment?: string;
+          readonly medium?: string;
+        };
+        const answer = (value: unknown) => ({ outcome: 'done', answer: value }) as never;
+        if (path === '/media/get_medium') {
+          return answer({ medium, kind: 'still', content: repaired ? null : 'AAEC', opens: false });
+        }
+        if (path === '/media/send_sequence_to_repair') {
+          repaired = true;
+          return answer(undefined);
+        }
+        if (path === '/synchronisation/get_exchange_status' && repaired) {
+          return exchangeOf('NotConnected') as never;
+        }
+        if (path === '/media/get_media_wait') {
+          return waitOf(assignment === OTHER_BATCH.assignment ? 0 : 12) as never;
+        }
+        if (path === '/annotation/list_open_assignments') {
+          return answer([OTHER_BATCH]);
+        }
+        if (path === '/annotation/get_next_sequence') {
+          asked.push(assignment ?? '');
+          const next = await core.call(path, input);
+          return repaired && next.outcome === 'done'
+            ? answer({
+                ...(next.answer as unknown as Record<string, unknown>),
+                sequence: OTHER_BATCH.batch,
+              })
+            : next;
+        }
+        return core.call(path, input);
+      },
+      onListChanged: (listener) => core.onListChanged(listener),
+    };
+    const user = showRow(core, true, api);
+    const open = await screen.findByRole('dialog', { name: 'Ya tienes un lote abierto' });
+    await user.click(within(open).getByRole('button', { name: 'Ir a mi lote' }));
+    const other = await screen.findByRole('button', { name: `Seguir con ${OTHER_BATCH.code}` });
+    expect(screen.getByText(/fue a reparación/u)).toBeVisible();
+
+    await user.click(other);
+
+    await waitFor(() => {
+      expect(asked.at(-1)).toBe(OTHER_BATCH.assignment);
+    });
+    expect(screen.queryByText(/fue a reparación/u)).toBeNull();
   });
 });

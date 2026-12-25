@@ -9,8 +9,12 @@
  * «No hay animal» save her answer with record_sequence_answers and then show the next sequence
  * (UC-02 steps 3 and 4); the other acts of the footer come from the screen that opens it. The
  * tool «Recalcular propuestas» asks for the proposals again, which a blind batch never offers
- * (UC-02 V16 and V17). When get_next_sequence gives none, the canvas asks whether she ends the
- * batch (UC-02 V12).
+ * (UC-02 V16 and V17). When get_next_sequence gives none, nothing is left to answer, so the
+ * canvas asks whether she ends the batch (UC-02 V12).
+ *
+ * The screen also shows what reaches her from outside her answer: the notices of a changed
+ * assignment, the time offline, the media that have not arrived and a medium that does not open
+ * (UC-02 V19, E1, E3, E4, E9, E10, E11, E13 and E15).
  */
 
 import { Tooltip } from 'radix-ui';
@@ -24,9 +28,17 @@ import { EmptyState } from '../../components/EmptyState.tsx';
 import { Glyph } from '../../components/icons.tsx';
 import { type ScreenBar, useScreenBar } from '../../shell/screen-bar.tsx';
 import { countLabel } from '../import-card/format.ts';
+import { SyncGlyph } from '../synchronisation/glyphs.tsx';
 import { type Loaded, useLoaded } from '../surveys/loading.ts';
 import { EMPTY_DRAFT } from './answer-draft.ts';
 import { BatchPaws } from './BatchPaws.tsx';
+import { NOTICE_TEXTS, OFFLINE_TEXTS, REPAIR_TEXTS } from './changes-texts.ts';
+import { NoticeDialog, noticeWords } from './NoticeDialog.tsx';
+import { answerOfDraft, blankAnswer, type SequenceAnswer } from './save-answer.ts';
+import { type ChangeNotice, noticeKey, useChanges } from './use-changes.ts';
+import { useOpenSequenceCheck } from './use-open-sequence.ts';
+import { type OtherBatch, useOtherBatch } from './use-other-batch.ts';
+import { lacksRoom, roomText, WaitingReminder, waitingText } from './Waits.tsx';
 import { SequenceCanvas } from './Canvas.tsx';
 import { AnswerArea, type MarkedSequence } from './AnswerArea.tsx';
 import { failure } from './failure.ts';
@@ -39,7 +51,12 @@ import { type LabelledBox, labelledBoxes } from './proposals.ts';
 import type { SequenceActions } from './SequenceFooter.tsx';
 import { ACCEPT_ROW, type ShortcutRow, SHORTCUT_ROWS } from './shortcuts.ts';
 import { ShortcutsDialog } from './ShortcutsDialog.tsx';
-import { leftLabel, type SequenceToAnswer, sequencePosition } from './sequence-view.ts';
+import {
+  asksForFile,
+  leftLabel,
+  type SequenceToAnswer,
+  sequencePosition,
+} from './sequence-view.ts';
 import type { OpenWork } from '../hand-back/hand-back-view.ts';
 import { SHORTCUT_TEXTS, TEXTS } from './texts.ts';
 import { useGuide } from './use-guide.ts';
@@ -56,6 +73,8 @@ export interface BatchOfAssignment {
   readonly code: string;
   /** The number of sequences in the batch. */
   readonly size: number;
+  /** The bytes of its photos and videos, which the question of a full computer names. */
+  readonly mediaSize?: number | undefined;
 }
 
 /**
@@ -87,6 +106,16 @@ export interface AnnotateSequenceProps extends Omit<
    * the opening screen gives this, which waits for the home (task W3-LINKS).
    */
   readonly onHome?: (() => void) | undefined;
+  /**
+   * Takes her to another batch of hers, which the canvas offers while this one only waits for
+   * photos (UC-02 E3 step 2).
+   */
+  readonly onContinue?: ((other: OtherBatch) => void) | undefined;
+  /**
+   * Whether she is handing this batch back here, so the core's notice of a hand-back is about her
+   * own act and not about another computer.
+   */
+  readonly handingBack?: boolean | undefined;
 }
 
 // One array for every render without a sequence, so the recompute sees no change of tracks.
@@ -116,15 +145,29 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
   const api = useLocalApi();
   const { sequence, askAgain } = useNextSequence(annotator, assignment);
   const sequenceKey = sequence.kind === 'ready' ? (sequence.value?.sequence ?? 'none') : '';
-  const left = useLoaded<number>(async () => {
-    const result = await api.call('/annotation/count_sequences_left', {
-      holder: annotator,
-      assignment,
-    });
-    return result.outcome === CallOutcome.Done
-      ? { kind: 'ready', value: result.answer }
-      : { kind: 'failed', message: failure(result) };
-  }, `${annotator}/${assignment}/${sequenceKey}`);
+  const changes = useChanges(annotator, assignment, sequenceKey);
+  const left = useLoaded<number>(
+    async () => {
+      const result = await api.call('/annotation/count_sequences_left', {
+        holder: annotator,
+        assignment,
+      });
+      return result.outcome === CallOutcome.Done
+        ? { kind: 'ready', value: result.answer }
+        : { kind: 'failed', message: failure(result) };
+    },
+    `${annotator}/${assignment}/${sequenceKey}/${String(changes.version)}`,
+  );
+  const notice =
+    props.handingBack === true && changes.notice?.notice.kind === 'HandedBackElsewhere'
+      ? undefined
+      : changes.notice;
+  // A closing notice takes the canvas away as soon as it is known: what she had not saved is
+  // lost (UC-02 E4, E9, E13 and V19).
+  const closing = changes.closed ?? (notice?.closes === true ? notice : undefined);
+  const [repaired, setRepaired] = useState<string>();
+  // The sequences sent to repair, each of which goes once, and the one on its way.
+  const repairing = useRef(new Set<string>());
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const {
     shown: base,
@@ -172,6 +215,7 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
   // tooltip, which opens on keyboard focus as well as on hover, since a title attribute never
   // shows to a person who moves with the keyboard (CODING_RULES section 3, D-1106). The bar
   // draws this element outside the screen, so it brings its own tooltip provider.
+  const { outbox } = changes;
   const tools = useMemo(
     () => (
       <Tooltip.Provider delayDuration={300}>
@@ -199,7 +243,12 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
     ),
     [],
   );
-  useBatchBar(props.batch, left.kind === 'ready' ? left.value : undefined, tools);
+  useBatchBar(
+    props.batch,
+    left.kind === 'ready' ? left.value : undefined,
+    changes.wait?.sequences_waiting ?? 0,
+    tools,
+  );
   // The band that names a missing field belongs at the foot of the stage, in the canvas, while the
   // check that raises it belongs to the answer area, so the canvas hands its place to the area.
   const [noticeSlot, setNoticeSlot] = useState<HTMLElement | null>(null);
@@ -213,12 +262,199 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
       scope.current?.focus();
     }
   }, [sequence]);
+  // The file that this computer lacks while the cloud store is out of reach, so it waits.
+  const [awaited, setAwaited] = useState<string>();
+  // The canvas asks for the file again once the connection is back. A store that stops answering
+  // between two exchanges never reads as offline, so while the last exchange connected, a change
+  // of the notices list asks again too (UC-02 E3, D-1114). A new read alone must not ask: each
+  // wait starts one, so the screen would ask a silent store without end.
+  const [wasOffline, setWasOffline] = useState(changes.offline);
+  const [lastVersion, setLastVersion] = useState(changes.version);
+  if (wasOffline !== changes.offline || lastVersion !== changes.version) {
+    setWasOffline(changes.offline);
+    setLastVersion(changes.version);
+    if (!changes.offline) {
+      setAwaited(undefined);
+    }
+  }
+  // Her answer so far on the sequence on the canvas, which a repair and a check of her batch keep.
+  const unsaved = (): SequenceAnswer | undefined => {
+    // Until the fields are read she has marked nothing here, and an answer with no track would
+    // replace the work that she set aside on the sequence.
+    if (shown === null || marked?.sequence !== shown.sequence) {
+      return undefined;
+    }
+    const time = marked.timeOnScreen();
+    // A sequence with no animal gives no answer from its draft, and the core then keeps one with
+    // no track, which is no blank of hers.
+    const answer = answerOfDraft(
+      shown,
+      marked.fields,
+      marked.draft,
+      time,
+      marked.raised,
+      marked.accepted,
+    ) ?? { ...blankAnswer(shown, time), blank: false };
+    return { ...answer, comment: marked.comment, marked_camera_setup: marked.cameraSetup };
+  };
+  // A medium that did not open twice sends its sequence to repair with her unsaved work, and
+  // the next sequence shows; a refused call leaves the sequence on the canvas (UC-02 E1).
+  const repair = async (medium: string, held: boolean): Promise<void> => {
+    const broken = shown?.media.find((one) => one.medium === medium);
+    if (shown === null || broken === undefined || repairing.current.has(shown.sequence)) {
+      return;
+    }
+    repairing.current.add(shown.sequence);
+    const wait = (): void => {
+      repairing.current.delete(shown.sequence);
+      setAwaited(medium);
+      changes.again();
+    };
+    // A file that this computer does not hold may only be waiting for the connection, and then
+    // its sequence stays in her batch (UC-02 E3). A file here that does not open, or one that the
+    // cloud store does not give while connected, is broken (E1).
+    if (!held) {
+      const status = await api.call('/synchronisation/get_exchange_status', { member: annotator });
+      if (status.outcome !== CallOutcome.Done || status.answer.outcome === 'NotConnected') {
+        wait();
+        return;
+      }
+    }
+    // The line above the stage counts photos and clips apart, so the notice does too.
+    const alike = shown.media.filter((one) => one.kind === broken.kind);
+    // A track that holds no answer and no span is no work of hers to keep.
+    const marks = unsaved()?.track_answers.filter(
+      (track) => track.field_answers.length > 0 || track.behaviour_spans.length > 0,
+    );
+    const result = await api.call('/media/send_sequence_to_repair', {
+      member: annotator,
+      sequence: shown.sequence,
+      unsaved_work:
+        marks === undefined || marks.length === 0
+          ? null
+          : { chosen_value: null, track_answers: marks, tracks: [] },
+    });
+    if (result.outcome !== CallOutcome.Done) {
+      // A refused repair may be asked again when the medium fails anew.
+      repairing.current.delete(shown.sequence);
+      // The store may have stopped answering since the last exchange, and the core then refuses
+      // the repair, so a file that is not here waits for it too (UC-02 E3 step 2).
+      if (
+        !held &&
+        result.outcome === CallOutcome.Refused &&
+        result.refusal.status === 503 &&
+        result.refusal.body.exception === 'CloudStoreUnavailable'
+      ) {
+        wait();
+      }
+      return;
+    }
+    setRepaired(REPAIR_TEXTS.sent(broken.kind, alike.indexOf(broken) + 1, alike.length));
+    movedOn.current = true;
+    askAgain();
+  };
+  const waits = changes.wait;
+  // The stage of the wait takes the canvas only when her first file is missing and she changed
+  // nothing on the sequence, so it never takes her marks with it (UC-02 E3 step 3). A later file
+  // that is missing leaves her the files before it.
+  const stalled =
+    closing === undefined &&
+    shown !== null &&
+    awaited !== undefined &&
+    awaited === shown.media.find(asksForFile)?.medium &&
+    !(marked?.sequence === shown.sequence && marked.touched)
+      ? waits
+      : undefined;
+  // The stage of the wait takes the place of the control that had the focus, and leaves the page
+  // with its own buttons, so the screen takes the focus and her letter keys keep working (WCAG
+  // 2.2 criterion 2.4.3).
+  const onStage = stalled !== undefined;
+  const wasOnStage = useRef(onStage);
+  useEffect(() => {
+    if (wasOnStage.current !== onStage) {
+      wasOnStage.current = onStage;
+      if (document.activeElement === document.body) {
+        scope.current?.focus();
+      }
+    }
+  }, [onStage]);
+  const other = useOtherBatch(annotator, assignment, stalled !== undefined);
+  const offered = props.onContinue === undefined ? undefined : other;
+  // A freeing may take her open sequence and a restriction may leave it with nothing to answer,
+  // so each notice waits until the core has said which (UC-02 E10 and E15).
+  const freeing = notice?.notice.kind === 'SequencesFreed' ? notice : undefined;
+  const freed = useOpenSequenceCheck(
+    annotator,
+    assignment,
+    freeing === undefined ? undefined : noticeKey(freeing.notice),
+    unsaved,
+    freeing?.closes === true,
+  );
+  const restricted = useOpenSequenceCheck(
+    annotator,
+    assignment,
+    changes.restriction === undefined ? undefined : 'restriction',
+    unsaved,
+    // A restriction takes one field away and leaves her assignment open (UC-02 E15).
+    false,
+  );
+  const showNext = (): void => {
+    movedOn.current = true;
+    askAgain();
+  };
+  // The question of the media that do not fit opens once for the canvas (UC-02 E11), and waits
+  // for the other dialogs to close.
+  const [roomSeen, setRoomSeen] = useState(false);
+  const full =
+    waits !== undefined &&
+    !changes.offline &&
+    lacksRoom(waits) &&
+    shown !== null &&
+    closing === undefined &&
+    notice === undefined &&
+    changes.restriction === undefined &&
+    guide.parts === undefined &&
+    !roomSeen;
+  const reminder =
+    changes.reminder && closing === undefined && outbox !== undefined ? (
+      <WaitingReminder outbox={outbox} onDismiss={changes.dismissReminder} />
+    ) : null;
   return (
     // The screen takes the focus of a click anywhere on it, so its letter keys work after a
     // click on the photo or the panel, and only there (WCAG 2.2 criterion 2.1.4, D-1106).
     <section ref={scope} className="annotate" aria-label={TEXTS.screenLabel} tabIndex={-1}>
       <div className="annotate__main">
+        {repaired === undefined ? null : (
+          <div className="change-band annotate__waits" role="status">
+            <p>{repaired}</p>
+            <Button
+              variant={ButtonVariant.Text}
+              onClick={() => {
+                setRepaired(undefined);
+                scope.current?.focus();
+              }}
+            >
+              {REPAIR_TEXTS.dismiss}
+            </Button>
+          </div>
+        )}
         <SequenceArea
+          closed={closing}
+          waiting={
+            stalled === undefined
+              ? undefined
+              : {
+                  title: OFFLINE_TEXTS.waitingTitle(stalled.sequences_waiting),
+                  text: waitingText(offered?.code),
+                }
+          }
+          other={offered}
+          awaited={awaited}
+          onContinue={props.onContinue}
+          onBroken={(medium, held) => {
+            void repair(medium, held);
+          }}
+          onEnded={changes.ended}
           sequence={sequence.kind === 'ready' ? { kind: 'ready', value: shown } : sequence}
           boxes={boxes}
           recompute={
@@ -237,17 +473,24 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
           annotator={annotator}
           assignment={assignment}
           scope={scope}
-          onRetry={askAgain}
+          onRetry={() => {
+            setAwaited(undefined);
+            changes.again();
+            showNext();
+          }}
           onTakeAnother={props.onTakeAnother}
           onHome={props.onHome}
           noticeRef={setNoticeSlot}
         />
+        {noticeSlot === null ? reminder : createPortal(reminder, noticeSlot)}
       </div>
       <aside className="annotate__panel">
         <AnswerArea
           annotator={annotator}
           assignment={assignment}
-          sequence={shown}
+          sequence={closing === undefined && stalled === undefined ? shown : null}
+          fieldsVersion={changes.version}
+          onRestricted={changes.restrict}
           preparation={preparing ? progress : undefined}
           unread={unread}
           // The core may not take a recomputed proposal in a wide acceptance, so each value
@@ -264,9 +507,9 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
             movedOn.current = true;
             askAgain();
           }}
-          onLater={props.onLater}
+          onLater={closing === undefined ? props.onLater : undefined}
           onHandBack={
-            props.onHandBack === undefined
+            closing !== undefined || props.onHandBack === undefined
               ? undefined
               : () => {
                   props.onHandBack?.(openWork(shown?.sequence, props.batch?.size, left));
@@ -281,6 +524,59 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
         rows={shortcutRows(shown, asks)}
         onReplayGuide={shown === null ? undefined : guide.replay}
       />
+      {notice === undefined || !freed.known ? null : (
+        <NoticeDialog
+          {...noticeWords(notice, props.batch?.code, freed.gone)}
+          batch={props.batch?.code}
+          completed={notice.notice.kind === 'Completed'}
+          counts={notice.counts}
+          closes={notice.closes}
+          onSeen={() => {
+            changes.seen();
+            // Her open sequence was freed, so the next one takes its place. The stage of a wait
+            // holds no work of hers, so the canvas also reads again from there.
+            if (!notice.closes && (freed.gone || stalled !== undefined)) {
+              showNext();
+            }
+          }}
+          onTakeAnother={props.onTakeAnother}
+          onHome={props.onHome}
+          returnTo={() => scope.current}
+        />
+      )}
+      {changes.restriction === undefined || !restricted.known ? null : (
+        <NoticeDialog
+          title={NOTICE_TEXTS.restrictedTitle}
+          text={NOTICE_TEXTS.restricted(changes.restriction, outbox?.answers_waiting ?? 0)}
+          batch={props.batch?.code}
+          acknowledge={NOTICE_TEXTS.keepAnnotating}
+          closes={false}
+          onSeen={() => {
+            changes.restrictionSeen();
+            // Nothing is left for her to answer on the sequence (UC-02 E15 step 2).
+            if (restricted.gone) {
+              showNext();
+            }
+          }}
+          returnTo={() => scope.current}
+        />
+      )}
+      {full ? (
+        <NoticeDialog
+          title={OFFLINE_TEXTS.waitingTitle(waits.sequences_waiting)}
+          text={`${roomText(waits, props.batch?.mediaSize)} ${OFFLINE_TEXTS.meanwhile(
+            left.kind === 'ready' ? left.value - waits.sequences_waiting : 0,
+            props.batch?.size,
+          )}`}
+          batch={props.batch?.code}
+          acknowledge={NOTICE_TEXTS.keepAnnotating}
+          closes={false}
+          onSeen={() => {
+            setRoomSeen(true);
+          }}
+          returnTo={() => scope.current}
+        />
+      ) : null}
       {recomputeOpen ? (
         <RecomputeDialog
           onRecompute={recompute.ask}
@@ -311,11 +607,13 @@ function shortcutRows(shown: SequenceToAnswer | null, asks: boolean): readonly S
  *
  * @param batch - The batch, when the opening screen knows it.
  * @param left - The sequences left, the one on the canvas included, once the core answers.
+ * @param waiting - The sequences whose photos are not here yet (frame 925:130196).
  * @param tools - The controls of the screen at the bar's end, such as the button «Atajos».
  */
 function useBatchBar(
   batch: BatchOfAssignment | undefined,
   left: number | undefined,
+  waiting: number,
   tools: ReactNode,
 ): void {
   const code = batch?.code;
@@ -324,6 +622,8 @@ function useBatchBar(
     if (left === undefined) {
       return { crumbs: code === undefined ? [] : [{ label: TEXTS.batch(code) }], tools };
     }
+    const remaining =
+      waiting === 0 ? leftLabel(left) : `${leftLabel(left)} · ${OFFLINE_TEXTS.barWaiting(waiting)}`;
     const status = (
       <>
         {size === undefined ? null : (
@@ -333,11 +633,11 @@ function useBatchBar(
             label={TEXTS.progressLabel(countLabel(sequencePosition(size, left)), countLabel(size))}
           />
         )}
-        <span className="annotate-progress__left">{leftLabel(left)}</span>
+        <span className="annotate-progress__left">{remaining}</span>
       </>
     );
     if (code === undefined || size === undefined) {
-      return { crumbs: [], detail: leftLabel(left), status, tools };
+      return { crumbs: [], detail: remaining, status, tools };
     }
     const position = countLabel(sequencePosition(size, left));
     return {
@@ -345,11 +645,11 @@ function useBatchBar(
         { label: TEXTS.batch(code) },
         { label: TEXTS.sequenceOf(position, countLabel(size)) },
       ],
-      detail: leftLabel(left),
+      detail: remaining,
       status,
       tools,
     };
-  }, [code, size, left, tools]);
+  }, [code, size, left, waiting, tools]);
   useScreenBar(bar);
 }
 
@@ -365,7 +665,21 @@ function SequenceArea({
   boxes,
   beforeZoom,
   recompute,
+  closed,
+  waiting,
+  other,
+  awaited,
+  onContinue,
+  onBroken,
+  onEnded,
 }: {
+  readonly awaited: string | undefined;
+  readonly other: OtherBatch | undefined;
+  readonly onContinue: ((other: OtherBatch) => void) | undefined;
+  readonly closed: ChangeNotice | undefined;
+  readonly waiting: { readonly title: string; readonly text: string } | undefined;
+  readonly onBroken: (medium: string, held: boolean) => void;
+  readonly onEnded: () => void;
   readonly recompute: RecomputeTool | undefined;
   readonly boxes: readonly LabelledBox[];
   readonly beforeZoom: ReactNode;
@@ -378,6 +692,20 @@ function SequenceArea({
   readonly onHome: (() => void) | undefined;
   readonly noticeRef: (slot: HTMLElement | null) => void;
 }): ReactNode {
+  if (closed !== undefined) {
+    return (
+      <div className="annotate__state">
+        <EmptyState
+          icon={<Glyph name="warning-circle" />}
+          title={noticeWords(closed, undefined, false).title}
+          headingLevel={2}
+          action={null}
+        >
+          {NOTICE_TEXTS.closed}
+        </EmptyState>
+      </div>
+    );
+  }
   if (sequence.kind === 'loading') {
     return (
       <div className="annotate__state" role="status">
@@ -403,9 +731,40 @@ function SequenceArea({
       </div>
     );
   }
+  if (waiting !== undefined) {
+    // Sequences that wait for their media stay in her batch, which she cannot end (UC-02 E3). The
+    // frame 183:16912 draws no way to read again, which she needs where no notice says that the
+    // connection is back.
+    return (
+      <div className="change-stage">
+        <span className="change-stage__icon" aria-hidden="true">
+          <SyncGlyph name="cloud-slash" />
+        </span>
+        <h2>{waiting.title}</h2>
+        <p>{waiting.text}</p>
+        <div className="change-actions">
+          {other === undefined ? null : (
+            <Button
+              variant={ButtonVariant.Soft}
+              icon={<Glyph name="arrow-right" />}
+              onClick={() => {
+                onContinue?.(other);
+              }}
+            >
+              {OFFLINE_TEXTS.continueWith(other.code)}
+            </Button>
+          )}
+          <Button variant={ButtonVariant.Soft} onClick={onRetry}>
+            {OFFLINE_TEXTS.retry}
+          </Button>
+        </div>
+      </div>
+    );
+  }
   if (sequence.value === null) {
     return (
       <NothingLeft
+        onFinished={onEnded}
         annotator={annotator}
         assignment={assignment}
         onTakeAnother={onTakeAnother}
@@ -423,6 +782,8 @@ function SequenceArea({
       boxes={boxes}
       beforeZoom={beforeZoom}
       recompute={recompute}
+      awaited={awaited}
+      onBroken={onBroken}
     />
   );
 }

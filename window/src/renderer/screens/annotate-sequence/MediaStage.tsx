@@ -7,7 +7,14 @@
  * recycle bin applies to every medium (D-1049, ADR-0013). Each tool changes only the view.
  */
 
-import { type CSSProperties, type ReactNode, type RefObject, useEffect, useState } from 'react';
+import {
+  type CSSProperties,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useState,
+  useEffectEvent,
+} from 'react';
 
 import {
   asksForFile,
@@ -18,6 +25,9 @@ import {
   viewFilter,
 } from './sequence-view.ts';
 import { TEXTS } from './texts.ts';
+import { Glyph } from '../../components/icons.tsx';
+import { OFFLINE_TEXTS, REPAIR_TEXTS } from './changes-texts.ts';
+import './changes.css';
 import { useMediumFile } from './use-medium-file.ts';
 
 /** How far the magnifier enlarges what lies under the pointer. */
@@ -48,6 +58,12 @@ export interface MediaStageProps {
   readonly onPlayingChange: (playing: boolean) => void;
   /** The boxes of the animals on this medium, which a photo draws over itself. */
   readonly boxes?: readonly StageBox[];
+  /** Called once when the medium did not open twice (UC-02 E1 step 2). */
+  readonly onBroken?: ((medium: string, held: boolean) => void) | undefined;
+  /** The medium's number among those of its kind, which the words of a failed file name. */
+  readonly place: { readonly number: number; readonly count: number };
+  /** Whether the file waits for the connection, so the stage does not call it broken. */
+  readonly waits?: boolean | undefined;
 }
 
 /** One animal's box on one medium, with the label that the stage writes over it. */
@@ -176,10 +192,35 @@ function ShownMedium({
   videoRef,
   onPlayingChange,
   boxes = [],
+  onBroken,
+  place,
+  waits = false,
 }: MediaStageProps): ReactNode {
   // The photo's width over its height, by which the layer of the boxes matches the fitted photo.
   const [ratio, setRatio] = useState<number>();
-  const shown = useMediumFile(annotator, medium);
+  // The page may fail to decode a file that the core handed over, which PACHA fetches once more
+  // before it counts as broken, as for a file that the core says does not open (UC-02 E1).
+  const [decodeFailures, setDecodeFailures] = useState(0);
+  // The end of a wait asks for the file once more, so it shows without a move of hers.
+  const [waited, setWaited] = useState(waits);
+  const [returns, setReturns] = useState(0);
+  if (waited !== waits) {
+    setWaited(waits);
+    if (!waits) {
+      setReturns((count) => count + 1);
+    }
+  }
+  const shown = useMediumFile(annotator, medium, Math.min(decodeFailures, 1) + 2 * returns);
+  const broken = decodeFailures >= 2;
+  const lost = broken || shown.kind === 'broken';
+  const report = useEffectEvent(() =>
+    onBroken?.(medium.medium, shown.kind === 'broken' ? shown.held : true),
+  );
+  useEffect(() => {
+    if (lost) {
+      report();
+    }
+  }, [lost]);
   // Each clip gets a new element, which starts at its default speed, so the stage sets her speed
   // on every clip it shows. The default speed holds her speed if the element loads again.
   useEffect(() => {
@@ -189,11 +230,26 @@ function ShownMedium({
       video.playbackRate = speed;
     }
   }, [videoRef, speed, shown.kind]);
-  const [broken, setBroken] = useState(false);
   const [levels, setLevels] = useState<Levels | undefined>(undefined);
   const [lens, setLens] = useState<{ readonly size: string; readonly position: string }>();
   const [lensAt, setLensAt] = useState<{ readonly x: number; readonly y: number }>();
   const filter = viewFilter(view, levels);
+  // The stage explains the second fetch also when the page, not the core, could not open it.
+  if (shown.kind === 'again' || (decodeFailures === 1 && shown.kind === 'opening')) {
+    return (
+      <div className="annotate-stage__place" role="status">
+        <span className="change-stage__icon" aria-hidden="true">
+          <Glyph name="warning" />
+        </span>
+        <p>{REPAIR_TEXTS.failedTitle(medium.kind, place.number, place.count)}</p>
+        <p className="annotate-stage__line">{REPAIR_TEXTS.explain(medium.kind)}</p>
+        <p className="change-again__band">
+          <Glyph name="arrows-clockwise" />
+          {REPAIR_TEXTS.again(medium.kind, place.number)}
+        </p>
+      </div>
+    );
+  }
   if (shown.kind === 'opening') {
     return (
       <div className="annotate-stage__place" role="status">
@@ -201,7 +257,16 @@ function ShownMedium({
       </div>
     );
   }
-  if (shown.kind === 'failed' || broken) {
+  if (waits && lost) {
+    // A file that waits is not broken, so the stage says what it waits for (UC-02 E3 step 2).
+    return (
+      <div className="annotate-stage__place" role="status">
+        <p>{OFFLINE_TEXTS.awaited(medium.kind)}</p>
+        <p className="annotate-stage__line">{line}</p>
+      </div>
+    );
+  }
+  if (shown.kind === 'failed' || shown.kind === 'broken' || broken) {
     return (
       <div className="annotate-stage__place annotate-stage__place--failed" role="alert">
         <p>{TEXTS.doesNotOpen(medium.kind)}</p>
@@ -235,7 +300,7 @@ function ShownMedium({
             onPlayingChange(false);
           }}
           onError={() => {
-            setBroken(true);
+            setDecodeFailures((count) => count + 1);
           }}
         />
       </div>
@@ -279,7 +344,7 @@ function ShownMedium({
           }
         }}
         onError={() => {
-          setBroken(true);
+          setDecodeFailures((count) => count + 1);
         }}
       />
       {boxes.length === 0 ? null : <Boxes boxes={boxes} ratio={ratio} />}

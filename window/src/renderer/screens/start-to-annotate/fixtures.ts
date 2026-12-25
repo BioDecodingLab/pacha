@@ -31,6 +31,7 @@ const CANVAS_OPERATIONS: ReadonlySet<OperationPath> = new Set<OperationPath>([
   '/annotation/get_space_freed',
   '/annotation/end_batch',
   '/media/get_medium',
+  '/annotation/get_assignment_notice',
 ]);
 
 /** The sequences that a new assignment holds, which the canvas counts down from. */
@@ -95,7 +96,10 @@ export class StartCore implements LocalApi {
     path: P,
     input: OperationInput<P>,
   ): Promise<OperationResult<P>> {
-    if (!CANVAS_OPERATIONS.has(path)) {
+    // Both screens read the media that wait: the take before the canvas opens, and the canvas
+    // after its first call.
+    const canvasWaits = path === '/media/get_media_wait' && this.canvas.calls.length > 0;
+    if (!CANVAS_OPERATIONS.has(path) && !canvasWaits) {
       return this.batches.call(path, input);
     }
     const result = await this.canvas.call(path, input);
