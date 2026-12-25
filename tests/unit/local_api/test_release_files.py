@@ -12,6 +12,7 @@ from pacha.desktop_shell.domain import LARGEST_RECORD
 from pacha.desktop_shell.errors import ReleaseFolderUnreachableError
 from pacha.local_api.release_files import NO_RELEASE_FOLDER, RECORD_ENDING, StoreReleaseFiles
 from pacha.shared_kernel.identifiers import StorageAccountId
+from pacha.synchronisation.folder_paths import LoneFolders, WholeFolder
 from pacha.synchronisation.ports import CloudStoreError, StoredFile, StoredFileMissingError
 from tools.release_sign import RECORD_SUFFIX
 
@@ -79,8 +80,8 @@ class _Store:
             raise CloudStoreError(message)
 
 
-def _kept() -> str:
-    return _ORGANISATION
+def _kept() -> WholeFolder:
+    return WholeFolder(_ORGANISATION)
 
 
 def test_the_folder_reads_the_records_that_the_release_job_names() -> None:
@@ -101,6 +102,14 @@ def test_the_records_of_the_releases_folder_are_read_and_no_other_file(
     records = StoreReleaseFiles(store, _kept).version_records(account)
 
     assert records == [b"first record"]
+
+
+def test_a_member_whom_the_storage_gives_the_shared_folder_alone_reads_its_releases() -> None:
+    store = _Store({f"drive/1AbC/releases/PACHA-1.1{RECORD_ENDING}": b"{}"})
+
+    records = StoreReleaseFiles(store, lambda: LoneFolders("drive/1AbC")).version_records(None)
+
+    assert records == [b"{}"]
 
 
 def test_a_folder_that_does_not_exist_holds_no_record() -> None:

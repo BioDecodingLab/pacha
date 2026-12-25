@@ -16,6 +16,7 @@ from pacha.shared_kernel.enumerations import Role
 from pacha.shared_kernel.files import Module, database_digest
 from pacha.shared_kernel.identifiers import PersonId
 from pacha.shared_kernel.views import CloudFileView, OwnerFile
+from pacha.synchronisation.folder_paths import WholeFolder
 from pacha.synchronisation.ports import CloudStoreError
 from pacha.synchronisation.weight_files import WeightFiles
 from pacha.synchronisation.weights import (
@@ -33,7 +34,7 @@ _WEIGHTS: Final = b"\x08\x07weights of an invented detector"
 
 
 def _mover(here: Computer, store: FakeCloudStore, local: Path) -> WeightFiles:
-    kept = FakeOrganisationFolders(root="Drive/PACHA · Bosque Alto")
+    kept = FakeOrganisationFolders(WholeFolder("Drive/PACHA · Bosque Alto"))
     return WeightFiles(here.own, store, kept, local)
 
 

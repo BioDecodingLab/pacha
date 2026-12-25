@@ -32,6 +32,7 @@ from pacha.shared_kernel.services import OUTBOX_FILE, RecordOutbox
 from pacha.shared_kernel.views import FieldView, OwnerFile
 from pacha.synchronisation.adapters.organisation_folder import KeptOrganisationFolder
 from pacha.synchronisation.exchange_sources import ORGANISATION_FOLDERS
+from pacha.synchronisation.folder_paths import WholeFolder
 from pacha.synchronisation.ports import CloudStoreError
 from pacha.synchronisation.restricted_fields import ANSWER, ThirdFolder, ThirdFolderMaker
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
@@ -109,7 +110,7 @@ def _computer(folder: Path) -> Iterator[_Computer]:
         scene.world.bus.subscribe(SynchronisationSubscriber(own).subscriber)
         # The running core's own parts give the rule, so this test checks the files they read.
         # The parts open the secure store, which an in-memory keyring replaces.
-        KeptOrganisationFolder(own).keep(_ROOT, StorageKind.NETWORK_DRIVE)
+        KeptOrganisationFolder(own).keep(WholeFolder(_ROOT), StorageKind.NETWORK_DRIVE)
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr("keyring.get_keyring", InMemoryKeyring)
             rule = running_parts(NO_OUTSIDE, None, folder)(own).ports.folders

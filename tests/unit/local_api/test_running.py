@@ -21,13 +21,15 @@ from pacha.local_api.no_record_file_read import OrganisationFolderUnknownError
 from pacha.local_api.running import KeptFolderRule, running_parts
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.enumerations import FieldReaders, StorageKind
-from pacha.shared_kernel.identifiers import ObservationFieldId
+from pacha.shared_kernel.identifiers import ObservationFieldId, StorageAccountId
 from pacha.synchronisation.adapters.key_store import KeyringSecretStore
 from pacha.synchronisation.adapters.network_drives import store_path
 from pacha.synchronisation.adapters.organisation_folder import KeptOrganisationFolder
 from pacha.synchronisation.adapters.rclone import RcloneControl
 from pacha.synchronisation.domain import COORDINATORS_FOLDER, ORGANISATION_FOLDER
 from pacha.synchronisation.exchange_sources import KeptFolders, ThisComputersKey
+from pacha.synchronisation.folder_paths import WholeFolder
+from pacha.synchronisation.ports import CloudStoreUnreachableError, ListingOccasion
 from pacha.synchronisation.records import Audience
 from pacha.synchronisation.tables import open_own_file
 from tests.support.network_drive import FakeNetworkDrives
@@ -53,7 +55,7 @@ def test_no_record_has_a_folder_before_this_computer_founds_or_joins() -> None:
 
 
 def test_a_record_for_coordinators_goes_to_their_folder_and_any_other_to_the_shared() -> None:
-    rule = KeptFolderRule(FakeOrganisationFolders(root=_ROOT), _NO_FIELDS)
+    rule = KeptFolderRule(FakeOrganisationFolders(WholeFolder(_ROOT)), _NO_FIELDS)
     for_coordinators = min(FOLDER_TABLE)
 
     assert rule.folder_of(sample_record(record_type=for_coordinators)) == _COORDINATORS
@@ -63,7 +65,7 @@ def test_a_record_for_coordinators_goes_to_their_folder_and_any_other_to_the_sha
 def test_an_answer_to_a_field_kept_to_coordinators_goes_to_their_folder() -> None:
     field = ObservationFieldId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f607182"))
     rule = KeptFolderRule(
-        FakeOrganisationFolders(root=_ROOT),
+        FakeOrganisationFolders(WholeFolder(_ROOT)),
         FakeFieldReaders({field: FieldReaders.COORDINATORS_ONLY}),
     )
     answer = sample_record().model_copy(update={"body": {"field": str(field)}})
@@ -75,7 +77,7 @@ def test_an_answer_to_a_field_kept_to_coordinators_goes_to_their_folder() -> Non
 def test_a_removal_from_the_store_goes_to_the_coordinators_folder(record_type: str) -> None:
     # A removed copy names a file of the coordinators' folder, and a removed access names who
     # could open it; only coordinators read that folder (D-877, D-970).
-    rule = KeptFolderRule(FakeOrganisationFolders(root=_ROOT), _NO_FIELDS)
+    rule = KeptFolderRule(FakeOrganisationFolders(WholeFolder(_ROOT)), _NO_FIELDS)
 
     removal = sample_record(record_type=record_type)
 
@@ -86,7 +88,7 @@ def test_the_rule_reads_the_folder_that_a_founding_kept_while_the_core_ran() -> 
     kept = FakeOrganisationFolders()
     rule = KeptFolderRule(kept, _NO_FIELDS)
 
-    kept.keep(_ROOT, StorageKind.GOOGLE_DRIVE)
+    kept.keep(WholeFolder(_ROOT), StorageKind.GOOGLE_DRIVE)
 
     assert rule.folder_of(sample_record()) == _SHARED
 
@@ -96,7 +98,7 @@ def test_the_exchange_reaches_no_folder_before_a_founding_and_the_shared_one_aft
     folders = KeptFolders(kept)
     before = (tuple(folders.written()), tuple(folders.readable()))
 
-    kept.keep(_ROOT, StorageKind.GOOGLE_DRIVE)
+    kept.keep(WholeFolder(_ROOT), StorageKind.GOOGLE_DRIVE)
 
     assert before == ((), ())
     assert tuple(folders.written()) == (_SHARED,)
@@ -162,7 +164,7 @@ def test_the_exchange_reads_the_room_of_the_folder_from_the_root_of_its_drive(
     control = _RoomControl()
     outside = dataclasses.replace(NO_OUTSIDE, drives=FakeNetworkDrives([drive]))
     with open_own_file(tmp_path) as own:
-        KeptOrganisationFolder(own).keep(folder, StorageKind.NETWORK_DRIVE)
+        KeptOrganisationFolder(own).keep(WholeFolder(folder), StorageKind.NETWORK_DRIVE)
         room = running_parts(outside, control, tmp_path)(own).exchange.room
 
     # Windows reads «/» as the root of the current drive only, so rclone must read the room of
@@ -185,7 +187,7 @@ def test_the_exchange_reads_who_can_open_a_folder_from_the_drive_s_own_permissio
     )
     with open_own_file(tmp_path) as own:
         kept = store_path(tmp_path / "drive")
-        KeptOrganisationFolder(own).keep(kept, StorageKind.NETWORK_DRIVE)
+        KeptOrganisationFolder(own).keep(WholeFolder(kept), StorageKind.NETWORK_DRIVE)
         sharing = running_parts(outside, None, tmp_path)(own).exchange.sharing
 
     # The access check of every exchange reads the storage that the core hands it, so a folder
@@ -193,3 +195,48 @@ def test_the_exchange_reads_who_can_open_a_folder_from_the_drive_s_own_permissio
     assert sharing is not None
     found = sharing.accesses_of(COORDINATORS_FOLDER)
     assert [access.audience for access in found] == [Audience.ANYONE]
+
+
+class _TwoControls(RcloneControl):
+    """A control that answers nothing and notes each command with its limit in seconds, if any."""
+
+    def __init__(self, asked: list[tuple[str, float | None]], seconds: float | None = None) -> None:
+        super().__init__("http://127.0.0.1:9/", "an-invented-password")
+        self._asked = asked
+        self._seconds = seconds
+
+    def giving_up_after(self, seconds: float) -> RcloneControl:
+        return _TwoControls(self._asked, seconds)
+
+    def call(self, command: str, params: Mapping[str, object]) -> dict[str, object]:
+        del params  # The test reads who asks, and no command answers.
+        self._asked.append((command, self._seconds))
+        message = f"rclone gave no answer to {command}"
+        raise CloudStoreUnreachableError(message)
+
+
+def test_the_look_for_shared_folders_waits_ten_seconds_and_an_exchange_as_long_as_it_needs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("keyring.get_keyring", InMemoryKeyring)
+    asked: list[tuple[str, float | None]] = []
+    lia = StorageAccountId("lia@example.org")
+    with open_own_file(tmp_path) as own:
+        kept = WholeFolder("pacha-drive-0123456789abcdef/1AbC")
+        KeptOrganisationFolder(own).keep(kept, StorageKind.GOOGLE_DRIVE)
+        parts = running_parts(NO_OUTSIDE, _TwoControls(asked), tmp_path)(own)
+
+        # A sign-in first asks for the accounts, and a start first asks the store for the folder
+        # that this computer keeps, so the two looks reach both parts of the search.
+        for occasion in (ListingOccasion.SIGN_IN, ListingOccasion.START):
+            with pytest.raises(CloudStoreUnreachableError):
+                parts.storage.folders_shared_with(lia, occasion)
+        with pytest.raises(CloudStoreUnreachableError):
+            parts.exchange.cloud.list_files("shared")
+
+    # A person waits before her screen during the two looks alone (UC-44 E4, V6).
+    assert asked == [
+        ("config/listremotes", 10),
+        ("operations/stat", 10),
+        ("operations/list", None),
+    ]

@@ -15,6 +15,7 @@ from pacha.synchronisation.adapters.network_drives import SystemNetworkDrives
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneStorageProvider
 from pacha.synchronisation.adapters.signed_in_store import SignedInStore
 from pacha.synchronisation.exchange_parts import FolderSharing
+from pacha.synchronisation.folder_paths import WholeFolder
 from pacha.synchronisation.ports import (
     ChangeList,
     CloudStoreError,
@@ -181,7 +182,7 @@ def at_path(files: FakeCloudStore, path: str) -> NamedFolderStore:
         The store that takes the names of the folders.
     """
     mounted = MountedStore(files, path)
-    return NamedFolderStore(mounted, mounted, lambda: path)
+    return NamedFolderStore(mounted, mounted, lambda: WholeFolder(path))
 
 
 def over_drives(
@@ -199,4 +200,5 @@ def over_drives(
     """
     held = SystemNetworkDrives() if drives is None else drives
     store = SignedInStore(control, held)
-    return NamedFolderStore(store, RcloneStorageProvider(store, (), drives=held), lambda: root)
+    provider = RcloneStorageProvider(store, (), drives=held)
+    return NamedFolderStore(store, provider, lambda: WholeFolder(root))

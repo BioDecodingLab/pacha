@@ -424,6 +424,31 @@ def test_a_web_storage_names_the_folder_at_a_path_from_rclones_stat_alone(
     assert rclone.params == [{"fs": "drive:", "remote": FOLDER}]
 
 
+def test_an_item_of_another_drive_goes_by_the_identifier_that_graph_gives_it() -> None:
+    # rclone writes it as «drive#item», while the list of changes and a shared folder's
+    # «remoteItem» name the item alone.
+    api, rclone = _shared([])
+    rclone.stat = _stat_of({**ROOT, "ID": "b!celia#01J7"})
+
+    assert OneDriveChanges(rclone, "od:", api).identifier_of(FOLDER) == "01J7"
+
+
+@pytest.mark.parametrize(
+    "storage", [GoogleDriveChanges, OneDriveChanges], ids=["drive", "onedrive"]
+)
+def test_the_root_of_a_store_goes_by_the_identifier_that_its_path_gives(
+    storage: type[GoogleDriveChanges | OneDriveChanges],
+) -> None:
+    api, rclone = _shared([])
+    changes = storage(rclone, "drive,root_folder_id=1AbC:", api, _id("1AbC"))
+
+    assert changes.identifier_of("") == "1AbC"
+    # rclone gives the root no identifier, so nothing asks for one.
+    assert not rclone.calls
+    assert changes.identifier_of("records") == "r1"
+    assert changes.list_folder("").root == "1AbC"
+
+
 def test_onedrive_keeps_no_delta_link_for_a_missing_folder_and_looks_nothing_up() -> None:
     link = f"{GRAPH_API}me/drive/root/delta?token=L0"
     api, rclone = _shared([ApiReply(200, {"@odata.deltaLink": link})])

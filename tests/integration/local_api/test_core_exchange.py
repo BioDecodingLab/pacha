@@ -64,6 +64,7 @@ from pacha.synchronisation.exchange_sources import (
 )
 from pacha.synchronisation.exchange_store import OTHER_FOLDER, ExchangeStore, ReceivedFile
 from pacha.synchronisation.exchange_store import FileState as ReceivedState
+from pacha.synchronisation.folder_paths import FolderPaths, WholeFolder
 from pacha.synchronisation.ports import TimeSourceError
 from pacha.synchronisation.records import (
     COORDINATOR_DAY,
@@ -168,17 +169,19 @@ class _KeptRoot:
 
     root: str
 
-    def keep(self, root: str, storage: StorageKind, founder_key: bytes | None = None) -> None:
+    def keep(
+        self, paths: FolderPaths, storage: StorageKind, founder_key: bytes | None = None
+    ) -> None:
         """Keep nothing, since the test names the folder."""
         # The founding keeps its folder in Synchronisation's file too.
-        del root, storage, founder_key
+        del paths, storage, founder_key
 
     def forget(self) -> None:
         """Forget nothing, since the test names the folder."""
 
-    def last(self) -> str:
+    def last(self) -> WholeFolder:
         """Give the folder."""
-        return self.root
+        return WholeFolder(self.root)
 
 
 @contextmanager
@@ -252,8 +255,9 @@ def test_the_core_sends_the_founding_and_hands_on_what_another_computer_sent(
 ) -> None:
     with _founded(control, tmp_path, monkeypatch) as founded:
         data, world = founded.data, founded.world
-        assert _one("outbox", data, "SELECT COUNT(*) FROM outbox_records") != "0"
 
+        # The founding grants a role, an urgent act, so the core may have sent it already (D-583).
+        # The request waits its turn behind that exchange, so the file has left either way.
         founded.synchronise()
         sent = sorted(founded.remote.rglob("*.jsonl"))
         other = founded.other("other")

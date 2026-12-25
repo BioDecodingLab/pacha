@@ -43,6 +43,7 @@ from pacha.synchronisation.adapters.organisation_folder import KeptOrganisationF
 from pacha.synchronisation.assignments import OpenAssignments
 from pacha.synchronisation.domain import LocalSettings
 from pacha.synchronisation.exchange_sources import ExchangeRun, FolderList, ThisComputersWaiting
+from pacha.synchronisation.folder_paths import WholeFolder
 from pacha.synchronisation.records import FOUNDING_RECORD
 from pacha.synchronisation.service import Collaborators, Synchronisation
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
@@ -363,7 +364,7 @@ def founding_world(  # noqa: PLR0913  # pylint: disable=too-many-arguments,too-m
             storage=ScriptedStorage(
                 cloud,
                 console,
-                organisation_root=organisation_root,
+                organisation=None if organisation_root is None else WholeFolder(organisation_root),
                 kept=KeptOrganisationFolder(own),
             ),
             secrets=secrets,

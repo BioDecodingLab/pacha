@@ -21,6 +21,7 @@ from pacha.desktop_shell.ports import ReleaseFilesPort
 from pacha.local_api.no_store_signed_in import NoStoreSignedIn
 from pacha.shared_kernel.identifiers import StorageAccountId
 from pacha.synchronisation.domain import SHARED_FOLDER
+from pacha.synchronisation.folder_paths import FolderPaths
 from pacha.synchronisation.ports import CloudStoreError, StoredFile, StoredFileMissingError
 
 _LOG: Final = logging.getLogger(__name__)
@@ -65,14 +66,14 @@ class StoreReleaseFiles(ReleaseFilesPort):
     ReleaseFolderUnreachableError, as for a store that does not answer: no folder is in reach.
     """
 
-    def __init__(self, store: ReleaseStore, organisation: Callable[[], str | None]) -> None:
-        """Read the folder through a store, below the organisation's folder.
+    def __init__(self, store: ReleaseStore, organisation: Callable[[], FolderPaths | None]) -> None:
+        """Read the folder through a store, below the organisation's shared folder.
 
         Args:
             store: The cloud store that the core reads every file through.
-            organisation: Gives the path of «PACHA · name» from the store's root, or None before
-                this computer founded or joined. The copy calls it on a thread of its own, so it
-                must serve any thread.
+            organisation: Tells where this computer reaches the organisation's folders, or None
+                before it founded or joined. The copy calls it on a thread of its own, so it must
+                serve any thread.
         """
         self._store = store
         self._organisation = organisation
@@ -82,8 +83,8 @@ class StoreReleaseFiles(ReleaseFilesPort):
 
         The account picks no folder of its own yet, so every call reads the folder that this
         computer keeps. A joining computer keeps it once its sign-up wrote the person file, so
-        a call before the sign-up finds none (UC-44 E1). Issue #1024 lists the folders that a web
-        storage shares with an account, and a later task gives this read its account (D-1114).
+        a call before the sign-up finds none (UC-44 E1). A later task looks for the folder of
+        the account among those that a web storage shares with it (D-1114).
 
         Args:
             account: The storage account whose folder to read, or None for the organisation's.
@@ -139,10 +140,13 @@ class StoreReleaseFiles(ReleaseFilesPort):
 
     def _releases_folder(self) -> str:
         organisation = self._organisation()
-        if organisation is None:
+        releases = None
+        if organisation is not None:
+            releases = organisation.path_of(f"{SHARED_FOLDER}/{RELEASES_FOLDER}")
+        if releases is None:
             message = "this computer keeps no organisation's folder, so no release is in reach"
             raise ReleaseFolderUnreachableError(message)
-        return f"{organisation}/{SHARED_FOLDER}/{RELEASES_FOLDER}"
+        return releases
 
     def _record_at(self, folder: str, stored: StoredFile) -> bytes | None:
         name = stored.path.removeprefix(f"{folder}/")

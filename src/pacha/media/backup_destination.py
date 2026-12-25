@@ -136,13 +136,15 @@ def _remote_of(location: str) -> str | None:
     """Give the rclone remote that a location names, or None for a folder of this computer.
 
     rclone reads «name:path» as a remote, except a Windows drive such as «C:/Backups» or
-    «/Z:/Proyectos», which is a folder of this computer.
+    «/Z:/Proyectos», which is a folder of this computer. A folder of the cloud store carries its
+    options between the name and the colon, as «pacha-drive-…,root_folder_id=1AbC:» does. They say
+    where in the account the folder lies, so the name alone tells the account.
     """
     if _WINDOWS_DRIVE.match(location) or _ROOTED_WINDOWS_DRIVE.match(location):
         return None
     if ":" not in location:
         return None
-    return location.split(":", 1)[0]
+    return location.split(":", 1)[0].split(",", 1)[0]
 
 
 def _folder_of(location: str) -> Path:

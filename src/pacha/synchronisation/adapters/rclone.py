@@ -63,6 +63,7 @@ from pacha.synchronisation.adapters.network_drives import (
     SystemNetworkDrives,
 )
 from pacha.synchronisation.adapters.rclone_replies import FolderListing, FsInfo, Listing
+from pacha.synchronisation.adapters.shared_folder_search import SharedFolderSearch
 from pacha.synchronisation.adapters.store_replies import error_of
 from pacha.synchronisation.adapters.web_accounts import WebAccounts
 from pacha.synchronisation.domain import (
@@ -75,6 +76,7 @@ from pacha.synchronisation.domain import (
     RecordFile,
     folder_name_of,
 )
+from pacha.synchronisation.folder_paths import FolderPaths, WholeFolder, paths_through
 from pacha.synchronisation.founder_files import commitment_in
 from pacha.synchronisation.ports import (
     CloudStore,
@@ -82,6 +84,7 @@ from pacha.synchronisation.ports import (
     CloudStoreUnreachableError,
     FolderAccess,
     FolderFound,
+    ListingOccasion,
     NetworkDrives,
     OrganisationFolderStore,
     PersonFileMatch,
@@ -104,9 +107,9 @@ def _json_bytes(content: Mapping[str, object]) -> bytes:
     return dumps(content, sort_keys=True, ensure_ascii=False).encode()
 
 
-def _person_file_path(root: str, folder: str, person: PersonId) -> str:
-    """Name a person's file in one of the organisation's folders, from the store's root."""
-    return f"{root}/{folder}/{PEOPLE_FOLDER}/{person}.json"
+def _person_file_name(folder: str, person: PersonId) -> str:
+    """Name a person's file in one of the organisation's folders, such as «shared»."""
+    return f"{folder}/{PEOPLE_FOLDER}/{person}.json"
 
 
 def _fingerprint_fields(fingerprint: ContactFingerprint) -> dict[str, object]:
@@ -203,9 +206,6 @@ _DOWNLOAD_CHUNK: Final = 1_048_576
 # rclone's name for «editors can share» in the metadata of a Google Drive folder. A storage that
 # lists the name among its writable metadata allows PACHA to switch the setting off (D-357).
 _EDITORS_CAN_SHARE: Final = "writers-can-share"
-_WAITS_FOR_SHARED_FOLDERS: Final = (
-    "the folders that a web storage shares with a person wait for issue #1024"
-)
 _WAITS_FOR_SHARING: Final = "the sharing setting of a web storage waits for task S20"
 _WAITS_FOR_ACCESS: Final = (
     "no task reads or changes the accesses of a web storage through its own interface yet"
@@ -235,6 +235,7 @@ class RcloneControl:
             timeout: The seconds to wait for each answer; an upload of a large file needs many.
         """
         self._address = address
+        self._password = password
         self._session = session or requests.Session()
         self._session.auth = (_USER, password)
         self._timeout = timeout
@@ -243,6 +244,20 @@ class RcloneControl:
     def address(self) -> str:
         """The daemon's address, ending in «/»."""
         return self._address
+
+    def giving_up_after(self, seconds: float) -> "RcloneControl":
+        """Give a control of the same daemon that waits less for each answer.
+
+        An upload of a large file needs minutes, while a person who signs in waits before her
+        screen.
+
+        Args:
+            seconds: The seconds to wait for each answer.
+
+        Returns:
+            The control, with an HTTP session of its own.
+        """
+        return RcloneControl(self._address, self._password, timeout=seconds)
 
     def call(self, command: str, params: Mapping[str, object]) -> dict[str, object]:
         """Run one command of the remote control, such as «operations/list».
@@ -688,12 +703,12 @@ class _EnteredFolder:
     ``write_person_file`` keeps it for a later start, so a form that she leaves keeps nothing.
 
     Attributes:
-        root: The path of «PACHA · name» from the store's root.
+        paths: Where this computer reaches the organisation's folders.
         storage: The storage that holds the folder.
         founder_key: The public part of the first trusted key of the folder's founding record.
     """
 
-    root: str
+    paths: FolderPaths
     storage: StorageKind
     founder_key: bytes
 
@@ -712,10 +727,11 @@ class RcloneStorageProvider(StorageProviderPort):
         store: CloudStore,
         folders: Sequence[str],
         *,
-        organisation_root: str | None = None,
+        organisation: FolderPaths | None = None,
         drives: NetworkDrives | None = None,
         kept: OrganisationFolderStore | None = None,
         web: WebAccounts | None = None,
+        search: SharedFolderSearch | None = None,
     ) -> None:
         """Serve the port over a store.
 
@@ -723,24 +739,26 @@ class RcloneStorageProvider(StorageProviderPort):
             store: The cloud store's files.
             folders: The organisation's folders that this computer synchronises, each by its
                 path from the store's root (D-354, D-955).
-            organisation_root: The path, from the store's root, of the folder «PACHA · name» that
-                holds the organisation's two folders. A founding on this computer sets it, and the
-                form of a sign-up and the sign-up set it through ``enter_shared_folder``. A person
-                file without it has no place to go.
+            organisation: Where this computer reaches the organisation's folders. A founding on
+                this computer sets it, and the form of a sign-up and the sign-up set it through
+                ``enter_shared_folder``. A person file without it has no place to go.
             drives: The network drives of this computer; the operating system's by default.
             kept: Where the folder's path and storage outlive a restart; None keeps the path in
                 memory only.
             web: The accounts of Google Drive and OneDrive; None on a computer without rclone,
                 where nobody signs in to them.
+            search: Lists the folders that a web storage shares with a person; None on a computer
+                without rclone.
         """
         self._store = store
         self._folders = tuple(folders)
-        self._organisation_root = organisation_root
+        self._organisation = organisation
         self._kept = kept
         self._entered: _EnteredFolder | None = None
         self._network = DrivePlaces(store, SystemNetworkDrives() if drives is None else drives)
         self._permissions = DrivePermissions()
         self._web = WebAccounts(None) if web is None else web
+        self._search = search
 
     def files_of_key(self, this_key: ComputerKeyId) -> list[SentFile]:
         """Waits for the task of synchronise, step 2.
@@ -760,14 +778,14 @@ class RcloneStorageProvider(StorageProviderPort):
         name in use, leaves no folder for a later start (UC-44 V2, E6, D-361).
 
         Args:
-            shared: The organisation's shared folder, whose path from the store's root ends in
-                the folder's own name, as in «mnt/office/Proyectos/PACHA · X/shared».
+            shared: The organisation's shared folder. Its path from the store's root ends in the
+                folder's own name, as in «mnt/office/Proyectos/PACHA · X/shared», or for a lone
+                folder in the storage's identifier (``paths_through``).
             storage: The storage that holds the folder.
             founder_key: The public part of the first trusted key of the folder's founding record.
         """
-        root = shared.folder.removesuffix(f"/{SHARED_FOLDER}")
-        self._organisation_root = root
-        self._entered = _EnteredFolder(root, storage, founder_key)
+        self._organisation = paths_through(shared.folder)
+        self._entered = _EnteredFolder(self._organisation, storage, founder_key)
 
     def write_person_file(self, files: PersonFiles) -> None:
         """Write the person's file in the shared folder of the organisation's folder.
@@ -783,9 +801,9 @@ class RcloneStorageProvider(StorageProviderPort):
             CloudStoreError: When the store refuses or does not answer, or no organisation folder
                 is known.
         """
-        root = self._root()
         self._store.write_file(
-            _person_file_path(root, SHARED_FOLDER, files.person), _json_bytes(_shared_file(files))
+            self._path_of(_person_file_name(SHARED_FOLDER, files.person)),
+            _json_bytes(_shared_file(files)),
         )
         # A sign-up writes the person file before its records, so a computer that joins keeps its
         # folder here before any record waits for it, and a restart finds it (D-361). The row is
@@ -794,7 +812,7 @@ class RcloneStorageProvider(StorageProviderPort):
         # folder, and its row stands already.
         if self._kept is not None and self._entered is not None:
             entered = self._entered
-            self._kept.keep(entered.root, entered.storage, entered.founder_key)
+            self._kept.keep(entered.paths, entered.storage, entered.founder_key)
 
     def write_contact_file(self, person: PersonId, contact: str) -> None:
         """Write the person's contact into her file in the coordinators' folder.
@@ -804,12 +822,11 @@ class RcloneStorageProvider(StorageProviderPort):
             contact: How to reach her.
 
         Raises:
-            CloudStoreError: When the store refuses or does not answer, or no organisation folder
-                is known.
+            CloudStoreError: When the store refuses or does not answer, or this computer knows no
+                coordinators' folder of the organisation.
         """
-        root = self._root()
         self._store.write_file(
-            _person_file_path(root, COORDINATORS_FOLDER, person),
+            self._path_of(_person_file_name(COORDINATORS_FOLDER, person)),
             _json_bytes({"person": str(person), "contact": contact}),
         )
 
@@ -853,16 +870,24 @@ class RcloneStorageProvider(StorageProviderPort):
 
     def _shared_person_files(self) -> Iterator[bytes]:
         """Read the shared person files one at a time, as the caller asks for the next."""
-        shared = f"{self._root()}/{SHARED_FOLDER}/{PEOPLE_FOLDER}"
+        shared = self._path_of(f"{SHARED_FOLDER}/{PEOPLE_FOLDER}")
         for stored in self._store.list_files(shared):
             yield self._store.read_file(stored.path)
 
-    def _root(self) -> str:
-        """Give the organisation's folder, or fail where this adapter has not learned it."""
-        if self._organisation_root is None:
+    def _paths(self) -> FolderPaths:
+        """Give the organisation's folders, or fail where this adapter has not learned them."""
+        if self._organisation is None:
             message = "this adapter knows no folder of the organisation yet"
             raise CloudStoreError(message)
-        return self._organisation_root
+        return self._organisation
+
+    def _path_of(self, name: str) -> str:
+        """Give the path of something in the organisation's folders, such as «shared/people»."""
+        path = self._paths().path_of(name)
+        if path is None:
+            message = f"the storage shares no folder with this person that holds {name!r}"
+            raise CloudStoreError(message)
+        return path
 
     def create_folders(self, place: StoragePlaceId, name: str) -> None:
         """Create «PACHA · name» in the place, with the shared and the coordinators' folder in it.
@@ -884,9 +909,9 @@ class RcloneStorageProvider(StorageProviderPort):
         Raises:
             CloudStoreError: When the store refuses or does not answer.
         """
-        root = _folder_path(place, name)
-        self._store.make_folders(root, (SHARED_FOLDER, COORDINATORS_FOLDER))
-        self._found_in(root)
+        founded = WholeFolder(_folder_path(place, name))
+        self._store.make_folders(founded.path, (SHARED_FOLDER, COORDINATORS_FOLDER))
+        self._found_in(founded)
 
     def write_person_files(
         self,
@@ -914,22 +939,24 @@ class RcloneStorageProvider(StorageProviderPort):
         Raises:
             CloudStoreError: When the store refuses or does not answer.
         """
-        root = _folder_path(place, organisation_name)
+        founded = WholeFolder(_folder_path(place, organisation_name))
         self._store.write_file(
-            _person_file_path(root, SHARED_FOLDER, files.person), _json_bytes(_shared_file(files))
+            founded.path_of(_person_file_name(SHARED_FOLDER, files.person)),
+            _json_bytes(_shared_file(files)),
         )
         coordinators = {"person": str(files.person), "contact": files.contact}
         self._store.write_file(
-            _person_file_path(root, COORDINATORS_FOLDER, files.person), _json_bytes(coordinators)
+            founded.path_of(_person_file_name(COORDINATORS_FOLDER, files.person)),
+            _json_bytes(coordinators),
         )
-        self._found_in(root)
+        self._found_in(founded)
         # The files reached the folder, so a later start finds it (D-361).
         if self._kept is not None:
-            self._kept.keep(root, storage)
+            self._kept.keep(founded, storage)
 
-    def _found_in(self, root: str) -> None:
+    def _found_in(self, founded: WholeFolder) -> None:
         """Take the folder of a founding, in place of one that a form or a sign-up had entered."""
-        self._organisation_root = root
+        self._organisation = founded
         self._entered = None
 
     def holds_only_files_of(
@@ -955,12 +982,12 @@ class RcloneStorageProvider(StorageProviderPort):
         Raises:
             CloudStoreError: When the store did not answer or refused.
         """
-        root = _folder_path(place, organisation_name)
+        founded = WholeFolder(_folder_path(place, organisation_name))
         founders = {
-            _person_file_path(root, folder, person)
+            founded.path_of(_person_file_name(folder, person))
             for folder in (SHARED_FOLDER, COORDINATORS_FOLDER)
         }
-        return {stored.path for stored in self._store.list_files(root)} <= founders
+        return {stored.path for stored in self._store.list_files(founded.path)} <= founders
 
     def remove_folders(self, place: StoragePlaceId, organisation_name: str) -> None:
         """Remove «PACHA · name» with everything in it, as a failed founding requires (UC-46 E4).
@@ -972,11 +999,11 @@ class RcloneStorageProvider(StorageProviderPort):
         Raises:
             CloudStoreError: When the store refuses or does not answer.
         """
-        root = _folder_path(place, organisation_name)
+        failed = WholeFolder(_folder_path(place, organisation_name))
         # The kept path goes first, so a store that never answers leaves no later start with it.
-        if self._kept is not None and self._kept.last() == root:
+        if self._kept is not None and self._kept.last() == failed:
             self._kept.forget()
-        self._store.remove_folder(root)
+        self._store.remove_folder(failed.path)
 
     def send(self, file: RecordFile) -> None:
         """Waits for the task of synchronise, step 9."""
@@ -990,9 +1017,19 @@ class RcloneStorageProvider(StorageProviderPort):
         """Unused: ``Bundling.pack`` writes each bundle through ``CloudStore.write_file``."""
         raise NotImplementedError
 
-    def folders_shared_with(self, storage_account: StorageAccountId) -> list[SharedFolderReading]:
-        """Waits for issue #1024, which asks each web storage for the folders shared with her."""
-        raise NotImplementedError(_WAITS_FOR_SHARED_FOLDERS)
+    def folders_shared_with(
+        self, storage_account: StorageAccountId, occasion: ListingOccasion
+    ) -> list[SharedFolderReading]:
+        """List the folders that may hold an organisation through ``SharedFolderSearch``.
+
+        Raises:
+            CloudStoreError: When the storage did not answer, or this computer runs no rclone.
+        """
+        if self._search is None:
+            message = "PACHA runs no rclone on this computer, so no storage lists its folders"
+            raise CloudStoreError(message)
+        kept = None if self._kept is None else self._kept.last()
+        return self._search.folders_shared_with(storage_account, occasion, kept)
 
     def folder_at(self, drive_folder: DriveFolder) -> SharedFolderReading | None:
         """Open the organisation's folder on a network drive through ``drive_folder_reading``."""
@@ -1127,7 +1164,7 @@ class RcloneStorageProvider(StorageProviderPort):
             NotImplementedError: For a folder on Google Drive or OneDrive, which waits for S20.
         """
         del organisation  # The adapter's folder already names the organisation.
-        if self._network.holds(self._root()):
+        if self._network.holds(self._paths().path_in_storage):
             return SharingLock.NOT_ALLOWED
         raise NotImplementedError(_WAITS_FOR_SHARING)
 

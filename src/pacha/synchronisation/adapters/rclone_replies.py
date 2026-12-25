@@ -27,22 +27,6 @@ class Listing(BaseModel):
     items: list[ListedItem] = Field(alias="list")
 
 
-class ListedFolder(BaseModel):
-    """One folder of rclone's listing, by its name inside the folder listed."""
-
-    model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
-
-    name: str = Field(alias="Name")
-
-
-class FolderListing(BaseModel):
-    """The answer of rclone's «operations/list» with the option «dirsOnly»."""
-
-    model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
-
-    items: list[ListedFolder] = Field(alias="list")
-
-
 class MetadataItem(BaseModel):
     """One kind of metadata that a storage keeps for a file or a folder."""
 
@@ -132,10 +116,29 @@ class TimedStat(BaseModel):
     item: TimedItem | None
 
 
-# Each form below reads an answer about a web storage's account, some of which hold its token.
-# Pydantic would repeat a value that it refuses in the error's text, and an error may reach a log,
-# which never holds a token (QA-0).
+# Each form below reads an answer about a person's own account, such as its token or the names of
+# her private folders. Pydantic would repeat a value that it refuses in the error's text, and an
+# error may reach a log, which holds neither (QA-0).
 _OF_ACCOUNT: Final = ConfigDict(strict=True, frozen=True, extra="ignore", hide_input_in_errors=True)
+
+
+class ListedFolder(BaseModel):
+    """One folder of rclone's listing, by its name inside the folder listed."""
+
+    model_config = _OF_ACCOUNT
+
+    name: str = Field(alias="Name")
+
+
+class FolderListing(BaseModel):
+    """The answer of rclone's «operations/list» with the option «dirsOnly».
+
+    PACHA lists the top of a person's own drive with it, where «PACHA · name» may lie.
+    """
+
+    model_config = _OF_ACCOUNT
+
+    items: list[ListedFolder] = Field(alias="list")
 
 
 class RemoteToken(BaseModel):
@@ -195,6 +198,14 @@ class SignInPage(BaseModel):
     model_config = _OF_ACCOUNT
 
     address: str | None = Field(default=None, alias="authUrl")
+
+
+class RemoteNames(BaseModel):
+    """The names in rclone's configuration, from «config/listremotes»; None before the first."""
+
+    model_config = _OF_ACCOUNT
+
+    remotes: list[str] | None = None
 
 
 class SharedDrive(BaseModel):
