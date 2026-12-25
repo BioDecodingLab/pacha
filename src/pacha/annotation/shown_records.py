@@ -35,7 +35,13 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
 from pacha.annotation.domain import ShownField
 from pacha.shared_kernel.enumerations import AssignmentKind
 from pacha.shared_kernel.files import OwnFile, to_column
-from pacha.shared_kernel.identifiers import FieldOfASequenceId, ObservationId, PersonId, SequenceId
+from pacha.shared_kernel.identifiers import (
+    AssignmentId,
+    FieldOfASequenceId,
+    ObservationId,
+    PersonId,
+    SequenceId,
+)
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey
 
@@ -213,6 +219,27 @@ def set_locks(connection: sqlite3.Connection, person: PersonId, sequence: Sequen
     """
     closed = int(answers_are_closed(connection, person, sequence))
     connection.execute(_SET_LOCKS, (closed, *_LOCKING_KINDS, str(person), str(sequence)))
+
+
+def set_locks_of_the_assignment(connection: sqlite3.Connection, assignment: AssignmentId) -> None:
+    """Set the locks again for everyone who answered through the assignment.
+
+    The kind of an assignment locks the answers given through it, so an assignment whose row goes
+    locks them no more (D-737).
+
+    Args:
+        connection: The connection to Annotation's own file.
+        assignment: The assignment whose row changed; the answers name it once the row is gone.
+    """
+    answered = connection.execute(
+        "SELECT DISTINCT a.classified_by, o.sequence FROM answer a"
+        " JOIN observation o ON o.id = a.id WHERE a.assignment = ?",
+        (str(assignment),),
+    ).fetchall()
+    for person, sequence in answered:
+        set_locks(
+            connection, PersonId(uuid.UUID(str(person))), SequenceId(uuid.UUID(str(sequence)))
+        )
 
 
 def set_locks_of_the_sequence(connection: sqlite3.Connection, sequence: SequenceId) -> None:

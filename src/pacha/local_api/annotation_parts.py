@@ -12,6 +12,7 @@ from pacha.annotation.adapters import (
     OwnerViews,
     PartitionViews,
 )
+from pacha.annotation.consensus.limits import ConsensusLimits
 from pacha.annotation.field_use_views import FieldUseViews
 from pacha.annotation.local_work import LocalWorkTables
 from pacha.annotation.service import Annotation
@@ -33,6 +34,10 @@ def annotation_wiring(parts: ComposedModule) -> Annotation:
     Returns:
         The service, whose records reach the bus as soon as the outbox keeps them.
     """
+    # The service judges a field with the experts that the subscriber reads, so both judge it
+    # alike. While no expert is on hand, a flagged field asks annotators, and a waiting undoing
+    # waives the expert (D-273, D-947).
+    experts = ExpertsInForceView(parts.people)
     return Annotation(
         parts.own,
         outbox=HandingOutbox(parts.outbox, parts.bus),
@@ -49,9 +54,7 @@ def annotation_wiring(parts: ComposedModule) -> Annotation:
         # The unsaved work lives in Annotation's own file, where no replay clears it (D-1050).
         work=LocalWorkTables(parts.own),
         people=parts.people,
-        # A read of a waiting undoing waives an absent expert with the same experts as the
-        # subscriber, so both judge a field alike (D-273, D-947).
-        experts=ExpertsInForceView(parts.people),
+        experts=experts,
         media=media_view(parts.folder),
         # The take measures the folder that Media's store makes when the core opens, so the take
         # and Media's MediaStore.free_space measure one disk (UC-01 E5, D-593).
@@ -65,9 +68,11 @@ def annotation_wiring(parts: ComposedModule) -> Annotation:
         # The preview of a rule's effect names the stations that a species would protect, which the
         # Field register's file holds, opened read-only (UC-37 main.2, D-1038, D-1057).
         stations=StationView(OwnerFile.of(parts.folder, Module.FIELD_REGISTER)),
-        # The consensus rule gives a batch's limit, and the tasks that derive the state of a
-        # field serve it. Until then no limit is known, so no take is refused for one (D-901).
-        limits=None,
+        # The offer and the take count a batch's places as the subscriber does when a take
+        # arrives, so a screen offers no place that the arrival would refuse at that moment. Two
+        # people may still see the last place, and the first take to arrive wins it (UC-01 E8,
+        # D-370, D-901).
+        limits=ConsensusLimits(parts.own, experts),
         # A specialist's escalation takes the days of her role grant while it is in force, which
         # Synchronisation's file holds and the trusted clock dates (D-270, D-278, D-1038).
         time_limits=TimeLimitView(OwnerFile.of(parts.folder, Module.SYNCHRONISATION), parts.clock),

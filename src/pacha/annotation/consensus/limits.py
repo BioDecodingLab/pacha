@@ -75,8 +75,8 @@ SEQUENCE_OPENS: Final = (
 """The condition for a sequence to leave work, where ``sequence`` is the column that names it.
 
 A sequence in repair has no work left until its media open again (D-301, UC-02 E1.2). One that was
-withdrawn has none at all, although a membership that had ended as complete, or an escalation that
-waits, would still count it (D-537).
+withdrawn has none at all, although a membership that had ended as complete would still count it
+(D-537).
 """
 
 _KIND: Final = "SELECT is_experts_check FROM review_batch WHERE id = ?"

@@ -772,4 +772,4 @@ def test_the_file_declares_one_reaction_whatever_limit_judges_its_takes(tmp_path
         }
 
     (declaration,) = declared
-    assert "BatchAssignmentHandler by the places of the batch" in declaration
+    assert "BatchAssignmentHandler by the places that the rule counts" in declaration

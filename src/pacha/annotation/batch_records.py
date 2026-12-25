@@ -19,6 +19,7 @@ from typing import Final, Literal
 from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
 
 from pacha.annotation.answering import field_state
+from pacha.annotation.arrived_state import ARRIVED_STATE, mark_completed
 from pacha.annotation.batch_acts import ActId, ActMark, BatchAct, BatchSight, act_counts
 from pacha.annotation.batch_reads import BatchActReads
 from pacha.annotation.domain import BatchAssignment
@@ -65,7 +66,8 @@ _HOLDING: Final = (
     AssignmentState.BEING_WORKED.value,
     AssignmentState.COMPLETE.value,
 )
-# The states that keep an assignment working, which a cancellation may close (UC-06 V6.2).
+# The states that keep an assignment working, which a cancellation may close (UC-06 V6.2). The
+# handlers compare them with ARRIVED_STATE, since an end that waits closes nothing yet (D-370).
 _OPEN: Final = (AssignmentState.ISSUED.value, AssignmentState.BEING_WORKED.value)
 
 # The assignments of one batch that hold it, with what each covers.
@@ -308,7 +310,8 @@ class ActJudge:
     ) -> list[tuple[AssignmentId, str]]:
         # An assignment that waits for its arrival is no earlier than the act, so it is left out.
         rows = self._connection.execute(
-            "SELECT a.id, a.state, b.covered_sequences FROM assignment a"
+            f"SELECT a.id, {ARRIVED_STATE},"  # noqa: S608  # nosec B608  # Fixed text, no value.
+            " b.covered_sequences FROM assignment a"
             " JOIN batch_assignment b ON b.id = a.id WHERE b.batch = ?",
             (str(batch),),
         ).fetchall()
@@ -476,7 +479,8 @@ class CancellationHandler(_ActHandler):
         if body is None or not self._counts(record, arrival, body.act):
             return
         closed = self._connection.execute(
-            "UPDATE assignment SET state = ? WHERE id = ? AND state IN (?, ?)",
+            "UPDATE assignment AS a SET state = ?"  # noqa: S608  # nosec B608  # Fixed text, no value.
+            f" WHERE a.id = ? AND {ARRIVED_STATE} IN (?, ?)",
             (AssignmentState.CANCELLED.value, str(body.assignment), *_OPEN),
         )
         if closed.rowcount == 0:
@@ -541,25 +545,6 @@ class FreeingHandler(_ActHandler):
                 json.dumps(period, sort_keys=True, separators=(",", ":"), ensure_ascii=False),
                 membership,
             ),
-        )
-
-
-def mark_completed(connection: sqlite3.Connection, assignment: str) -> None:
-    """Keep that the completion of an assignment arrived, beside the sequences it covers.
-
-    The places of a batch count its holder as finished from then on (UC-07 V8, D-901).
-
-    Args:
-        connection: The connection to Annotation's own file.
-        assignment: The assignment's identifier.
-    """
-    row = connection.execute(
-        "SELECT covered_sequences FROM batch_assignment WHERE id = ?", (assignment,)
-    ).fetchone()
-    if row is not None:
-        connection.execute(
-            "UPDATE batch_assignment SET covered_sequences = ? WHERE id = ?",
-            (BatchAssignment.completed_column(str(row[0])), assignment),
         )
 
 
@@ -647,8 +632,6 @@ class Coverage:
             # sequence was freed keeps its coverage and still completes below.
             if rest:
                 self._cover(str(identifier), str(column), rest)
-            # Her own computer shows an assignment Complete while its completion waits, and the
-            # state is not read here, so it completes as on every other computer (D-370).
             if not self._left(batch, str(holder), rest & held, complete):
                 self._complete(str(identifier), arrival)
 
@@ -696,9 +679,12 @@ class Coverage:
 
     def _complete(self, assignment: str, arrival: ArrivalKey) -> None:
         # The assignment completes at the stamp at which nothing was first left for its person
-        # (Assignment.completedAt), and a second handing finds it Complete already.
+        # (Assignment.completedAt), and a second handing finds it Complete already. The stamp
+        # takes the place of her own end while that end waits, as on every other computer (D-370).
         self._connection.execute(
-            "UPDATE assignment SET state = ?, completed_at = ? WHERE id = ? AND state IN (?, ?)",
+            "UPDATE assignment AS a"  # noqa: S608  # nosec B608  # Fixed text, no value.
+            " SET state = ?, completed_at = ?"
+            f" WHERE a.id = ? AND {ARRIVED_STATE} IN (?, ?)",
             (AssignmentState.COMPLETE.value, to_column(arrival.stamp), assignment, *_OPEN),
         )
         mark_completed(self._connection, assignment)

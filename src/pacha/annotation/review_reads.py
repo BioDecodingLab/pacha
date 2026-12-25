@@ -14,6 +14,7 @@ from types import MappingProxyType
 from typing import Final
 
 from pacha.annotation.answering import returned_during
+from pacha.annotation.arrived_state import ARRIVED_STATE, HELD_BY_ARRIVED_RECORDS
 from pacha.annotation.doubt_reads import ENTRY_WAITS_FOR_AN_EXPERT
 from pacha.annotation.escalation_records import held_fields
 from pacha.annotation.reviewing import AnswerRow, FieldFacts, HeldRow, MessageRow, ProposalRow
@@ -62,6 +63,10 @@ _BOX_ORIGINS: Final = MappingProxyType(
 )
 """The origin of a box, from the kind that the file keeps (UC-02 V1.5)."""
 
+# Her screens drop a field as soon as she escalates it, while a read of what arrived keeps it in the
+# batch until the record of her escalation arrives, as every other computer does (D-370).
+_HELD: Final = f"CASE WHEN :arrived_only = 1 THEN {HELD_BY_ARRIVED_RECORDS} ELSE h.held = 1 END"
+
 # The columns that describe one row of a field for one person, with the statements that tell what
 # she did with it. A discarded answer counts as no answer (D-521). The doubt of a queue entry that
 # she raised, or an answer of hers that flags the field, makes it flagged (UC-16 E2). Her doubt of
@@ -75,8 +80,8 @@ _ROW_COLUMNS: Final = (
     " EXISTS (SELECT 1 FROM review_queue_entry q"
     f"  WHERE q.field_of_a_sequence = s.id AND {ENTRY_WAITS_FOR_AN_EXPERT})"
     # The batch of an experts' check asks each of its fields without a queue entry (UC-47 V6).
-    " OR EXISTS (SELECT 1 FROM held_field c JOIN review_batch k ON k.id = c.review_batch"
-    "  WHERE c.field_of_a_sequence = s.id AND c.held = 1 AND k.checked_by = :member),"
+    " OR EXISTS (SELECT 1 FROM held_field h JOIN review_batch k ON k.id = h.review_batch"
+    f"  WHERE h.field_of_a_sequence = s.id AND {_HELD} AND k.checked_by = :member),"
     " EXISTS (SELECT 1 FROM answer x JOIN observation xo ON xo.id = x.id"
     "  WHERE xo.field_of_a_sequence = s.id AND x.classified_by = :member"
     "  AND (:arrived_only = 0 OR x.counted = 1)"
@@ -97,10 +102,11 @@ _ROW_COLUMNS: Final = (
 _REVIEW_ROWS: Final = (
     f"SELECT a.id, b.batch, a.issued_at, {_ROW_COLUMNS}"  # noqa: S608  # nosec B608  # Fixed columns, no value.
     " FROM assignment a JOIN batch_assignment b ON b.id = a.id"
-    " JOIN held_field h ON h.review_batch = b.batch AND h.held = 1"
+    f" JOIN held_field h ON h.review_batch = b.batch AND {_HELD}"
     " JOIN field_of_a_sequence held ON held.id = h.field_of_a_sequence"
     " JOIN field_of_a_sequence s ON s.sequence = held.sequence AND s.field = held.field"
-    " WHERE a.holder = :member AND a.kind = :kind AND a.state IN (:issued, :worked)"
+    " WHERE a.holder = :member AND a.kind = :kind"
+    f" AND CASE WHEN :arrived_only = 1 THEN {ARRIVED_STATE} ELSE a.state END IN (:issued, :worked)"
     " AND (:only IS NULL OR a.id = :only) GROUP BY a.id, s.id"
 )
 
@@ -180,8 +186,8 @@ class ReviewReads:
             member: The expert or specialist.
             only: Her one assignment to read, or None for each of her open assignments.
             arrived_only: Whether to read only what every computer derives alike: her answers
-                that PACHA counted, and the later escalations and shown fields of hers whose
-                record arrived.
+                that PACHA counted, and the escalations, shown fields and ends of a batch of
+                hers whose record arrived.
 
         Returns:
             The rows of her review batches, then those of her escalations.

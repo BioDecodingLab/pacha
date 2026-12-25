@@ -23,8 +23,9 @@ from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
 from tests.support.annotation import KEY, SHARED_FOLDER, PartitionWorld
 from tests.support.arrived_roles import arrange_role_on_arrival
+from tests.support.batch_places import coordinator
 from tests.support.bus import History, arrival
-from tests.support.closings import ClosingScene
+from tests.support.consensus import FoundedBatch
 from tests.support.heavy_runs import RUN, RUN_TWO, run_record
 from tests.support.module_files import ModuleFiles
 from tests.support.notice_audience import (
@@ -132,19 +133,22 @@ def test_a_replay_while_the_secure_store_is_silent_keeps_the_run_and_its_progres
 def test_a_cancellation_tells_the_holder_that_annotation_noted_for_the_record(
     tmp_path: Path, module_files: ModuleFiles
 ) -> None:
+    # The core reads these records alone, so they give the rule and the batch by which it counts the
+    # take of the assignment that the coordinator cancels (UC-07 E7).
     with PartitionWorld.open(tmp_path / "annotation") as world:
-        scene = ClosingScene.open(world)
+        batch = FoundedBatch.found(world)
+        voter = batch.take()
         world.service.cancel_assignment(
-            scene.coordinator, scene.assignment, "the season changed", set()
+            coordinator(world), voter.assignment, "the season changed", set()
         )
-        scene.land()
+        batch.arrive_waiting()
 
     _catch_up(module_files.folder, world.history)
 
     # The record names the assignment alone, and Annotation's note names its holder. A shell that
     # handled the record before Annotation would find no note and tell nobody.
     assert _shell_rows(module_files.folder, _TEXTS) == [
-        (str(scene.holder), NoticeKind.ASSIGNMENT_CANCELLED.value, "the season changed")
+        (str(voter.person), NoticeKind.ASSIGNMENT_CANCELLED.value, "the season changed")
     ]
 
 
