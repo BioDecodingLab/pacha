@@ -357,4 +357,4 @@ def _record_height(world: RegisterWorld, metres: float) -> None:
     with world.own.bound():
         station = entity_of(Station, row)
     revised = dataclasses.replace(station, altitude_metres=metres)
-    RecordWriter(world.outbox, world.clock, KEY).append(COORDINATOR, revised)
+    RecordWriter(world.outbox, world.clock, KEY, world.own).append(COORDINATOR, revised)

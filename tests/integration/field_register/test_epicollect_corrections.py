@@ -195,7 +195,7 @@ def test_the_spelling_of_a_deleted_camera_names_no_camera(tmp_path: Path) -> Non
     with RegisterWorld.open(tmp_path) as world:
         survey, camera = world.survey(), deleted(world, "CAM 216")
         gone = one(world, CameraRow, Camera, CameraRow.id == str(camera))
-        RecordWriter(world.outbox, world.clock, KEY).append(
+        RecordWriter(world.outbox, world.clock, KEY, world.own).append(
             COORDINATOR, CameraSpelling.create(MISSPELT, gone)
         )
         season(world, 21, camera=MISSPELT)
@@ -405,7 +405,7 @@ def test_an_overlap_that_the_register_already_holds_leaves_an_import_alone(
         twin = dataclasses.replace(
             recorded, id=DeploymentId(uuid.uuid4()), code=f"{recorded.code}-B", record=None
         )
-        RecordWriter(world.outbox, world.clock, KEY).append(COORDINATOR, twin)
+        RecordWriter(world.outbox, world.clock, KEY, world.own).append(COORDINATOR, twin)
         season(world, camera="CAM 207", station="ST50")
 
         _confirm(world, survey)
@@ -613,7 +613,7 @@ def test_a_deployment_that_keeps_its_retrieval_keeps_its_event_and_state(
         (imported,) = _deployments(world, "CAM 301")
         # The retrieval's card makes the deployment Ingested, which the rebuild keeps (D-679).
         carded = dataclasses.replace(_visit_of(world, 7003), card_taken_out=card)
-        RecordWriter(world.outbox, world.clock, KEY).append(COORDINATOR, carded)
+        RecordWriter(world.outbox, world.clock, KEY, world.own).append(COORDINATOR, carded)
         (retrieval,) = [
             e for e in world.epicollect.entries.values() if e.identifier.endswith("7003")
         ]
@@ -684,7 +684,7 @@ def test_an_end_that_no_visit_gave_stays_when_a_change_touches_the_deployment(
             end_cause=EndCause.RETRIEVED_AND_WORKING,
             ending_event=event.id,
         )
-        RecordWriter(world.outbox, world.clock, KEY).append(COORDINATOR, event, ended)
+        RecordWriter(world.outbox, world.clock, KEY, world.own).append(COORDINATOR, event, ended)
         (revision,) = [
             e for e in world.epicollect.entries.values() if e.identifier.endswith("7002")
         ]

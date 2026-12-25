@@ -21,9 +21,15 @@ file (D-1088), and the yearly answer on the register's notes has no class in the
 
 Some columns only coordinators may read, such as a station's exact position (D-354, D-874) or the
 name of a person typed by hand as a contributor (D-928). The shared folder never holds them, so the
-record of such an object leaves them out, and a second record, of the type named with
-«ForCoordinators», carries the whole row for the coordinators' folder. Either record may arrive
+record of such an object leaves them out, and a record for coordinators, of the type named with
+«ForCoordinators», carries the whole row to the coordinators' folder. Either record may arrive
 first, and the row ends the same (see RowHandler).
+
+The record for coordinators goes out only when an act creates the object or changes one of those
+columns. A computer that has not read the coordinators' folder holds them empty, and a record for
+coordinators with every change would write that empty value over the value of every coordinator
+(D-1114). An Epicollect entry is the exception: it has no shared record, so every act sends its
+whole record.
 """
 
 import dataclasses
@@ -402,15 +408,22 @@ def _surveys_of(deployment: str) -> frozenset[uuid.UUID]:
 class RecordWriter:
     """Turns the objects of one act into records and appends them to the outbox together.
 
+    An object with columns that only coordinators read gets a record for coordinators too, when the
+    act creates it or changes one of those columns. A computer that never read such a column holds
+    it empty, and a record with every act would empty it for every coordinator (D-1114).
+
     Attributes:
         outbox: The outbox of Synchronisation and membership.
         clock: The trusted clock, which dates each record (D-371).
         key: This computer's key, by its full fingerprint (D-580).
+        own: The register's own file, whose rows tell what an act changed. It has no default,
+            since a writer without it could not spare the columns that this computer never read.
     """
 
     outbox: Outbox
     clock: TrustedClock
     key: ComputerKeyId
+    own: OwnRows
 
     def append(
         self, author: PersonId, *entities: Entity, confirmed: Collection[uuid.UUID] = ()
@@ -420,7 +433,9 @@ class RecordWriter:
         An object's links point only to objects earlier in the order or already recorded, so a
         computer that applies the records in that order never meets a link to a missing row. An
         object that a shared record already wrote names that record as the one its new shared
-        record supersedes (D-580).
+        record supersedes (D-580). An object with columns that only coordinators read gets a
+        record for coordinators, with its whole row, only when the act creates it or changes one
+        of those columns, compared with its row on this computer (D-1114).
 
         Args:
             author: The person who made the act.
@@ -442,9 +457,27 @@ class RecordWriter:
                 if isinstance(entity, domain.Visit) and entity.id in confirmed:
                     body[CHANGE_CONFIRMED] = True
                 bodies.append((kind, body, superseded_by(entity)))
-            if hidden_columns(kind, whole):
+            private_columns = hidden_columns(kind, whole)
+            # An entry has no shared record, so its whole record always goes. Any other object
+            # follows the rule of the module's docstring (D-1114).
+            if private_columns and (
+                kind in ONLY_FOR_COORDINATORS
+                or self._creates_or_changes(kind, whole, private_columns)
+            ):
                 bodies.append((f"{kind}{FOR_COORDINATORS}", whole, None))
         return self._append_all(author, bodies)
+
+    def _creates_or_changes(
+        self, kind: str, whole: Mapping[str, JsonValue], columns: Collection[str]
+    ) -> bool:
+        """Tell whether an act creates an object or changes one of the columns given.
+
+        The rows follow from the records, so this computer's row holds what the act read. A
+        column that this computer never read is empty in the row and in the object alike.
+        """
+        with self.own.bound():
+            row = ROW_OF[kind].get_or_none(id=whole["id"])
+        return row is None or any(getattr(row, name) != whole[name] for name in columns)
 
     def append_bodies(
         self, author: PersonId, *bodies: tuple[str, dict[str, JsonValue]]

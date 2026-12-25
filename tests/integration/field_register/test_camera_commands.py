@@ -350,7 +350,7 @@ def test_an_undo_runs_once(tmp_path: Path) -> None:
 
 def _write_as_another(world: RegisterWorld, *entities: Entity) -> None:
     """Append records of another coordinator, as if they arrived from her computer."""
-    RecordWriter(world.outbox, world.clock, KEY).append(OTHER_COORDINATOR, *entities)
+    RecordWriter(world.outbox, world.clock, KEY, world.own).append(OTHER_COORDINATOR, *entities)
 
 
 def _joined(kind: str, camera: Camera) -> Entity:
@@ -464,7 +464,9 @@ def test_a_restore_known_only_from_the_coordinators_copy_leaves_its_undo_waiting
     with RegisterWorld.open(tmp_path) as world:
         gone = Camera.create("CAM 203", ORGANISATION).mark_deleted(world.clock.now())
         kept = _KeptRecords()
-        RecordWriter(kept, world.clock, KEY).append(OTHER_COORDINATOR, gone.restore(None))
+        RecordWriter(kept, world.clock, KEY, world.own).append(
+            OTHER_COORDINATOR, gone.restore(None)
+        )
         _, for_coordinators = kept.records
         _arrive(world, [for_coordinators])
 

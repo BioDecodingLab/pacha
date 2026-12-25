@@ -208,7 +208,7 @@ def test_a_result_corrected_to_working_keeps_a_period_typed_by_hand(tmp_path: Pa
             deployment = entity_of(Deployment, row)
         idle = Interval(PLACED + dt.timedelta(days=1), PLACED + dt.timedelta(days=2))
         typed = PeriodWithoutWork.create(idle, deployment, reason="lens fogged")
-        RecordWriter(world.outbox, world.clock, KEY).append(COORDINATOR, typed)
+        RecordWriter(world.outbox, world.clock, KEY, world.own).append(COORDINATOR, typed)
         world.service.update_deployment(
             COORDINATOR,
             scene.deployment,

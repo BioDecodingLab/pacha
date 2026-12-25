@@ -289,7 +289,9 @@ class CamerasWorld:
         with self.world.own.bound():
             registration = entity_of(CameraEvent, row)
         earlier = dataclasses.replace(registration, date=day)
-        RecordWriter(self.world.outbox, self.world.clock, KEY).append(COORDINATOR, earlier)
+        RecordWriter(self.world.outbox, self.world.clock, KEY, self.world.own).append(
+            COORDINATOR, earlier
+        )
 
     def _record(
         self, camera: CameraId, kind: CameraEventKind, day: dt.date, **given: object
@@ -323,7 +325,9 @@ class CamerasWorld:
         # as the records of that first registration would write them.
         make = CameraMake.create(found[1], ORGANISATION)
         model = CameraModel.create(found[2], make)
-        RecordWriter(self.world.outbox, self.world.clock, KEY).append(COORDINATOR, make, model)
+        RecordWriter(self.world.outbox, self.world.clock, KEY, self.world.own).append(
+            COORDINATOR, make, model
+        )
 
     @_step(Keyword.GIVEN, pattern=rf"the camera {_Q}, a {_Q} {_Q}, was registered on .+")
     def _registered(self, found: re.Match[str]) -> None:

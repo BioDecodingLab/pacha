@@ -456,7 +456,7 @@ class ManageDeploymentsWorld:
         del found
         cameras = [Camera.create(f"CAM {n}", ORGANISATION) for n in range(1, 146)]
         stations = [Station.create(f"ST{n:03d}", ORGANISATION) for n in range(1, 174)]
-        writer = RecordWriter(self.register.outbox, self.register.clock, KEY)
+        writer = RecordWriter(self.register.outbox, self.register.clock, KEY, self.register.own)
         writer.append(COORDINATOR, *cameras, *stations)
 
     @_step(

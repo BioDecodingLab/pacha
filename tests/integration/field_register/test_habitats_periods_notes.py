@@ -81,7 +81,7 @@ def _placed_elsewhere(
         period=dataclasses.replace(current.period, start=start),
         deleted_at=start + dt.timedelta(days=60) if deleted else None,
     )
-    RecordWriter(world.outbox, world.clock, KEY).append(COORDINATOR, elsewhere)
+    RecordWriter(world.outbox, world.clock, KEY, world.own).append(COORDINATOR, elsewhere)
     return code
 
 

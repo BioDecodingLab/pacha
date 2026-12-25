@@ -806,7 +806,9 @@ class DeploymentFlows:
             deleted_at=None,
             record=None,
         )
-        RecordWriter(self.register.outbox, self.register.clock, KEY).append(COORDINATOR, other)
+        RecordWriter(self.register.outbox, self.register.clock, KEY, self.register.own).append(
+            COORDINATOR, other
+        )
 
     @_step(Keyword.WHEN, r'the coordinator restores the deployment at "ST17"')
     def restores_at_st17(self, found: re.Match[str]) -> None:

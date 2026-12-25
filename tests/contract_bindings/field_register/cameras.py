@@ -67,7 +67,7 @@ def changed_by_another(world: RegisterWorld, camera: CameraId, comment: str) -> 
     with world.own.bound():
         current = entity_of(Camera, row_of(world, camera))
     revised = current.revise(None, None, comment, None, None, None)
-    RecordWriter(world.outbox, world.clock, KEY).append(OTHER_COORDINATOR, revised)
+    RecordWriter(world.outbox, world.clock, KEY, world.own).append(OTHER_COORDINATOR, revised)
 
 
 def camera_of(arguments: Mapping[str, object]) -> CameraId:

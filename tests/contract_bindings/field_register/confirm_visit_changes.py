@@ -57,7 +57,7 @@ def _call(world: RegisterWorld) -> Arguments:
     placement, revision, retrieval = list(world.epicollect.entries.values())
     # She corrected the placement's time in PACHA, and the team changed it in Epicollect too.
     her_placement = dataclasses.replace(visits[VisitAction.PLACEMENT], moment=HER_PLACED_AT)
-    RecordWriter(world.outbox, world.clock, KEY).append(COORDINATOR, her_placement)
+    RecordWriter(world.outbox, world.clock, KEY, world.own).append(COORDINATOR, her_placement)
     world.epicollect.add(
         dataclasses.replace(
             placement,
@@ -104,7 +104,7 @@ def _deleting(world: RegisterWorld) -> Arguments:
         visits[VisitAction.REVISION], card_taken_out=CARD_OUT, card_put_in=CARD_IN
     )
     # A revision that swapped cards names both, as its card import would record them.
-    RecordWriter(world.outbox, world.clock, KEY).append(COORDINATOR, revision)
+    RecordWriter(world.outbox, world.clock, KEY, world.own).append(COORDINATOR, revision)
     deletion = VisitDeletion(
         visit=revision.id, delete=True, move_card_to=visits[VisitAction.RETRIEVAL].id
     )

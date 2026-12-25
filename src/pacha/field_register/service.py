@@ -421,7 +421,7 @@ class FieldRegister:
         """
         self._own = own
         self._ports = ports
-        self._writer = RecordWriter(ports.outbox, ports.clock, ports.key)
+        self._writer = RecordWriter(ports.outbox, ports.clock, ports.key, own)
         # What each person last read or changed, which the guards of UC-12 E5, UC-13 E7 and
         # UC-35 E5 compare with the object's current record (pacha.field_register.reads).
         self._reads = ReadRecords()

@@ -163,7 +163,9 @@ def test_a_deployment_shows_the_purposes_and_the_carcass_that_its_visits_mark(
         carcass = Carcass.create(
             supplied=False, visit=visit, animal="Venado", weight=weight, state="fresco"
         )
-        RecordWriter(world.outbox, world.clock, KEY).append(COORDINATOR, purpose, visit, carcass)
+        RecordWriter(world.outbox, world.clock, KEY, world.own).append(
+            COORDINATOR, purpose, visit, carcass
+        )
         with world.own.bound():
             # The import writes the link of association A47 with the visit's record.
             # pylint: disable-next=no-value-for-parameter  # Peewee's query classes lack stubs.
@@ -267,7 +269,7 @@ def test_a_visit_shows_the_mark_of_an_entry_that_left_epicollect_to_every_role(
             for n, visit in enumerate(visits[:2])
         )
         marked = left.change_no_longer_in_epicollect(no_longer_in_epicollect=True)
-        RecordWriter(world.outbox, world.clock, KEY).append(COORDINATOR, marked, there)
+        RecordWriter(world.outbox, world.clock, KEY, world.own).append(COORDINATOR, marked, there)
 
         marks = {
             role: [
@@ -612,7 +614,7 @@ def _record_inside(world: RegisterWorld, first: DeploymentId, day: int) -> Deplo
         code=f"ST22 CAM 207 2026-05-{day}",
         period=Interval(dt.datetime(2026, 5, day, 14, 30, tzinfo=_UTC), None),
     )
-    RecordWriter(world.outbox, world.clock, KEY).append(COORDINATOR, inside)
+    RecordWriter(world.outbox, world.clock, KEY, world.own).append(COORDINATOR, inside)
     return inside
 
 
@@ -919,7 +921,7 @@ def test_the_carcass_of_the_latest_visit_that_has_one_is_shown(tmp_path: Path) -
         (row,) = world.rows(DeploymentRow, DeploymentRow.id == str(scene.deployment))
         with world.own.bound():
             current = entity_of(Deployment, row)
-        writer = RecordWriter(world.outbox, world.clock, KEY)
+        writer = RecordWriter(world.outbox, world.clock, KEY, world.own)
         for days, animal in ((30, "Venado"), (60, "Cabra")):
             moment = PLACED + dt.timedelta(days=days)
             visit = Visit.create(moment, VisitAction.REVISION, current)

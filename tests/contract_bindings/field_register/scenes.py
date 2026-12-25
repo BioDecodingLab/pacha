@@ -86,7 +86,7 @@ def station_out_of_range(world: RegisterWorld) -> StationId:
         location_name="Typed wrong",
         position=Position(latitude=-95.0, longitude=-78.3),
     )
-    RecordWriter(world.outbox, world.clock, KEY).append(COORDINATOR, bad)
+    RecordWriter(world.outbox, world.clock, KEY, world.own).append(COORDINATOR, bad)
     return StationId(bad.id)
 
 

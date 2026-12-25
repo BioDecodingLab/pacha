@@ -14,8 +14,14 @@ from typing import Final
 
 import pytest
 
-from pacha.field_register.domain import Camera, Deployment, EpicollectEntry, Visit
-from pacha.field_register.tables import CameraRow, DeploymentRow, EpicollectEntryRow, VisitRow
+from pacha.field_register.domain import Camera, Deployment, Entry, EpicollectEntry, Visit
+from pacha.field_register.tables import (
+    CameraRow,
+    DeploymentRow,
+    EpicollectEntryRow,
+    KeptAnswerRow,
+    VisitRow,
+)
 from pacha.shared_kernel.dtos import (
     AnswerChoice,
     DeploymentDetail,
@@ -486,11 +492,7 @@ def test_a_new_kept_answer_marks_who_confirmed_it(
     tmp_path: Path, reworded: str, marked: str | None
 ) -> None:
     with RegisterWorld.open(tmp_path) as world:
-        world.service.save_form_mapping(COORDINATOR, set(MAPPING))
-        placed = typed_time(2025, 2, 27, 9, 0)
-        entry = visit_entry(1, VisitAction.PLACEMENT, placed, camera="CAM 22", rich=True)
-        world.epicollect.add(entry)
-        world.service.confirm_import(COORDINATOR, confirm_all(world, frozenset({world.survey()})))
+        entry = _imported_placement(world)
         answers = tuple(
             dataclasses.replace(answer, text=f"{answer.text}{reworded}")
             for answer in entry.kept_answers
@@ -507,6 +509,37 @@ def test_a_new_kept_answer_marks_who_confirmed_it(
 
         (row,) = world.rows(VisitRow, VisitRow.id == str(visit))
         assert row.changed_by == marked
+
+
+def test_a_note_that_the_form_no_longer_holds_is_emptied(tmp_path: Path) -> None:
+    # The new value is empty, so only a comparison with the row tells it from a column that this
+    # computer never read, which writes no record for coordinators (Q6 of
+    # confirm_visit_changes, D-1114).
+    with RegisterWorld.open(tmp_path) as world:
+        entry = _imported_placement(world)
+        _change_in_epicollect(world, 1, kept_answers=())
+        question = entry.kept_answers[0].question
+        (kept,) = world.rows(KeptAnswerRow, KeptAnswerRow.question == question)
+        choice = AnswerChoice(
+            visit=VisitId(uuid.UUID(kept.visit)),
+            question=question,
+            chosen_source=AnswerSource.EPICOLLECT,
+        )
+
+        world.service.confirm_visit_changes(COORDINATOR, _changes(choices=(choice,)))
+
+        (row,) = world.rows(KeptAnswerRow, KeptAnswerRow.id == kept.id)
+    assert (kept.text is not None, row.text) == (True, None)
+
+
+def _imported_placement(world: RegisterWorld) -> Entry:
+    """Import one placement of CAM 22 whose entry holds the answers kept as written."""
+    world.service.save_form_mapping(COORDINATOR, set(MAPPING))
+    placed = typed_time(2025, 2, 27, 9, 0)
+    entry = visit_entry(1, VisitAction.PLACEMENT, placed, camera="CAM 22", rich=True)
+    world.epicollect.add(entry)
+    world.service.confirm_import(COORDINATOR, confirm_all(world, frozenset({world.survey()})))
+    return entry
 
 
 def _rows(world: RegisterWorld) -> list[str]:
