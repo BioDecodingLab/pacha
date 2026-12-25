@@ -597,7 +597,7 @@ class RowHandler:
         del arrival  # The row follows from the body alone, so the position changes nothing.
         if record.verdict is Verdict.NOT_COUNTED:
             return
-        _refuse_newer(record)
+        refuse_newer(record)
         if record.type in REMOVAL_RECORD_TYPES:
             _remove(record)
             return
@@ -623,7 +623,7 @@ class RowHandler:
         keys = set(fields) - ENVELOPE_COLUMNS
         _check_columns(record, fields, keys if whole else keys - hidden, body)
         if not whole:
-            body.update(_envelope_columns(record, fields, confirmed=read.confirmed))
+            body.update(envelope_columns(record, fields, confirmed=read.confirmed))
         over = _columns_written(record, body, hidden) - read.unwritten
         # update_deployment may correct a deployment's station or camera (its Q2 and Q1). The
         # station loses the deployment's sightings (D-949), and the camera is free again, which
@@ -653,7 +653,7 @@ def _columns_written(
     return set(hidden) if whole and not sole else set(body) - {"id"}
 
 
-def _refuse_newer(record: Record) -> None:
+def refuse_newer(record: Record) -> None:
     """Refuse a record of a version that this PACHA does not know, which it could not read."""
     latest = latest_version(record.type.removesuffix(FOR_COORDINATORS))
     if record.version > latest:
@@ -739,7 +739,7 @@ def _remove(record: Record) -> None:
     peewee.ModelDelete(model).where(key == identifier).execute()
 
 
-def _envelope_columns(
+def envelope_columns(
     record: Record, fields: Mapping[str, peewee.Field], *, confirmed: bool
 ) -> dict[str, JsonValue]:
     """Give the envelope's columns of a row that keeps them, from its shared record."""

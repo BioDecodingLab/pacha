@@ -11,7 +11,6 @@ from typing import TYPE_CHECKING, cast
 
 from pacha.shared_kernel.coordinators import CoordinatorsInForceView
 from pacha.shared_kernel.enumerations import Role
-from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.identifiers import OrganisationId, PersonId, RecordId
 from pacha.shared_kernel.values import ArrivalKey
 
@@ -30,11 +29,8 @@ class _People:
     known: frozenset[PersonId]
     asked: list[tuple[OrganisationId, Role, ArrivalKey]] = field(default_factory=list)
 
-    def organisation_of(self, person: PersonId) -> OrganisationId:
-        if person not in self.known:
-            message = f"no person {person} exists"
-            raise UnknownIdentifierError(message)
-        return _ORGANISATION
+    def organisation_on_record(self, person: PersonId) -> OrganisationId | None:
+        return _ORGANISATION if person in self.known else None
 
     def with_role_on_arrival(
         self, organisation: OrganisationId, role: Role, arrival: ArrivalKey

@@ -134,6 +134,8 @@ class ExpertsCheckSteps(FlowSteps):
     def _opens_the_answers(self) -> bool:
         page, records = self.page, self._records()
         work = records.batch(None)
+        for each in ANNOTATORS:
+            page.world.people.give(each, Role.ANNOTATOR)
         records.takes = [records.take(BatchId(work.identifier), each) for each in ANNOTATORS]
         landing = [work, *records.takes]
         for number in range(_FINAL):

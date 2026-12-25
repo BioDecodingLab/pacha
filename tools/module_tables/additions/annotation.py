@@ -431,6 +431,7 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             required("record_type", "TEXT", "the record's type: its kind of entity"),
             required("number", "INTEGER", "int: 1 for the record that creates it"),
             optional("supersedes", "TEXT", "Optional[RecordId]: the version replaced"),
+            required("author", "TEXT", "PersonId: who signed the version (D-932)"),
             required("body", "TEXT", "JSON: the entity as the version gives it"),
             optional("arrived_stamp", "TEXT", "Optional[DateTime] (D-1091): its arrival"),
             required("counts", "INTEGER", "bool: judged once, when the record arrives"),

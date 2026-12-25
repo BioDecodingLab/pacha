@@ -762,9 +762,9 @@ def _open(batch: FoundedBatch, assignment: AssignmentId) -> bool:
 
 
 def test_the_file_declares_one_reaction_whatever_limit_judges_its_takes(tmp_path: Path) -> None:
-    # A changed declaration makes a file replay every record. The places are a new way to judge a
-    # take, so a file of an older version replays, and the limit that a computer wires changes
-    # nothing in what the records mean (C52 of D-1079).
+    # A changed declaration makes a file replay every record. The places and the taker's role are
+    # new ways to judge a take, so a file of an older version replays, and the limit that a
+    # computer wires changes nothing in what the records mean (C52 of D-1079).
     with open_own_file(tmp_path) as own:
         declared = {
             AnnotationSubscriber(own, limits=limits).subscriber.reactions.to_json()
@@ -772,4 +772,5 @@ def test_the_file_declares_one_reaction_whatever_limit_judges_its_takes(tmp_path
         }
 
     (declaration,) = declared
-    assert "BatchAssignmentHandler by the places of the batch" in declaration
+    judged = "BatchAssignmentHandler by the taker's role at the arrival and the places of the batch"
+    assert judged in declaration

@@ -1,4 +1,4 @@
-"""The protection of stations, over any history of answers, guesses, versions, settings and merges.
+"""The protection of stations, over any history of answers, guesses, versions and merges.
 
 Two rules must hold whatever the acts are. Computers that hold the same counted records hold the
 same rows, even where a record was handed first while it waited (C52 of D-1079, D-1091). A station
@@ -39,7 +39,6 @@ from tests.support.field_register_reactions import (
     medium,
     replaced,
     rule_version,
-    setting,
 )
 
 COATI: Final = SpeciesId(uuid.UUID("0190f2a4-0000-7000-8000-000000008003"))
@@ -77,14 +76,6 @@ class _Version:
 
 
 @dataclasses.dataclass(frozen=True)
-class _Setting:
-    """The mark of a new species under the latest version, or under the one before it."""
-
-    species: SpeciesId
-    behind: int
-
-
-@dataclasses.dataclass(frozen=True)
 class _Replacement:
     """A merge or a split of a species, over its latest version or over its first one."""
 
@@ -93,7 +84,7 @@ class _Replacement:
     over_first: bool
 
 
-type _Act = _Naming | _Version | _Setting | _Replacement
+type _Act = _Naming | _Version | _Replacement
 
 
 @dataclasses.dataclass(frozen=True)
@@ -108,7 +99,6 @@ class _Arriving:
 _acts = st.one_of(
     st.builds(_Naming, _sequences, _species, st.booleans()),
     st.builds(_Version, st.frozensets(_species), st.integers(0, 1)),
-    st.builds(_Setting, _species, st.integers(0, 1)),
     st.builds(_Replacement, _species, st.frozensets(_species, max_size=2), st.booleans()),
 )
 _histories = st.lists(
@@ -138,9 +128,6 @@ class _History:
                 if not behind:
                     self._rules.append(made.identifier)
                 return made
-            case _Setting(species, behind):
-                rule = self._rules[max(0, len(self._rules) - 1 - behind)]
-                return setting(world, rule, species, minute)
             case _Replacement():
                 return self._replacement(act, minute)
 

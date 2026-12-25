@@ -30,6 +30,9 @@ def copied_world(live: PartitionWorld) -> Iterator[PartitionWorld]:
         PartitionWorld.open(Path(folder), experts=live.experts) as later,
     ):
         live.own.connection.backup(later.own.connection)
+        # The subscriber keeps the people that the copy opened with, so they take the same roles.
+        later.people.readings = live.people.readings
+        later.people.organisation = live.people.organisation
         later.people, later.minutes = live.people, live.minutes
         later.media.sizes.update(live.media.sizes)
         later.service = later.wired(later.media)
