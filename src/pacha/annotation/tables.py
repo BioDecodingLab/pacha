@@ -125,6 +125,14 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "answer_view_flank" (\n'
+            '  "answer" TEXT NOT NULL, -- ObservationId: the answer that marks the view\n'
+            '  "medium" TEXT NOT NULL, -- MediaId: the view\n'
+            '  "flank" TEXT NOT NULL, -- Flank: the flank that the view shows\n'
+            '  PRIMARY KEY ("answer", "medium")\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "assignment" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the Assignment\n'
             '  "issued_at" TEXT NOT NULL, -- DateTime\n'
@@ -979,10 +987,15 @@ TABLES: Final = Tables(
         ),
         (
             'CREATE TABLE "unsaved_field_work" (\n'
-            '  "member" TEXT NOT NULL, -- PersonId: who set the field aside\n'
-            '  "field_of_a_sequence" TEXT NOT NULL, -- FieldOfASequenceId\n'
+            '  "member" TEXT NOT NULL, -- PersonId: whose work it is\n'
+            "  -- FieldOfASequenceId: the field set aside or left open\n"
+            '  "field_of_a_sequence" TEXT NOT NULL,\n'
             '  "work" TEXT NOT NULL, -- JSON: her UnsavedWork so far\n'
             '  "place" INTEGER NOT NULL, -- int: the order in which the work was kept, from 1\n'
+            "  -- AssignmentId: where she left it open; none once she set it aside\n"
+            '  "left_open_in" TEXT,\n'
+            "  -- DateTime: her last change while it was open; none once she set it aside\n"
+            '  "left_open_at" TEXT,\n'
             '  PRIMARY KEY ("member", "field_of_a_sequence")\n'
             ") STRICT"
         ),

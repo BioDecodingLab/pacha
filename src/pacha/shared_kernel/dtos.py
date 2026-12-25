@@ -831,7 +831,10 @@ class DetectionRate(FrozenModel):
 
 
 class SpeciesDetections(FrozenModel):
-    """Holds the species detections, a part of the analysis results."""
+    """Holds the species detections, a part of the analysis results and of the file state warning.
+
+    The rate is empty in a warning, which counts detections only.
+    """
 
     species: str
     independent_detections: int
@@ -881,10 +884,14 @@ class AnimalPreview(FrozenModel):
 
 
 class AnimalView(FrozenModel):
-    """Holds the animal view, a part of the animal to identify."""
+    """Holds the animal view, a part of the animal to identify.
+
+    The flank is empty while no counted answer marks it, because nobody knows the flank before a
+    person marks it.
+    """
 
     medium: MediaId
-    flank: Flank
+    flank: Flank | None
     file_state: FileState
 
 
@@ -4118,12 +4125,26 @@ class DriveCredentials(FrozenModel):
     password: str
 
 
+class ViewFlank(FrozenModel):
+    """Holds the flank that one view of an animal shows, a part of the individual answer."""
+
+    medium: MediaId
+    flank: Flank
+
+
 class IndividualAnswer(FrozenModel):
-    """Holds the individual answer that record_individual_answer receives."""
+    """Holds the individual answer that record_individual_answer receives.
+
+    Each view that she picks needs its flank, because a picked view may become a reference photo;
+    an answer written before the flanks existed has none.
+    """
 
     kind: IndividualAnswerKind
     individual: IndividualId | None
     views: frozenset[MediaId]
+    # A computer may hold an unsaved answer that an earlier version of PACHA kept without this
+    # part, so an answer without it still reads, as one that marks no flank (D-1093).
+    flanks: frozenset[ViewFlank] = frozenset()
 
 
 class EarlierAnswer(FrozenModel):
@@ -5793,6 +5814,24 @@ class MediaSelection(FrozenModel):
         return self
 
 
+class DeploymentNights(FrozenModel):
+    """Holds the nights that one deployment would lose, a part of the file state warning."""
+
+    deployment: DeploymentId
+    nights: int
+
+
+class FileStateWarning(FrozenModel):
+    """Holds the file state warning that get_file_state_warning returns.
+
+    Its three parts are empty when the files would come back, and when nothing would stop counting.
+    """
+
+    nights: tuple[DeploymentNights, ...]
+    detections: tuple[SpeciesDetections, ...]
+    versions: frozenset[DatasetVersionId]
+
+
 class MediaShortfall(FrozenModel):
     """Holds one media shortfall, an item of what list_media_shortfalls returns.
 
@@ -7403,8 +7442,23 @@ class SequenceToAnswer(FrozenModel):
     blind: bool
 
 
+class UnsavedWork(FrozenModel):
+    """Holds the unsaved work that set_aside_field and keep_partial_work receive.
+
+    Its track answers are filled in UC-02 E1.2 and empty in UC-16.
+    """
+
+    tracks: tuple[TrackEdit, ...]
+    track_answers: tuple[TrackAnswer, ...]
+    chosen_value: str | None
+
+
 class SequenceUnderReview(FrozenModel):
-    """Holds the sequence under review that get_next_doubtful_field returns."""
+    """Holds the sequence under review that get_next_doubtful_field returns.
+
+    The kept work is what her computer keeps of the first field in fields, and recovered says that
+    her last session ended before she saved it or set it aside.
+    """
 
     sequence: SequenceId
     assignment: AssignmentId
@@ -7415,6 +7469,8 @@ class SequenceUnderReview(FrozenModel):
     tracks: tuple[TrackSummary, ...]
     position: BatchPosition
     sequences_left: tuple[SequenceId, ...]
+    kept_work: UnsavedWork | None
+    recovered: bool
 
 
 class SequenceView(FrozenModel):
@@ -7841,17 +7897,6 @@ class UnreadableMedium(FrozenModel):
 
     medium: MediaId
     problem: MediaProblem
-
-
-class UnsavedWork(FrozenModel):
-    """Holds the unsaved work that set_aside_field receives.
-
-    Its track answers are filled in UC-02 E1.2 and empty in UC-16.
-    """
-
-    tracks: tuple[TrackEdit, ...]
-    track_answers: tuple[TrackAnswer, ...]
-    chosen_value: str | None
 
 
 class UnsentMedia(FrozenModel):

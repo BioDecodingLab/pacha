@@ -35,9 +35,11 @@ CONTRACT = Contract(
             ),
             ocl=(
                 "let t = animalsWaiting(member)->any(true) in if t->isEmpty() then None else "
-                "Tuple{animal = t.id, field = t.individualField().id, views = "
-                "MediaView.viewsOf(t)->collect(m | Tuple{medium = m.id, flank = m.flank, "
-                "file_state = m.fileState}), candidates = t.candidates(Set{})} endif"
+                "Tuple{animal = t.id, field = t.individualField().id, views = t.boxes->collect(b | "
+                "b.medium)->asOrderedSet()->collect(m | Tuple{medium = m, flank = "
+                "t.individualField().answers->select(a | a.counted and a.viewFlanks->exists(v | "
+                "v.medium = m))->sortedBy(a | a.classificationTimestamp)->last().flankOf(m), "
+                "file_state = MediaView.fileState(m)}), candidates = t.candidates(Set{})} endif"
             ),
         ),
     ),

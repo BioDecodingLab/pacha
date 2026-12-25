@@ -47,7 +47,7 @@ from pacha.shared_kernel.identifiers import (
 from tests.acceptance.steps.scenario import PENDING, Keyword, Step
 from tests.support.annotation import PartitionWorld
 from tests.support.catalogue import RIVAL_EXPERT
-from tests.support.identification import left_and_right
+from tests.support.identification import left_and_right, marked_in_turn
 from tests.support.identification_queries import IdentifyingScene
 from tests.support.scenario_worlds import unknown_step
 
@@ -239,12 +239,16 @@ class IdentifyingFlows:  # pylint: disable=too-many-instance-attributes  # One s
         self.scene.land()
 
     def cast(self, name: str, code: str | None, *, comment: str | None = None) -> None:
-        """Let an annotator's answer arrive: the individual that a code names, or none."""
+        """Let an annotator's answer arrive: the individual that a code names, or none.
+
+        The annotator marks the flank of each photo of the sequence, whatever she answers.
+        """
         self.scene.vote(
             self.author_of(name),
             None if code is None else self.code_of(code),
             role=Role.ANNOTATOR,
             comment=comment,
+            flanks=marked_in_turn(self.world.media.media_order(self.scene.scene.sequence)),
         )
 
     def answer_rows(self) -> list[tuple[object, ...]]:
@@ -278,9 +282,14 @@ class IdentifyingFlows:  # pylint: disable=too-many-instance-attributes  # One s
             self.code_of(code)
         self.scene.sighted(self.codes[_SECOND], here=True, days=5)
         self.scene.sighted(self.codes["Oso andino 3"], here=False, days=10)
-        self.world.media.views[self.scene.scene.track] = tuple(
-            (MediaId(uuid.uuid4()), Flank.LEFT if place % 2 else Flank.RIGHT) for place in range(5)
-        )
+        self.see_five_photos()
+
+    def see_five_photos(self) -> None:
+        """Give the bear five photos in a row, three more than the scene's sequence has."""
+        scene = self.scene.scene
+        added = tuple(MediaId(uuid.uuid4()) for _ in range(3))
+        self.world.media.orders[scene.sequence] = (*scene.views, *added)
+        scene.film(added)
 
     def hold_twelve(self) -> None:
         """Hold twelve animals in the batch, each waiting, the first the least certain."""
@@ -299,7 +308,7 @@ class IdentifyingFlows:  # pylint: disable=too-many-instance-attributes  # One s
                 connection.execute(
                     "UPDATE field_of_a_sequence SET lead = ? WHERE id = ?", (float(place), str(row))
                 )
-            self.world.media.views[track] = ((MediaId(uuid.uuid4()), Flank.LEFT),)
+            scene.film(scene.views[:1], track=track)
         self.rows = rows
 
     def answer_until(self, stop: FieldOfASequenceId | None, *, count: int | None = None) -> None:
@@ -526,6 +535,7 @@ def _proposes(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> None
             kind=IndividualAnswerKind.NEW_INDIVIDUAL,
             individual=None,
             views=frozenset(flows.scene.scene.views),
+            flanks=marked_in_turn(flows.scene.scene.views),
         ),
     )
     flows.scene.land()

@@ -190,33 +190,52 @@ def anything_left(rows: Iterable[HeldRow]) -> bool:
 
 
 def next_in_order(
-    rows: Iterable[HeldRow], set_aside: Sequence[FieldOfASequenceId]
+    rows: Iterable[HeldRow],
+    *,
+    set_aside: Sequence[FieldOfASequenceId],
+    left_open: Mapping[FieldOfASequenceId, dt.datetime],
 ) -> list[HeldRow]:
     """Order the rows that wait for her, the one to show first at the head.
 
-    Escalated fields come first, then the least certain, which is the smallest lead (UC-16
-    main.1). A field she set aside comes back after the others, in the order she set it aside
-    (UC-16 V5.2). A field whose sequence came back from repair during her assignment comes last, in
-    the order it came back, whether or not she kept work on it, so a field she set aside after the
-    repair comes before it (UC-16 E1.2). Rows that tie on all of it order by their identifiers, so
-    every read gives the same order.
+    The rows come in four groups:
+
+    1. The field that was open on her screen when her session ended comes first, so she goes on
+       where she stopped (UC-16 E3.1).
+    2. The fields without work of hers follow: the escalated ones, then the least certain, which
+       is the smallest lead (UC-16 main.1).
+    3. The fields she set aside come next, in the order she set them aside (UC-16 V5.2).
+    4. A field whose sequence came back from repair during her assignment comes last, in the order
+       it came back, whether or not she kept work on it, so a field she set aside after the repair
+       comes before it (UC-16 E1.2). Once she has changed it after its return, it was open on her
+       screen and belongs to the first group.
+
+    Rows that tie on all of it order by their identifiers, so every read gives the same order.
 
     Example: fields at leads 0.9 and 0.4, the 0.4 one set aside, come as 0.9, 0.4. A field at lead
-    0.1 that came back from repair comes after both.
+    0.95 that she left open comes before both, and one at lead 0.1 that came back from repair
+    comes after both.
 
     Args:
         rows: The rows that wait for her.
         set_aside: The fields she set aside, in the order she set them aside.
+        left_open: When she last changed each field that she left open, the latest first.
 
     Returns:
         The rows, the next one first.
     """
     held = list(rows)
     place = {field: position for position, field in enumerate(set_aside)}
-    # A row that came back leaves the first two groups even when she set its field aside, so each
-    # row appears once, at the end (UC-16 E1.2).
+    opened = [
+        row
+        for field, changed_at in left_open.items()
+        for row in held
+        if row.field == field and (row.returned_at is None or row.returned_at <= changed_at)
+    ]
+    # Each row belongs to one group, so a row that came back leaves the middle groups even when
+    # she set its field aside, and appears once, at the end (UC-16 E1.2).
+    resting = [row for row in held if row not in opened]
     others = sorted(
-        (row for row in held if row.returned_at is None),
+        (row for row in resting if row.returned_at is None),
         key=lambda row: (
             row.field in place,
             place.get(row.field, 0),
@@ -227,10 +246,10 @@ def next_in_order(
         ),
     )
     returned = sorted(
-        ((row.returned_at, row) for row in held if row.returned_at is not None),
+        ((row.returned_at, row) for row in resting if row.returned_at is not None),
         key=lambda pair: (pair[0], str(pair[1].field)),
     )
-    return [*others, *(row for _, row in returned)]
+    return [*opened, *others, *(row for _, row in returned)]
 
 
 def in_batch_order(

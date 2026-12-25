@@ -197,6 +197,8 @@ export function under(
         boxes: [],
       },
     ],
+    kept_work: null,
+    recovered: false,
   };
 }
 

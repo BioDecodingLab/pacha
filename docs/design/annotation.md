@@ -867,13 +867,14 @@ The following table gives the points that the code decides beyond the design, ea
 
 ## How an expert answers, escalates and sets aside a doubtful field
 
-The commands `record_answer`, `escalate_fields` and `set_aside_field` of [UC-16](../use-cases/UC-16.md) and [UC-19](../use-cases/UC-19.md) are built. An expert or specialist holds a doubtful field through a review batch or through an escalation, and every act is a record ([D-235](../decisions.md#phase-2-requirements-september-to-november-2026)). The following table gives the records of each command:
+The commands `record_answer`, `escalate_fields`, `set_aside_field` and `keep_partial_work` of [UC-16](../use-cases/UC-16.md) and [UC-19](../use-cases/UC-19.md) are built. An expert or specialist holds a doubtful field through a review batch or through an escalation, and every answer, escalation and opening is a record ([D-235](../decisions.md#phase-2-requirements-september-to-november-2026)). The following table gives the records of each command:
 
 | Command | Records of the act | Rows derived |
 |---|---|---|
 | `record_answer` | One `Answer`; one `BoundingBox` per box she fixed or drew; one `NotPublicMark` per medium that shows a person or a vehicle; the assignment's opening, the first time she works it (an `EscalationChange` for an escalation) | `observation`, `answer`, `observation_values`, `bounding_box`, `not_public_mark`, `assignment` |
 | `escalate_fields` | One `Escalation` when she names a person; one `Message` per field handed on; a version of the `HeldField` record that ends each holding in her review batch | `assignment`, `escalation`, `escalation_escalated_fields`, `message`, `held_field` |
 | `set_aside_field` | The assignment's opening, the first time (an `EscalationChange` for an escalation); her work goes to `LocalWorkStore` only ([UC-16 V5.2](../use-cases/UC-16.md)) | `assignment` |
+| `keep_partial_work` | None; [her unsaved work](#how-pacha-keeps-the-work-that-a-reviewer-has-not-saved) goes to `LocalWorkStore` only ([UC-16 E3.1](../use-cases/UC-16.md)) | None |
 
 The service checks in the order of each sequence diagram, and each refusal writes nothing. The following table gives the checks:
 
@@ -884,7 +885,7 @@ The service checks in the order of each sequence diagram, and each refusal write
 | `record_answer` | She has no locked answer of her own on the field. | `AnswerLocked` | UC-16 V12, [D-737](../decisions.md#phase-2-requirements-september-to-november-2026) |
 | `escalate_fields` | The person named can receive at least one of the fields that she holds. | `RecipientCannotReceive` | UC-19 E1, E6 |
 | `escalate_fields` | She holds at least one of the fields through an open assignment. | `FieldNoLongerHeld` | UC-19 E4 |
-| `set_aside_field` | An open assignment of hers holds the field. | `AssignmentNoLongerOpen` | UC-16 E8 |
+| `set_aside_field`, `keep_partial_work` | An open assignment of hers holds the field. | `AssignmentNoLongerOpen` | UC-16 E8 |
 
 An escalation never waits in the outbox. While the cloud store is silent, the local API refuses `escalate_fields` before the service runs, so nothing is saved and the field stays in her batch ([UC-19](../use-cases/UC-19.md) E9, [CE-4](../use-cases/common-exceptions.md#ce-4)). [A silent store](synchronisation-and-membership.md#while-the-store-is-silent-an-act-that-needs-it-saves-nothing) gives the rule.
 
@@ -917,6 +918,29 @@ The code decides the following points that the design leaves open. The planner m
 | Signatures | `save_answer` and `raise_doubt` take the trusted time, and `refusal_for` takes the reading of the person named. `Answer.create` takes no time on screen for an expert. |
 | Unread holders | A field carries its `FieldHolders` only when the service read them for an act of an expert. A method that needs them refuses a field read without them. |
 | An escalation of nothing | The constructor of `Escalation` refuses an escalation that holds no field or has a time limit of zero or less ([C9 of D-1066](../decisions.md#rules-of-the-code)). |
+
+### How PACHA keeps the work that a reviewer has not saved
+
+The command `keep_partial_work` keeps the boxes and the chosen value that an expert or a specialist has not saved yet on the doubtful field open on her screen. The window is to call the command after each of her changes, so a power cut loses at most the last one ([UC-16](../use-cases/UC-16.md) E3, [D-577](../decisions.md#records-and-trust)). The command writes no record, because an answer counts only once she saves it ([D-1050](../decisions.md#technology-of-the-modules)). Her work stays on her computer, in the table `unsaved_field_work` of Annotation's file, in place of the work kept before it on the same field ([D-455](../decisions.md#phase-2-requirements-september-to-november-2026)).
+
+The columns `left_open_in` and `left_open_at` tell the two kinds of unsaved work apart. The row of a field that she left open carries the assignment through which she worked it and the time of her last change; the row of a field that she set aside carries neither. In the next session `get_next_doubtful_field` gives the field that she left open first, with her work in `kept_work` and `recovered` true. For example, an expert redraws the box of a spectacled bear and the power goes off. PACHA opens again on that field with the box as she drew it, although another field is less certain.
+
+The arbiter added the command to the catalog on 24 December 2026, and the code decides the following points that its contract leaves open. Each is reopenable ([D-1114](../decisions.md#how-the-coding-runs)):
+
+| Point | What the code does |
+|---|---|
+| What ends it | `record_answer` and `record_individual_answer` drop the kept work once her answer is on the disk, so an interruption between the two loses nothing. `set_aside_field` empties both columns, and the field returns after the others with her work and `recovered` false ([UC-16](../use-cases/UC-16.md) V5.2). |
+| Several fields | The fields left open come before any other, the one she changed last first. |
+| When the window says that PACHA recovered her work | `recovered` is true as well when she leaves a changed field without answering and returns in the same session ([UC-16](../use-cases/UC-16.md) V11), because the file keeps no mark of a session. The window therefore says so only for a field that she has not changed since the window opened. |
+| The field that the work belongs to | `kept_work` and `recovered` speak of the first field of `fields`. The field that comes next therefore leads that list, whatever the lead of the other doubtful fields of its sequence. |
+| The pager | `get_adjacent_doubtful_field` gives the kept work of the field that she moves to, by the same two parts. |
+| A closed assignment | The command refuses her work with `AssignmentNoLongerOpen`, and the work left open through that assignment is lost ([UC-16](../use-cases/UC-16.md) E8). |
+| A field held twice | A field may belong to her review batch and to an escalation that names her. Her work shows through either one while the assignment that she worked through is open. |
+| Repair | A field whose sequence came back from repair stays last, unless she changed the field after the return ([UC-16](../use-cases/UC-16.md) E1.2). |
+| An answered field | Work on a field that she already answered stays in the file and shows at the pager. That field no longer waits for her, so `get_next_doubtful_field` does not offer it. |
+| The next animal | `get_next_animal_to_identify` offers first the animal whose field she left open. `AnimalToIdentify` has no part for her work, so the window cannot show the work again. |
+| A full cloud store | The command runs while the store is full or refuses writes, because it writes no record ([acts of a full store](synchronisation-and-membership.md#a-refusing-or-full-store-decides-each-act), [D-594](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Hand-back | `get_hand_back_preview` names the field that she changed last as the open one. The other fields left open come first among those set aside, since a hand-back loses the work on each ([D-483](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 
 ## How a person converses on a sequence
 
@@ -1053,7 +1077,7 @@ Eleven queries of [UC-16](../use-cases/UC-16.md) read Annotation's own file ([D-
 
 | Query | What it reads |
 |---|---|
-| `get_next_doubtful_field` | The field that waits for her, with its sequence, media, place, tracks, place in the batch and the other sequences left (main.1, main.2). |
+| `get_next_doubtful_field` | The field that waits for her, with its sequence, media, place, tracks, place in the batch and the other sequences left (main.1, main.2). Her [unsaved work](#how-pacha-keeps-the-work-that-a-reviewer-has-not-saved) on the field comes with it (V5.2, E3.1). |
 | `get_adjacent_doubtful_field` | The field before or after another in the batch's own order, answered fields included (V11.1). |
 | `get_answer_lock` | Whether her answer is locked, and whether she may still comment or escalate (V12.1, [D-737](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | `get_field_outcome` | Her answer, how the vote stands, the answers still needed and whether the field was Final when she answered (main.4, E6). |
@@ -1071,7 +1095,7 @@ The code decides the following points that the design leaves open. The planner m
 |---|---|
 | Fields left for her | A row is left while one of its queue entries waits for an expert, or for a second one on a sensitive species, and she did not answer, flag or show the row. A field she flagged or answered as an annotator is left for another expert (E2). |
 | Not blind | A field whose answers she showed as a coordinator leaves her work, so `get_next_doubtful_field` never offers it «not blind» to the only active expert ([E9](../use-cases/UC-16.md), [D-744](../decisions.md#phase-2-requirements-september-to-november-2026)). `get_adjacent_doubtful_field` lists every field of her work and marks such a field `not_blind` true. |
-| Order | Escalated fields come first, then the smallest lead, then the identifiers. A field that she set aside comes after them in the order she set it aside (V5.2), and a field whose sequence came back from repair after her assignment was issued comes last (E1.2). |
+| Order | A field that she left open comes first (E3.1), then the escalated fields, then the smallest lead, then the identifiers. A field that she set aside comes after them in the order she set it aside (V5.2), and a field whose sequence came back from repair after her assignment was issued comes last (E1.2). |
 | Place in the batch | The place follows the camera's order of the sequences, escalated fields first, and never changes while she answers. The total counts every field the batch holds, answered ones included. |
 | No neighbour | `get_adjacent_doubtful_field` raises `UnknownIdentifierError` for a field that she does not hold or that has no neighbour, as the contract names no exception. |
 | Without the cloud store | With `local_media_only`, a sequence is left only when the local store holds every file of it that can still come (`MediaReads.holds_here`, E4). |
@@ -1103,7 +1127,6 @@ The acceptance scenarios of these queries run up to the step whose operation has
 | Flow | Stops at | Waits for |
 |---|---|---|
 | UC-16 V10 | «Hanna also answers the life stage, blind» | The correction of a Final field, since no review batch of hers holds it (task AW4, #247). |
-| UC-16 E3 | Its first step | No operation keeps a reviewer's unsaved answer; `keep_partial_answer` keeps an annotator's sequence only (task A-KEEP, #627). |
 | UC-16 E6 | «PACHA tells Hanna, Nadia, Wilma, Oskar V. and the coordinators» | A reaction of the Desktop shell to `record_answer`, which gives it none. |
 | UC-16 E9 | «Greta consults a night sequence» | `get_sequence_view` (task Q-A12, #206) and `open_field_answers` (task A11, #159). |
 | [UC-01](../use-cases/UC-01.md) V1 | ««Venado» leads on that field by 4.04 points» | A calibration that learns each person's reliability, since the rule counts a role's starting reliability until then ([D-695](../decisions.md#phase-2-requirements-september-to-november-2026), [D-940](../decisions.md#consensus-and-review)). |
@@ -1458,7 +1481,7 @@ The commands `record_individual_answer` of [UC-48](../use-cases/UC-48.md) and `m
 
 | Command | Records of the act | Rows derived |
 |---|---|---|
-| `record_individual_answer` | For a new individual, an `Individual` with no code, then the `Answer`, which names the individual and the views she picked | `individual`, `observation.named_individual`, `answer.picked_views` |
+| `record_individual_answer` | For a new individual, an `Individual` with no code, then the `Answer`, which names the individual, the views she picked and the flank she marked on each view | `individual`, `observation.named_individual`, `answer.picked_views`, `answer_view_flank` |
 | `merge_individuals` | A `Merge`, one `ReferencePhoto` per photo of the absorbed individual, then the next `Individual` version of the code kept | `merge`, `individual`, `reference_photo` |
 | `undo_merge` | The next `Merge` version, with its undoing time, one `ReferencePhoto` per photo that goes back, then the next `Individual` version of each | the same |
 
@@ -1483,7 +1506,9 @@ The code decides the following points that the design leaves open. The planner m
 | Species field | A proposal needs the species field Final on a species identified individually ([D-284](../decisions.md#phase-2-requirements-september-to-november-2026)). An answer for a catalogue individual or «not identifiable» is saved whatever the species field says. |
 | Vote while the species is open | The rule gives an individual answer no vote while the animal's species field is not Final ([UC-48 E9](../use-cases/UC-48.md), [D-286](../decisions.md#phase-2-requirements-september-to-november-2026)). The judge reads that field's state as the last judgement left it, which is its state at the arrival being handled. |
 | Two tracks | Only her own current answers keep an individual off a second track, and two codes that a standing merge joins count as one individual ([UC-48 E4](../use-cases/UC-48.md), [D-274](../decisions.md#phase-2-requirements-september-to-november-2026)). |
-| Her views | A view must be a medium of the animal's sequence, and an answer whose parts do not fit its kind is an invalid input. |
+| Her views | A view that she picks or marks must be a medium of the animal's sequence, and an answer whose parts do not fit its kind is an invalid input. |
+| The flank of a view | Each view that she picks needs its flank, because the picked views become reference photos and a reference photo always has a flank ([UC-48](../use-cases/UC-48.md) V1.2). She may also mark a view that she does not pick, and an answer that marks one view with two flanks is an invalid input. |
+| Answers without flanks | The body of the `Answer` record carries the key `view_flanks` only when she marked a view. An answer written before the key existed therefore reads as one that marks none ([D-1093](../decisions.md#design-points-fixed-before-the-code)). |
 | Merge input | A merge of an individual with itself, or one that keeps a characteristic of neither individual, is an invalid input. An empty description keeps the description of the code kept. |
 | What undo restores | The `Merge` record keeps the characteristics and description of both individuals before the merge, and its undoing restores them. A change of those two by another expert after the merge is replaced. |
 | Rival version of the code kept | When a rival version of the code kept arrives before the merge's own, the merge still counts and the photos still move, since the merges place them, but the characteristics she named stay in the history. |
@@ -1541,7 +1566,7 @@ Six queries serve the screen of [UC-48](../use-cases/UC-48.md): the next animal 
 
 | Query | What it does |
 |---|---|
-| `get_next_animal_to_identify` | Offers the first animal of her review batches and escalations whose individual field waits for her, in the order of the doubtful fields, with its species Final on a species that the organisation tells apart. A field that she set aside comes after the others ([UC-48 V5](../use-cases/UC-48.md)), and a sequence in repair offers no animal ([UC-48 E7](../use-cases/UC-48.md)). |
+| `get_next_animal_to_identify` | Offers the first animal of her review batches and escalations whose individual field waits for her, in the order of the doubtful fields, with its species Final on a species that the organisation tells apart. A field that she left open comes first and one that she set aside comes after the others ([UC-48 V5](../use-cases/UC-48.md)), and a sequence in repair offers no animal ([UC-48 E7](../use-cases/UC-48.md)). |
 | `list_candidate_individuals` | Lists the confirmed individuals of the animal's species that carry every characteristic she picked. Those seen at the animal's station come first, then the most recently seen, and those never seen come last ([D-450](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | `get_individual_outcome` | Gives her answer, the answers of the others with their authors and comments, and the standing. A person who has not answered gets none of them ([D-274](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | `get_field_standing` | Gives the state, the points of each option, the lead, the lead the rule asks and what the field still needs, which is nothing once it is Final ([D-235](../decisions.md#phase-2-requirements-september-to-november-2026)). |
@@ -1552,12 +1577,16 @@ The code decides the following points that the design leaves open. The planner m
 
 | Point | What the code does |
 |---|---|
-| Views and flank | The views come from the `views_of` method of the media port, but no file records the flank of a view, so `MediaView.views_of` keeps its skeleton body. The running core cannot serve `get_next_animal_to_identify` until the planner says where the flank comes from. |
+| Views | The views are the media on which the animal has a box, read from Annotation's own boxes, since Media knows no tracks. Media gives only the camera's order and the state of each file ([D-1038](../decisions.md#technology-of-the-modules)). |
+| Hidden boxes | A box that the detector's threshold hides from her makes no view, as the review screen shows no such box. When the threshold hides every box of the animal, all of them make views, because without a box the expert cannot tell which animal the field means. |
+| Flank of a view | A view shows the flank from the latest counted answer on this animal that marks it, by the time its author wrote it ([D-371](../decisions.md#records-and-trust)). A discarded or superseded answer marks nothing, and a view that nobody marked shows no flank. |
+| Blind | The flank comes alone, without the answer that marks it and without its author, because the vote stays hidden until she answers ([UC-48](../use-cases/UC-48.md) main.2). |
 | Species of the animal | The species is the one that the animal's species field became Final on. An animal whose species field is Open, or is Final on a species that the organisation does not tell apart, is offered to nobody and has no candidate ([UC-48 E9](../use-cases/UC-48.md), [D-286](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | Kind of an answer | The file keeps no kind of answer. An answer that names no individual is «not identifiable», one that names an individual still Proposed is a proposal that keeps its views, and any other is an individual of the catalogue. |
 | Earlier answers | They are the others' current answers that no coordinator discarded, counted or not, in the order their authors wrote them ([D-521](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | Her answer | Two answers that she saves before the first one arrives both stay Current. The outcome gives the one she wrote last ([D-371](../decisions.md#records-and-trust)). |
 | Status of a merged individual | `merged_into` is the individual that the merge in force kept, not the end of a chain of merges. |
+| Flanks in an outcome | In `get_individual_outcome`, her answer and the earlier answers of the others carry the flank of every view that their author marked, whatever the kind of the answer. An option of the vote joins the answers of several people, who may mark one view differently, so it carries no flank. |
 | Both known-individual queries | `list_known_individuals` and `list_candidate_individuals` share one reading of the catalogue, so one rule orders both. |
 
 The scenarios of [UC-48](../use-cases/UC-48.md) main, V4, V5, V6, E1, E4, E5 and E7 pass, and the following table gives what each other flow waits for:
@@ -2107,7 +2136,7 @@ Fourteen queries of UC-05, UC-06, UC-09, UC-20 and UC-42 read Annotation's own f
 | How an assignment closed | `get_assignment_closing` reads the closing row that counted, whose reason is the hand-back's, the reassignment's or the cancellation's. A Complete assignment has no row, so its `completed_at` answers; an assignment that still works breaks the screen's order and answers 422. |
 | What a hand-back keeps | `get_hand_back_preview` refuses a Complete assignment before a closed one, so a Complete assignment of a cancelled batch says Complete. `answered` counts the sequences with an answer that counts, and the fields for a review batch ([UC-05](../use-cases/UC-05.md) V2). |
 | Warning and reasons | `outbox_warning` holds while an answer of hers has no arrival stamp. «Her time ran out» is listed only for an assignment with a time limit, since only PACHA gives it ([D-511](../decisions.md#phase-2-requirements-september-to-november-2026)). |
-| The window's state | `open_sequence` of `LocalWork` is the sequence [left open](#how-pacha-keeps-the-answer-that-she-has-not-saved) that she changed last. No operation keeps the open field of a review, so `open_field` stays empty. |
+| The window's state | `open_sequence` of `LocalWork` is the sequence [left open](#how-pacha-keeps-the-answer-that-she-has-not-saved) that she changed last, and `open_field` the field [left open](#how-pacha-keeps-the-work-that-a-reviewer-has-not-saved) that she changed last. |
 | What a hand-back left | `get_hand_back_result` counts the answers that still count, reads the batch's offer as the offer lists do (its flag, and not held off by a media problem), and reads the bytes of the batch on this computer from Media ([D-903](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | The report on work | Reading by person orders by the holder's identifier, and by batch by its code, as the contract says. An assignment is past the notice from the day it reaches the notice's days without an answer, counted from its issue while it has none ([D-519](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | Identifiers in the report | A row of the report on assignments names its assignment, its holder and its batch by identifier, because the acts that start from a row send identifiers. The discard of a Complete assignment's answers starts from this read, since no other gives a coordinator that assignment ([UC-07](../use-cases/UC-07.md) V5, [D-1114](../decisions.md#how-the-coding-runs), reopenable). |
@@ -2245,7 +2274,7 @@ sequenceDiagram
 
 ## Operations by use case
 
-The module has 230 operations: 73 commands and 157 queries, 131 of them in BC1a and 99 in BC1b. The following table counts them by use case, and an operation that serves two use cases appears under both:
+The module has 231 operations: 74 commands and 157 queries, 132 of them in BC1a and 99 in BC1b. The following table counts them by use case, and an operation that serves two use cases appears under both:
 
 | Use case | Operations | Commands | Queries | Commands named |
 |---|---|---|---|---|
@@ -2256,7 +2285,7 @@ The module has 230 operations: 73 commands and 157 queries, 131 of them in BC1a 
 | UC-07 Assign batch | 24 | 8 | 16 | `assign_batch`, `cancel_assignment`, `discard_assignment_answers` and 5 more |
 | UC-09 Measure inter-observer agreement | 4 | 1 | 3 | `open_field_disagreements` |
 | UC-11 Export the dataset | 4 | 1 | 3 | `lift_not_public_mark` |
-| UC-16 Review sequence | 17 | 4 | 13 | `end_batch`, `escalate_fields`, `record_answer` and 1 more |
+| UC-16 Review sequence | 18 | 5 | 13 | `end_batch`, `escalate_fields`, `keep_partial_work` and 2 more |
 | UC-18 Correct a final record | 6 | 1 | 5 | `record_answer` |
 | UC-19 Escalate a sequence | 8 | 3 | 5 | `escalate_fields`, `give_back_field`, `hand_back_overdue_assignments` |
 | UC-20 Prioritise sequences for annotation | 5 | 1 | 4 | `release_prioritised_set` |

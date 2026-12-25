@@ -6,13 +6,20 @@ on a species identified individually, and a second animal on the same sequence. 
 species, codes and files follow tests/support/catalogue.py (D-1082, C32 of D-1070).
 """
 
+import itertools
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Self
 
-from pacha.shared_kernel.dtos import IndividualAnswer, IndividualMerge, PhotoUpload
-from pacha.shared_kernel.enumerations import FieldKind, FieldReaders, Flank, IndividualAnswerKind
+from pacha.shared_kernel.dtos import IndividualAnswer, IndividualMerge, PhotoUpload, ViewFlank
+from pacha.shared_kernel.enumerations import (
+    BoxKind,
+    FieldKind,
+    FieldReaders,
+    Flank,
+    IndividualAnswerKind,
+)
 from pacha.shared_kernel.identifiers import (
     CharacteristicId,
     FieldOfASequenceId,
@@ -98,6 +105,29 @@ class IdentificationScene:  # pylint: disable=too-many-instance-attributes  # On
     def views(self) -> tuple[MediaId, MediaId]:
         """The two media of the sequence."""
         return self.review.media
+
+    def film(self, media: Iterable[MediaId], *, track: TrackId | None = None) -> None:
+        """Place a detected box of an animal on each medium, which makes the medium a view of it.
+
+        Args:
+            media: The media that show the animal.
+            track: The animal's track; the first animal's when None.
+        """
+        with self.world.own.transaction() as connection:
+            connection.executemany(
+                "INSERT INTO bounding_box (id, box, kind, score, instant, medium, observation,"
+                " track) VALUES (?, '[0.1,0.2,0.3,0.4]', ?, 0.9, NULL, ?, ?, ?)",
+                [
+                    (
+                        str(uuid.uuid4()),
+                        BoxKind.DETECTED.value,
+                        str(medium),
+                        str(uuid.uuid4()),
+                        str(track or self.track),
+                    )
+                    for medium in media
+                ],
+            )
 
     def settle_species(self, track: TrackId, *, species: SpeciesId | None = None) -> None:
         """Make the species field of a track Final on a species, as the consensus rule would.
@@ -188,12 +218,15 @@ class IdentificationScene:  # pylint: disable=too-many-instance-attributes  # On
         Args:
             kind: What she answers.
             individual: The catalogue individual she names, if she does.
-            views: The views she picks.
+            views: The views she picks, whose flanks she marks as left and right in turn.
 
         Returns:
             The answer.
         """
-        return IndividualAnswer(kind=kind, individual=individual, views=frozenset(views))
+        picked = tuple(views)
+        return IndividualAnswer(
+            kind=kind, individual=individual, views=frozenset(picked), flanks=marked_in_turn(picked)
+        )
 
     def answer(self, individual: IndividualId, *, track: TrackId | None = None) -> None:
         """Answer that the animal is an individual of the catalogue, through the service.
@@ -318,6 +351,21 @@ class IdentificationScene:  # pylint: disable=too-many-instance-attributes  # On
 
 
 _TRACK = "SELECT track FROM field_of_a_sequence WHERE id = ?"
+
+
+def marked_in_turn(views: Iterable[MediaId]) -> frozenset[ViewFlank]:
+    """Mark the views of an animal as left and right in turn, the first one as left.
+
+    Args:
+        views: The views.
+
+    Returns:
+        One mark for each view.
+    """
+    return frozenset(
+        ViewFlank(medium=view, flank=flank)
+        for view, flank in zip(views, itertools.cycle((Flank.LEFT, Flank.RIGHT)), strict=False)
+    )
 
 
 def left_and_right() -> tuple[PhotoUpload, PhotoUpload]:

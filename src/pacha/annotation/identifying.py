@@ -15,7 +15,13 @@ from typing import Final
 from pacha.annotation.consensus.field_states import FieldReading
 from pacha.annotation.consensus.rule import MILLIONTHS, Points
 from pacha.annotation.individual_reads import KnownIndividual
-from pacha.shared_kernel.dtos import FieldNeed, FieldStanding, IndividualAnswer, OptionPoints
+from pacha.shared_kernel.dtos import (
+    FieldNeed,
+    FieldStanding,
+    IndividualAnswer,
+    OptionPoints,
+    ViewFlank,
+)
 from pacha.shared_kernel.enumerations import (
     AnswerKind,
     FieldState,
@@ -96,35 +102,48 @@ def to_points(points: Points) -> float:
 
 
 def answer_of(
-    individual: IndividualId | None, state: IndividualState | None, views: Iterable[MediaId]
+    individual: IndividualId | None,
+    state: IndividualState | None,
+    views: Iterable[MediaId],
+    flanks: Iterable[ViewFlank],
 ) -> IndividualAnswer:
     """Give an answer as the screen shows it, from the individual it names and that one's state.
 
     The file keeps no kind of answer, so the kind comes from the parts: no individual means «not
     identifiable», an individual that is still Proposed means a proposal, which keeps the views
     that she picked, and any other individual is an individual of the catalogue (UC-48 main.3,
-    V1.1, V2.1).
+    V1.1, V2.1). An answer of any kind keeps the flanks, because she may mark a view that she does
+    not pick (UC-48 main.2, D-1114).
 
     Args:
         individual: The individual that the answer names, or None.
         state: The state of that individual; None when the file holds no such individual.
         views: The views that she picked for a proposal.
+        flanks: The flank that she marked on each view.
 
     Returns:
         The answer.
     """
+    marked = frozenset(flanks)
     if individual is None:
         return IndividualAnswer(
-            kind=IndividualAnswerKind.NOT_IDENTIFIABLE, individual=None, views=frozenset()
+            kind=IndividualAnswerKind.NOT_IDENTIFIABLE,
+            individual=None,
+            views=frozenset(),
+            flanks=marked,
         )
     if state is IndividualState.PROPOSED:
         return IndividualAnswer(
             kind=IndividualAnswerKind.NEW_INDIVIDUAL,
             individual=individual,
             views=frozenset(views),
+            flanks=marked,
         )
     return IndividualAnswer(
-        kind=IndividualAnswerKind.CATALOGUE_INDIVIDUAL, individual=individual, views=frozenset()
+        kind=IndividualAnswerKind.CATALOGUE_INDIVIDUAL,
+        individual=individual,
+        views=frozenset(),
+        flanks=marked,
     )
 
 
@@ -136,7 +155,8 @@ def option_answer(
     """Turn the text that the vote gives an option into the answer that it stands for.
 
     The consensus rule names the option of an individual's vote by the individual's identifier,
-    and an expert's «not identifiable» by the kind of answer, unknown (D-748).
+    and an expert's «not identifiable» by the kind of answer, unknown (D-748). An option joins the
+    answers of several people, who may mark one view differently, so it carries no flank.
 
     Args:
         option: The option's text.
@@ -151,13 +171,13 @@ def option_answer(
             individual field never gives.
     """
     if option == AnswerKind.UNKNOWN.value:
-        return answer_of(None, None, ())
+        return answer_of(None, None, (), ())
     try:
         individual = IndividualId(uuid.UUID(option))
     except ValueError:
         message = f"the option {option!r} of an individual field names no individual"
         raise ValueError(message) from None
-    return answer_of(individual, state_of(individual), views_for.get(individual, frozenset()))
+    return answer_of(individual, state_of(individual), views_for.get(individual, frozenset()), ())
 
 
 def standing_of(

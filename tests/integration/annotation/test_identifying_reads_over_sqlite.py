@@ -11,7 +11,7 @@ from pathlib import Path
 from pacha.shared_kernel.enumerations import IndividualAnswerKind, IndividualState, Role
 from pacha.shared_kernel.identifiers import IndividualId, MediaId
 from tests.support.annotation import PartitionWorld
-from tests.support.identification import left_and_right
+from tests.support.identification import left_and_right, marked_in_turn
 from tests.support.identification_queries import IdentifyingScene
 
 _AT = "2030-01-07T09:30:00.000000+00:00"
@@ -79,7 +79,9 @@ def test_her_answer_for_the_code_kept_names_the_other_track_for_a_code_that_a_me
         assert found == scene.scene.track
 
 
-def test_the_views_that_a_proposal_picked_read_back_from_the_answer_row(tmp_path: Path) -> None:
+def test_the_views_that_a_proposal_picked_read_back_with_their_flanks_from_the_answer_rows(
+    tmp_path: Path,
+) -> None:
     with PartitionWorld.open(tmp_path) as world:
         scene = IdentifyingScene.take(world)
         proposed = IndividualId(uuid.uuid4())
@@ -91,7 +93,10 @@ def test_the_views_that_a_proposal_picked_read_back_from_the_answer_row(tmp_path
                 " VALUES (?, NULL, NULL, 0, NULL, 'Proposed', NULL, 0, ?, 1, ?)",
                 (str(proposed), str(scene.scene.catalogue.species), str(uuid.uuid4())),
             )
-        scene.vote(scene.person("Ana", Role.EXPERT), proposed, role=Role.EXPERT, views=views)
+        marks = marked_in_turn(views)
+        scene.vote(
+            scene.person("Ana", Role.EXPERT), proposed, role=Role.EXPERT, views=views, flanks=marks
+        )
         scene.scene.answer(scene.scene.individual("Bear 1", flanks=left_and_right()))
         world.arrive(*world.outbox.appended[-1])
         with world.own.transaction() as connection:
@@ -106,3 +111,4 @@ def test_the_views_that_a_proposal_picked_read_back_from_the_answer_row(tmp_path
         assert earlier.answer.kind is IndividualAnswerKind.NEW_INDIVIDUAL
         assert earlier.answer.individual == proposed
         assert earlier.answer.views == {MediaId(uuid.UUID(each)) for each in json.loads(stored)}
+        assert earlier.answer.flanks == marks

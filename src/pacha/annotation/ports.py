@@ -49,7 +49,6 @@ from pacha.shared_kernel.identifiers import (
     SequenceId,
     SpeciesId,
     SurveyId,
-    TrackId,
 )
 from pacha.shared_kernel.model_results import RunSettings
 from pacha.shared_kernel.records import Record
@@ -171,6 +170,44 @@ class LocalWorkStore(Protocol):
             work: Her tracks, answers and chosen value so far (UC-16 V5.1, UC-48 V5.1).
         """
 
+    def keep_open_work(
+        self,
+        member: PersonId,
+        field_of_a_sequence: FieldOfASequenceId,
+        work: UnsavedWork,
+        *,
+        assignment: AssignmentId,
+        changed_at: dt.datetime,
+    ) -> None:
+        """Keep a member's work on the field open on her screen, in place of earlier work.
+
+        The field counts as left open from then on, so the next session gives it first, until she
+        saves her answer or sets the field aside (UC-16 E3.1). The work is lost once the
+        assignment closes (UC-16 E8).
+
+        Steps that call it: keep_partial_work, whose contract has no sequence diagram.
+
+        Args:
+            member: The member.
+            field_of_a_sequence: The field that she works on.
+            work: Her tracks, answers and chosen value so far.
+            assignment: The review assignment or the escalation through which she works the field.
+            changed_at: When she made the change, by the trusted time.
+        """
+
+    def drop_work(self, member: PersonId, field_of_a_sequence: FieldOfASequenceId) -> None:
+        """Drop the work that a member kept on a field, set aside or left open.
+
+        A field with no kept work changes nothing.
+
+        Steps that call it: record_answer and record_individual_answer, once her saved answer is
+        on disk (UC-16 E3).
+
+        Args:
+            member: The member.
+            field_of_a_sequence: The field that she answered.
+        """
+
     def open_work(self, assignment: AssignmentId) -> LocalWork:
         """Give the unsaved work of an assignment's holder on its sequences and fields.
 
@@ -182,7 +219,8 @@ class LocalWorkStore(Protocol):
         Returns:
             Her kept work on what the assignment holds now; empty when she kept none. A sequence
             that she left open in another assignment stays out, since the closing of that
-            assignment lost the work (UC-02 E4, E9, UC-05).
+            assignment lost the work (UC-02 E4, E9, UC-05). A field that she left open stays out
+            for the same reason once the assignment through which she worked it closed (UC-16 E8).
         """
 
     def keep_batch_size(self, coordinator: PersonId, kind: BatchKind, size: int) -> None:
@@ -714,7 +752,8 @@ class MediaReads(Protocol):
         """Give where the file of a medium stands, a photo brought from outside included.
 
         Steps that call it: get_individual 3.1.1, get_individual_by_code 3.1.1,
-        list_candidate_individuals 4.1 and list_known_individuals 5.2.1.
+        list_candidate_individuals 4.1, list_known_individuals 5.2.1 and
+        get_next_animal_to_identify 3.1.
 
         Args:
             medium: The medium.
@@ -745,23 +784,6 @@ class MediaReads(Protocol):
 
         Returns:
             Its media, first taken first.
-        """
-
-    def views_of(self, track: TrackId) -> list[dtos.AnimalView]:
-        """Give the views of an animal across its sequence, each with its flank and its file state.
-
-        The expert compares these views with the reference photos of each candidate individual.
-        The contract reads the flank through the view of Media (UC-48 main.2, D-1038). No file
-        records it yet, so the view waits for the planner's decision on where it comes from
-        (D-1114).
-
-        Steps that call it: get_next_animal_to_identify 3.1.
-
-        Args:
-            track: The animal's track.
-
-        Returns:
-            Its views, first taken first.
         """
 
     def summaries(self, sequence: SequenceId) -> list[dtos.MediaSummary]:

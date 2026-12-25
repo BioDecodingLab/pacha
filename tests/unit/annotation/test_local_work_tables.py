@@ -7,6 +7,7 @@ does.
 """
 
 import datetime as dt
+import enum
 import json
 import sqlite3
 import uuid
@@ -436,6 +437,59 @@ def test_field_work_opens_in_the_order_she_set_it_aside_and_a_field_kept_again_m
     assert opened.fields[second] == again
 
 
+def test_a_field_left_open_opens_with_her_last_change_until_she_sets_it_aside(
+    module_files: ModuleFiles, work: LocalWorkTables
+) -> None:
+    batch = _batch()
+    field = _review_fields(module_files, batch, _sequence())[0]
+    reviewing = _review(module_files, _ALMA, batch)
+    work.keep_work(_ALMA, field, _work())
+    last = _work(chosen="Leopardus tigrinus")
+    work.keep_open_work(_ALMA, field, last, assignment=reviewing, changed_at=_NOON)
+    left = work.open_work(reviewing)
+
+    work.keep_work(_ALMA, field, last)
+    aside = work.open_work(reviewing)
+
+    # The field holds one of the two states and never both (UC-16 E3, V5).
+    assert (left.fields, left.fields_left_open) == ({field: last}, {field: _NOON})
+    assert (left.open_field, left.set_aside_fields) == (field, ())
+    assert (aside.fields, aside.fields_left_open) == ({field: last}, {})
+    assert (aside.open_field, aside.set_aside_fields) == (None, (field,))
+
+
+@pytest.mark.parametrize(
+    ("state", "stays"),
+    [
+        (AssignmentState.ISSUED, True),
+        (AssignmentState.BEING_WORKED, True),
+        (AssignmentState.COMPLETE, True),
+        (AssignmentState.REASSIGNED, False),
+        (AssignmentState.HANDED_BACK, False),
+        (AssignmentState.CANCELLED, False),
+    ],
+)
+def test_field_work_left_open_is_lost_once_its_assignment_closes(
+    module_files: ModuleFiles, work: LocalWorkTables, state: AssignmentState, *, stays: bool
+) -> None:
+    # The batch of UC-16 E8 closed while the field was open. The field was escalated to her by name
+    # too, so the escalation finds the work only while the assignment in which she did it is open.
+    batch = _batch()
+    field = _review_fields(module_files, batch, _sequence())[0]
+    reviewing = _review(module_files, _ALMA, batch)
+    escalation = _escalation(module_files, _ALMA, field)
+    mine = _work()
+    work.keep_open_work(_ALMA, field, mine, assignment=reviewing, changed_at=_NOON)
+    with open_own_file(module_files.folder) as own, own.transaction() as connection:
+        connection.execute(
+            "UPDATE assignment SET state = ? WHERE id = ?", (state.value, str(reviewing))
+        )
+
+    found = [work.open_work(held).fields for held in (reviewing, escalation)]
+
+    assert found == [{field: mine} if stays else {}] * 2
+
+
 def test_dropping_the_tracks_keeps_the_rest_of_her_work_on_the_sequence(
     module_files: ModuleFiles, work: LocalWorkTables
 ) -> None:
@@ -536,6 +590,7 @@ def test_dropping_a_proposal_leaves_every_row_of_the_file(
 
 _FIELD: Final = FieldOfASequenceId(uuid.UUID(int=11))
 _SEQUENCE: Final = SequenceId(uuid.UUID(int=12))
+_OPEN_IN: Final = AssignmentId(uuid.UUID(int=13))
 
 
 @dataclass(frozen=True)
@@ -552,11 +607,25 @@ def _keep_then_drop_tracks(work: LocalWorkTables) -> None:
     work.drop_tracks(_ALMA, _SEQUENCE)
 
 
+def _keep_two_works_then_drop_one(work: LocalWorkTables) -> None:
+    """Keep work of two people on one field, then drop the work of the first."""
+    work.keep_work(_ALMA, _FIELD, _work())
+    work.keep_work(_BRUNA, _FIELD, _work())
+    work.drop_work(_ALMA, _FIELD)
+
+
 CHANGES: Final = {
     "keep_answers": _Change(
         lambda work: work.keep_answers(_ALMA, _SEQUENCE, _answer(_SEQUENCE, tracks=1)), 1
     ),
     "keep_work": _Change(lambda work: work.keep_work(_ALMA, _FIELD, _work()), 0),
+    "keep_open_work": _Change(
+        lambda work: work.keep_open_work(
+            _ALMA, _FIELD, _work(), assignment=_OPEN_IN, changed_at=_NOON
+        ),
+        0,
+    ),
+    "drop_work": _Change(_keep_two_works_then_drop_one, 0),
     "keep_batch_size": _Change(lambda work: work.keep_batch_size(_ALMA, BatchKind.REVIEW, 30), 0),
     "drop_tracks": _Change(_keep_then_drop_tracks, 0),
     "mark_guide_closed": _Change(lambda work: work.mark_guide_closed(_ALMA), 0),
@@ -713,3 +782,68 @@ def test_any_kept_answer_and_field_work_open_unchanged(
 
     assert annotating.answers == {_SEQUENCE: answer}
     assert reviewing.fields == {kept.field: field_work}
+
+
+class _Act(enum.Enum):
+    """What she does on the field open on her screen."""
+
+    CHANGE = enum.auto()
+    SET_ASIDE = enum.auto()
+    ANSWER = enum.auto()
+
+
+@dataclass(frozen=True)
+class _TwoFields:
+    """A review batch of two fields, and the folder that the next session opens again."""
+
+    folder: Path
+    work: LocalWorkTables
+    reviewing: AssignmentId
+    fields: tuple[FieldOfASequenceId, FieldOfASequenceId]
+
+
+@pytest.fixture(scope="module")
+def two_fields(tmp_path_factory: pytest.TempPathFactory) -> Iterator[_TwoFields]:
+    # Each example drops the work of the last one before it starts, so one file serves them all.
+    files = ModuleFiles(tmp_path_factory.mktemp("review"))
+    batch, sequence = _batch(), _sequence()
+    fields = (_field_of(files, sequence), _field_of(files, _sequence()))
+    files.arrange(
+        Module.ANNOTATION,
+        "held_field",
+        *({"review_batch": batch, "field_of_a_sequence": each, "held": True} for each in fields),
+    )
+    reviewing = _review(files, _ALMA, batch)
+    with open_own_file(files.folder) as own:
+        yield _TwoFields(files.folder, LocalWorkTables(own), reviewing, fields)
+
+
+@given(acts=st.lists(st.tuples(st.sampled_from(_Act), st.integers(0, 1), _WORKS), max_size=6))
+def test_a_session_that_stops_after_any_acts_leaves_the_last_work_she_kept(
+    two_fields: _TwoFields, acts: list[tuple[_Act, int, UnsavedWork]]
+) -> None:
+    work = two_fields.work
+    for field in two_fields.fields:
+        work.drop_work(_ALMA, field)
+    kept: dict[FieldOfASequenceId, UnsavedWork] = {}
+    left_open: dict[FieldOfASequenceId, dt.datetime] = {}
+
+    for minute, (act, place, done) in enumerate(acts):
+        field, now = two_fields.fields[place], _NOON + minute * _MINUTE
+        kept.pop(field, None)
+        left_open.pop(field, None)
+        if act is _Act.ANSWER:
+            work.drop_work(_ALMA, field)
+            continue
+        kept[field] = done
+        if act is _Act.CHANGE:
+            left_open[field] = now
+            work.keep_open_work(_ALMA, field, done, assignment=two_fields.reviewing, changed_at=now)
+        else:
+            work.keep_work(_ALMA, field, done)
+
+    # The next session reads the file through a connection of its own (UC-16 E3.1).
+    with open_own_file(two_fields.folder) as own:
+        found = LocalWorkTables(own).open_work(two_fields.reviewing)
+    assert list(found.fields.items()) == list(kept.items())
+    assert list(found.fields_left_open.items()) == list(reversed(left_open.items()))

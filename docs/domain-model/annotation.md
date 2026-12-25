@@ -220,6 +220,7 @@ The following table gives the attributes of these concepts, with the rule of eac
 | Answer | locked | Boolean, 1 | Derived: True in three cases. An expert's or a specialist's answer locks when it is saved, because she then sees the earlier answers on its field ([D-737](../decisions.md#phase-2-requirements-september-to-november-2026)). An annotator's answer locks once she opens the experts' reply to her flag on the same sequence (replyOpenedAt, [D-717](../decisions.md#phase-2-requirements-september-to-november-2026)). A coordinator's answer locks once she shows on purpose the answers of its sequence (ShownField, [D-1018](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | Answer | notBlind | Boolean, 1 | Derived: True for a coordinator's answer given after she showed the field's answers on purpose (ShownField); the calibration does not learn from it. |
 | Answer | blanked | Boolean, 1 | Initial value false. |
+| Answer | viewFlanks | ViewFlank, * | The flank that the answer's author marked on each view of the animal, picked or not, at most one for a medium. The attribute came after the conceptual model, on 24 December 2026 ([D-1114](../decisions.md#how-the-coding-runs), reopenable). |
 | Answer | state | AnswerState, 1 | Derived: Superseded once its author gives a newer answer on the same field of the sequence. |
 | Proposal | classificationProbability | Real, 0..1 | - |
 | Proposal | modelCategory | String, 0..1 | - |

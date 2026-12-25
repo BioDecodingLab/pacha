@@ -1397,6 +1397,21 @@
   ],
   "returns": "None"
  },
+ "export_analysis_inputs": {
+  "module": "publication",
+  "service": "Publication",
+  "params": [
+   [
+    "coordinator",
+    "pacha.shared_kernel.identifiers.PersonId"
+   ],
+   [
+    "request",
+    "pacha.shared_kernel.dtos.AnalysisInputsRequest"
+   ]
+  ],
+  "returns": "None"
+ },
  "export_package": {
   "module": "publication",
   "service": "Publication",
@@ -3413,6 +3428,25 @@
    ]
   ],
   "returns": "pacha.shared_kernel.dtos.FieldStanding"
+ },
+ "get_file_state_warning": {
+  "module": "publication",
+  "service": "Publication",
+  "params": [
+   [
+    "coordinator",
+    "pacha.shared_kernel.identifiers.PersonId"
+   ],
+   [
+    "media",
+    "pacha.shared_kernel.dtos.MediaSelection"
+   ],
+   [
+    "state",
+    "pacha.shared_kernel.enumerations.FileState"
+   ]
+  ],
+  "returns": "pacha.shared_kernel.dtos.FileStateWarning"
  },
  "get_first_synchronisation_plan": {
   "module": "synchronisation",
@@ -6215,6 +6249,25 @@
    [
     "partial_answer",
     "pacha.shared_kernel.dtos.SequenceAnswer"
+   ]
+  ],
+  "returns": "None"
+ },
+ "keep_partial_work": {
+  "module": "annotation",
+  "service": "Annotation",
+  "params": [
+   [
+    "member",
+    "pacha.shared_kernel.identifiers.PersonId"
+   ],
+   [
+    "field_of_a_sequence",
+    "pacha.shared_kernel.identifiers.FieldOfASequenceId"
+   ],
+   [
+    "work",
+    "pacha.shared_kernel.dtos.UnsavedWork"
    ]
   ],
   "returns": "None"

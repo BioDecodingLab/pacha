@@ -9,7 +9,6 @@ from dataclasses import dataclass, field
 from typing import Final
 
 from pacha.shared_kernel.dtos import (
-    AnimalView,
     ExclusionCount,
     ExportScope,
     MediaSummary,
@@ -17,12 +16,11 @@ from pacha.shared_kernel.dtos import (
 )
 from pacha.shared_kernel.enumerations import (
     FileState,
-    Flank,
     MediaFileStatus,
     MediaKind,
     RankingExclusionReason,
 )
-from pacha.shared_kernel.identifiers import BatchId, MediaId, SequenceId, TrackId
+from pacha.shared_kernel.identifiers import BatchId, MediaId, SequenceId
 
 MEDIA_TIME: Final = dt.datetime(2030, 1, 7, 9, 30, tzinfo=dt.UTC)
 """The invented time of every medium that the fake media view gives."""
@@ -45,8 +43,6 @@ class FakeMedia:  # pylint: disable=too-many-instance-attributes  # One fake ser
         left_out: The sequences that the media view leaves out of a ranking, for each reason.
         scope_sequences: The sequences that every export scope reaches, whatever its surveys.
         scope_media: The media that every export scope reaches, whatever its surveys.
-        views: The media that show each animal, each with the flank it shows; an animal that the
-            test did not give has no view.
         reasons: The coordinator's reason for each medium that the test erased.
     """
 
@@ -61,7 +57,6 @@ class FakeMedia:  # pylint: disable=too-many-instance-attributes  # One fake ser
     left_out: dict[RankingExclusionReason, set[SequenceId]] = field(default_factory=dict)
     scope_sequences: set[SequenceId] = field(default_factory=set)
     scope_media: set[MediaId] = field(default_factory=set)
-    views: dict[TrackId, tuple[tuple[MediaId, Flank], ...]] = field(default_factory=dict)
     reasons: dict[MediaId, str] = field(default_factory=dict)
 
     def rankable(self, sequences: list[SequenceId]) -> set[SequenceId]:
@@ -123,15 +118,6 @@ class FakeMedia:  # pylint: disable=too-many-instance-attributes  # One fake ser
                 state=self.states.get(medium),
             )
             for medium in self.orders.get(a_sequence, ())
-        ]
-
-    def views_of(self, track: TrackId) -> list[AnimalView]:
-        """Give the views that the test gave the animal, with the file state the test set."""
-        return [
-            AnimalView(
-                medium=medium, flank=flank, file_state=self.states.get(medium, FileState.AVAILABLE)
-            )
-            for medium, flank in self.views.get(track, ())
         ]
 
     def local_size(self, batch: BatchId) -> int:

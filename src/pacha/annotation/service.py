@@ -126,6 +126,7 @@ from pacha.annotation.distribution import (
 from pacha.annotation.distribution_reads import AssignmentReading, DistributionReads, FieldRow
 from pacha.annotation.domain import (
     ANSWER_FLOOR_BYTES,
+    CLOSED_STATES,
     MERGE_INPUT,
     PEOPLE_TERMS,
     READY_DOUBT,
@@ -356,6 +357,7 @@ from pacha.shared_kernel.dtos import (
     AnalysisFilters,
     AnimalPreview,
     AnimalToIdentify,
+    AnimalView,
     AnswerComparison,
     AnswerCounts,
     AnsweredFieldView,
@@ -676,10 +678,6 @@ The statement starts at the discarded answers, since they are few and an index h
 statement that starts at the fields reads every discarded answer again for each field that is not
 Final: 300 answers over 20,000 such fields took more than 20 s, and QA-6 allows 2 s.
 """
-_CLOSED_FOR_REVIEW: Final = frozenset(
-    {AssignmentState.REASSIGNED, AssignmentState.HANDED_BACK, AssignmentState.CANCELLED}
-)
-"""The states in which an assignment no longer holds work for its holder (UC-16 E8)."""
 # The input whose values break a rule of the answer, as the local API names it to the window.
 _ANSWER_INPUT: Final = "answer"
 _FIELD_INPUT: Final = "field"
@@ -3665,10 +3663,14 @@ class Annotation:
             place: the deployment's place, date and time through the Field register view (BC4,
                 D-1038).
             fields: each doubtful field of the sequence in her assignment, with the reasons of its
-                queue entries (C56.reason).
+                queue entries (C56.reason); the neighbour leads the list.
             tracks: the sequence's tracks with the detector's class (C37.kind, A58).
             position: the neighbour's place among the doubtful fields of the assignment.
             sequences_left: the sequences of the other doubtful fields of the assignment.
+            kept_work: the work that her computer keeps on the neighbour, or empty (UC-16 V5.2,
+                E3.1; D-1114).
+            recovered: true when her last session ended before she saved that work or set the field
+                aside (UC-16 E3.1).
         """
         reads = ReviewReads(self._own.connection)
         reads.field_facts(field_of_a_sequence)
@@ -3684,7 +3686,11 @@ class Annotation:
             message = f"field {field_of_a_sequence} has no {direction.value.lower()} doubtful field"
             raise UnknownIdentifierError(message)
         return self._under_review(
-            member, found, reviewing.in_batch_order(of_assignment, taken), of_assignment
+            member,
+            found,
+            reviewing.in_batch_order(of_assignment, taken),
+            of_assignment,
+            self._field_work(of_assignment),
         )
 
     def get_adjusted_proposal(
@@ -4033,7 +4039,9 @@ class Annotation:
             for message in reads.messages_on(field_of_a_sequence, member)
         )
         left = reviewing.next_in_order(
-            reviewing.left_for_her(reads.held_rows(member), holds_here=None), ()
+            reviewing.left_for_her(reads.held_rows(member), holds_here=None),
+            set_aside=(),
+            left_open={},
         )
         return AnsweredFieldView(
             outcome=outcome,
@@ -5115,9 +5123,10 @@ class Annotation:
                 local interface state outside the conceptual model.
             set_aside: the sequences she set aside, after any that she left open earlier; local
                 interface state.
-            open_field: the field open in her window for a review assignment; local interface state.
-            set_aside_fields: the fields she set aside in a review assignment; local interface
-                state.
+            open_field: the field she left open in a review assignment, whose work
+                keep_partial_work kept last; local interface state.
+            set_aside_fields: the fields she set aside in a review assignment, after any that she
+                left open earlier; local interface state.
             outbox_warning: true when an answer of hers has no arrival stamp, that is C10.arrivedAt
                 is empty.
             reasons: the values of HandBackReason that the assignment may carry; her time ran out
@@ -5143,9 +5152,11 @@ class Annotation:
             raise AssignmentNoLongerOpen(message)
         mine = assignment_reports.AssignmentReads(self._own.connection).answers_of(assignment)
         work = self._work.open_work(assignment)
-        # The preview has room for one open sequence, and the hand-back also loses the work on any
-        # sequence that she left open before it, so those come first among the ones set aside.
+        # The preview has room for one open sequence and one open field, and the hand-back also
+        # loses the work on any that she left open before it, so those come first among the ones
+        # set aside.
         left_before = tuple(work.left_open)[1:]
+        fields_before = tuple(work.fields_left_open)[1:]
         return HandBackPreview(
             answered=assignment_reports.sequences_answered(
                 mine, review=a_assignment.kind is not AssignmentKind.ANNOTATION
@@ -5153,7 +5164,7 @@ class Annotation:
             open_sequence=work.open_sequence,
             set_aside=(*left_before, *work.set_aside),
             open_field=work.open_field,
-            set_aside_fields=work.set_aside_fields,
+            set_aside_fields=(*fields_before, *work.set_aside_fields),
             outbox_warning=assignment_reports.waits_in_the_outbox(mine),
             reasons=assignment_reports.offered_reasons(a_assignment.time_limit),
         )
@@ -5356,7 +5367,7 @@ class Annotation:
 
         def shown(row: IndividualAnswerRow) -> IndividualAnswer:
             state = None if row.individual is None else reads.state_of(row.individual)
-            return identifying.answer_of(row.individual, state, row.views)
+            return identifying.answer_of(row.individual, state, row.views, row.flanks)
 
         # A waiting answer supersedes nothing until it arrives, so she may hold two current
         # answers for a while, and the screen shows the latest one that she wrote (D-371).
@@ -5798,8 +5809,9 @@ class Annotation:
             Each field of the result and the data it comes from:
             animal: t.id.
             field: the individual field of the animal (A83, A82).
-            views: the views of the animal across its sequence, each with its flank, read through
-                the view of Media (D-1038).
+            views: the media on which the animal has a box, read from Annotation's own boxes; each
+                shows the flank from the latest counted answer that marks it, or none, and its
+                file's state through the view of Media (D-1038, D-1114).
             candidates: the catalogue's individuals of the animal's species with their reference
                 photos (A72, A75).
         """
@@ -5809,15 +5821,18 @@ class Annotation:
         left = reviewing.left_for_her(
             [row for row in every if row.field in animals], holds_here=None
         )
-        ordered = reviewing.next_in_order(left, self._fields_set_aside(every))
+        work = self._field_work(every)
+        ordered = reviewing.next_in_order(
+            left, set_aside=work.set_aside_fields, left_open=work.fields_left_open
+        )
         if not ordered:
             return None
-        field = ordered[0].field
-        track = animals[field]
+        first = ordered[0]
+        track = animals[first.field]
         return AnimalToIdentify(
             animal=track,
-            field=field,
-            views=tuple(self._need(self._media, "the media view").views_of(track)),
+            field=first.field,
+            views=self._views_of_animal(member, track, first),
             candidates=tuple(self._candidates_of(track, set())),
         )
 
@@ -5867,10 +5882,12 @@ class Annotation:
     ) -> SequenceUnderReview | None:
         """Returns the next doubtful field that waits for the person.
 
-        The field comes with its sequence, its media, the place and the reasons it is doubtful, and
-        without any earlier answer, proposal or comment.
+        The field comes with its sequence, its media, the place, the reasons it is doubtful and her
+        unsaved work on it, and without any earlier answer, proposal or comment. The field whose
+        work she kept with keep_partial_work comes first, so that an interrupted session goes on
+        where it stopped, and the fields that she set aside come last (UC-16 E3.1, V5.2).
 
-        Use-case steps: UC-16 main.1, UC-16 V5.2, UC-16 E1.2, UC-16 E10.2, UC-16 E4.1.
+        Use-case steps: UC-16 main.1, UC-16 V5.2, UC-16 E3.1, UC-16 E1.2, UC-16 E10.2, UC-16 E4.1.
 
         Args:
             member: A person with this identifier exists in the organisation (UC-16 pre).
@@ -5888,18 +5905,23 @@ class Annotation:
             place: the deployment's place, date and time, through the Field register view (BC4,
                 D-1038).
             fields: each doubtful field of the sequence in her work, with the reasons of its waiting
-                queue entries (C56.reason, A105) and who raised a flag.
+                queue entries (C56.reason, A105) and who raised a flag; the field that comes next
+                leads the list.
             tracks: the sequence's tracks with the detector's class (C37.kind, A58).
             position: the field's place among the doubtful fields of the assignment, such as the 7th
                 of 62.
             sequences_left: the sequences of the other fields left for her.
+            kept_work: the work that her computer keeps on the field that comes next, or empty
+                (UC-16 V5.2, E3.1; D-1114).
+            recovered: true when her last session ended before she saved that work or set the field
+                aside (UC-16 E3.1).
 
         Raises:
             AssignmentNoLongerOpen: The assignment passed is closed as Reassigned, Handed back or
                 Cancelled (UC-16 E8).
         """
         reads = ReviewReads(self._own.connection)
-        if assignment is not None and reads.state_of(assignment) in _CLOSED_FOR_REVIEW:
+        if assignment is not None and reads.state_of(assignment) in CLOSED_STATES:
             message = f"assignment {assignment} was closed while {member} worked"
             raise AssignmentNoLongerOpen(message)
         every = reads.held_rows(member, assignment)
@@ -5907,12 +5929,15 @@ class Annotation:
         left = reviewing.left_for_her(
             every, holds_here=media.holds_here if local_media_only else None
         )
-        ordered = reviewing.next_in_order(left, self._fields_set_aside(every))
+        work = self._field_work(every)
+        ordered = reviewing.next_in_order(
+            left, set_aside=work.set_aside_fields, left_open=work.fields_left_open
+        )
         if not ordered:
             return None
         first = ordered[0]
         of_assignment = [row for row in every if row.assignment == first.assignment]
-        return self._under_review(member, first, ordered, of_assignment)
+        return self._under_review(member, first, ordered, of_assignment, work)
 
     def get_next_sequence(
         self, annotator: PersonId, assignment: AssignmentId
@@ -7573,6 +7598,45 @@ class Annotation:
         # An answer becomes a record only when she saves it, so the command writes none, not even
         # the opening of her assignment, which her first save or set-aside records (D-1050).
         self._work.keep_open_answers(annotator, assignment, partial_answer, self._clock.now())
+
+    def keep_partial_work(
+        self, member: PersonId, field_of_a_sequence: FieldOfASequenceId, work: UnsavedWork
+    ) -> None:
+        """Keeps a reviewer's unsaved work on the open field, in place of the earlier work.
+
+        The work stays on her computer, so an interruption loses at most her last change. Use-case
+        steps: UC-16 E3.1.
+
+        Preconditions:
+            P4: She holds the field through an assignment of hers: a review batch or an escalation
+                (UC-16 pre, UC-16 E3.1).
+
+        Effects outside PACHA's files:
+            Keeps her boxes and her chosen value on this computer, in place of the earlier work on
+            the field, without saving them as her answer and without setting the field aside.
+            Nothing leaves the computer (UC-16 E3, D-455, D-577, D-1114).
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-16 pre).
+            field_of_a_sequence: A field of a sequence with this identifier exists in Annotation's
+                store (UC-16 E3.1).
+            work: Every track, box and value that the unsaved work names exists, and every track
+                belongs to the field's sequence (UC-16 E3.1).
+
+        Raises:
+            AssignmentNoLongerOpen: The review batch or the escalation that held the field for her
+                was closed while she worked (UC-16 E8).
+        """
+        her_open = self._hold_to_work(member, field_of_a_sequence, work)
+        # An answer becomes a record only when she saves it, so the command writes none, not even
+        # the opening of her assignment, which her first save or set-aside records (D-1050).
+        self._work.keep_open_work(
+            member,
+            field_of_a_sequence,
+            work,
+            assignment=her_open.id,
+            changed_at=self._clock.now(),
+        )
 
     def lift_field_restriction(self, coordinator: PersonId, field: ObservationFieldId) -> None:
         """Lifts the restriction of a field so that every member reads it.
@@ -10986,6 +11050,9 @@ class Annotation:
             her_open.open(made_at)
             records.append(self._change_record(her_open, member, made_at))
         self._outbox.append(*records)
+        # Her saved answer takes the place of the work kept before it. The work goes only once
+        # the records are on disk, so an interruption between the two loses nothing (UC-16 E3).
+        self._work.drop_work(member, field_of_a_sequence)
 
     def record_individual_answer(
         self, member: PersonId, track: TrackId, answer: IndividualAnswer
@@ -11002,6 +11069,8 @@ class Annotation:
             P6: The kind of the answer fits its parts: a catalogue individual names one, a new
                 individual picks views, and not identifiable names none (UC-48 main.3, UC-48 V1.1,
                 UC-48 V2.1, UC-48 V3.1).
+            P7: Each view that she picks has its flank, and no view has two (UC-48 main.2, UC-48
+                V1.2, D-1114).
 
         Postconditions:
             Q1: A new answer exists.
@@ -11018,6 +11087,8 @@ class Annotation:
             Q9: If the answer names an individual: the answer names the individual of the catalogue,
                 or the one it proposes.
             Q10: If she picked views: the answer picks the views that show the marks best.
+            Q11: If she marked the flank of a view: the answer keeps the flank that she marked on
+                each view.
 
         Arrival:
             The answer counts once it arrives, judged against the state at that moment: it counts
@@ -11032,8 +11103,8 @@ class Annotation:
             member: A person with this identifier exists and holds the expert or specialist role
                 (UC-48 pre).
             track: A track with this identifier exists (UC-48 main.3).
-            answer: The individual she names exists, and every view she picks is a medium of the
-                animal's sequence (UC-48 main.3, UC-48 V1.1, I-66).
+            answer: The individual she names exists, and every view that she picks or marks is a
+                medium of the animal's sequence (UC-48 main.3, UC-48 V1.1, I-66).
 
         Raises:
             IndividualOnTwoTracks: The individual already names another track of the sequence in her
@@ -11067,6 +11138,9 @@ class Annotation:
         new_answer = individual_field.add_answer(member, answer, her_assignment, named, made_at=now)
         records.append(self._own_record(new_answer, member, now))
         self._outbox.append(*records)
+        # The animal's work that she kept goes only once the answer is on disk, as record_answer
+        # drops it (UC-48 V5.2).
+        self._work.drop_work(member, individual_field.id)
 
     def record_sequence_answers(
         self,
@@ -11088,8 +11162,8 @@ class Annotation:
             P6: The answer breaks no consistency rule at error level, and she confirmed each rule at
                 warning level after a second look (UC-02 E5, D-305).
             P7: The kind of each answer on an individual fits its parts: a catalogue individual
-                names one, a new individual picks views, and not identifiable names none (UC-02
-                V15.2).
+                names one, a new individual picks views, and not identifiable names none. Each view
+                that she picks has its flank, and no view has two (UC-02 V15.2, D-1114).
             P8: Each track whose individual she answers carries her answer on its species, and the
                 individual belongs to that species (UC-02 E5.1, UC-02 V15.1, D-1114).
 
@@ -11141,7 +11215,7 @@ class Annotation:
             Q31: If she names an individual of the catalogue or a new one: her answer names the
                 individual of the catalogue, or the one it proposes.
             Q32: If she picked views of the animal: her answer picks the views that show the marks
-                best.
+                best, and keeps the flank that she marked on each view.
 
         Arrival:
             The answer counts only when its record reaches the cloud store while her assignment is
@@ -11162,8 +11236,8 @@ class Annotation:
             sequence: A sequence with this identifier exists, read through the Media view (UC-02
                 main.1).
             answer: Every track, field, value, model and individual that the answer names exists,
-                and every track and every view that she picks belong to the sequence (UC-02 main.3,
-                UC-02 V1.6, UC-02 V15.2, I-66).
+                and every track and every view that she picks or marks belong to the sequence (UC-02
+                main.3, UC-02 V1.6, UC-02 V15.2, I-66).
 
         Raises:
             AssignmentNoLongerOpen: Her assignment is Reassigned, Handed back or Cancelled, or its
@@ -11549,14 +11623,7 @@ class Annotation:
             AssignmentNoLongerOpen: The review batch or the escalation that held the field for her
                 was closed while she worked (UC-16 E8).
         """
-        a_field = self._find_field(field_of_a_sequence)
-        self._refuse_unknown_parts(a_field.sequence, work.tracks)
-        her_open = self._open_one_of(
-            self._find_assignments_holding_field(member, field_of_a_sequence), field_of_a_sequence
-        )
-        if her_open is None:
-            message = f"no open assignment of {member} holds field {field_of_a_sequence}"
-            raise AssignmentNoLongerOpen(message)
+        her_open = self._hold_to_work(member, field_of_a_sequence, work)
         if her_open.opened_at is None:
             made_at = self._clock.now()
             her_open.open(made_at)
@@ -14161,7 +14228,7 @@ class Annotation:
 
     def _refuse_unknown_parts(self, sequence: SequenceId, edits: tuple[TrackEdit, ...]) -> None:
         # The tracks and the boxes that unsaved work or an answer names belong to the sequence of
-        # the field (P3 of record_answer and of set_aside_field).
+        # the field (P3 of record_answer, set_aside_field and keep_partial_work).
         known = {
             str(row[0])
             for row in self._own.connection.execute(
@@ -15555,6 +15622,7 @@ class Annotation:
         first: HeldRow,
         pool: list[HeldRow],
         of_assignment: list[HeldRow],
+        work: LocalWork,
     ) -> SequenceUnderReview:
         """Build what the review screen shows of one doubtful field, blind (UC-16 main.2).
 
@@ -15566,14 +15634,24 @@ class Annotation:
             first: The field to show.
             pool: The doubtful fields that make up «fields» and «sequences_left».
             of_assignment: Every field of the assignment that holds the first one, for its place.
+            work: Her unsaved work, whose part on the first field the screen shows again.
         """
         reads = ReviewReads(self._own.connection)
         people = self._need(self._people, "the people view")
         states = FieldStates(self._own.connection)
+        # The screen opens the first field of the list, and the kept work is the work on that
+        # field, so the field that comes next leads whatever its lead is (UC-16 E3.1, V5.2).
+        beside = reviewing.next_in_order(
+            (
+                each
+                for each in pool
+                if each.sequence == first.sequence and each.field != first.field
+            ),
+            set_aside=(),
+            left_open={},
+        )
         shown: list[DoubtfulField] = []
-        for row in reviewing.next_in_order(
-            (each for each in pool if each.sequence == first.sequence), ()
-        ):
+        for row in (first, *beside):
             facts = reads.field_facts(row.field)
             flagger = reads.flagger_of(row.field)
             reading = states.reading(row.field)
@@ -15608,6 +15686,8 @@ class Annotation:
             sequences_left=tuple(
                 dict.fromkeys(row.sequence for row in pool if row.sequence != first.sequence)
             ),
+            kept_work=work.fields.get(first.field),
+            recovered=first.field in work.fields_left_open,
         )
 
     def _outcome(self, member: PersonId, field: FieldOfASequenceId) -> FieldOutcome:
@@ -15893,7 +15973,8 @@ class Annotation:
         field now, or when it is an escalation of that field. A closed assignment still names the
         field, which tells her act that her hold closed (UC-16 E8).
 
-        Steps that call it: record_answer 5 and set_aside_field 2.
+        Steps that call it: record_answer 5 and set_aside_field 2; and keep_partial_work, whose
+        contract has no sequence diagram.
 
         Args:
             member: The expert or specialist.
@@ -15984,7 +16065,8 @@ class Annotation:
         arrives after it counts too (UC-19 E7), as ``Assignment.is_open`` decides. An escalation
         whose holder escalated the field on is no longer a way to work it (UC-19 main.2).
 
-        Steps that call it: record_answer 7 and set_aside_field 3.
+        Steps that call it: record_answer 7 and set_aside_field 3; and keep_partial_work, whose
+        contract has no sequence diagram.
 
         Args:
             assignments: Her assignments that hold the field.
@@ -17497,14 +17579,77 @@ class Annotation:
             answer_for=lambda option: identifying.option_answer(option, reads.state_of, views),
         )
 
-    def _fields_set_aside(self, rows: Iterable[HeldRow]) -> list[FieldOfASequenceId]:
-        # A field that she set aside comes back after the others, in the order she set it aside
-        # (UC-16 V5.2, UC-48 V5.1). Each assignment keeps its own list on this computer.
-        return [
-            field
-            for held in sorted({row.assignment for row in rows}, key=str)
-            for field in self._need(self._work, "the unsaved work").open_work(held).set_aside_fields
-        ]
+    def _field_work(self, rows: Iterable[HeldRow]) -> LocalWork:
+        # A field that she left open comes first and one that she set aside comes last, each with
+        # her work on it (UC-16 E3.1, V5.2, UC-48 V5.1). This computer keeps the work of each
+        # assignment apart, and the screen may ask over all of them.
+        store = self._need(self._work, "the unsaved work")
+        return LocalWork.joined(
+            store.open_work(held) for held in sorted({row.assignment for row in rows}, key=str)
+        )
+
+    def _hold_to_work(
+        self, member: PersonId, field_of_a_sequence: FieldOfASequenceId, work: UnsavedWork
+    ) -> BatchAssignment | Escalation:
+        """Read the open assignment through which she works a field, for the work that she keeps.
+
+        Steps that call it: set_aside_field 1 to 4; and keep_partial_work, whose contract has no
+        sequence diagram.
+
+        Args:
+            member: The expert or specialist.
+            field_of_a_sequence: The field she works.
+            work: Her unsaved work, whose tracks and boxes must exist (P3).
+
+        Returns:
+            Her earliest open assignment that holds the field.
+
+        Raises:
+            AssignmentNoLongerOpen: The review batch or the escalation that held the field for her
+                was closed while she worked (UC-16 E8).
+            UnknownIdentifierError: The field, or a part that the work names, does not exist.
+        """
+        self._refuse_unknown_parts(self._find_field(field_of_a_sequence).sequence, work.tracks)
+        her_open = self._open_one_of(
+            self._find_assignments_holding_field(member, field_of_a_sequence), field_of_a_sequence
+        )
+        if her_open is None:
+            message = f"no open assignment of {member} holds field {field_of_a_sequence}"
+            raise AssignmentNoLongerOpen(message)
+        return her_open
+
+    def _views_of_animal(
+        self, member: PersonId, track: TrackId, row: HeldRow
+    ) -> tuple[AnimalView, ...]:
+        """Give the views of an animal: the media on which it has a box, first taken first.
+
+        Annotation reads the boxes and the flanks from its own file, since Media knows no tracks.
+        Media gives the camera's order and the state of each file (D-1038, D-1114). A view shows
+        the flank alone, so neither the answer that marks it nor its author reaches the screen
+        before she answers (UC-48 main.2).
+
+        Steps that call it: get_next_animal_to_identify 3.
+
+        Args:
+            member: The expert or specialist who looks at the animal.
+            track: The animal's track.
+            row: The row of its individual field.
+
+        Returns:
+            Its views, each with the flank that the latest counted answer marks, or none.
+        """
+        connection = self._own.connection
+        media = self._need(self._media, "the media view")
+        tracks = ReviewReads(connection).tracks_of(
+            row.sequence, self._hidden_boxes(row.sequence, member), {track}
+        )
+        boxed = {box.media for each in tracks if each.track == track for box in each.boxes}
+        flanks = IdentifyingReads(connection).latest_flanks(row.field)
+        return tuple(
+            AnimalView(medium=medium, flank=flanks.get(medium), file_state=media.file_state(medium))
+            for medium in media.media_order(row.sequence)
+            if medium in boxed
+        )
 
     def _find_answer_on_other_track(
         self, member: PersonId, individual: IndividualId, field: FieldOfASequence
@@ -17618,7 +17763,7 @@ class Annotation:
         return found
 
     def _refuse_foreign_views(self, answer: IndividualAnswer, field: FieldOfASequence) -> None:
-        """Refuse an answer that picks a view which is no medium of the animal's sequence.
+        """Refuse an answer that picks or marks a view which is no medium of the animal's sequence.
 
         Steps that call it: record_individual_answer 3.
 
@@ -17630,11 +17775,12 @@ class Annotation:
             InvalidInputError: When a view is none of the sequence's media, which breaks P3. The
                 screen offers only the animal's own views.
         """
-        if not answer.views:
+        named = answer.views | {mark.medium for mark in answer.flanks}
+        if not named:
             return
         media = self._need(self._media, "the media view").media_order(field.sequence)
-        if not answer.views <= set(media):
-            message = f"a view she picked is no medium of sequence {field.sequence}"
+        if not named <= set(media):
+            message = f"a view she picked or marked is no medium of sequence {field.sequence}"
             raise InvalidInputError(_ANSWER_INPUT, message)
 
     def _find_assignment_in(self, annotator: PersonId, sequence: SequenceId) -> BatchAssignment:

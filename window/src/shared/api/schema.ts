@@ -2584,6 +2584,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/annotation/keep_partial_work": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Keeps a reviewer's unsaved work on the open field, in place of the earlier work.
+         * @description Describe the input for the OpenAPI document; the route's own handler answers.
+         */
+        post: operations["keep_partial_work"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/annotation/lift_field_restriction": {
         parameters: {
             query?: never;
@@ -11704,6 +11724,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/publication/export_analysis_inputs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Writes the files for R of the request to the destination, all together.
+         * @description Describe the input for the OpenAPI document; the route's own handler answers.
+         */
+        post: operations["export_analysis_inputs"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/publication/export_package": {
         parameters: {
             query?: never;
@@ -11938,6 +11978,26 @@ export interface paths {
          * @description Describe the input for the OpenAPI document; the route's own handler answers.
          */
         post: operations["get_export_preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/publication/get_file_state_warning": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Returns what stops counting if the files take the new state.
+         * @description Describe the input for the OpenAPI document; the route's own handler answers.
+         */
+        post: operations["get_file_state_warning"];
         delete?: never;
         options?: never;
         head?: never;
@@ -14309,10 +14369,13 @@ export interface components {
         /**
          * AnimalView
          * @description Holds the animal view, a part of the animal to identify.
+         *
+         *     The flank is empty while no counted answer marks it, because nobody knows the flank before a
+         *     person marks it.
          */
         AnimalView: {
             file_state: components["schemas"]["FileState"];
-            flank: components["schemas"]["Flank"];
+            flank: components["schemas"]["Flank"] | null;
             /**
              * Medium
              * Format: uuid
@@ -19341,6 +19404,19 @@ export interface components {
          */
         DeploymentMark: "Detected" | "OperatedWithNoDetection" | "WithoutEffort";
         /**
+         * DeploymentNights
+         * @description Holds the nights that one deployment would lose, a part of the file state warning.
+         */
+        DeploymentNights: {
+            /**
+             * Deployment
+             * Format: uuid
+             */
+            deployment: string;
+            /** Nights */
+            nights: number;
+        };
+        /**
          * DeploymentOption
          * @description Holds one deployment option, a part of the inference options.
          */
@@ -20994,6 +21070,15 @@ export interface components {
          * @enum {string}
          */
         ExpertsCheckTrigger: "ExpertJoinsOrLeaves" | "EveryCampaign";
+        /** ExportAnalysisInputsInput */
+        ExportAnalysisInputsInput: {
+            /**
+             * Coordinator
+             * Format: uuid
+             */
+            coordinator: string;
+            request: components["schemas"]["AnalysisInputsRequest"];
+        };
         /**
          * ExportFile
          * @description Holds the export file, a part of the rinputs.
@@ -21799,7 +21884,7 @@ export interface components {
          * @description The values that AnimalView.file_state takes.
          *
          *     The same values serve MediaView.state, MediumRecord.file_state, PhotoView.file_state,
-         *     ReferencePhotoView.file_state and 5 more.
+         *     ReferencePhotoView.file_state and 6 more.
          *
          *     Nobody answers from damaged media; a sequence whose medium still fails is set aside until the
          *     file is repaired (D-301). A medium with no copy left is marked lost with its reason; its record
@@ -21811,6 +21896,20 @@ export interface components {
          * @enum {string}
          */
         FileState: "available" | "unverified" | "unreadable" | "lost" | "in the recycle bin" | "erased" | "retained";
+        /**
+         * FileStateWarning
+         * @description Holds the file state warning that get_file_state_warning returns.
+         *
+         *     Its three parts are empty when the files would come back, and when nothing would stop counting.
+         */
+        FileStateWarning: {
+            /** Detections */
+            detections: components["schemas"]["SpeciesDetections"][];
+            /** Nights */
+            nights: components["schemas"]["DeploymentNights"][];
+            /** Versions */
+            versions: string[];
+        };
         /**
          * FileTimestampIssue
          * @description Holds the file timestamp issue, a part of the card import result.
@@ -21959,8 +22058,8 @@ export interface components {
          * Flank
          * @description The values that AnimalView.flank takes.
          *
-         *     The same values serve IndividualDetail.flanks_without_photo, PhotoUpload.flank, PhotoView.flank,
-         *     ReferencePhotoView.flank and ReferencePhoto.flank.
+         *     The same values serve ViewFlank.flank, IndividualDetail.flanks_without_photo, PhotoUpload.flank,
+         *     PhotoView.flank and 2 more.
          *
          *     Individuals are identified (UC-48) and kept in a catalogue with code, marks, reference photos
          *     and sightings (UC-49).
@@ -23697,6 +23796,16 @@ export interface components {
              * Format: uuid
              */
             track: string;
+        };
+        /** GetFileStateWarningInput */
+        GetFileStateWarningInput: {
+            /**
+             * Coordinator
+             * Format: uuid
+             */
+            coordinator: string;
+            media: components["schemas"]["MediaSelection"];
+            state: components["schemas"]["FileState"];
         };
         /** GetFirstSynchronisationPlanInput */
         GetFirstSynchronisationPlanInput: {
@@ -26322,8 +26431,16 @@ export interface components {
         /**
          * IndividualAnswer
          * @description Holds the individual answer that record_individual_answer receives.
+         *
+         *     Each view that she picks needs its flank, because a picked view may become a reference photo;
+         *     an answer written before the flanks existed has none.
          */
         IndividualAnswer: {
+            /**
+             * Flanks
+             * @default []
+             */
+            flanks: components["schemas"]["ViewFlank"][];
             /** Individual */
             individual: string | null;
             kind: components["schemas"]["IndividualAnswerKind"];
@@ -26939,6 +27056,28 @@ export interface components {
         };
         /** KeepPartialAnswerRefusal */
         KeepPartialAnswerRefusal: {
+            /**
+             * Exception
+             * @constant
+             */
+            exception: "AssignmentNoLongerOpen";
+        };
+        /** KeepPartialWorkInput */
+        KeepPartialWorkInput: {
+            /**
+             * Field Of A Sequence
+             * Format: uuid
+             */
+            field_of_a_sequence: string;
+            /**
+             * Member
+             * Format: uuid
+             */
+            member: string;
+            work: components["schemas"]["UnsavedWork"];
+        };
+        /** KeepPartialWorkRefusal */
+        KeepPartialWorkRefusal: {
             /**
              * Exception
              * @constant
@@ -34562,6 +34701,9 @@ export interface components {
         /**
          * SequenceUnderReview
          * @description Holds the sequence under review that get_next_doubtful_field returns.
+         *
+         *     The kept work is what her computer keeps of the first field in fields, and recovered says that
+         *     her last session ended before she saved it or set it aside.
          */
         SequenceUnderReview: {
             /**
@@ -34573,10 +34715,13 @@ export interface components {
             batch: string | null;
             /** Fields */
             fields: components["schemas"]["DoubtfulField"][];
+            kept_work: components["schemas"]["UnsavedWork"] | null;
             /** Media */
             media: components["schemas"]["MediaSummary"][];
             place: components["schemas"]["PlaceSummary"];
             position: components["schemas"]["BatchPosition"];
+            /** Recovered */
+            recovered: boolean;
             /**
              * Sequence
              * Format: uuid
@@ -35108,7 +35253,9 @@ export interface components {
         };
         /**
          * SpeciesDetections
-         * @description Holds the species detections, a part of the analysis results.
+         * @description Holds the species detections, a part of the analysis results and of the file state warning.
+         *
+         *     The rate is empty in a warning, which counts detections only.
          */
         SpeciesDetections: {
             detection_rate: components["schemas"]["DetectionRate"] | null;
@@ -36922,7 +37069,7 @@ export interface components {
         };
         /**
          * UnsavedWork
-         * @description Holds the unsaved work that set_aside_field receives.
+         * @description Holds the unsaved work that set_aside_field and keep_partial_work receive.
          *
          *     Its track answers are filled in UC-02 E1.2 and empty in UC-16.
          */
@@ -37410,6 +37557,18 @@ export interface components {
             taxon_rank: components["schemas"]["TaxonRank"] | null;
             /** Version Name */
             version_name: string;
+        };
+        /**
+         * ViewFlank
+         * @description Holds the flank that one view of an animal shows, a part of the individual answer.
+         */
+        ViewFlank: {
+            flank: components["schemas"]["Flank"];
+            /**
+             * Medium
+             * Format: uuid
+             */
+            medium: string;
         };
         /**
          * ViolationSeverity
@@ -48351,6 +48510,100 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KeepPartialAnswerRefusal"];
+                };
+            };
+            /** @description The input is not valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InputRefusal"];
+                };
+            };
+            /** @description The result broke its type. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoreFault"];
+                };
+            };
+            /** @description No task built it yet. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotBuiltRefusal"];
+                };
+            };
+            /** @description The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
+        };
+    };
+    keep_partial_work: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KeepPartialWorkInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The act is outside a role. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleRefusal"];
+                };
+            };
+            /** @description The input names nothing. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnknownIdentifierRefusal"];
+                };
+            };
+            /** @description A condition of the contract forbids the act. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeepPartialWorkRefusal"];
                 };
             };
             /** @description The input is not valid. */
@@ -85852,6 +86105,91 @@ export interface operations {
             };
         };
     };
+    export_analysis_inputs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExportAnalysisInputsInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The act is outside a role. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleRefusal"];
+                };
+            };
+            /** @description The input names nothing. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnknownIdentifierRefusal"];
+                };
+            };
+            /** @description The input is not valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InputRefusal"];
+                };
+            };
+            /** @description The result broke its type. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoreFault"];
+                };
+            };
+            /** @description No task built it yet. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotBuiltRefusal"];
+                };
+            };
+            /** @description The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
+        };
+    };
     export_package: {
         parameters: {
             query?: never;
@@ -86755,6 +87093,84 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ExportPreview"];
+                };
+            };
+            /** @description The act is outside a role. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleRefusal"];
+                };
+            };
+            /** @description The input names nothing. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnknownIdentifierRefusal"];
+                };
+            };
+            /** @description The input is not valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InputRefusal"];
+                };
+            };
+            /** @description The result broke its type. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoreFault"];
+                };
+            };
+            /** @description No task built it yet. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotBuiltRefusal"];
+                };
+            };
+            /** @description The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+        };
+    };
+    get_file_state_warning: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GetFileStateWarningInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileStateWarning"];
                 };
             };
             /** @description The act is outside a role. */

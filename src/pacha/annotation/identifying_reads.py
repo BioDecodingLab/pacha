@@ -14,7 +14,14 @@ from typing import Final
 
 from pacha.annotation.merges import individual_kept
 from pacha.annotation.reviewing import HeldRow
-from pacha.shared_kernel.enumerations import AnswerState, FieldKind, FieldState, IndividualState
+from pacha.shared_kernel.dtos import ViewFlank
+from pacha.shared_kernel.enumerations import (
+    AnswerState,
+    FieldKind,
+    FieldState,
+    Flank,
+    IndividualState,
+)
 from pacha.shared_kernel.identifiers import (
     FieldOfASequenceId,
     IndividualId,
@@ -51,6 +58,16 @@ _ANSWERS: Final = (
     " AND a.id NOT IN (SELECT answer FROM discard_discarded_answers)"
     " ORDER BY o.classification_timestamp, a.id"
 )
+# The flanks that the counted answers of the field mark, the latest answer last. A discarded
+# answer and one that waits for its arrival do not count, so every computer that holds the same
+# records shows the same flank (D-1114, D-370, D-967).
+_COUNTED_FLANKS: Final = (
+    "SELECT v.medium, v.flank FROM answer_view_flank v JOIN answer a ON a.id = v.answer"
+    " JOIN observation o ON o.id = a.id"
+    " WHERE o.field_of_a_sequence = ? AND a.counted = 1 AND a.state = ?"
+    " ORDER BY o.classification_timestamp, a.id"
+)
+_FLANKS_OF_ANSWER: Final = "SELECT medium, flank FROM answer_view_flank WHERE answer = ?"
 # Her own current answers that name an individual on the other tracks of the sequence (D-274).
 _NAMING_ON_OTHER_TRACKS: Final = (
     "SELECT o.id, o.named_individual, f.track FROM observation o JOIN answer a ON a.id = o.id"
@@ -69,6 +86,7 @@ class IndividualAnswerRow:
         author: Who answered.
         individual: The individual that it names, or None for «not identifiable».
         views: The views that she picked as the best ones, sorted.
+        flanks: The flank that she marked on each view.
         comment: Her comment, or None.
     """
 
@@ -76,6 +94,7 @@ class IndividualAnswerRow:
     author: PersonId
     individual: IndividualId | None
     views: tuple[MediaId, ...]
+    flanks: frozenset[ViewFlank]
     comment: str | None
 
 
@@ -182,10 +201,29 @@ class IdentifyingReads:
                 views=tuple(
                     sorted(MediaId(uuid.UUID(str(view))) for view in json.loads(str(views)))
                 ),
+                flanks=frozenset(
+                    ViewFlank(medium=MediaId(uuid.UUID(str(medium))), flank=Flank(str(flank)))
+                    for medium, flank in self._connection.execute(_FLANKS_OF_ANSWER, (answer,))
+                ),
                 comment=None if comment is None else str(comment),
             )
             for answer, author, named, views, comment in rows
         ]
+
+    def latest_flanks(self, field: FieldOfASequenceId) -> dict[MediaId, Flank]:
+        """Read the flank of each view that a counted answer on an individual field marks.
+
+        Two people may mark one view differently, and the mark of the later answer stands, by the
+        time she wrote it (D-371, D-1114).
+
+        Args:
+            field: The field's row.
+
+        Returns:
+            The flank of each marked view; a view that no counted answer marks is missing.
+        """
+        rows = self._connection.execute(_COUNTED_FLANKS, (str(field), AnswerState.CURRENT.value))
+        return {MediaId(uuid.UUID(str(medium))): Flank(str(flank)) for medium, flank in rows}
 
     def state_of(self, individual: IndividualId) -> IndividualState | None:
         """Read the state that the file keeps for an individual.

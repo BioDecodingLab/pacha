@@ -16,8 +16,9 @@ import json
 import math
 import uuid
 from collections import defaultdict
-from collections.abc import Collection, Iterable, Iterator, Mapping
+from collections.abc import Collection, Hashable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
+from itertools import chain
 from types import MappingProxyType
 from typing import Any, ClassVar, Final, NamedTuple, NewType, Self, TypedDict
 
@@ -171,6 +172,7 @@ from pacha.shared_kernel.dtos import (
     ValueChangeResult,
     ValueDraft,
     ValueImportResult,
+    ViewFlank,
 )
 from pacha.shared_kernel.enumerations import (
     AcceptanceScope,
@@ -273,17 +275,20 @@ from pacha.shared_kernel.views import Sequence
 
 
 def refuse_unfit_individual_answer(answer: IndividualAnswer) -> None:
-    """Refuse an answer whose parts do not fit its kind (P6 of record_individual_answer).
+    """Refuse an answer whose parts do not fit together (P6 and P7 of record_individual_answer).
 
     A catalogue individual names one, a new individual picks views and names none, and not
-    identifiable names none (UC-48 main.3, V1.1, V2.1).
+    identifiable names none (UC-48 main.3, V1.1, V2.1). Each view that she picks has its flank,
+    because a picked view may become a reference photo, which has one flank (UC-48 V1.2, D-1114).
+    She may also mark a view that she does not pick.
 
     Args:
         answer: The answer as the screen built it.
 
     Raises:
-        InvalidInputError: When a part is missing or does not belong to the kind. The screen builds
-            the answer from her choice among the three, so the caller broke P6.
+        InvalidInputError: When a part is missing or does not belong to the kind, when a picked
+            view has no flank, or when a view has two. The screen builds the answer from her choice
+            and asks for the flank of each view that she picks, so the caller broke P6 or P7.
     """
     named = answer.individual is not None
     fits = {
@@ -293,6 +298,13 @@ def refuse_unfit_individual_answer(answer: IndividualAnswer) -> None:
     }[answer.kind]
     if not fits:
         message = f"the parts of an answer of kind {answer.kind.value} do not fit it"
+        raise InvalidInputError(_ANSWER_INPUT, message)
+    marked = {mark.medium for mark in answer.flanks}
+    if len(marked) < len(answer.flanks):
+        message = "a view of the animal has two flanks"
+        raise InvalidInputError(_ANSWER_INPUT, message)
+    if not answer.views <= marked:
+        message = "a view that she picked has no flank"
         raise InvalidInputError(_ANSWER_INPUT, message)
 
 
@@ -451,30 +463,59 @@ class CalibrationValues:
     role_averages: tuple["RoleAverage", ...] = ()
 
 
+def _latest_first[K: Hashable](
+    changes: Iterable[tuple[K, dt.datetime]],
+) -> Mapping[K, dt.datetime]:
+    return MappingProxyType(dict(sorted(changes, key=lambda change: change[1], reverse=True)))
+
+
 @dataclass(frozen=True, slots=True)
 class LocalWork:
     """The unsaved work that the holder of an assignment keeps on this computer.
 
     None of it is a record: it never leaves this computer, and it counts as an answer only once
-    she saves it (D-1050, UC-02 V11.2). She left each sequence in one of two ways: she set it
-    aside, or it was still open on her screen, as an interruption leaves it (UC-02 E2).
-    ``LocalWorkStore.open_work`` gives the work, and the hand-back preview lists it (UC-05
-    main.1).
+    she saves it (D-1050, UC-02 V11.2). She left each sequence and each field in one of two ways:
+    she set it aside, or it was still open on her screen, as an interruption leaves it (UC-02 E2,
+    UC-16 E3). ``LocalWorkStore.open_work`` gives the work, and the hand-back preview lists it
+    (UC-05 main.1).
 
     Attributes:
         answers: Her partial answer on each sequence that she set aside or left open, in the order
             in which this computer kept them.
-        fields: Her work on each field that she set aside, in the order she set them aside (UC-16
-            V5.1, UC-48 V5.1).
+        fields: Her work on each field that she set aside or left open, in the order in which this
+            computer kept it (UC-16 V5.1, E3.1, UC-48 V5.1).
         left_open: When she last changed each sequence that she left open, the latest first.
-        open_field: The field open in her window for a review assignment, or None. Only the window
-            knows it, so the store of this computer gives it when the window reports it.
+        fields_left_open: When she last changed each field that she left open, the latest first.
     """
 
     answers: Mapping[SequenceId, SequenceAnswer]
     fields: Mapping[FieldOfASequenceId, UnsavedWork]
     left_open: Mapping[SequenceId, dt.datetime]
-    open_field: FieldOfASequenceId | None = None
+    fields_left_open: Mapping[FieldOfASequenceId, dt.datetime]
+
+    @classmethod
+    def joined(cls, works: Iterable[Self]) -> Self:
+        """Join the unsaved work that one person keeps in several of her assignments.
+
+        A field of her review batch may also be escalated to her by name, and then both
+        assignments hold the same work, which the join keeps once (UC-19).
+
+        Args:
+            works: Her work in each assignment.
+
+        Returns:
+            All of it. What she set aside keeps the order of the assignments, and what she left
+            open comes in the order of her last changes, the latest first.
+        """
+        every = tuple(works)
+        return cls(
+            answers=MappingProxyType(dict(chain.from_iterable(w.answers.items() for w in every))),
+            fields=MappingProxyType(dict(chain.from_iterable(w.fields.items() for w in every))),
+            left_open=_latest_first(chain.from_iterable(w.left_open.items() for w in every)),
+            fields_left_open=_latest_first(
+                chain.from_iterable(w.fields_left_open.items() for w in every)
+            ),
+        )
 
     @property
     def open_sequence(self) -> SequenceId | None:
@@ -487,9 +528,14 @@ class LocalWork:
         return tuple(sequence for sequence in self.answers if sequence not in self.left_open)
 
     @property
+    def open_field(self) -> FieldOfASequenceId | None:
+        """The field that she changed last among those she left open, or None without one."""
+        return next(iter(self.fields_left_open), None)
+
+    @property
     def set_aside_fields(self) -> tuple[FieldOfASequenceId, ...]:
         """The fields that she set aside, in the order she set them aside."""
-        return tuple(self.fields)
+        return tuple(field for field in self.fields if field not in self.fields_left_open)
 
 
 # A lock lapses 10 minutes after the computer that holds it stops answering, and the count starts
@@ -507,8 +553,9 @@ ROOM_FLOOR_BYTES: Final = 2 * 1024**3
 # Below 500 MB free, PACHA refuses new answers until room is freed (D-593, UC-10 E7). The unit
 # follows the floor above: 500 x 1024^2 bytes.
 ANSWER_FLOOR_BYTES: Final = 500 * 1024**2
-# The states that close an assignment, so that its holder no longer works it (UC-02 E4, E9, E13).
-_CLOSED_STATES: Final = frozenset(
+# The states that close an assignment, so that its holder no longer works it and loses the work that
+# she left open in it (UC-02 E4, E9, E13, UC-16 E8).
+CLOSED_STATES: Final = frozenset(
     {AssignmentState.HANDED_BACK, AssignmentState.REASSIGNED, AssignmentState.CANCELLED}
 )
 # The states in which an assignment still has work to do: the only ones that a closing ends, whether
@@ -2388,6 +2435,7 @@ class Answer(Observation):
             a catalogue individual or the one she proposes (A87); None for any other answer and
             for the answer «not identifiable».
         picked_views: The views of the animal that she picked as showing its marks best (A230).
+        view_flanks: The flank that she marked on views of the animal, one for each medium (D-1114).
     """
 
     record_type: ClassVar[str] = "Answer"
@@ -2415,6 +2463,7 @@ class Answer(Observation):
     reply_opened_at: dt.datetime | None = None
     named_individual: IndividualId | None = None
     picked_views: frozenset[MediaId] = frozenset()
+    view_flanks: frozenset[ViewFlank] = frozenset()
 
     @classmethod
     def create(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # An answer to one field keeps each of these parts.
@@ -2593,12 +2642,21 @@ class Answer(Observation):
             "accepted_proposals": _id_list(self.accepted_proposals),
             "time_estimated": self.time_estimated,
         }
-        # The two keys of an individual answer appear only when it has them, so the body of every
+        # The three keys of an individual answer appear only when it has them, so the body of every
         # other answer stays as the records written before them keep it (D-1093).
         if self.named_individual is not None:
             body["named_individual"] = str(self.named_individual)
         if self.picked_views:
             body["picked_views"] = _id_list(self.picked_views)
+        if self.view_flanks:
+            # A set has no order of its own, so the media's identifiers fix one, and one answer
+            # always gives one body.
+            body["view_flanks"] = [
+                {"medium": medium, "flank": flank}
+                for medium, flank in sorted(
+                    (str(mark.medium), mark.flank.value) for mark in self.view_flanks
+                )
+            ]
         return body
 
     def version_body(self) -> dict[str, JsonValue]:
@@ -2848,7 +2906,7 @@ class Assignment:
         Returns:
             True while no closing ended the assignment.
         """
-        return self.state not in _CLOSED_STATES
+        return self.state not in CLOSED_STATES
 
     def open(self, opened_at: dt.datetime) -> "Assignment":
         """Record that the holder works the assignment for the first time.
@@ -5530,13 +5588,14 @@ class FieldOfASequence:
         """Create her answer on this individual field: an individual, a new one or none.
 
         A not identifiable answer is an unknown, which an expert's vote counts like a value (UC-48
-        V2, D-748). An answer that names an individual carries it and the views she picked.
+        V2, D-748). The answer carries the individual that it names, the views that she picked and
+        the flank that she marked on each view.
 
         Steps that call it: record_individual_answer 12.
 
         Args:
             member: The expert or specialist who answers.
-            answer: What she gave: the kind of answer, its individual and its views.
+            answer: What she gave: the kind of answer, its individual, its views and their flanks.
             assignment: The assignment she works the field through.
             named_individual: The catalogue individual or the proposed one that the answer names;
                 None for not identifiable.
@@ -5546,7 +5605,8 @@ class FieldOfASequence:
             The answer, which counts once its record arrives.
 
         Raises:
-            InvalidInputError: When the parts of the answer do not fit its kind, which breaks P6.
+            InvalidInputError: When the parts of the answer do not fit its kind, or a view that she
+                picked lacks its flank, which breaks P6 or P7.
         """
         refuse_unfit_individual_answer(answer)
         return Answer(
@@ -5571,6 +5631,7 @@ class FieldOfASequence:
             holds_people=False,
             named_individual=named_individual,
             picked_views=answer.views,
+            view_flanks=answer.flanks,
         )
 
     record_type: ClassVar[str] = "FieldOfASequence"

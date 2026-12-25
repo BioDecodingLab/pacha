@@ -176,6 +176,18 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         indexes=(("answer",), ("author",)),
     ),
     Addition(
+        "answer_view_flank",
+        "UC-48 main.2 and D-1114: an answer on an individual marks the flank that each view of "
+        "the animal shows, and the next person sees the latest mark that counts, so the answer "
+        "keeps one row for each view that she marked",
+        (
+            required("answer", "TEXT", "ObservationId: the answer that marks the view"),
+            required("medium", "TEXT", "MediaId: the view"),
+            required("flank", "TEXT", "Flank: the flank that the view shows"),
+        ),
+        key=("answer", "medium"),
+    ),
+    Addition(
         "assignment",
         "C52 of D-1079: the completion step reads the open escalations of the author of each "
         "record, so a long replay reads them for every record",
@@ -651,10 +663,27 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         "unsaved_field_work",
         _UNSAVED_WORK,
         (
-            required("member", "TEXT", "PersonId: who set the field aside"),
-            required("field_of_a_sequence", "TEXT", "FieldOfASequenceId"),
+            required("member", "TEXT", "PersonId: whose work it is"),
+            required(
+                "field_of_a_sequence",
+                "TEXT",
+                "FieldOfASequenceId: the field set aside or left open",
+            ),
             required("work", "TEXT", "JSON: her UnsavedWork so far"),
             required("place", "INTEGER", "int: the order in which the work was kept, from 1"),
+            # The next session opens first the field that she left open, and a field set aside
+            # waits for the end of the batch, so the row tells the two apart (UC-16 E3, V5). The
+            # assignment tells whether the work still counts: a closing loses it (UC-16 E8).
+            optional(
+                "left_open_in",
+                "TEXT",
+                "AssignmentId: where she left it open; none once she set it aside",
+            ),
+            optional(
+                "left_open_at",
+                "TEXT",
+                "DateTime: her last change while it was open; none once she set it aside",
+            ),
         ),
         key=("member", "field_of_a_sequence"),
     ),

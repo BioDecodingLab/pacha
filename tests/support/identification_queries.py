@@ -23,6 +23,7 @@ from pacha.shared_kernel.dtos import (
     IndividualCandidate,
     IndividualOutcome,
     IndividualStatus,
+    ViewFlank,
 )
 from pacha.shared_kernel.enumerations import (
     AnswerKind,
@@ -46,7 +47,7 @@ from tests.support.annotation import PartitionWorld
 from tests.support.annotation_founding import founding_record
 from tests.support.answers import give_facts
 from tests.support.bus import stamp_at
-from tests.support.identification import IdentificationScene, left_and_right
+from tests.support.identification import IdentificationScene, left_and_right, marked_in_turn
 from tests.support.identification_contract import IdentificationBinding
 from tests.support.review_answers import ReviewScene
 
@@ -83,13 +84,13 @@ class IdentifyingScene:
             review: A review batch that the caller took; a batch of one doubtful field when None.
 
         Returns:
-            The scene, whose first animal Media shows in two views.
+            The scene, whose first animal has a box on both photos of its sequence.
         """
         world.arrive(founding_record(world.clock))
         made = cls(IdentificationScene.take(world, review))
         made.wait_in_queue()
         give_facts(world, [made.scene.sequence])
-        made.see_both_flanks()
+        made.scene.film(made.scene.views)
         return made
 
     def person(self, name: str, role: Role) -> PersonId:
@@ -114,6 +115,7 @@ class IdentifyingScene:
         role: Role,
         comment: str | None = None,
         views: Iterable[MediaId] = (),
+        flanks: Iterable[ViewFlank] = (),
         discarded: bool = False,
         flagged: bool = False,
         row: FieldOfASequenceId | None = None,
@@ -128,6 +130,7 @@ class IdentifyingScene:
             role: The role that her assignment gave her answer.
             comment: Her comment, or None.
             views: The views that she picked.
+            flanks: The flank that she marked on each view.
             discarded: Whether a coordinator discarded the answer.
             flagged: Whether she flagged her answer as doubtful.
             row: The field's row; the first animal's when None.
@@ -140,7 +143,6 @@ class IdentifyingScene:
         # Each later answer takes a lower identifier, so that an order by identifier reverses the
         # order that the writing time gives.
         answer = ObservationId(uuid.UUID(int=(1 << 100) - self.minute))
-        kind = AnswerKind.UNKNOWN if individual is None else AnswerKind.VALUE
         ((sequence,),) = world.rows(
             "SELECT sequence FROM field_of_a_sequence WHERE id = ?", str(field)
         )
@@ -162,17 +164,22 @@ class IdentifyingScene:
                 "INSERT INTO answer (id, answer_kind, flagged, comment, time_taken, time_estimated,"
                 " author_role, not_counted_reason, counted_later_at, counted, accepted_proposal,"
                 " reply_opened_at, locked, not_blind, blanked, state, classified_by, picked_views,"
-                " assignment, accepted_from) VALUES (?, ?, ?, ?, NULL, 0, ?, NULL, NULL, 1, 0,"
+                " assignment, accepted_from) VALUES (?, ?, ?, ?, NULL, 0, ?, NULL, NULL, ?, 0,"
                 " NULL, 0, 0, 0, 'Current', ?, ?, NULL, '[]')",
                 (
                     str(answer),
-                    kind.value,
+                    (AnswerKind.UNKNOWN if individual is None else AnswerKind.VALUE).value,
                     int(flagged),
                     comment,
                     role.value,
+                    int(not discarded),
                     str(person),
                     to_column(frozenset(views)),
                 ),
+            )
+            connection.executemany(
+                "INSERT INTO answer_view_flank (answer, medium, flank) VALUES (?, ?, ?)",
+                [(str(answer), str(mark.medium), mark.flank.value) for mark in flanks],
             )
             if discarded:
                 connection.execute(
@@ -270,14 +277,6 @@ class IdentifyingScene:
                 (str(uuid.uuid4()), str(sequence), str(individual)),
             )
 
-    def see_both_flanks(self) -> None:
-        """Let Media show the first animal in two views, the left flank first."""
-        scene = self.scene
-        scene.world.media.views[scene.track] = (
-            (scene.views[0], Flank.LEFT),
-            (scene.views[1], Flank.RIGHT),
-        )
-
 
 @dataclass
 class IdentifyingQueryBinding(IdentificationBinding):
@@ -327,13 +326,14 @@ class IdentifyingQueryBinding(IdentificationBinding):
         # A sighting on the second animal's track puts the second bear at the animal's station.
         self.scene.appear(self.second, self.scene.second_track)
         scene.list_reference_photos()
+        scene.vote(
+            scene.person("Ana", Role.ANNOTATOR),
+            self.first,
+            role=Role.ANNOTATOR,
+            comment=COMMENT,
+            flanks=marked_in_turn(self.scene.views),
+        )
         if self.operation not in {"get_next_animal_to_identify", "list_candidate_individuals"}:
-            scene.vote(
-                scene.person("Ana", Role.ANNOTATOR),
-                self.first,
-                role=Role.ANNOTATOR,
-                comment=COMMENT,
-            )
             scene.answer_as_expert(self.first)
         return Call(self.world.service, self._arguments())
 
@@ -412,7 +412,8 @@ class IdentifyingQueryBinding(IdentificationBinding):
             isinstance(result, AnimalToIdentify)
             and result.animal == self.scene.track
             and result.field == self.scene.review.field
-            and [view.flank for view in result.views] == [Flank.LEFT, Flank.RIGHT]
+            and [(view.medium, view.flank) for view in result.views]
+            == list(zip(self.scene.views, (Flank.LEFT, Flank.RIGHT), strict=True))
             and [each.individual for each in result.candidates] == [self.second, self.first]
         )
 

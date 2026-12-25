@@ -9,6 +9,7 @@ bears and files are invented (D-1082).
 """
 
 import itertools
+import json
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -181,6 +182,34 @@ def test_a_proposal_that_arrives_stays_proposed_and_leads_by_the_weight_of_its_e
     assert scene.world.rows("SELECT state FROM individual WHERE id = ?", str(proposed)) == [
         ("Proposed",)
     ]
+
+
+def test_an_answer_written_before_the_flanks_existed_still_reads_and_marks_none(
+    scene: IdentificationScene, tmp_path: Path
+) -> None:
+    taken = scene.review.scene.written()
+    acts = len(scene.world.outbox.appended)
+    scene.world.service.record_individual_answer(
+        scene.expert,
+        scene.track,
+        scene.name(IndividualAnswerKind.NEW_INDIVIDUAL, None, scene.views),
+    )
+    written = [record for act in scene.world.outbox.appended[acts:] for record in act]
+    # An older version of PACHA wrote the same body without the key of the flanks (D-1093).
+    older = [
+        record.model_copy(
+            update={"body": {k: v for k, v in record.body.items() if k != "view_flanks"}}
+        )
+        for record in written
+    ]
+    assert older != written
+
+    with PartitionWorld.open(tmp_path / "second") as second:
+        second.arrive(founding_record(second.clock), *taken, *older)
+
+        ((picked,),) = second.rows("SELECT picked_views FROM answer")
+        assert set(json.loads(str(picked))) == {str(view) for view in scene.views}
+        assert second.rows("SELECT medium, flank FROM answer_view_flank") == []
 
 
 def test_not_identifiable_from_an_expert_is_a_vote_that_names_no_individual(
