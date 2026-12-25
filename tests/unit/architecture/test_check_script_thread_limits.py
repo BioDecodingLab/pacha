@@ -1,9 +1,10 @@
-"""Tests that only the check «tests» of scripts/check.sh limits the libraries' threads.
+"""Tests of the check «tests» and of the steps that keep the libraries' own threads.
 
 The check «tests» limits the libraries' threads and lists its 30 slowest phases. The benchmarks
-keep four threads, since QA-3 times ONNX Runtime on four cores, and scripts/nightly.sh keeps
-each library's default (D-1119). The check also starts its workers without git's configuration
-in the home folder.
+keep four threads, since QA-3 times ONNX Runtime on four cores. In scripts/nightly.sh only the
+mutation step sets limits, which tests/integration/checks/test_benchmark_pins.py checks; the other
+steps keep each library's default (D-1119). The check also starts its workers without
+git's configuration in the home folder.
 """
 
 from pathlib import Path
@@ -41,8 +42,9 @@ def test_the_check_tests_skips_the_git_configuration_of_the_home_folder() -> Non
     assert "GIT_CONFIG_GLOBAL=/dev/null" in check_tests
 
 
-def test_the_benchmarks_and_the_nightly_run_keep_each_librarys_threads() -> None:
+def test_the_benchmarks_and_the_nightly_test_runs_keep_each_librarys_threads() -> None:
     benchmarks = _function(CHECK_SCRIPT.read_text(encoding="utf-8"), "check_benchmarks")
     nightly = NIGHTLY_SCRIPT.read_text(encoding="utf-8")
+    other_steps = nightly.replace(_function(nightly, "mutation"), "")
 
-    assert [limit for limit in LIMITS if limit in benchmarks or limit in nightly] == []
+    assert [limit for limit in LIMITS if limit in benchmarks or limit in other_steps] == []

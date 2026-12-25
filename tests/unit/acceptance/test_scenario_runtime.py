@@ -236,7 +236,7 @@ def test_a_use_case_without_a_binding_fails_with_the_path_to_write(tmp_path: Pat
 def bindings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     """Make a package of bindings of this test's own, so that no test writes into tests/.
 
-    The package leaves sys.modules after the test. mutmut runs the tests several times in one
+    The package leaves sys.modules after the test. `mutmut run` alone runs the tests twice in one
     interpreter, and pytest deletes the oldest numbered temporary folders, which every run on
     the computer shares; a cached package would then point the next run at a folder that is
     gone, and its import would fail (D-1119).

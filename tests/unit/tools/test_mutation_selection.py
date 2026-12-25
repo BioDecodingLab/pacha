@@ -1,4 +1,4 @@
-"""Tests of the code that mutmut mutates, and of what it runs from its copy in mutants/ (D-1119).
+"""Tests of the mutation step: its code, its tests in mutants/, its workers and limits (D-1119).
 
 D-1119 scores the mutants of the consensus rule and of the record checks only. A source path
 beyond them spends the nightly run on code that D-1119 does not score: with all of
@@ -14,9 +14,12 @@ service does not answer stops the run in the same way.
 """
 
 import ast
+import re
 import tomllib
 from pathlib import Path
 from typing import Final
+
+import pytest
 
 _ROOT: Final = Path(__file__).resolve().parents[3]
 _IGNORE: Final = "--ignore="
@@ -45,9 +48,15 @@ _REPOSITORY_TEST_FOLDERS: Final = frozenset({"tools", "checks"})
 _NETWORK_MARKER: Final = "network"
 
 
-def _mutmut_setting(name: str) -> list[str]:
+def _mutmut_settings() -> dict[str, object]:
     settings = tomllib.loads((_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    value = settings["tool"]["mutmut"][name]
+    table = settings["tool"]["mutmut"]
+    assert isinstance(table, dict)
+    return table
+
+
+def _mutmut_setting(name: str) -> list[str]:
+    value = _mutmut_settings()[name]
     assert isinstance(value, list)
     return [str(item) for item in value]
 
@@ -144,3 +153,52 @@ def test_each_package_of_the_build_lies_in_the_copy_so_its_tests_import_it() -> 
 
     assert packages
     assert [name for name in packages if Path("src", name) not in copied] == []
+
+
+def _seconds_allowed(estimated: float) -> float:
+    """Give a mutant's limit as mutmut 3.8.1 computes it from the estimated time of its tests."""
+    settings = _mutmut_settings()
+    constant, multiplier = settings["timeout_constant"], settings["timeout_multiplier"]
+    assert isinstance(constant, float)
+    assert isinstance(multiplier, float)
+    return (estimated + constant) * multiplier
+
+
+def test_the_median_mutant_that_hangs_holds_a_worker_for_forty_minutes_at_most() -> None:
+    # mutmut's defaults gave the median mutant of 24 December 2026, whose tests take 339 s, a
+    # limit of 85 minutes.
+    assert _seconds_allowed(339) <= 40 * 60
+
+
+@pytest.mark.parametrize("estimated", [0.0, 1.0, 5.0, 60.0, 339.0, 1057.0])
+def test_no_limit_turns_a_slow_survivor_into_a_mutant_that_counts_as_caught(
+    estimated: float,
+) -> None:
+    # A survivor runs its tests once. The slowest of 24 December 2026 took 634 s against an
+    # estimate of 234 s, so six times the estimate leaves room for a node with twice the work. A
+    # mutant with short tests spends its time in pytest's start: one survivor took 0.6 s against
+    # an estimate of 0.009 s. Such a mutant therefore gets a minute.
+    assert _seconds_allowed(estimated) >= max(60, 6 * estimated)
+
+
+def _mutation_step() -> str:
+    script = (_ROOT / "scripts" / "nightly.sh").read_text(encoding="utf-8")
+    step = re.search(r"^mutation\(\) \{$.*?^\}$", script, re.MULTILINE | re.DOTALL)
+    assert step
+    return step[0]
+
+
+def test_the_step_tests_mutants_with_18_workers() -> None:
+    # Sixteen workers kept 10.5 cores at work on 24 December 2026, so 18 use the twelve of the
+    # nightly run. With eight, the mutants alone would take longer than 240 minutes.
+    assert re.findall(r"tools\.mutation_run (\d+)$", _mutation_step(), re.MULTILINE) == ["18"]
+
+
+def test_each_pytest_run_of_mutmut_loads_the_plugin_that_limits_three_libraries() -> None:
+    # Without the limits, each process of the step held 113 threads on 24 December 2026, though a
+    # test needs one. The other libraries read the environment, whose variables
+    # tests/integration/checks/test_benchmark_pins.py checks.
+    arguments = _mutmut_setting("pytest_add_cli_args")
+
+    assert "tests.support.one_thread" in arguments
+    assert arguments[arguments.index("tests.support.one_thread") - 1] == "-p"

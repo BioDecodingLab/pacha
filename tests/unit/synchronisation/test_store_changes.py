@@ -105,7 +105,8 @@ class _Rclone:
 def _shared(replies: Iterable[ApiReply]) -> tuple[_Api, _Rclone]:
     calls: list[str] = []
     # _Api empties its list as it answers, and pytest keeps the values of a parametrized case for
-    # the whole process, in which mutmut runs every test twice. A copy leaves them whole (D-1119).
+    # the whole process. `mutmut run` alone runs every test twice in one process, and its second
+    # run would find the case's list empty. A copy leaves the case whole (D-1119).
     return _Api(list(replies), calls), _Rclone(calls)
 
 

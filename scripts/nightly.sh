@@ -9,7 +9,7 @@
 # cases, cargo-fuzz on each target, cargo-mutants over the whole crate and cargo-deny for
 # newly published flaws. The window's tests and journeys follow, the journeys
 # with one retry so a flaky one shows, then npm audit and the AppImage. mutmut runs beside the
-# other steps, since it times every test in one process before its first mutant.
+# other steps, since it takes longer than all of them together.
 # PACHA_CHECK_JOBS sets the number of test workers, twelve by default, as the strategy gives the
 # nightly run twelve cores. Each step prints its line when it ends. The script exits 1 when any
 # step fails or writes no status. Later tasks add their tools as new steps here.
@@ -117,11 +117,18 @@ benchmarks() {
     -p no:cacheprovider --benchmark-only -q
 }
 
-# mutmut stops with an error when the code holds no mutant, so its status decides nothing.
-# The score tool decides, and it fails when mutmut wrote no .meta file, since mutmut then
-# never read the code and the score of D-1119 would go unchecked.
+# tools/mutation_run.py runs mutmut and splits its timing among the workers. mutmut stops with an
+# error when the code holds no mutant, so its status decides nothing. The score tool decides,
+# and it fails when mutmut wrote no .meta file, since mutmut then never read the code and the
+# score of D-1119 would go unchecked. The variables have the reasons and the values of
+# check_tests in scripts/check.sh: one thread for each library that would start one per CPU, and
+# no reading of git's configuration in the home folder as each mutant's pytest starts. The
+# 18 workers keep about twelve cores at work, the nightly run's share of the node, because a
+# mutant's tests also wait for timers, for other programs and for the disk: sixteen kept 10.5
+# cores at work on 24 December 2026 (D-1119).
 mutation() {
-  ${OTHER_PIN[@]+"${OTHER_PIN[@]}"} uv run --no-sync mutmut run --max-children 8
+  local -x OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 RAYON_NUM_THREADS=1 GIT_CONFIG_GLOBAL=/dev/null
+  ${OTHER_PIN[@]+"${OTHER_PIN[@]}"} uv run --no-sync python -m tools.mutation_run 18
   run mutmut export-cicd-stats
   run python -m tools.mutation_score mutants
 }
@@ -186,9 +193,9 @@ rust_audit() {
 }
 
 # The program stops a nightly run after 360 minutes. On 25 November 2026 its limit was 150, and
-# the steps in a row passed it: mutmut alone timed every test one after another, in one process,
-# for about an hour before its first mutant (D-1119). The mutation step therefore starts first
-# and runs beside the others, on the cores that the benchmarks leave free.
+# the steps in a row passed it, since the mutation step alone takes longer than the others
+# together (D-1119). The mutation step therefore starts first and runs beside them, on the cores
+# that the benchmarks leave free.
 # At its start, mutmut copies src/, tools/ and tests/ into mutants/, while the first test step
 # writes byte-code there: each worker writes a temporary .pyc file and then renames it. A file
 # that vanishes during the copy stops mutmut, and the night then tests no mutant (D-1119).

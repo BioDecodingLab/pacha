@@ -71,7 +71,7 @@ def test_the_nightly_mutation_step_starts_with_the_pin_of_the_other_cores() -> N
     commands = _commands(SCRIPTS / "nightly.sh")
     arrays = _arrays_set_by_the_rule(commands, "others")
 
-    runs = [command for command in commands if "mutmut run" in command]
+    runs = [command for command in commands if "tools.mutation_run" in command]
 
     assert arrays
     assert runs
