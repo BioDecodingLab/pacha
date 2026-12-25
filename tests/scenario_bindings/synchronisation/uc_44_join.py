@@ -15,6 +15,7 @@ from pacha.shared_kernel.dtos import OrganisationFound
 from pacha.shared_kernel.enumerations import (
     DiskLockAdvice,
     DiskLockState,
+    FolderKind,
     KeyState,
     NoticeKind,
     Role,
@@ -27,6 +28,11 @@ from pacha.synchronisation.records import (
 from pacha.synchronisation.store import MembershipRows
 from tests.acceptance.steps.scenario import Keyword
 from tests.scenario_bindings.synchronisation.uc_44_checks import monte_sol, organisations_found
+from tests.scenario_bindings.synchronisation.uc_44_restricted import (
+    check_own_lock,
+    copy_restricted_folders,
+    open_a_field_to_experts,
+)
 from tests.scenario_bindings.synchronisation.uc_44_world import (
     ADDED_COMPUTER,
     CELIA,
@@ -34,8 +40,6 @@ from tests.scenario_bindings.synchronisation.uc_44_world import (
     IVAN,
     ORGANISATION,
     OTHER_ORGANISATION,
-    OWN_LOCK,
-    RESTRICTED_FIELD,
     WRITER,
     SignUpWorld,
     Steps,
@@ -90,8 +94,8 @@ def _nuria_has_a_computer(world: SignUpWorld, found: re.Match[str]) -> None:
 
 @JOIN.step(Keyword.GIVEN, r"the organisation has opened one restricted field to .*")
 def _a_restricted_field(world: SignUpWorld, found: re.Match[str]) -> None:
-    del world
-    wait(found, RESTRICTED_FIELD)
+    del found
+    open_a_field_to_experts(world)
 
 
 @JOIN.step(Keyword.GIVEN, r"Nuria's new laptop is a Mac with FileVault on")
@@ -118,6 +122,7 @@ def _nuria_signs_in_on_the_new_laptop(world: SignUpWorld, found: re.Match[str]) 
     # She already has a record, so PACHA registers the laptop's key instead of a sign-up, and
     # Óscar's computer is the first coordinator's computer to receive it (UC-44 V4.1).
     laptop.service.register_computer_key(account, world.organisation, None)
+    copy_restricted_folders(world, laptop)
     world.countersign("Nuria", by="Óscar", laptop=laptop)
 
 
@@ -179,8 +184,8 @@ def _the_coordinators_are_told(world: SignUpWorld, found: re.Match[str]) -> None
     r" keeps it under its own lock",
 )
 def _the_third_folder_on_the_laptop(world: SignUpWorld, found: re.Match[str]) -> None:
-    del world
-    wait(found, OWN_LOCK)
+    del found
+    check_own_lock(world.new_laptop("Nuria"), FolderKind.THIRD_FOLDER)
 
 
 @JOIN.step(

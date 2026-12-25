@@ -8,7 +8,6 @@ stays in Annotation's own file, where a restart of the core finds it (D-498, D-1
 """
 
 import shutil
-import sqlite3
 import uuid
 from collections.abc import Iterator, Mapping
 from contextlib import closing, contextmanager
@@ -36,6 +35,7 @@ from pacha.shared_kernel.enumerations import (
 )
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import ObservationFieldId, PersonId, SequenceId, SurveyId
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.services import OneFolder
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneDaemon, RcloneStore
 from pacha.synchronisation.exchange_sources import FolderList
@@ -128,7 +128,7 @@ def _client(files: ModuleFiles, store: RcloneStore) -> Iterator[TestClient]:
 
 
 def _locks(files: ModuleFiles) -> list[PartitionLock]:
-    with closing(sqlite3.connect(files.path(Module.ANNOTATION))) as annotation:
+    with closing(open_file(files.path(Module.ANNOTATION))) as annotation:
         rows = annotation.execute("SELECT id, holder, scope FROM partition_lock").fetchall()
     return [PartitionLock.from_row(*row) for row in rows]
 
@@ -169,7 +169,7 @@ def _lock_and_propose(client: TestClient, lock: str, survey: SurveyId, size: int
 
 
 def _batches_and_ended_locks(files: ModuleFiles) -> tuple[list[object], list[object]]:
-    with closing(sqlite3.connect(files.path(Module.ANNOTATION))) as annotation:
+    with closing(open_file(files.path(Module.ANNOTATION))) as annotation:
         made_by = annotation.execute("SELECT partition_lock, COUNT(*) FROM batch GROUP BY 1")
         batches = made_by.fetchall()
         ended = annotation.execute("SELECT removed FROM removal_record ORDER BY 1").fetchall()

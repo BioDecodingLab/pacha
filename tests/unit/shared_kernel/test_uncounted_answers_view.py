@@ -4,10 +4,10 @@ The tests of the home (tests/unit/local_api/test_pending_work_membership.py) hol
 view gives and with which facts.
 """
 
-import sqlite3
 from contextlib import closing
 
 from pacha.shared_kernel.files import Module
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.views import UNCOUNTED_ANSWERS
 from tests.support.module_files import ModuleFiles
 
@@ -18,7 +18,7 @@ def test_the_read_goes_through_the_index_of_the_answers_that_do_not_count(
     module_files.create(Module.ANNOTATION)
     path = module_files.path(Module.ANNOTATION)
 
-    with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as connection:
+    with closing(open_file(path, read_only=True)) as connection:
         plan = connection.execute(f"EXPLAIN QUERY PLAN {UNCOUNTED_ANSWERS}").fetchall()
 
     # A scan of the table would read every answer of every season each time that a coordinator

@@ -7,7 +7,6 @@ as in PACHA (D-1057). It then writes the rows with Python's sqlite3, from the te
 """
 
 import datetime as dt
-import sqlite3
 import uuid
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager, closing
@@ -33,6 +32,7 @@ from pacha.shared_kernel.files import (
     to_column,
 )
 from pacha.shared_kernel.identifiers import PersonId
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.values import Interval
 from pacha.shared_kernel.views import OwnerFile
 from pacha.synchronisation import tables as synchronisation
@@ -107,7 +107,7 @@ class ModuleFiles:
         """
         self.create(module)
         identifiers: list[str] = []
-        with closing(sqlite3.connect(self.path(module))) as connection:
+        with closing(open_file(self.path(module))) as connection:
             columns = connection.execute(
                 'SELECT name, type, "notnull" FROM pragma_table_info(?)', (table,)
             ).fetchall()
@@ -132,7 +132,7 @@ class ModuleFiles:
             table: The table.
             identifier: The row's ``id``.
         """
-        with closing(sqlite3.connect(self.path(module))) as connection:
+        with closing(open_file(self.path(module))) as connection:
             statement = f"DELETE FROM {quoted(table)} WHERE id = ?"  # noqa: S608  # The test names it.
             connection.execute(statement, (identifier,))
             connection.commit()

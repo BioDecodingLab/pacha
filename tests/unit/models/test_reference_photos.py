@@ -5,11 +5,11 @@ detector would send (C12 of D-1066).
 """
 
 import logging
-import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from sqlcipher3 import dbapi2 as sqlcipher
 
 from pacha.models.ports import ModelFilesPort, RunnableModel
 from pacha.models.reference_photos import PhotoPorts, ReferencePhotoChecks
@@ -148,11 +148,11 @@ def test_a_photo_whose_mark_is_refused_is_checked_again_at_the_next_look(
 
     def refuse(*_: Record) -> None:
         message = "database or disk is full"
-        raise sqlite3.OperationalError(message)
+        raise sqlcipher.OperationalError(message)
 
     with monkeypatch.context() as disk:
         disk.setattr(world.outbox, "append", refuse)
-        with pytest.raises(sqlite3.OperationalError):
+        with pytest.raises(sqlcipher.OperationalError):
             _answer(checks, world.worker.submitted[0], [(_PERSON, 0.9)])
 
     assert checks.start_owed() == 1
@@ -175,7 +175,7 @@ def test_a_photo_whose_mark_a_subscriber_does_not_take_gets_one_check_and_one_ma
     def fail_at_a_subscriber(*records: Record) -> None:
         keep(*records)
         message = "subscribers failed to handle their records"
-        raise ExceptionGroup(message, [sqlite3.OperationalError("the file is locked")])
+        raise ExceptionGroup(message, [sqlcipher.OperationalError("the file is locked")])
 
     monkeypatch.setattr(world.outbox, "append", fail_at_a_subscriber)
     _answer(checks, world.worker.submitted[0], [(_PERSON, 0.9)])
@@ -193,9 +193,9 @@ def test_a_photo_that_the_file_refuses_to_take_gets_one_check_and_one_mark(
     checks = _checks(world)
     checks.start_owed()
     with locked(world.own):
-        with pytest.raises(sqlite3.OperationalError):
+        with pytest.raises(sqlcipher.OperationalError):
             _answer(checks, world.worker.submitted[0], [(_PERSON, 0.9)])
-        with pytest.raises(sqlite3.OperationalError):
+        with pytest.raises(sqlcipher.OperationalError):
             checks.start_owed()
 
     assert checks.start_owed() == 0

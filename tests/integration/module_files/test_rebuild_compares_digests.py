@@ -7,13 +7,13 @@ and the files of two computers (QA-4). An update that changes one module's table
 that module's tables, and that module then replays the record files (S2 of D-1061).
 """
 
-import sqlite3
 from collections.abc import Mapping
 from contextlib import closing
 
 from pacha.annotation import tables as annotation
 from pacha.media import tables as media
 from pacha.shared_kernel.files import Module, TablesOutcome
+from pacha.shared_kernel.own_lock import open_file
 from tests.support.module_files import ModuleFiles
 
 # Invented answers' messages, as two computers would receive them in different orders.
@@ -55,7 +55,7 @@ def test_an_update_rebuilds_only_the_module_whose_tables_changed(
     live_digest = module_files.owner_file(Module.ANNOTATION).digest()
     media_digest = module_files.owner_file(Module.MEDIA).digest()
     # An earlier release left Annotation's file with tables of another version.
-    with closing(sqlite3.connect(module_files.path(Module.ANNOTATION))) as connection:
+    with closing(open_file(module_files.path(Module.ANNOTATION))) as connection:
         connection.execute(f"PRAGMA user_version = {annotation.TABLES.version + 1}")
         connection.commit()
 

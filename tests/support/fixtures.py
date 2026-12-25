@@ -7,55 +7,96 @@ for these fixtures by name.
 """
 
 import logging
-import os
 import random
 import socket
-import sqlite3
+import tempfile
+import uuid
 from collections.abc import Callable, Iterator
 from contextlib import closing
 from pathlib import Path
 from typing import Final
 
+import keyring
 import pytest
 
 from pacha.local_api.loopback import bind_loopback_socket
+from pacha.shared_kernel.own_lock import DataFolderId, FileKey, open_file, unlocked
 from tests.support.clock import FakeClock
 from tests.support.module_files import ModuleFiles
 from tests.support.secret_stores import FakeClientSecretStore, FakeComputerKeyStore
-from tools.duckdb_extensions import extension_file
+from tests.support.synchronisation import InMemoryKeyring
 
 # The window and the core read their data folder from this variable in tests, so each test
 # and each journey runs PACHA in a folder of its own (D-1119).
 DATA_FOLDER_VARIABLE: Final = "PACHA_DATA_DIR"
-# DuckDB's sqlite extension waits in this folder, which scripts/check.sh fills before the tests
-# start, so no test downloads it (D-1119); the variable names another folder.
-DUCKDB_EXTENSIONS_VARIABLE: Final = "PACHA_DUCKDB_EXTENSIONS"
-_DUCKDB_EXTENSIONS: Final = Path(__file__).resolve().parents[2] / "build" / "duckdb-extensions"
 # pytest-randomly stores its seed under this option. A run without the plugin falls back to
 # seed 0, so the draws still repeat.
 _SEED_OPTION: Final = "randomly_seed"
 
-# The loggers of PACHA's own code sit under this name, such as pacha.local_api.refusals.
-_PACHA_LOGGERS: Final = "pacha"
+# The loggers of PACHA's own code sit under «pacha», such as pacha.local_api.refusals, and Peewee
+# logs each statement under «peewee», from which a test counts the values that a query binds.
+_READ_LOGGERS: Final = ("pacha", "peewee")
 
 type SqliteFileMaker = Callable[[str], Path]
 
 
 @pytest.fixture(autouse=True)
-def pacha_logs_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Let each test read PACHA's logs, whatever an earlier test of its worker configured.
+def logs_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let each test read PACHA's logs and Peewee's, whatever an earlier test configured.
 
     The architecture contract test runs import-linter's command in the worker's process, and
     the command configures logging with ``dictConfig``, which disables every logger made
-    before it. A later test that reads the refusal log of the local API would find no line
-    (QA-5), so each test starts with PACHA's loggers enabled.
+    before it. A later test of the same worker that reads the refusal log of the local API
+    (QA-5), or the statements of Peewee, would find no line, so each test starts with these
+    loggers enabled.
 
     Args:
         monkeypatch: Restores each logger's state after the test.
     """
     for name, logger in list(logging.root.manager.loggerDict.items()):
-        if name.startswith(_PACHA_LOGGERS) and isinstance(logger, logging.Logger):
+        if name.startswith(_READ_LOGGERS) and isinstance(logger, logging.Logger):
             monkeypatch.setattr(logger, "disabled", False)
+
+
+@pytest.fixture(autouse=True)
+def own_secure_store(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give each test an empty secure store in memory, in place of the computer's own (D-1119).
+
+    The core asks the secure store for the key of its files at every start (D-880). keyring would
+    answer with the backend of highest priority among all that the process has loaded. In a test
+    worker, that backend may be a fake of another test, such as the one that refuses every
+    password; on a developer's computer, it is the store of the person's login.
+
+    Args:
+        monkeypatch: Restores keyring's own choice after the test.
+    """
+    store = InMemoryKeyring()
+    monkeypatch.setattr(keyring, "get_keyring", lambda: store)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def temporary_folders_unlocked(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """Unlock every file that the tests of this worker make in a temporary folder (D-880).
+
+    The core hands over the key of its data folder when it starts, and most tests open modules'
+    files without that start. The key comes from a fake of the secure store, so no test reaches
+    the computer's own (D-1119). A core that a test starts gives its data folder a key of its own,
+    which then opens that folder.
+
+    Args:
+        tmp_path_factory: pytest's maker of temporary folders, which knows the folder of them all.
+
+    Yields:
+        Nothing.
+    """
+    store = FakeComputerKeyStore()
+    folder = DataFolderId(uuid.uuid4())
+    store.keep_folder_key(folder, FileKey.random())
+    key = store.folder_keys[folder]
+    # A generated history and a property test take a new folder for each example from tempfile,
+    # which may lie outside pytest's own folder.
+    with unlocked(tmp_path_factory.getbasetemp(), key), unlocked(Path(tempfile.gettempdir()), key):
+        yield
 
 
 @pytest.fixture
@@ -93,7 +134,7 @@ def sqlite_file(tmp_path: Path) -> SqliteFileMaker:
 
     def make(name: str) -> Path:
         path = folder / f"{name}.sqlite3"
-        with closing(sqlite3.connect(path)) as connection:
+        with closing(open_file(path)) as connection:
             connection.execute("PRAGMA journal_mode=WAL")
         return path
 
@@ -111,36 +152,6 @@ def module_files(data_folder: Path) -> ModuleFiles:
         The helper that creates each module's file and writes rows into it.
     """
     return ModuleFiles(data_folder)
-
-
-def extensions_folder() -> Path:
-    """Give the folder that holds DuckDB's sqlite extension, which every test only reads.
-
-    A world that composes an export outside a fixture, such as a contract binding, reads it here.
-
-    Returns:
-        The folder that PACHA_DUCKDB_EXTENSIONS names, or build/duckdb-extensions.
-
-    Raises:
-        pytest.fail.Exception: The folder lacks the extension.
-    """
-    folder = Path(os.environ.get(DUCKDB_EXTENSIONS_VARIABLE, _DUCKDB_EXTENSIONS))
-    if extension_file(folder) is None:
-        pytest.fail(
-            f"{folder} lacks DuckDB's sqlite extension; run "
-            f"python -m tools.duckdb_extensions {folder}, as scripts/check.sh does"
-        )
-    return folder
-
-
-@pytest.fixture(scope="session")
-def duckdb_extensions() -> Path:
-    """Give the folder that holds DuckDB's sqlite extension, which every test only reads.
-
-    Returns:
-        The folder that PACHA_DUCKDB_EXTENSIONS names, or build/duckdb-extensions.
-    """
-    return extensions_folder()
 
 
 @pytest.fixture

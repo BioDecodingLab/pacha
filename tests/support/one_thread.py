@@ -63,12 +63,12 @@ def limit_threads(patch: pytest.MonkeyPatch) -> None:
         patch.setattr(f"{module}.usable_cores", one_core)
     # pytest loads this plugin before coverage starts, so PACHA's modules load only here, at the
     # first test; an import at the top would hide their import-time lines from the floors.
-    views = importlib.import_module("pacha.shared_kernel.views")
+    copied_tables = importlib.import_module("pacha.shared_kernel.copied_tables")
     for name, value in DUCKDB_LIMITS.items():
-        # AnalysisFiles opens every DuckDB connection with these settings, so one change limits
+        # copying_tables opens every DuckDB connection with these settings, so one change limits
         # each connection of a test (D-1119).
         # pylint: disable-next=protected-access  # The settings live only under this name.
-        patch.setitem(views._DUCKDB_SETTINGS, name, value)  # noqa: SLF001  # Their one home.
+        patch.setitem(copied_tables._IN_MEMORY, name, value)  # noqa: SLF001  # Their one home.
     samples = importlib.import_module("tests.support.media_samples")
     for name, value in X265_LIMITS.items():
         # x265 sizes its pool by the node's 256 cores and ignores the worker's affinity.

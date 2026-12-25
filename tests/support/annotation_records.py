@@ -30,6 +30,7 @@ from pacha.shared_kernel.identifiers import (
     SequenceId,
     TrackId,
 )
+from pacha.shared_kernel.own_lock import read_locked
 from pacha.shared_kernel.record_files import Ed25519Signer
 from pacha.shared_kernel.records import Record, Verdict, decode_record, make_record
 from tests.support.annotation import SEEDED_ARRIVAL, SHARED_FOLDER, PartitionWorld
@@ -275,7 +276,7 @@ def write_and_check(world: PartitionWorld, signer: Ed25519Signer, path: Path) ->
     """
     waiting = world.outbox.real.records_for(SHARED_FOLDER)
     world.outbox.real.write_file(SHARED_FOLDER, waiting, _ORGANISATION, signer, path)
-    content = path.read_bytes()
+    content = read_locked(path)
     checked = check_file(content, signer.public_key())
     # The file's first line and its last line carry no record, and the file ends with a line
     # end, so a split leaves an empty last item (D-581).

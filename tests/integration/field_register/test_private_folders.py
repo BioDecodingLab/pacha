@@ -26,6 +26,7 @@ from pacha.field_register.tables import DeploymentRow, StationRow, SurveyDeploym
 from pacha.local_api.core import folder_rule_of
 from pacha.shared_kernel.dtos import NewStation, Position, SharedFolder
 from pacha.shared_kernel.enumerations import FolderKind, VisitAction
+from pacha.shared_kernel.own_lock import read_locked
 from pacha.shared_kernel.records import Record, decode_record
 from pacha.shared_kernel.services import OUTBOX_FILE, RecordOutbox
 from tests.support.bus import arrival
@@ -137,7 +138,7 @@ def _write_files(records: list[Record], folder: Path) -> tuple[dict[FolderKind, 
             path = folder / f"{shared_folder.folder}-1.jsonl"
             waiting = outbox.records_for(shared_folder)
             written = outbox.write_file(shared_folder, waiting, ORGANISATION, signer, path)
-            files[kind] = b"" if written is None else path.read_bytes()
+            files[kind] = b"" if written is None else read_locked(path)
     return files, signer.public_key()
 
 

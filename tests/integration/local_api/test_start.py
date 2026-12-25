@@ -18,6 +18,7 @@ import pytest
 import requests
 from websockets.sync.client import connect
 
+from tests.support.file_keyring import BACKEND, keyring_file
 from tests.support.local_api import NEW_PERSON
 
 THE_KEY: Final = "a-key-made-by-the-window-at-launch-0123456789"
@@ -33,6 +34,8 @@ LOG_TIME: Final = "%Y-%m-%dT%H:%M:%SZ"
 
 def _start(folder: Path | None, **variables: str) -> subprocess.Popen[str]:
     environment = {name: value for name, value in os.environ.items() if name != "PACHA_DATA_DIR"}
+    # Every start asks the secure store for the data folder's key, and the node's store refuses.
+    environment["PYTHON_KEYRING_BACKEND"] = BACKEND
     environment.update(variables)
     if folder is not None:
         environment["PACHA_DATA_DIR"] = str(folder)
@@ -147,6 +150,51 @@ def test_the_core_refuses_to_start_without_its_data_folder() -> None:
 
     assert core.returncode == 2
     assert "PACHA_DATA_DIR" in errors
+
+
+def _reported_loss(folder: Path) -> bool:
+    """Start the core and stop it, and tell whether it told the window of a lost key."""
+    core = _start(folder)
+    assert core.stdin is not None
+    assert core.stdout is not None
+    assert core.stderr is not None
+    core.stdin.write(f"{THE_KEY}\n")
+    core.stdin.flush()
+    lost = json.loads(core.stdout.readline())["keyLost"]
+    core.stdin.close()
+    said = core.stderr.read() + (folder / "pacha.log").read_text(encoding="utf-8")
+    core.wait(timeout=STOP_SECONDS)
+    core.stdout.close()
+    core.stderr.close()
+    # The store keeps the key as hexadecimal text, and no output of the core may show it (QA-0).
+    kept = json.loads(keyring_file(folder).read_text(encoding="utf-8")).values()
+    assert not any(secret in said for secret in kept)
+    return bool(lost)
+
+
+def test_the_core_tells_the_window_once_that_the_files_lost_their_key(tmp_path: Path) -> None:
+    folder = tmp_path / "pacha-data"
+    first = _reported_loss(folder)
+    keyring_file(folder).unlink()
+
+    after_the_loss = [_reported_loss(folder), _reported_loss(folder)]
+
+    assert not first
+    assert after_the_loss == [True, False]
+
+
+def test_the_core_does_not_start_while_the_secure_store_refuses(tmp_path: Path) -> None:
+    folder = tmp_path / "pacha-data"
+    core = _start(folder, PYTHON_KEYRING_BACKEND="keyring.backends.fail.Keyring")
+
+    said, errors = core.communicate(f"{THE_KEY}\n", timeout=STOP_SECONDS)
+
+    assert core.returncode == 3
+    assert not said
+    assert "the secure store refused to keep the key" in errors
+    assert "Traceback" not in errors
+    assert [path.name for path in folder.iterdir()] == ["pacha.log"]
+    assert "the core did not start: the secure store refused" in (folder / "pacha.log").read_text()
 
 
 @pytest.mark.parametrize("given", ["", "short-key\n"])

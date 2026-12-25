@@ -25,10 +25,13 @@ from pathlib import Path
 from typing import Final
 
 import pytest
+from sqlcipher3 import dbapi2 as sqlcipher
 
 from pacha.desktop_shell.releases import RECORD_FILE
 from pacha.media import tables as media
 from pacha.shared_kernel.files import Module, own_file_path
+from pacha.shared_kernel.own_lock import open_file
+from tests.support.core_lock import core_files_unlocked
 from tests.support.module_files import ModuleFiles
 from tests.support.releases import InventedReleaseKey, release
 
@@ -283,18 +286,32 @@ def _leave_the_download(
 def _seed_the_data(installed: _Installed) -> None:
     """Give the data folder invented rows: the computer's key, and a row of a file to rebuild."""
     installed.core.mkdir(parents=True, exist_ok=True)
-    files = ModuleFiles(installed.core)
-    files.arrange(Module.SYNCHRONISATION, "computer_key", _KEY_ROW)
-    files.arrange(Module.MEDIA, "brought_photo", {"id": "invented-photo"})
+    with core_files_unlocked(installed.core):
+        files = ModuleFiles(installed.core)
+        files.arrange(Module.SYNCHRONISATION, "computer_key", _KEY_ROW)
+        files.arrange(Module.MEDIA, "brought_photo", {"id": "invented-photo"})
     # A file of an older version stands for a module whose tables changed in the new version.
-    with closing(sqlite3.connect(own_file_path(installed.core, Module.MEDIA))) as connection:
+    with _opened(installed, Module.MEDIA) as connection:
         connection.execute(f"PRAGMA user_version = {media.TABLES.version - 1}")
         connection.commit()
 
 
+@contextmanager
+def _opened(installed: _Installed, module: Module) -> Iterator[sqlite3.Connection]:
+    """Open a module's file with the key that the installed core keeps for its data folder.
+
+    The connection may write, since the core ended without a checkpoint and a read recovers the
+    log.
+    """
+    with (
+        core_files_unlocked(installed.core),
+        closing(open_file(own_file_path(installed.core, module))) as connection,
+    ):
+        yield connection
+
+
 def _rows(installed: _Installed, module: Module, table: str) -> list[tuple[object, ...]]:
-    # A plain connection, since the core ended without a checkpoint and a read recovers the log.
-    with closing(sqlite3.connect(own_file_path(installed.core, module))) as connection:
+    with _opened(installed, module) as connection:
         query = f'SELECT * FROM "{table}"'  # noqa: S608  # The test names the table.
         return connection.execute(query).fetchall()
 
@@ -303,13 +320,13 @@ def _media_file_is_current(installed: _Installed) -> bool:
     """Tell whether the media file carries the tables of the running version."""
     try:
         return _user_version(installed, Module.MEDIA) == media.TABLES.version
-    except sqlite3.OperationalError:
+    except sqlcipher.OperationalError:
         # The core holds its write lock while it rebuilds, so a read may have to try again.
         return False
 
 
 def _user_version(installed: _Installed, module: Module) -> int:
-    with closing(sqlite3.connect(own_file_path(installed.core, module))) as connection:
+    with _opened(installed, module) as connection:
         return int(connection.execute("PRAGMA user_version").fetchone()[0])
 
 

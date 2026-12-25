@@ -15,6 +15,7 @@ from typing import Final
 from pacha.shared_kernel.files import Module, database_digest, quoted
 from pacha.shared_kernel.values import Fingerprint
 from pacha.shared_kernel.views import OwnerFile
+from tests.support.plain_copies import plain_copy
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,10 +134,9 @@ def derived_digest(file: OwnerFile, module: Module) -> Fingerprint:
         sqlite3.OperationalError: When a part of ``OWN_PARTS`` names a table or a column that
             the file lacks, so that a renamed table cannot stay left out in silence.
     """
-    copy = sqlite3.connect(":memory:")
+    with file.reading() as source:
+        copy = plain_copy(source)
     try:
-        with file.reading() as source:
-            source.backup(copy)
         for part in OWN_PARTS:
             if part.module is module:
                 _leave_out(copy, part)

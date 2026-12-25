@@ -21,6 +21,7 @@ from pacha.annotation.tables import open_own_file
 from pacha.shared_kernel.bus import RecordBus
 from pacha.shared_kernel.files import OwnFile, database_digest
 from pacha.shared_kernel.identifiers import RecordId
+from pacha.shared_kernel.own_lock import read_locked
 from pacha.shared_kernel.records import Record, decode_record
 from pacha.synchronisation import records
 from tests.support.annotation import KEY, PartitionWorld
@@ -42,7 +43,7 @@ def _records_of_a_founding(world: FoundingWorld, path: Path) -> list[Record]:
     signer = world.secrets.signer_of(body.computer_key)
     world.outbox.write_file(SHARED, waiting, body.organisation, signer, path)
     # The first line and the last are the file's own; the records lie between them (D-581).
-    return [decode_record(line) for line in path.read_bytes().splitlines()[1:-1]]
+    return [decode_record(line) for line in read_locked(path).splitlines()[1:-1]]
 
 
 class _Computer:

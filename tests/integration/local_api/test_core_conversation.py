@@ -6,7 +6,6 @@ arranges an invented message in its own data folder and erases it at the address
 erase_message_text (S1 of D-1061).
 """
 
-import sqlite3
 import uuid
 from collections.abc import Iterator
 from contextlib import ExitStack, closing, contextmanager
@@ -23,6 +22,7 @@ from pacha.local_api.no_record_file_read import NoRecordFileRead
 from pacha.shared_kernel.enumerations import PersonStatus, Role
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import PersonId
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
 from tests.support.annotation import KEY, SHARED_FOLDER
 from tests.support.clock import FakeClock
@@ -79,7 +79,7 @@ def test_a_coordinator_erases_a_text_through_the_core_and_its_row_keeps_the_mark
             headers=AUTHORIZED,
         )
 
-    with closing(sqlite3.connect(module_files.path(Module.ANNOTATION))) as annotation:
+    with closing(open_file(module_files.path(Module.ANNOTATION))) as annotation:
         row = annotation.execute(
             "SELECT text, erased, author_role FROM message WHERE id = ?", (message,)
         ).fetchone()

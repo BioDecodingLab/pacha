@@ -11,7 +11,6 @@ log and no file (TC-9).
 import json
 import logging
 import shutil
-import sqlite3
 from collections.abc import Iterator, Mapping
 from contextlib import closing
 from dataclasses import dataclass
@@ -30,6 +29,7 @@ from pacha.shared_kernel.dtos import ExistingOrganisation, SharedFolder
 from pacha.shared_kernel.enumerations import FolderState, PlaceKind
 from pacha.shared_kernel.files import Module, own_file_path
 from pacha.shared_kernel.identifiers import StoragePlaceId
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.services import OneFolder
 from pacha.synchronisation.adapters.network_drives import (
     NETWORK_DRIVES_VARIABLE,
@@ -47,6 +47,7 @@ from tests.support.annotation import KEY
 from tests.support.core_founding import world_services
 from tests.support.exchange_world import world_in
 from tests.support.network_drive import FOUNDER_ACCESS, PASSWORD
+from tests.support.plain_copies import contents_in_the_clear
 from tests.support.synchronisation import InMemoryKeyring
 
 _LAUNCH: Final = "a-key-made-by-the-window-at-launch-for-the-drive"
@@ -73,7 +74,7 @@ def _post(client: TestClient, operation: str, body: Mapping[str, object]) -> obj
 
 def _one(data: Path, query: str) -> str:
     path = own_file_path(data, Module.SYNCHRONISATION)
-    with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as connection:
+    with closing(open_file(path, read_only=True)) as connection:
         rows = connection.execute(query).fetchall()
     return str(rows[0][0]) if rows else ""
 
@@ -174,5 +175,9 @@ def test_a_founder_founds_on_a_network_drive_and_another_computer_reads_the_foun
 
 
 def _files_holding(text: bytes, *folders: Path) -> list[Path]:
-    paths = (path for folder in folders for path in folder.rglob("*"))
-    return [path for path in paths if path.is_file() and text in path.read_bytes()]
+    return [
+        path
+        for folder in folders
+        for path, content in contents_in_the_clear(folder).items()
+        if text in content
+    ]

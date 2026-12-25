@@ -14,7 +14,6 @@ import dataclasses
 import datetime as dt
 import hashlib
 import json
-import sqlite3
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import closing
@@ -38,6 +37,7 @@ from pacha.shared_kernel.enumerations import EvidenceLevel, Role, SamplingDesign
 from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.files import Module, OwnFile, database_digest, to_column
 from pacha.shared_kernel.identifiers import PersonId, SurveyId
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import Interval, PersonReading
 from pacha.shared_kernel.views import (
@@ -52,7 +52,6 @@ from pacha.synchronisation import records
 from tests.support.bus import arrival
 from tests.support.clock import START
 from tests.support.export_fakes import export_ports, plain_request
-from tests.support.fixtures import extensions_folder
 from tests.support.founding import SHARED, FoundingWorld, waiting_records
 from tests.support.module_files import ModuleFiles
 from tests.support.people import founded_world
@@ -158,13 +157,13 @@ def arrange_season_folder(folder: Path) -> ModuleFiles:
     """Make a data folder that holds all that a core reads to export a season.
 
     Args:
-        folder: The data folder, which the call creates.
+        folder: The data folder, which the call creates when it is missing.
 
     Returns:
         The folder's module files: an organisation, its coordinator, the season of
         publication_season.py, a consensus rule in force and some accepted record files.
     """
-    folder.mkdir()
+    folder.mkdir(parents=True, exist_ok=True)
     files = ModuleFiles(folder)
     files.arrange_coordinator(str(ORGANISATION), SEASON_COORDINATOR, START)
     arrange_season(files)
@@ -293,7 +292,6 @@ class PublicationWorld:  # pylint: disable=too-many-instance-attributes  # One p
                     files=AnalysisFiles(
                         folder,
                         [Module.FIELD_REGISTER, Module.MEDIA, Module.ANNOTATION],
-                        extensions_folder(),
                     ),
                     staging=staging,
                     destination=written,
@@ -393,7 +391,7 @@ class PublicationWorld:  # pylint: disable=too-many-instance-attributes  # One p
         """
         sets = ", ".join(f'"{name}" = ?' for name in columns)
         values = [to_column(value) for value in columns.values()]
-        with closing(sqlite3.connect(self.files.path(module))) as connection:
+        with closing(open_file(self.files.path(module))) as connection:
             # The table and the column names are the test's own literals; the values bind below.
             sql = f'UPDATE "{table}" SET {sets} WHERE "id" = ?'  # noqa: S608  # nosec B608  # Fixed names only.
             connection.execute(sql, (*values, str(identifier)))
@@ -424,23 +422,17 @@ class PublicationWorld:  # pylint: disable=too-many-instance-attributes  # One p
         )
         return bool(found)
 
-    def analysis_files(self, extensions: Path) -> AnalysisFiles:
-        """Name the files that an export reads, which DuckDB opens read-only (D-1050).
-
-        Args:
-            extensions: The folder that holds DuckDB's sqlite extension.
+    def analysis_files(self) -> AnalysisFiles:
+        """Name the files that an export reads, which it copies into DuckDB's memory (D-1050).
 
         Returns:
             The files of the Field register, Media and Annotation.
         """
         modules = [Module.FIELD_REGISTER, Module.MEDIA, Module.ANNOTATION]
-        return AnalysisFiles(self.files.folder, modules, extensions)
+        return AnalysisFiles(self.files.folder, modules)
 
-    def season_package(self, extensions: Path) -> PackageSources:
+    def season_package(self) -> PackageSources:
         """Read the one package that the season's survey reaches, as an export reads it.
-
-        Args:
-            extensions: The folder that holds DuckDB's sqlite extension.
 
         Returns:
             The rows of the package, which the season's survey gives under one sampling design.
@@ -450,7 +442,7 @@ class PublicationWorld:  # pylint: disable=too-many-instance-attributes  # One p
         )
         designs = self.deployments().sampling_designs_of(scope)
         ((_, package),) = read_packages(
-            self.analysis_files(extensions),
+            self.analysis_files(),
             scope,
             designs,
             level=EvidenceLevel.FINAL_FIELDS,

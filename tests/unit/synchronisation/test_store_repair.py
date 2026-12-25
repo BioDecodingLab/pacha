@@ -12,7 +12,6 @@ once the predecessor arrives (UC-10 E14.2, D-581).
 
 import datetime as dt
 import json
-import sqlite3
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
@@ -26,6 +25,7 @@ from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.enumerations import SynchronisationTrigger
 from pacha.shared_kernel.files import Module, OwnFile, Tables, prepare_own_file
 from pacha.shared_kernel.identifiers import ComputerKeyId
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.records import Record, encode_record
 from pacha.shared_kernel.values import ArrivalKey, Fingerprint
 from pacha.synchronisation.exchange_store import (
@@ -810,7 +810,7 @@ class _Module:
 
     def __init__(self, folder: Path) -> None:
         tables = Tables(Module.MEDIA, (_TAKEN_TABLE, *SUBSCRIBER_STATEMENTS))
-        self.own = OwnFile.prepare(sqlite3.connect(folder / "module.sqlite3"), tables)
+        self.own = OwnFile.prepare(open_file(folder / "module.sqlite3"), tables)
         self.handings = 0
         self.subscriber = Subscriber(
             Module.MEDIA, self.own, {"Answer": self}, rebuilt={"taken": EVERY_ROW}, refusals=self

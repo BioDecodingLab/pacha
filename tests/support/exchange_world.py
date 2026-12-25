@@ -13,7 +13,6 @@ folder, so tests run in parallel (D-1119).
 import datetime as dt
 import hashlib
 import shutil
-import sqlite3
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import ExitStack, closing, contextmanager
@@ -34,6 +33,7 @@ from pacha.shared_kernel.enumerations import (
 )
 from pacha.shared_kernel.files import Module, OwnFile, database_digest
 from pacha.shared_kernel.identifiers import ComputerKeyId, OrganisationId, PersonId, TaskId
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.record_files import Ed25519Signer, RecordSigner
 from pacha.shared_kernel.records import Record, encode_record, make_record
 from pacha.shared_kernel.services import (
@@ -960,8 +960,8 @@ def back_up(computer: Computer, folder: Path) -> Path:
     folder.mkdir(parents=True)
     for database in computer.folder.glob("*.sqlite3"):
         with (
-            closing(sqlite3.connect(database)) as source,
-            closing(sqlite3.connect(folder / database.name)) as copy,
+            closing(open_file(database)) as source,
+            closing(open_file(folder / database.name)) as copy,
         ):
             source.backup(copy)
     for local in (computer.folder / "outgoing").glob("*"):

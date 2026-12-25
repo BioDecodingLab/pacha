@@ -5,7 +5,6 @@ through the real, read-only view. Both are off for an organisation that no coord
 anything for.
 """
 
-import sqlite3
 from contextlib import closing
 from pathlib import Path
 from typing import Final
@@ -14,6 +13,7 @@ import pytest
 
 from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.files import Module
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.views import OrganisationView
 from tests.support.module_files import ModuleFiles
 from tests.support.publication import PublicationWorld
@@ -27,7 +27,7 @@ _STATEMENTS: Final = {
 def _set(world: PublicationWorld, column: str, value: int) -> None:
     """Set one choice in the organisation's row, as the arrival of a signed choice would."""
     path = world.files.path(Module.SYNCHRONISATION)
-    with closing(sqlite3.connect(path)) as connection:
+    with closing(open_file(path)) as connection:
         connection.execute(_STATEMENTS[column], (value,))
         connection.commit()
 

@@ -6,7 +6,6 @@ write them and read the register's file back through SQLite.
 """
 
 import datetime as dt
-import sqlite3
 from contextlib import closing
 from typing import Final
 
@@ -20,6 +19,7 @@ from pacha.local_api.no_record_file_read import NoRecordFileRead
 from pacha.shared_kernel.enumerations import FileState, Role
 from pacha.shared_kernel.files import Module, to_column
 from pacha.shared_kernel.identifiers import OrganisationId, PersonId
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.services import OneFolder
 from tests.support.annotation import KEY, SHARED_FOLDER, fresh_id
 from tests.support.clock import START, FakeClock
@@ -54,7 +54,7 @@ def _arrange(module_files: ModuleFiles, *days_in_bin: int) -> list[str]:
 
 
 def _notes(module_files: ModuleFiles) -> dict[str, tuple[str, str | None, str | None]]:
-    with closing(sqlite3.connect(module_files.path(Module.FIELD_REGISTER))) as register:
+    with closing(open_file(module_files.path(Module.FIELD_REGISTER))) as register:
         rows = register.execute(
             "SELECT id, file_state, file_state_since, text FROM kept_answer"
         ).fetchall()

@@ -18,6 +18,7 @@ from pacha.shared_kernel.bus import RecordBus
 from pacha.shared_kernel.enumerations import StorageKind
 from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.identifiers import PersonId
+from pacha.shared_kernel.own_lock import read_locked
 from pacha.shared_kernel.records import Record, decode_record
 from pacha.synchronisation import records
 from pacha.synchronisation.adapters.rclone import (
@@ -49,7 +50,7 @@ def _write_the_record_file(world: FoundingWorld, path: Path) -> tuple[bytes, rec
     )
     signer = world.secrets.signer_of(founding.computer_key)
     world.outbox.write_file(SHARED, waiting, founding.organisation, signer, path)
-    return path.read_bytes(), founding
+    return read_locked(path), founding
 
 
 def _rows_of(own: OwnFile, table: str) -> list[tuple[object, ...]]:

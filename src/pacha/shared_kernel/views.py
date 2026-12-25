@@ -30,10 +30,9 @@ from pathlib import Path, PurePosixPath
 from typing import Final, cast
 from uuid import UUID
 
-import duckdb
-
 from pacha.shared_kernel import dtos
 from pacha.shared_kernel.bus import ArrivedRecords
+from pacha.shared_kernel.copied_tables import CopiedTables, copying_tables
 from pacha.shared_kernel.dtos import (
     AgreementScope,
     AnalysisFilters,
@@ -158,6 +157,7 @@ from pacha.shared_kernel.identifiers import (
     VisitId,
 )
 from pacha.shared_kernel.model_results import RunSettings
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.package_lines import FIRST_VERSION, PublishedFacts, next_number
 from pacha.shared_kernel.paths import inside
 from pacha.shared_kernel.periods import card_days, period_window
@@ -221,13 +221,6 @@ _NEVER_COMES: Final = frozenset({FileState.LOST, FileState.ERASED, FileState.IN_
 _BYTES_PER_MEGABYTE: Final = 1_000_000
 """The bytes in a megabyte, the unit that Models and datasets gives the size of weights in."""
 
-# DuckDB loads its sqlite extension from the folder that PACHA ships, and never downloads one
-# while PACHA runs, since PACHA loads no outside code at run time (C17 of D-1066).
-_DUCKDB_SETTINGS: Final[dict[str, str | bool]] = {
-    "autoinstall_known_extensions": False,
-    "autoload_known_extensions": True,
-}
-
 _ACCEPTED_FILE: Final = "accepted"
 """The text of Synchronisation's file state for a file that passed the arrival check (D-581)."""
 _WAITING_FILE: Final = ("waiting for stamps", "waiting for key", "waiting for act")
@@ -245,9 +238,9 @@ _FOLDER_NAMES: Final[Mapping[FolderKind, str]] = {
 class OwnerFile:
     """The SQLite file of the module that owns a view's data, which the view only reads.
 
-    Each read opens the file as a ``mode=ro`` URI, so SQLite refuses any write through it, and
-    closes it at the end of the read, so no reader keeps a snapshot open while the owner writes
-    (D-1057, D-1038). The owner keeps the file in WAL mode, so a read never waits for a write.
+    Each read opens the file read-only, so SQLite refuses any write through it, and closes it at
+    the end of the read, so no reader keeps a snapshot open while the owner writes (D-1057,
+    D-1038). The owner keeps the file in WAL mode, so a read never waits for a write.
     """
 
     def __init__(self, path: Path, *, held: sqlite3.Connection | None = None) -> None:
@@ -293,8 +286,7 @@ class OwnerFile:
             # The block of ``held_open`` closes it, after the last read.
             yield self._held
             return
-        # A URI escapes the characters that a plain path may hold, such as «?» and «#».
-        connection = sqlite3.connect(f"{self._path.as_uri()}?mode=ro", uri=True)
+        connection = open_file(self._path, read_only=True)
         try:
             yield connection
         finally:
@@ -468,20 +460,18 @@ class ReadOnlyView:
 class AnalysisFiles:
     """Several modules' SQLite files, which Publication and analysis reads together with DuckDB.
 
-    Publication and analysis runs its transaction scripts over DuckDB (D-1050). DuckDB opens the
-    first file read-only and attaches each other file read-only under its module's name, so one
-    query joins them, as in ``media.sequence`` joined with ``field_register.deployment``.
+    Publication and analysis runs its transaction scripts over DuckDB (D-1050), which cannot read
+    a file under PACHA's own lock (D-880). Each session therefore copies what its queries read
+    into DuckDB's memory, under the module's name, so one query joins the tables of two modules,
+    as in ``media.sequence`` joined with ``field_register.deployment``.
     """
 
-    def __init__(
-        self, folder: Path, modules: collections.abc.Sequence[Module], extensions: Path
-    ) -> None:
-        """Name the files to read and the folder of DuckDB's extensions.
+    def __init__(self, folder: Path, modules: collections.abc.Sequence[Module]) -> None:
+        """Name the files to read.
 
         Args:
             folder: PACHA's data folder, which holds one file per module.
             modules: The modules whose files a query reads, one at least.
-            extensions: The folder that holds DuckDB's sqlite extension for this DuckDB.
 
         Raises:
             ValueError: When no module is named.
@@ -492,30 +482,16 @@ class AnalysisFiles:
         self._files: Mapping[Module, Path] = {
             module: own_file_path(folder, module).resolve() for module in modules
         }
-        self._extensions = extensions
 
     @contextmanager
-    def reading(self) -> Iterator[duckdb.DuckDBPyConnection]:
+    def reading(self) -> Iterator[CopiedTables]:
         """Open every file read-only for the length of a with block.
 
         Yields:
-            A DuckDB connection in which each file is a database named after its module.
+            A session in which each module's tables carry the module's name.
         """
-        (_, path), *others = self._files.items()
-        settings: dict[str, str | bool | int | float | list[str]] = {
-            **_DUCKDB_SETTINGS,
-            "extension_directory": str(self._extensions),
-        }
-        connection = duckdb.connect(str(path), read_only=True, config=settings)
-        try:
-            # DuckDB names the first database after its file, whose name is the module's own.
-            for module, other in others:
-                escaped = str(other).replace("'", "''")
-                # ATTACH takes no parameter; the path is escaped and the name is an enumeration's.
-                connection.execute(f"ATTACH '{escaped}' AS {module} (TYPE sqlite, READ_ONLY)")
-            yield connection
-        finally:
-            connection.close()
+        with copying_tables(self._files) as session:
+            yield session
 
     def rows(
         self, query: str, parameters: collections.abc.Sequence[ColumnValue] = ()
@@ -529,8 +505,8 @@ class AnalysisFiles:
         Returns:
             The rows, each a tuple of values as DuckDB reads them.
         """
-        with self.reading() as connection:
-            rows: list[tuple[object, ...]] = connection.execute(query, parameters).fetchall()
+        with self.reading() as session:
+            rows: list[tuple[object, ...]] = session.execute(query, parameters).fetchall()
         return rows
 
 

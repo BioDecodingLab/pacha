@@ -6,12 +6,12 @@ in its own folder, over the real SQLite file of Models and datasets and a fake w
 
 import dataclasses
 import json
-import sqlite3
 import uuid
 from collections import defaultdict
 from pathlib import Path
 
 import pytest
+from sqlcipher3 import dbapi2 as sqlcipher
 
 from pacha.desktop_shell.work import ShellTaskProgress
 from pacha.models.errors import InferenceRunNotCancellable
@@ -58,7 +58,7 @@ from tests.support.models import ModelsWorld as VersionsWorld
 def _refuse(*_: object) -> None:
     """Fail as a write to a full disk."""
     message = "database or disk is full"
-    raise sqlite3.OperationalError(message)
+    raise sqlcipher.OperationalError(message)
 
 
 def _regroup(
@@ -229,7 +229,7 @@ def test_a_restart_that_a_full_disk_refuses_leaves_the_run_at_work_and_comes_at_
 
         with monkeypatch.context() as disk:
             disk.setattr(world.outbox, "append", refuse_a_new_run)
-            with pytest.raises(sqlite3.OperationalError):
+            with pytest.raises(sqlcipher.OperationalError):
                 world.classifications.start_owed()
         assert [run.state for run in _runs(world).values()] == [InferenceRunState.RUNNING]
         assert not world.fake_worker.stopped
@@ -252,7 +252,7 @@ def test_a_restart_whose_row_the_file_refuses_is_the_one_run_over_the_new_sequen
         new, records = _regroup(world, card, card.sequences[0])
         world.outbox.append(*records)
 
-        with locked(world.own), pytest.raises(sqlite3.OperationalError):
+        with locked(world.own), pytest.raises(sqlcipher.OperationalError):
             world.classifications.start_owed()
         world.classifications.start_owed()
 
@@ -278,7 +278,7 @@ def test_two_runs_that_a_regrouping_joins_start_one_again_while_the_file_refuses
         new, records = _regroup(world, both, cards[0].sequences[0], cards[1].sequences[0])
         world.outbox.append(*records)
 
-        with locked(world.own), pytest.raises(sqlite3.OperationalError):
+        with locked(world.own), pytest.raises(sqlcipher.OperationalError):
             world.classifications.start_owed()
 
         assert len([run for run in _runs(world).values() if new in run.sent_sequences]) == 1

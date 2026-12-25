@@ -126,7 +126,7 @@ class ExportPorts:  # pylint: disable=too-many-instance-attributes  # One per ou
 
     Attributes:
         files: The files of the Field register, Media and Annotation, and Models and datasets for
-            the level «models only», which DuckDB reads together and read-only (D-1050, D-1057).
+            the level «models only», which DuckDB reads together and never writes (D-1050, D-1057).
         deployments: The Field register's view of deployments, which groups the surveys of a
             scope by sampling design (D-766).
         fields: Annotation's view of observation fields, which names the fields that a package

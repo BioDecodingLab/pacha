@@ -8,7 +8,6 @@ still importing, and none of its files leaves the computer.
 """
 
 import hashlib
-import sqlite3
 import uuid
 from contextlib import closing
 from pathlib import Path
@@ -19,6 +18,7 @@ from pacha.media.adapters import MEDIA_STORE_FOLDER
 from pacha.shared_kernel.enumerations import FileState
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import CardId, MediaId, PersonId
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.views import (
     CARD_FILES,
     FINISHED_CARDS,
@@ -165,7 +165,7 @@ def test_each_query_reads_the_named_cards_through_the_index_by_card(
     path = files.path(Module.MEDIA)
     parameters = ("[]",) if query == FINISHED_CARDS else ("[]", "", "")
 
-    with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as connection:
+    with closing(open_file(path, read_only=True)) as connection:
         plan = connection.execute(f"EXPLAIN QUERY PLAN {query}", parameters).fetchall()
 
     # A scan of every medium would cost each exchange the whole history of the person's

@@ -8,7 +8,6 @@ of the retry in E6 do.
 """
 
 import re
-import sqlite3
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import closing
@@ -32,6 +31,7 @@ from pacha.shared_kernel.enumerations import (
 )
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import SurveyId
+from pacha.shared_kernel.own_lock import open_file
 from tests.acceptance.steps.scenario import PENDING, Step
 from tests.scenario_bindings.publication.uc_11_world import ExportWorld
 from tests.support.export_scope import PERSON_TRACK, WEST
@@ -211,7 +211,7 @@ E1_THEN = _table(
 def _organisation_allowed_people_files(world: ExportWorld, found: re.Match[str]) -> None:
     del found
     path = world.files.path(Module.SYNCHRONISATION)
-    with closing(sqlite3.connect(path)) as connection:
+    with closing(open_file(path)) as connection:
         connection.execute('UPDATE "organisation" SET "includes_people_media" = 1')
         connection.commit()
 

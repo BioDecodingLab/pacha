@@ -18,6 +18,7 @@ from pacha.desktop_shell.work import ShellWork
 from pacha.shared_kernel.enumerations import TaskKind
 from pacha.shared_kernel.identifiers import PersonId
 from tests.support.clock import FakeClock
+from tests.support.core_lock import core_files_unlocked
 
 _PHOTOS: Final = 400
 _COPIED: Final = 211
@@ -49,7 +50,9 @@ def main(arguments: Sequence[str]) -> int:
     if len(arguments) != _ARGUMENTS:
         sys.stderr.write("usage: python -m tests.support.interrupted_import <folder> <person>\n")
         return _USAGE_ERROR
-    leave_an_import_under_way(Path(arguments[1]), PersonId(uuid.UUID(arguments[2])))
+    data_folder = Path(arguments[1])
+    with core_files_unlocked(data_folder):
+        leave_an_import_under_way(data_folder, PersonId(uuid.UUID(arguments[2])))
     return 0
 
 

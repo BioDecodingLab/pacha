@@ -19,7 +19,7 @@ The following table defines each term this page relies on:
 
 | Term | Definition | Example |
 |---|---|---|
-| DuckDB | The embedded database over which Publication and analysis runs its queries; it runs each query on its own threads ([D-1050](../decisions.md#technology-of-the-modules), [D-1055](../decisions.md#technology-of-the-modules)). | An export queries the other modules' files through DuckDB. |
+| DuckDB | The embedded database over which Publication and analysis runs its queries; it runs each query on its own threads ([D-1050](../decisions.md#technology-of-the-modules), [D-1055](../decisions.md#technology-of-the-modules)). | An export joins copies of the other modules' rows in DuckDB. |
 | process | One running program of PACHA: the Electron window, the Python core or the models worker ([D-1049](../decisions.md#technology-of-the-modules)). | The core is one process. |
 | background work | The long operations PACHA runs on a person's computer while the person does something else, such as an import, an inference, a dataset or an export (glossary). | A long export runs as background work. |
 | local API | The interface through which the window calls the Python core on the same computer ([D-1049](../decisions.md#technology-of-the-modules)). | The window starts an export through the local API. |
@@ -50,7 +50,7 @@ flowchart LR
 
 ## Governance
 
-The measurement log of the first week holds the evidence for the fallback ([D-1046](../decisions.md#technology-of-the-modules)). The memory limit keeps PACHA within TC-4. The project lead may reopen the decision.
+The measurement log of the first week holds the evidence for the fallback ([D-1046](../decisions.md#technology-of-the-modules)). The memory limit keeps PACHA within TC-4, and [ADR-0045](0045-lock-the-local-files-with-sqlcipher.md) sets it at 2 GiB for each session. The project lead may reopen the decision.
 
 ## Notes
 

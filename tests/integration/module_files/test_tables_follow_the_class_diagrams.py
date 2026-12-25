@@ -6,7 +6,6 @@ diagrams: one table per entity class, with an ``id`` and one column per attribut
 where the rules of tools/module_tables/rules.py place it (D-1057).
 """
 
-import sqlite3
 from contextlib import closing
 from pathlib import Path
 
@@ -16,6 +15,7 @@ import pytest
 from pacha.media.tables import CardRow
 from pacha.shared_kernel.bus import SUBSCRIBER_TABLES
 from pacha.shared_kernel.files import Module, OwnFile, OwnRows, TablesOutcome
+from pacha.shared_kernel.own_lock import open_file
 from tests.support.module_files import OPENERS, TABLES, ModuleFiles
 from tools.module_tables.additions import ADDITIONS, KEPT_FOR_COORDINATORS
 from tools.module_tables.design import EXTRACT, LinkKind, ModuleDesign, from_json, snake
@@ -26,7 +26,7 @@ type Columns = dict[str, tuple[str, bool]]
 
 
 def _schema(path: Path) -> dict[str, Columns]:
-    with closing(sqlite3.connect(path)) as connection:
+    with closing(open_file(path)) as connection:
         names = [
             name
             for (name,) in connection.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")
@@ -113,7 +113,7 @@ def test_a_file_opens_in_wal_mode_and_keeps_its_rows_at_its_second_opening(
     with opener(module_files.folder) as second:
         current = second.outcome
 
-    with closing(sqlite3.connect(module_files.path(module))) as connection:
+    with closing(open_file(module_files.path(module))) as connection:
         assert connection.execute("PRAGMA journal_mode").fetchone() == ("wal",)
         assert connection.execute("PRAGMA user_version").fetchone() == (TABLES[module].version,)
     assert (created, current) == (TablesOutcome.CREATED, TablesOutcome.CURRENT)

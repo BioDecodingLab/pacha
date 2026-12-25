@@ -7,7 +7,6 @@ time (QA-5, threat LA-3); an act inside her roles reaches its module.
 """
 
 import logging
-import sqlite3
 from collections.abc import Iterable, Iterator
 from contextlib import closing
 from dataclasses import dataclass, field
@@ -51,6 +50,7 @@ from pacha.shared_kernel.identifiers import (
     PersonId,
     StationId,
 )
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
 from pacha.shared_kernel.values import ArrivalKey
 from pacha.shared_kernel.views import PeopleView
@@ -257,7 +257,7 @@ def test_an_annotation_act_hands_its_record_to_the_core_s_outbox_and_annotation(
 
     with RecordOutbox(module_files.folder / OUTBOX_FILE, folders) as outbox:
         waiting = [(record.type, record.key) for record in outbox.records_for(SHARED_FOLDER)]
-    with closing(sqlite3.connect(module_files.path(Module.ANNOTATION))) as annotation:
+    with closing(open_file(module_files.path(Module.ANNOTATION))) as annotation:
         removed = annotation.execute("SELECT removed FROM removal_record").fetchall()
     # The author's own computer shows the act at once: her lock ends in Annotation's file.
     assert response.status_code == 204, response.text
@@ -287,7 +287,7 @@ def test_a_media_act_hands_its_record_to_the_core_s_outbox_and_media(
 
     with RecordOutbox(module_files.folder / OUTBOX_FILE, folders) as outbox:
         waiting = [(record.type, record.key) for record in outbox.records_for(SHARED_FOLDER)]
-    with closing(sqlite3.connect(module_files.path(Module.MEDIA))) as media:
+    with closing(open_file(module_files.path(Module.MEDIA))) as media:
         mapped = media.execute("SELECT folder_name, station FROM folder_mapping").fetchall()
     # Media's act runs on the kernel's clock and key, and its record reaches Media's own file
     # through the bus as soon as the outbox holds it (D-577, D-1056).
@@ -364,7 +364,7 @@ def test_a_card_import_lists_its_task_in_the_shell_s_file_before_it_reads_the_vi
             headers=HEADERS,
         )
 
-    with closing(sqlite3.connect(module_files.path(Module.DESKTOP_SHELL))) as shell:
+    with closing(open_file(module_files.path(Module.DESKTOP_SHELL))) as shell:
         listed = shell.execute("SELECT kind, person FROM background_task").fetchall()
     # The task joins the shell's list before the card is read, and the Field register's view
     # holds no such visit, so the answer is 404 while the list keeps the task (QA-9, D-1059).
@@ -406,7 +406,7 @@ def test_a_models_act_hands_its_record_to_the_core_s_outbox_and_models(
 
     with RecordOutbox(module_files.folder / OUTBOX_FILE, folders) as outbox:
         waiting = [(record.type, record.key) for record in outbox.records_for(SHARED_FOLDER)]
-    with closing(sqlite3.connect(module_files.path(Module.MODELS))) as models:
+    with closing(open_file(module_files.path(Module.MODELS))) as models:
         removed = models.execute("SELECT model FROM model_removal").fetchall()
     # Models' act runs on the kernel's clock and key, and its record reaches Models' own file
     # through the bus as soon as the outbox holds it (D-577, D-1056).
@@ -542,7 +542,7 @@ def test_a_field_register_act_hands_its_records_to_the_core_s_outbox_and_the_reg
 
     with RecordOutbox(module_files.folder / OUTBOX_FILE, folders) as outbox:
         waiting = [(record.type, record.key) for record in outbox.records_for(SHARED_FOLDER)]
-    with closing(sqlite3.connect(module_files.path(Module.FIELD_REGISTER))) as register:
+    with closing(open_file(module_files.path(Module.FIELD_REGISTER))) as register:
         surveys = register.execute("SELECT name FROM survey").fetchall()
     assert response.status_code == 204
     assert waiting == [("Survey", KEY), ("SurveyForCoordinators", KEY)]

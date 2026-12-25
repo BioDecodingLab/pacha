@@ -11,7 +11,6 @@ The Field register maps its rows with Peewee (D-1050, D-1087), so each table has
 # pylint: disable=duplicate-code  # One generator writes the tables of every module.
 # pylint: disable=too-many-lines  # The generator writes every table of the module here.
 
-import sqlite3
 from pathlib import Path
 from typing import Final
 
@@ -19,12 +18,14 @@ import peewee
 
 from pacha.shared_kernel.files import (
     OWN_FILE_PRAGMAS,
+    LockedDatabase,
     Module,
     OwnFile,
     OwnRows,
     Tables,
     own_file_path,
 )
+from pacha.shared_kernel.own_lock import open_file
 
 TABLES: Final = Tables(
     module=Module.FIELD_REGISTER,
@@ -1184,7 +1185,7 @@ ROWS: Final[tuple[type[peewee.Model], ...]] = (
 def open_own_file(folder: Path) -> OwnRows:
     """Open the module's own file for writing, in WAL mode, with its tables current.
 
-    The tables come first, through Python's sqlite3, so Peewee opens a file whose tables
+    The tables come first, through a plain connection, so Peewee opens a file whose tables
     already carry their version.
 
     Args:
@@ -1195,8 +1196,8 @@ def open_own_file(folder: Path) -> OwnRows:
         to replay the record files (S2 of D-1061).
     """
     path = own_file_path(folder, TABLES.module)
-    with OwnFile.prepare(sqlite3.connect(path), TABLES) as prepared:
+    with OwnFile.prepare(open_file(path), TABLES) as prepared:
         outcome = prepared.outcome
-    database = peewee.SqliteDatabase(str(path), pragmas=dict(OWN_FILE_PRAGMAS))
+    database = LockedDatabase(str(path), pragmas=dict(OWN_FILE_PRAGMAS))
     database.connect()
     return OwnRows(database, ROWS, outcome)

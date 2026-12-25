@@ -22,11 +22,11 @@ pytestmark = pytest.mark.usefixtures("offline")
 
 
 @pytest.fixture
-def season(tmp_path: Path, duckdb_extensions: Path) -> Iterator[PackageSources]:
+def season(tmp_path: Path) -> Iterator[PackageSources]:
     """The sources of the one package that the invented season's survey reaches."""
     with PublicationWorld.open(tmp_path / "data") as world:
         world.season()
-        package = world.season_package(duckdb_extensions)
+        package = world.season_package()
         yield package
 
 

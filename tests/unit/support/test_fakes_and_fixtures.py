@@ -8,17 +8,20 @@ import datetime as dt
 import os
 import random
 import socket
-import sqlite3
 from contextlib import closing
 from pathlib import Path
 from uuid import uuid4
 
+import keyring
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
+from keyring import core as keyring_core
 
 from pacha.shared_kernel.identifiers import PersonId
+from pacha.shared_kernel.own_lock import DataFolderId, FileKey, open_file
 from pacha.shared_kernel.services import MarkedTime, TimeMark
+from pacha.synchronisation.adapters.key_store import KeyringSecretStore
 from pacha.synchronisation.domain import ComputerKey, SpareKey
 from tests.support.clock import START, FakeClock
 from tests.support.fixtures import DATA_FOLDER_VARIABLE, SqliteFileMaker
@@ -154,13 +157,23 @@ def test_the_data_folder_is_empty_inside_the_test_folder_and_named_by_the_variab
 def test_each_sqlite_file_starts_empty_and_in_wal_mode(sqlite_file: SqliteFileMaker) -> None:
     path = sqlite_file("media")
 
-    with closing(sqlite3.connect(path)) as connection:
+    with closing(open_file(path)) as connection:
         mode = connection.execute("PRAGMA journal_mode").fetchone()
         tables = connection.execute("SELECT name FROM sqlite_master").fetchall()
 
     assert path.name == "media.sqlite3"
     assert mode == ("wal",)
     assert tables == []
+
+
+def test_each_test_has_a_secure_store_of_its_own_that_keeps_a_key() -> None:
+    folder, key = DataFolderId(uuid4()), FileKey.random()
+
+    KeyringSecretStore().keep_folder_key(folder, key)
+
+    assert KeyringSecretStore().folder_key_of(folder) == key
+    # keyring's own choice is one backend for the whole process, which the tests would share.
+    assert keyring.get_keyring() is not keyring_core.get_keyring()
 
 
 def test_the_loopback_socket_holds_a_port_that_the_system_chose(

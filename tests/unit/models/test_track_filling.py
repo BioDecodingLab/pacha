@@ -7,12 +7,12 @@ the results that the real worker would send (C12 of D-1066).
 import dataclasses
 import datetime as dt
 import logging
-import sqlite3
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from sqlcipher3 import dbapi2 as sqlcipher
 
 from pacha.models.following import TrackFilling
 from pacha.models.worker_messages import Ended, Filled, JobKind, JobOutcome, JobSheet
@@ -188,7 +188,7 @@ def test_an_order_whose_mark_the_file_refuses_sends_one_job(world: ModelsWorld) 
     sequence.place(1)
     with locked(world.own):
         for _ in range(3):
-            with pytest.raises(sqlite3.OperationalError):
+            with pytest.raises(sqlcipher.OperationalError):
                 filling.start_owed()
     (sheet,) = world.worker.submitted
     before = len(world.outbox.waiting.made)
@@ -207,7 +207,7 @@ def test_an_order_that_is_owed_again_runs_although_its_first_mark_was_refused(
     sequence = _Sequence(world)
     filling = line(world)
     first = sequence.place(1)
-    with locked(world.own), pytest.raises(sqlite3.OperationalError):
+    with locked(world.own), pytest.raises(sqlcipher.OperationalError):
         filling.start_owed()
     second = sequence.place(2)
     _deliver(filling, _answer(world.worker.submitted[0], [0, 2]))

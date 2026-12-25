@@ -10,7 +10,6 @@ import base64
 import datetime as dt
 import hashlib
 import json
-import sqlite3
 import uuid
 from collections.abc import Iterator, Mapping
 from contextlib import closing, contextmanager
@@ -39,6 +38,7 @@ from pacha.shared_kernel.identifiers import (
     OrganisationId,
     PersonId,
 )
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.record_files import computer_key_of
 from pacha.shared_kernel.records import decode_record, encode_record, make_record
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
@@ -298,7 +298,7 @@ class ExpertsLaptop:  # pylint: disable=too-many-instance-attributes  # One hand
             observation_field: The deleted field.
         """
         path = ModuleFiles(self.folder).path(Module.ANNOTATION)
-        with closing(sqlite3.connect(path)) as connection:
+        with closing(open_file(path)) as connection:
             connection.execute(
                 "DELETE FROM observation_field WHERE id = ?", (str(observation_field),)
             )

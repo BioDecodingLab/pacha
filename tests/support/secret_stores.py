@@ -11,6 +11,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from pacha.field_register.ports import SecretStore as ClientSecretStore
 from pacha.shared_kernel.identifiers import ClientId, ComputerKeyId, StorageAccountId
+from pacha.shared_kernel.own_lock import DataFolderId, FileKey
 from pacha.shared_kernel.record_files import Ed25519Signer, RecordSigner
 from pacha.synchronisation.domain import ComputerKey, SpareKey
 from pacha.synchronisation.ports import SecretStore as ComputerKeySecretStore
@@ -30,6 +31,7 @@ class FakeComputerKeyStore(ComputerKeySecretStore):
         client_secrets: The secret of each storage client, under the client's identifier.
         account_of_login: The storage account that PACHA uses under this login; None before the
             first organisation. ``keep_login_account`` sets it, as the adapter does.
+        folder_keys: The key of each data folder's files. A test removes one to lose it (D-880).
     """
 
     keys: dict[ComputerKeyId, ComputerKey] = field(default_factory=dict)
@@ -38,6 +40,7 @@ class FakeComputerKeyStore(ComputerKeySecretStore):
     recovery_codes: dict[ComputerKeyId, str] = field(default_factory=dict)
     client_secrets: dict[ClientId, str] = field(default_factory=dict)
     account_of_login: StorageAccountId | None = None
+    folder_keys: dict[DataFolderId, FileKey] = field(default_factory=dict)
 
     def store_key(self, key: ComputerKey) -> None:
         """Keep a key under its fingerprint, with its private part, as the adapter does.
@@ -134,6 +137,26 @@ class FakeComputerKeyStore(ComputerKeySecretStore):
             message = f"the fake store keeps no key {key}"
             raise SigningKeyMissingError(message)
         return Ed25519Signer(private)
+
+    def keep_folder_key(self, folder: DataFolderId, key: FileKey) -> None:
+        """Keep the key that locks the files of a data folder.
+
+        Args:
+            folder: The data folder.
+            key: The folder's key.
+        """
+        self.folder_keys[folder] = key
+
+    def folder_key_of(self, folder: DataFolderId) -> FileKey | None:
+        """Give the key that locks the files of a data folder.
+
+        Args:
+            folder: The data folder.
+
+        Returns:
+            The key, or None when none is kept.
+        """
+        return self.folder_keys.get(folder)
 
     def forget_private_key(self, key: ComputerKeyId) -> None:
         """Remove the private key kept under a fingerprint, if any.

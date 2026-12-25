@@ -4,9 +4,9 @@ The core refuses every call without the launch key and answers the right key fro
 shell's file (S9 of D-1061). The models worker packed beside the core runs a job sheet, started by
 the command that ``worker_command`` gives for that core (C46 of D-1075). Their folder carries
 FFmpeg under the LGPL, no GPL encoder and no training pack (C49 of D-1075, TC-2), and leaves out
-the module of Pillow that holds a flaw (D-1114). The licences of the LGPL libraries travel beside
-it, and rclone runs beside it (D-263), as does DuckDB's sqlite extension, which the core loads to
-read the modules' files (D-1050). The script sets PACHA_PACKED_CORE; the other test runs leave
+the module of Pillow that holds a flaw (D-1114). The licences of the LGPL libraries and of
+SQLCipher travel beside it, and rclone runs beside it (D-263). It opens the modules' files with
+SQLCipher, which it carries (D-880). The script sets PACHA_PACKED_CORE; the other test runs leave
 these tests out by their marker. The same tests run on Linux, Windows and macOS, wherever a version
 tag builds an installer (D-1104).
 """
@@ -25,8 +25,10 @@ from pathlib import Path
 import pytest
 import requests
 
+from pacha.local_api.data_folder_lock import SET_ASIDE_FOLDER
 from pacha.models.adapters import WorkerProcess, worker_command
 from pacha.models.worker_messages import Detected, JobKind, JobOutcome, JobSheet, RunSettings
+from tests.support.core_lock import core_files_unlocked
 from tests.support.detectors import TINY_INPUT, tiny_detector, uniform_photo
 from tests.support.export_fakes import plain_request
 from tests.support.packed_core import names_gpl_library
@@ -189,34 +191,31 @@ def test_the_licences_of_the_libraries_travel_with_the_core(packed_core: Path) -
 
     ffmpeg = (licences / "FFmpeg.txt").read_text(encoding="utf-8")
     heif = (licences / "pi-heif" / "LICENSES_bundled.txt").read_text(encoding="utf-8")
-    duckdb = (licences / "DuckDB.txt").read_text(encoding="utf-8")
+    sqlcipher = (licences / "SQLCipher.txt").read_text(encoding="utf-8")
 
     assert "GNU Lesser General Public" in ffmpeg
     assert "Name: libheif" in heif
     assert "Name: libde265" in heif
-    assert "Stichting DuckDB Foundation" in duckdb
+    assert "Redistributions in binary form must reproduce the above copyright" in sqlcipher
 
 
-def test_the_packed_core_loads_duckdb_s_sqlite_extension_from_the_installer_s_folder(
+def test_the_packed_core_reads_the_locked_files_that_an_export_joins(
     packed_core: Path, tmp_path: Path
 ) -> None:
-    """Show that the installed core can export: DuckDB reads the files only with the extension.
+    """Show that the installed core can export: it carries SQLCipher and copies into DuckDB.
 
-    The data folder holds no extension, and PACHA never downloads one (C17 of D-1066). The preview
-    of an export therefore answers only when the packed DuckDB loads the extension from the
-    installer's folder, which the test names as the window does (D-1050).
+    The preview of an export answers only when the packed core opens the season's locked files
+    with the key of their data folder and hands their tables to DuckDB (D-880, D-1050).
     """
-    files = arrange_season_folder(tmp_path / "core")
-    variables = {
-        "PACHA_DATA_DIR": str(files.folder),
-        "PACHA_DUCKDB_EXTENSIONS": str(packed_core.parents[1] / "duckdb-extensions"),
-    }
+    folder = tmp_path / "core"
+    with core_files_unlocked(folder):
+        arrange_season_folder(folder)
     body = {
         "coordinator": str(SEASON_COORDINATOR),
         "request": plain_request(tmp_path / "destination").model_dump(mode="json"),
     }
 
-    with _running(packed_core, variables) as core:
+    with _running(packed_core, {"PACHA_DATA_DIR": str(folder)}) as core:
         preview = requests.post(
             f"http://127.0.0.1:{core.port}/publication/get_export_preview",
             json=body,
@@ -226,6 +225,7 @@ def test_the_packed_core_loads_duckdb_s_sqlite_extension_from_the_installer_s_fo
 
     assert preview.status_code == 200
     assert preview.json()["packages"]
+    assert not (folder / SET_ASIDE_FOLDER).exists()
 
 
 def test_the_bundled_rclone_runs_beside_the_core(packed_core: Path) -> None:

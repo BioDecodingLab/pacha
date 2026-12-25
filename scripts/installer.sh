@@ -1,18 +1,17 @@
 #!/usr/bin/env bash
 # Build PACHA's installer for the system that runs this script, and test what it carries: the
-# window, the core, rclone and DuckDB's sqlite extension.
+# window, the core and rclone.
 #
 # Each system builds its own installer, because the packed core runs only on the system and the
 # processor that built it (D-1104): an AppImage on Linux (C48 of D-1075), an installer for the
 # person alone on Windows (C46) and a disk image for Apple silicon on macOS (C47). The
 # steps follow the order of the parts (D-1050, D-263):
-#   1. fetch rclone and FFmpeg's libraries under the LGPL, each pinned by its SHA-256, and DuckDB's
-#      sqlite extension, which DuckDB checks by its signature; on macOS, where no one publishes
-#      those libraries, build them from FFmpeg's pinned source;
+#   1. fetch rclone and FFmpeg's libraries under the LGPL, each pinned by its SHA-256; on macOS,
+#      where no one publishes those libraries, build them from FFmpeg's pinned source;
 #   2. build the core's own environment, without tools or training pack (C49 of D-1075), with
 #      PyAV built from its source against that FFmpeg, since PyAV's wheels link GPL encoders;
-#   3. pack the core with PyInstaller, then the window, the core, rclone and DuckDB's sqlite
-#      extension with electron-builder;
+#   3. pack the core with PyInstaller, then the window, the core and rclone with
+#      electron-builder;
 #   4. check the licences of what the installer carries, install it into a folder of its own,
 #      test the packed core there, and run the smoke journey on the installed PACHA;
 #   5. build two more installers, versions 0.1.0 and 0.1.1, with a throwaway release key, and
@@ -130,11 +129,6 @@ build_ffmpeg() {
 }
 
 run python -m tools.installer_parts rclone "$PARTS" >/dev/null
-# The extension of the locked DuckDB for this system, which the installer carries because PACHA
-# never downloads it while it runs (C17 of D-1066). The folder starts empty, so a run after an
-# upgrade of DuckDB packs no extension of the old version.
-rm -rf "$BUILD/duckdb-extensions"
-run python -m tools.duckdb_extensions "$BUILD/duckdb-extensions" >/dev/null
 if [ "$SYSTEM" = mac ]; then
   build_ffmpeg
 else
@@ -192,10 +186,6 @@ rm -rf "$BUILD/licences"
 mkdir -p "$HEIF_LICENCES"
 licence_file pi-heif licenses/LICENSE.txt >"$HEIF_LICENCES/LICENSE.txt"
 licence_file pi-heif licenses/LICENSES_bundled.txt >"$HEIF_LICENCES/LICENSES_bundled.txt"
-# DuckDB publishes its sqlite extension under the MIT licence of the same authors as DuckDB. The
-# extension is no package that pip-licenses reads, so DuckDB's licence file travels for it (TC-2).
-licence_holds duckdb licenses/LICENSE "$MIT_TEXT"
-licence_file duckdb licenses/LICENSE >"$BUILD/licences/DuckDB.txt"
 
 # electron-builder needs an icon of at least 512 px for every system; the mark has 176 px.
 "$PYTHON" -c 'import sys; from PIL import Image
@@ -230,7 +220,7 @@ window_install
 )
 
 # Install what a person downloads, and test the installed copy. The core's tests read the
-# resources folder, which holds the core, rclone, DuckDB's extension and the licences.
+# resources folder, which holds the core, rclone and the licences.
 case $SYSTEM in
   linux)
     # An AppImage runs where it lies, without an install (C48 of D-1075). Its folder beside it
@@ -276,12 +266,15 @@ fi
 # PyInstaller packs whatever the build environment holds and the core imports, so every package
 # of that environment passes a check, setuptools too, which pip-licenses hides without
 # --with-system. Peewee, the packages under the LGPL and the packing tools have checks of their
-# own below. Peewee names no licence in its metadata, so its licence file must hold MIT.
+# own below. A package that names no licence in its metadata must hold the expected text in its
+# licence file.
 run pip-licenses --python "$(native "$PYTHON")" --from=mixed --with-system \
   --allow-only="$(joined "${SHIPPED_LICENCES[@]}")" \
   --ignore-packages "${UNNAMED_LICENCES[@]}" "${LGPL_PACKAGES[@]}" "${CHOICE_PACKAGES[@]}" \
   "${PACKING_TOOLS[@]}"
-licence_holds peewee licenses/LICENSE "$MIT_TEXT"
+for index in "${!UNNAMED_LICENCES[@]}"; do
+  licence_holds "${UNNAMED_LICENCES[$index]}" licenses/LICENSE "${UNNAMED_TEXTS[$index]}"
+done
 # pi-heif may carry the LGPL because each library that it bundles is under the LGPL, as its own
 # notice lists them; a bundled library under the GPL, such as x265, fails here.
 run pip-licenses --python "$(native "$PYTHON")" --from=mixed --allow-only="$LGPL_LICENCE" \
@@ -317,6 +310,23 @@ SCREEN=()
 if [ "$SYSTEM" = linux ]; then
   SCREEN=(xvfb-run -a -s "-screen 0 1920x1080x24")
 fi
+# Every start of the core asks the system's secure store for the key of its files (D-880), and a
+# build machine may have no such store. keyring reads the name of another store from a file of its
+# own, which also names the folder that holds it, so the packed core takes the tests' store and
+# carries no code of the tests. The script never touches a file that a person wrote there.
+KEYRING_CONFIG=$(run python -c \
+  'from keyring.util.platform_ import config_root; print(config_root().as_posix())')/keyringrc.cfg
+if [ -e "$KEYRING_CONFIG" ]; then
+  echo "$KEYRING_CONFIG exists, and the installer's tests need their own; move yours away." >&2
+  exit 1
+fi
+trap 'rm -f "$KEYRING_CONFIG"' EXIT
+mkdir -p "$(dirname "$KEYRING_CONFIG")"
+cat >"$KEYRING_CONFIG" <<CONFIG
+[backend]
+default-keyring=tests.support.file_keyring.FileKeyring
+keyring-path=$(native "$PWD")
+CONFIG
 PACHA_PACKED_CORE=$(native "$CORE") run pytest -m installer -p no:cacheprovider -p no:randomly \
   tests/integration/installer
 (
@@ -336,7 +346,8 @@ UPDATE=$(folder "$UPDATE")
 run python -m tools.update_test_key "$(native "$UPDATE")"
 cp "$RELEASE_KEY/public-half.txt" "$UPDATE/shipped-public-half.txt"
 cp "$UPDATE/public-half.txt" "$RELEASE_KEY/public-half.txt"
-trap 'cp "$UPDATE/shipped-public-half.txt" "$RELEASE_KEY/public-half.txt"' EXIT
+trap 'rm -f "$KEYRING_CONFIG"
+  cp "$UPDATE/shipped-public-half.txt" "$RELEASE_KEY/public-half.txt"' EXIT
 case $SYSTEM in
   linux) EXTENSION=AppImage ;;
   win) EXTENSION=exe ;;

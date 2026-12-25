@@ -4,7 +4,6 @@ Each test arranges the rows that its read looks at, in the file of the module th
 """
 
 import datetime as dt
-import sqlite3
 import uuid
 from collections.abc import Iterator
 from contextlib import closing
@@ -19,6 +18,7 @@ from pacha.shared_kernel.enumerations import BatchState, MembershipEnd
 from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import FieldValueId, ModelId, ObservationFieldId, RecordId
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.records import Record, Verdict, new_record_id
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
 from pacha.shared_kernel.views import BlankingView, OwnerFile
@@ -37,7 +37,7 @@ _OTHER = ObservationFieldId(uuid.UUID(int=72))
 @pytest.fixture(name="annotation")
 def fixture_annotation(module_files: ModuleFiles) -> Iterator[FieldQueryReads]:
     module_files.create(Module.ANNOTATION)
-    with closing(sqlite3.connect(module_files.path(Module.ANNOTATION))) as connection:
+    with closing(open_file(module_files.path(Module.ANNOTATION))) as connection:
         yield FieldQueryReads(connection)
 
 

@@ -2,17 +2,15 @@
 
 The core composes Publication's service in ``publication_parts.py``. The tests of the export build
 their own composition, so only this test shows that the core's composition reads the right files,
-shares one staging folder between the service and the destination, finds DuckDB's extension in the
-window's folder or in the data folder's and hands the records to the bus (UC-11 main.3, main.4;
-D-1056, D-1057). The export runs apart from the core's thread, so the core answers a cancel while
-it runs and the cancel stops it (UC-50 E2; D-1055, D-1059).
+shares one staging folder between the service and the destination and hands the records to the bus
+(UC-11 main.3, main.4; D-1056, D-1057). The export runs apart from the core's thread, so the core
+answers a cancel while it runs and the cancel stops it (UC-50 E2; D-1055, D-1059).
 """
 
 # pylint: disable=duplicate-code  # Every test of the running core opens it in the same few lines.
 
 import json
 import queue
-import sqlite3
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
@@ -32,8 +30,6 @@ from pacha.local_api.core import Core, CoreThread, KernelPorts
 from pacha.local_api.launch_key import LaunchKey
 from pacha.local_api.no_record_file_read import NoRecordFileRead
 from pacha.local_api.publication_parts import (
-    DUCKDB_EXTENSIONS_FOLDER,
-    DUCKDB_EXTENSIONS_VARIABLE,
     STAGING_FOLDER,
 )
 from pacha.media.adapters import MEDIA_STORE_FOLDER
@@ -50,6 +46,7 @@ from pacha.shared_kernel.enumerations import (
 )
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import ComputerKeyId, PublishedPackageId
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
 from tests.support.annotation import KEY, SHARED_FOLDER
 from tests.support.clock import FakeClock
@@ -74,22 +71,9 @@ _PATIENCE: Final = 60.0
 _ENDED: Final = frozenset({TaskState.FINISHED, TaskState.FAILED, TaskState.CANCELLED})
 
 
-def _arranged_folder(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, duckdb_extensions: Path
-) -> ModuleFiles:
-    """Give a data folder that holds an organisation, a coordinator, a season and what it reads."""
-    files = arrange_season_folder(tmp_path / "pacha-data")
-    # No window starts this core, so it looks for DuckDB's extension in the data folder's, which
-    # the test links to the shared copy. The nightly run exports the variable for its own tests,
-    # so the test removes it, or the core would never read the link.
-    monkeypatch.delenv(DUCKDB_EXTENSIONS_VARIABLE, raising=False)
-    (files.folder / DUCKDB_EXTENSIONS_FOLDER).symlink_to(duckdb_extensions)
-    return files
-
-
 def _kept_rows(files: ModuleFiles, query: str) -> list[tuple[object, ...]]:
     """Read rows of Publication's own file, which its subscriber wrote."""
-    with closing(sqlite3.connect(files.path(Module.PUBLICATION))) as own:
+    with closing(open_file(files.path(Module.PUBLICATION))) as own:
         return own.execute(query).fetchall()
 
 
@@ -128,7 +112,7 @@ def _post_export(client: TestClient, request: ExportRequest) -> int:
 
 def _the_task(files: ModuleFiles) -> BackgroundTask:
     """Read the one task that the shell's file lists, which is the export."""
-    with closing(sqlite3.connect(files.path(Module.DESKTOP_SHELL))) as shell:
+    with closing(open_file(files.path(Module.DESKTOP_SHELL))) as shell:
         (task,) = store.all_tasks(shell)
     return task
 
@@ -162,35 +146,13 @@ def _export(
     return status, _waiting_records(files)
 
 
-def test_the_core_loads_duckdb_s_extension_from_the_folder_that_the_window_names(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, duckdb_extensions: Path
-) -> None:
-    monkeypatch.setattr(keyring, "get_keyring", InMemoryKeyring)
-    # The data folder holds no extension, so only the named folder lets DuckDB read the files.
-    files = arrange_season_folder(tmp_path / "pacha-data")
-    monkeypatch.setenv(DUCKDB_EXTENSIONS_VARIABLE, str(duckdb_extensions))
-
-    with _running_core(files) as client:
-        preview = client.post(
-            "/publication/get_export_preview",
-            json={
-                "coordinator": str(SEASON_COORDINATOR),
-                "request": plain_request(tmp_path / "destination").model_dump(mode="json"),
-            },
-            headers=HEADERS,
-        )
-
-    assert preview.status_code == 200
-    assert preview.json()["packages"]
-
-
 @pytest.mark.parametrize("level", [EvidenceLevel.FINAL_FIELDS, EvidenceLevel.MODELS_ONLY])
 def test_the_core_writes_a_season_s_package_at_each_level_and_keeps_its_two_records(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, duckdb_extensions: Path, level: EvidenceLevel
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, level: EvidenceLevel
 ) -> None:
     # The core reads this computer's secure store, which no test may touch (C12 of D-1066).
     monkeypatch.setattr(keyring, "get_keyring", InMemoryKeyring)
-    files = _arranged_folder(tmp_path, monkeypatch, duckdb_extensions)
+    files = arrange_season_folder(tmp_path / "pacha-data")
     destination = tmp_path / "destination"
     request = plain_request(destination).model_copy(
         update={"purpose": ExportPurpose.PUBLICATION, "evidence_level": level}
@@ -212,10 +174,10 @@ def test_the_core_writes_a_season_s_package_at_each_level_and_keeps_its_two_reco
 
 
 def test_the_core_numbers_a_new_version_and_copies_the_photos_from_media_s_store(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, duckdb_extensions: Path
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(keyring, "get_keyring", InMemoryKeyring)
-    files = _arranged_folder(tmp_path, monkeypatch, duckdb_extensions)
+    files = arrange_season_folder(tmp_path / "pacha-data")
     # Publication's own file keeps the earlier package, and Media's store keeps two photos.
     arrange_earlier_package(files, EARLIER)
     _store_photos(files)
@@ -276,10 +238,10 @@ class _Gate:
 
 
 def test_a_cancel_reaches_an_export_that_runs_and_stops_it_whole(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, duckdb_extensions: Path
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(keyring, "get_keyring", InMemoryKeyring)
-    files = _arranged_folder(tmp_path, monkeypatch, duckdb_extensions)
+    files = arrange_season_folder(tmp_path / "pacha-data")
     _store_photos(files)
     gate = _Gate()
     monkeypatch.setattr(service, "FileCopy", gate.guarding(FileCopy))
@@ -305,12 +267,20 @@ def test_a_cancel_reaches_an_export_that_runs_and_stops_it_whole(
             # it stops at the next file, so the test lets the files through one at a time.
             gate.let_one_through()
             _wait_for(files, lambda task: task.progress.units_done >= 1)
+            # The report's row shows in the file before the report ends, and only its end tells
+            # the export of the cancel. The core's thread runs one thing at a time, so its answer
+            # to a further call comes after that end.
+            listed = client.post(
+                "/desktop_shell/list_background_tasks",
+                json={"member": str(SEASON_COORDINATOR)},
+                headers=HEADERS,
+            ).status_code
             gate.let_one_through()
             ended = _wait_for(files, lambda task: task.state in _ENDED)
         finally:
             gate.open_for_good()
 
-    assert (posted, cancelled) == (204, 204)
+    assert (posted, cancelled, listed) == (204, 204, 200)
     assert (running.state, stopping.state) == (TaskState.RUNNING, TaskState.STOPPING)
     assert (ended.state, ended.failure) == (TaskState.CANCELLED, None)
     assert not destination.exists() or not any(destination.iterdir())
@@ -361,10 +331,10 @@ def _core_to_quit(files: ModuleFiles) -> tuple[CoreThread, TestClient, list[Core
 
 
 def test_quitting_the_core_during_the_write_leaves_the_package_together_with_its_records(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, duckdb_extensions: Path
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(keyring, "get_keyring", InMemoryKeyring)
-    files = _arranged_folder(tmp_path, monkeypatch, duckdb_extensions)
+    files = arrange_season_folder(tmp_path / "pacha-data")
     reached, release = _held_write(monkeypatch)
     destination = tmp_path / "destination"
     request = plain_request(destination).model_copy(update={"purpose": ExportPurpose.PUBLICATION})

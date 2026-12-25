@@ -1,10 +1,12 @@
 """What an export reads from the other modules' files: one DuckDB session, typed rows out.
 
-The export is a transaction script over DuckDB. DuckDB opens each module's SQLite file read-only
-and names it after its module, so one query joins the Field register, Media and Annotation
-(D-1050, D-1057, ADR-0014). Each query takes its identifiers as one list parameter, so no text of
-a request enters a statement. The rows come out as the frozen classes of ``pacha.publication.rows``,
-which a builder of the package reads without touching a file again.
+The export is a transaction script over DuckDB. The session copies the rows that a query needs
+from each module's locked file into DuckDB's memory, under the module's name, so one query joins
+the Field register, Media and Annotation and writes to no file (D-880, D-1050, D-1057, ADR-0014).
+Each query takes its identifiers as one list parameter, so no text of a request enters a
+statement. The same list picks the rows that the session copies of each large table (QA-6). The
+rows come out as the frozen classes of ``pacha.publication.rows``, which a builder of the package
+reads without touching a file again.
 
 The observations come from what Annotation kept, at the level that the export asks for. At the
 level «Final fields», they come from the values that each field took when it became Final, and
@@ -23,8 +25,6 @@ import uuid
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Final, cast
-
-import duckdb
 
 from pacha.publication.levels import (
     FieldReading,
@@ -53,6 +53,7 @@ from pacha.publication.scope import (
     deployments_by_design,
     other_designs,
 )
+from pacha.shared_kernel.copied_tables import CopiedTables, ScopedQuery, ScopedTable
 from pacha.shared_kernel.dtos import ExportScope, Period, Position
 from pacha.shared_kernel.enumerations import (
     AnswerState,
@@ -69,7 +70,7 @@ from pacha.shared_kernel.enumerations import (
     SamplingDesign,
     TrackKind,
 )
-from pacha.shared_kernel.files import from_column
+from pacha.shared_kernel.files import Module, from_column
 from pacha.shared_kernel.identifiers import (
     DeploymentId,
     FieldValueId,
@@ -89,14 +90,31 @@ from pacha.shared_kernel.views import AnalysisFiles
 
 type _Row = dict[str, object]
 
-_HOLDERS: Final = """
+# These tables grow with every season, so each query below names those that it reads, and the
+# session copies only the rows of the query's list (QA-6). A medium's deployment stands in its row
+# of card_medium, and the sequence of an answer or a proposal in its row of observation. One
+# deployment reaches thousands of files, so the media of ten deployments go at once.
+_CARD_MEDIA: Final = ScopedTable(Module.MEDIA, "card_medium", "deployment", at_once=10)
+_MEDIA_FILES: Final = dataclasses.replace(_CARD_MEDIA, name="media", column_of="card_medium")
+_OBSERVATIONS: Final = ScopedTable(Module.ANNOTATION, "observation", "sequence")
+_ANSWERS: Final = ScopedTable(Module.ANNOTATION, "answer", "sequence", column_of="observation")
+_MADE_PROPOSALS: Final = ScopedTable(
+    Module.ANNOTATION, "proposal", "sequence", column_of="observation"
+)
+_SEQUENCE_FIELDS: Final = ScopedTable(Module.ANNOTATION, "field_of_a_sequence", "sequence")
+
+_HOLDERS: Final = ScopedQuery(
+    """
 SELECT survey, deployment FROM field_register.survey_deployments
-WHERE list_contains(?::VARCHAR[], survey)
-"""
+WHERE list_contains($listed::VARCHAR[], survey)
+""",
+    (),
+)
 # A deployment that a coordinator deleted goes into no package, and its media and observations
 # stop counting with it (D-390). The query joins the camera and the station that the deployment
 # names, and the make and the model by a left join, since a camera may have none of them.
-_DEPLOYMENTS: Final = """
+_DEPLOYMENTS: Final = ScopedQuery(
+    """
 SELECT d.id, d.code, d.period, d.utc_offset, d.camera_delay, d.camera_height, d.camera_tilt,
   d.camera_heading, d.detection_distance, d.timestamp_issues, d.bait_use, d.feature_type,
   c.identifier AS camera, mk.name AS make, md.name AS model,
@@ -107,87 +125,124 @@ JOIN field_register.camera c ON c.id = d.camera
 LEFT JOIN field_register.camera_make mk ON mk.id = c.camera_make
 LEFT JOIN field_register.camera_model md ON md.id = c.camera_model
 JOIN field_register.station s ON s.id = d.station
-WHERE d.deleted_at IS NULL AND list_contains(?::VARCHAR[], d.id)
-"""
+WHERE d.deleted_at IS NULL AND list_contains($listed::VARCHAR[], d.id)
+""",
+    (),
+)
 # A medium in «Papelera» or marked «borrado» goes into no package, as a file or as a row (D-956,
 # D-968), so the read leaves it out and no builder has to remember.
-_MEDIA: Final = """
+_MEDIA: Final = ScopedQuery(
+    """
 SELECT cm.id, cm.deployment, cm.sequence, cm.file_name, cm.capture_method, cm.timestamp,
   m.kind, m.file_state, m.file_public, cm.store_path, cm.time_unrecoverable, cm.carries_gps
 FROM media.card_medium cm
 JOIN media.media m ON m.id = cm.id
-WHERE list_contains(?::VARCHAR[], cm.deployment) AND m.file_state NOT IN (?, ?)
-"""
+WHERE list_contains($listed::VARCHAR[], cm.deployment) AND m.file_state NOT IN ($binned, $erased)
+""",
+    (_CARD_MEDIA, _MEDIA_FILES),
+)
+_WITHOUT_FILE: Final = {
+    "binned": FileState.IN_THE_RECYCLE_BIN.value,
+    "erased": FileState.ERASED.value,
+}
+"""The states of a medium that goes into no package, by the names that the queries give them."""
 # Annotation keeps the mark, one row for each answer or proposal that set it. A medium is marked
 # while one row stays unlifted, and a later answer adds a row (D-966).
-_MARKED: Final = """
+_MARKED: Final = ScopedQuery(
+    """
 SELECT DISTINCT medium AS id FROM annotation.not_public_mark
-WHERE lifted = 0 AND list_contains(?::VARCHAR[], medium)
-"""
+WHERE lifted = 0 AND list_contains($listed::VARCHAR[], medium)
+""",
+    (ScopedTable(Module.ANNOTATION, "not_public_mark", "medium"),),
+)
 # A person answered a sequence when Annotation keeps an answer of hers in force for it. A package
 # for publication keeps the files of any other sequence out, since nobody has yet said whether a
 # person shows in them (UC-11 rules, D-883).
-_ANSWERED: Final = """
+_ANSWERED: Final = ScopedQuery(
+    """
 SELECT DISTINCT o.sequence AS id FROM annotation.observation o
 JOIN annotation.answer a ON a.id = o.id
-WHERE a.state = ? AND list_contains(?::VARCHAR[], o.sequence)
-"""
+WHERE a.state = $current AND list_contains($listed::VARCHAR[], o.sequence)
+""",
+    (_OBSERVATIONS, _ANSWERS),
+)
 # A medium in «Papelera» or erased goes into no package, so the preview counts them apart (D-956).
-_TRASHED: Final = """
+_TRASHED: Final = ScopedQuery(
+    """
 SELECT cm.deployment, cm.timestamp FROM media.card_medium cm
 JOIN media.media m ON m.id = cm.id
-WHERE list_contains(?::VARCHAR[], cm.deployment) AND m.file_state IN (?, ?)
-"""
+WHERE list_contains($listed::VARCHAR[], cm.deployment) AND m.file_state IN ($binned, $erased)
+""",
+    (_CARD_MEDIA, _MEDIA_FILES),
+)
 # One row for each field of a sequence, with who may read it, so the preview counts the fields that
 # gave no value and the restricted fields that stay out (D-360, D-955).
-_FIELD_ROWS: Final = """
+_FIELD_ROWS: Final = ScopedQuery(
+    """
 SELECT f.sequence, fld.id AS field, fld.readers
 FROM annotation.field_of_a_sequence f
 JOIN annotation.observation_field fld ON fld.id = f.field
-WHERE list_contains(?::VARCHAR[], f.sequence)
-"""
-_TRACKS: Final = """
+WHERE list_contains($listed::VARCHAR[], f.sequence)
+""",
+    (_SEQUENCE_FIELDS,),
+)
+_TRACKS: Final = ScopedQuery(
+    """
 SELECT t.id, t.sequence, t."number", t.kind, i.code AS individual
 FROM annotation.track t LEFT JOIN annotation.individual i ON i.id = t.individual
-WHERE list_contains(?::VARCHAR[], t.sequence)
-"""
+WHERE list_contains($listed::VARCHAR[], t.sequence)
+""",
+    (ScopedTable(Module.ANNOTATION, "track", "sequence"),),
+)
 # A restricted field stays out of every package (D-360, D-955), and only a Final field gives
 # values at this level.
-_FINAL_FIELDS: Final = """
+_FINAL_FIELDS: Final = ScopedQuery(
+    """
 SELECT f.id, f.sequence, f.track, f.final_kind, f.final_number,
   fld.id AS field, fld.name, fld.camtrap_column AS "column", fld.has_standard_column AS standard
 FROM annotation.field_of_a_sequence f
 JOIN annotation.observation_field fld ON fld.id = f.field
-WHERE f.state = ? AND fld.readers = ? AND list_contains(?::VARCHAR[], f.sequence)
-"""
-_FINAL_VALUES: Final = """
+WHERE f.state = $final AND fld.readers = $every_member
+  AND list_contains($listed::VARCHAR[], f.sequence)
+""",
+    (_SEQUENCE_FIELDS,),
+)
+_FINAL_VALUES: Final = ScopedQuery(
+    """
 SELECT v.field_of_a_sequence AS id, fv.id AS value, fv.name, fv.camtrap_term AS term,
   sp.scientific_name
 FROM annotation.field_of_a_sequence_final_values v
 JOIN annotation.field_value fv ON fv.id = v.field_value
 LEFT JOIN annotation.species sp ON sp.id = fv.id
-WHERE list_contains(?::VARCHAR[], v.field_of_a_sequence)
-"""
+WHERE list_contains($listed::VARCHAR[], v.field_of_a_sequence)
+""",
+    (ScopedTable(Module.ANNOTATION, "field_of_a_sequence_final_values", "field_of_a_sequence"),),
+)
 # A field of a sequence that is not Final keeps the values that its vote puts ahead, one row for
 # each value (D-530). It keeps a number ahead in the field's own row.
-_AHEAD_VALUES: Final = """
+_AHEAD_VALUES: Final = ScopedQuery(
+    """
 SELECT v.field_of_a_sequence AS id, fv.id AS value, fv.name, fv.camtrap_term AS term,
   sp.scientific_name
 FROM annotation.field_of_a_sequence_values_ahead v
 JOIN annotation.field_value fv ON fv.id = v.field_value
 LEFT JOIN annotation.species sp ON sp.id = fv.id
-WHERE list_contains(?::VARCHAR[], v.field_of_a_sequence)
-"""
+WHERE list_contains($listed::VARCHAR[], v.field_of_a_sequence)
+""",
+    (ScopedTable(Module.ANNOTATION, "field_of_a_sequence_values_ahead", "field_of_a_sequence"),),
+)
 # The levels that count people's answers read every readable field of the sequences with what
 # Annotation kept on it. An answer counts as the vote counts it: it arrived, it counts and it is
 # the latest of its author (D-370, D-241). An expert's answer that a doubt flags gives no vote,
 # so it does not make the field one that an expert answered. The detector's vote is no answer.
-_READINGS: Final = """
+_READINGS: Final = ScopedQuery(
+    """
 WITH given AS (
-  SELECT o.field_of_a_sequence AS id, bool_or(a.author_role IN (?, ?) AND a.flagged = 0) AS expert
+  SELECT o.field_of_a_sequence AS id,
+    bool_or(a.author_role IN ($expert, $specialist) AND a.flagged = 0) AS expert
   FROM annotation.observation o JOIN annotation.answer a ON a.id = o.id
-  WHERE a.counted = 1 AND a.state = ? AND o.arrived_at IS NOT NULL
-    AND list_contains(?::VARCHAR[], o.sequence)
+  WHERE a.counted = 1 AND a.state = $current AND o.arrived_at IS NOT NULL
+    AND list_contains($listed::VARCHAR[], o.sequence)
   GROUP BY o.field_of_a_sequence
 )
 SELECT f.id, f.sequence, f.track, f.state, f.final_kind, f.final_number, f.number_ahead,
@@ -196,14 +251,17 @@ SELECT f.id, f.sequence, f.track, f.state, f.final_kind, f.final_number, f.numbe
 FROM annotation.field_of_a_sequence f
 JOIN annotation.observation_field fld ON fld.id = f.field
 LEFT JOIN given g ON g.id = f.id
-WHERE fld.readers = ? AND list_contains(?::VARCHAR[], f.sequence)
-"""
+WHERE fld.readers = $every_member AND list_contains($listed::VARCHAR[], f.sequence)
+""",
+    (_OBSERVATIONS, _ANSWERS, _SEQUENCE_FIELDS),
+)
 # The level «models only» reads the proposals of runs that finished with the organisation's usual
 # settings. A recompute only its annotator sees, and a run that did not finish covers nothing
 # (D-835, D-570). A proposal counts from its arrival, as an answer does (D-370). The store keeps
 # every proposal with its probability and applies no threshold (UC-33), so the read hands the
 # probability on, and the level compares it with the category's threshold (D-316, D-837).
-_PROPOSALS: Final = """
+_PROPOSALS: Final = ScopedQuery(
+    """
 SELECT o.id, o.sequence, f.track, p.proposed_by AS model, o.classification_timestamp AS made_at,
   p.classification_probability AS probability,
   fld.id AS field, fld.name, fld.camtrap_column AS "column", fld.has_standard_column AS standard
@@ -212,16 +270,21 @@ JOIN annotation.observation o ON o.id = p.id
 JOIN annotation.field_of_a_sequence f ON f.id = o.field_of_a_sequence
 JOIN annotation.observation_field fld ON fld.id = f.field
 JOIN models.inference_run r ON r.id = p.inference_run
-WHERE r.state = ? AND r.uses_usual_settings = 1 AND o.arrived_at IS NOT NULL
-  AND fld.readers = ? AND list_contains(?::VARCHAR[], o.sequence)
-"""
-_PROPOSED_VALUES: Final = """
+WHERE r.state = $finished AND r.uses_usual_settings = 1 AND o.arrived_at IS NOT NULL
+  AND fld.readers = $every_member AND list_contains($listed::VARCHAR[], o.sequence)
+""",
+    (_MADE_PROPOSALS, _OBSERVATIONS, _SEQUENCE_FIELDS),
+)
+_PROPOSED_VALUES: Final = ScopedQuery(
+    """
 SELECT ov.observation AS id, fv.id AS value, fv.name, fv.camtrap_term AS term, sp.scientific_name
 FROM annotation.observation_values ov
 JOIN annotation.field_value fv ON fv.id = ov.field_value
 LEFT JOIN annotation.species sp ON sp.id = fv.id
-WHERE list_contains(?::VARCHAR[], ov.observation)
-"""
+WHERE list_contains($listed::VARCHAR[], ov.observation)
+""",
+    (ScopedTable(Module.ANNOTATION, "observation_values", "observation"),),
+)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -298,7 +361,7 @@ def read_packages(
 
 
 def _read(
-    connection: duckdb.DuckDBPyConnection,
+    connection: CopiedTables,
     by_design: Mapping[SamplingDesign, tuple[DeploymentId, ...]],
     period: Period | None,
     level: EvidenceLevel,
@@ -359,14 +422,13 @@ def _package(
 
 
 def _trashed(
-    connection: duckdb.DuckDBPyConnection,
+    connection: CopiedTables,
     deployments: Mapping[DeploymentId, DeploymentRow],
     days: Period | None,
 ) -> dict[DeploymentId, int]:
     """Count the media in «Papelera» or erased that each deployment holds inside the period."""
-    without_file = [FileState.IN_THE_RECYCLE_BIN.value, FileState.ERASED.value]
     counts: dict[DeploymentId, int] = defaultdict(int)
-    for row in _named(connection, _TRASHED, _listed(deployments), *without_file):
+    for row in connection.scoped_rows(_TRASHED, _listed(deployments), **_WITHOUT_FILE):
         deployment = DeploymentId(_uuid(row["deployment"]))
         if days is not None:
             first, last = period_window(days, deployments[deployment].utc_offset)
@@ -377,12 +439,12 @@ def _trashed(
 
 
 def _field_counts(
-    connection: duckdb.DuckDBPyConnection, sequences: Iterable[SequenceRow]
+    connection: CopiedTables, sequences: Iterable[SequenceRow]
 ) -> tuple[dict[SequenceId, int], dict[SequenceId, frozenset[ObservationFieldId]]]:
     """Count the readable fields of each sequence, and name its restricted fields."""
     readable: dict[SequenceId, int] = defaultdict(int)
     restricted: dict[SequenceId, set[ObservationFieldId]] = defaultdict(set)
-    for row in _named(connection, _FIELD_ROWS, _listed(item.id for item in sequences)):
+    for row in connection.scoped_rows(_FIELD_ROWS, _listed(item.id for item in sequences)):
         sequence = SequenceId(_uuid(row["sequence"]))
         if str(row["readers"]) == FieldReaders.EVERY_MEMBER.value:
             readable[sequence] += 1
@@ -416,32 +478,26 @@ def _left_out(
     )
 
 
-def _named(connection: duckdb.DuckDBPyConnection, query: str, *parameters: object) -> list[_Row]:
-    cursor = connection.execute(query, list(parameters))
-    names = [column[0] for column in cursor.description]
-    return [dict(zip(names, row, strict=True)) for row in cursor.fetchall()]
-
-
-def _listed(identifiers: Iterable[object]) -> list[str]:
-    """Write identifiers as the one list parameter that a query's ``list_contains`` reads."""
-    return sorted({str(identifier) for identifier in identifiers})
+def _listed(identifiers: Iterable[object]) -> frozenset[str]:
+    """Write identifiers as the files write them, for the list of a scoped query."""
+    return frozenset(str(identifier) for identifier in identifiers)
 
 
 def _holders(
-    connection: duckdb.DuckDBPyConnection, surveys: Iterable[SurveyId]
+    connection: CopiedTables, surveys: Iterable[SurveyId]
 ) -> list[tuple[SurveyId, DeploymentId]]:
-    rows = _named(connection, _HOLDERS, _listed(surveys))
+    rows = connection.scoped_rows(_HOLDERS, _listed(surveys))
     return [
         (SurveyId(_uuid(row["survey"])), DeploymentId(_uuid(row["deployment"]))) for row in rows
     ]
 
 
 def _deployments(
-    connection: duckdb.DuckDBPyConnection, wanted: Iterable[DeploymentId], days: Period | None
+    connection: CopiedTables, wanted: Iterable[DeploymentId], days: Period | None
 ) -> dict[DeploymentId, DeploymentRow]:
     """Read the deployments and cut them to the period; one that lies outside it is left out."""
     rows: dict[DeploymentId, DeploymentRow] = {}
-    for row in _named(connection, _DEPLOYMENTS, _listed(wanted)):
+    for row in connection.scoped_rows(_DEPLOYMENTS, _listed(wanted)):
         offset = _duration(row["utc_offset"])
         dates = cast(
             "Interval[dt.datetime]", from_column(Interval[dt.datetime], str(row["period"]))
@@ -487,18 +543,19 @@ def _deployment(row: _Row, offset: dt.timedelta, cut: Cut) -> DeploymentRow:
 
 
 def _media(
-    connection: duckdb.DuckDBPyConnection,
+    connection: CopiedTables,
     deployments: Mapping[DeploymentId, DeploymentRow],
     days: Period | None,
 ) -> list[MediumRow]:
     """Read the media of the deployments that a package may name, in the period when one is set."""
-    without_file = [FileState.IN_THE_RECYCLE_BIN.value, FileState.ERASED.value]
-    rows = _named(connection, _MEDIA, _listed(deployments), *without_file)
-    marked = {_uuid(row["id"]) for row in _named(connection, _MARKED, _listed(_medium_ids(rows)))}
+    rows = connection.scoped_rows(_MEDIA, _listed(deployments), **_WITHOUT_FILE)
+    marked = {
+        _uuid(row["id"]) for row in connection.scoped_rows(_MARKED, _listed(_medium_ids(rows)))
+    }
     sequences = _listed(row["sequence"] for row in rows)
     answered = {
         _uuid(row["id"])
-        for row in _named(connection, _ANSWERED, AnswerState.CURRENT.value, sequences)
+        for row in connection.scoped_rows(_ANSWERED, sequences, current=AnswerState.CURRENT.value)
     }
     media = [_medium(row, marked, answered) for row in rows]
     if days is not None:
@@ -554,10 +611,8 @@ def _sequences(media: Iterable[MediumRow]) -> list[SequenceRow]:
     return sorted(sequences, key=lambda item: (item.start, str(item.id)))
 
 
-def _tracks(
-    connection: duckdb.DuckDBPyConnection, sequences: Iterable[SequenceRow]
-) -> list[TrackRow]:
-    rows = _named(connection, _TRACKS, _listed(item.id for item in sequences))
+def _tracks(connection: CopiedTables, sequences: Iterable[SequenceRow]) -> list[TrackRow]:
+    rows = connection.scoped_rows(_TRACKS, _listed(item.id for item in sequences))
     return [
         TrackRow(
             id=TrackId(_uuid(row["id"])),
@@ -571,7 +626,7 @@ def _tracks(
 
 
 def _fields_at(
-    connection: duckdb.DuckDBPyConnection,
+    connection: CopiedTables,
     sequences: Iterable[SequenceRow],
     level: EvidenceLevel,
     automated: AutomatedCategories,
@@ -590,16 +645,13 @@ def _fields_at(
     return people_fields(level, _people_readings(connection, sequences)), frozenset()
 
 
-def _final_fields(
-    connection: duckdb.DuckDBPyConnection, sequences: Iterable[SequenceRow]
-) -> list[FieldValues]:
+def _final_fields(connection: CopiedTables, sequences: Iterable[SequenceRow]) -> list[FieldValues]:
     """Read what each Final field of the sequences took, from the rows that Annotation keeps."""
-    rows = _named(
-        connection,
+    rows = connection.scoped_rows(
         _FINAL_FIELDS,
-        FieldState.FINAL.value,
-        FieldReaders.EVERY_MEMBER.value,
         _listed(item.id for item in sequences),
+        final=FieldState.FINAL.value,
+        every_member=FieldReaders.EVERY_MEMBER.value,
     )
     values = _values_of(connection, _FINAL_VALUES, (_uuid(row["id"]) for row in rows))
     return [
@@ -616,19 +668,16 @@ def _final_fields(
 
 
 def _people_readings(
-    connection: duckdb.DuckDBPyConnection, sequences: Iterable[SequenceRow]
+    connection: CopiedTables, sequences: Iterable[SequenceRow]
 ) -> list[FieldReading]:
     """Read every readable field of the sequences with what Annotation kept on it."""
-    wanted = _listed(item.id for item in sequences)
-    rows = _named(
-        connection,
+    rows = connection.scoped_rows(
         _READINGS,
-        Role.EXPERT.value,
-        Role.SPECIALIST.value,
-        AnswerState.CURRENT.value,
-        wanted,
-        FieldReaders.EVERY_MEMBER.value,
-        wanted,
+        _listed(item.id for item in sequences),
+        expert=Role.EXPERT.value,
+        specialist=Role.SPECIALIST.value,
+        current=AnswerState.CURRENT.value,
+        every_member=FieldReaders.EVERY_MEMBER.value,
     )
     identifiers = [_uuid(row["id"]) for row in rows]
     final = _values_of(connection, _FINAL_VALUES, identifiers)
@@ -668,16 +717,13 @@ def _reading(
     )
 
 
-def _proposals(
-    connection: duckdb.DuckDBPyConnection, sequences: Iterable[SequenceRow]
-) -> list[ProposedLabel]:
+def _proposals(connection: CopiedTables, sequences: Iterable[SequenceRow]) -> list[ProposedLabel]:
     """Read the proposals that the usual runs made on the sequences' fields."""
-    rows = _named(
-        connection,
+    rows = connection.scoped_rows(
         _PROPOSALS,
-        InferenceRunState.FINISHED.value,
-        FieldReaders.EVERY_MEMBER.value,
         _listed(item.id for item in sequences),
+        finished=InferenceRunState.FINISHED.value,
+        every_member=FieldReaders.EVERY_MEMBER.value,
     )
     values = _values_of(connection, _PROPOSED_VALUES, (_uuid(row["id"]) for row in rows))
     return [
@@ -709,11 +755,11 @@ def _field_facts(row: _Row) -> FieldFacts:
 
 
 def _values_of(
-    connection: duckdb.DuckDBPyConnection, query: str, owners: Iterable[uuid.UUID]
+    connection: CopiedTables, query: ScopedQuery, owners: Iterable[uuid.UUID]
 ) -> dict[uuid.UUID, list[ValueFacts]]:
     """Read the values that one of the queries above lists for each owner, by its identifier."""
     found: dict[uuid.UUID, list[ValueFacts]] = defaultdict(list)
-    for row in _named(connection, query, _listed(owners)):
+    for row in connection.scoped_rows(query, _listed(owners)):
         found[_uuid(row["id"])].append(
             ValueFacts(
                 id=FieldValueId(_uuid(row["value"])),

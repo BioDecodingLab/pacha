@@ -2,7 +2,8 @@
 
 The integration test of D-577 runs this script in a process of its own and kills that process
 while it writes. Each line on standard output names a record whose append returned, which is
-the moment PACHA would show the act as saved.
+the moment PACHA would show the act as saved. The first line of standard input gives the key that
+locks the database, in hexadecimal digits (D-880).
 
 Usage: python append_until_killed.py <database> <folder>
 """
@@ -15,6 +16,7 @@ from pathlib import Path
 
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId
+from pacha.shared_kernel.own_lock import FileKey, unlocked
 from pacha.shared_kernel.records import make_record
 from pacha.shared_kernel.services import MarkedTime, OneFolder, RecordOutbox, TimeMark
 
@@ -43,16 +45,18 @@ class _SteppingClock:
         return MarkedTime(self.now(), TimeMark.CHECKED)
 
 
-def main(database: Path, folder: str) -> None:
+def main(database: Path, folder: str, key: FileKey) -> None:
     """Append one record after another until the process is killed.
 
     Args:
         database: The outbox's SQLite file.
         folder: The text of the folder that every record goes to.
+        key: The key that locks the database.
     """
     clock = _SteppingClock()
     author = PersonId(uuid.UUID("6f1c2a4e-0b7d-4c55-9a3e-2d8f1b6c7e90"))
-    with RecordOutbox(database, OneFolder(SharedFolder(folder=folder, shared_by="test"))) as outbox:
+    where = OneFolder(SharedFolder(folder=folder, shared_by="test"))
+    with unlocked(database.parent, key), RecordOutbox(database, where) as outbox:
         for number in count():
             record = make_record(
                 clock,
@@ -67,4 +71,4 @@ def main(database: Path, folder: str) -> None:
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]), sys.argv[2])
+    main(Path(sys.argv[1]), sys.argv[2], FileKey(bytes.fromhex(sys.stdin.readline())))

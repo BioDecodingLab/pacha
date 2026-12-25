@@ -23,7 +23,6 @@ import json
 import logging
 import os
 import shutil
-import sqlite3
 import stat
 import sys
 from collections.abc import Iterator, Mapping
@@ -49,6 +48,7 @@ from pacha.shared_kernel.enumerations import (
 )
 from pacha.shared_kernel.files import Module, own_file_path
 from pacha.shared_kernel.identifiers import CameraId, StorageAccountId, SurveyId, VisitId
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.services import OUTBOX_FILE
 from pacha.synchronisation.adapters.clock import TimeSources
 from pacha.synchronisation.adapters.network_drives import (
@@ -64,10 +64,12 @@ from pacha.synchronisation.domain import (
     folder_name_of,
 )
 from pacha.synchronisation.ports import SharedFolderReading
+from tests.support.core_lock import core_files_unlocked
 from tests.support.field_register import camera_details, new_deployment, new_visit
 from tests.support.media_world import jpeg, plain_confirmation
 from tests.support.network_drive import FOUNDER_ACCESS, PASSWORD
 from tests.support.outside import ServedCore, served_core
+from tests.support.plain_copies import contents_in_the_clear
 from tests.support.synchronisation import (
     FakeServerTime,
     InMemoryKeyring,
@@ -107,6 +109,7 @@ class _World:
     drive: Path
     place: str
     outside: OutsideServices
+    secure_store: InMemoryKeyring
 
     @property
     def organisation_folder(self) -> Path:
@@ -141,7 +144,7 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[_World]:
     data = tmp_path / "pacha"
     data.mkdir()
     (data / RCLONE_CONFIG).write_text(_RCLONE_REMOTE, encoding="utf-8")
-    with ExitStack() as notaries:
+    with core_files_unlocked(data, secure_store), ExitStack() as notaries:
         listed = tuple(
             _listed(name, notaries.enter_context(local_notary(tmp_path / name)))
             for name in ("Invented notary A", "Invented notary B")
@@ -152,7 +155,7 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[_World]:
             time=TimeSources((FakeServerTime(dt.datetime.now(dt.UTC)),)),
             drives=SystemNetworkDrives(),
         )
-        yield _World(data, drive, (drive / "Proyectos").as_posix(), outside)
+        yield _World(data, drive, (drive / "Proyectos").as_posix(), outside, secure_store)
 
 
 def _listed(name: str, notary: LocalNotary) -> ListedNotary:
@@ -201,7 +204,7 @@ def _synchronise(calls: _Calls, member: str) -> None:
 
 def _rows(data: Path, module: Module, query: str) -> list[tuple[object, ...]]:
     path = own_file_path(data, module)
-    with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as connection:
+    with closing(open_file(path, read_only=True)) as connection:
         return connection.execute(query).fetchall()
 
 
@@ -291,10 +294,17 @@ def test_a_computer_without_its_key_makes_a_new_one_after_an_exchange_met_a_sile
         world.drive.rename(unplugged)
         _synchronise(calls, founder)
     unplugged.rename(world.drive)
-    # The data folder now lies on another computer, whose secure store holds no key, so no
-    # exchange runs there and none can end the silence (UC-10 E12).
-    empty_store = InMemoryKeyring()
-    monkeypatch.setattr(keyring, "get_keyring", lambda: empty_store)
+    # The secure store lost the computer's key and kept the key of the data folder, so no exchange
+    # runs there and none can end the silence (UC-10 E12).
+    store = InMemoryKeyring()
+    store.passwords.update(
+        {
+            place: secret
+            for place, secret in world.secure_store.passwords.items()
+            if "data-folder-key:" in place[1]
+        }
+    )
+    monkeypatch.setattr(keyring, "get_keyring", lambda: store)
 
     with served_core(_LAUNCH, world.data, world.outside) as core:
         calls = _Calls(core, [])
@@ -420,7 +430,7 @@ def test_the_reminder_of_the_start_stays_when_the_start_replays_the_records(worl
     # The last session stopped after it received a late record and before its shell handled it,
     # so the records up to the shell's checkpoint are one more than the shell handled.
     shell = own_file_path(world.data, Module.DESKTOP_SHELL)
-    with closing(sqlite3.connect(shell)) as connection:
+    with closing(open_file(shell)) as connection:
         connection.execute("UPDATE subscriber_checkpoint SET arrived = arrived - 1")
         connection.commit()
 
@@ -486,7 +496,7 @@ def _failing_rclone(folder: Path, failure: str) -> Path:
 
 def _outbox(data: Path) -> list[tuple[str, str]]:
     """List each waiting record's folder and type."""
-    with closing(sqlite3.connect(f"file:{data / OUTBOX_FILE}?mode=ro", uri=True)) as connection:
+    with closing(open_file(data / OUTBOX_FILE, read_only=True)) as connection:
         rows = connection.execute("SELECT folder, line FROM outbox_records").fetchall()
     return [(str(folder), json.loads(line)["type"]) for folder, line in rows]
 
@@ -657,19 +667,22 @@ _WEB_FOUNDER: Final = {
 
 
 @pytest.fixture
-def lias(world: _World, tmp_path: Path) -> _World:
-    """Give Lia's computer: a data folder of its own over the drive that the founder reaches."""
+def lias(world: _World, tmp_path: Path) -> Iterator[_World]:
+    """Give Lia's computer: a data folder of its own over the drive that the founder reaches.
+
+    Her secure store holds no key of the founder's (D-580).
+    """
     data = tmp_path / "Lia's pacha"
-    data.mkdir()
-    return replace(world, data=data)
+    hers = InMemoryKeyring()
+    with core_files_unlocked(data, hers):
+        yield replace(world, data=data, secure_store=hers)
 
 
 @contextmanager
-def _her_own_secure_store(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """Give the cores that start in the block a secure store without the founder's key (D-580)."""
-    hers = InMemoryKeyring()
-    with monkeypatch.context() as on_her_computer:
-        on_her_computer.setattr(keyring, "get_keyring", lambda: hers)
+def _at_the_computer_of(world: _World, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Give the cores that start in the block the secure store of one computer."""
+    with monkeypatch.context() as at_the_computer:
+        at_the_computer.setattr(keyring, "get_keyring", lambda: world.secure_store)
         yield
 
 
@@ -749,7 +762,7 @@ def test_a_recorded_member_joins_with_her_code_and_both_computers_hold_one_perso
     _share_the_folder_with_every_account(world, monkeypatch)
     lias = _stating_the_present(lias)
 
-    with _her_own_secure_store(monkeypatch):
+    with _at_the_computer_of(lias, monkeypatch):
         with served_core(_LAUNCH, lias.data, lias.outside) as core:
             calls = _Calls(core, replies)
             found = calls.act(
@@ -813,7 +826,7 @@ def test_a_person_joins_through_the_folder_that_she_opens_on_a_network_drive(
         _synchronise(calls, _founder(world.data))
 
     with (
-        _her_own_secure_store(monkeypatch),
+        _at_the_computer_of(lias, monkeypatch),
         served_core(_LAUNCH, lias.data, lias.outside) as core,
     ):
         calls = _Calls(core, replies)
@@ -880,7 +893,7 @@ def test_two_computers_that_reach_one_drive_at_two_paths_accept_each_other_s_fil
         _synchronise(calls, founder)
 
     with (
-        _her_own_secure_store(monkeypatch),
+        _at_the_computer_of(lias, monkeypatch),
         served_core(_LAUNCH, lias.data, lias.outside) as core,
     ):
         calls = _Calls(core, replies)
@@ -930,10 +943,12 @@ def _nothing_of_the_organisation(data: Path, secrets: InMemoryKeyring) -> None:
     ):
         assert _rows(data, Module.SYNCHRONISATION, query) == [], query
     assert _outbox(data) == []
-    assert secrets.passwords == {}
-    # The core keeps SQLite files and its own locks; none holds the text or the name.
-    for path in (each for each in data.rglob("*") if each.is_file()):
-        content = path.read_bytes()
+    # The key of the data folder locks this computer's own files and names no organisation.
+    ((_, kept),) = secrets.passwords
+    assert kept.startswith("data-folder-key:")
+    # The core keeps SQLite files and its own locks; none holds the text or the name, even for
+    # whoever holds the key.
+    for path, content in contents_in_the_clear(data).items():
         assert _COMMITMENT.encode() not in content, path
         assert _NAME.encode() not in content, path
 
@@ -957,16 +972,19 @@ def test_a_person_reads_the_commitment_on_an_empty_computer_leaves_and_signs_up_
     ((organisation,),) = _rows(world.data, Module.SYNCHRONISATION, "SELECT id FROM organisation")
     folder = {"drive_folder": world.organisation_folder.as_posix()}
     form = {"storage_account": None, "organisation": organisation}
-    hers = InMemoryKeyring()
-    monkeypatch.setattr(keyring, "get_keyring", lambda: hers)
-
-    with served_core(_LAUNCH, lias.data, lias.outside) as core:
+    with (
+        _at_the_computer_of(lias, monkeypatch),
+        served_core(_LAUNCH, lias.data, lias.outside) as core,
+    ):
         calls = _Calls(core, replies)
         calls.act("/synchronisation/get_organisation_in_folder", folder)
         read = calls.act("/synchronisation/get_sign_up_prefill", form)
     # She leaves the form, and PACHA stops.
-    _nothing_of_the_organisation(lias.data, hers)
-    with served_core(_LAUNCH, lias.data, lias.outside) as core:
+    _nothing_of_the_organisation(lias.data, lias.secure_store)
+    with (
+        _at_the_computer_of(lias, monkeypatch),
+        served_core(_LAUNCH, lias.data, lias.outside) as core,
+    ):
         calls = _Calls(core, replies)
         calls.act("/synchronisation/get_organisation_in_folder", folder)
         read_again = calls.act("/synchronisation/get_sign_up_prefill", form)

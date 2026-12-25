@@ -23,6 +23,7 @@ from pacha.shared_kernel.dtos import PersonChanges
 from pacha.shared_kernel.enumerations import PersonStatus, Role
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import ComputerKeyId, MediaId, PersonId
+from pacha.shared_kernel.own_lock import read_locked
 from pacha.shared_kernel.records import Record, decode_record
 from pacha.shared_kernel.views import ComputerView, OwnerFile
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
@@ -77,7 +78,7 @@ class Organisation:
             SHARED, waiting, organisation_of(computer), signer, path
         )
         assert written is not None
-        content = path.read_bytes()
+        content = read_locked(path)
         assert check_file(content, key.public_key).verdict is FileVerdict.ACCEPTED
         # The file holds a first line, one line per record and a signed last line.
         self.files.append([decode_record(line) for line in content.splitlines()[1:-1]])

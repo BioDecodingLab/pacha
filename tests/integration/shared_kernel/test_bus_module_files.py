@@ -33,6 +33,7 @@ from pacha.publication.tables import open_own_file as open_publication
 from pacha.shared_kernel.bus import Arrival, DerivedRows, RecordBus, Subscriber
 from pacha.shared_kernel.enumerations import TaskKind, TaskState
 from pacha.shared_kernel.files import Module, OwnFile, OwnRows, TablesOutcome, own_file_path
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
@@ -104,7 +105,7 @@ def test_a_file_replaced_by_an_update_has_no_checkpoint_so_the_module_replays(
     history.land(arrival(sample_record(), 1))
     with OPENERS[module](data_folder) as opened:
         opened.subscriber.catch_up(history, Waiting(history))
-    with closing(sqlite3.connect(own_file_path(data_folder, module))) as older:
+    with closing(open_file(own_file_path(data_folder, module))) as older:
         older.execute("PRAGMA user_version = 1")
 
     with OPENERS[module](data_folder) as reopened:

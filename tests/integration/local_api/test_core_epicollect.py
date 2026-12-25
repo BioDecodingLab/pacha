@@ -48,6 +48,7 @@ from tests.support.epicollect_server import (
 )
 from tests.support.field_register import entry, typed_time
 from tests.support.module_files import ModuleFiles
+from tests.support.plain_copies import contents_in_the_clear
 from tests.support.synchronisation import (
     FakeCloudStore,
     InMemoryKeyring,
@@ -208,7 +209,7 @@ def test_no_reply_no_log_line_and_no_file_holds_the_secret_or_a_token(
     connected.call("list_form_questions")
 
     texts = [reply.text for reply in connected.replies] + [caplog.text]
-    kept = [path.read_bytes() for path in connected.files.folder.rglob("*") if path.is_file()]
+    kept = contents_in_the_clear(connected.files.folder).values()
 
     assert [t for t in texts if CLIENT_SECRET in t or TOKEN_PREFIX in t] == []
     assert [b for b in kept if CLIENT_SECRET.encode() in b or TOKEN_PREFIX.encode() in b] == []

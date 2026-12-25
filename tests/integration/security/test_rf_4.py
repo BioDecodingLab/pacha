@@ -17,7 +17,6 @@ folders each member keeps.
 
 import datetime as dt
 import json
-import sqlite3
 import stat
 import uuid
 from collections.abc import Sequence
@@ -27,6 +26,7 @@ from pathlib import Path, PurePath
 from typing import Any, Final
 
 from pacha.desktop_shell.subscriber import DesktopShellSubscriber
+from pacha.local_api.data_folder_lock import kept_key
 from pacha.shared_kernel import dtos
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.enumerations import (
@@ -39,15 +39,19 @@ from pacha.shared_kernel.enumerations import (
 )
 from pacha.shared_kernel.files import Module, own_file_path
 from pacha.shared_kernel.identifiers import ObservationFieldId, PersonId
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.views import OwnerFile
 from pacha.synchronisation.adapters.folder_access import EVERYONE_ELSE
+from pacha.synchronisation.adapters.key_store import KeyringSecretStore
 from pacha.synchronisation.adapters.rclone import RcloneStorageProvider
 from pacha.synchronisation.exchange_sources import FolderList
 from pacha.synchronisation.ports import FolderAccess, FolderAccessId
 from pacha.synchronisation.records import Audience
+from tests.support.core_lock import core_files_unlocked
 from tests.support.desktop_shell import shell_in
 from tests.support.exchange_world import PERSON, SHARED, world_in
 from tests.support.field_register import camera_details, new_deployment
+from tests.support.file_keyring import FileKeyring, keyring_file
 from tests.support.folder_access import GRETA, LINK, AccessScene, access_scene, account, member
 from tests.support.misplaced_copy import COORDINATORS, THIRD
 from tests.support.network_drive import FakeNetworkDrives
@@ -177,7 +181,7 @@ def _protect(greta: Member, station: ListedPosition) -> None:
     """
     path = own_file_path(greta.computer.folder, Module.FIELD_REGISTER)
     now = dt.datetime.now(dt.UTC).isoformat()
-    with closing(sqlite3.connect(path)) as register:
+    with core_files_unlocked(greta.computer.folder), closing(open_file(path)) as register:
         changed = register.execute(
             "UPDATE station SET protected_since = ? WHERE code = ?", (now, station.name)
         )
@@ -200,7 +204,9 @@ def _open_the_third_folder(greta: Member) -> None:
     through the module's read-only view and writes nothing (UC-43 V5.1, D-955).
     """
     annotation = OwnerFile.of(greta.computer.folder, Module.ANNOTATION)
-    ((field,),) = annotation.rows("SELECT id FROM observation_field WHERE camtrap_column = 'sex'")
+    query = "SELECT id FROM observation_field WHERE camtrap_column = 'sex'"
+    with core_files_unlocked(greta.computer.folder):
+        ((field,),) = annotation.rows(query)
     greta.call(
         "restrict_observation_field",
         coordinator=greta.person,
@@ -227,15 +233,22 @@ def _copy_the_coordinators_records(drive: Path, folder: str) -> list[Path]:
 def _folders_of_received(data: Path, copies: Sequence[Path]) -> set[str]:
     """Name the folders whose copies a computer took, from the rows of its exchange."""
     file = OwnerFile.of(data, Module.SYNCHRONISATION)
-    received = [PurePath(str(path)) for (path,) in file.rows("SELECT path FROM received_file")]
+    with core_files_unlocked(data):
+        rows = file.rows("SELECT path FROM received_file")
+    received = [PurePath(str(path)) for (path,) in rows]
     names = {copy.name for copy in copies}
     # A path is «.../shared/records/<day>/<name>», so the folder stands three above the file.
     return {path.parents[2].name for path in received if path.name in names}
 
 
 def _stations_in(folder: Path, stations: Sequence[ListedPosition]) -> set[str]:
-    """Name the stations whose exact position a folder shows, once every file was read."""
-    scan = scan_folder(folder, stations)
+    """Name the stations whose exact position a data folder shows, once every file was read.
+
+    The scan takes the folder's key, as a volunteer who searches her own computer could.
+    """
+    key = kept_key(folder, KeyringSecretStore(FileKeyring(keyring_file(folder))))
+    assert key is not None
+    scan = scan_folder(folder, stations, key)
     assert not scan.unread
     return {finding.station for finding in scan.findings}
 
@@ -252,7 +265,8 @@ def _stations_by_top_folder(drive: Path, stations: Sequence[ListedPosition]) -> 
 
 def _holds_the_stations(data: Path) -> bool:
     """Tell whether a computer received the stations, so that a clean scan proves something."""
-    rows = OwnerFile.of(data, Module.FIELD_REGISTER).rows("SELECT code FROM station")
+    with core_files_unlocked(data):
+        rows = OwnerFile.of(data, Module.FIELD_REGISTER).rows("SELECT code FROM station")
     return {str(code) for (code,) in rows} == {station.name for station in STATIONS}
 
 

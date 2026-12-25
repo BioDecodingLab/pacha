@@ -13,7 +13,6 @@ import contextlib
 import dataclasses
 import hashlib
 import shutil
-import sqlite3
 import uuid
 from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
@@ -67,6 +66,7 @@ from pacha.shared_kernel.identifiers import (
     PersonId,
     SequenceId,
 )
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.records import Record, Verdict, make_record
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneDaemon
 from tests.support.backup_places import no_recorded_path, silent_rclone_control
@@ -429,8 +429,8 @@ def test_an_update_that_replaces_media_s_tables_still_removes_the_files_at_the_e
 def _updated(own: OwnRows, folder: Path) -> Iterator[OwnRows]:
     """Open a copy of Media's file as the next version of PACHA finds it, with older tables."""
     folder.mkdir()
-    source = sqlite3.connect(own.database.database)
-    copy = sqlite3.connect(own_file_path(folder, Module.MEDIA))
+    source = open_file(Path(own.database.database))
+    copy = open_file(own_file_path(folder, Module.MEDIA))
     with contextlib.closing(source), contextlib.closing(copy):
         source.backup(copy)
         copy.execute(f"PRAGMA user_version = {TABLES.version - 1}")

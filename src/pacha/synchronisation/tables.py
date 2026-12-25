@@ -9,11 +9,11 @@ diagrams, so a change goes into the design, and the command runs again.
 # pylint: disable=duplicate-code  # One generator writes the tables of every module.
 # pylint: disable=too-many-lines  # The generator writes every table of the module here.
 
-import sqlite3
 from pathlib import Path
 from typing import Final
 
 from pacha.shared_kernel.files import Module, OwnFile, Tables, own_file_path
+from pacha.shared_kernel.own_lock import open_file
 
 TABLES: Final = Tables(
     module=Module.SYNCHRONISATION,
@@ -573,5 +573,4 @@ def open_own_file(folder: Path) -> OwnFile:
         The file, which a with block closes. Its outcome tells the module's subscriber whether
         to replay the record files (S2 of D-1061).
     """
-    connection = sqlite3.connect(own_file_path(folder, TABLES.module))
-    return OwnFile.prepare(connection, TABLES)
+    return OwnFile.prepare(open_file(own_file_path(folder, TABLES.module)), TABLES)

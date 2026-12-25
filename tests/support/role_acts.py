@@ -24,6 +24,7 @@ from hypothesis import strategies as st
 
 from pacha.shared_kernel.enumerations import PersonStatus, Role, SynchronisationTrigger
 from pacha.shared_kernel.identifiers import ComputerId, ComputerKeyId, PersonId, RecordId
+from pacha.shared_kernel.own_lock import read_locked
 from pacha.shared_kernel.records import Record, Verdict, encode_record, fingerprint_of
 from pacha.synchronisation import records
 from pacha.synchronisation.act_check import MembershipCheck
@@ -202,7 +203,7 @@ class OneRoleWorld:
             encode_stamp(notary.stamp_fingerprint(sent.fingerprint))
             for notary in self.world.notaries
         ]
-        content = with_stamps(path.read_bytes(), stamps)
+        content = with_stamps(read_locked(path), stamps)
         self.world.store.write_file(
             store_path(first_line_of(content), self.world.clock.now()), content
         )

@@ -13,7 +13,6 @@ countersign_key_registration. The handlers serve ``Uc10World`` of ``uc_10``.
 
 import datetime as dt
 import json
-import sqlite3
 from collections import Counter
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Final, NoReturn
@@ -32,6 +31,7 @@ from pacha.shared_kernel.enumerations import (
 )
 from pacha.shared_kernel.files import Module, own_file_path
 from pacha.shared_kernel.identifiers import ComputerKeyId, RecordId
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.record_files import Ed25519Signer
 from pacha.shared_kernel.records import Verdict, decode_record
 from pacha.synchronisation.errors import KeyFilesNotRemembered
@@ -244,7 +244,7 @@ def _greta_tries_to_cancel_a_batch(world: "Uc10World", _step: Step) -> bool:
     folder = world.world.root / "greta-api"
     folder.mkdir()
     api = world.keep_open(opened_api(folder, FakeClock()))
-    with sqlite3.connect(own_file_path(api.folder, Module.SYNCHRONISATION)) as connection:
+    with open_file(own_file_path(api.folder, Module.SYNCHRONISATION)) as connection:
         connection.execute(
             "INSERT OR REPLACE INTO store_room (id, writes, writes_since) VALUES (1, ?, ?)",
             (StoreWrites.FULL.value, _at(11, 20).isoformat()),

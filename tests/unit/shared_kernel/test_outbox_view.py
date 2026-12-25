@@ -5,10 +5,10 @@ read-only view (D-1038, D-1057). The restart warning of a new version names the 
 V5.2).
 """
 
-import sqlite3
 from pathlib import Path
 
 import pytest
+from sqlcipher3 import dbapi2 as sqlcipher
 
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
 from pacha.shared_kernel.views import OutboxView, OwnerFile
@@ -69,6 +69,6 @@ def test_the_view_cannot_write_the_outbox(tmp_path: Path) -> None:
 
         with (
             owner.reading() as connection,
-            pytest.raises(sqlite3.OperationalError, match="readonly"),
+            pytest.raises(sqlcipher.OperationalError, match="readonly"),
         ):
             connection.execute('DELETE FROM "outbox_records"')

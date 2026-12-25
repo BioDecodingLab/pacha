@@ -15,6 +15,7 @@ from pacha.shared_kernel.bus import RecordBus
 from pacha.shared_kernel.dtos import PersonChanges
 from pacha.shared_kernel.enumerations import PersonStatus, Role
 from pacha.shared_kernel.identifiers import OrganisationId, PersonId
+from pacha.shared_kernel.own_lock import read_locked
 from pacha.shared_kernel.records import Record, decode_record
 from pacha.synchronisation import records
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
@@ -78,7 +79,7 @@ def _send(world: FoundingWorld, author: PersonId, path: Path) -> list[Record]:
         path,
     )
     assert sent is not None
-    content = path.read_bytes()
+    content = read_locked(path)
     checked = check_file(content, key.public_key)
     assert checked.verdict is FileVerdict.ACCEPTED
     assert all(record.matches for record in checked.records)

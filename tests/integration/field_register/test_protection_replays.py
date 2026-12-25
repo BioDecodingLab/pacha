@@ -9,7 +9,6 @@ have been hidden from members since then (D-949).
 import contextlib
 import dataclasses
 import datetime as dt
-import sqlite3
 import tempfile
 import uuid
 from collections.abc import Iterator, Sequence
@@ -22,6 +21,7 @@ from hypothesis import strategies as st
 from pacha.field_register.tables import StationRow
 from pacha.shared_kernel.files import Module, own_file_path
 from pacha.shared_kernel.identifiers import RecordId, SpeciesId
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.records import Record
 from tests.support.field_register import RegisterWorld
 from tests.support.field_register_reactions import (
@@ -153,7 +153,7 @@ class _History:
 
 def _rows(world: RegisterWorld) -> list[list[tuple[object, ...]]]:
     path = own_file_path(world.folder, Module.FIELD_REGISTER)
-    with contextlib.closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as connection:
+    with contextlib.closing(open_file(path, read_only=True)) as connection:
         return [connection.execute(query).fetchall() for query in _QUERIES]
 
 

@@ -7,8 +7,7 @@ backups (D-863, D-913), a station's protection (D-949) and a card's nights worke
 """
 
 import datetime as dt
-import sqlite3
-import typing
+import logging
 from pathlib import Path
 
 import pytest
@@ -20,6 +19,7 @@ from pacha.shared_kernel.enumerations import CardProblem, DeploymentState, FileS
 from pacha.shared_kernel.identifiers import CardId
 from pacha.shared_kernel.records import Verdict
 from pacha.shared_kernel.values import Interval
+from tests.support.bound_values import most_bound_values
 from tests.support.bus import arrival
 from tests.support.derived_state import rows_digest
 from tests.support.field_register_reactions import (
@@ -44,9 +44,6 @@ from tests.support.field_register_reactions import (
     state_of,
     station_corrected,
 )
-
-if typing.TYPE_CHECKING:
-    from collections.abc import Callable
 
 # UC-15 main.4 and D-863: the deployment becomes Archived when its last card is backed up.
 
@@ -175,19 +172,22 @@ def test_other_backup_place_records_change_no_state(tmp_path: Path) -> None:
         assert state_of(world, first) is DeploymentState.ARCHIVED
 
 
-def test_lost_place_with_more_copies_than_one_statement_binds(tmp_path: Path) -> None:
+def test_lost_place_with_more_copies_than_one_statement_binds(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     with Scene.open(tmp_path) as scene:
         world, first = scene.world, scene.first
         hand(world, ingested(world, first))
         for number in range(1, 7):
             hand(world, medium(world, number, Placed(first), 1), copy(world, number, 7, minute=2))
         archived = state_of(world, first)
-        # SQLite binds up to 32,766 values in one statement, and a lost disk can hold 390,000
-        # files (QA-6). A limit of 5 lets six copies stand for that disk.
-        connection = typing.cast("Callable[[], sqlite3.Connection]", world.own.database.connection)
-        connection().setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 5)
 
-        hand(world, place_lost(world, 7, minute=3))
+        with caplog.at_level(logging.DEBUG, logger="peewee"):
+            hand(world, place_lost(world, 7, minute=3))
+
+        # SQLCipher binds up to 250,000 values in one statement, and a lost disk can hold 390,000
+        # files (QA-6). At most 5 values for a disk of six copies show that none stands for a copy.
+        assert 1 <= most_bound_values(caplog) <= 5
 
         assert (archived, state_of(world, first)) == (
             DeploymentState.ARCHIVED,

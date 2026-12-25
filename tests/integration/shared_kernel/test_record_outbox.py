@@ -2,7 +2,6 @@
 
 import hashlib
 import json
-import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -15,9 +14,10 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from pacha.shared_kernel import services
+from pacha.shared_kernel import own_lock, services
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.identifiers import OrganisationId
+from pacha.shared_kernel.own_lock import FileKey, open_file, read_locked, unlocked
 from pacha.shared_kernel.record_files import PARTIAL_SUFFIX, Ed25519Signer
 from pacha.shared_kernel.records import Record, encode_record
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
@@ -41,7 +41,7 @@ class _ByType:
 
 
 def _parts(path: Path) -> list[bytes]:
-    return path.read_bytes()[:-1].split(b"\n")
+    return read_locked(path)[:-1].split(b"\n")
 
 
 def _write_waiting(
@@ -61,7 +61,7 @@ def test_the_outbox_runs_sqlite_in_wal_mode_with_full_flushing(tmp_path: Path) -
         connection = outbox._connection  # noqa: SLF001  # Only the open connection holds the setting.
         modes = connection.execute("PRAGMA synchronous").fetchone()
 
-    with closing(sqlite3.connect(database)) as reader:
+    with closing(open_file(database)) as reader:
         assert reader.execute("PRAGMA journal_mode").fetchone() == ("wal",)
     assert modes == (2,)  # SQLite numbers FULL as 2.
 
@@ -74,7 +74,7 @@ def test_appended_records_are_on_disk_with_their_lines_and_fingerprints(tmp_path
     with RecordOutbox(database, OneFolder(_SHARED)) as outbox:
         outbox.append(first, second)
 
-    with closing(sqlite3.connect(database)) as reader:
+    with closing(open_file(database)) as reader:
         rows = reader.execute(
             "SELECT identifier, line, fingerprint FROM outbox_records ORDER BY position"
         ).fetchall()
@@ -163,7 +163,7 @@ def test_a_written_file_carries_the_waiting_lines_and_a_valid_signature(tmp_path
 
     # The Rust check is the one place that verifies a record file (D-1046), so this test calls
     # it and keeps no copy of the signature check.
-    checked = check_file(path.read_bytes(), signer.public_key())
+    checked = check_file(read_locked(path), signer.public_key())
     first_line, *lines, _ = _parts(path)
     assert checked.verdict is FileVerdict.ACCEPTED
     assert all(record.matches for record in checked.records)
@@ -317,7 +317,7 @@ def test_an_outbox_of_an_earlier_version_remembers_the_keys_that_it_signed_with(
         if state == "sent in a file":
             _write_waiting(outbox, _SHARED, signer, tmp_path / "1.jsonl")
             outbox.remove([record])
-    with closing(sqlite3.connect(tmp_path / OUTBOX_FILE)) as earlier:
+    with closing(open_file(tmp_path / OUTBOX_FILE)) as earlier:
         # An earlier version of PACHA kept no table of keys.
         earlier.execute("DROP TABLE outbox_keys")
 
@@ -341,7 +341,7 @@ def test_a_file_cut_while_saved_is_forgotten_and_written_again_whole(
     with RecordOutbox(tmp_path / OUTBOX_FILE, OneFolder(_SHARED)) as outbox:
         outbox.append(*drawn)
         with monkeypatch.context() as cutting:
-            cutting.setattr(services, "save_whole", cut)
+            cutting.setattr(own_lock, "save_whole", cut)
             with pytest.raises(OSError, match="power"):
                 _write_waiting(outbox, _SHARED, signer, path)
         sent = _write_waiting(outbox, _SHARED, signer, path)
@@ -385,18 +385,23 @@ def test_every_record_in_a_written_file_equals_its_append_and_its_fingerprint(
 
 def test_every_acknowledged_append_survives_a_killed_writer(tmp_path: Path) -> None:
     database = tmp_path / OUTBOX_FILE
+    key = FileKey.random()
     with subprocess.Popen(  # noqa: S603  # The arguments are this test's own paths.
         [sys.executable, str(_WRITER), str(database), _SHARED.folder],
+        stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         text=True,
     ) as writer:
+        assert writer.stdin is not None
         assert writer.stdout is not None
+        writer.stdin.write(f"{key.secret.hex()}\n")
+        writer.stdin.flush()
         acknowledged = [writer.stdout.readline().strip() for _ in range(_ACKNOWLEDGED)]
         writer.kill()
 
-    with RecordOutbox(database, OneFolder(_SHARED)) as outbox:
+    with unlocked(tmp_path, key), RecordOutbox(database, OneFolder(_SHARED)) as outbox:
         kept = [str(record.identifier) for record in outbox.records_for(_SHARED)]
-        with closing(sqlite3.connect(database)) as reader:
+        with closing(open_file(database)) as reader:
             integrity = reader.execute("PRAGMA integrity_check").fetchone()
 
     assert "" not in acknowledged

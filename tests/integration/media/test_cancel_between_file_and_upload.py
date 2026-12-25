@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Final
 
 from pacha.shared_kernel.identifiers import OrganisationId
+from pacha.shared_kernel.own_lock import read_locked
 from pacha.shared_kernel.records import Record, decode_record
 from pacha.synchronisation.file_parts import record_lines_of
 from tests.support.bus import arrival
@@ -62,7 +63,7 @@ class HeldExchange:
         self._thread.join(PATIENCE)
         assert not self._thread.is_alive(), "the exchange never ended"
         assert not self.errors
-        return [decode_record(line) for line in record_lines_of(self._path.read_bytes())]
+        return [decode_record(line) for line in record_lines_of(read_locked(self._path))]
 
     def _run(self) -> None:
         try:

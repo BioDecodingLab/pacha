@@ -116,10 +116,10 @@ def _store(folder: Path) -> Path:
 
 
 @pytest.fixture
-def scene(tmp_path: Path, duckdb_extensions: Path) -> Iterator[Scene]:
+def scene(tmp_path: Path) -> Iterator[Scene]:
     with PublicationWorld.open(tmp_path / "data") as world:
         world.season()
-        package = world.season_package(duckdb_extensions)
+        package = world.season_package()
         # The season's protected station has no name, so the test gives it one to hide.
         deployments = tuple(
             dataclasses.replace(

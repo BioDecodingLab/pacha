@@ -38,21 +38,15 @@ export interface RunningCore {
  *
  * @param folder - The folder that holds the core's data and its drive.
  * @param key - The launch key, which every call to the core carries (S9 of D-1061).
- * @param environment - Variables that the journey adds for the core.
  * @returns The core, once it has reported its port.
  * @throws Error when the core ends, or says nothing for `CORE_START_MS`, before it reports.
  */
-export async function startCore(
-  folder: string,
-  key: string,
-  environment: Readonly<Record<string, string>> = {},
-): Promise<RunningCore> {
+export async function startCore(folder: string, key: string): Promise<RunningCore> {
   const child: ChildProcess = spawn(
     'uv',
     ['run', '--no-sync', 'python', '-m', 'tests.support.journey_core', folder],
     {
       cwd: REPOSITORY,
-      env: { ...process.env, ...environment },
       stdio: ['pipe', 'pipe', 'inherit'],
     },
   );

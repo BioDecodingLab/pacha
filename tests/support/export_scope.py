@@ -7,7 +7,6 @@ through the kernel's real views, so a test arranges rows in the modules' files a
 through the same views that the core wires (D-1038, D-1057).
 """
 
-import sqlite3
 import uuid
 from contextlib import closing
 from pathlib import Path
@@ -17,6 +16,7 @@ from pacha.shared_kernel.dtos import ExportScope, Period
 from pacha.shared_kernel.enumerations import FieldKind
 from pacha.shared_kernel.files import Module, to_column
 from pacha.shared_kernel.identifiers import DeploymentId, SurveyId
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.views import BatchView, DeploymentView, MediaView, OwnerFile
 from tests.contracts.operations.contract import Call
 from tests.support.module_files import ModuleFiles
@@ -62,7 +62,7 @@ def update(
     """
     sets = ", ".join(f'"{name}" = ?' for name in columns)
     values = [to_column(value) for value in columns.values()]
-    with closing(sqlite3.connect(files.path(module))) as connection:
+    with closing(open_file(files.path(module))) as connection:
         # The names are the test's own literals, and the values travel as parameters.
         sql = f'UPDATE "{table}" SET {sets} WHERE "id" = ?'  # noqa: S608  # nosec B608  # Fixed names only.
         connection.execute(sql, (*values, str(identifier)))

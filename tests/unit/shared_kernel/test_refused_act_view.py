@@ -5,12 +5,12 @@ the read must cost the same however many records have arrived (QA-4). The integr
 the arrival check read the view's answers.
 """
 
-import sqlite3
 import uuid
 from contextlib import closing
 from pathlib import Path
 
 from pacha.shared_kernel.files import Module
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.views import KEPT_BESIDE
 from tests.support.module_files import ModuleFiles
 
@@ -22,7 +22,7 @@ def test_the_acts_kept_beside_one_are_found_without_a_scan_of_the_arrived_record
     files.create(Module.SYNCHRONISATION)
     path, act = files.path(Module.SYNCHRONISATION), str(uuid.UUID(int=1))
 
-    with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as connection:
+    with closing(open_file(path, read_only=True)) as connection:
         plan = connection.execute(f"EXPLAIN QUERY PLAN {KEPT_BESIDE}", (act,)).fetchall()
 
     # The query calls the refused acts «kept», and only they may be read whole. A scan of the

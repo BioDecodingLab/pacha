@@ -6,13 +6,13 @@ readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.12,<3.13"
-# Peewee maps the rows of the Field register and Media, and DuckDB reads the modules' files for
-# Publication and analysis (ADR-0014, D-1050, D-1087). Peewee 4.5.3 dates from 7 October 2026 and
-# DuckDB 2.0.0 from 21 October 2026, within the twelve months of D-1051. Pillow, pi-heif and PyAV
-# read the photos and clips of a card (D-1048); their releases of 16 October, 10 June and
-# 21 October 2026 fall within the same months. pi-heif is the decoder-only build of pillow-heif:
-# PACHA only reads HEIC photos, and pillow-heif's encoder brings libx265, which is under the GPL
-# and so may not ship (TC-2).
+# Peewee maps the rows of the Field register and Media, and DuckDB analyses copies of the modules'
+# tables for Publication and analysis (ADR-0014, D-1050, D-1087). Peewee 4.5.3 dates from
+# 7 October 2026 and DuckDB 2.0.0 from 21 October 2026, within the twelve months of D-1051.
+# Pillow, pi-heif and PyAV read the photos and clips of a card (D-1048); their releases of
+# 16 October, 10 June and 21 October 2026 fall within the same months. pi-heif is the
+# decoder-only build of pillow-heif: PACHA only reads HEIC photos, and pillow-heif's encoder
+# brings libx265, which is under the GPL and so may not ship (TC-2).
 # requests drives rclone and asks the notaries, rfc3161-client checks their stamps and keyring
 # keeps each computer key (D-1050, D-263); their releases of 14 May 2026, 14 September 2026 and
 # 16 November 2025 fell within the twelve months on 10 November 2026, and ADR-0015 watches keyring.
@@ -37,6 +37,11 @@ requires-python = ">=3.12,<3.13"
 # platformdirs finds the person's Documents folder, which each system keeps in another place and
 # lets her move, for the file of her unsent answers (D-929). Its release 4.14.5 dates from
 # 4 November 2026, within the twelve months of D-1051, and it is under the MIT licence.
+# sqlcipher3 opens every SQLite file of PACHA encrypted, because a coordinator's laptop holds the
+# exact positions of the cameras (D-880, ADR-0045). Its release 0.7.0 dates from
+# 20 December 2026. It is under the zlib licence, and the SQLCipher inside it under BSD-3-Clause.
+# numpy hands the columns that PACHA copies from a locked file to DuckDB. The core already brought
+# it through ONNX Runtime; its release 2.5.5 dates from 15 November 2026.
 dependencies = [
   "av>=19.0.2",
   "cryptography>=50.0.2",
@@ -46,6 +51,7 @@ dependencies = [
   "jsonschema>=4.26.0",
   "keyring>=25.7.0",
   "networkx>=3.7",
+  "numpy>=2.5.5",
   "onnxruntime>=1.32.0",
   "pacha-loops",
   "peewee>=4.5.3",
@@ -56,6 +62,7 @@ dependencies = [
   "referencing>=0.37.0",
   "requests>=2.34.2",
   "rfc3161-client>=1.0.9",
+  "sqlcipher3>=0.7.0",
   "uvicorn>=0.54.0",
   "websockets>=17.4",
 ]
@@ -246,10 +253,15 @@ warn_required_dynamic_aliases = true
 [tool.pylint.main]
 py-version = "3.12"
 load-plugins = ["pylint.extensions.docparams"]
-# Pylint reads no stub, so it may import the compiled Rust loops, PyAV, which reads the clips, and
-# the part of ONNX Runtime that names its errors, to learn their functions and classes (D-1048,
-# S12 of D-1061).
-extension-pkg-allow-list = ["pacha_loops", "av", "onnxruntime.capi.onnxruntime_pybind11_state"]
+# Pylint reads no stub, so it may import the compiled Rust loops, PyAV, which reads the clips, the
+# driver of SQLCipher, and the part of ONNX Runtime that names its errors, to learn their functions
+# and classes (D-1048, D-880, S12 of D-1061).
+extension-pkg-allow-list = [
+  "pacha_loops",
+  "av",
+  "sqlcipher3._sqlite3",
+  "onnxruntime.capi.onnxruntime_pybind11_state",
+]
 
 [tool.pylint."messages control"]
 disable = [

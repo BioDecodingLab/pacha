@@ -5,15 +5,19 @@ secure store (D-885, D-1119). The last tests give the adapter a backend that fai
 or damaged store does.
 """
 
+import traceback
+import uuid
 from typing import Final
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from keyring.backends.null import Keyring as NullKeyring
 from keyring.errors import KeyringError, PasswordDeleteError, PasswordSetError
 
 from pacha.shared_kernel.enumerations import InterfaceLanguage
 from pacha.shared_kernel.identifiers import ClientId, ComputerKeyId, StorageAccountId
+from pacha.shared_kernel.own_lock import DataFolderId, FileKey
 from pacha.shared_kernel.record_files import computer_key_of
 from pacha.synchronisation.adapters.key_store import SERVICE, KeyringSecretStore
 from pacha.synchronisation.domain import ComputerKey, Organisation, Person, SpareKey
@@ -23,6 +27,8 @@ from tests.support.secret_stores import FakeComputerKeyStore
 from tests.support.synchronisation import InMemoryKeyring
 
 MESSAGE: Final = b"the signed part of an invented record file"
+DATA_FOLDER: Final = DataFolderId(uuid.UUID("7d0c5a3e-3b1a-4a57-9a35-0c4d2f6b8e11"))
+OTHER_FOLDER: Final = DataFolderId(uuid.UUID("1f6e2d4c-8a90-4b3e-8c2d-5e7f9a1b3c5d"))
 
 
 @pytest.fixture(params=["fake", "keyring"])
@@ -307,3 +313,73 @@ def test_a_store_that_refuses_raises_secret_store_error_for_a_secret_and_an_acco
         store.login_account()
     with pytest.raises(SecretStoreError, match="keep the login's storage account"):
         store.keep_login_account(StorageAccountId("ana@example.org"))
+
+
+def test_each_data_folder_gets_its_own_key_back(store: SecretStore) -> None:
+    key, other = FileKey.random(), FileKey.random()
+
+    store.keep_folder_key(DATA_FOLDER, key)
+    store.keep_folder_key(OTHER_FOLDER, other)
+
+    assert store.folder_key_of(DATA_FOLDER) == key
+    assert store.folder_key_of(OTHER_FOLDER) == other
+
+
+def test_a_data_folder_without_a_key_gets_none(store: SecretStore) -> None:
+    assert store.folder_key_of(DATA_FOLDER) is None
+
+
+@pytest.mark.parametrize("damaged", ["", "ab", "not hexadecimal"])
+def test_a_damaged_key_of_a_data_folder_counts_as_lost(damaged: str) -> None:
+    keyring = InMemoryKeyring()
+    store = KeyringSecretStore(keyring)
+    store.keep_folder_key(DATA_FOLDER, FileKey.random())
+    entry = next(iter(keyring.passwords))
+
+    keyring.passwords[entry] = damaged
+
+    assert store.folder_key_of(DATA_FOLDER) is None
+
+
+class _QuotingKeyring(InMemoryKeyring):
+    """A locked store whose errors quote what the caller gave, the worst that a backend may do."""
+
+    def get_password(self, service: str, username: str) -> str | None:
+        """Refuse, and quote the entry.
+
+        Raises:
+            KeyringError: Always.
+        """
+        message = f"{service} {username}"
+        raise KeyringError(message)
+
+    def set_password(self, service: str, username: str, password: str) -> None:
+        """Refuse, and quote the password.
+
+        Raises:
+            PasswordSetError: Always.
+        """
+        message = f"{service} {username} {password}"
+        raise PasswordSetError(message)
+
+
+def test_a_refused_key_never_reaches_the_error(capsys: pytest.CaptureFixture[str]) -> None:
+    key = FileKey.random()
+    store = KeyringSecretStore(_QuotingKeyring())
+
+    with pytest.raises(SecretStoreError, match=f"refused to keep the key.*{DATA_FOLDER}") as kept:
+        store.keep_folder_key(DATA_FOLDER, key)
+    with pytest.raises(SecretStoreError, match=f"refused to give the key.*{DATA_FOLDER}"):
+        store.folder_key_of(DATA_FOLDER)
+
+    # A crash prints the error with every error that it hides or names as its cause.
+    traceback.print_exception(kept.value)
+    assert key.secret.hex() not in capsys.readouterr().err
+
+
+def test_a_store_that_forgets_the_key_at_once_is_refused() -> None:
+    # keyring takes its null backend where a computer has no secure store.
+    store = KeyringSecretStore(NullKeyring())  # type: ignore[no-untyped-call]  # keyring gives this constructor no types.
+
+    with pytest.raises(SecretStoreError, match="did not keep the key"):
+        store.keep_folder_key(DATA_FOLDER, FileKey.random())

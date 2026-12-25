@@ -1,12 +1,10 @@
 """Compose the service of Publication and analysis from the parts that the start-up gives it.
 
 Each module's service is composed in a file of its own beside ``core.py``. The parts that only the
-export needs, such as DuckDB's files, the staging folder and the destination, live here and change
-no other module's composition.
+export needs, such as the files that DuckDB reads, the staging folder and the destination, live
+here and change no other module's composition.
 """
 
-import os
-from collections.abc import Mapping
 from pathlib import Path
 from typing import Final, Protocol
 
@@ -32,12 +30,6 @@ from pacha.shared_kernel.views import (
 )
 from pacha.shared_kernel.work import BackgroundWork, WorkApart
 
-DUCKDB_EXTENSIONS_FOLDER: Final = "duckdb-extensions"
-"""The folder of the data folder where the core looks for DuckDB's sqlite extension when no window
-names one, as in a run from the repository (D-1050)."""
-DUCKDB_EXTENSIONS_VARIABLE: Final = "PACHA_DUCKDB_EXTENSIONS"
-"""The variable in which an installed window names the installer's folder of DuckDB's sqlite
-extension, which lies among PACHA's resources (D-1050)."""
 STAGING_FOLDER: Final = "export-staging"
 """The folder of the data folder where an export builds its packages before they leave."""
 _ANALYSED: Final = (Module.FIELD_REGISTER, Module.MEDIA, Module.ANNOTATION, Module.MODELS)
@@ -82,25 +74,6 @@ class PublicationParts(Protocol):
         """The core's runner of long work on threads of its own (D-1059)."""
 
 
-def duckdb_extensions_folder(environment: Mapping[str, str], data_folder: Path) -> Path:
-    """Choose the folder from which DuckDB loads its sqlite extension.
-
-    DuckDB loads the extension as code, and PACHA never downloads it while it runs (C17 of D-1066).
-    An installed PACHA therefore carries it among its resources, so it ships inside the signed
-    version that needs it, and an update replaces both together (C50 of D-1075). The data folder
-    outlives the program (D-1074), so no update would put a newer extension there.
-
-    Args:
-        environment: The core's environment variables.
-        data_folder: PACHA's data folder.
-
-    Returns:
-        The folder that PACHA_DUCKDB_EXTENSIONS names; without one, the data folder's own.
-    """
-    named = environment.get(DUCKDB_EXTENSIONS_VARIABLE, "")
-    return Path(named) if named else data_folder / DUCKDB_EXTENSIONS_FOLDER
-
-
 def publication_wiring(parts: PublicationParts) -> Publication:
     """Make the service of Publication and analysis from the start-up's parts.
 
@@ -111,9 +84,8 @@ def publication_wiring(parts: PublicationParts) -> Publication:
         The service, whose records reach the bus as soon as the outbox keeps them.
     """
     staging = Staging(parts.folder / STAGING_FOLDER)
-    extensions = duckdb_extensions_folder(os.environ, parts.folder)
     export = ExportPorts(
-        files=AnalysisFiles(parts.folder, _ANALYSED, extensions),
+        files=AnalysisFiles(parts.folder, _ANALYSED),
         # Each view reads the file of the module that owns the data, opened read-only (D-1057).
         deployments=DeploymentView(OwnerFile.of(parts.folder, Module.FIELD_REGISTER)),
         fields=FieldView(OwnerFile.of(parts.folder, Module.ANNOTATION)),

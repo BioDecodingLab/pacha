@@ -28,11 +28,11 @@ from typing import Final, Protocol, Self
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.enumerations import FolderKind
 from pacha.shared_kernel.identifiers import ComputerKeyId, OrganisationId
+from pacha.shared_kernel.own_lock import open_file, save_locked
 from pacha.shared_kernel.record_files import (
     FORMAT_VERSION,
     FirstLine,
     RecordSigner,
-    save_whole,
     write_record_file,
 )
 from pacha.shared_kernel.records import Record, decode_record, encode_record, fingerprint_of
@@ -233,7 +233,7 @@ class RecordOutbox:
         self._folders = folders
         self._lock = threading.Lock()
         # The lock serialises every call, so one connection may serve the local API's threads.
-        self._connection = sqlite3.connect(database, isolation_level=None, check_same_thread=False)
+        self._connection = open_file(database, isolation_level=None, check_same_thread=False)
         for statement in (*_PRAGMAS, *_TABLES, _KEYS_OF_AN_EARLIER_VERSION):
             self._connection.execute(statement)
 
@@ -547,7 +547,9 @@ class RecordOutbox:
             previous=previous,
         )
         written = write_record_file(first, lines, signer)
-        save_whole(path, written.content)
+        # The file waits on this computer until it goes up, so it waits under PACHA's own lock, as
+        # the records that it carries do (D-880).
+        save_locked(path, written.content)
         sent = SentFile(
             key=signer.key, folder=folder.folder, number=number, fingerprint=written.fingerprint
         )

@@ -7,7 +7,6 @@ that another computer may still receive (UC-14 V15.2, E16.1).
 """
 
 import shutil
-import sqlite3
 import tempfile
 import uuid
 from contextlib import closing
@@ -20,9 +19,10 @@ from hypothesis import settings
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, invariant, precondition, rule
 
-from pacha.shared_kernel import services
+from pacha.shared_kernel import own_lock
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.identifiers import OrganisationId, RecordId
+from pacha.shared_kernel.own_lock import open_file, read_locked
 from pacha.shared_kernel.records import Record, decode_record
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox, Withdrawal
 from pacha.synchronisation.file_parts import record_lines_of
@@ -35,19 +35,19 @@ _SIGNER: Final = signer_for_test()
 
 def _carried(path: Path) -> list[Record]:
     """Read the records that a written record file carries, in file order."""
-    return [decode_record(line) for line in record_lines_of(path.read_bytes())]
+    return [decode_record(line) for line in record_lines_of(read_locked(path))]
 
 
 def _marks(database: Path) -> dict[str, tuple[str, str, int]]:
     """Read the key, folder and number of the file that carries each marked record."""
-    with closing(sqlite3.connect(database)) as reader:
+    with closing(open_file(database)) as reader:
         rows = reader.execute("SELECT identifier, key, folder, number FROM outbox_carried")
         return {str(row[0]): (str(row[1]), str(row[2]), int(row[3])) for row in rows}
 
 
 def _orphan_marks(database: Path) -> int:
     """Count the marks of carried records whose waiting row is gone, which must never happen."""
-    with closing(sqlite3.connect(database)) as reader:
+    with closing(open_file(database)) as reader:
         row = reader.execute(
             "SELECT COUNT(*) FROM outbox_carried"
             " WHERE identifier NOT IN (SELECT identifier FROM outbox_records)"
@@ -152,7 +152,7 @@ def test_a_cancel_after_a_cut_while_saving_reports_the_records_that_the_next_fil
     with RecordOutbox(tmp_path / OUTBOX_FILE, OneFolder(_FOLDER)) as outbox:
         outbox.append(*made)
         with monkeypatch.context() as cutting:
-            cutting.setattr(services, "save_whole", cut)
+            cutting.setattr(own_lock, "save_whole", cut)
             with pytest.raises(OSError, match="power"):
                 outbox.write_file(_FOLDER, made, _ORGANISATION, _SIGNER, path)
         # Act: the coordinator cancels, then the next exchange writes the file again.
@@ -234,7 +234,7 @@ class OutboxHistories(RuleBasedStateMachine):
         if not listed:
             return
         with (
-            mock.patch.object(services, "save_whole", side_effect=OSError("the power went off")),
+            mock.patch.object(own_lock, "save_whole", side_effect=OSError("the power went off")),
             pytest.raises(OSError, match="power"),
         ):
             self.outbox.write_file(_FOLDER, listed, _ORGANISATION, _SIGNER, self.folder / "cut")

@@ -10,7 +10,6 @@ the releases, and a stopwatch that the test moves carries the trusted time past 
 import datetime as dt
 import logging
 import shutil
-import sqlite3
 from collections.abc import Iterator, Mapping
 from contextlib import closing
 from dataclasses import dataclass
@@ -34,6 +33,7 @@ from pacha.local_api.running import open_running_core
 from pacha.local_api.shell_releases import releases_of
 from pacha.shared_kernel.files import Module, own_file_path
 from pacha.shared_kernel.identifiers import PersonId
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.work import BackgroundWork
 from pacha.synchronisation.adapters.clock import TimeSources
 from pacha.synchronisation.adapters.network_drives import (
@@ -84,7 +84,7 @@ class _Running:
         status, answer = self.post("synchronisation/found_organisation", body)
         assert status == 204, answer
         path = own_file_path(self.data, Module.SYNCHRONISATION)
-        with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as connection:
+        with closing(open_file(path, read_only=True)) as connection:
             return str(connection.execute("SELECT id FROM person").fetchone()[0])
 
     def publish(self, version: str) -> str:
@@ -122,7 +122,7 @@ class _Running:
     def listed_downloads(self) -> int:
         """Count the downloads that the shell's file lists, read without any operation."""
         path = own_file_path(self.data, Module.DESKTOP_SHELL)
-        with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as connection:
+        with closing(open_file(path, read_only=True)) as connection:
             query = "SELECT count(*) FROM background_task WHERE kind = 'Download'"
             return int(connection.execute(query).fetchone()[0])
 

@@ -8,11 +8,13 @@ Every code, name and day here is invented.
 import dataclasses
 import datetime as dt
 import sqlite3
+import typing
 import uuid
 from collections.abc import Callable, Collection
 from typing import Final
 
 import pytest
+from sqlcipher3 import dbapi2 as sqlcipher
 
 from pacha.models.option_views import RunOptionViews
 from pacha.models.service import Models
@@ -229,7 +231,7 @@ def test_the_query_runs_as_many_statements_for_fifty_cards_as_for_one(
     files: ModuleFiles, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     statements: list[str] = []
-    monkeypatch.setattr(sqlite3, "connect", _listening_connect(statements))
+    monkeypatch.setattr(sqlcipher, "connect", _listening_connect(statements))
     with ModelsWorld.open(files.folder) as world:
         world.choose_current(world.detector())
         service = Models(world.own, dataclasses.replace(world.ports, option_views=_views(files)))
@@ -247,7 +249,7 @@ def test_the_query_runs_as_many_statements_for_fifty_cards_as_for_one(
 
 def _listening_connect(statements: list[str]) -> Callable[..., sqlite3.Connection]:
     """Give a connect that also writes down each statement that its connections run."""
-    connect: Callable[..., sqlite3.Connection] = sqlite3.connect
+    connect = typing.cast("Callable[..., sqlite3.Connection]", sqlcipher.connect)
 
     def listening(*arguments: object, **options: object) -> sqlite3.Connection:
         connection = connect(*arguments, **options)

@@ -44,8 +44,7 @@ async function openPacha<Result>(
   key: string,
   steps: (page: Page, core: RunningCore) => Promise<Result>,
 ): Promise<Result> {
-  // The computer keeps its key over the restart, as its secure store does.
-  const core = await startCore(world, key, { PACHA_JOURNEY_KEYRING: join(world, 'keyring.json') });
+  const core = await startCore(world, key);
   const application = await electron.launch({
     args: ['.'],
     cwd: WINDOW,

@@ -27,6 +27,7 @@ from typing import Final, NoReturn, Self
 
 import pytest
 
+from pacha.local_api.data_folder_lock import data_folder_unlocked
 from pacha.shared_kernel.dtos import (
     FoundingDetails,
     NetworkDriveLogin,
@@ -79,6 +80,7 @@ from tests.support.founding import CLIENT, PLACE, SHARED, FoundingWorld, foundin
 from tests.support.key_registrations import keep_arrived_in_file, keep_waiting_records
 from tests.support.network_drive import PASSWORD
 from tests.support.people import deliver, key_of, organisation_of, person_row
+from tests.support.secret_stores import FakeComputerKeyStore
 from tests.support.storage_console import NETWORK_FOLDER, ConsoleScript
 from tests.support.store_room import KeptNotices
 from tests.support.synchronisation import FakeCloudStore
@@ -164,15 +166,6 @@ ADDED_COMPUTER: Final = (
 WRITER: Final = (
     "P3 of countersign_key_registration, the check that the registration's writer is the contact"
     " in the coordinators' folder, which no merged code makes and no task on the board builds"
-)
-OWN_LOCK: Final = (
-    "PACHA's own lock on this computer's copy of a restricted folder (D-880), which no merged code"
-    " keeps: the lock covers the SQLite files, which no dependency of PACHA encrypts, so the"
-    " coordinator or the project lead chooses how"
-)
-RESTRICTED_FIELD: Final = (
-    "a binding over restrict_observation_field, which opens a restricted field to experts and"
-    " specialists (UC-43 V5.1)"
 )
 
 _MEMBER: Final = "member"
@@ -869,12 +862,15 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
             # Celia's founding makes the store, and every core that names no other store reads it.
             cloud = self.office.cloud
         exchange = WorldExchange(self._files[root], lambda: self._computers[name])
+        secrets = FakeComputerKeyStore() if beside is None else beside.secrets
+        # Each core locks its files with a key of its own store, as its start does (D-880).
+        self._stack.enter_context(data_folder_unlocked(folder, secrets))
         opened = self._stack.enter_context(
             founding_world(
                 folder,
                 locale=locale,
                 cloud=cloud,
-                secrets=None if beside is None else beside.secrets,
+                secrets=secrets,
                 organisation_root=root,
                 console=console,
                 clock=None if beside is None else beside.clock,

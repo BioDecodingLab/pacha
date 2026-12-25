@@ -38,6 +38,7 @@ from uuid import UUID
 import peewee
 from pydantic import BaseModel
 
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.values import Fingerprint, Interval
 
 
@@ -156,7 +157,7 @@ class OwnFileError(RuntimeError):
 
 @dataclass(frozen=True)
 class OwnFile:
-    """A module's own file, open for writing through Python's sqlite3, with its tables ready.
+    """A module's own file, open for writing through a plain connection, with its tables ready.
 
     The file closes at the end of a with block (C10 of D-1066).
 
@@ -221,6 +222,27 @@ class OwnFile:
     ) -> None:
         """Close the connection, whatever ended the block."""
         self.connection.close()
+
+
+class LockedDatabase(peewee.SqliteDatabase):  # pylint: disable=abstract-method  # SQLite has no sequence.
+    """Peewee's handle of a file that opens under PACHA's own lock (D-880).
+
+    Peewee opens its files with Python's ``sqlite3``, which cannot read a locked file, and it
+    offers ``_connect`` to a database that opens another way. The handle keeps every other
+    promise of ``SqliteDatabase``: one connection for each thread, the pragmas on each of them,
+    and Peewee's own error classes.
+    """
+
+    def _connect(self) -> sqlite3.Connection:
+        """Open the file as ``SqliteDatabase`` does, through the one call that gives the key."""
+        # Peewee begins and ends each transaction itself, so the connection opens none.
+        connection = open_file(Path(self.database), isolation_level=None)
+        try:
+            self._add_conn_hooks(connection)  # type: ignore[attr-defined]  # Peewee's stubs leave its hooks out.
+        except Exception:
+            connection.close()
+            raise
+        return connection
 
 
 @dataclass(frozen=True)
@@ -302,7 +324,7 @@ def prepare_own_file(connection: sqlite3.Connection, tables: Tables) -> TablesOu
 
     Raises:
         OwnFileError: When SQLite cannot keep the file in WAL mode, as for a file in memory.
-        sqlite3.Error: When a statement fails; the file then keeps its earlier tables.
+        Exception: The error of a statement that fails; the file then keeps its earlier tables.
     """
     for name, value in OWN_FILE_PRAGMAS.items():
         connection.execute(f"PRAGMA {name} = {value}")
@@ -314,7 +336,7 @@ def prepare_own_file(connection: sqlite3.Connection, tables: Tables) -> TablesOu
     connection.execute("BEGIN IMMEDIATE")
     try:
         outcome = _bring_tables(connection, tables)
-    except sqlite3.Error:
+    except Exception:
         connection.rollback()
         raise
     connection.commit()

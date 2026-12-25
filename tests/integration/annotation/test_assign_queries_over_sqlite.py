@@ -6,10 +6,10 @@ another process would, and checks that the same queries find the same figures in
 only what the first connection committed (D-1057).
 """
 
-import sqlite3
 from pathlib import Path
 
 from pacha.shared_kernel.files import Module, own_file_path
+from pacha.shared_kernel.own_lock import open_file
 from tests.support.assign_queries import DAY, AssignScene
 
 
@@ -26,7 +26,7 @@ def test_the_queries_read_what_the_commands_and_the_subscriber_wrote_to_the_file
         issued = service.list_issued_assignments(scene.coordinator, {scene.answered.batch})
 
         # A second connection to the same file sees the rows that the queries read.
-        with sqlite3.connect(own_file_path(scene.world.folder, Module.ANNOTATION)) as other:
+        with open_file(own_file_path(scene.world.folder, Module.ANNOTATION)) as other:
             held = other.execute(
                 "SELECT COUNT(*) FROM assignment a JOIN batch_assignment b ON b.id = a.id"
                 " WHERE b.batch = ? AND a.state = 'Issued'",

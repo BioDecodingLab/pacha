@@ -12,7 +12,6 @@ and the first start after a founding reads the key that the founding made.
 
 import hashlib
 import shutil
-import sqlite3
 import threading
 import time
 import uuid
@@ -32,6 +31,7 @@ from pacha.media.store_check import STORE_CHECK_WORK
 from pacha.shared_kernel.enumerations import FileState, PersonStatus, Role
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId
+from pacha.shared_kernel.own_lock import open_file
 from pacha.synchronisation.adapters.network_drives import NETWORK_DRIVES_VARIABLE, store_path
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneDaemon
 from pacha.synchronisation.domain import SHARED_FOLDER, folder_name_of
@@ -160,7 +160,7 @@ def _kept(store: _Store) -> list[tuple[str, str]]:
     process, so a read through them here could take the binding from that thread; a connection of
     its own only reads (D-1059).
     """
-    with closing(sqlite3.connect(store.files.path(Module.MEDIA))) as media:
+    with closing(open_file(store.files.path(Module.MEDIA), read_only=True)) as media:
         marked = media.execute("SELECT id, file_state FROM media ORDER BY id").fetchall()
         found = media.execute("SELECT id, problem FROM store_finding ORDER BY id").fetchall()
     return [(str(row), str(kept)) for row, kept in (*marked, *found)]
@@ -168,7 +168,7 @@ def _kept(store: _Store) -> list[tuple[str, str]]:
 
 def _listed(store: _Store) -> list[tuple[str, str]]:
     """Read the person and the kind of each notice in the shell's file."""
-    with closing(sqlite3.connect(store.files.path(Module.DESKTOP_SHELL))) as shell:
+    with closing(open_file(store.files.path(Module.DESKTOP_SHELL))) as shell:
         rows = shell.execute("SELECT person, kind FROM notice ORDER BY kind, person").fetchall()
     return [(str(person), str(kind)) for person, kind in rows]
 
@@ -249,7 +249,7 @@ def test_a_person_who_loses_her_role_while_the_store_is_listed_leaves_the_media_
     store.altered().write_bytes(b"a photo of a puma from elsewhere")
 
     def lose_the_role() -> None:
-        with closing(sqlite3.connect(store.files.path(Module.SYNCHRONISATION))) as file:
+        with closing(open_file(store.files.path(Module.SYNCHRONISATION))) as file:
             file.execute("DELETE FROM role_grant")
             file.commit()
 

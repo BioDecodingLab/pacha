@@ -10,10 +10,10 @@ import {
   CoreProcess,
   coreEnvironment,
   CoreStartError,
-  DUCKDB_EXTENSIONS_VARIABLE,
   installedParts,
   readPublicHalf,
   RELEASE_PUBLIC_HALF_VARIABLE,
+  SecureStoreSilentError,
   type Spawner,
   VERSION_VARIABLE,
 } from './core-process.ts';
@@ -30,7 +30,7 @@ const SOUND_CORE = standIn(`
   const { createInterface } = require('node:readline');
   createInterface({ input: process.stdin }).once('line', (key) => {
     writeFileSync(process.env.KEY_FILE, key);
-    process.stdout.write(JSON.stringify({ port: 4321 }) + '\\n');
+    process.stdout.write(JSON.stringify({ port: 4321, keyLost: false }) + '\\n');
   });
 `);
 
@@ -80,6 +80,7 @@ describe('CoreProcess', () => {
     await core.stop();
 
     expect(core.origin).toBe('http://127.0.0.1:4321');
+    expect(core.keyLost).toBe(false);
     expect(await readFile(keyFile, 'utf8')).toBe(key.handOver());
   });
 
@@ -102,7 +103,7 @@ describe('CoreProcess', () => {
   it('kills a core that ignores the end of its input once the stop runs out of time', async () => {
     const stubborn = standIn(`
       process.stdin.resume();
-      process.stdout.write('{"port": 4321}\\n');
+      process.stdout.write('{"port": 4321, "keyLost": true}\\n');
       setInterval(() => undefined, 1_000);
     `);
     const core = await CoreProcess.start(stubborn, LaunchKey.create(), process.env, undefined, {
@@ -113,6 +114,7 @@ describe('CoreProcess', () => {
     await core.stop();
 
     expect(core.origin).toBe('http://127.0.0.1:4321');
+    expect(core.keyLost).toBe(true);
   });
 
   it('fails the start of a core that ends before it reports a port', async () => {
@@ -121,6 +123,12 @@ describe('CoreProcess', () => {
     await expect(start).rejects.toThrow(
       new CoreStartError('The core ended with code 2 before its port.'),
     );
+  });
+
+  it('tells apart a core that ends because the secure store does not answer', async () => {
+    const start = CoreProcess.start(standIn('process.exit(3)'), LaunchKey.create(), process.env);
+
+    await expect(start).rejects.toThrow(SecureStoreSilentError);
   });
 
   it('fails the start of a core that stays silent past the start time', async () => {
@@ -136,21 +144,25 @@ describe('CoreProcess', () => {
 
   it.each([
     ['a text without a port', '{"address": 1}'],
-    ['a port as text', '{"port": "4321"}'],
+    ['a port as text', '{"port": "4321", "keyLost": false}'],
+    ['a port and no word on the key', '{"port": 4321}'],
+    ['a text about the key', '{"port": 4321, "keyLost": "false"}'],
     ['JSON that is no object', 'null'],
   ])('fails the start of a core whose first line holds %s', async (_case, line) => {
     const wrong = standIn(
       `process.stdin.resume(); process.stdout.write('${line}\\n'); setInterval(() => undefined, 1_000);`,
     );
 
-    const start = CoreProcess.start(wrong, LaunchKey.create(), process.env, undefined, SHORT);
+    const start = CoreProcess.start(wrong, LaunchKey.create(), process.env, recording, SHORT);
 
-    await expect(start).rejects.toThrow('The core reported no port on its first line.');
+    await expect(start).rejects.toThrow(
+      "The core's first line must hold its port and whether the key was lost.",
+    );
   });
 
   it('fails the start of a core that reports a port outside 1 to 65535', async () => {
     const outside = standIn(
-      `process.stdin.resume(); process.stdout.write('{"port": 0}\\n'); setInterval(() => undefined, 1_000);`,
+      `process.stdin.resume(); process.stdout.write('{"port": 0, "keyLost": false}\\n'); setInterval(() => undefined, 1_000);`,
     );
 
     const start = CoreProcess.start(outside, LaunchKey.create(), process.env, undefined, SHORT);
@@ -192,7 +204,6 @@ describe('installedParts', () => {
     expect(installedParts('/opt/PACHA/resources', 'linux')).toEqual({
       core: { program: join('/opt/PACHA/resources', 'core', 'pacha-core'), args: [] },
       rclone: join('/opt/PACHA/resources', 'rclone', 'rclone'),
-      duckdbExtensions: join('/opt/PACHA/resources', 'duckdb-extensions'),
       releaseKey: join('/opt/PACHA/resources', 'release', 'public-half.txt'),
     });
   });
@@ -210,7 +221,6 @@ describe('coreEnvironment', () => {
     dataFolder: '/home/ana/core',
     version: '1.1.0',
     rclone: '/opt/PACHA/rclone',
-    duckdbExtensions: '/opt/PACHA/duckdb-extensions',
     releasePublicHalf: 'MCowBQYDK2VwAyEA',
   };
 
@@ -222,7 +232,6 @@ describe('coreEnvironment', () => {
       PACHA_DATA_DIR: '/home/ana/core',
       PACHA_VERSION: '1.1.0',
       PACHA_RCLONE: '/opt/PACHA/rclone',
-      PACHA_DUCKDB_EXTENSIONS: '/opt/PACHA/duckdb-extensions',
       PACHA_RELEASE_PUBLIC_HALF: 'MCowBQYDK2VwAyEA',
     });
     expect(VERSION_VARIABLE).toBe('PACHA_VERSION');
@@ -232,16 +241,6 @@ describe('coreEnvironment', () => {
     const environment = coreEnvironment({ PACHA_VERSION: '9.9' }, settings);
 
     expect(environment[VERSION_VARIABLE]).toBe('1.1.0');
-  });
-
-  it('replaces a folder of DuckDB extensions that the window inherited', () => {
-    const environment = coreEnvironment(
-      { [DUCKDB_EXTENSIONS_VARIABLE]: '/home/ana/.duckdb/extensions' },
-      settings,
-    );
-
-    // DuckDB loads the folder's files as code, so only the installer's folder counts (D-1066).
-    expect(environment[DUCKDB_EXTENSIONS_VARIABLE]).toBe('/opt/PACHA/duckdb-extensions');
   });
 
   it('replaces a public half that the window inherited, even when the installer carries none', () => {

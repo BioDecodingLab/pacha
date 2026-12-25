@@ -11,9 +11,14 @@ The scan reads three kinds of files:
 - a SQLite file, row by row, and then the pages that hold rows already deleted;
 - a weekly bundle, which is a ZIP of record files, member by member (D-596).
 
-Any other file, such as a photo, stays unread, and so does a link to a folder. The report lists each
-of them, because it may hold a position, and a file or a folder that does not open stops the scan.
-A clean scan still does not rule out the following positions:
+PACHA locks its own files in a data folder with one key, which the computer's secure store keeps
+(D-880). The command asks that store for the key of such a folder, since the person at the computer
+could read her files the same way, and it stops when the store holds none. A file under another
+key, such as one that PACHA set aside after it lost the key, stays unread.
+
+Any other file, such as a photo, stays unread too, and so does a link to a folder. The report lists
+each of them, because it may hold a position, and a file or a folder that does not open stops the
+scan. A clean scan still does not rule out the following positions:
 
 - a position in any form other than PACHA's own, which is two numbers with a decimal point and their
   sign. Other forms are «0.612345 S», «-0,612345», «0°36'44" S» and a UTM position;
@@ -50,17 +55,23 @@ import re
 import sqlite3
 import sys
 import zipfile
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import closing, suppress
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from typing import Final
 
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
+from sqlcipher3 import dbapi2 as sqlcipher
 
+from pacha.local_api.data_folder_lock import IDENTITY_FILE, kept_key
 from pacha.shared_kernel.dtos import Position
-from pacha.shared_kernel.files import quoted
-from pacha.shared_kernel.views import OwnerFile
+from pacha.shared_kernel.files import FILE_SUFFIX, quoted
+from pacha.shared_kernel.own_lock import FileKey, WrongKeyError, open_file, read_locked, unlocked
+from pacha.synchronisation.adapters import ADAPTERS
+from pacha.synchronisation.ports import SecretStoreError
 from tools.coordinate_search import KnownStation, exposed_coordinates, exposed_positions
 
 # The decimals of the two generalised forms are written here again on purpose. Read from the Field
@@ -74,6 +85,14 @@ _ALONE_DEGREES: Final = 0.001
 _SQLITE_HEADER: Final = b"SQLite format 3\x00"
 _BESIDE_SQLITE: Final = ("-wal", "-shm")
 """The ends of the names of the two files that SQLite keeps beside a file in WAL mode."""
+
+# The sizes of SQLCipher 4's pages and of SQLite's log, in bytes, from the documents of each.
+_PAGE: Final = 4096
+_PAGE_END: Final = 80
+_CIPHER_BLOCK: Final = 16
+_LOG_START: Final = b"\x37\x7f\x06"
+_LOG_HEADER: Final = 32
+_LOG_FRAME_HEADER: Final = 24
 
 # The mask hides more than the search finds, because a person may name a file by a position in
 # another form than PACHA's: with a decimal comma, as Spanish writes it, or in degrees and minutes.
@@ -262,7 +281,9 @@ def read_positions(path: Path) -> list[ListedPosition]:
         raise CannotScanError(message) from None
 
 
-def scan_folder(folder: Path, positions: Iterable[ListedPosition]) -> Scan:
+def scan_folder(
+    folder: Path, positions: Iterable[ListedPosition], key: FileKey | None = None
+) -> Scan:
     """Search every file under a folder for the exact positions of some stations.
 
     Args:
@@ -271,6 +292,8 @@ def scan_folder(folder: Path, positions: Iterable[ListedPosition]) -> Scan:
             beside a file that it reads. Stop the computer's core first, since a running core
             removes files while the scan lists them.
         positions: The stations to look for, in the order of the positions file.
+        key: The key of PACHA's own files under the folder; without it, the locked files stay
+            unread.
 
     Returns:
         What the scan found, and what it did not read.
@@ -291,24 +314,42 @@ def scan_folder(folder: Path, positions: Iterable[ListedPosition]) -> Scan:
         name = path.relative_to(folder).as_posix()
         findings += _findings(name, "its name", wanted.in_line(name))
         try:
-            if not path.is_file():
-                # A link to a folder may lead outside the scanned one, and a pipe may never end.
-                unread.append(name)
-            elif _is_sqlite(path):
-                findings += _scan_sqlite(path, name, wanted)
-            elif not _is_beside_sqlite(path):
-                for file, content in _contents_of(path, name):
-                    if content is None or b"\x00" in content:
-                        unread.append(file)
-                    else:
-                        findings += _scan_text(content, file, wanted)
-        except sqlite3.Error as error:
+            found, passed_over = _scan_file(path, name, wanted, key)
+        except (sqlite3.Error, sqlcipher.Error) as error:
             message = f"SQLite cannot read {name}: {error}"
             raise CannotScanError(message) from None
         except OSError as error:
             message = f"{name} cannot be read: {error.strerror}"
             raise CannotScanError(message) from None
+        findings += found
+        unread += passed_over
     return Scan(tuple(findings), tuple(_masked(file) for file in unread), len(files))
+
+
+def _scan_file(
+    path: Path, name: str, wanted: _Wanted, key: FileKey | None
+) -> tuple[list[Finding], list[str]]:
+    """Give the findings of one file, and the names of what the scan could not read in it."""
+    if not path.is_file():
+        # A link to a folder may lead outside the scanned one, and a pipe may never end.
+        return [], [name]
+    if _is_sqlite(path):
+        # Python's sqlite3 reads a plain file, which PACHA's own driver could not open.
+        with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)) as plain:
+            return _scan_sqlite(plain, _plain_pages(path), name, wanted), []
+    if path.suffix == FILE_SUFFIX:
+        locked = _scan_locked_sqlite(path, name, wanted, key)
+        return ([], [name]) if locked is None else (locked, [])
+    if _is_beside_sqlite(path):
+        return [], []
+    findings: list[Finding] = []
+    unread: list[str] = []
+    for file, content in _contents_of(path, name, key):
+        if content is None or b"\x00" in content:
+            unread.append(file)
+        else:
+            findings += _scan_text(content, file, wanted)
+    return findings, unread
 
 
 def _files_under(folder: Path) -> list[Path]:
@@ -349,17 +390,22 @@ def _is_sqlite(path: Path) -> bool:
 def _is_beside_sqlite(path: Path) -> bool:
     """Tell whether SQLite reads a file as a part of the SQLite file beside it."""
     owners = (Path(str(path).removesuffix(end)) for end in _BESIDE_SQLITE)
-    return any(owner.is_file() and _is_sqlite(owner) for owner in owners)
+    return any(
+        owner.is_file() and (owner.suffix == FILE_SUFFIX or _is_sqlite(owner)) for owner in owners
+    )
 
 
-def _contents_of(path: Path, name: str) -> Iterator[tuple[str, bytes | None]]:
+def _contents_of(path: Path, name: str, key: FileKey | None) -> Iterator[tuple[str, bytes | None]]:
     """Give a file's name and bytes, or those of each member when the file is a ZIP.
+
+    A record file that waits to go up is locked with the folder's key, so its bytes come in the
+    clear when the key is given (D-880).
 
     A ZIP that does not open gives None in place of its bytes, and so does a member that does not
     read, such as one behind a password.
     """
     if not zipfile.is_zipfile(path):
-        yield name, path.read_bytes()
+        yield name, _in_the_clear(path, key)
         return
     bundle = _unless_damaged(partial(zipfile.ZipFile, path))
     if bundle is None:
@@ -368,6 +414,14 @@ def _contents_of(path: Path, name: str) -> Iterator[tuple[str, bytes | None]]:
     with bundle:
         for member in bundle.infolist():
             yield f"{name} > {member.filename}", _unless_damaged(partial(bundle.read, member))
+
+
+def _in_the_clear(path: Path, key: FileKey | None) -> bytes:
+    """Give a file's bytes, opened with the key when the key locked them."""
+    if key is not None:
+        with unlocked(path.parent, key), suppress(WrongKeyError):
+            return read_locked(path)
+    return path.read_bytes()
 
 
 def _unless_damaged[Part](read: Callable[[], Part]) -> Part | None:
@@ -398,52 +452,104 @@ def _lines_of(content: bytes) -> Iterator[tuple[str, str]]:
         yield f"line {number}", line
 
 
-def _scan_sqlite(path: Path, name: str, wanted: _Wanted) -> list[Finding]:
+def _plain_pages(path: Path) -> dict[str, bytes]:
+    """Give the bytes of a plain SQLite file and of the log beside it, by the name of each."""
+    beside = path.with_name(f"{path.name}-wal")
+    return {file.name: file.read_bytes() for file in (path, beside) if file.is_file()}
+
+
+def _scan_locked_sqlite(
+    path: Path, name: str, wanted: _Wanted, key: FileKey | None
+) -> list[Finding] | None:
+    """Search a file of PACHA under its own lock; None when no given key opens the file."""
+    if key is None:
+        return None
+    pages = {file: _opened(content, key) for file, content in _plain_pages(path).items()}
+    try:
+        with unlocked(path.parent, key), closing(open_file(path, read_only=True)) as own:
+            return _scan_sqlite(own, pages, name, wanted)
+    except WrongKeyError:
+        return None
+
+
+def _opened(content: bytes, key: FileKey) -> bytes:
+    """Decrypt the pages of a file that SQLCipher 4 locked, or of the log beside the file.
+
+    SQLCipher gives no call that reads a page, and its rows show no deleted one. Each page ends
+    with the number that its encryption took and a check of the page, and each page of the log
+    follows a header. The first page of a file starts with the file's salt in the clear, so its
+    first 32 bytes come out wrong; they belong to SQLite's header and hold no row.
+    """
+    is_log = content[: len(_LOG_START)] == _LOG_START
+    start, header = (_LOG_HEADER, _LOG_FRAME_HEADER) if is_log else (0, 0)
+    opened = []
+    for frame in range(start, len(content), header + _PAGE):
+        page = content[frame + header : frame + header + _PAGE]
+        sealed, number = page[:-_PAGE_END], page[-_PAGE_END:][:_CIPHER_BLOCK]
+        if len(page) == _PAGE:
+            decryptor = Cipher(algorithms.AES(key.secret), modes.CBC(number)).decryptor()
+            opened.append(decryptor.update(sealed) + decryptor.finalize())
+    return b"".join(opened)
+
+
+def _scan_sqlite(
+    connection: sqlite3.Connection, pages: Mapping[str, bytes], name: str, wanted: _Wanted
+) -> list[Finding]:
     """Search the rows of a SQLite file, then its pages for what no row shows any more.
 
     SQLite leaves a deleted row's bytes in the file until it needs the room, so whoever copies a
-    member's data folder may still read them.
+    member's data folder may still read them, and so may whoever holds the key of a locked file.
     """
     findings = [
         finding
-        for place, line in _rows_of(path)
+        for place, line in _rows_of(connection)
         for finding in _findings(name, place, wanted.in_line(line))
     ]
     in_rows = {finding.station for finding in findings}
-    beside = path.with_name(f"{path.name}-wal")
-    for pages in (path, beside) if beside.is_file() else (path,):
+    for file, content in pages.items():
         # Latin-1 gives every byte a character, so the numbers between binary bytes stay whole.
-        in_pages = wanted.alone_in(pages.read_bytes().decode("latin-1"))
-        findings += _findings(name, f"a deleted row of {pages.name}", in_pages - in_rows)
+        in_pages = wanted.alone_in(content.decode("latin-1"))
+        findings += _findings(name, f"a deleted row of {file}", in_pages - in_rows)
     return findings
 
 
-def _rows_of(path: Path) -> Iterator[tuple[str, str]]:
+def _rows_of(connection: sqlite3.Connection) -> Iterator[tuple[str, str]]:
     """Give each row of each table as one line of text, with its place.
 
     A latitude and a longitude in two columns therefore stand on one line. A cell that holds
     several lines, such as a kept record file, gives each of them apart, since its records differ.
     """
-    with OwnerFile(path).reading() as connection:
-        connection.text_factory = lambda raw: raw.decode(errors="replace")
-        query = "SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name"
-        for (table,) in connection.execute(query).fetchall():
-            # The table's name comes from the file's own schema.
-            name = quoted(table)
-            every_row = f"SELECT * FROM {name}"  # noqa: S608  # nosec B608  # Quoted schema name.
-            rows = connection.execute(every_row)
-            for number, row in enumerate(rows, start=1):
-                place = f"table {table}, row {number}"
-                cells = [_text_of(value) for value in row]
-                yield place, " ".join(cell for cell in cells if "\n" not in cell)
-                for cell in cells:
-                    if "\n" in cell:
-                        for line_place, line in _lines_of(cell.encode()):
-                            yield f"{place}, {line_place}", line
+    connection.text_factory = lambda raw: raw.decode(errors="replace")
+    query = "SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name"
+    for (table,) in connection.execute(query).fetchall():
+        # The table's name comes from the file's own schema.
+        every_row = f"SELECT * FROM {quoted(table)}"  # noqa: S608  # nosec B608  # Quoted schema name.
+        for number, row in enumerate(connection.execute(every_row), start=1):
+            place = f"table {table}, row {number}"
+            cells = [_text_of(value) for value in row]
+            yield place, " ".join(cell for cell in cells if "\n" not in cell)
+            for cell in cells:
+                if "\n" in cell:
+                    for line_place, line in _lines_of(cell.encode()):
+                        yield f"{place}, {line_place}", line
 
 
 def _text_of(value: object) -> str:
     return value.decode(errors="replace") if isinstance(value, bytes) else str(value)
+
+
+def _key_of_folder(folder: Path) -> FileKey | None:
+    """Ask the computer's secure store for a folder's key; None for a folder that is no core's.
+
+    A waiting record file shows nothing without the key, so a scan without it could look clean.
+    """
+    if not (folder / IDENTITY_FILE).exists():
+        return None
+    key = kept_key(folder, ADAPTERS.secret_store())
+    if key is None:
+        message = "this computer's secure store holds no key for the files of this data folder"
+        raise CannotScanError(message)
+    return key
 
 
 def _write_line(line: str) -> None:
@@ -473,8 +579,10 @@ def main(arguments: Sequence[str] | None = None) -> int:
     parser.add_argument("positions", type=Path, help="the JSON file of the exact positions")
     given = parser.parse_args(arguments)
     try:
-        scan = scan_folder(given.folder, read_positions(given.positions))
-    except CannotScanError as refusal:
+        scan = scan_folder(
+            given.folder, read_positions(given.positions), _key_of_folder(given.folder)
+        )
+    except (CannotScanError, SecretStoreError) as refusal:
         sys.stderr.write(f"{refusal}\n")
         return _NOT_SCANNED
     for finding in scan.findings:
