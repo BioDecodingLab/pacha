@@ -80,8 +80,9 @@ class RcloneCloudStore:
             paths: Gives the path that the import of each card's medium recorded, and None for
                 a photo that an expert brought. ``recorded_paths`` reads Media's own file, so
                 over that lookup only the core's thread may call a method that takes a medium.
-                ``listing`` and ``delete_file`` name files alone and may run on a thread apart,
-                as every method may over the fixed paths of ``CloudReach.cloud_for``.
+                ``listing``, ``sha256_of`` and ``delete_file`` name files alone and may run on a
+                thread apart, as every method may over the fixed paths of
+                ``CloudReach.cloud_for``.
 
         Raises:
             ValueError: When the folders lack the shared folder.
@@ -245,6 +246,33 @@ class RcloneCloudStore:
             message = f"the cloud store did not give back the files of its {folder}"
             raise ConnectionError(message) from error
         return sorted(stored, key=lambda found: found.name)
+
+    def sha256_of(self, folder: FolderKind, name: str) -> str | None:
+        """Give the SHA-256 of one file under the media folder of a folder.
+
+        Args:
+            folder: The folder that holds the file.
+            name: The file's name, as ``listing`` gives it.
+
+        Returns:
+            The SHA-256 in lower-case hexadecimal, read back as ``hash_of`` does when the provider
+            gives none, or None when no file lies there.
+
+        Raises:
+            PermissionError: When this computer does not reach the folder.
+            ConnectionError: When rclone or the provider behind it does not answer or refuses.
+        """
+        root = self._root(folder)
+        try:
+            return self._hash_at(root, PurePosixPath(MEDIA_FOLDER) / name)
+        except FileNotFoundError:
+            return None
+        # The remote control raises Synchronisation's errors, which Media may not import (C14 of
+        # D-1066); each one leaves the file unread, so the port's own error carries it.
+        # pylint: disable-next=broad-exception-caught  # Raised again as the port's error.
+        except Exception as error:
+            message = f"the cloud store did not give the SHA-256 of the file {name}"
+            raise ConnectionError(message) from error
 
     def delete_file(self, folder: FolderKind, name: str) -> None:
         """Delete one file under the media folder of a folder.

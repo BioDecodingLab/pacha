@@ -598,7 +598,11 @@ TABLES: Final = Tables(
             '  "medium" TEXT NOT NULL, -- MediaId: the medium that the record gives\n'
             '  "sequence" TEXT NOT NULL, -- SequenceId: its sequence by that record\n'
             '  "file_state" TEXT NOT NULL, -- FileState: its file by that record\n'
-            '  "recorded_at" TEXT NOT NULL -- DateTime (D-371): the record\'s time\n'
+            '  "recorded_at" TEXT NOT NULL, -- DateTime (D-371): the record\'s time\n'
+            '  "changed_at" TEXT, -- Optional[DateTime] (D-371): what places the change\n'
+            '  "act" TEXT, -- Optional[NamedAct]: the act that names itself\n'
+            '  "is_import" INTEGER NOT NULL\n'
+            '    CHECK ("is_import" IN (0, 1)) -- bool: an import brought the file\n'
             ") STRICT"
         ),
         (
@@ -869,7 +873,7 @@ TABLES: Final = Tables(
             'CREATE TABLE "sequence_repair" (\n'
             '  "sequence" TEXT NOT NULL PRIMARY KEY, -- SequenceId\n'
             '  "in_repair" INTEGER NOT NULL\n'
-            '    CHECK ("in_repair" IN (0, 1)), -- bool: a medium of it is unreadable now\n'
+            '    CHECK ("in_repair" IN (0, 1)), -- bool: it waits for a medium now\n'
             "  -- Optional[DateTime] (D-371): the record that ended its last repair\n"
             '  "returned_at" TEXT\n'
             ") STRICT"

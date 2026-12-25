@@ -275,6 +275,27 @@ def sequence_opened_by(card: CardId, first_medium: Fingerprint) -> SequenceId:
     return SequenceId(uuid.uuid5(_SEQUENCE_NAMESPACE, f"{card}|{first_medium}"))
 
 
+def places_medium(record: Record) -> bool:
+    """Tell whether a CardMedium record only places its medium, so it records no file.
+
+    A record that supersedes another comes from an act on a recorded medium, such as a move or a
+    clock correction, so it places the medium even in the sequence that the medium opens (MC9 in
+    docs/design/media.md). Otherwise the grouping's record names a sequence that the medium joins
+    (MI19). Such a record repeats the columns that its writer last saw.
+
+    Args:
+        record: The CardMedium record, whose body the caller has checked.
+
+    Returns:
+        True for a placement; False for the recording of a file that an import kept.
+    """
+    if record.superseded_record is not None:
+        return True
+    card = CardId(uuid.UUID(str(record.body["card"])))
+    opened = sequence_opened_by(card, Fingerprint(str(record.body["fingerprint"])))
+    return record.body["sequence"] != str(opened)
+
+
 def folder_label(card_folder: str, system_path: type[PurePath] = PurePath) -> str:
     """Name the card that a folder holds: the folder's own name, such as CAM03_R4 (C36, TC-11).
 

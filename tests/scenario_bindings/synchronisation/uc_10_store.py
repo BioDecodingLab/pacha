@@ -38,8 +38,10 @@ STORE_FLOWS: Final = frozenset({"E20", "E24"})
 
 _CARD: Final = "/cards/CAM03_R1"
 _ERASED_CARD: Final = "/cards/CAM09"
-_PHOTOS: Final = ("IMG_0001.JPG", "IMG_0002.JPG", "IMG_0003.JPG")
-_ERASED: Final = ("IMG_0101.JPG", "IMG_0102.JPG", "IMG_0103.JPG")
+OTHER_PHOTOS: Final = ("IMG_0001.JPG", "IMG_0002.JPG", "IMG_0003.JPG")
+"""The photos of the card CAM03_R1, which E20 spoils and V7 sends to «Papelera»."""
+ERASED_PHOTOS: Final = ("IMG_0101.JPG", "IMG_0102.JPG", "IMG_0103.JPG")
+"""The photos of the card CAM09, which Greta erases in both flows."""
 
 type Handler = Callable[["Uc10World", Step], bool]
 
@@ -69,8 +71,15 @@ class StoreEpisode:
         return name_in_store(self.scene, self.replaced)
 
 
-def _open(world: "Uc10World") -> StoreEpisode:
-    """Open Greta's computer with both cards imported and uploaded, once for the scenario."""
+def open_store(world: "Uc10World") -> StoreEpisode:
+    """Open Greta's computer with both cards imported and uploaded, once for the scenario.
+
+    Args:
+        world: The scenario's world, which keeps the episode.
+
+    Returns:
+        The episode, the same one at each call.
+    """
     if world.store is not None:
         return world.store
     world.open_episode(START.replace(hour=10, minute=0), "greta")
@@ -91,13 +100,13 @@ def _open(world: "Uc10World") -> StoreEpisode:
 def _import_cards(media: MediaWorld) -> None:
     """Import the card CAM03_R1 and the card CAM09, each of three invented photos."""
     media.source.add_card(
-        _CARD, {f"DCIM/100MEDIA/{name}": data for name, data in _burst(_PHOTOS, 5)}
+        _CARD, {f"DCIM/100MEDIA/{name}": data for name, data in _burst(OTHER_PHOTOS, 5)}
     )
     media.import_card(_CARD)
     media.reads.deployments[SECOND_DEPLOYMENT] = deployment_view().model_copy(
         update={"code": "CAM09"}
     )
-    erased = {f"DCIM/100MEDIA/{name}": data for name, data in _burst(_ERASED, 6)}
+    erased = {f"DCIM/100MEDIA/{name}": data for name, data in _burst(ERASED_PHOTOS, 6)}
     media.source.add_card(_ERASED_CARD, erased)
     placements = tuple(FilePlacement(file=file, deployment=SECOND_DEPLOYMENT) for file in erased)
     media.import_card(_ERASED_CARD, file_placements=placements)
@@ -116,70 +125,81 @@ def _told(episode: StoreEpisode) -> set[tuple[NoticeKind, str, str]]:
 
 
 def _the_importing_computer_recorded_the_card(world: "Uc10World", _step: Step) -> bool:
-    _open(world).scene.record_whole()
+    open_store(world).scene.record_whole()
     return True
 
 
 def _greta_erased_three_photos(world: "Uc10World", _step: Step) -> bool:
-    scene = _open(world).scene
-    for name in _ERASED:
+    scene = open_store(world).scene
+    for name in ERASED_PHOTOS:
         scene.erase(name)
     return True
 
 
 def _someone_replaces_the_third_photo(world: "Uc10World", _step: Step) -> bool:
-    episode = _open(world)
-    episode.replaced = _PHOTOS[2]
-    episode.scene.spoil(_PHOTOS[2])
+    episode = open_store(world)
+    episode.replaced = OTHER_PHOTOS[2]
+    episode.scene.spoil(OTHER_PHOTOS[2])
     return True
 
 
-def _synchronise_then_check(world: "Uc10World") -> bool:
-    """Run Greta's exchange, then the check that follows it (UC-10 main.1, E20.1)."""
-    episode = _open(world)
-    episode.records = len(episode.scene.world.outbox.appended)
-    world.computers["greta"].synchronise(SynchronisationTrigger.REQUEST)
+def _synchronise_then_check(
+    world: "Uc10World", trigger: SynchronisationTrigger = SynchronisationTrigger.REQUEST
+) -> bool:
+    """Run an exchange of Greta's computer, then the check that follows it (UC-10 E20.1)."""
+    episode = open_store(world)
+    world.computers["greta"].synchronise(trigger)
     checked = episode.scene.run() is not None
     episode.shell.clock.advance(dt.timedelta(minutes=5))
     return checked
 
 
 def _greta_synchronises(world: "Uc10World", _step: Step) -> bool:
-    return _synchronise_then_check(world)
+    # A file may be missing because its erasure is still on its way here, so PACHA tells of it
+    # behind the next exchange, which its clock starts (SC23 in docs/design/media.md).
+    episode = open_store(world)
+    episode.records = len(episode.scene.world.outbox.appended)
+    asked = _synchronise_then_check(world)
+    world.world.advance(5)
+    return _synchronise_then_check(world, SynchronisationTrigger.CLOCK) and asked
 
 
 def _the_fingerprint_no_longer_matches(world: "Uc10World", _step: Step) -> bool:
-    episode = _open(world)
+    episode = open_store(world)
     return episode.scene.findings() == [("Altered", episode.altered)]
 
 
 def _the_coordinators_are_told_and_the_photo_is_unverified(world: "Uc10World", _step: Step) -> bool:
-    episode = _open(world)
+    episode = open_store(world)
     scene = episode.scene
-    marked = scene.state(_PHOTOS[2]) is FileState.UNVERIFIED and not scene.offered(_PHOTOS[2])
+    marked = scene.state(OTHER_PHOTOS[2]) is FileState.UNVERIFIED and not scene.offered(
+        OTHER_PHOTOS[2]
+    )
     assert marked, "the check did not mark the replaced photo, so no batch may offer it"
-    assert scene.state(_PHOTOS[0]) is FileState.AVAILABLE
-    return _told(episode) == {(NoticeKind.MEDIUM_MISSING_OR_ALTERED, "Altered", _PHOTOS[2])}
+    assert scene.state(OTHER_PHOTOS[0]) is FileState.AVAILABLE
+    return _told(episode) == {(NoticeKind.MEDIUM_MISSING_OR_ALTERED, "Altered", OTHER_PHOTOS[2])}
 
 
 def _no_computer_receives_the_altered_file_and_no_record_changes(
     world: "Uc10World", _step: Step
 ) -> bool:
-    episode = _open(world)
+    episode = open_store(world)
     scene = episode.scene
     # A computer receives only the media of a batch, and no batch offers a marked medium (UC-06 E5).
-    return not scene.offered(_PHOTOS[2]) and len(scene.world.outbox.appended) == episode.records
+    return (
+        not scene.offered(OTHER_PHOTOS[2]) and len(scene.world.outbox.appended) == episode.records
+    )
 
 
 def _nothing_is_reported_about_the_erased_photos(world: "Uc10World", _step: Step) -> bool:
-    episode = _open(world)
+    episode = open_store(world)
     files = {file for _, _, file in _told(episode)}
     reported = [problem for problem, _ in episode.scene.findings() if problem == "ErasedAgain"]
-    return not files & set(_ERASED) and not reported
+    return not files & set(ERASED_PHOTOS) and not reported
 
 
 def _greta_restores(world: "Uc10World", _step: Step) -> bool:
-    episode = _open(world)
+    episode = open_store(world)
     media = episode.scene.world
     media.shell.later()
     media.service.restore_from_backup(
@@ -190,83 +210,85 @@ def _greta_restores(world: "Uc10World", _step: Step) -> bool:
 
 
 def _the_photo_is_verified_again(world: "Uc10World", _step: Step) -> bool:
-    scene = _open(world).scene
-    return scene.findings() == [] and scene.offered(_PHOTOS[2])
+    scene = open_store(world).scene
+    return scene.findings() == [] and scene.offered(OTHER_PHOTOS[2])
 
 
 def _the_restore_skips_the_erased_photos(world: "Uc10World", _step: Step) -> bool:
-    scene = _open(world).scene
-    states = {scene.state(name) for name in _ERASED}
+    scene = open_store(world).scene
+    states = {scene.state(name) for name in ERASED_PHOTOS}
     return states == {FileState.ERASED} and not any(
         (scene.medium(name), folder) in scene.world.cloud.restored
-        for name in _ERASED
+        for name in ERASED_PHOTOS
         for folder in (SHARED, COORDINATORS)
     )
 
 
 def _someone_deletes_another_photo(world: "Uc10World", _step: Step) -> bool:
-    _open(world).scene.remove(_PHOTOS[1])
+    open_store(world).scene.remove(OTHER_PHOTOS[1])
     return True
 
 
 def _that_photo_is_missing_and_the_coordinators_are_told(world: "Uc10World", _step: Step) -> bool:
-    episode = _open(world)
+    episode = open_store(world)
     scene = episode.scene
-    missing = scene.findings() == [("Missing", str(scene.medium(_PHOTOS[1])))]
+    missing = scene.findings() == [("Missing", str(scene.medium(OTHER_PHOTOS[1])))]
     return missing and _told(episode) == {
-        (NoticeKind.MEDIUM_MISSING_OR_ALTERED, "Altered", _PHOTOS[2]),
-        (NoticeKind.MEDIUM_MISSING_OR_ALTERED, "Missing", _PHOTOS[1]),
+        (NoticeKind.MEDIUM_MISSING_OR_ALTERED, "Altered", OTHER_PHOTOS[2]),
+        (NoticeKind.MEDIUM_MISSING_OR_ALTERED, "Missing", OTHER_PHOTOS[1]),
     }
 
 
 def _that_photo_is_verified_again(world: "Uc10World", _step: Step) -> bool:
-    scene = _open(world).scene
-    return scene.state(_PHOTOS[1]) is FileState.AVAILABLE and scene.findings() == []
+    scene = open_store(world).scene
+    return scene.state(OTHER_PHOTOS[1]) is FileState.AVAILABLE and scene.findings() == []
 
 
 def _someone_uploads_an_erased_photo_again(world: "Uc10World", _step: Step) -> bool:
-    episode = _open(world)
+    episode = open_store(world)
     scene = episode.scene
     scene.world.shell.later()
-    scene.world.cloud.restored[scene.medium(_ERASED[0]), SHARED] = scene.files[_ERASED[0]]
+    scene.world.cloud.restored[scene.medium(ERASED_PHOTOS[0]), SHARED] = scene.files[
+        ERASED_PHOTOS[0]
+    ]
     return _synchronise_then_check(world)
 
 
 def _greta_deletes_it_from_drive(world: "Uc10World", _step: Step) -> bool:
-    scene = _open(world).scene
-    medium = scene.medium(_ERASED[0])
+    scene = open_store(world).scene
+    medium = scene.medium(ERASED_PHOTOS[0])
     return (medium, SHARED) not in scene.world.cloud.restored and scene.world.cloud.deleted == [
-        (SHARED, name_in_store(scene, _ERASED[0]))
+        (SHARED, name_in_store(scene, ERASED_PHOTOS[0]))
     ]
 
 
 def _the_coordinators_are_told_of_the_deleted_photo(world: "Uc10World", _step: Step) -> bool:
-    return (NoticeKind.COPY_REMOVED, "ErasedAgain", _ERASED[0]) in _told(_open(world))
+    return (NoticeKind.COPY_REMOVED, "ErasedAgain", ERASED_PHOTOS[0]) in _told(open_store(world))
 
 
 def _no_computer_receives_the_erased_photo(world: "Uc10World", _step: Step) -> bool:
-    scene = _open(world).scene
-    return scene.state(_ERASED[0]) is FileState.ERASED and not scene.offered(_ERASED[0])
+    scene = open_store(world).scene
+    return scene.state(ERASED_PHOTOS[0]) is FileState.ERASED and not scene.offered(ERASED_PHOTOS[0])
 
 
 def _someone_drops_a_puma_photo(world: "Uc10World", _step: Step) -> bool:
-    scene = _open(world).scene
+    scene = open_store(world).scene
     scene.record_whole()
     scene.plant("puma.jpg")
     return _synchronise_then_check(world)
 
 
 def _the_photo_is_ignored(world: "Uc10World", _step: Step) -> bool:
-    scene = _open(world).scene
+    scene = open_store(world).scene
     return (
         scene.findings() == [("Planted", "puma.jpg")]
-        and len(scene.world.card_media()) == len(_PHOTOS) + len(_ERASED)
-        and {scene.state(name) for name in (*_PHOTOS, *_ERASED)} == {FileState.AVAILABLE}
+        and len(scene.world.card_media()) == len(OTHER_PHOTOS) + len(ERASED_PHOTOS)
+        and {scene.state(name) for name in (*OTHER_PHOTOS, *ERASED_PHOTOS)} == {FileState.AVAILABLE}
     )
 
 
 def _the_coordinators_are_told_where_it_is(world: "Uc10World", _step: Step) -> bool:
-    episode = _open(world)
+    episode = open_store(world)
     assert ("Planted", "puma.jpg") in episode.scene.findings(), "the check kept no place for it"
     notices = episode.shell.service.list_notices(episode.scene.world.coordinator, None)
     return [(notice.kind, json.loads(notice.text or "{}")) for notice in notices] == [

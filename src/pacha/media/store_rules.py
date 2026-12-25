@@ -8,7 +8,7 @@ function over values, so a test checks it without a file or a store. The runner 
 
 from collections.abc import Mapping, Sequence
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Final
 
@@ -41,6 +41,9 @@ one has no copy left (D-302), and an erased one left the store on purpose (D-956
 expects none of them there.
 """
 
+type StoreFile = tuple[FolderKind, str]
+"""One file of the cloud store: the folder that holds it, and its name there."""
+
 
 @dataclass(frozen=True, slots=True)
 class StoreMedium:
@@ -61,6 +64,52 @@ class StoreMedium:
     file_state: FileState
     carries_gps: bool
     shared_copy_fingerprint: Fingerprint | None
+
+    @property
+    def fingerprints(self) -> frozenset[Fingerprint]:
+        """The SHA-256 of each file of the medium: its original, and its members' copy if any."""
+        members = self.shared_copy_fingerprint
+        return frozenset({self.fingerprint} if members is None else {self.fingerprint, members})
+
+
+@dataclass(frozen=True, slots=True)
+class PathClaims:
+    """Which SHA-256 tell whose file lies at the path of an erased medium.
+
+    Two imports may bring two different files with one card folder and one name. Both media then
+    record one path, and the last upload or download there decided whose bytes the file holds
+    (SC22 in docs/design/media.md).
+
+    Attributes:
+        erased: The SHA-256 of the erased medium's files.
+        in_use: The SHA-256 of the files of each medium in use that may have one at the same
+            path; empty when none may.
+    """
+
+    erased: frozenset[Fingerprint]
+    in_use: frozenset[Fingerprint]
+
+    @property
+    def is_shared(self) -> bool:
+        """Whether only the SHA-256 of the file there tells whose it is."""
+        return bool(self.in_use)
+
+    def is_of_erased(self, sha256: str) -> bool:
+        """Tell whether the file at the path is the erased medium's, so that it must go.
+
+        At a shared path, a file that fits neither medium stays. It may be the altered file of the
+        medium in use, which the check of the store reports (UC-10 E20.1).
+
+        Args:
+            sha256: The SHA-256 of the file that lies there.
+
+        Returns:
+            True when the file must leave.
+        """
+        if not self.is_shared:
+            return True
+        found = Fingerprint(sha256.lower())
+        return found in self.erased and found not in self.in_use
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,6 +188,159 @@ class Judgement:
             if finding.problem in MARKING and finding.medium is not None
         )
 
+    def returned_among(self, gone: AbstractSet[MediaId]) -> "Judgement":
+        """Leave out each file of an erased medium that this computer never saw leave the store.
+
+        The computer that signed an erasure removes the files one call at a time, so a check may
+        run while they are still on their way out. Only a file that was gone can come back
+        (UC-10 V7.2, E20.1). When two erased media share a path, their one file came back only
+        once both were gone.
+
+        Args:
+            gone: The erased media whose files this computer knew gone before it listed the store.
+
+        Returns:
+            The judgement without the findings of the files that never left.
+        """
+        leaving = {
+            (finding.folder, finding.name)
+            for finding in self.findings
+            if finding.problem is StoreProblem.ERASED_AGAIN and finding.medium not in gone
+        }
+        kept = tuple(
+            finding
+            for finding in self.findings
+            if finding.problem is not StoreProblem.ERASED_AGAIN
+            or (finding.folder, finding.name) not in leaving
+        )
+        return replace(self, findings=kept)
+
+    def confirmed_among(self, missing: AbstractSet[MediaId]) -> "Judgement":
+        """Leave out each missing file that this computer had not found missing before the run.
+
+        The computer that signed an erasure sends the act before it deletes the files (D-896), so
+        a listing may lack the file of an erasure that this computer has not received yet. The
+        exchange before the next run brings that act, and a file that the next run still lacks is
+        missing indeed (UC-10 V7.2, E20.1).
+
+        Args:
+            missing: The media marked missing before this computer listed the store.
+
+        Returns:
+            The judgement without the findings that only this run made.
+        """
+        kept = tuple(
+            finding
+            for finding in self.findings
+            if finding.problem is not StoreProblem.MISSING or finding.medium in missing
+        )
+        return replace(self, findings=kept)
+
+
+def folders_of(state: FileState, *, carries_gps: bool) -> tuple[FolderKind, ...]:
+    """Name the folders of the cloud store where the files of a medium may lie.
+
+    A medium that went up has a file in the shared folder, and one that never did has none
+    anywhere, which its state cannot always tell. A photo with GPS also has its original in the
+    coordinators' folder (D-861). A file marked «retener» belongs in the coordinators' folder, and
+    it lies in the shared one until the move that no code makes yet (D-956; UC-10 E20.1).
+
+    Args:
+        state: The medium's state.
+        carries_gps: Whether the medium's original carries GPS.
+
+    Returns:
+        The folders, the shared one first.
+    """
+    if carries_gps or state is FileState.RETAINED:
+        return (FolderKind.SHARED_FOLDER, FolderKind.COORDINATORS_FOLDER)
+    return (FolderKind.SHARED_FOLDER,)
+
+
+def in_use_beside_erased(
+    checked: Sequence[Checked],
+) -> Mapping[StoreFile, frozenset[Fingerprint]]:
+    """Give the SHA-256 of the media in use that may have a file where an erased one may.
+
+    Args:
+        checked: The media, erased or not.
+
+    Returns:
+        The SHA-256 by the folder and the name of each file; no entry where only erased media may
+        have one, which is almost everywhere.
+    """
+    erased = {
+        name
+        for item in checked
+        if item.medium.file_state is FileState.ERASED
+        for name in item.recognised_names
+    }
+    in_use: dict[StoreFile, frozenset[Fingerprint]] = {}
+    for item in checked:
+        medium, name = item.medium, item.name_in_store
+        if medium.file_state is FileState.ERASED or name not in erased:
+            continue
+        for folder in folders_of(medium.file_state, carries_gps=medium.carries_gps):
+            in_use[folder, name] = in_use.get((folder, name), frozenset()) | medium.fingerprints
+    return in_use
+
+
+def erased_and_absent(
+    checked: Sequence[Checked], listed: Mapping[FolderKind, Sequence[StoredFile]]
+) -> frozenset[MediaId]:
+    """Name the erased media of which the store holds no file.
+
+    At a path that a medium in use has too, the SHA-256 tells whose file lies there (SC22 in
+    docs/design/media.md). A photo with GPS has its original in the coordinators' folder, so
+    nothing is known of it until a listing reached that folder too (D-861).
+
+    Args:
+        checked: Every medium that Media holds, as its records left it.
+        listed: The files of each folder that this computer reached.
+
+    Returns:
+        The erased media whose files are gone.
+    """
+    stored, in_use = by_place(listed), in_use_beside_erased(checked)
+    return frozenset(
+        item.medium.id
+        for item in checked
+        if item.medium.file_state is FileState.ERASED
+        and not _files_of_erased(item, stored, in_use)
+        and (FolderKind.COORDINATORS_FOLDER in listed or not item.medium.carries_gps)
+    )
+
+
+def by_place(
+    listed: Mapping[FolderKind, Sequence[StoredFile]],
+) -> Mapping[StoreFile, StoredFile]:
+    """Give each listed file by its folder and its name.
+
+    Args:
+        listed: The files of each folder that this computer reached.
+
+    Returns:
+        The files.
+    """
+    return {(folder, found.name): found for folder, files in listed.items() for found in files}
+
+
+def _files_of_erased(
+    item: Checked,
+    stored: Mapping[StoreFile, StoredFile],
+    in_use: Mapping[StoreFile, frozenset[Fingerprint]],
+) -> list[StoreFile]:
+    """Give the files of an erased medium that lie at one of its names, in whichever folder."""
+    places = [(folder, name) for folder in FolderKind for name in item.recognised_names]
+    return [
+        place
+        for place in places
+        if place in stored
+        and PathClaims(item.medium.fingerprints, in_use.get(place, frozenset())).is_of_erased(
+            stored[place].sha256
+        )
+    ]
+
 
 def judge(
     checked: Sequence[Checked],
@@ -152,8 +354,8 @@ def judge(
     1. A medium marked «borrado» whose file lies in a listed folder came back, so the file is a
        finding of the check, which deletes it (UC-10 E20.1, D-956). The file may lie at the
        path that its import recorded or under the medium's identifier. When a medium that is
-       not erased has the same name, the file counts as that medium's, so the check never
-       deletes it.
+       not erased may have a file of the same name in that folder, the file counts as the erased
+       one's only by its SHA-256, so the check never deletes the other medium's (SC22).
     2. A medium that was never in the store, or that left it on purpose, is not missing: only a
        medium in ``held`` is read (UC-10 E20.1). A card's medium enters ``held`` once the
        importing computer recorded it as lying in the store, and a brought photo once its record
@@ -183,19 +385,14 @@ def judge(
     Returns:
         The findings and the media to verify again.
     """
-    stored = {(folder, found.name): found for folder, files in listed.items() for found in files}
-    in_use = {
-        item.name_in_store for item in checked if item.medium.file_state is not FileState.ERASED
-    }
+    stored, in_use = by_place(listed), in_use_beside_erased(checked)
     findings: list[Finding] = []
     for item in checked:
         medium = item.medium
         if medium.file_state is FileState.ERASED:
             findings.extend(
                 Finding(StoreProblem.ERASED_AGAIN, folder, name, medium.id)
-                for folder in listed
-                for name in item.recognised_names - in_use
-                if (folder, name) in stored
+                for folder, name in _files_of_erased(item, stored, in_use)
             )
         elif medium.id in held and medium.file_state in IN_THE_STORE:
             problem = _problem_of(item, listed, stored)
@@ -215,7 +412,7 @@ def judge(
 def _problem_of(
     item: Checked,
     listed: Mapping[FolderKind, Sequence[StoredFile]],
-    stored: Mapping[tuple[FolderKind, str], StoredFile],
+    stored: Mapping[StoreFile, StoredFile],
 ) -> Finding | None:
     """Give the first problem of a medium's files in the folders that were listed, if any.
 

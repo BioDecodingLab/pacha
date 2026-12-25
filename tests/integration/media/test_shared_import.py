@@ -20,7 +20,7 @@ from hypothesis import strategies as st
 from pacha.media.domain import Card
 from pacha.media.tables import CardMediumRow
 from pacha.shared_kernel.dtos import ControlPhotoTime
-from pacha.shared_kernel.enumerations import TaskState
+from pacha.shared_kernel.enumerations import FileState, TaskState
 from pacha.shared_kernel.identifiers import DeploymentId, MediaId, SequenceId
 from pacha.shared_kernel.records import Record
 from tests.contract_bindings.media.correct_clock import CONTROL, retrieval
@@ -329,6 +329,36 @@ def test_an_act_between_the_grouping_and_a_cancel_keeps_no_cancelled_file(
         # Assert: the laptop copies the four files again, so the store holds all twelve.
         assert len(fingerprints_recorded(laptop.outbox.appended[made:])) == 4
         assert len(laptop.store.copies) == 12
+
+
+def test_a_clock_correction_that_missed_the_second_import_undoes_no_whole_copy(
+    tmp_path: Path,
+) -> None:
+    # Arrange: the office's copy of the last photo fails its check, and the laptop receives the
+    # card. The office then imports the card again, and the photo becomes available (UC-14 V1).
+    with TwoComputers.open(tmp_path) as computers:
+        computers.add_card(CARD, burst(FIRST_PHOTO, [10, 10]))
+        office, laptop = computers.office, computers.laptop
+        office.store.spoiled.add("DCIM/100MEDIA/IMG_0003.JPG")
+        office.import_card(CARD)
+        computers.synchronise(office)
+        assert _states(laptop)["IMG_0003.JPG"] == FileState.UNVERIFIED.value
+        office.store.spoiled.clear()
+        office.shell.later()
+        office.import_card(CARD)
+        # Act: the laptop corrects the clock before the second import reaches it (UC-14 E19).
+        laptop.shell.later(2)
+        _correct_clock(laptop)
+        computers.synchronise(office)
+        computers.synchronise(laptop)
+        # Assert: the laptop's record only repeats the state of the failed copy (GF9).
+        for world in (office, laptop):
+            assert _states(world)["IMG_0003.JPG"] == FileState.AVAILABLE.value
+
+
+def _states(world: MediaWorld) -> dict[str, str]:
+    """Read the state of each photo by the name of its file."""
+    return {name: row.file_state for name, row in world.media_by_name().items()}
 
 
 def _by_name(world: MediaWorld) -> dict[str, CardMediumRow]:

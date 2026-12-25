@@ -136,15 +136,30 @@ class RestoreScene:
         cards = frozenset(CardId(uuid.UUID(row.id)) for row in self.world.cards())
         return self.backups.request(place, cards=cards, **changes)
 
-    def set_state(self, file_name: str, state: FileState, reason: str | None = None) -> None:
-        """Append a medium's record with a new state, as the command that damaged it would."""
+    def set_state(
+        self,
+        file_name: str,
+        state: FileState,
+        reason: str | None = None,
+        *,
+        since: str | None = None,
+    ) -> None:
+        """Append a medium's record with a state, as the command that gave it would.
+
+        Args:
+            file_name: The medium's file name on the card.
+            state: The state of its file.
+            reason: The reason of the state.
+            since: When the file took the state, or None for the clock's present time. A copy of
+                an earlier state, as a clock correction writes it, gives that state's time.
+        """
         with self.world.own.bound():
             found = restore_rows.find_medium(self.medium(file_name))
         assert found is not None, f"{file_name} has no medium"
         changes = {
             "file_state": state.value,
             "file_state_reason": reason,
-            "file_state_since": str(to_column(self.world.shell.clock.now())),
+            "file_state_since": since or str(to_column(self.world.shell.clock.now())),
         }
         self.append("CardMedium", records.medium_body(*found, changes))
 

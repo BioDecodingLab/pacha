@@ -14,6 +14,7 @@ the local API's addresses (S1 of D-1061). The core starts it after each exchange
 through ``StoreCheck.start`` (UC-10 E20.1; row SC1 in docs/design/media.md).
 """
 
+import operator
 import uuid
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
@@ -22,9 +23,10 @@ from typing import Final
 
 import peewee
 
-from pacha.media import restore_rows, store_marks
+from pacha.media import file_changes, restore_rows, store_marks
 from pacha.media.assignment_media import access_lost_here
 from pacha.media.ports import MediaPorts
+from pacha.media.store_deletion import StoreDeletion
 from pacha.media.store_notices import FindingNotice, PhotoName, notice_of
 from pacha.media.store_ports import FindingNotices, MediaInStore, StoredFile, StoreListing
 from pacha.media.store_rules import (
@@ -34,6 +36,8 @@ from pacha.media.store_rules import (
     Judgement,
     StoreMedium,
     StoreProblem,
+    by_place,
+    erased_and_absent,
     judge,
 )
 from pacha.media.tables import CardMediumRow, CardRow, MediaRow, StoreFindingRow
@@ -64,6 +68,24 @@ class StoreReport:
 
     judgement: Judgement
     removed: tuple[Finding, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _KnownBefore:
+    """What this computer knew before a run listed the store, against which the run judges it.
+
+    Records arrive while the store is listed, and the listing saw none of what they tell, so the
+    core's thread reads these facts first (SC16 in docs/design/media.md).
+
+    Attributes:
+        held: The media whose files the store must hold.
+        gone: The erased media whose files had left the store.
+        missing: The media that an earlier run or a download had marked missing.
+    """
+
+    held: frozenset[MediaId]
+    gone: frozenset[MediaId]
+    missing: frozenset[MediaId]
 
 
 class StoreCheck:
@@ -104,6 +126,7 @@ class StoreCheck:
         or reads the report (UC-10 E20.1). The run lists the store on the caller's thread, so
         the core starts the check through ``start`` instead. Once it keeps its findings, the run
         tells the coordinator of this computer of each one through the shell (UC-10 E20.1, E24.1).
+        A file that only this run found missing is told by the next run that still lacks it.
 
         Returns:
             What the run did, or None when this computer is no coordinator's or the store does
@@ -112,12 +135,12 @@ class StoreCheck:
         person = coordinator_here(self._ports)
         if person is None:
             return None
-        held = self._held()
+        before = self._known_before()
         try:
             listed = self._listed()
         except ConnectionError:
             return None
-        return self._judge_and_keep(person, listed, held)
+        return self._judge_and_keep(person, listed, before)
 
     def start(self, apart: WorkApart) -> bool:
         """Start the check on a thread of its own, unless this computer is no coordinator's.
@@ -143,37 +166,57 @@ class StoreCheck:
         """
         if not is_coordinator(self._ports):
             return False
-        return apart.run_apart(STORE_CHECK_WORK, partial(self._list_apart, self._held()))
+        work = partial(self._list_apart, self._known_before())
+        return apart.run_apart(STORE_CHECK_WORK, work)
 
-    def _list_apart(self, held: frozenset[MediaId], apart: ThreadApart) -> None:
+    def _list_apart(self, before: _KnownBefore, apart: ThreadApart) -> None:
         """List the store, then hand the judgement back; this runs on the thread apart."""
         try:
             listed = self._listed()
         except ConnectionError:
             return
-        apart.hand_back(partial(self._conclude, listed, held))
+        apart.hand_back(partial(self._conclude, listed, before))
 
-    def _conclude(
-        self, listed: dict[FolderKind, list[StoredFile]], held: frozenset[MediaId]
-    ) -> None:
+    def _conclude(self, listed: dict[FolderKind, list[StoredFile]], before: _KnownBefore) -> None:
         """Judge a listing against the media as they are now; this runs on the core's thread."""
         # The person may have lost her access while the store was listed.
         person = coordinator_here(self._ports)
         if person is not None:
-            self._judge_and_keep(person, listed, held)
+            self._judge_and_keep(person, listed, before)
 
     def _judge_and_keep(
-        self, person: PersonId, listed: dict[FolderKind, list[StoredFile]], held: frozenset[MediaId]
+        self,
+        person: PersonId,
+        listed: dict[FolderKind, list[StoredFile]],
+        before: _KnownBefore,
     ) -> StoreReport:
         """Read the media, judge them against a listing, delete what came back, keep and tell."""
         with self._own.bound():
             checked = _checked()
-        judgement = judge(checked, listed, held)
-        removed = self._remove_erased(judgement)
+        judgement = judge(checked, listed, before.held).returned_among(before.gone)
+        removed = self._remove_erased(judgement, listed)
         found_at = str(to_column(self._ports.clock.now()))
         self._keep(judgement, removed, found_at)
-        self._tell(person, judgement, removed, found_at)
+        self._note_gone(erased_and_absent(checked, listed))
+        self._tell(person, judgement.confirmed_among(before.missing), removed, found_at)
         return StoreReport(judgement, removed)
+
+    def _known_before(self) -> _KnownBefore:
+        """Read what this computer knows before a run lists the store, on the core's thread.
+
+        A file that had left the store and that the listing shows came back, while the removal by
+        the computer that signed the erasure may still go on behind any other file. A file that
+        was missing by then has been missing since before the last exchange, which would have
+        brought its erasure (UC-10 V7.2, E20.1).
+        """
+        held = self._held()
+        with self._own.bound():
+            marked = StoreFindingRow.select(StoreFindingRow.medium).where(
+                StoreFindingRow.problem == StoreProblem.MISSING.value
+            )
+            # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+            missing = frozenset(MediaId(uuid.UUID(row.medium)) for row in marked)
+            return _KnownBefore(held=held, gone=file_changes.known_gone(), missing=missing)
 
     def _held(self) -> frozenset[MediaId]:
         """Name the media whose files the store must hold now; call it on the core's thread.
@@ -196,6 +239,16 @@ class StoreCheck:
             ]
         return self._in_store.recorded(on_cards) | frozenset(brought)
 
+    def _note_gone(self, absent: frozenset[MediaId]) -> None:
+        """Keep which erased media the listing no longer shows, so a later run knows a return.
+
+        An erasure that still waits for its arrival check is left out, since the check may refuse
+        it (D-190, D-896).
+        """
+        with self._own.transaction():
+            seen = (absent & file_changes.erased_media()) - file_changes.known_gone()
+            file_changes.note_gone_from_store(seen, self._ports.clock.now())
+
     def _listed(self) -> dict[FolderKind, list[StoredFile]]:
         """List each folder of the store that this computer reaches, the shared one first."""
         listed: dict[FolderKind, list[StoredFile]] = {}
@@ -206,18 +259,26 @@ class StoreCheck:
                 continue
         return listed
 
-    def _remove_erased(self, judgement: Judgement) -> tuple[Finding, ...]:
-        """Delete each file of a medium marked «borrado» that came back, until the store fails."""
-        removed: list[Finding] = []
-        for finding in judgement.findings:
-            if finding.problem is not StoreProblem.ERASED_AGAIN:
-                continue
-            try:
-                self._listing.delete_file(finding.folder, finding.name)
-            except ConnectionError:
-                break
-            removed.append(finding)
-        return tuple(removed)
+    def _remove_erased(
+        self, judgement: Judgement, listed: dict[FolderKind, list[StoredFile]]
+    ) -> tuple[Finding, ...]:
+        """Delete each file of a medium marked «borrado» that came back, and name those deleted.
+
+        A listing takes minutes, and an upload may meanwhile have put the file of another medium
+        at the same path, so only the file that the listing saw goes (SC22 in
+        docs/design/media.md).
+        """
+        stored, deletion = by_place(listed), StoreDeletion(self._listing)
+        return tuple(
+            finding
+            for finding in judgement.findings
+            if finding.problem is StoreProblem.ERASED_AGAIN
+            and deletion.delete(
+                finding.folder,
+                finding.name,
+                only_if=partial(operator.eq, stored[finding.folder, finding.name].sha256),
+            )
+        )
 
     def _tell(
         self, person: PersonId, judgement: Judgement, removed: Sequence[Finding], found_at: str
@@ -226,9 +287,10 @@ class StoreCheck:
 
         A finding that stands gives the same notice at every run of its episode, so the notice
         that an earlier run could not list returns at the next, and the shell lists each one once
-        (D-890). A file of a medium marked «borrado» gives its notice only where the check
-        deleted it, so a coordinator whose computer finds the file gone is told nothing more
-        (UC-10 E20.1, D-956).
+        (D-890). The judgement leaves out a file that this run alone found missing, since its
+        erasure may still be on its way here. A file of a medium marked «borrado» gives its notice
+        only where the check deleted it, so a coordinator whose computer finds the file gone is
+        told nothing more (UC-10 E20.1, D-956).
         """
         if self._notices is None:
             return
@@ -316,7 +378,7 @@ def _notices_of(
         if finding.problem is not StoreProblem.ERASED_AGAIN
     }
     deleted = {_key_of(finding): finding for finding in removed}
-    names = _photo_names(
+    names = photo_names(
         {
             finding.medium
             for finding in (*standing.values(), *deleted.values())
@@ -335,10 +397,15 @@ def _notices_of(
     ]
 
 
-def _photo_names(media: Collection[MediaId]) -> dict[MediaId, PhotoName]:
+def photo_names(media: Collection[MediaId]) -> dict[MediaId, PhotoName]:
     """Read the file and the card of each medium that a card brought; call it inside ``bound()``.
 
-    A reference photo that an expert brought has no card, so it has no name here.
+    Args:
+        media: The media.
+
+    Returns:
+        The name of each medium. A reference photo that an expert brought has no card, so it has
+        no name here.
     """
     if not media:
         return {}

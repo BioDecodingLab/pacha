@@ -138,6 +138,25 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "file_state_change" (\n'
+            "  -- RecordId: the CardMedium record of the change\n"
+            '  "record" TEXT NOT NULL PRIMARY KEY,\n'
+            '  "media" TEXT NOT NULL, -- MediaId: the medium\n'
+            '  "file_state" TEXT NOT NULL, -- FileState: the state that the record gives\n'
+            '  "file_state_reason" TEXT, -- Optional[str]: the reason that it gives\n'
+            '  "file_state_since" TEXT, -- Optional[DateTime]: since when\n'
+            "  -- DateTime (D-371): what places it among the others\n"
+            '  "changed_at" TEXT NOT NULL,\n'
+            '  "act" TEXT, -- Optional[NamedAct]: the act that names itself\n'
+            "  -- bool: the record is the recording of an imported file\n"
+            '  "is_import" INTEGER NOT NULL\n'
+            '    CHECK ("is_import" IN (0, 1)),\n'
+            '  "computer" TEXT NOT NULL, -- ComputerKeyId: the key that signed the record\n'
+            '  "counts" INTEGER NOT NULL\n'
+            '    CHECK ("counts" IN (0, 1)) -- bool: the record arrived and counts (D-370)\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "folder_mapping" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the FolderMapping\n'
             '  "folder_name" TEXT NOT NULL, -- str\n'
@@ -170,6 +189,15 @@ TABLES: Final = Tables(
             '    CHECK ("ended" IN (0, 1)),\n'
             "  -- Optional[FreeSpaceInterruption]: why a run that ended did not finish\n"
             '  "interrupted_by" TEXT\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "gone_medium" (\n'
+            '  "media" TEXT NOT NULL PRIMARY KEY, -- MediaId: the medium\n'
+            '  "state_before_bin" TEXT NOT NULL, -- FileState: what a restore gives back\n'
+            "  -- bool: its sequence is answered without it (D-302)\n"
+            '  "left_out" INTEGER NOT NULL\n'
+            '    CHECK ("left_out" IN (0, 1))\n'
             ") STRICT"
         ),
         (
@@ -231,6 +259,13 @@ TABLES: Final = Tables(
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the PhotoTransfer\n'
             '  "task" TEXT NOT NULL, -- TaskId\n'
             '  "status" TEXT NOT NULL -- TaskStatus\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "removal_task" (\n'
+            "  -- TaskKind: RecycleBinEmptying or FileErasure\n"
+            '  "kind" TEXT NOT NULL PRIMARY KEY,\n'
+            '  "task" TEXT NOT NULL -- TaskId: the task that still has files to remove\n'
             ") STRICT"
         ),
         (
@@ -319,6 +354,12 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "store_removal" (\n'
+            '  "media" TEXT NOT NULL PRIMARY KEY, -- MediaId: the erased medium\n'
+            '  "removed_at" TEXT NOT NULL -- DateTime: when this computer knew its files gone\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "taken_batch" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- AssignmentId: the take\'s record\n'
             '  "batch" TEXT NOT NULL, -- BatchId: the batch taken\n'
@@ -356,6 +397,7 @@ TABLES: Final = Tables(
         ('CREATE INDEX "card_medium_by_card"\n  ON "card_medium" ("card")'),
         ('CREATE INDEX "card_medium_by_deployment"\n  ON "card_medium" ("deployment")'),
         ('CREATE INDEX "card_medium_by_sequence"\n  ON "card_medium" ("sequence")'),
+        ('CREATE INDEX "file_state_change_by_media"\n  ON "file_state_change" ("media")'),
         ('CREATE INDEX "row_record_by_row"\n  ON "row_record" ("row")'),
         ('CREATE INDEX "verified_copy_by_backup_place"\n  ON "verified_copy" ("backup_place")'),
         ('CREATE INDEX "verified_copy_by_media"\n  ON "verified_copy" ("media")'),
@@ -532,6 +574,26 @@ class DiscardedImportRow(peewee.Model):
         table_name = "discarded_import"
 
 
+class FileStateChangeRow(peewee.Model):
+    """One row of the table file_state_change, which keeps one change of a file (UC-10 V7)."""
+
+    record = peewee.TextField(primary_key=True)
+    media = peewee.TextField()
+    file_state = peewee.TextField()
+    file_state_reason = peewee.TextField(null=True)
+    file_state_since = peewee.TextField(null=True)
+    changed_at = peewee.TextField()
+    act = peewee.TextField(null=True)
+    is_import = peewee.BooleanField()
+    computer = peewee.TextField()
+    counts = peewee.BooleanField()
+
+    class Meta:
+        """The table that the model maps."""
+
+        table_name = "file_state_change"
+
+
 class FolderMappingRow(peewee.Model):
     """One row of the table folder_mapping, which keeps one FolderMapping."""
 
@@ -585,6 +647,19 @@ class FreeingRunRow(peewee.Model):
         """The table that the model maps."""
 
         table_name = "freeing_run"
+
+
+class GoneMediumRow(peewee.Model):
+    """One row of the table gone_medium, which keeps one file out of use (UC-10 V7)."""
+
+    media = peewee.TextField(primary_key=True)
+    state_before_bin = peewee.TextField()
+    left_out = peewee.BooleanField()
+
+    class Meta:
+        """The table that the model maps."""
+
+        table_name = "gone_medium"
 
 
 class HeldSequenceRow(peewee.Model):
@@ -674,6 +749,18 @@ class PhotoTransferRow(peewee.Model):
         """The table that the model maps."""
 
         table_name = "photo_transfer"
+
+
+class RemovalTaskRow(peewee.Model):
+    """One row of the table removal_task, which keeps one task of a removal (UC-50 V1.1)."""
+
+    kind = peewee.TextField(primary_key=True)
+    task = peewee.TextField()
+
+    class Meta:
+        """The table that the model maps."""
+
+        table_name = "removal_task"
 
 
 class RestoreFailureRow(peewee.Model):
@@ -777,6 +864,18 @@ class StoreFindingRow(peewee.Model):
         table_name = "store_finding"
 
 
+class StoreRemovalRow(peewee.Model):
+    """One row of the table store_removal, which keeps one file gone from the store (UC-10 V7.2)."""
+
+    media = peewee.TextField(primary_key=True)
+    removed_at = peewee.TextField()
+
+    class Meta:
+        """The table that the model maps."""
+
+        table_name = "store_removal"
+
+
 class TakenBatchRow(peewee.Model):
     """One row of the table taken_batch, which keeps one take (UC-01 main.4)."""
 
@@ -830,22 +929,26 @@ ROWS: Final[tuple[type[peewee.Model], ...]] = (
     CardMediumRow,
     CoveredMediumRow,
     DiscardedImportRow,
+    FileStateChangeRow,
     FolderMappingRow,
     FolderNamePatternRow,
     FreeingFileRow,
     FreeingRunRow,
+    GoneMediumRow,
     HeldSequenceRow,
     LostBackupPlaceRow,
     MediaRow,
     MediaShortfallRow,
     MediumInRepairRow,
     PhotoTransferRow,
+    RemovalTaskRow,
     RestoreFailureRow,
     RestoreRunRow,
     RestoredFileRow,
     RowRecordRow,
     SequenceRow,
     StoreFindingRow,
+    StoreRemovalRow,
     TakenBatchRow,
     TransferRestartRow,
     VerifiedCopyRow,

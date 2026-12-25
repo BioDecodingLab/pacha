@@ -139,16 +139,16 @@ def test_a_sequence_already_withdrawn_takes_no_second_record(scene: RestoreScene
 
 @pytest.mark.parametrize(
     "state",
-    [s for s in FileState if s not in {FileState.UNVERIFIED, FileState.UNREADABLE}],
+    [FileState.AVAILABLE, FileState.LOST, FileState.RETAINED],
 )
-def test_a_file_that_is_not_damaged_cannot_be_marked_lost(
+def test_a_file_that_is_neither_damaged_nor_gone_cannot_be_marked_lost(
     scene: RestoreScene, state: FileState
 ) -> None:
     if state is not FileState.AVAILABLE:
         scene.set_state("IMG_0001.JPG", state)
     before = scene.snapshot()
 
-    with pytest.raises(ValueError, match="neither unverified nor unreadable"):
+    with pytest.raises(ValueError, match="neither damaged nor gone"):
         _lose(scene, "IMG_0001.JPG", ANNOTATE)
 
     assert scene.snapshot() == before
@@ -237,3 +237,69 @@ def test_a_keeper_of_a_place_not_recorded_is_refused(scene: RestoreScene) -> Non
         )
 
     assert scene.snapshot() == before
+
+
+@pytest.mark.parametrize("state", [FileState.IN_THE_RECYCLE_BIN, FileState.ERASED])
+def test_a_sequence_answered_without_a_gone_photo_is_incomplete_and_the_photo_keeps_its_state(
+    scene: RestoreScene, state: FileState
+) -> None:
+    scene.set_state("IMG_0002.JPG", state, "muestra una cara")
+    assert not scene.sequence_of("IMG_0002.JPG").incomplete
+
+    _lose(scene, "IMG_0002.JPG", ANNOTATE)
+
+    row = scene.row("IMG_0002.JPG")
+    made = scene.world.outbox.appended[-1]
+    assert (row.file_state, row.file_state_reason) == (state.value, "muestra una cara")
+    assert (made.type, made.body["act"]) == ("CardMedium", "mark_medium_lost")
+    assert scene.sequence_of("IMG_0002.JPG").incomplete
+
+
+def test_a_photo_back_from_papelera_completes_the_sequence_that_was_answered_without_it(
+    scene: RestoreScene,
+) -> None:
+    scene.set_state("IMG_0002.JPG", FileState.IN_THE_RECYCLE_BIN, "muestra una cara")
+    _lose(scene, "IMG_0002.JPG", ANNOTATE)
+    scene.world.shell.later()
+
+    scene.set_state("IMG_0002.JPG", FileState.AVAILABLE)
+
+    assert not scene.sequence_of("IMG_0002.JPG").incomplete
+
+
+def test_a_sequence_withdrawn_for_a_gone_photo_records_nothing_of_the_photo(
+    scene: RestoreScene,
+) -> None:
+    scene.set_state("IMG_0002.JPG", FileState.IN_THE_RECYCLE_BIN, "muestra una cara")
+    before = len(scene.world.outbox.appended)
+
+    _lose(scene, "IMG_0002.JPG", WITHDRAW)
+
+    assert [made.type for made in scene.world.outbox.appended[before:]] == ["Sequence"]
+    assert scene.sequence_of("IMG_0002.JPG").withdrawn
+    assert scene.row("IMG_0002.JPG").file_state == FileState.IN_THE_RECYCLE_BIN.value
+
+
+@pytest.mark.parametrize("state", [FileState.IN_THE_RECYCLE_BIN, FileState.ERASED])
+def test_a_coordinator_decides_on_a_gone_photo_that_a_verified_backup_holds(
+    scene: RestoreScene, state: FileState
+) -> None:
+    # Every card is backed up, so the usual photo in «Papelera» has a copy (UC-16 E10.2).
+    scene.back_up()
+    scene.set_state("IMG_0002.JPG", state, "muestra una cara")
+
+    _lose(scene, "IMG_0002.JPG", ANNOTATE)
+
+    assert scene.sequence_of("IMG_0002.JPG").incomplete
+
+
+def test_a_sequence_answered_without_its_one_gone_photo_stays_in_annotation(
+    scene: RestoreScene,
+) -> None:
+    # The sequence holds this photo alone, and only a lost medium withdraws it by itself (Q4).
+    scene.set_state(GPS_PHOTO, FileState.IN_THE_RECYCLE_BIN, "muestra una cara")
+
+    _lose(scene, GPS_PHOTO, ANNOTATE)
+
+    sequence = scene.sequence_of(GPS_PHOTO)
+    assert (sequence.withdrawn, sequence.incomplete) == (False, True)

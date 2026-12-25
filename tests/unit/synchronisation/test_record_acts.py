@@ -14,7 +14,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 from pydantic import JsonValue
 
-from pacha.shared_kernel.enumerations import Role
+from pacha.shared_kernel.enumerations import FileState, Role
 from pacha.shared_kernel.identifiers import PersonId
 from pacha.shared_kernel.records import Record, make_record, new_record_id
 from pacha.synchronisation.record_acts import LINES, WITHOUT_LINE, writers_of
@@ -80,6 +80,13 @@ def _without(key: str) -> dict[str, JsonValue]:
             {**_REPAIR, "file_state": "lost"},
             _all("CardMedium", but=_REPAIRS),
             id="a lost photo with the keys of a repair",
+        ),
+        *(
+            pytest.param("CardMedium", {**_REPAIR, "file_state": state}, {_REPAIR["act"]}, id=label)
+            for state, label in {
+                FileState.IN_THE_RECYCLE_BIN.value: "a repair that names a photo in «Papelera»",
+                FileState.ERASED.value: "a repair that names an erased photo",
+            }.items()
         ),
         pytest.param(
             "CardMedium",

@@ -73,17 +73,7 @@ class RepairFlow:
         )
         scene = IdentifyingScene.take(world, review)
         second, track = review.fields[1], TrackId(uuid.uuid4())
-        with world.own.transaction() as connection:
-            connection.execute(
-                "INSERT INTO track (id, number, kind, origin, sequence, individual)"
-                " VALUES (?, 1, 'animal', 'drawn', ?, NULL)",
-                (str(track), str(review.offer.sequences[1])),
-            )
-            connection.execute(
-                "UPDATE field_of_a_sequence SET track = ? WHERE id = ?", (str(track), str(second))
-            )
-        scene.scene.settle_species(track)
-        scene.wait_in_queue(second)
+        scene.put_bear_in(review.offer.sequences[1], second, track)
         give_facts(world, [review.offer.sequences[1]])
         world.media.orders[review.offer.sequences[1]] = (beside.medium_of(_THIRD),)
         scene.scene.film([beside.medium_of(_THIRD)], track=track)

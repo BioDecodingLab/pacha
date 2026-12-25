@@ -79,17 +79,52 @@ class StoreListing(Protocol):
             ConnectionError: When the cloud store does not answer, so the check changes nothing.
         """
 
+    def sha256_of(self, folder: FolderKind, name: str) -> str | None:
+        """Give the SHA-256 of one file under the media folder of a folder of the cloud store.
+
+        A listing gives the same for every file at once, and one of 390,000 files takes minutes
+        (QA-6). A deletion asks for the one file that another medium's may have replaced.
+
+        Steps that call it: StoreDeletion.delete.
+
+        Args:
+            folder: The folder that holds the file.
+            name: The file's name, as ``listing`` gives it.
+
+        Returns:
+            The SHA-256 in lower-case hexadecimal, or None when no file lies there.
+
+        Raises:
+            PermissionError: When this computer does not reach the folder (D-354).
+            ConnectionError: When the cloud store does not answer or refuses.
+        """
+
     def delete_file(self, folder: FolderKind, name: str) -> None:
         """Delete one file under the media folder of a folder of the cloud store.
 
-        Steps that call it: StoreCheck.run, for a file marked «borrado» that came back (D-956).
+        Steps that call it: StoreCheck.run, for a file marked «borrado» that came back, and
+        ErasedFiles.start, for the files of an erasure that this computer signed (D-956).
 
         Args:
             folder: The folder that holds the file.
             name: The file's name, as ``listing`` gave it.
 
         Raises:
+            PermissionError: When this computer does not reach the folder (D-354).
             ConnectionError: When the cloud store does not answer or refuses, so the file stays.
+        """
+
+    def reachable(self) -> bool:
+        """Tell whether the cloud store lists its shared folder now, and change nothing.
+
+        Steps that call it: StoreDeletion, to tell a store that refuses one file from a silent
+        one.
+
+        Returns:
+            True when the store answers.
+
+        Raises:
+            Exception: The error of the control behind the store, when that control is silent too.
         """
 
 

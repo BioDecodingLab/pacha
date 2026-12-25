@@ -18,6 +18,11 @@ uc_10_store, and the steps of E10, the access check, run in uc_10_access; both r
 through the shell's ``list_notices``. The steps of V4 and E25, which pack and receive the weekly
 bundles, run in uc_10_bundles. The steps of E19, a laptop's clock set back, run in uc_10_clock.
 The steps of V8 and the last ones of E17 run in uc_10_blanking.
+
+V7 reports pending before its first step. Its step «Greta instead sends 3 other photos to
+«Papelera» as old media that nobody needs» names get_file_state_warning, which task P-FILES-R
+writes. Once that query has a body, uc_10_erasure performs the steps up to the one that blanks the
+120 answers, and V7 reports pending there.
 """
 
 import datetime as dt
@@ -41,6 +46,7 @@ from tests.scenario_bindings.synchronisation import (
     uc_10_bundles,
     uc_10_clock,
     uc_10_coordinators,
+    uc_10_erasure,
     uc_10_failures,
     uc_10_refusals,
     uc_10_status,
@@ -57,6 +63,7 @@ from tests.scenario_bindings.synchronisation.uc_10_blanking import (
 from tests.scenario_bindings.synchronisation.uc_10_bundles import BUNDLE_FLOWS, BundleEpisode
 from tests.scenario_bindings.synchronisation.uc_10_clock import CLOCK_FLOWS, ClockEpisode
 from tests.scenario_bindings.synchronisation.uc_10_coordinators import COORDINATOR_FLOWS
+from tests.scenario_bindings.synchronisation.uc_10_erasure import ERASURE_FLOWS, ErasureEpisode
 from tests.scenario_bindings.synchronisation.uc_10_failures import FAILURE_FLOWS
 from tests.scenario_bindings.synchronisation.uc_10_refusals import REFUSAL_FLOWS
 from tests.scenario_bindings.synchronisation.uc_10_status import STATUS_FLOWS
@@ -85,6 +92,7 @@ _FLOWS: Final = (
     frozenset({"V1", "V3"})
     | UPDATE_FLOWS
     | STORE_FLOWS
+    | ERASURE_FLOWS
     | STATUS_FLOWS
     | REFUSAL_FLOWS
     | TAMPER_FLOWS
@@ -136,10 +144,6 @@ _FLOWS_WAITING: Final = {
         "Annotation's FieldView.changed_by, still a skeleton, which step 25 reads for the species "
         "that became Final"
     ),
-    "V7": (
-        "task M-ERASE (#1010), which writes the body of change_file_state, the act that sends a "
-        "file to «Papelera» and erases it (D-956)"
-    ),
     "V2": (
         "Annotation's FieldView.changed_by, still a skeleton, which get_exchange_report reads "
         "for what the first exchange shows"
@@ -188,6 +192,7 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         self.forged_path = ""
         self.update: UpdateEpisode | None = None
         self.store: StoreEpisode | None = None
+        self.erasure: ErasureEpisode | None = None
         self.bundles: BundleEpisode | None = None
         self.blanking: BlankingEpisode | None = None
         self.access: AccessEpisode | None = None
@@ -522,6 +527,7 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         "2,412 photos are not yet in the store": _the_outbox_holds_answers_and_imports,
         **uc_10_update.GIVEN,
         **uc_10_store.GIVEN,
+        **uc_10_erasure.GIVEN,
         **uc_10_bundles.GIVEN,
         **uc_10_blanking.GIVEN,
         **uc_10_access.GIVEN,
@@ -548,6 +554,7 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         "the card also holds videos": _the_card_also_holds_videos,
         **uc_10_update.WHEN,
         **uc_10_store.WHEN,
+        **uc_10_erasure.WHEN,
         **uc_10_bundles.WHEN,
         **uc_10_blanking.WHEN,
         **uc_10_access.WHEN,
@@ -585,6 +592,7 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         "video has reached the store too": _the_media_record_waits_for_the_last_video,
         **uc_10_update.THEN,
         **uc_10_store.THEN,
+        **uc_10_erasure.THEN,
         **uc_10_bundles.THEN,
         **uc_10_blanking.THEN,
         **uc_10_blanking.E17_THEN,

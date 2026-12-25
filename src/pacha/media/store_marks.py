@@ -20,6 +20,9 @@ keep the mark local:
 - A restore from the backup records the medium available at the time of the restore, which ends
   the mark on every computer, the restoring one included (UC-14 V5.2).
 
+A file in «Papelera» keeps its state in the row, since a mark would show the file to everyone, and
+the finding stands beside it. An erasure ends the mark (GF11 in docs/design/media.md; D-1012).
+
 A mark has one of two owners. The check sets a mark from the whole store, and a download sets a
 mark from the one file it fetched. A download that fits lifts only a mark that a download set, so
 a coordinator's download of an intact original does not end the mark of an altered members' copy.
@@ -150,7 +153,9 @@ def keep_over_record(body: dict[str, JsonValue]) -> None:
     finding = marking_of(str(body["id"]))
     if finding is None:
         return
-    if _is_later(body["file_state_since"], finding.last_found_at):
+    state = FileState(str(body["file_state"]))
+    # Nobody misses the file of an erased medium, so its erasure ends the mark (UC-10 E20.1).
+    if state is FileState.ERASED or _is_later(body["file_state_since"], finding.last_found_at):
         peewee.ModelDelete(StoreFindingRow).where(StoreFindingRow.id == finding.id).execute()
         return
     # pylint: disable-next=no-value-for-parameter  # Pylint reads Peewee's update as a function.
@@ -159,6 +164,8 @@ def keep_over_record(body: dict[str, JsonValue]) -> None:
         kept_reason=body["file_state_reason"],
         kept_since=body["file_state_since"],
     ).where(StoreFindingRow.id == finding.id).execute()
+    if state is FileState.IN_THE_RECYCLE_BIN:
+        return
     body["file_state"] = FileState.UNVERIFIED.value
     body["file_state_reason"] = finding.problem
     body["file_state_since"] = finding.found_at
@@ -188,6 +195,10 @@ def mark(medium: str, finding: StoreFindingRow) -> None:
         medium: The medium's identifier as text.
         finding: The finding that marks the medium.
     """
+    # A file in «Papelera» is in no batch already, and showing it unverified would show it to
+    # everyone, while only coordinators may see it (D-1012).
+    if finding.kept_state == FileState.IN_THE_RECYCLE_BIN.value:
+        return
     # pylint: disable-next=no-value-for-parameter  # Pylint reads Peewee's update as a function.
     MediaRow.update(
         file_state=FileState.UNVERIFIED.value,

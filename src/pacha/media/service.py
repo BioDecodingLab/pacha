@@ -21,11 +21,13 @@ from typing import Final
 
 from pacha.media import (
     backup_rows,
+    file_changes,
     freeing_rows,
     media_queries,
     media_rows,
     person_rows,
     records,
+    recycle_bin,
     repairs,
     restore_rows,
     scope_rows,
@@ -270,6 +272,7 @@ from pacha.shared_kernel.enumerations import (
     UnreadableReason,
 )
 from pacha.shared_kernel.errors import InvalidInputError, UnknownIdentifierError
+from pacha.shared_kernel.file_standing import NamedAct
 from pacha.shared_kernel.files import OwnRows, to_column
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
@@ -671,6 +674,7 @@ class MediaService:
         else:
             progress.finish()
 
+    # pylint: disable-next=too-many-locals  # One local per part of the act that the diagram names.
     def change_file_state(
         self, coordinator: PersonId, media: MediaSelection, state: FileState, reason: str | None
     ) -> None:
@@ -722,7 +726,30 @@ class MediaService:
             ValueError: A file's present state does not allow the change, against P3, or the reason
                 is missing or not wanted, against P4.
         """
-        raise NotImplementedError
+        with self._own.bound():
+            selected = restore_rows.find_selected(media)
+            if not selected:
+                message = "the selection names no medium, or one that no card brought"
+                raise UnknownIdentifierError(message)
+            present = {FileState(row.file_state) for _, row in selected}
+            kept = recycle_bin.reason_to_keep(present, state, reason)
+            since = str(to_column(self._ports.clock.now()))
+            bodies = []
+            for card_medium, row in selected:
+                # A damaged file does not turn available by a visit to the bin (Q1).
+                restored = state is FileState.AVAILABLE
+                given = (
+                    file_changes.state_before_bin(MediaId(uuid.UUID(card_medium.id)))
+                    if restored
+                    else state
+                )
+                changes: records.Body = {
+                    "file_state": given.value,
+                    "file_state_reason": kept,
+                    "file_state_since": since,
+                }
+                bodies.append(("CardMedium", records.medium_body(card_medium, row, changes)))
+        self._writer.append_bodies(coordinator, *bodies)
 
     def correct_clock(
         self, coordinator: PersonId, card: CardId, control_photo_times: list[ControlPhotoTime]
@@ -3915,6 +3942,7 @@ class MediaService:
             if (problem := media_queries.sequence_problem(medium.state)) is not None
         ]
 
+    # pylint: disable-next=too-many-locals  # One local per part of the two records that the act may write.
     def mark_medium_lost(
         self,
         coordinator: PersonId,
@@ -3962,9 +3990,8 @@ class MediaService:
 
         Raises:
             LookupError: The medium is not recorded, against P2.
-            ValueError: A place not lost holds a copy of the medium that counts, or its file is
-                available, lost or retained, against P3. Q5 waits for the task that writes it, so
-                a medium in the recycle bin or erased is refused too (D-1114).
+            ValueError: A place not lost holds a copy of a damaged medium that counts, or the
+                file is available, lost or retained, against P3.
         """
         with self._own.bound():
             found = restore_rows.find_medium(medium)
@@ -3975,10 +4002,11 @@ class MediaService:
                 message = f"no medium {medium} is recorded"
                 raise UnknownIdentifierError(message)
             card_medium, row = found
-            if FileState(row.file_state) not in REPAIRABLE:
-                message = f"the medium {medium} is neither unverified nor unreadable"
+            gone = repairs.is_gone(FileState(row.file_state))
+            if not gone and FileState(row.file_state) not in REPAIRABLE:
+                message = f"the medium {medium} is neither damaged nor gone"
                 raise ValueError(message)
-            if restore_rows.held_anywhere(medium):
+            if not gone and restore_rows.held_anywhere(medium):
                 message = (
                     f"a place not lost holds a verified copy of the medium {medium}, "
                     "which a restore brings back"
@@ -3986,18 +4014,24 @@ class MediaService:
                 raise ValueError(message)
             sequence = SequenceRow.get_or_none(SequenceRow.id == card_medium.sequence)
             states = restore_rows.sequence_file_states(str(card_medium.sequence))
-        changes: records.Body = {
-            "file_state": FileState.LOST.value,
-            "file_state_reason": reason,
-            "file_state_since": str(to_column(self._ports.clock.now())),
-        }
-        bodies: list[tuple[str, records.Body]] = [
-            ("CardMedium", records.medium_body(card_medium, row, changes))
-        ]
+        now = self._ports.clock.now()
+        withdraw = sequence_decision is LostMediumSequenceDecision.WITHDRAW_FROM_ANNOTATION
+        bodies: list[tuple[str, records.Body]] = []
+        if not gone:
+            changes: records.Body = {
+                "file_state": FileState.LOST.value,
+                "file_state_reason": reason,
+                "file_state_since": str(to_column(now)),
+            }
+            bodies.append(("CardMedium", records.medium_body(card_medium, row, changes)))
+        elif not withdraw:
+            # The file keeps its state, so the record names the act that brings the sequence back
+            # without the file (Q5; GF7 in docs/design/media.md).
+            decided = records.gone_body(card_medium, row, NamedAct.DECIDED_AS_LOST, now)
+            bodies.append(("CardMedium", decided))
         # The medium itself is among the states, still damaged, so the count of the others
         # that are lost tells whether it was the last one (UC-14 E13.3; D-537).
-        last = sum(state is not FileState.LOST for state in states) <= 1
-        withdraw = sequence_decision is LostMediumSequenceDecision.WITHDRAW_FROM_ANNOTATION
+        last = not gone and sum(state is not FileState.LOST for state in states) <= 1
         if sequence is not None and not sequence.withdrawn and (withdraw or last):
             bodies.append(("Sequence", records.sequence_body(sequence, {"withdrawn": 1})))
         self._writer.append_bodies(coordinator, *bodies)
@@ -4555,8 +4589,7 @@ class MediaService:
             shared_kernel.errors.UnknownIdentifierError: Media's file holds no such sequence,
                 against P2.
             ValueError: No medium of the sequence fails to open or is in the recycle bin or
-                erased, against P4. Q3 waits for the task that writes it, so a medium in the bin or
-                erased writes no record yet (D-1114).
+                erased, against P4.
             ConnectionError: The cloud store does not answer, so the file cannot be fetched again.
         """
         with self._own.bound():
@@ -4571,14 +4604,16 @@ class MediaService:
                 medium.file_state, functools.partial(self._opens, medium.id, medium.kind)
             )
         ]
-        if not failing and not any(repairs.is_gone(medium.file_state) for medium in held):
+        gone = [medium.id for medium in held if repairs.is_gone(medium.file_state)]
+        if not failing and not gone:
             message = f"no medium of the sequence {sequence} fails to open or is gone"
             raise ValueError(message)
         # Her work stays on her computer first, so a record that fails to save loses none of it
         # (D-577).
         if unsaved_work is not None:
             self._ports.local_work.keep_unsaved_work(member, sequence, unsaved_work)
-        self._append_repairs(member, [medium.id for medium in failing], "send_sequence_to_repair")
+        broken = [medium.id for medium in failing]
+        self._append_repairs(member, broken, gone, NamedAct.SEQUENCE_TO_REPAIR)
 
     def send_track_to_repair(
         self,
@@ -4628,8 +4663,7 @@ class MediaService:
             shared_kernel.errors.UnknownIdentifierError: Media's file holds no such medium,
                 against P3.
             ValueError: The view neither fails to open nor is in the recycle bin or erased,
-                against P5. Q3 waits for the task that writes it, so a view in the bin or erased
-                writes no record yet (D-1114).
+                against P5.
             ConnectionError: The cloud store does not answer, so the file cannot be fetched again.
         """
         with self._own.bound():
@@ -4646,7 +4680,8 @@ class MediaService:
         # (D-577).
         if unsaved_choice is not None:
             self._ports.local_work.keep_unsaved_choice(member, track, unsaved_choice)
-        self._append_repairs(member, [medium] if fails else [], "send_track_to_repair")
+        failing, gone = ([medium], []) if fails else ([], [medium])
+        self._append_repairs(member, failing, gone, NamedAct.ANIMAL_TO_REPAIR)
 
     def _opens(self, medium: MediaId, kind: MediaKind) -> bool:
         """Tell whether the file that the screen shows for a medium opens (UC-02 E1.1).
@@ -4711,16 +4746,22 @@ class MediaService:
             fingerprints = wait_rows.imported_fingerprints(medium)
         return content if MediaDigests.of(content).fingerprint in fingerprints else None
 
-    def _append_repairs(self, member: PersonId, media: list[MediaId], act: str) -> None:
-        """Record each medium as unreadable since one instant, which all of them share.
+    def _append_repairs(
+        self, member: PersonId, failing: list[MediaId], gone: list[MediaId], act: NamedAct
+    ) -> None:
+        """Record each failing medium as unreadable, and name each gone one with its state kept.
 
         One instant for the whole act lets the shell tell each coordinator once for a sequence
-        with several failing media (Q2 of send_sequence_to_repair).
+        with several such media (Q2 and Q3 of send_sequence_to_repair).
         """
         since = self._ports.clock.now()
         with self._own.bound():
-            rows = [row for row in map(restore_rows.find_medium, media) if row is not None]
-        bodies = [("CardMedium", records.repair_body(*row, act, since)) for row in rows]
+            broken = [row for row in map(restore_rows.find_medium, failing) if row is not None]
+            out_of_use = [row for row in map(restore_rows.find_medium, gone) if row is not None]
+        bodies = [
+            *(("CardMedium", records.repair_body(*row, act, since)) for row in broken),
+            *(("CardMedium", records.gone_body(*row, act, since)) for row in out_of_use),
+        ]
         self._writer.append_bodies(member, *bodies)
 
     def _cloud_copy_matches(self, medium: CardMedium) -> bool:

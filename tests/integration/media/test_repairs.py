@@ -170,7 +170,7 @@ def test_a_sequence_whose_photos_all_open_is_refused_and_keeps_no_work(
     assert not _work_of(scene).kept
 
 
-def test_a_photo_in_papelera_sets_the_sequence_aside_with_no_record_and_keeps_the_work(
+def test_a_repair_names_a_photo_in_papelera_keeps_its_state_and_keeps_the_work(
     scene: RestoreScene,
 ) -> None:
     scene.set_state(SECOND, FileState.IN_THE_RECYCLE_BIN, "muestra una cara")
@@ -178,8 +178,12 @@ def test_a_photo_in_papelera_sets_the_sequence_aside_with_no_record_and_keeps_th
 
     _send(scene, FIRST)
 
-    assert not _made_since(scene, before)
+    made = _made_since(scene, before)
+    assert [(each.body["act"], each.body["media"], each.body["file_state"]) for each in made] == [
+        ("send_sequence_to_repair", str(scene.medium(SECOND)), FileState.IN_THE_RECYCLE_BIN.value)
+    ]
     assert scene.row(SECOND).file_state == FileState.IN_THE_RECYCLE_BIN.value
+    assert scene.row(SECOND).file_state_reason == "muestra una cara"
     assert _work_of(scene).kept == {(scene.world.shell.member, _sequence(scene, FIRST)): WORK}
 
 
@@ -243,13 +247,15 @@ def test_a_view_that_fails_to_open_is_unreadable_and_its_choice_is_kept(
     assert _work_of(scene).choices == {(scene.world.shell.member, TRACK): CHOICE}
 
 
-def test_a_view_in_papelera_writes_no_record_and_keeps_the_choice(scene: RestoreScene) -> None:
+def test_a_repair_names_a_view_in_papelera_and_keeps_the_choice(scene: RestoreScene) -> None:
     scene.set_state(SECOND, FileState.IN_THE_RECYCLE_BIN, "muestra una cara")
     before = len(scene.world.outbox.appended)
 
     _send_track(scene, SECOND)
 
-    assert not _made_since(scene, before)
+    assert [(each.body["act"], each.body["file_state"]) for each in _made_since(scene, before)] == [
+        ("send_track_to_repair", FileState.IN_THE_RECYCLE_BIN.value)
+    ]
     assert _work_of(scene).choices == {(scene.world.shell.member, TRACK): CHOICE}
 
 
@@ -297,7 +303,7 @@ def test_a_gone_photo_missing_here_is_never_fetched_and_the_act_needs_no_cloud_s
     _act_on(scene, act)
 
     assert not scene.world.cloud.fetched
-    assert not _made_since(scene, before)
+    assert [each.body["file_state"] for each in _made_since(scene, before)] == [state.value]
 
 
 @ACTS

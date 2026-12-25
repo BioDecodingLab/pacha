@@ -68,6 +68,28 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         ),
         key=("card",),
     ),
+    # A medium's records reach the computers in any order, and many of them only copy an older
+    # state, so the state of its file follows from every change by its time. Each record that
+    # changes a state, or that names its act, therefore keeps a row; an import that kept a
+    # whole file needs none (GF9 in docs/design/media.md).
+    Addition(
+        "file_state_change",
+        "change of a file (UC-10 V7)",
+        (
+            required("record", "TEXT", "RecordId: the CardMedium record of the change"),
+            required("media", "TEXT", "MediaId: the medium"),
+            required("file_state", "TEXT", "FileState: the state that the record gives"),
+            optional("file_state_reason", "TEXT", "Optional[str]: the reason that it gives"),
+            optional("file_state_since", "TEXT", "Optional[DateTime]: since when"),
+            required("changed_at", "TEXT", "DateTime (D-371): what places it among the others"),
+            optional("act", "TEXT", "Optional[NamedAct]: the act that names itself"),
+            flag("is_import", "bool: the record is the recording of an imported file"),
+            required("computer", "TEXT", "ComputerKeyId: the key that signed the record"),
+            flag("counts", "bool: the record arrived and counts (D-370)"),
+        ),
+        key=("record",),
+        indexes=(("media",),),
+    ),
     # The progress of a freeing is a record kept in the core (UC-41 E6.1, CE-2; D-577), and
     # only Media knows which files it removed, so this computer notes each run and the
     # outcome of each file in its own file. The latest run is the last row written. A run that
@@ -97,6 +119,20 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
                 "Optional[FreeSpaceInterruption]: why a run that ended did not finish",
             ),
         ),
+    ),
+    # A restore gives back the state that the file had before «Papelera», and a sequence whose
+    # coordinator had it answered without the file is incomplete. Both follow from the changes
+    # above, and the reads of a whole sequence need them in one place (GF3 and GF7 in
+    # docs/design/media.md).
+    Addition(
+        "gone_medium",
+        "file out of use (UC-10 V7)",
+        (
+            required("media", "TEXT", "MediaId: the medium"),
+            required("state_before_bin", "TEXT", "FileState: what a restore gives back"),
+            flag("left_out", "bool: its sequence is answered without it (D-302)"),
+        ),
+        key=("media",),
     ),
     Addition(
         "held_sequence",
@@ -152,6 +188,19 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             required("sequence_code", "TEXT", "str: its sequence's code, such as ST07_R2-0133"),
         ),
         key=("record",),
+    ),
+    # The removal of erased files goes on under one task until every file left the store, so a
+    # file that the store refuses gives one failed task, however many exchanges try it again
+    # (UC-50 E1; GF15 in docs/design/media.md). An emptied bin and «Borrar el archivo» are two
+    # kinds of task.
+    Addition(
+        "removal_task",
+        "task of a removal (UC-50 V1.1)",
+        (
+            required("kind", "TEXT", "TaskKind: RecycleBinEmptying or FileErasure"),
+            required("task", "TEXT", "TaskId: the task that still has files to remove"),
+        ),
+        key=("kind",),
     ),
     # The design reads what a restore returned from the backup place, and no port keeps
     # it, while a medium's rows cannot tell a file that a run wrote from one that never
@@ -255,6 +304,20 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             optional("kept_since", "TEXT", "Optional[DateTime]: its time before the mark"),
         ),
         key=("id",),
+    ),
+    # No record tells that a file left the cloud store. The computer that signed an erasure
+    # keeps the removal here, so a removal that a silent store stopped starts again and one
+    # that ended never runs twice (D-896; GF5 in docs/design/media.md). Another coordinator's
+    # computer notes when its check first found the file gone, since only a file that left can
+    # come back (UC-10 E20.1).
+    Addition(
+        "store_removal",
+        "file gone from the store (UC-10 V7.2)",
+        (
+            required("media", "TEXT", "MediaId: the erased medium"),
+            required("removed_at", "TEXT", "DateTime: when this computer knew its files gone"),
+        ),
+        key=("media",),
     ),
     # Annotation decides whether a take counts and when its assignment ends, but its file
     # keeps no computer, so Media notes the computer that signed each take and brings the

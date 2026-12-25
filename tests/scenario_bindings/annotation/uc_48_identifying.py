@@ -58,10 +58,6 @@ _WAITING: Final = {
     "V2": "its steps, which no task wrote yet",
     "V3": "its steps, which no task wrote yet",
     "E2": _NO_NOTICE,
-    "E8": (
-        "the task M-ERASE, by which mark_medium_lost takes a medium in «Papelera» or erased, so"
-        " that a coordinator has the animal answered from its remaining views"
-    ),
     "E9": _NO_NOTICE,
     "E10": _NO_NOTICE,
 }

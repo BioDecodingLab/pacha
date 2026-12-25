@@ -17,6 +17,7 @@ from pacha.shared_kernel.bus import ActListener
 from pacha.shared_kernel.enumerations import PersonStatus, SynchronisationTrigger
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.services import TrustedClock
+from pacha.synchronisation.card_changes import CARD_MEDIUM, erases_medium
 from pacha.synchronisation.exchange_store import ExchangeOutcome
 
 _AT_ONCE: Final = frozenset(
@@ -277,6 +278,11 @@ URGENT_ACTS: Final[Mapping[str, UrgentAct]] = MappingProxyType(
         "Calibration": UrgentAct(
             "accepting a calibration, or returning to an earlier one", "UC-47 main.4"
         ),
+        CARD_MEDIUM: UrgentAct(
+            "erasing a medium's file with «Borrar el archivo»",
+            "UC-10 V7.2, D-956, change_file_state Q1",
+            erases_medium,
+        ),
     }
 )
 """The record types whose acts send at once, each with the act and where the design names it.
@@ -297,8 +303,7 @@ would reach no handler. Annotation therefore writes the record under the batch's
 Every configuration change is urgent (UC-10 V1, D-372): a change to the organisation's settings,
 the consensus rule, the observation fields, the threat categories or the sensitive species (CE-6,
 D-946). An expert's proposal of a threat category changes none of them, so
-``ThreatCategoryProposal`` has no row. «Borrar el archivo» on a medium (D-956) is urgent too, so
-M-ERASE (#1010) adds a row here for the ``CardMedium`` record of an erased file."""
+``ThreatCategoryProposal`` has no row."""
 
 
 class UrgentActs(ActListener):

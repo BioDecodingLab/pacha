@@ -553,10 +553,12 @@ class FakeOrganisation:
     Attributes:
         organisation: The organisation's identifier.
         grouping_interval: The default grouping interval (D-260).
+        bin_days: The days that a file waits in «Papelera» (D-968).
     """
 
     organisation: OrganisationId = ORGANISATION
     grouping_interval: dt.timedelta = dt.timedelta(seconds=30)
+    bin_days: int = 30
 
     def current(self) -> OrganisationId:
         """Give the organisation.
@@ -573,6 +575,14 @@ class FakeOrganisation:
             The interval.
         """
         return self.grouping_interval
+
+    def recycle_bin_days(self) -> int:
+        """Give the days that a file waits in «Papelera».
+
+        Returns:
+            The setting.
+        """
+        return self.bin_days
 
 
 class WatchedStore(FakeMediaStore):

@@ -7,13 +7,15 @@ folder (UC-15 V5.4). A test then spoils, removes or plants a file in the fake st
 with edit rights on the folder would (UC-10 E20, E24), and runs the check.
 """
 
+import shutil
 import uuid
-from collections.abc import Collection
+from collections.abc import Collection, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
-from pacha.media import records, restore_rows
+from pacha.media import file_changes, records, restore_rows
 from pacha.media.covered_media import CARD_UPLOAD, CoveredMedia
 from pacha.media.local_copy import brought_medium
 from pacha.media.ports import CloudStore
@@ -23,10 +25,12 @@ from pacha.media.store_check import StoreCheck, StoreReport
 from pacha.media.store_ports import FindingNotices
 from pacha.media.tables import MediaRow, StoreFindingRow
 from pacha.shared_kernel.enumerations import FileState, FolderKind, NoticeKind, Role
+from pacha.shared_kernel.file_standing import NamedAct
 from pacha.shared_kernel.files import Module, to_column
 from pacha.shared_kernel.identifiers import ComputerKeyId, MediaId, PersonId, SequenceId
 from pacha.shared_kernel.records import Record, make_record
 from pacha.shared_kernel.views import OwnerFile, SequenceView
+from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneDaemon
 from tests.support.bus import arrival
 from tests.support.fake_people import FakePeople
 from tests.support.media import FakeComputers
@@ -37,6 +41,8 @@ if TYPE_CHECKING:
 
 SHARED = FolderKind.SHARED_FOLDER
 COORDINATORS = FolderKind.COORDINATORS_FOLDER
+OTHER_KEY = ComputerKeyId("d" * 64)
+"""The key of another coordinator's computer."""
 
 
 @dataclass
@@ -131,7 +137,7 @@ def record_card_uploads(world: MediaWorld) -> list[Record]:
 
 
 @dataclass
-class StoreScene:
+class StoreScene:  # pylint: disable=too-many-public-methods  # One method per act on the store.
     """A coordinator's computer that checks the media of the cards it imported.
 
     Attributes:
@@ -248,24 +254,90 @@ class StoreScene:
         """Drop a file that no import names into a folder of the store."""
         self.world.cloud.planted[folder, name] = b"a puma photo that no import names"
 
-    def erase(self, name: str) -> None:
-        """Erase a medium as «Borrar el archivo» does: its record says erased, its files leave."""
+    def erase(
+        self,
+        name: str,
+        *,
+        by_another: ComputerKeyId | None = None,
+        files_leave: bool = True,
+        arrives: bool = True,
+        reason: str | None = "a request of the photographed person",
+    ) -> None:
+        """Erase a medium as «Borrar el archivo» does.
+
+        Args:
+            name: The medium's file name on the card.
+            by_another: The key of another coordinator's computer that signed the act, or None
+                when this computer signed it.
+            files_leave: Whether the signer's computer already removed the files from the store.
+            arrives: Whether the act arrived and counts, or still waits for its arrival check.
+            reason: The reason of the act, or None for a file that left with the emptied bin.
+        """
         medium = self.medium(name)
         with self.world.own.bound():
             found = restore_rows.find_medium(medium)
         assert found is not None  # nosec B101 # The scene imported the card.
         changes: dict[str, JsonValue] = {
             "file_state": FileState.ERASED.value,
-            "file_state_reason": "a request of the photographed person",
+            "file_state_reason": reason,
             "file_state_since": str(to_column(self.world.shell.clock.now())),
         }
-        writer = records.RecordWriter(self.world.outbox, self.world.shell.clock, KEY)
+        writer = records.RecordWriter(self.world.outbox, self.world.shell.clock, by_another or KEY)
         writer.append_bodies(
             self.world.coordinator, ("CardMedium", records.medium_body(*found, changes))
         )
         self.world.shell.later()
+        if arrives:
+            self.arrive_waiting()
+        if files_leave:
+            self.take_files(name)
+        if files_leave and arrives and by_another is None:
+            # The removal of this computer keeps which files it took out of the store.
+            with self.world.own.transaction():
+                file_changes.note_gone_from_store([medium], self.world.shell.clock.now())
+
+    def claim_erased_in_a_repair(self, name: str) -> None:
+        """Make a repair arrive that an altered program signed and that names the file erased."""
+        with self.world.own.bound():
+            found = restore_rows.find_medium(self.medium(name))
+        assert found is not None  # nosec B101 # The scene imported the card.
+        now = self.world.shell.clock.now()
+        body = records.repair_body(*found, NamedAct.SEQUENCE_TO_REPAIR, now)
+        writer = records.RecordWriter(self.world.outbox, self.world.shell.clock, KEY)
+        writer.append_bodies(
+            self.world.coordinator,
+            ("CardMedium", {**body, "file_state": FileState.ERASED.value}),
+        )
+        self.world.shell.later()
+        self.arrive_waiting()
+
+    def take_files(self, name: str) -> None:
+        """Take a medium's files out of the store, as the removal of an erased one does."""
         for folder in (SHARED, COORDINATORS):
-            self.world.cloud.restored.pop((medium, folder), None)
+            self.world.cloud.restored.pop((self.medium(name), folder), None)
+
+    def put_back(self, name: str) -> None:
+        """Put a medium's file into the shared folder again, as someone with edit rights."""
+        self.world.cloud.restored[self.medium(name), SHARED] = self.files[name]
+
+    def return_erased(self, name: str) -> None:
+        """Bring back the file of a photo that another coordinator erased.
+
+        The check runs in between, so this computer knew the file gone (GF16 in
+        docs/design/media.md).
+        """
+        self.erase(name, by_another=OTHER_KEY)
+        self.run()
+        self.put_back(name)
+
+    def arrive_waiting(self) -> None:
+        """Make each record that waits in the outbox arrive and count, after those that arrived."""
+        history = self.world.outbox.waiting.history
+        landed = {arrived.record.identifier for arrived in history.arrivals.values()}
+        for record in self.world.outbox.appended:
+            if record.identifier not in landed:
+                history.land(arrival(record, len(history.arrivals) + 1))
+        self.world.outbox.bus.catch_up()
 
     def run(self) -> StoreReport | None:
         """Run the check once."""
@@ -318,3 +390,36 @@ def name_in_store(scene: StoreScene, name: str) -> str:
         The path of the file under the store's media folder.
     """
     return str(scene.world.cloud.paths(scene.medium(name)))
+
+
+def store_folders(root: Path) -> dict[FolderKind, Path]:
+    """Make the shared folder and the coordinators' folder that rclone reads as a cloud store.
+
+    Args:
+        root: The test's own folder.
+
+    Returns:
+        The two folders, both empty.
+    """
+    made = {SHARED: root / "shared", COORDINATORS: root / "coordinators"}
+    for folder in made.values():
+        folder.mkdir()
+    return made
+
+
+@contextmanager
+def rclone_control(folder: Path) -> Iterator[RcloneControl]:
+    """Run an rclone daemon of the test's own, and stop it at the end of the block.
+
+    Args:
+        folder: The folder that takes the daemon's settings.
+
+    Yields:
+        The daemon's remote control.
+    """
+    binary = shutil.which("rclone")
+    if binary is None:
+        message = "the cloud store's tests need rclone on the PATH (D-263)"
+        raise RuntimeError(message)
+    with RcloneDaemon(Path(binary), folder / "rclone.conf") as daemon:
+        yield daemon
