@@ -25,10 +25,22 @@ import {
   type TrackView,
 } from './answer-draft.ts';
 import { ANSWER_TEXTS } from './answer-texts.ts';
+import {
+  type BehaviourSpans,
+  rangedFieldsOf,
+  rangeOf,
+  spanViews,
+  valuesOn,
+} from './behaviour-spans.ts';
+import { boxesAlong, framesOf } from './track-shapes.ts';
+import { durationText } from './duration.ts';
 import type { AcceptedValues } from './proposals.ts';
 import { countOfSpecies, NO_RAISED, raisedCountsOf, type RaisedCounts } from './raised-counts.ts';
 import type { SequenceToAnswer } from './sequence-view.ts';
+
 import { SAVE_TEXTS } from './texts.ts';
+
+export { durationText };
 
 type Schemas = components['schemas'];
 
@@ -40,33 +52,6 @@ export type TrackAnswer = Schemas['TrackAnswer'];
 
 /** The answer to one field of one track: one value, «No se ve» or a doubt. */
 export type FieldAnswer = Schemas['FieldAnswer'];
-
-const MILLISECONDS_IN_SECOND = 1000;
-const SECONDS_IN_MINUTE = 60;
-const SECONDS_IN_HOUR = 3600;
-
-/**
- * Writes a length of time as the ISO 8601 duration that the local API reads.
- *
- * The text rounds to the millisecond and never goes below zero, so a clock that steps back adds
- * nothing to the time that her answer records.
- *
- * @param milliseconds - A length of time.
- * @returns Text such as «PT0S», «PT7.5S» or «PT1M15.25S».
- */
-export function durationText(milliseconds: number): string {
-  const total = Number.isFinite(milliseconds) ? Math.max(0, Math.round(milliseconds)) : 0;
-  const wholeSeconds = Math.floor(total / MILLISECONDS_IN_SECOND);
-  const hours = Math.floor(wholeSeconds / SECONDS_IN_HOUR);
-  const minutes = Math.floor((wholeSeconds % SECONDS_IN_HOUR) / SECONDS_IN_MINUTE);
-  const seconds = (wholeSeconds % SECONDS_IN_MINUTE) + (total % MILLISECONDS_IN_SECOND) / 1000;
-  const parts = [
-    hours === 0 ? '' : `${String(hours)}H`,
-    minutes === 0 ? '' : `${String(minutes)}M`,
-    seconds === 0 ? '' : `${String(seconds)}S`,
-  ].join('');
-  return parts === '' ? 'PT0S' : `PT${parts}`;
-}
 
 // A value that she accepted from a model travels as accepted, with that model; every other value
 // is her own choice (UC-02 V5.4).
@@ -171,6 +156,7 @@ function countOf(
  * @param timeOnScreen - How long the sequence was on her screen, in milliseconds.
  * @param raised - The counts she raised above the tracks of a species (UC-02 step 3, E5).
  * @param accepted - The values that she accepted from a model, which travel with that model.
+ * @param spans - The stretches of behaviour of each track (UC-02 V13).
  * @returns The answer, or undefined when the sequence has no animal to answer for. A count that
  *   she raised travels as the count of each animal of its species and as an entry of
  *   `raised_counts`, and the answer asks for no second look until she confirms it.
@@ -182,12 +168,15 @@ export function answerOfDraft(
   timeOnScreen: number,
   raised: RaisedCounts = NO_RAISED,
   accepted: AcceptedValues = {},
+  spans: BehaviourSpans = {},
 ): SequenceAnswer | undefined {
   const animals = sequence.tracks.filter(isAnimal);
   if (animals.length === 0) {
     return undefined;
   }
   const speciesField = speciesFieldOf(fields);
+  // The clips that she has not opened take their length from their last box.
+  const frames = framesOf(sequence.media, {}, sequence.tracks);
   const trackAnswers = animals.map((track): TrackAnswer => {
     const fieldAnswers: FieldAnswer[] = [];
     for (const field of fields) {
@@ -208,7 +197,18 @@ export function answerOfDraft(
     // (UC-02 V13.1, record_sequence_answers Q18 to Q21). A behaviour for the whole track already
     // travels as its value answer, so a span over the whole sequence would also cover the stretch
     // where another behaviour holds (UC-02 V13.2).
-    return { track: track.track, field_answers: fieldAnswers, behaviour_spans: [] };
+    const marked = rangedFieldsOf(fields).flatMap((field) =>
+      valuesOn(draft, track.track, field.field),
+    );
+    return {
+      track: track.track,
+      field_answers: fieldAnswers,
+      behaviour_spans: spanViews(
+        spans[track.track] ?? [],
+        marked,
+        rangeOf(frames, boxesAlong(frames, track)),
+      ),
+    };
   });
   return {
     sequence: sequence.sequence,

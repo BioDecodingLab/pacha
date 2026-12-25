@@ -65,6 +65,18 @@ const STATES = [
   'recompute-nothing',
   'recompute-failed',
   'recompute-refused',
+  'box-chosen',
+  'box-draft',
+  'box-stretch',
+  'box-behaviour',
+  'box-gone',
+  'box-following',
+  'box-split',
+  'box-send-stretch',
+  'box-one-image',
+  'box-join',
+  'box-suggestion',
+  'box-filling',
   'doubt',
   'doubt-saved',
   'blank-over-proposals',
@@ -97,7 +109,11 @@ const STATES = [
 // (guide-photos to guide-answer). The frames of an animal and a preparation that cannot be read
 // have no frame of their own, so the baseline of the second records the refinement. The
 // recompute adds frame 51:2565 (recompute); the list of the new proposals and the line of a run
-// that goes have no frame, so their baselines record the refinements.
+// that goes have no frame, so their baselines record the refinements. The boxes and tracks add
+// frames 47:157 (box-draft), 47:696 (box-chosen), 47:1128 (box-gone), 47:1524 (box-split),
+// 47:1930 (box-behaviour), 292:39204 (box-stretch), 292:39736 (box-send-stretch), 292:40213
+// (box-one-image) and 292:40690 (box-join). The suggestion and the fill under way have no frame
+// of their own, so their baselines record what the docs page says of them.
 const BASELINES = [
   'sequence',
   'brightness',
@@ -127,6 +143,17 @@ const BASELINES = [
   'recompute',
   'recomputing',
   'recomputed',
+  'box-chosen',
+  'box-draft',
+  'box-stretch',
+  'box-behaviour',
+  'box-gone',
+  'box-split',
+  'box-send-stretch',
+  'box-one-image',
+  'box-join',
+  'box-suggestion',
+  'box-filling',
   // The states of task WS12: frames 51:2494 (doubt), 925:138747 (doubt-saved), 513:91694
   // (blank-over-proposals), 47:3888 (person), 305:39802 (comment-confirm), 183:17392 (replaced),
   // 511:91753 (cancelled), 732:99938 (freed), 305:39768 (completed-by-others), 925:131701
@@ -244,6 +271,9 @@ async function settled(page: Page, state: string): Promise<void> {
     return;
   }
   const ready: Record<string, string> = {
+    // The mark of the hole stands on the animal's bar, under the first photo.
+    'box-gone': 'ya no se ve foto',
+    'box-split': 'Dividiste la pista',
     'does-not-open': 'Esta foto no se abre.',
     'in-the-bin': 'Esta foto está en la Papelera.',
     erased: 'borrado',
@@ -290,6 +320,10 @@ async function settled(page: Page, state: string): Promise<void> {
     recomputed: 'Recalculada: umbral 0,10, copia con más brillo',
     'recompute-nothing': 'El recálculo terminó sin propuestas nuevas.',
     'recompute-failed': 'El recálculo no terminó. Puedes pedirlo otra vez.',
+    'box-chosen': 'Caja en este cuadro',
+    'box-send-stretch': 'Animal nuevo',
+    'box-one-image': 'Tramo de una sola imagen',
+    'box-join': 'Unir estos 2 animales',
   };
   const text = ready[state];
   const dialog = DIALOG_STATES[state];
@@ -318,6 +352,12 @@ async function settled(page: Page, state: string): Promise<void> {
     if (state === 'moving-on') {
       await expect(page.getByText('105 por responder').first()).toBeVisible();
     }
+  } else if (state === 'box-suggestion' || state === 'box-filling') {
+    // The play function of each story ends on a frame of the clip, whose suggested box is the
+    // last thing that it waits for.
+    await expect(
+      page.getByRole('button', { name: 'Sugerencia para Animal 1, sin guardar' }),
+    ).toBeVisible();
   } else if (state === 'clip') {
     await expect(page.getByRole('button', { name: 'Reproducir el video' })).toBeEnabled();
   } else {
@@ -363,6 +403,11 @@ async function settled(page: Page, state: string): Promise<void> {
 // waits for texts only, and `toBeVisible` passes for an element below the fold (frame 46:841,
 // D-1117).
 async function stageIsInTheWindow(page: Page, state: string): Promise<void> {
+  // These stories end on a frame of the clip, which has no photo and no «Foto 1 de 3».
+  if (['box-split', 'box-suggestion', 'box-filling'].includes(state)) {
+    await expect(page.locator('video.annotate-stage__medium')).toBeInViewport({ ratio: 1 });
+    return;
+  }
   const number = state === 'brightness' ? '3' : '1';
   await expect(page.getByRole('img', { name: new RegExp(`^Foto ${number}`, 'u') })).toBeInViewport({
     ratio: 1,
@@ -945,4 +990,21 @@ test('an annotator asks for the proposals again and goes on to the new animal wi
     'violations',
     [],
   );
+});
+
+test('an annotator of a blind batch draws a box and takes it back with the keyboard alone (UC-02 V1 and V17)', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await openStory(page, origin, storyIds, `${STORY}box-draft`);
+  const draft = page.getByRole('button', { name: /^Caja nueva/u });
+  await expect(draft).toBeVisible();
+  await startAtTheTop(page);
+  await tabTo(page, draft);
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Enter');
+  await expect(page.getByText(/^Dibujaste la caja/u)).toBeVisible();
+  await page.keyboard.press('Control+z');
+  await expect(page.getByText('Deshiciste el último cambio.')).toBeVisible();
 });

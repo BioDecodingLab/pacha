@@ -43,6 +43,8 @@ export const TEXTS = {
   pause: 'Pausar el video',
   speed: 'Velocidad',
   speedValue: (rate: number) => `${String(rate).replace('.', ',')}×`,
+  jump: 'Salto',
+  jumpValue: (milliseconds: number) => `${String(milliseconds / 1000).replace('.', ',')} s`,
   controlsLabel: 'Controles de la secuencia',
   placeLabel: (line: string, rate: string) => `${line} · ${rate}`,
   opening: (kind: MediaKind) => (kind === 'still' ? 'Abriendo la foto…' : 'Abriendo el video…'),

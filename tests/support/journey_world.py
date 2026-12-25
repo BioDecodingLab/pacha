@@ -123,10 +123,11 @@ class _Journey:
     def place_boxes(self) -> None:
         """Let another annotator take the batch and place a box on each sequence (UC-02 V1.2).
 
-        The window draws no box until task WS13, and a label always belongs to a box (UC-02 V1).
-        A box also answers the observation type for the person who places it, so a sequence that
-        the window's annotator boxed would count as answered and would not be shown to her.
-        Another annotator of the batch therefore places the boxes, before she takes it.
+        A label always belongs to a box (UC-02 V1), and the window's journey walks labelling,
+        while the journeys of the annotation screen draw boxes. A box also answers the
+        observation type for the person who places it, so a sequence that the window's annotator
+        boxed would count as answered and would not be shown to her. Another annotator of the
+        batch therefore places the boxes, before she takes it.
         """
         boxer = self.members[ANNOTATORS[1]]
         take_the_batch(boxer)
