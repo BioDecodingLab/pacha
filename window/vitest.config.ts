@@ -15,7 +15,9 @@ export default defineConfig({
   plugins: [react()],
   test: {
     // Each test file runs in a worker of its own, and the strategy gives the window's suites
-    // four workers on the node (D-1119).
+    // four workers on the node (D-1119). vitest reads VITEST_MAX_WORKERS itself, and a value
+    // there replaces this number in every project below. A node with idle cores can therefore
+    // run more workers without a variable of PACHA's (D-1114).
     maxWorkers: 4,
     coverage: {
       provider: 'v8',
