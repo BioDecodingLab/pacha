@@ -80,12 +80,12 @@ function textOf(keys: Readonly<Record<string, unknown>>, key: string): string | 
 }
 
 /**
- * Reads the text of a notice of the check of the cloud store.
+ * Reads the keys of a notice whose text is a JSON object.
  *
  * @param text - The notice's text.
- * @returns The finding's keys, or null when the text is no finding of the check.
+ * @returns The object's keys, or null when the text is no JSON object.
  */
-export function readStoreFinding(text: string | null): StoreFinding | null {
+export function readKeys(text: string | null): Readonly<Record<string, unknown>> | null {
   if (text === null) {
     return null;
   }
@@ -95,10 +95,23 @@ export function readStoreFinding(text: string | null): StoreFinding | null {
   } catch {
     return null;
   }
-  if (typeof parsed !== 'object' || parsed === null) {
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
     return null;
   }
-  const keys = parsed as Readonly<Record<string, unknown>>;
+  return parsed as Readonly<Record<string, unknown>>;
+}
+
+/**
+ * Reads the text of a notice of the check of the cloud store.
+ *
+ * @param text - The notice's text.
+ * @returns The finding's keys, or null when the text is no finding of the check.
+ */
+export function readStoreFinding(text: string | null): StoreFinding | null {
+  const keys = readKeys(text);
+  if (keys === null) {
+    return null;
+  }
   const problem = textOf(keys, 'problem');
   const folder = textOf(keys, 'folder');
   const name = textOf(keys, 'name');

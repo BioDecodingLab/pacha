@@ -5,6 +5,8 @@ import { expect, userEvent, within } from 'storybook/test';
 import { FakeLocalApi } from '../../api/fake-local-api.ts';
 import { LocalApiProvider } from '../../api/LocalApiContext.tsx';
 import { CurrentPersonProvider } from '../../api/current-person.tsx';
+import { done as signedIn, MARIO, SIGNED_IN_PATH } from '../../api/sign-in-fixtures.ts';
+import { SignInProvider } from '../../api/sign-in.tsx';
 import { AvatarTone } from '../../components/Avatar.tsx';
 import { Glyph } from '../../components/icons.tsx';
 import { ApplicationFrame } from '../../shell/ApplicationFrame.tsx';
@@ -51,6 +53,9 @@ const REFUSED = {
 
 function coreWith(tasks: readonly BackgroundTask[] | undefined, core: CoreCase): FakeLocalApi {
   const api = new FakeLocalApi();
+  // An annotator's notices hold no coordinator's card, whose stories are in
+  // CoordinatorNotices.stories.tsx.
+  api.answer(SIGNED_IN_PATH, signedIn(MARIO));
   if (core !== CoreCase.NoticesUnanswered) {
     api.answer('/desktop_shell/list_notices', {
       outcome: 'done',
@@ -229,15 +234,18 @@ function FrameCase({
   core = CoreCase.Answers,
   signedOut = false,
 }: FrameCaseProps): ReactNode {
+  const api = coreWith(tasks, core);
   return (
-    <CurrentPersonProvider person={signedOut ? undefined : MEMBER}>
-      <ApplicationFrame
-        routes={routes}
-        api={coreWith(tasks, core)}
-        person={{ name: 'Nora Salcedo', roles: 'Coordinadora · experta', tone: AvatarTone.Amber }}
-        tools={<BackgroundWorkTools now={NOW} />}
-      />
-    </CurrentPersonProvider>
+    <SignInProvider api={api}>
+      <CurrentPersonProvider person={signedOut ? undefined : MEMBER}>
+        <ApplicationFrame
+          routes={routes}
+          api={api}
+          person={{ name: 'Nora Salcedo', roles: 'Coordinadora · experta', tone: AvatarTone.Amber }}
+          tools={<BackgroundWorkTools now={NOW} />}
+        />
+      </CurrentPersonProvider>
+    </SignInProvider>
   );
 }
 

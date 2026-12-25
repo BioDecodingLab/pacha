@@ -671,7 +671,9 @@ class BackupPlaceLostNotice:
 
     A place recorded lost stops counting as verified, so each deployment whose verified copy lived
     only there needs a new one (D-913). The notice carries the number of such deployments and
-    lists none when no deployment is left without a copy.
+    lists none when no deployment is left without a copy. The store's item limit lists a bare
+    number under the same kind (UC-10 E27.1), so this count goes under a key and the window words
+    the two apart.
     """
 
     def __init__(self, own: OwnFile, audience: NoticeAudience) -> None:
@@ -697,10 +699,9 @@ class BackupPlaceLostNotice:
         left = self._audience.deployments_without_verified_copy(body.backup_place, arrival)
         if left == 0:
             return
+        text = json.dumps({"deployments": left}, separators=(",", ":"))
         for coordinator in sorted(self._audience.coordinators(arrival) - {record.author}):
-            self._board.tell(
-                record, arrival, coordinator, NoticeKind.ITEMS_REMAINING, text=str(left)
-            )
+            self._board.tell(record, arrival, coordinator, NoticeKind.ITEMS_REMAINING, text=text)
 
 
 class FreedSpaceNotice:

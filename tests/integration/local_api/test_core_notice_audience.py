@@ -163,6 +163,6 @@ def test_a_lost_backup_place_tells_the_deployments_that_media_noted_for_the_reco
 
     # A shell that handled the record before Media would find no note and tell 0.
     assert _shell_rows(module_files.folder, _TEXTS) == [
-        (str(person), NoticeKind.ITEMS_REMAINING.value, "1")
+        (str(person), NoticeKind.ITEMS_REMAINING.value, '{"deployments":1}')
         for person in (COORDINATOR_ONE, COORDINATOR_TWO)
     ]

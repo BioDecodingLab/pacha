@@ -4,6 +4,9 @@
  */
 
 import { personId } from '../../api/current-person.tsx';
+import { FakeLocalApi } from '../../api/fake-local-api.ts';
+import type { OperationInput, OperationPath, OperationResult } from '../../api/local-api.ts';
+import { done as signedIn, NORA, SIGNED_IN_PATH } from '../../api/sign-in-fixtures.ts';
 import type { components } from '../../../shared/api/schema.ts';
 import type { BackgroundTask } from './task-view.ts';
 
@@ -255,4 +258,196 @@ export function nth<T>(items: readonly T[], index: number): T {
     throw new Error(`The list holds no item at place ${String(index)}.`);
   }
   return item;
+}
+
+/** The coordinator of the notices of UC-10, whom the sign-in fixtures name. */
+export const NORA_ID = personId(NORA.person);
+
+/** Invented members whom the notices and the refused acts name by identifier. */
+export const TANIA = '5d0c1a7e-2b4f-4c9a-8e61-7f3a9d2b4c18';
+export const BRUNO = '9a41f6c3-0d87-4b52-a7e9-1c6f8b3d5e20';
+
+const NAMES: Readonly<Partial<Record<string, string>>> = {
+  [TANIA]: 'Tania Rosero',
+  [BRUNO]: 'Bruno Salas',
+};
+
+/**
+ * An invented fingerprint of a computer key, as the core writes one. It is built from parts, so
+ * that the secret scanner does not take it for a real key (C22 of D-1066).
+ */
+export const KEY = ['56b11927', '4c0e8a35'].join('');
+
+/**
+ * Makes a notice of a kind whose text is a JSON object or a number, as the core lists them.
+ *
+ * @param end - The last three digits of the identifier.
+ * @param kind - The kind.
+ * @param text - What the notice names; an object is written as JSON.
+ * @param read - Whether it is marked read.
+ * @returns The notice, raised today at 9:10.
+ */
+export function aKindNotice(
+  end: string,
+  kind: Notice['kind'],
+  text: object | string | null,
+  read = false,
+): Notice {
+  return {
+    ...aNotice(`00000000-0000-4000-8000-000000000${end}`, '', new Date(2026, 10, 16, 9, 10), read),
+    kind,
+    text: typeof text === 'object' && text !== null ? JSON.stringify(text) : text,
+  };
+}
+
+/** UC-10 V6: a member added a computer. */
+export const ADDED = aKindNotice('401', 'ComputerAdded', {
+  act: 'register_computer_key',
+  person: TANIA,
+});
+
+/** UC-10 E12: a restored computer made a new key. */
+export const NEW_KEY = aKindNotice('402', 'ComputerAdded', {
+  act: 'make_computer_key',
+  person: BRUNO,
+});
+
+/** UC-10 E15: a file without a valid signature, and a registration that no computer signs. */
+export const FORGED_FILE = aKindNotice('403', 'RecordFileRejected', {
+  computer_key: KEY,
+  folder: 'SharedFolder',
+  number: 4,
+  path: 'records/4.jsonl',
+  reason: 'the signature of the file does not check',
+});
+export const REFUSED_KEY = aKindNotice('404', 'KeyRegistrationRefused', null);
+
+/** UC-10 E27: the items left in the organisation's shared drive. */
+export const ITEMS = aKindNotice('405', 'ItemsRemaining', '100000');
+
+/** UC-10 E9.1: acts kept that a coordinator may count. */
+export const KEPT = aKindNotice('406', 'RecordsKeptNotCounted', {
+  acts: 3,
+  author: TANIA,
+  cause: "its author's access had ended when it arrived",
+});
+
+/**
+ * UC-10 E10: the access check removed one access, which the storage says a member granted the
+ * day before, and could not remove another, which an account granted on an unreported day.
+ */
+export const ACCESS = aKindNotice('407', 'FolderAccess', {
+  accesses: [
+    {
+      account: null,
+      audience: 'Account',
+      folder: 'CoordinatorsFolder',
+      holder: BRUNO,
+      granter: TANIA,
+      granted_by: null,
+      granted_at: new Date(2026, 10, 15, 18, 5).toISOString(),
+      removed: true,
+    },
+    {
+      account: null,
+      audience: 'Anyone',
+      folder: 'SharedFolder',
+      holder: null,
+      granter: null,
+      granted_by: 'alguien@ejemplo.org',
+      granted_at: null,
+      removed: false,
+    },
+  ],
+  sharing_turned_off: ['SharedFolder'],
+});
+
+/** UC-10 E28: no coordinator's computer synchronised for three days. */
+export const SILENCE = aKindNotice('408', 'NoCoordinatorSynchronised', {
+  last_file_at: '2026-11-13T09:00:00+00:00',
+  stopped: ['AccessCheck', 'Witnessing', 'WeeklyBundle'],
+});
+
+/** UC-10 E10.1: a member who waits for a role that no coordinator invited. */
+export const AWAITING_ROLE = aKindNotice('409', 'MemberAwaitingRole', { members: [TANIA] });
+
+/** UC-15 V6.2: a backup place recorded lost, which two deployments kept their only copy in. */
+export const COPIES_LOST = aKindNotice('410', 'ItemsRemaining', { deployments: 2 });
+
+/** The notices of the dialog of the bell, one of each kind that a frame draws. */
+export const CARD_NOTICES: readonly Notice[] = [ADDED, FORGED_FILE, ITEMS];
+
+type RefusedAct = components['schemas']['RefusedAct'];
+
+/**
+ * Makes one record of a file that does not count.
+ *
+ * @param number - The file's number.
+ * @param reason - Why it does not count.
+ * @param author - Its author.
+ * @returns The record, whose file arrived today at 9:05.
+ */
+export function aRefusedAct(
+  number: number,
+  reason: RefusedAct['reason'],
+  author: string = BRUNO,
+): RefusedAct {
+  return {
+    record_file: { computer_key: KEY, folder: 'SharedFolder', number },
+    record: '00000000-0000-4000-8000-000000000501',
+    author,
+    computer_key: KEY,
+    reason,
+    arrived_at: new Date(2026, 10, 16, 9, 5).toISOString(),
+  };
+}
+
+/** UC-10 E18 and E23: a file of a revoked key with two records, and an act outside a role. */
+export const REFUSED_ACTS: readonly RefusedAct[] = [
+  aRefusedAct(7, 'KeyRevoked'),
+  aRefusedAct(7, 'KeyRevoked'),
+  aRefusedAct(8, 'ActNotAllowed', TANIA),
+];
+
+/** What the fake core of a coordinator holds. */
+export interface CoordinatorLists {
+  readonly notices?: readonly Notice[];
+  readonly refused?: readonly RefusedAct[];
+}
+
+/**
+ * A fake core that signs a coordinator in, lists her notices and her refused acts, names each
+ * person by her identifier and takes every mark of reading.
+ *
+ * A mark takes no notice off the list, so a test that needs one gone answers the list again.
+ */
+export class CoordinatorCore extends FakeLocalApi {
+  /**
+   * @param lists - The notices and the refused acts; none when left out.
+   */
+  constructor({ notices = [], refused = [] }: CoordinatorLists = {}) {
+    super();
+    this.answer(SIGNED_IN_PATH, signedIn(NORA));
+    this.answer('/desktop_shell/list_notices', { outcome: 'done', answer: [...notices] });
+    this.answer('/synchronisation/list_refused_acts', { outcome: 'done', answer: [...refused] });
+    this.answer('/desktop_shell/mark_notices_read', { outcome: 'done', answer: undefined });
+  }
+
+  override call<P extends OperationPath>(
+    path: P,
+    input: OperationInput<P>,
+  ): Promise<OperationResult<P>> {
+    const result = super.call(path, input);
+    if (path !== '/synchronisation/get_person') {
+      return result;
+    }
+    const { person } = input as OperationInput<'/synchronisation/get_person'>;
+    const name = NAMES[person];
+    return name === undefined
+      ? result
+      : Promise.resolve({
+          outcome: 'done',
+          answer: { full_name: name, display_name: null },
+        } as unknown as OperationResult<P>);
+  }
 }

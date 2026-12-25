@@ -533,7 +533,9 @@ def test_a_lost_backup_place_tells_the_coordinators_how_many_deployments_need_a_
     with shell_in(tmp_path) as shell:
         _arrive(shell, audience, backup_place_record())
 
-        assert _told(shell) == {_to(COORDINATOR_TWO, NoticeKind.ITEMS_REMAINING, text="3")}
+        assert _told(shell) == {
+            _to(COORDINATOR_TWO, NoticeKind.ITEMS_REMAINING, text='{"deployments":3}')
+        }
 
 
 def test_a_lost_backup_place_that_leaves_no_deployment_bare_tells_no_one(tmp_path: Path) -> None:

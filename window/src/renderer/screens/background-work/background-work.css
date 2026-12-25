@@ -271,3 +271,58 @@
 .notice-row__dot--unread {
   background: var(--color-marca-ambar);
 }
+
+/* The tiles of the kinds of notice that the frames of UC-10 draw: amber for what waits for a
+   coordinator, red for a folder that someone may open (128:13338). */
+.notice-row__tile--warning {
+  color: var(--color-estados-aviso-tinta);
+  background: var(--color-estados-aviso);
+}
+
+.notice-row__tile--error {
+  color: var(--color-estados-error-tinta);
+  background: var(--color-estados-error-suave);
+}
+
+/* A read row of a known kind shows a ring, so read and unread differ in more than colour
+   (D-1106). */
+.notice-row__dot--ring {
+  border: 2px solid var(--color-neutros-tinta-2);
+  background: transparent;
+}
+
+/* The cards of «Avisos para coordinadoras»: amber fill and line, 12 px of radius, 14 px of
+   padding and 10 px between text and button, as frame 959:169292 draws them. */
+.coordinator-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.coordinator-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 14px;
+  border: 1px solid var(--color-estados-aviso-linea);
+  border-radius: 12px;
+  background: var(--color-estados-aviso);
+}
+
+.coordinator-card__text {
+  margin: 0;
+  font: var(--text-cuerpo-14-regular);
+  color: var(--color-neutros-tinta);
+}
+
+.coordinator-cards__actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 14px;
+  padding-top: 16px;
+  border-top: 1px solid var(--color-neutros-linea);
+}

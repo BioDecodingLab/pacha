@@ -6,6 +6,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { CurrentPersonProvider, type PersonId } from '../../api/current-person.tsx';
 import { FakeLocalApi } from '../../api/fake-local-api.ts';
 import { LocalApiProvider } from '../../api/LocalApiContext.tsx';
+import { SIGNED_IN_PATH } from '../../api/sign-in-fixtures.ts';
+import { SignInProvider } from '../../api/sign-in.tsx';
 import { ShellList } from '../../../shared/api/shell-lists.ts';
 import { BackgroundWorkTools } from './BackgroundWorkTools.tsx';
 import {
@@ -32,7 +34,9 @@ function withCore(
 ): ReactNode {
   return (
     <LocalApiProvider api={api}>
-      <CurrentPersonProvider person={person ?? undefined}>{children}</CurrentPersonProvider>
+      <SignInProvider api={api}>
+        <CurrentPersonProvider person={person ?? undefined}>{children}</CurrentPersonProvider>
+      </SignInProvider>
     </LocalApiProvider>
   );
 }
@@ -42,6 +46,11 @@ function listing(tasks: readonly BackgroundTask[]): FakeLocalApi {
     outcome: 'done',
     answer: [...tasks],
   });
+}
+
+// The calls of the screen itself: the sign-in's read of the person is the frame's.
+function screenCalls(api: FakeLocalApi): FakeLocalApi['calls'] {
+  return api.calls.filter((call) => call.path !== SIGNED_IN_PATH);
 }
 
 async function openDialog(api: FakeLocalApi): Promise<HTMLElement> {
@@ -144,7 +153,7 @@ describe('the pill of the background work', () => {
 
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Avisos' })).toHaveAttribute('href', '#/avisos');
-    expect(api.calls).toEqual([]);
+    expect(screenCalls(api)).toEqual([]);
   });
 });
 
@@ -391,7 +400,7 @@ describe('the notices screen', () => {
     render(withCore(api, <NoticesScreen now={NOW} />));
 
     expect(await screen.findByRole('heading', { level: 2, name: 'Hoy' })).toBeInTheDocument();
-    expect(api.calls[0]?.input).toEqual({ member: MEMBER, filter: 'Unread' });
+    expect(screenCalls(api)[0]?.input).toEqual({ member: MEMBER, filter: 'Unread' });
     expect(screen.getByRole('radio', { name: 'Solo sin leer' })).toHaveAttribute(
       'aria-checked',
       'true',
@@ -464,7 +473,7 @@ describe('the notices screen', () => {
     await userEvent.click(await screen.findByRole('radio', { name: 'Todos' }));
 
     await waitFor(() => {
-      expect(api.calls.at(-1)?.input).toEqual({ member: MEMBER, filter: 'All' });
+      expect(screenCalls(api).at(-1)?.input).toEqual({ member: MEMBER, filter: 'All' });
     });
     expect(screen.getByText('Leído')).toBeInTheDocument();
   });
@@ -503,7 +512,7 @@ describe('the notices screen', () => {
     render(withCore(api, <NoticesScreen now={NOW} />, null));
 
     expect(screen.getByText(/cuando entres con tu cuenta/u)).toBeInTheDocument();
-    expect(api.calls).toEqual([]);
+    expect(screenCalls(api)).toEqual([]);
   });
 
   it('reads the notices again when the core announces new ones', async () => {
