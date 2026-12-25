@@ -11,6 +11,13 @@ import react from '@vitejs/plugin-react';
 import { playwright } from '@vitest/browser-playwright';
 import { defineConfig } from 'vitest/config';
 
+// The whole of one component test may take 20 s, because the node's parallel checks run a test
+// from two to more than ten times slower than alone. vitest's default of 5 s therefore cut correct
+// tests that take under 1 s alone. The limit of a wait stays Testing Library's 1 s, unless the
+// wait names another, so an answer that never shows fails as early as before (rule 10 of
+// docs/testing.md, D-1119).
+const COMPONENT_TEST_LIMIT_MS = 20_000;
+
 export default defineConfig({
   plugins: [react()],
   test: {
@@ -59,6 +66,7 @@ export default defineConfig({
           environment: 'jsdom',
           include: ['src/renderer/**/*.test.{ts,tsx}'],
           setupFiles: ['vitest.seed.ts', 'vitest.setup.ts'],
+          testTimeout: COMPONENT_TEST_LIMIT_MS,
         },
       },
       {
