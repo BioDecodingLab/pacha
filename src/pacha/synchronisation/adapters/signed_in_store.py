@@ -18,13 +18,24 @@ which remote serves a path at each call, as ``FoundedExchange`` reads this compu
 import contextlib
 import dataclasses
 from collections.abc import Iterator, Sequence
+from dataclasses import dataclass
 
 from pacha.synchronisation.adapters.folder_access import check_reading
-from pacha.synchronisation.adapters.network_drives import DriveRoot, drive_root_of
+from pacha.synchronisation.adapters.network_drives import drive_root_of
 from pacha.synchronisation.adapters.provider_hashes import RcloneHashes
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneStore
-from pacha.synchronisation.adapters.store_changes import RcloneChanges
+from pacha.synchronisation.adapters.store_changes import (
+    ProviderApi,
+    RcloneCalls,
+    RcloneChanges,
+    RcloneToken,
+    RequestsApi,
+)
 from pacha.synchronisation.adapters.store_room import RcloneRoom
+from pacha.synchronisation.adapters.store_root import StoreRoot
+from pacha.synchronisation.adapters.web_accounts import ApiOf
+from pacha.synchronisation.adapters.web_roots import WebRoot, web_root_of
+from pacha.synchronisation.adapters.web_storages import WEB_STORAGES
 from pacha.synchronisation.ports import (
     ChangeList,
     CloudStore,
@@ -43,20 +54,54 @@ from pacha.synchronisation.ports import (
 from pacha.synchronisation.room_ports import Room, StoreRoom
 
 
+def exchange_api_of(control: RcloneCalls, remote: str) -> ProviderApi:
+    """Give a storage's API for the lists of changes, whose long pages arrive slowly.
+
+    Args:
+        control: The running rclone's remote control.
+        remote: rclone's name of the account's remote, without the colon.
+
+    Returns:
+        The API, with the token that rclone keeps for the remote.
+    """
+    return RequestsApi(RcloneToken(control, f"{remote}:"))
+
+
+@dataclass(frozen=True, slots=True)
+class _Reached:
+    """Where one call goes: the running rclone, the root of the path, and the web storage, if any.
+
+    Attributes:
+        control: The control of the rclone that runs with the core.
+        root: The root that rclone serves the path from.
+        web: The drive or folder of a web storage; None for a network drive.
+    """
+
+    control: RcloneControl
+    root: StoreRoot
+    web: WebRoot | None
+
+
 class SignedInStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges):
     r"""Sends each call to the remote of the storage that holds its path.
 
     A network drive needs no sign-in, because the computer reaches it with the office's network
     account (D-812), so a path inside a drive goes to rclone's local backend, at the root of the
     file system that holds the drive. That root is «/» on Linux and macOS, and the drive's own
-    root, such as «Z:\», on Windows (``DriveRoot``). Every other path belongs to a web storage,
-    whose remote the person's sign-in configures (``web_accounts``). Until issue #1024 sends such
-    a path to its remote, the call raises CloudStoreError, so an act writes nothing outside
+    root, such as «Z:\», on Windows (``root_of_drive``). A path that starts with the remote of an
+    account goes to Google Drive or OneDrive, at the drive or the folder that the path names next
+    (``web_root_of``). Any other path raises CloudStoreError, so an act writes nothing outside
     PACHA's files (D-591). A drive that is not mounted lists no folder, so no write reaches the
     empty folder where the drive would be.
     """
 
-    def __init__(self, control: RcloneControl | None, drives: NetworkDrives) -> None:
+    def __init__(
+        self,
+        control: RcloneControl | None,
+        drives: NetworkDrives,
+        *,
+        api_of: ApiOf = exchange_api_of,
+    ) -> None:
         """Serve the store through a running rclone and this computer's network drives.
 
         Args:
@@ -64,9 +109,11 @@ class SignedInStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges):
                 computer has no rclone or its rclone did not start.
             drives: The network drives of this computer, read again at each call, since a drive
                 may be mounted or removed while PACHA runs.
+            api_of: Gives the API of an account's storage, which lists the changes of a folder.
         """
         self._control = control
         self._drives = drives
+        self._api_of = api_of
 
     def write_file(self, path: str, content: bytes) -> None:
         """Put a whole file at a path, replacing any file there.
@@ -110,8 +157,9 @@ class SignedInStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges):
             CloudStoreError: When no signed-in storage holds the path, the store refuses, or it
                 stops answering between two chunks.
         """
-        control, root = self._reach(path)
-        with control.downloading(root.remote, root.inside(path)) as chunks:
+        reached = self._reach(path)
+        root = reached.root
+        with reached.control.downloading(root.remote, root.inside(path)) as chunks:
             yield chunks
 
     def list_files(self, folder: str) -> list[StoredFile]:
@@ -140,15 +188,20 @@ class SignedInStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges):
             The names of the folders.
 
         Raises:
-            StoredFileMissingError: When the drive holds no such folder.
-            CloudStoreRefusedError: When the drive denies this computer the folder.
+            StoredFileMissingError: When the storage holds no such folder.
+            CloudStoreRefusedError: When the storage denies the person the folder.
             CloudStoreError: When no signed-in storage holds the folder, or the store fails.
         """
-        store, root = self._store_of(folder)
+        reached = self._reach(folder)
+        store = RcloneStore(reached.control, reached.root.remote)
+        inside = reached.root.inside(folder)
+        if reached.web is not None:
+            # A web storage tells a refusal apart itself, and the system knows nothing of its path.
+            return store.list_folders(inside)
         # rclone comes first, since its call ends after a set time, while the system may wait
         # without end for a drive that the laptop left at the office.
         try:
-            names = store.list_folders(root.inside(folder))
+            names = store.list_folders(inside)
         except StoredFileMissingError:
             check_reading(folder)
             raise
@@ -253,15 +306,15 @@ class SignedInStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges):
         return hashes.hash_of(root.inside(path), kind)
 
     def item_limit(self) -> int | None:
-        """Give no limit on the store's items, since only a network drive reaches the store yet.
+        """Give no limit on the store's items.
 
-        A drive holds any number of items, and only a Google shared drive limits them (D-890).
-        Task S2-STORE-ITEMS gives a shared drive its limit.
+        A network drive holds any number of items, and only a Google shared drive limits them
+        (D-890). Task S2-STORE-ITEMS gives a shared drive its limit.
         """
         return None
 
     def room(self, folder: str) -> Room:
-        """Read the room of the drive that holds a folder, which rclone names from the drive's root.
+        """Read the room of the storage that holds a folder.
 
         Args:
             folder: The organisation's folder, such as «Z:/Proyectos/PACHA · Bosque».
@@ -276,7 +329,7 @@ class SignedInStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges):
         return room.room(root.inside(folder))
 
     def items(self, folder: str) -> int:
-        """Count the files under a folder, at any depth, which rclone names from its drive's root.
+        """Count the files under a folder, at any depth.
 
         Args:
             folder: The organisation's folder, such as «Z:/Proyectos/PACHA · Bosque».
@@ -293,20 +346,22 @@ class SignedInStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges):
     def list_whole(self, folder: str) -> WholeList:
         """List every file under a folder, with its time, through the storage that holds it.
 
-        A network drive keeps no list of changes, so the listing has no mark. Google Drive and
-        OneDrive give theirs once issue #1024 sends their paths here (``store_changes``).
+        Google Drive and OneDrive give the mark of their list of changes, by which a later look
+        asks for what changed since (``store_changes``). A network drive keeps no such list, so
+        its listing has no mark.
 
         Args:
             folder: The folder's path from the store's root.
 
         Returns:
-            The files, each by its path inside the folder.
+            The files of a network drive by their paths inside the folder, or the items of a web
+            storage by its identifiers.
 
         Raises:
             CloudStoreError: When no signed-in storage holds the folder, or the store refuses.
         """
-        control, root = self._reach(folder)
-        return RcloneChanges(control, root.remote).list_whole(root.inside(folder))
+        changes, inside = self._changes_of(folder)
+        return changes.list_whole(inside)
 
     def list_folder(self, folder: str) -> FolderItems:
         """List every file under a folder, with its time, through the storage that holds it.
@@ -315,42 +370,47 @@ class SignedInStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges):
             folder: The folder's path from the store's root.
 
         Returns:
-            The files, each by its path inside the folder.
+            The files or items, as ``list_whole`` gives them.
 
         Raises:
             CloudStoreError: When no signed-in storage holds the folder, or the store refuses.
         """
-        control, root = self._reach(folder)
-        return RcloneChanges(control, root.remote).list_folder(root.inside(folder))
+        changes, inside = self._changes_of(folder)
+        return changes.list_folder(inside)
 
-    def identifier_of(self, folder: str) -> StoreItemId:
+    def identifier_of(self, folder: str) -> StoreItemId | None:
         """Give the identifier by which the listing names the folder, through its storage.
 
         Args:
             folder: The folder's path from the store's root.
 
         Returns:
-            The empty path, since a network drive names each item by its path.
+            The storage's identifier, or None when nothing lies at the path; the empty path for a
+            folder of a network drive, which names each item by its path.
 
         Raises:
-            CloudStoreError: When no signed-in storage holds the folder.
+            CloudStoreError: When no signed-in storage holds the folder, or the store refuses.
         """
-        control, root = self._reach(folder)
-        return RcloneChanges(control, root.remote).identifier_of(root.inside(folder))
+        changes, inside = self._changes_of(folder)
+        return changes.identifier_of(inside)
 
     def changes_since(self, folder: str, mark: ListingMark) -> ChangeList:
-        """Refuse the mark, since a network drive keeps no list of changes.
+        """List what changed since a mark, through the storage that holds the folder.
 
         Args:
             folder: The folder's path from the store's root.
             mark: The mark of the last listing.
 
+        Returns:
+            The changes, and the mark of this look.
+
         Raises:
-            ListingMarkRefusedError: For a folder on a network drive, which is listed whole.
-            CloudStoreError: When no signed-in storage holds the folder.
+            ListingMarkRefusedError: When the storage no longer reads the mark, and always for a
+                folder on a network drive, which is listed whole.
+            CloudStoreError: When no signed-in storage holds the folder, or the store refuses.
         """
-        control, root = self._reach(folder)
-        return RcloneChanges(control, root.remote).changes_since(root.inside(folder), mark)
+        changes, inside = self._changes_of(folder)
+        return changes.changes_since(inside, mark)
 
     def rclone_name(self, path: str) -> tuple[RcloneControl, str]:
         """Give the running rclone and rclone's own name of a path of the store.
@@ -359,7 +419,8 @@ class SignedInStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges):
         (D-1050), so they reach the organisation's folders by rclone's names. A path inside a
         network drive lies in rclone's local backend, under the root of its drive, so
         «mnt/office/PACHA · Bosque» becomes «/mnt/office/PACHA · Bosque», and
-        «Z:/PACHA · Bosque» stays «Z:/PACHA · Bosque».
+        «Z:/PACHA · Bosque» stays «Z:/PACHA · Bosque». A path of a web storage becomes the
+        account's remote with the identifiers as options (``web_root_of``).
 
         Args:
             path: The path from the store's root.
@@ -370,34 +431,48 @@ class SignedInStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges):
         Raises:
             CloudStoreError: When no rclone runs, or no signed-in storage holds the path.
         """
-        control, root = self._reach(path)
-        # A root's name ends in a slash, «/» or «Z:/», and rclone joins it to a path from the
-        # root without a second slash.
-        return control, f"{root.remote}{root.inside(path)}"
+        reached = self._reach(path)
+        # A root's name ends in a slash or a colon, «/», «Z:/» or «pacha-drive-…:», and rclone joins
+        # it to a path from the root without a second slash.
+        return reached.control, f"{reached.root.remote}{reached.root.inside(path)}"
 
-    def _store_of(self, path: str) -> tuple[CloudStore, DriveRoot]:
-        control, root = self._reach(path)
-        return RcloneStore(control, root.remote), root
+    def _store_of(self, path: str) -> tuple[CloudStore, StoreRoot]:
+        reached = self._reach(path)
+        return RcloneStore(reached.control, reached.root.remote), reached.root
 
-    def _hashes_of(self, path: str) -> tuple[ProviderHashes, DriveRoot]:
-        control, root = self._reach(path)
-        return RcloneHashes(control, root.remote), root
+    def _hashes_of(self, path: str) -> tuple[ProviderHashes, StoreRoot]:
+        reached = self._reach(path)
+        return RcloneHashes(reached.control, reached.root.remote), reached.root
 
-    def _room_of(self, path: str) -> tuple[StoreRoom, DriveRoot]:
-        control, root = self._reach(path)
-        return RcloneRoom(control, root.remote), root
+    def _room_of(self, path: str) -> tuple[StoreRoom, StoreRoot]:
+        reached = self._reach(path)
+        return RcloneRoom(reached.control, reached.root.remote), reached.root
 
-    def _reach(self, path: str) -> tuple[RcloneControl, DriveRoot]:
-        """Give the running rclone and the root of the drive that holds a path.
+    def _changes_of(self, folder: str) -> tuple[StoreChanges, str]:
+        """Give the listing of the storage that holds a folder, and the folder from its root."""
+        reached = self._reach(folder)
+        control, root, web = reached.control, reached.root, reached.web
+        inside = root.inside(folder)
+        if web is None:
+            return RcloneChanges(control, root.remote), inside
+        api = self._api_of(control, web.account_remote)
+        return web.web.changes(control, root.remote, api, web.folder), inside
+
+    def _reach(self, path: str) -> _Reached:
+        """Give the running rclone and the root that holds a path.
 
         Raises:
-            CloudStoreError: When no rclone runs, or no drive of this computer holds the path.
+            CloudStoreError: When no rclone runs, or neither an account nor a drive of this
+                computer holds the path.
         """
         if self._control is None:
             message = f"PACHA runs no rclone on this computer, so it cannot reach {path!r}"
             raise CloudStoreError(message)
+        web = web_root_of(path, WEB_STORAGES)
+        if web is not None:
+            return _Reached(self._control, web.root, web)
         root = drive_root_of(path, self._drives.drives())
         if root is None:
             message = f"no storage is signed in on this computer, so PACHA cannot reach {path!r}"
             raise CloudStoreError(message)
-        return self._control, root
+        return _Reached(self._control, root, None)

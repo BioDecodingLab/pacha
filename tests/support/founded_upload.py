@@ -32,6 +32,7 @@ from pacha.synchronisation.exchange_sources import (
     ThisComputersWaiting,
 )
 from pacha.synchronisation.exchange_store import ArrivalHistory
+from pacha.synchronisation.folder_paths import WholeFolder
 from pacha.synchronisation.media_upload import UploadParts
 from pacha.synchronisation.records import CARD_UPLOAD
 from pacha.synchronisation.room_ports import StoreRoom
@@ -136,7 +137,7 @@ def founded_uploader[S: FakeCloudStore](  # noqa: PLR0913  # pylint: disable=too
     folders = FolderList((SHARED,))
     work = RecordingWork()
     hashes = StoreHashes(store)
-    kept = FakeOrganisationFolders(_ROOT)
+    kept = FakeOrganisationFolders(WholeFolder(_ROOT))
     with (
         world_in(folder / "world", store) as world,
         open_own_file(folder) as own,

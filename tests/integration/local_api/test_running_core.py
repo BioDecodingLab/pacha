@@ -43,29 +43,27 @@ from pacha.shared_kernel.dtos import Period, SurveyData
 from pacha.shared_kernel.enumerations import (
     BackupPlaceKind,
     SamplingDesign,
-    StorageKind,
     VisitAction,
 )
 from pacha.shared_kernel.files import Module, own_file_path
-from pacha.shared_kernel.identifiers import CameraId, StorageAccountId, SurveyId, VisitId
+from pacha.shared_kernel.identifiers import CameraId, SurveyId, VisitId
 from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.services import OUTBOX_FILE
 from pacha.synchronisation.adapters.clock import TimeSources
 from pacha.synchronisation.adapters.network_drives import (
     NETWORK_DRIVES_VARIABLE,
     SystemNetworkDrives,
+    store_path,
 )
 from pacha.synchronisation.adapters.notaries import ListedNotary, RootSource
-from pacha.synchronisation.adapters.rclone import RcloneStorageProvider
 from pacha.synchronisation.domain import (
     COORDINATORS_FOLDER,
     SHARED_FOLDER,
-    DriveFolder,
     folder_name_of,
 )
-from pacha.synchronisation.ports import SharedFolderReading
 from tests.support.core_lock import core_files_unlocked
 from tests.support.field_register import camera_details, new_deployment, new_visit
+from tests.support.lone_folder import LONE_FOLDER, drives_with_a_lone_folder
 from tests.support.media_world import jpeg, plain_confirmation
 from tests.support.network_drive import FOUNDER_ACCESS, PASSWORD
 from tests.support.outside import ServedCore, served_core
@@ -741,44 +739,41 @@ def _stating_the_present(computer: _World) -> _World:
     return replace(computer, outside=replace(computer.outside, time=present))
 
 
-def _share_the_folder_with_every_account(world: _World, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Play the one answer that waits for the folders of a web storage (issue #1024)."""
+def _countersign(calls: _Calls, coordinators: _World, members: _World) -> None:
+    """Let a coordinator's computer vouch for the key of a member's computer."""
+    keys = {"coordinator_computer": _this_key(coordinators), "computer_key": _this_key(members)}
+    calls.act("/synchronisation/countersign_key_registration", keys)
 
-    def shared_with(
-        provider: RcloneStorageProvider, _account: StorageAccountId
-    ) -> list[SharedFolderReading]:
-        reading = provider.folder_at(DriveFolder(str(world.organisation_folder)))
-        return [] if reading is None else [replace(reading, storage=StorageKind.GOOGLE_DRIVE)]
 
-    monkeypatch.setattr(RcloneStorageProvider, "folders_shared_with", shared_with)
+def _joined_by_code(calls: _Calls, code: object) -> object:
+    """Sign Lia up through the one folder that matches her code, and give the result she reads."""
+    found = calls.act(
+        "/synchronisation/list_organisations_found",
+        {"storage_account": _LIA["contact"], "join_codes": [code]},
+    )
+    assert isinstance(found, list)
+    account = {"storage_account": _LIA["contact"]}
+    organisation = found[0]["organisation"]
+    calls.act("/synchronisation/sign_up", account | {"request": _sign_up_request(organisation)})
+    return calls.act(
+        "/synchronisation/get_sign_up_result", account | {"organisation": organisation}
+    )
 
 
 @pytest.mark.usefixtures("closed_folders")
-def test_a_recorded_member_joins_with_her_code_and_both_computers_hold_one_person_for_her(
-    world: _World, lias: _World, monkeypatch: pytest.MonkeyPatch
+def test_a_recorded_member_joins_by_a_lone_folder_and_both_computers_hold_one_person_for_her(
+    world: _World, lias: _World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     replies: list[str] = []
     founder, lia, code = _record_lia(world, replies)
-    _share_the_folder_with_every_account(world, monkeypatch)
-    lias = _stating_the_present(lias)
+    shared_folder = world.organisation_folder / SHARED_FOLDER
+    drives = drives_with_a_lone_folder(shared_folder, tmp_path / "Lia's", monkeypatch)
+    lias = _stating_the_present(replace(lias, outside=replace(lias.outside, drives=drives)))
 
     with _at_the_computer_of(lias, monkeypatch):
         with served_core(_LAUNCH, lias.data, lias.outside) as core:
             calls = _Calls(core, replies)
-            found = calls.act(
-                "/synchronisation/list_organisations_found",
-                {"storage_account": _LIA["contact"], "join_codes": [code]},
-            )
-            assert isinstance(found, list)
-            organisation = found[0]["organisation"]
-            calls.act(
-                "/synchronisation/sign_up",
-                {"storage_account": _LIA["contact"], "request": _sign_up_request(organisation)},
-            )
-            result = calls.act(
-                "/synchronisation/get_sign_up_result",
-                {"storage_account": _LIA["contact"], "organisation": organisation},
-            )
+            result = _joined_by_code(calls, code)
             # Annotation reads the trusted time for this answer, which a core without a key refuses
             # with 503 (D-371, D-580).
             calls.act("/annotation/get_review_reminder", {"coordinator": lia})
@@ -800,8 +795,7 @@ def test_a_recorded_member_joins_with_her_code_and_both_computers_hold_one_perso
         _synchronise(calls, founder)
         # Her records count for the others once a coordinator's computer vouches for her key
         # (UC-10 V6.1, D-954).
-        keys = {"coordinator_computer": _this_key(world), "computer_key": _this_key(lias)}
-        calls.act("/synchronisation/countersign_key_registration", keys)
+        _countersign(calls, world, lias)
         _synchronise(calls, founder)
 
     assert isinstance(result, dict)
@@ -811,8 +805,13 @@ def test_a_recorded_member_joins_with_her_code_and_both_computers_hold_one_perso
     assert set(languages) == {"Marta Q.", "Lia I."}
     assert languages["Lia I."] == "Spanish"
     assert _languages(world.data) == languages
-    shared = "\n".join(_record_lines(world.organisation_folder / SHARED_FOLDER))
+    shared = "\n".join(_record_lines(shared_folder))
     assert shared.count(_SURVEY_NAME) == 1
+    # Her computer keeps the path of the shared folder alone, and no file that travels names it.
+    assert _rows(
+        lias.data, Module.SYNCHRONISATION, "SELECT root, shared FROM organisation_folder"
+    ) == [(None, store_path(tmp_path / "Lia's" / LONE_FOLDER))]
+    assert LONE_FOLDER not in shared
 
 
 @pytest.mark.usefixtures("closed_folders")
@@ -913,8 +912,7 @@ def test_two_computers_that_reach_one_drive_at_two_paths_accept_each_other_s_fil
         calls = _Calls(core, replies)
         _synchronise(calls, founder)
         # A new key's files count once a coordinator's computer vouches for it (UC-10 V6.1).
-        keys = {"coordinator_computer": _this_key(world), "computer_key": _this_key(lias)}
-        calls.act("/synchronisation/countersign_key_registration", keys)
+        _countersign(calls, world, lias)
         _synchronise(calls, founder)
 
     # Her computer accepted the founder's file, so the sign-up has its answer (UC-44 main.4),

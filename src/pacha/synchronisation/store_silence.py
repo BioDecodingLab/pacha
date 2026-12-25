@@ -21,14 +21,19 @@ from pacha.shared_kernel.identifiers import ComputerKeyId
 from pacha.synchronisation.ports import (
     CloudStoreError,
     CloudStoreRefusedError,
+    CloudStoreTokenRefusedError,
     StoredFileMissingError,
 )
 
 _KEEP: Final = "INSERT OR REPLACE INTO store_silence (id, computer_key) VALUES (1, ?)"
 _CLEAR: Final = "DELETE FROM store_silence"
 
-# A store that refuses this computer, has no room or finds no such file did answer.
-_ANSWERS: Final = (CloudStoreRefusedError, StoredFileMissingError)
+# A store that refuses a write or the sign-in, has no room or finds no such file did answer.
+_ANSWERS: Final = (
+    CloudStoreRefusedError,
+    CloudStoreTokenRefusedError,
+    StoredFileMissingError,
+)
 
 
 class ActWhileStoreSilent(StrEnum):
@@ -52,7 +57,8 @@ def is_silence(error: CloudStoreError) -> bool:
         error: The failure that ended an exchange.
 
     Returns:
-        False for a refusal, a full store and a missing file, which are answers; True otherwise.
+        False for a refusal, a refused sign-in, a full store and a missing file, which are
+        answers; True otherwise.
     """
     return not isinstance(error, _ANSWERS)
 

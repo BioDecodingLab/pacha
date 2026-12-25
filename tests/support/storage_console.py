@@ -29,13 +29,15 @@ from pacha.shared_kernel.identifiers import (
     StorageAccountId,
     StoragePlaceId,
 )
-from pacha.synchronisation.adapters.folder_lookup import shared_folder_reading
+from pacha.synchronisation.adapters.folder_lookup import ListedFolder, shared_folder_reading
 from pacha.synchronisation.adapters.rclone import RcloneStorageProvider
 from pacha.synchronisation.domain import SHARED_FOLDER, DriveFolder, folder_name_of
+from pacha.synchronisation.folder_paths import FolderPaths, WholeFolder, paths_through
 from pacha.synchronisation.ports import (
     CloudStoreUnreachableError,
     FolderAccess,
     FolderFound,
+    ListingOccasion,
     OrganisationFolderStore,
     SharedFolderReading,
     SharingLock,
@@ -86,6 +88,7 @@ class ConsoleScript:  # pylint: disable=too-many-instance-attributes  # One fiel
         read: The folders whose accesses PACHA read, by path, in the order it read them.
         silent_on: The accesses, by the storage's identifier, the folders, by path, and the
             accounts on whose removal or setting the storage falls silent.
+        listed: When PACHA asked for the folders shared with an account, one entry for each time.
         to_receive: What a first exchange would download, with the time it would take.
     """
 
@@ -116,10 +119,28 @@ class ConsoleScript:  # pylint: disable=too-many-instance-attributes  # One fiel
     editors_can_share: set[str] = field(default_factory=set)
     read: list[str] = field(default_factory=list)
     silent_on: set[str] = field(default_factory=set)
+    listed: list[ListingOccasion] = field(default_factory=list)
     to_receive: tuple[DiskSpace, dt.timedelta] = (
         DiskSpace(amount=1.4, unit=StorageUnit.GIGABYTE),
         dt.timedelta(minutes=3),
     )
+
+
+def listed_folder(shared: SharedFolder) -> ListedFolder:
+    """Give a shared folder of the script as a storage lists it: inside «PACHA · name», or alone.
+
+    The script names no owner, so the sharer stands for the holder of the folder.
+
+    Args:
+        shared: The shared folder's path from the store's root, with the person who shared it.
+
+    Returns:
+        The folder that the storage lists.
+    """
+    paths = paths_through(shared.folder)
+    path = paths.path_in_storage
+    name = path.rpartition("/")[2] if isinstance(paths, WholeFolder) else SHARED_FOLDER
+    return ListedFolder(name, path, held_by=shared.shared_by, shared_by=shared.shared_by)
 
 
 # pylint: disable-next=abstract-method  # The founding tests use none of the methods that wait.
@@ -131,7 +152,7 @@ class ScriptedStorage(RcloneStorageProvider):
         store: FakeCloudStore,
         script: ConsoleScript,
         *,
-        organisation_root: str | None = None,
+        organisation: FolderPaths | None = None,
         kept: OrganisationFolderStore | None = None,
     ) -> None:
         """Serve the port over a store and a script.
@@ -139,12 +160,13 @@ class ScriptedStorage(RcloneStorageProvider):
         Args:
             store: The fake cloud store, whose folders the check reads.
             script: What the provider answers.
-            organisation_root: The folder «PACHA · name» of an organisation that another computer
-                founded, for a computer that joins it; None for a computer that founds its own.
+            organisation: Where the computer reaches the folders of an organisation that another
+                computer founded, for a computer that joins it; None for a computer that founds
+                its own.
             kept: Where the adapter keeps the folder and its storage; None keeps them in memory
                 only.
         """
-        super().__init__(store, [], organisation_root=organisation_root, kept=kept)
+        super().__init__(store, [], organisation=organisation, kept=kept)
         self._fake = store
         self.script = script
 
@@ -204,17 +226,18 @@ class ScriptedStorage(RcloneStorageProvider):
         folder = SharedFolder(folder=path, shared_by="the founder")
         return FolderFound(folder=folder, founding=self.script.folders.get(key))
 
-    def folders_shared_with(self, storage_account: StorageAccountId) -> list[SharedFolderReading]:
+    def folders_shared_with(
+        self, storage_account: StorageAccountId, occasion: ListingOccasion
+    ) -> list[SharedFolderReading]:
         """Read the founding record of each folder that the script shares with the account.
 
         The script plays the provider's listing; the real ``shared_folder_reading`` reads each
         folder's record files from the fake store, through the Rust check of a record file.
         """
         self._reach_storage()
+        self.script.listed.append(occasion)
         return [
-            shared_folder_reading(
-                self._fake, shared.folder, self.script.shares_on, shared.shared_by
-            )
+            shared_folder_reading(self._fake, listed_folder(shared), self.script.shares_on)
             for shared in self.script.shared.get(storage_account, [])
         ]
 
@@ -228,7 +251,8 @@ class ScriptedStorage(RcloneStorageProvider):
         shared = f"{drive_folder.path.strip('/')}/{SHARED_FOLDER}"
         if shared not in self._fake.folders:
             return None
-        return shared_folder_reading(self._fake, shared, StorageKind.NETWORK_DRIVE, shared_by="")
+        opened = listed_folder(SharedFolder(folder=shared, shared_by=""))
+        return shared_folder_reading(self._fake, opened, StorageKind.NETWORK_DRIVE)
 
     def sharing_lock_of(self, organisation: OrganisationId) -> SharingLock:
         """Give what the script holds for the folders' sharing setting."""

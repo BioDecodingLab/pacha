@@ -24,6 +24,7 @@ from pacha.shared_kernel.enumerations import PlaceKind, StorageKind
 from pacha.shared_kernel.identifiers import OrganisationId, StoragePlaceId
 from pacha.synchronisation.adapters.rclone import RcloneStorageProvider
 from pacha.synchronisation.domain import SHARED_FOLDER, folder_name_of
+from pacha.synchronisation.folder_paths import WholeFolder
 from pacha.synchronisation.ports import (
     CloudStoreError,
     CloudStoreUnreachableError,
@@ -194,7 +195,7 @@ def test_a_drive_at_the_root_of_the_file_system_holds_every_folder() -> None:
     provider = RcloneStorageProvider(
         FakeCloudStore(),
         (),
-        organisation_root=_ROOT,
+        organisation=WholeFolder(_ROOT),
         drives=FakeNetworkDrives([PurePosixPath("/")]),
     )
 
@@ -221,7 +222,7 @@ def test_a_folder_outside_every_network_drive_waits_for_the_web_storages(
     root: str, drives: list[PurePosixPath]
 ) -> None:
     provider = RcloneStorageProvider(
-        FakeCloudStore(), (), organisation_root=root, drives=FakeNetworkDrives([*drives])
+        FakeCloudStore(), (), organisation=WholeFolder(root), drives=FakeNetworkDrives([*drives])
     )
 
     with pytest.raises(NotImplementedError, match="S20"):

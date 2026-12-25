@@ -66,6 +66,7 @@ from pacha.synchronisation.exchange_store import (
     ReceivedFile,
 )
 from pacha.synchronisation.file_parts import record_lines_of
+from pacha.synchronisation.folder_paths import LoneFolders, WholeFolder
 from pacha.synchronisation.ports import CloudStoreRefusedError
 from pacha.synchronisation.records import (
     FOLDER_ACCESS_REMOVAL,
@@ -156,7 +157,7 @@ class _Founder:  # pylint: disable=too-many-instance-attributes  # A test reache
 @contextmanager
 def _founder(folder: Path, fields: MovedFields | None = None) -> Iterator[_Founder]:
     secrets = FakeComputerKeyStore()
-    kept = FakeOrganisationFolders(_ROOT)
+    kept = FakeOrganisationFolders(WholeFolder(_ROOT))
     folders = _FoldersWhileKept(kept)
     script = ConsoleScript()
     notices = KeptNotices()
@@ -371,6 +372,23 @@ def test_a_store_that_refuses_the_third_folder_still_takes_the_founder_s_records
         assert "the store refused a folder" in caplog.text
 
 
+def test_a_computer_that_reaches_the_shared_folder_alone_makes_no_third_folder(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    with _founder(tmp_path) as founder:
+        _admit(founder)
+        founder.kept.paths = LoneFolders("drive/1AbC")
+
+        with caplog.at_level(logging.WARNING, logger="pacha.synchronisation.exchange"):
+            _synchronise(founder)
+
+        # «third» lies in the folder that she does not reach, so her computer asks for no folder
+        # there, and her exchange goes on as any other.
+        assert founder.world.store.list_files(_SHARED.folder)
+        assert THIRD_FOLDER not in founder.world.cloud.list_folders(ORGANISATION_FOLDER)
+        assert not caplog.records
+
+
 def _let_her_annotate(founder: _Founder) -> None:
     """Give the founder the annotator role and send it, since a coordinator alone answers nothing.
 
@@ -542,7 +560,7 @@ def test_an_exchange_after_an_update_cleared_the_kept_folder_waits_with_every_ch
         _synchronise(founder)
         read, still_waiting = list(founder.script.read), founder.outbox.every_line()
         untouched = (store.files, store.folders) == (files, folders)
-        founder.kept.keep(_ROOT, StorageKind.NETWORK_DRIVE)
+        founder.kept.keep(WholeFolder(_ROOT), StorageKind.NETWORK_DRIVE)
         _synchronise(founder)
 
         assert not read
@@ -589,7 +607,7 @@ def test_an_exchange_after_an_update_cleared_the_kept_folder_blanks_no_answer(
 
         _synchronise(founder)
         blanked = _blanked_lines(founder)
-        founder.kept.keep(_ROOT, StorageKind.NETWORK_DRIVE)
+        founder.kept.keep(WholeFolder(_ROOT), StorageKind.NETWORK_DRIVE)
         _synchronise(founder)
 
         assert blanked == 0
@@ -630,7 +648,7 @@ def test_a_computer_whose_kept_folder_an_update_cleared_removes_no_misplaced_cop
 
         founder.service.remove_misplaced_copy(coordinator, copy, FolderKind.SHARED_FOLDER)
         left = path in files
-        founder.kept.keep(_ROOT, StorageKind.NETWORK_DRIVE)
+        founder.kept.keep(WholeFolder(_ROOT), StorageKind.NETWORK_DRIVE)
         founder.service.remove_misplaced_copy(coordinator, copy, FolderKind.SHARED_FOLDER)
 
         assert left

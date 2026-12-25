@@ -1,11 +1,13 @@
-"""The running core's store refuses every path that no signed-in storage holds (D-591).
+"""The running core's store sends each path to its storage, and refuses every other path (D-591).
 
-A network drive needs no sign-in (D-812), and the store sends no path to a web storage before
-issue #1024, so a path outside every drive raises CloudStoreError before rclone hears of it. The
-address of the control below answers nothing, so a call that reached rclone would fail otherwise.
+A path starts with the remote of an account on Google Drive or OneDrive, or lies in a network
+drive, which needs no sign-in (D-812). Any other path raises CloudStoreError before rclone hears of
+it. The address of the control below answers nothing, so a call that reached rclone would fail
+otherwise. The tests of a web storage play rclone and the storage's API, and the integration tests
+of ``test_shared_folders_rclone.py`` run a real rclone.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import PurePath, PurePosixPath, PureWindowsPath
 from typing import Final
 
@@ -13,10 +15,13 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from pacha.synchronisation.adapters import signed_in_store
 from pacha.synchronisation.adapters.rclone import RcloneControl
 from pacha.synchronisation.adapters.signed_in_store import SignedInStore
+from pacha.synchronisation.adapters.store_changes import GRAPH_API, ApiReply
 from pacha.synchronisation.ports import CloudStore, CloudStoreError, ListingMark, StoreChanges
 from tests.support.network_drive import FakeNetworkDrives
+from tests.support.shared_folder_replies import ScriptedApi
 
 _DRIVE: Final = PurePosixPath("/mnt/office")
 # Port 9 is the discard port, which nothing on the node serves, so a call there would fail.
@@ -42,8 +47,13 @@ _LISTINGS: Final[dict[str, Callable[[StoreChanges, str], object]]] = {
 @pytest.mark.parametrize("act", _ACTS.values(), ids=_ACTS.keys())
 @pytest.mark.parametrize(
     "path",
-    ["My Drive/PACHA · Invented Group", "mnt/office drive 2/PACHA · Invented Group", "mnt"],
-    ids=["web storage", "drive whose name only starts alike", "folder above the drive"],
+    [
+        "My Drive/PACHA · Invented Group",
+        "pacha-drive-0123/1AbC",
+        "mnt/office drive 2/PACHA · Invented Group",
+        "mnt",
+    ],
+    ids=["no remote", "no remote of PACHA's", "drive whose name only starts alike", "above it"],
 )
 def test_a_path_outside_every_drive_waits_for_a_sign_in(
     act: Callable[[CloudStore, str], object], path: str
@@ -146,6 +156,119 @@ def test_every_path_inside_a_drive_keeps_its_text_after_the_file_system_s_root(n
 def test_a_network_drive_sets_no_limit_on_the_items_it_holds() -> None:
     store = SignedInStore(_NOWHERE, FakeNetworkDrives([_DRIVE]))
 
-    # Only a Google shared drive limits its items (D-890), and no web storage reaches the store
-    # yet, so the exchange never counts a drive's items.
+    # Only a Google shared drive limits its items (D-890), and the store counts none yet, so the
+    # exchange never counts a drive's items.
     assert store.item_limit() is None
+
+
+# a folder of a web storage ------------------------------------------------------------------------
+
+
+class _Rclone(RcloneControl):
+    """rclone with one folder at the root of each remote, which notes each remote it is asked."""
+
+    def __init__(self) -> None:
+        super().__init__("http://127.0.0.1:9/", "an-invented-password")
+        self.asked: list[tuple[str, str, object]] = []
+
+    def call(self, command: str, params: Mapping[str, object]) -> dict[str, object]:
+        self.asked.append((command, str(params["fs"]), params.get("remote")))
+        folder = {"Path": "", "Size": -1, "ModTime": "t", "IsDir": True, "ID": "b!x#day"}
+        day = {**folder, "Path": "records", "Name": "records"}
+        answers: dict[str, dict[str, object]] = {
+            "operations/about": {"free": 5, "total": 9},
+            "operations/fsinfo": {"Hashes": ["md5", "quickxor"]},
+            "operations/list": {"list": [day]},
+            "operations/stat": {"item": folder},
+        }
+        return answers.get(command, {})
+
+
+_GOOGLE_REMOTE: Final = "pacha-drive-0123456789abcdef"
+_ONE_REMOTE: Final = "pacha-onedrive-0123456789abcdef"
+_WEB_PATHS: Final = pytest.mark.parametrize(
+    ("path", "named", "account"),
+    [
+        (f"{_GOOGLE_REMOTE}/1AbC", f"{_GOOGLE_REMOTE},root_folder_id=1AbC:", _GOOGLE_REMOTE),
+        (
+            f"{_ONE_REMOTE}/b!x,01J7",
+            f"{_ONE_REMOTE},drive_id=b!x,root_folder_id=01J7:",
+            _ONE_REMOTE,
+        ),
+    ],
+    ids=["google drive", "onedrive"],
+)
+_WEB_ACTS: Final[dict[str, Callable[[SignedInStore, str], object]]] = {
+    "list_folders": lambda store, path: store.list_folders(path),
+    "room": lambda store, path: store.room(path),
+    "offered": lambda store, path: store.offered(path),
+    "list_folder": lambda store, path: store.list_folder(path),
+}
+
+
+def _web_store(rclone: _Rclone, apis: dict[str, ScriptedApi] | None = None) -> SignedInStore:
+    scripted = {} if apis is None else apis
+    return SignedInStore(rclone, FakeNetworkDrives([_DRIVE]), api_of=lambda _, of: scripted[of])
+
+
+@_WEB_PATHS
+@pytest.mark.parametrize("act", _WEB_ACTS.values(), ids=_WEB_ACTS.keys())
+def test_contents_room_hashes_and_listings_reach_one_folder_of_the_account(
+    act: Callable[[SignedInStore, str], object], path: str, named: str, account: str
+) -> None:
+    rclone = _Rclone()
+
+    act(_web_store(rclone, {account: ScriptedApi([])}), path)
+
+    assert {fs for _, fs, _ in rclone.asked} == {named}
+
+
+@_WEB_PATHS
+def test_a_path_of_a_web_storage_reaches_rclone_without_its_identifiers(
+    path: str, named: str, account: str
+) -> None:
+    rclone = _Rclone()
+    store = _web_store(rclone, {account: ScriptedApi([])})
+
+    store.make_folder(f"{path}/media/2030")
+
+    assert rclone.asked == [("operations/mkdir", named, "media/2030")]
+    assert store.rclone_name(f"{path}/media") == (rclone, f"{named}media")
+    # The path names the folder itself, so no question goes out for its identifier.
+    assert store.identifier_of(path) == path.rpartition("/")[2].rpartition(",")[2]
+    assert len(rclone.asked) == 1
+
+
+def test_a_folder_of_a_web_storage_is_never_looked_for_on_this_computer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    looked_for: list[str] = []
+    monkeypatch.setattr(signed_in_store, "check_reading", looked_for.append)
+
+    names = _web_store(_Rclone()).list_folders(f"{_GOOGLE_REMOTE}/1AbC")
+
+    assert names == ["records"]
+    assert not looked_for
+
+
+def test_the_changes_of_a_folder_come_from_the_api_of_its_account() -> None:
+    google = ScriptedApi([ApiReply(200, {"startPageToken": "41"})])
+    link = f"{GRAPH_API}me/drive/root/delta?token=L0"
+    graph = ScriptedApi([ApiReply(200, {"@odata.deltaLink": link}), ApiReply(404, {})])
+    store = _web_store(_Rclone(), {_GOOGLE_REMOTE: google, _ONE_REMOTE: graph})
+
+    of_google = store.list_whole(f"{_GOOGLE_REMOTE}/1AbC")
+    of_one_drive = store.list_whole(f"{_ONE_REMOTE}/b!x,01J7")
+
+    assert (of_google.mark, of_google.listed.root) == ("41", "1AbC")
+    # The folder lies in another person's drive, whose changes the account's list never names.
+    assert (of_one_drive.mark, of_one_drive.listed.root) == (None, "01J7")
+
+
+def test_an_unsafe_identifier_reaches_neither_rclone_nor_a_network_drive() -> None:
+    rclone = _Rclone()
+
+    with pytest.raises(CloudStoreError, match="names no drive or folder"):
+        _web_store(rclone).read_file(f"{_GOOGLE_REMOTE}/1AbC:token=x/shared")
+
+    assert not rclone.asked

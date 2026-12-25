@@ -179,7 +179,7 @@ def test_only_an_external_google_client_has_places(  # noqa: PLR0913  # pylint: 
     membership.founded(coordinator, client=CLIENT)
     membership.client(coordinator, 365, audience=audience)
     if storage is not None:
-        folder = {"id": 1, "storage": storage}
+        folder = {"id": 1, "root": "Mi unidad/PACHA · Bosque", "storage": storage}
         work.files.arrange(Module.SYNCHRONISATION, "organisation_folder", folder)
 
     assert bool(_places(work, coordinator)) is counted

@@ -21,6 +21,7 @@ from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import ObservationFieldId
 from pacha.shared_kernel.views import OwnerFile, PeopleView
 from pacha.synchronisation.exchange_sources import ORGANISATION_FOLDERS, ThisComputersKey
+from pacha.synchronisation.folder_paths import WholeFolder
 from pacha.synchronisation.records import RecordMaker
 from pacha.synchronisation.restricted_fields import OBSERVATION_FIELD
 from pacha.synchronisation.role_folders import RoleFolders
@@ -77,7 +78,7 @@ def folders_read_on(laptop: FoundingWorld) -> Sequence[SharedFolder]:
     """
     people = PeopleView(OwnerFile.of(laptop.folder, Module.SYNCHRONISATION), laptop.clock)
     computer = ThisComputersKey(laptop.own, laptop.secrets)
-    kept = FakeOrganisationFolders(ROOT)
+    kept = FakeOrganisationFolders(WholeFolder(ROOT))
     return RoleFolders(kept, laptop.own, FieldRows(), people, computer).readable()
 
 

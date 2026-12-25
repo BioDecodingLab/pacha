@@ -281,8 +281,10 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         ),
         key=("model",),
     ),
-    # Each computer reaches the organisation's folder by a path of its own, and no record says
-    # which storage holds the folder, so no record gives the row and no replay clears it.
+    # Each computer reaches the organisation's folders by paths of its own, and no record says
+    # which storage holds them, so no record gives the row and no replay clears it. The row keeps
+    # the path of the whole folder or one path for each lone folder, as FolderPaths tells them
+    # apart (folder_paths.py; UC-46 main.1).
     Addition(
         "organisation_folder",
         "the planner's ruling of 20 November 2026 under D-1114: the module's file keeps "
@@ -292,7 +294,12 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         "December 2026 under D-1114: get_storage_client gives the storage beside the client",
         (
             required("id", "INTEGER", "int: always 1, since a computer has one folder"),
-            required("root", "TEXT", "str: the path of «PACHA · name» in the store"),
+            optional("root", "TEXT", "Optional[str]: the path of «PACHA · name» in the store"),
+            optional("shared", "TEXT", "Optional[str]: the path of a lone shared folder"),
+            optional(
+                "coordinators", "TEXT", "Optional[str]: the path of a lone coordinators' folder"
+            ),
+            optional("third", "TEXT", "Optional[str]: the path of a lone third folder"),
             required("storage", "TEXT", "StorageKind: the storage that holds the folder"),
             optional(
                 "founder_key", "TEXT", "Optional[str]: the founder's public key, if she joined"
