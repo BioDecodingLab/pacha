@@ -540,6 +540,14 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             optional("first_drawn_record", "TEXT", "Optional[RecordId]: that arrival's record"),
         ),
     ),
+    # An expert's doubt of a model's label writes the same record as her doubt of a field, and its
+    # field stays with the annotators. The mark of a doubt that ended is 0 too, so the entry needs a
+    # sign of its own.
+    Addition(
+        "review_queue_entry",
+        "D-943 and UC-21 V16.2: the doubt of a model's label never waits for an expert",
+        (optional("model_label", "TEXT", "Optional[PredictionId]: the label an expert doubted"),),
+    ),
     Addition(
         "sequence_repair",
         _MEDIA_FACTS,

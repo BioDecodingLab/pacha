@@ -15,6 +15,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Final
 
+from pacha.annotation.consensus.rule import EXPERT_ROLES, CountedAnswer
 from pacha.shared_kernel.values import ArrivalKey
 
 
@@ -49,16 +50,18 @@ class FieldHistory:
             for the experts, or None. The field waits once the annotators who agree on it sent
             it to them (D-944), and while it stays Final under the waiver of the experts
             (D-273, UC-16 pre).
-        disagreement: The latest spell in which the answers to a species field disagreed
-            (`ranks.answers_disagree`), or None. It begins when only a coarser rank is Final, such
-            as the genus of two species, since the finer rank then goes to the experts (D-293,
-            D-702). It ends when the field becomes Final or the answers disagree no more. It ends
-            too when a flag, an answer coarser than its own group accepts or a sensitive species
-            gives the reason instead, since one reason is enough. A field that is not Final once
-            it holds the annotators' answers that the rule grants before the experts waits with
-            this reason too, whatever its kind (UC-06 V5, D-986). So does a field that an
-            expert's or a specialist's answer took out of Final, until it is Final again (UC-19
-            E7.1, D-943).
+        disagreement: The latest spell in which the field waited because its answers disagreed, or
+            None. For a species field (`ranks.answers_disagree`), it begins when only a coarser
+            rank is Final, such as the genus of two species, since the finer rank then goes to the
+            experts (D-293, D-702), and it ends once the answers disagree no more. A field of any
+            kind has two more beginnings. The first comes while the field is not Final and an
+            expert is on hand, once it holds the annotators' answers that the rule grants before
+            the experts (UC-06 V5, D-986). The second comes when an answer of an expert or a
+            specialist takes the field out of Final (UC-19 E7.1, D-943). Either of these spells
+            ends once a discard takes away the answers it rests on. Every spell ends when the
+            field becomes Final. Every spell ends too when a flag, an answer coarser than its own
+            group accepts or a sensitive species gives the reason instead, since one reason is
+            enough.
     """
 
     final_since: ArrivalKey | None = None
@@ -145,6 +148,27 @@ class FinerRankWait:
             flag=flagged and (coarser_rank_final or self.flag),
             coarser_answer=coarser_answer and (sends_species or self.coarser_answer),
         )
+
+
+def waits_for_a_second_expert(history: FieldHistory, kept: Iterable[CountedAnswer]) -> bool:
+    """Tell whether a species that went to the experts as sensitive still needs one of them.
+
+    The first expert who agrees ends the spell, because annotators may then answer again (D-741,
+    D-944). Her agreement alone makes no sensitive species Final, so another expert still has to
+    answer the field (UC-07 V3).
+
+    Example: two annotators name a tapir, a sensitive species, two name a deer and one expert
+    agrees on the tapir. The lead of 3.48 points misses the 4.18 that the species needs.
+
+    Args:
+        history: The history of a field that is not Final.
+        kept: The field's current answers.
+
+    Returns:
+        True when the field once waited as a sensitive species and an answer of an expert or a
+        specialist stands on it.
+    """
+    return history.sensitive is not None and any(given.role in EXPERT_ROLES for given in kept)
 
 
 def latest_spell(arrivals: Iterable[tuple[ArrivalKey, bool]]) -> Spell | None:

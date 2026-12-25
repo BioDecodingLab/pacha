@@ -1,10 +1,10 @@
 """The handlers of the records that put work in front of the experts (UC-21 V16, UC-20 main.3).
 
 Two records come here. An expert's doubt from an analysis writes a ``ReviewQueueEntry`` that sends
-a field to the other experts (D-1014). An expert's doubt of a label that only a model gave writes
-the same record, and its entry waits for no review batch, so the field stays with the annotators
-(UC-21 V16.2, D-943). A released prioritised set keeps the sequences that an
-expert chose, in the order released (D-868). The arrival check judges the author's right to
+a field to the other experts until it is Final (D-1014, D-731). An expert's doubt of a label that
+only a model gave writes the same record, and its entry waits for no review batch, so the field
+stays with the annotators (UC-21 V16.2, D-943). A released prioritised set keeps the sequences that
+an expert chose, in the order released (D-868). The arrival check judges the author's right to
 write each record (D-190), and each handler writes with ``INSERT OR IGNORE`` on the record's
 identifier, so a second handing leaves the same rows (C52 of D-1079). A record that the arrival
 check refused takes its row back, and a body without its keys changes no row, since one wrong
@@ -16,6 +16,7 @@ from typing import Final
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
 
+from pacha.annotation.consensus.review_queue import mark_recorded_doubts
 from pacha.annotation.domain import PrioritisedSet, ReviewQueueEntry
 from pacha.shared_kernel.enumerations import ReviewReason
 from pacha.shared_kernel.files import OwnFile, to_column
@@ -72,10 +73,10 @@ class ReviewQueueEntryHandler:
     The entry takes its time from the arrival of the record, and the expert who raised it is the
     record's author, so another computer cannot name someone else in a body (C56 of the
     conceptual model, D-371). A doubt of a field sends it to the other experts, so its entry waits
-    from then on: no task yet reads the answers that end the wait, so the row keeps ``waiting`` at
-    1. A doubt of a model's label goes to the annotators, so no review batch is owed and the row
-    keeps ``waiting`` at 0 (D-943). A waiting entry would also take the field from the
-    annotators (D-692).
+    while the field is not Final, and the judge marks it again at each judgement of the field
+    (D-731). A doubt of a model's label goes to the annotators. Its row names the label in
+    ``model_label`` and never waits, since a waiting entry would take the field from the annotators
+    (D-943, D-692).
     """
 
     def __init__(self, own: OwnFile) -> None:
@@ -102,7 +103,8 @@ class ReviewQueueEntryHandler:
             return
         self._connection.execute(
             "INSERT OR IGNORE INTO review_queue_entry (id, reason, entered_queue_at, waiting,"
-            " raised_by, field_of_a_sequence, entered_queue_record) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            " raised_by, field_of_a_sequence, entered_queue_record, model_label)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 identifier,
                 ReviewReason.DOUBTED_IN_AN_ANALYSIS.value,
@@ -111,8 +113,10 @@ class ReviewQueueEntryHandler:
                 to_column(record.author),
                 to_column(body.field_of_a_sequence),
                 identifier,
+                None if body.model_label is None else str(body.model_label),
             ),
         )
+        mark_recorded_doubts(self._connection, body.field_of_a_sequence)
 
 
 class PrioritisedSetHandler:

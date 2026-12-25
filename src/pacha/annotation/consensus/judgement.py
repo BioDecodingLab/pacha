@@ -65,6 +65,7 @@ from pacha.annotation.consensus.history import (
     FinerRankWait,
     Waits,
     latest_spell,
+    waits_for_a_second_expert,
 )
 from pacha.annotation.consensus.ranks import (
     FinalRank,
@@ -831,11 +832,11 @@ def _judged(
     now = scales.weigh(last, last.waiver)
     sensitive = names_sensitive_species(kept, scales.shape)
     nobody = _nobody_may_answer(availability, last.given)
-    # A field that an expert passed to nobody waits for another, whatever made it doubtful
-    # (UC-19 V4.2).
+    # Another expert owes an answer to a field that an expert passed to nobody or took out of Final,
+    # or whose sensitive species one expert alone agreed on (UC-19 V4.2, D-943, UC-07 V3).
     passed = availability is not None and bool(availability.passed)
     stood = steps[-1].ground if steps else None
-    reopened = bool(steps) and steps[-1].reopened
+    owed = passed or waits_for_a_second_expert(history, kept) or bool(steps and steps[-1].reopened)
     if now.final_kind is not None and not (stood and stood.holds_finer_rank_than(now)):
         return FieldJudgement(
             FieldState.FINAL,
@@ -865,7 +866,7 @@ def _judged(
         now.lead,
         now.need.answers,
         superseded,
-        needs_another_expert=(now.waits_for_expert or passed or reopened) and nobody,
+        needs_another_expert=(now.waits_for_expert or owed) and nobody,
         names_sensitive_species=sensitive,
         history=history,
         more_annotators=now.need.annotators,

@@ -32,6 +32,7 @@ from pacha.annotation.conversation_reads import ConversationRows
 from pacha.annotation.distribution import silent_since
 from pacha.annotation.distribution_reads import AssignmentReading, DistributionReads
 from pacha.annotation.domain import may_answer
+from pacha.annotation.doubt_reads import ENTRY_WAITS_FOR_AN_EXPERT
 from pacha.annotation.local_work import read_open_work
 from pacha.annotation.review_reads import ReviewReads
 from pacha.annotation.reviewing import HeldRow, end_of_limit, left_for_her
@@ -253,9 +254,10 @@ class PendingReads:
         # A field answered per animal has one row for each animal, and it waits once. The rows of
         # an ended track belong to no animal (UC-02 V7.4).
         ((count, oldest),) = self._connection.execute(
-            "SELECT COUNT(*), MIN(entered_at) FROM"
+            "SELECT COUNT(*), MIN(entered_at) FROM"  # noqa: S608  # nosec B608  # Fixed text, no value.
             " (SELECT MIN(q.entered_queue_at) AS entered_at FROM field_of_a_sequence f"
-            " LEFT JOIN review_queue_entry q ON q.field_of_a_sequence = f.id AND q.waiting = 1"
+            " LEFT JOIN review_queue_entry q ON q.field_of_a_sequence = f.id"
+            f"  AND {ENTRY_WAITS_FOR_AN_EXPERT}"
             " WHERE f.needs_another_expert = 1"
             " AND (f.track IS NULL OR f.track NOT IN (SELECT removed FROM removal_record))"
             " GROUP BY f.sequence, f.field)"

@@ -15012,10 +15012,10 @@ class Annotation:
             " CASE WHEN r.is_experts_check = 1 THEN ? ELSE COALESCE(("
             " SELECT q.reason FROM field_of_a_sequence o"
             " JOIN review_queue_entry q ON q.field_of_a_sequence = o.id"
-            # Only the doubt of a model's label keeps an entry of an analysis that waits for no
-            # review batch, and it gives the batch no reason (UC-21 V16.2).
+            # The doubt of a model's label waits for no review batch, so it gives the batch no
+            # reason (UC-21 V16.2, D-943).
             " WHERE o.sequence = f.sequence AND o.field = f.field"
-            " AND (q.waiting = 1 OR q.reason <> ?)"
+            " AND q.model_label IS NULL"
             " ORDER BY q.entered_queue_at DESC, q.id DESC LIMIT 1), ?) END FROM held_field h"
             " JOIN review_batch r ON r.id = h.review_batch"
             " JOIN field_of_a_sequence f ON f.id = h.field_of_a_sequence"
@@ -15023,7 +15023,6 @@ class Annotation:
             " ORDER BY f.sequence, f.field",
             (
                 ReviewReason.RANDOM_CHECK.value,
-                ReviewReason.DOUBTED_IN_AN_ANALYSIS.value,
                 ReviewReason.FLAG.value,
                 json.dumps([str(batch) for batch in batches]),
             ),

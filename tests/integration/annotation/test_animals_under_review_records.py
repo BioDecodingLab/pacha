@@ -8,228 +8,36 @@ waits for a second expert, and an animal that nobody doubted waits for no expert
 
 import uuid
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
-from pacha.annotation.consensus.field_states import FieldStates
-from pacha.annotation.domain import Audit, AuditDisagreement
-from pacha.annotation.doubt_reads import DoubtRows, RowInReview
 from pacha.annotation.errors import BatchNothingLeftForHolder, ReviewBatchNothingLeft
-from pacha.shared_kernel.dtos import Answer, BatchNaming, Doubt, NamedPerson
+from pacha.shared_kernel.dtos import BatchNaming, NamedPerson
 from pacha.shared_kernel.enumerations import (
-    AnswerKind,
     AssignmentKind,
     AssignmentState,
-    AuditModel,
-    FieldKind,
     ReviewReason,
     Role,
 )
 from pacha.shared_kernel.identifiers import (
-    FieldOfASequenceId,
-    ObservationId,
-    OrganisationId,
     PersonId,
-    RecordId,
 )
-from pacha.shared_kernel.records import make_record
-from tests.support.annotation import PartitionWorld
-from tests.support.answers import give_facts
-from tests.support.consensus import FoundedBatch, Voter, take_batch
-from tests.support.take import Offer, Scene
-
-
-@dataclass(frozen=True)
-class _Review:
-    """Two animals of one sequence, which annotators answer and an expert reviews.
-
-    Attributes:
-        batch: The annotation batch, over the first animal.
-        second: The same batch, over the second animal.
-        annotators: Two annotators who hold the annotation batch.
-        her: The expert, who is an annotator too and holds the annotation batch.
-    """
-
-    batch: FoundedBatch
-    second: FoundedBatch
-    annotators: tuple[Voter, Voter]
-    her: Voter
-
-    @property
-    def world(self) -> PartitionWorld:
-        """The wired module."""
-        return self.batch.world
-
-    def annotate(self, animal: FoundedBatch, kind: str, *voters: Voter) -> None:
-        """Let annotators give an animal the same observation type, and land their acts."""
-        for voter in voters:
-            animal.answer(voter, kind, "Camina")
-        self.batch.arrive_waiting()
-
-    def flag(self, animal: FoundedBatch, annotator: Voter) -> None:
-        """Let an annotator flag the observation type of an animal, and land her act."""
-        animal.flag(annotator, "Camina")
-        self.batch.arrive_waiting()
-
-    def doubt_in_an_analysis(self, animal: FoundedBatch) -> None:
-        """Let an expert doubt an animal's type behind a figure, and land her act (UC-21 V16)."""
-        doubt = Doubt(reason=ReviewReason.DOUBTED_IN_AN_ANALYSIS, text=None)
-        self.world.service.doubt_field(self.another_expert(), animal.kind_row, doubt)
-        self.batch.arrive_waiting()
-
-    def audit(self, animal: FoundedBatch, preferred: str) -> None:
-        """Land an audit whose model prefers another type for an animal (UC-47 V3.2)."""
-        ((organisation, rule),) = self.world.rows("SELECT organisation, id FROM consensus_rule")
-        disagreement = AuditDisagreement(
-            found_by=AuditModel.MACE,
-            confidence=0.8,
-            field_of_a_sequence=animal.kind_row,
-            preferred_value=self.batch.kinds[1][preferred],
-        )
-        self.world.arrive(
-            make_record(
-                self.world.clock,
-                record_type=Audit.record_type,
-                version=1,
-                author=PersonId(uuid.uuid4()),
-                key=self.world.key,
-                body=Audit(
-                    id=RecordId(uuid.uuid4()),
-                    organisation=OrganisationId(uuid.UUID(str(organisation))),
-                    made_at=self.world.clock.now(),
-                    ran_under=RecordId(uuid.UUID(str(rule))),
-                    disagreements=(disagreement,),
-                ).body(),
-            )
-        )
-
-    def make_species(self, *, sensitive: str, plain: str) -> None:
-        """Make the observation type the species field, with two of its values as species.
-
-        Args:
-            sensitive: The Spanish name of the value that the rule marks sensitive (D-696).
-            plain: The Spanish name of a value that it does not mark.
-        """
-        field, values = self.batch.kinds
-        with self.world.own.transaction() as connection:
-            connection.execute(
-                "UPDATE observation_field SET kind = ? WHERE id = ?",
-                (FieldKind.SPECIES.value, str(field)),
-            )
-            connection.executemany(
-                "INSERT INTO species (id, scientific_name, rank, sensitive,"
-                " identified_individually) VALUES (?, ?, 'species', ?, 0)",
-                [
-                    (str(values[sensitive]), "Tapirus inventus", 1),
-                    (str(values[plain]), "Odocoileus inventus", 0),
-                ],
-            )
-
-    def cut(self, reason: ReviewReason = ReviewReason.FLAG) -> Offer:
-        """Cut the review batch over the observation type of the sequence, and land it."""
-        offer = Scene(self.world).review_batch_over(
-            ((self.batch.sequence, self.batch.kinds[0]),), reason
-        )
-        self.batch.arrive_waiting()
-        return offer
-
-    def another_expert(self) -> PersonId:
-        """Make one more expert, who has answered nothing."""
-        return self.world.people.give(PersonId(uuid.uuid4()), Role.EXPERT)
-
-    def take(self, review: Offer, person: PersonId | None = None) -> Voter:
-        """Let an expert take the review batch, the scene's own when None, and land her take."""
-        taken = take_batch(self.world, review, person or self.her.person)
-        self.batch.arrive_waiting()
-        return taken
-
-    def review(
-        self, animal: FoundedBatch, person: PersonId | None = None, kind: str = "Animal"
-    ) -> None:
-        """Let an expert, the scene's own when None, answer the observation type of an animal."""
-        answer = Answer(
-            kind=AnswerKind.VALUE,
-            value=str(self.batch.kinds[1][kind]),
-            rank=None,
-            count=None,
-            comment=None,
-            tracks=(),
-        )
-        self.world.service.record_answer(person or self.her.person, animal.kind_row, answer)
-        self.batch.arrive_waiting()
-
-    def needs_offered_to(self, person: PersonId) -> list[int]:
-        """Give the answers that each doubtful field on offer to an expert still needs."""
-        offers = self.world.service.list_offered_review_batches(person, local_media_only=False)
-        return [need.answers_still_needed for each in offers for need in each.doubtful_fields]
-
-    def needs_to_distribute(self, review: Offer, coordinator: PersonId) -> list[int]:
-        """Give the answers that the review batch still needs, once if a coordinator sees it."""
-        listed = self.world.service.list_batches_to_distribute(coordinator)
-        return [each.answers_needed for each in listed if each.batch == review.batch]
-
-    def rows_held(
-        self, review: Offer, discarded: frozenset[ObservationId] = frozenset()
-    ) -> tuple[RowInReview, ...]:
-        """Read the rows that count in the review batch, once some answers are discarded."""
-        connection = self.world.own.connection
-        without = FieldStates(connection).without(discarded)
-        return DoubtRows(connection).held_by(review.batch, without)
-
-    def asking(self, rows: tuple[RowInReview, ...]) -> set[str]:
-        """Name the animals that ask an expert for an answer, by the rows that count."""
-        asking = {each.identifier for each in rows if each.waits_in_queue or not each.is_final}
-        named = {"first": self.batch, "second": self.second}
-        return {name for name, animal in named.items() if animal.kind_row in asking}
-
-    def answers_of(self, expert: Voter) -> frozenset[ObservationId]:
-        """Give the answers of an expert in the review batch that she took."""
-        found = self.world.rows(
-            "SELECT id FROM answer WHERE assignment = ?", str(expert.assignment)
-        )
-        return frozenset(ObservationId(uuid.UUID(str(answer))) for (answer,) in found)
-
-    def discard(self, expert: Voter) -> None:
-        """Let an expert end her batch and a coordinator discard her answers, and land both acts."""
-        coordinator = self.world.people.give(PersonId(uuid.uuid4()), Role.COORDINATOR)
-        service = self.world.service
-        service.end_batch(expert.person, expert.assignment)
-        service.discard_assignment_answers(
-            coordinator, expert.assignment, "she mistook the species", {self.batch.kinds[0]}
-        )
-        self.batch.arrive_waiting()
-
-    def shown(self) -> list[FieldOfASequenceId]:
-        """Give the rows of the next doubtful field that PACHA shows her."""
-        found = self.world.service.get_next_doubtful_field(
-            self.her.person, None, local_media_only=False
-        )
-        return [] if found is None else [each.field for each in found.fields]
-
-    def sequences_left(self) -> int:
-        """Give the sequences that her open review assignment still has for her."""
-        held = self.world.service.get_open_assignment(self.her.person, AssignmentKind.REVIEW)
-        assert held is not None
-        assert held.sequences_left is not None
-        return held.sequences_left
+from tests.support.animals_under_review import AnimalsUnderReview
+from tests.support.consensus import (
+    Voter,
+)
+from tests.support.take import Offer
 
 
 @pytest.fixture(name="review")
-def _review(tmp_path: Path) -> Iterator[_Review]:
-    with PartitionWorld.open(tmp_path) as world:
-        batch = FoundedBatch.found(world)
-        give_facts(world, [batch.sequence])
-        first, second = batch.with_more_animals(1)
-        her = world.people.give(PersonId(uuid.uuid4()), Role.ANNOTATOR, Role.EXPERT)
-        voters = batch.take(), batch.take(), take_batch(world, batch.offer, her)
-        batch.arrive_waiting()
-        yield _Review(first, second, voters[:2], voters[2])
+def _review(tmp_path: Path) -> Iterator[AnimalsUnderReview]:
+    with AnimalsUnderReview.open(tmp_path) as review:
+        yield review
 
 
 def test_an_expert_who_answered_one_animal_as_an_annotator_may_review_another(
-    review: _Review,
+    review: AnimalsUnderReview,
 ) -> None:
     review.batch.answer(review.her, "Animal", "Camina")
     review.flag(review.second, review.annotators[0])
@@ -242,7 +50,7 @@ def test_an_expert_who_answered_one_animal_as_an_annotator_may_review_another(
 
 
 def test_an_expert_who_ended_her_batch_may_take_it_again_for_an_animal_flagged_later(
-    review: _Review,
+    review: AnimalsUnderReview,
 ) -> None:
     review.flag(review.batch, review.annotators[0])
     offered = review.cut()
@@ -266,7 +74,7 @@ def test_an_expert_who_ended_her_batch_may_take_it_again_for_an_animal_flagged_l
 
 
 def test_a_sequence_stays_left_for_an_expert_until_she_answered_every_flagged_animal(
-    review: _Review,
+    review: AnimalsUnderReview,
 ) -> None:
     review.flag(review.batch, review.annotators[0])
     review.flag(review.second, review.annotators[1])
@@ -282,7 +90,7 @@ def test_a_sequence_stays_left_for_an_expert_until_she_answered_every_flagged_an
 
 
 def test_an_expert_who_answered_one_animal_still_answers_another_that_waits(
-    review: _Review,
+    review: AnimalsUnderReview,
 ) -> None:
     review.flag(review.batch, review.annotators[0])
     review.flag(review.second, review.annotators[1])
@@ -298,14 +106,14 @@ def test_an_expert_who_answered_one_animal_still_answers_another_that_waits(
     assert need.more_people_allowed == 1
 
 
-def _an_expert_doubted_both_in_an_analysis(review: _Review) -> None:
+def _an_expert_doubted_both_in_an_analysis(review: AnimalsUnderReview) -> None:
     """Let an annotator name both animals and an expert doubt both behind a figure."""
     for animal in (review.batch, review.second):
         review.annotate(animal, "Animal", review.annotators[0])
         review.doubt_in_an_analysis(animal)
 
 
-def _the_audit_disputes_one_beside_a_flag(review: _Review) -> None:
+def _the_audit_disputes_one_beside_a_flag(review: AnimalsUnderReview) -> None:
     """Let the audit dispute a Final animal, beside a flagged one that takes one more answer."""
     third = review.batch.take()
     review.batch.arrive_waiting()
@@ -321,7 +129,7 @@ def _the_audit_disputes_one_beside_a_flag(review: _Review) -> None:
     ids=["doubted in an analysis", "disputed by the audit"],
 )
 def test_a_final_animal_whose_doubt_an_expert_answered_asks_for_nobody_more(
-    review: _Review, doubt: Callable[[_Review], None]
+    review: AnimalsUnderReview, doubt: Callable[[AnimalsUnderReview], None]
 ) -> None:
     """The holder gives the other animal the one answer it needs (UC-07 V3, D-731)."""
     doubt(review)
@@ -337,7 +145,7 @@ def test_a_final_animal_whose_doubt_an_expert_answered_asks_for_nobody_more(
 
 
 def test_an_animal_that_nobody_doubted_leaves_nothing_for_an_expert_who_answered_the_doubt(
-    review: _Review,
+    review: AnimalsUnderReview,
 ) -> None:
     review.flag(review.batch, review.annotators[0])
     review.second.answer(review.annotators[1], "Animal", "Camina")
@@ -357,7 +165,7 @@ def test_an_animal_that_nobody_doubted_leaves_nothing_for_an_expert_who_answered
 
 @pytest.mark.parametrize("keeps_the_doubted", [True, False], ids=["doubted row", "other row"])
 def test_a_review_batch_asks_no_answer_on_an_animal_that_nobody_doubted(
-    review: _Review,
+    review: AnimalsUnderReview,
     keeps_the_doubted: bool,  # noqa: FBT001  # pytest passes each parametrized value by keyword.
 ) -> None:
     """The batch keeps the row that arrived first, whether or not someone doubted its animal."""
@@ -409,7 +217,7 @@ def test_a_review_batch_asks_no_answer_on_an_animal_that_nobody_doubted(
 
 @pytest.mark.parametrize("keeps_the_disputed", [True, False], ids=["disputed row", "other row"])
 def test_an_animal_that_one_expert_left_open_stays_on_offer_until_a_second_one_answers_it(
-    review: _Review,
+    review: AnimalsUnderReview,
     keeps_the_disputed: bool,  # noqa: FBT001  # pytest passes each parametrized value by keyword.
 ) -> None:
     """An expert who agrees on a sensitive species ends its wait, not its review (UC-07 V3)."""
@@ -451,7 +259,7 @@ def test_an_animal_that_one_expert_left_open_stays_on_offer_until_a_second_one_a
 # --- The animals that ask an expert for an answer once a discard lands (UC-07 V1.2)
 
 
-def _she_alone_dissents(review: _Review) -> tuple[Offer, Voter]:
+def _she_alone_dissents(review: AnimalsUnderReview) -> tuple[Offer, Voter]:
     """Let her alone keep a flagged animal open, on which another expert agrees with the rest."""
     review.flag(review.batch, review.annotators[0])
     review.annotate(review.batch, "Animal", review.annotators[1])
@@ -462,7 +270,7 @@ def _she_alone_dissents(review: _Review) -> tuple[Offer, Voter]:
     return offered, taken
 
 
-def _she_answered_an_animal_that_nobody_doubted(review: _Review) -> tuple[Offer, Voter]:
+def _she_answered_an_animal_that_nobody_doubted(review: AnimalsUnderReview) -> tuple[Offer, Voter]:
     """Let her answer make an animal Final that is in no doubt, beside a Final one that was."""
     review.flag(review.batch, review.annotators[0])
     review.annotate(review.second, "Animal", review.annotators[1])
@@ -474,7 +282,7 @@ def _she_answered_an_animal_that_nobody_doubted(review: _Review) -> tuple[Offer,
     return offered, taken
 
 
-def _the_annotators_agree_no_more(review: _Review) -> tuple[Offer, Voter]:
+def _the_annotators_agree_no_more(review: AnimalsUnderReview) -> tuple[Offer, Voter]:
     """Let one of two annotators change her answer after an expert agreed with both of them."""
     review.make_species(sensitive="Animal", plain="Persona")
     dissenting = review.batch.take()
@@ -488,21 +296,18 @@ def _the_annotators_agree_no_more(review: _Review) -> tuple[Offer, Voter]:
     return offered, taken
 
 
-def _another_expert_agreed_with_the_annotators(review: _Review) -> tuple[Offer, Voter]:
+def _another_expert_agreed_with_the_annotators(review: AnimalsUnderReview) -> tuple[Offer, Voter]:
     """Let another expert end the wait of a sensitive species, which still needs a second one."""
-    review.make_species(sensitive="Animal", plain="Persona")
-    dissenting = review.batch.take(), review.batch.take()
-    review.batch.arrive_waiting()
-    review.annotate(review.batch, "Animal", *review.annotators)
-    review.annotate(review.batch, "Persona", *dissenting)
-    offered = review.cut(ReviewReason.SENSITIVE_SPECIES)
+    offered = review.dispute_a_sensitive_species()
     taken = review.take(offered)
     review.review(review.batch, kind="Persona")
     review.review(review.batch, review.take(offered, review.another_expert()).person)
     return offered, taken
 
 
-def _she_closed_a_field_that_the_random_check_took(review: _Review) -> tuple[Offer, Voter]:
+def _she_closed_a_field_that_the_random_check_took(
+    review: AnimalsUnderReview,
+) -> tuple[Offer, Voter]:
     """Let her answer make an animal Final that nobody doubted, before the draw takes both."""
     with review.world.own.transaction() as connection:
         connection.execute("UPDATE consensus_rule SET random_check_share = 1.0")
@@ -519,7 +324,7 @@ def _she_closed_a_field_that_the_random_check_took(review: _Review) -> tuple[Off
     return offered, taken
 
 
-def _a_flag_came_while_she_alone_dissented(review: _Review) -> tuple[Offer, Voter]:
+def _a_flag_came_while_she_alone_dissented(review: AnimalsUnderReview) -> tuple[Offer, Voter]:
     """Let a flag arrive on the second animal, which only her answer had kept from being Final."""
     review.annotate(review.batch, "Animal", review.annotators[0])
     review.annotate(review.second, "Animal", review.annotators[0])
@@ -531,7 +336,7 @@ def _a_flag_came_while_she_alone_dissented(review: _Review) -> tuple[Offer, Vote
     return offered, taken
 
 
-def _she_answered_one_of_two_flagged_animals(review: _Review) -> tuple[Offer, Voter]:
+def _she_answered_one_of_two_flagged_animals(review: AnimalsUnderReview) -> tuple[Offer, Voter]:
     """Let her answer the second of two animals that an annotator flagged."""
     review.flag(review.batch, review.annotators[0])
     review.flag(review.second, review.annotators[0])
@@ -542,7 +347,7 @@ def _she_answered_one_of_two_flagged_animals(review: _Review) -> tuple[Offer, Vo
 
 
 def _she_closed_a_type_that_an_expert_doubted_in_an_analysis(
-    review: _Review,
+    review: AnimalsUnderReview,
 ) -> tuple[Offer, Voter]:
     """Let her close a type that an annotator had flagged and then named, beside a Final animal."""
     third = review.batch.take()
@@ -557,7 +362,9 @@ def _she_closed_a_type_that_an_expert_doubted_in_an_analysis(
     return offered, taken
 
 
-def _she_answered_a_final_type_that_the_audit_disputed(review: _Review) -> tuple[Offer, Voter]:
+def _she_answered_a_final_type_that_the_audit_disputed(
+    review: AnimalsUnderReview,
+) -> tuple[Offer, Voter]:
     """Let her dissent on a Final animal that the audit listed, beside one that was flagged."""
     third = review.batch.take()
     review.batch.arrive_waiting()
@@ -571,7 +378,7 @@ def _she_answered_a_final_type_that_the_audit_disputed(review: _Review) -> tuple
 
 
 def _an_annotator_agreed_after_she_closed_a_doubt_from_an_analysis(
-    review: _Review,
+    review: AnimalsUnderReview,
 ) -> tuple[Offer, Voter]:
     """Let three annotators agree with her on a doubted animal, beside a flagged one."""
     third = review.batch.take()
@@ -586,7 +393,9 @@ def _an_annotator_agreed_after_she_closed_a_doubt_from_an_analysis(
     return offered, taken
 
 
-def _the_audit_disputed_a_type_that_she_had_closed(review: _Review) -> tuple[Offer, Voter]:
+def _the_audit_disputed_a_type_that_she_had_closed(
+    review: AnimalsUnderReview,
+) -> tuple[Offer, Voter]:
     """Let the audit dispute an animal after her answer, before she answers the other animal."""
     third = review.batch.take()
     review.batch.arrive_waiting()
@@ -669,8 +478,8 @@ def _the_audit_disputed_a_type_that_she_had_closed(review: _Review) -> tuple[Off
     ],
 )
 def test_a_review_batch_reads_before_a_discard_as_the_discard_leaves_it(
-    review: _Review,
-    scene: Callable[[_Review], tuple[Offer, Voter]],
+    review: AnimalsUnderReview,
+    scene: Callable[[AnimalsUnderReview], tuple[Offer, Voter]],
     asking: set[str],
     left: set[str],
 ) -> None:

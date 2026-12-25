@@ -198,17 +198,7 @@ class ReviewScene:
 
     def request(self, **changes: object) -> PartitionRequest:
         """Ask for review batches by species group, of up to 30, with every reason and field."""
-        request = PartitionRequest(
-            scope=SCOPE,
-            period=None,
-            filters=None,
-            criterion=PartitionCriterion.BY_SPECIES_GROUP,
-            fields=frozenset(),
-            doubt_reasons=frozenset(),
-            batch_size=30,
-            blind=False,
-        )
-        return request.model_copy(update=changes)
+        return request_for_every_doubt().model_copy(update=changes)
 
     def lock(self) -> PartitionLockId:
         """Lock the survey's doubtful fields for Alma."""
@@ -240,3 +230,21 @@ class ReviewScene:
     def _write(self, statement: str, *parameters: object) -> None:
         with self.world.own.transaction() as connection:
             connection.execute(statement, parameters)
+
+
+def request_for_every_doubt() -> PartitionRequest:
+    """Ask for review batches of the survey by species group, of up to 30 doubtful fields.
+
+    Returns:
+        The request, over every field and every reason.
+    """
+    return PartitionRequest(
+        scope=SCOPE,
+        period=None,
+        filters=None,
+        criterion=PartitionCriterion.BY_SPECIES_GROUP,
+        fields=frozenset(),
+        doubt_reasons=frozenset(),
+        batch_size=30,
+        blind=False,
+    )

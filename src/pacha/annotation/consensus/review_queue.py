@@ -17,6 +17,13 @@ A field enters the queue for one of the following reasons, each a case of the ru
 - «blank drawn for the audit»: the same draw takes a field Final as blank for the blank sweep
   (D-277).
 
+Two more reasons come from records of their own, and the rule only tells whether each still waits:
+
+- «doubted in an analysis»: an expert doubts a field behind a figure (UC-21 V16, D-1014). Her
+  doubt waits while the field is not Final, whoever makes it Final (D-731);
+- «disagreement of the audit»: the audit prefers another value (UC-47 V3.2). It waits on a Final
+  field too, until an expert or a specialist answers after the audit's arrival (D-731, D-1091).
+
 Queues stay derived, so no record carries an entry (D-265). Every computer derives the entries
 from the arrival order that every computer shares (D-1091), and a replay rebuilds the same rows
 (C52 of D-1079). A flag's entry keeps waiting after an expert answers a field that stays Open.
@@ -25,7 +32,9 @@ author replaced it or a coordinator discarded it (UC-06 V5, D-731). The entry of
 follows the same rule, whatever the other answers name, and it stops too once a version of the
 rule accepts the answer's rank (D-294). A sensitive species' entry stops waiting when its field
 becomes Final (D-731), when an expert or a specialist agrees on the leader (D-741) or when too few
-annotators still agree (UC-06 V5). The entry of answers that disagree stops when the field becomes
+annotators still agree (UC-06 V5). The mark of that entry decides what annotators may answer, and
+the experts' reads keep the field for a second expert until it is Final
+(``pacha.annotation.doubt_reads``). The entry of answers that disagree stops when the field becomes
 Final or once they disagree no more (UC-06 V5). A field made Final under the waiver is the
 exception: its entry waits, still Final, until an expert's or a specialist's answer arrives
 (D-251, D-273).
@@ -60,7 +69,7 @@ from typing import Final
 from pacha.annotation.consensus.draw import draw
 from pacha.annotation.consensus.judgement import FieldJudgement
 from pacha.annotation.consensus.rule import EXPERT_ROLES, arrival_order
-from pacha.shared_kernel.enumerations import FieldState, ReviewReason
+from pacha.shared_kernel.enumerations import AnswerState, FieldState, ReviewReason, Role
 from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import (
     FieldOfASequenceId,
@@ -79,6 +88,46 @@ FIELD_REASONS: Final = (
 
 DRAWN_REASONS: Final = (ReviewReason.RANDOM_CHECK, ReviewReason.BLANK_DRAWN_FOR_THE_AUDIT)
 """The reasons that the draw of the field's sequence gives."""
+
+# The answers o and a of a statement that end a wait for an expert: an expert's or a specialist's
+# answer that arrived, counts, and was neither replaced by a newer one of hers nor discarded
+# (D-241, D-370, D-521).
+STANDING_EXPERT_ANSWER: Final = (
+    "o.arrived_at IS NOT NULL AND a.counted = 1"  # noqa: S608  # nosec B608  # Fixed text, no value.
+    f" AND a.state = '{AnswerState.CURRENT.value}'"
+    f" AND a.author_role IN ('{Role.EXPERT.value}', '{Role.SPECIALIST.value}')"
+    " AND a.id NOT IN (SELECT answer FROM discard_discarded_answers)"
+)
+
+# Whether the entry q of a doubt that a record of its own raised waits, and NULL for an entry of any
+# other reason. A field that becomes Final leaves the queue, unless the audit named it: the
+# audit then asks one expert to answer after it, in the order that every computer shares (D-731,
+# UC-47 V3.2, D-1091). The statement names the state of the entry's row as f.state, and its standing
+# answers of experts as expert_answer, with their row in the column animal. A read that foresees a
+# discard gives both as the discard will leave them.
+RECORDED_DOUBT_WAITS: Final = (
+    "CASE q.reason"  # noqa: S608  # nosec B608  # Fixed text, no value.
+    f" WHEN '{ReviewReason.DOUBTED_IN_AN_ANALYSIS.value}'"
+    f" THEN f.state <> '{FieldState.FINAL.value}'"
+    f" WHEN '{ReviewReason.DISAGREEMENT_OF_THE_AUDIT.value}'"
+    f" THEN f.state <> '{FieldState.FINAL.value}' OR NOT EXISTS (SELECT 1 FROM expert_answer e"
+    "  WHERE e.animal = f.id"
+    "  AND (e.arrived_at, e.id) > (q.entered_queue_at, q.entered_queue_record))"
+    " END"
+)
+
+# The doubt of a model's label never waits for an expert, so its entry keeps its mark (D-943).
+_MARK_RECORDED_DOUBTS: Final = (
+    "WITH expert_answer AS"  # noqa: S608  # nosec B608  # Fixed text, no value.
+    " (SELECT o.field_of_a_sequence AS animal, o.arrived_at, o.id"
+    " FROM observation o JOIN answer a ON a.id = o.id"
+    f" WHERE o.field_of_a_sequence = :field AND {STANDING_EXPERT_ANSWER})"
+    f" UPDATE review_queue_entry AS q SET waiting = {RECORDED_DOUBT_WAITS}"
+    " FROM field_of_a_sequence f WHERE f.id = q.field_of_a_sequence"
+    " AND q.field_of_a_sequence = :field AND q.model_label IS NULL"
+    f" AND q.reason IN ('{ReviewReason.DOUBTED_IN_AN_ANALYSIS.value}',"
+    f" '{ReviewReason.DISAGREEMENT_OF_THE_AUDIT.value}')"
+)
 
 
 @dataclass(frozen=True)
@@ -349,11 +398,15 @@ class ReviewQueue:
     def keep(self, field: FieldOfASequenceId, judgement: FieldJudgement) -> None:
         """Write the entries that a field's own answers give it, in place of the earlier ones.
 
+        The doubts that records of their own raised keep their entries, and only their marks follow
+        the judgement.
+
         Args:
             field: The field of the sequence.
             judgement: The judgement just written for it.
         """
         self._replace(field, FIELD_REASONS, field_entries(judgement))
+        mark_recorded_doubts(self._connection, field)
 
     def draw_sequences_of(self, fields: Iterable[FieldOfASequenceId]) -> None:
         """Draw again the sequence of each field, since a field's change may start or end a draw.
@@ -446,9 +499,9 @@ class ReviewQueue:
         reasons: Iterable[ReviewReason],
         entries: Iterable[QueueEntry],
     ) -> None:
-        # The rule owns only the entries of its own reasons. An expert's doubt from an analysis
-        # has the reason «doubted in an analysis», the only one that names who raised it, and
-        # comes from her own record (A105, D-1014, doubt_field P3), so it stays.
+        # The rule owns only the entries of its own reasons. An expert's doubt from an analysis and
+        # a disagreement of the audit come from records of their own, so their rows stay, and
+        # mark_recorded_doubts alone changes whether they wait (A105, D-1014, UC-47 V3.2).
         self._connection.execute(
             "DELETE FROM review_queue_entry WHERE field_of_a_sequence = ?"
             " AND reason IN (SELECT value FROM json_each(?))",
@@ -472,6 +525,21 @@ class ReviewQueue:
                 for entry in entries
             ],
         )
+
+
+def mark_recorded_doubts(connection: sqlite3.Connection, field: FieldOfASequenceId) -> None:
+    """Write whether each doubt that a record of its own raised on a field still waits.
+
+    The judge calls it after each judgement of the field. The handler of an expert's doubt calls it
+    too, once the entry is in the queue, since a doubt that arrives on a Final field never waits.
+    Every order of receiving the records therefore leaves the same marks (C52 of D-1079).
+
+    Args:
+        connection: The connection to Annotation's own file, inside the subscriber's transaction.
+        field: The field of the sequence. An entry whose field has no row yet stays as it is, and
+            the judge marks it once the row arrives.
+    """
+    connection.execute(_MARK_RECORDED_DOUBTS, {"field": str(field)})
 
 
 def sequences_of(

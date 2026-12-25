@@ -826,7 +826,8 @@ TABLES: Final = Tables(
             '  "field_of_a_sequence" TEXT NOT NULL, -- A104: FieldOfASequence\n'
             '  "entered_queue_record" TEXT, -- Optional[RecordId]: that arrival\'s record\n'
             '  "first_drawn_at" TEXT, -- Optional[DateTime]: when a draw first took it\n'
-            '  "first_drawn_record" TEXT -- Optional[RecordId]: that arrival\'s record\n'
+            '  "first_drawn_record" TEXT, -- Optional[RecordId]: that arrival\'s record\n'
+            '  "model_label" TEXT -- Optional[PredictionId]: the label an expert doubted\n'
             ") STRICT"
         ),
         (
