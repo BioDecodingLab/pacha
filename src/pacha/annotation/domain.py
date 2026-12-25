@@ -776,8 +776,8 @@ def _arrival_to_json(arrival: ArrivalKey | None) -> dict[str, JsonValue] | None:
     }
 
 
-# The key under which the column of covered sequences marks that the completion arrived.
-_COMPLETED_KEY: Final = "completed"
+COMPLETED_KEY: Final = "completed"
+"""The key under which the column of covered sequences marks that the completion arrived."""
 
 
 def _arrival_from_json(written: JsonValue) -> ArrivalKey | None:
@@ -7156,8 +7156,8 @@ class BatchAssignment(Assignment):
         """Mark in the ``covered_sequences`` column that the assignment's completion arrived.
 
         The holder's own computer shows her assignment Complete before the record of its
-        completion arrives, and no other computer does. The places of a batch are counted alike
-        everywhere, so they read this mark and not the state alone (D-370).
+        completion arrives, and no other computer does. Every computer counts the places of a
+        batch and judges an arriving act alike, so both read this mark beside the state (D-370).
 
         Args:
             column: The column's text.
@@ -7166,7 +7166,7 @@ class BatchAssignment(Assignment):
             The text with the mark, and with everything else that the column kept.
         """
         return json.dumps(
-            {**json.loads(column), _COMPLETED_KEY: True}, sort_keys=True, separators=(",", ":")
+            {**json.loads(column), COMPLETED_KEY: True}, sort_keys=True, separators=(",", ":")
         )
 
     @staticmethod
@@ -7179,7 +7179,7 @@ class BatchAssignment(Assignment):
         Returns:
             True once the assignment's completion arrived.
         """
-        return _COMPLETED_KEY in json.loads(column)
+        return COMPLETED_KEY in json.loads(column)
 
     def is_open(self) -> bool:
         """Tell whether the holder may still work the assignment and its batch.

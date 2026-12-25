@@ -16,11 +16,13 @@ from pacha.annotation.domain import BatchAssignment, BatchPeople
 from pacha.annotation.doubt_reads import DoubtRows
 from pacha.shared_kernel.dtos import Doubt
 from pacha.shared_kernel.enumerations import FieldKind, ReviewReason, Role
-from pacha.shared_kernel.files import to_column
+from pacha.shared_kernel.files import database_digest, to_column
 from pacha.shared_kernel.identifiers import FieldOfASequenceId, ObservationId, PersonId
 from pacha.shared_kernel.records import Record
+from tests.support.animals_under_review import AnimalsUnderReview
 from tests.support.annotation import PartitionWorld
 from tests.support.annotation_founding import founding_record
+from tests.support.annotation_records import replayed_digest
 from tests.support.batch_places import (
     coordinator,
     counted,
@@ -29,7 +31,7 @@ from tests.support.batch_places import (
     still_allowed_on,
 )
 from tests.support.bus import stamp_at
-from tests.support.consensus import FakeExperts
+from tests.support.consensus import FakeExperts, take_batch
 from tests.support.media_facts import MediaFacts
 from tests.support.review_answers import ReviewScene
 from tests.support.review_queries import ReviewQueue
@@ -209,6 +211,31 @@ def test_an_experts_check_batch_has_the_one_place_of_its_expert(review: ReviewSc
     review.world.arrive(*takes)
 
     assert counted(review.world, takes) == [False]
+
+
+def test_an_answer_under_a_take_that_lost_the_place_unlocks_on_her_computer_too(
+    tmp_path: Path,
+) -> None:
+    with AnimalsUnderReview.open(tmp_path / "hers", counts_places=True) as review:
+        world, expert = review.world, review.another_expert()
+        review.annotate(review.batch, "Animal", review.annotators[0])
+        review.flag(review.batch, review.annotators[1])
+        offered = review.cut()
+        winners = newcomers(world, offered, 1)
+        take_batch(world, offered, expert)
+        review.write_review(review.batch, expert, "Animal")
+        waiting = world.service.get_answer_lock(expert, review.batch.kind_row)
+
+        world.arrive(*winners)
+        review.batch.arrive_waiting()
+
+        # Her answer locked as she saved it (D-737), and it counts for nothing once her take lost.
+        # A lock that stayed would refuse her answer to the field in a later batch.
+        assert waiting.locked
+        assert not world.service.get_answer_lock(expert, review.batch.kind_row).locked
+        arrived = [each.record for _, each in sorted(world.history.arrivals.items())]
+        rebuilt = replayed_digest(tmp_path / "another", arrived, live=world)
+        assert rebuilt == database_digest(world.own.connection)
 
 
 # --- The places of the expert whom a coordinator names in place of another (UC-07 V3)

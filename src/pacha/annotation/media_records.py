@@ -33,6 +33,7 @@ from typing import Final, Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from pacha.annotation.arrived_state import HELD_BY_ARRIVED_RECORDS
 from pacha.shared_kernel.enumerations import FileState, MembershipEnd
 from pacha.shared_kernel.files import OwnFile, to_column
 from pacha.shared_kernel.identifiers import MediaId, SequenceId
@@ -61,10 +62,13 @@ _CLOSE_MEMBERSHIPS: Final = (
     " period = json_set(period, '$.end', max(json_extract(period, '$.start'), :at))"
     " WHERE sequence = :sequence AND held = 1"
 )
+# A field that its holder escalated ends here too while that record waits, since the review batch
+# still holds the field on every other computer (D-370).
 _CLOSE_HELD_FIELDS: Final = (
-    "UPDATE held_field SET held = 0,"
-    " period = json_set(period, '$.end', max(json_extract(period, '$.start'), :at))"
-    " WHERE held = 1 AND field_of_a_sequence IN"
+    "UPDATE held_field AS h SET held = 0,"  # noqa: S608  # nosec B608  # Fixed text, no value.
+    " period = json_remove("
+    "json_set(period, '$.end', max(json_extract(period, '$.start'), :at)), '$.waiting')"
+    f" WHERE {HELD_BY_ARRIVED_RECORDS} AND field_of_a_sequence IN"
     " (SELECT id FROM field_of_a_sequence WHERE sequence = :sequence)"
 )
 

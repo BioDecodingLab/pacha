@@ -25,6 +25,7 @@ from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Final
 
+from pacha.annotation.arrived_state import HELD_BY_ARRIVED_RECORDS
 from pacha.annotation.consensus.judgement import DiscardedAnswers
 from pacha.annotation.consensus.review_queue import (
     DRAWN_REASONS,
@@ -111,8 +112,8 @@ _ROWS_HELD_BY: Final = (
     "WITH held AS"  # noqa: S608  # nosec B608  # Fixed text, no value.
     " (SELECT kept.id, kept.sequence, kept.field FROM held_field h"
     "  JOIN field_of_a_sequence kept ON kept.id = h.field_of_a_sequence"
-    "  WHERE h.review_batch = :batch AND (h.held = 1"
-    "   OR (:until_arrival = 1 AND json_extract(h.period, '$.waiting') = 1))),"
+    "  WHERE h.review_batch = :batch"
+    f"   AND CASE WHEN :until_arrival = 1 THEN {HELD_BY_ARRIVED_RECORDS} ELSE h.held = 1 END),"
     " animal AS (SELECT DISTINCT f.id, f.sequence, f.field, f.track, f.arrived_at,"
     "  f.needs_another_expert, again.key IS NOT NULL AS judged_again,"
     "  COALESCE(json_extract(again.value, '$.state'), f.state) AS state,"

@@ -24,6 +24,11 @@ from dataclasses import dataclass
 from typing import Final
 
 from pacha.annotation import reviewing
+from pacha.annotation.arrived_state import (
+    ARRIVED_STATE,
+    HELD_BY_ARRIVED_RECORDS,
+    mark_completed,
+)
 from pacha.annotation.consensus.experts import ExpertsInForce
 from pacha.annotation.review_reads import ReviewReads
 from pacha.shared_kernel.enumerations import AssignmentState, FieldState
@@ -35,10 +40,13 @@ from pacha.shared_kernel.values import ArrivalKey
 _OPEN: Final = (AssignmentState.ISSUED.value, AssignmentState.BEING_WORKED.value)
 # The review batches and the escalations still open that hold a field of one of these sequences.
 _HOLDING: Final = (
-    "SELECT a.id, a.holder FROM assignment a JOIN batch_assignment b ON b.id = a.id"
-    " JOIN held_field h ON h.review_batch = b.batch AND h.held = 1"
+    "SELECT a.id, a.holder"  # noqa: S608  # nosec B608  # Fixed text, no value.
+    " FROM assignment a JOIN batch_assignment b ON b.id = a.id"
+    # Neither her escalation of a field nor the end that she gave her review batch takes anything
+    # from the batch before its record arrives (D-370).
+    f" JOIN held_field h ON h.review_batch = b.batch AND {HELD_BY_ARRIVED_RECORDS}"
     " JOIN field_of_a_sequence f ON f.id = h.field_of_a_sequence"
-    " WHERE a.state IN (?1, ?2) AND f.sequence IN"
+    f" WHERE {ARRIVED_STATE} IN (?1, ?2) AND f.sequence IN"
     "  (SELECT sequence FROM field_of_a_sequence WHERE id IN (SELECT value FROM json_each(?3)))"
     " UNION SELECT a.id, a.holder FROM assignment a JOIN escalation e ON e.id = a.id"
     " JOIN escalation_escalated_fields x ON x.escalation = e.id"
@@ -194,9 +202,13 @@ class EmptiedAssignments:
         completed = self._connection.execute(
             # The record's own handler may have closed it just now, as a give-back of every field
             # does, and that state and its stamp stay (UC-19 E8.2).
-            "UPDATE assignment SET state = ?, completed_at = ? WHERE id = ? AND state IN (?, ?)",
+            "UPDATE assignment AS a"  # noqa: S608  # nosec B608  # Fixed text, no value.
+            " SET state = ?, completed_at = ?"
+            f" WHERE a.id = ? AND {ARRIVED_STATE} IN (?, ?)",
             (AssignmentState.COMPLETE.value, to_column(arrival.stamp), str(assignment), *_OPEN),
         )
+        if completed.rowcount:
+            mark_completed(self._connection, str(assignment))
         # The Desktop shell tells the holder and the escalating expert that no answer is needed,
         # so the escalation names the record that settled it (UC-19 E7.1). The holder's own answer,
         # give-back or escalation on settles nothing for her, but a discard or a version of the

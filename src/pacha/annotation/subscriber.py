@@ -132,6 +132,7 @@ from pacha.annotation.consensus.field_states import (
     ruled_fields,
     versioned_fields,
 )
+from pacha.annotation.consensus.limits import ConsensusLimits
 from pacha.annotation.consensus.species_list import (
     fields_answered_in_group,
     fields_answered_with_taxon,
@@ -210,7 +211,12 @@ from pacha.annotation.queue_records import (
     ReviewQueueEntryHandler,
 )
 from pacha.annotation.rule_records import RULE_SETTING_TABLES, ConsensusRuleHandler
-from pacha.annotation.shown_records import SHOWN_FIELD, SHOWN_TABLES, ShownFieldHandler
+from pacha.annotation.shown_records import (
+    SHOWN_FIELD,
+    SHOWN_TABLES,
+    ShownFieldHandler,
+    set_locks_of_the_assignment,
+)
 from pacha.annotation.value_records import TaxonomicGroupHandler, ThreatCategoryProposalHandler
 from pacha.shared_kernel.bus import EVERY_ROW, DerivedRows, HandlerFactory, Subscriber
 from pacha.shared_kernel.coordinators import CoordinatorsInForce, CoordinatorsInForceView
@@ -808,8 +814,11 @@ class HeldFieldHandler:
         if held is None:
             return
         # The batch loses the doubt at once on the author's computer, and on every other computer
-        # only when the version arrives. The period says so until then, because the places of the
-        # batch count what every computer holds (D-370, pacha.annotation.consensus.limits).
+        # only when the version arrives. The period says so until then, because every computer
+        # judges an arrival by the doubts that the arrived records leave in the batch (D-370,
+        # pacha.annotation.arrived_state). The bus hands a waiting version again after each
+        # arrival, so one that finds the holding ended leaves it as the arrived record did, such
+        # as the withdrawal of the sequence (D-537).
         period = body["period"]
         if arrival is None and isinstance(period, dict):
             period = {**period, "waiting": True}
@@ -817,13 +826,15 @@ class HeldFieldHandler:
             "INSERT INTO held_field"
             " (id, period, held, review_batch, field_of_a_sequence, passed_by)"
             " VALUES (?, ?, 0, ?, ?, ?) ON CONFLICT (id)"
-            " DO UPDATE SET period = excluded.period, held = 0, passed_by = excluded.passed_by",
+            " DO UPDATE SET period = excluded.period, held = 0, passed_by = excluded.passed_by"
+            " WHERE ? OR held_field.held = 1",
             (
                 str(record.superseded_record),
                 _json(period),
                 str(batch),
                 str(held),
                 str(record.author),
+                arrival is not None,
             ),
         )
         refresh_coordinators_only(self._connection, batch)
@@ -1073,9 +1084,11 @@ class FoundingRecordHandler:
 _WAITING_KEY: Final = "waiting"
 
 # The name under which the module's file declares the handler of the takes (C52 of D-1079). A
-# version that judges takes in another way changes this text, and every file then replays once.
+# version that judges takes in another way changes this text, and every file then replays once. A
+# file that declares «by the places of the batch» comes from a core that knew no limit, so it may
+# hold takes beyond the places, and the replay drops them (D-370, UC-07 E7).
 _TAKES_BY_PLACES: Final = (
-    "pacha.annotation.subscriber.BatchAssignmentHandler by the places of the batch"
+    "pacha.annotation.subscriber.BatchAssignmentHandler by the places that the rule counts"
 )
 
 # The states in which an assignment holds its place in the batch's limit: its holder works the
@@ -1400,6 +1413,10 @@ class BatchAssignmentHandler:
     def _forget(self, take: AssignmentId) -> None:
         self._connection.execute("DELETE FROM batch_assignment WHERE id = ?", (str(take),))
         self._connection.execute("DELETE FROM assignment WHERE id = ?", (str(take),))
+        # An expert may answer while her take of a review batch waits, and her computer locks that
+        # answer at once. No other computer ever locks it, since the take leaves no row there, so
+        # hers unlocks it when another take came first (D-737, C52 of D-1079).
+        set_locks_of_the_assignment(self._connection, take)
 
 
 def escalation_change_handler(own: OwnFile) -> AssignmentRecordHandler:
@@ -1947,7 +1964,7 @@ class AnnotationSubscriber:
         Args:
             own: The module's own file, open for writing.
             limits: How many people may hold a batch, for the handler of the takes; None when no
-                adapter gives it yet, and no take then loses by the limit.
+                reader is wired, and no take then loses by the limit.
             experts: Reads the experts on hand at an answer's arrival, for the consensus rule's
                 waiver of an absent expert; None when no reader is wired, and then no expert is
                 waived.
@@ -2008,7 +2025,8 @@ class AnnotationSubscriber:
 
         The start holds the people view, so it wires the reader of the experts and of the
         coordinators here and makes the subscriber once the module's file is open (D-273, D-947,
-        UC-37 P1).
+        UC-37 P1). The consensus rule counts the places of each batch from the rows of that file,
+        with the same experts, so that a take beyond the places does not count (D-370, UC-07 E7).
 
         Args:
             people: The read-only view of Synchronisation and membership's people.
@@ -2016,9 +2034,11 @@ class AnnotationSubscriber:
         Returns:
             The maker of the subscriber over the module's own file.
         """
-        return partial(
-            cls,
-            experts=ExpertsInForceView(people),
+        experts = ExpertsInForceView(people)
+        return lambda own: cls(
+            own,
+            limits=ConsensusLimits(own, experts),
+            experts=experts,
             people=people,
             coordinators=CoordinatorsInForceView(people),
         )

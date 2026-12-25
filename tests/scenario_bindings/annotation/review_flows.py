@@ -13,6 +13,7 @@ that the batch takes. The step that warns about Petra reports pending, because t
 import re
 import uuid
 from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any, Final, NoReturn
 
@@ -20,6 +21,7 @@ from pacha.annotation.service import Annotation
 from pacha.shared_kernel.dtos import BatchNaming, NamedPerson, SpeciesThreat
 from pacha.shared_kernel.enumerations import (
     FieldKind,
+    HandBackReason,
     ReviewReason,
     Role,
     TaxonRank,
@@ -30,6 +32,7 @@ from pacha.shared_kernel.identifiers import (
     FieldValueId,
     PersonId,
     RuleVersionNumber,
+    SequenceId,
     SpeciesId,
 )
 from tests.acceptance.steps.scenario import Step
@@ -130,9 +133,7 @@ class ReviewFlows:
             )
         species = {name: self._species(offer, name) for name in (_BEAR, _TAPIR, _DEER)}
         self._mark_sensitive(species)
-        for name in _ANNOTATORS:
-            flows.hold(name, _CODE)
-        self._answer(offer, species)
+        self._take_and_answer(offer, species)
         doubts = tuple((sequence, offer.fields[0]) for sequence in offer.sequences)
         self.review = scene.review_batch_over(doubts, ReviewReason.SENSITIVE_SPECIES)
         flows.world.media.sizes[self.review.batch] = MEDIA_BYTES
@@ -171,25 +172,38 @@ class ReviewFlows:
         world.service.update_consensus_rule(self._alma(), RuleVersionNumber(1), parameters)
         world.arrive(world.outbox.appended[-1][-1])
 
-    def _answer(self, offer: Offer, species: dict[str, FieldValueId]) -> None:
+    def _take_and_answer(self, offer: Offer, species: dict[str, FieldValueId]) -> None:
         # Two annotators name the bear on each of the first 13 sequences. On each of the last 8,
-        # two name the tapir and two the deer.
-        answering = self.flows.answering
-        for index, sequence in enumerate(offer.sequences):
-            named = (
-                {"Ana": _BEAR, "Bruno": _BEAR}
-                if index < _BEARS
-                else {"Ana": _TAPIR, "Bruno": _TAPIR, "Cleo": _DEER, "Dario": _DEER}
-            )
-            for name, kind in named.items():
-                answering.answer(
+        # two name the tapir and two the deer. The batch has three places, so Dario takes the one
+        # that Cleo gives back after her last answer (UC-07 step 4, D-905).
+        ana, bruno, cleo, dario = _ANNOTATORS
+        bears, tapirs = offer.sequences[:_BEARS], offer.sequences[_BEARS:]
+        for name in (ana, bruno, cleo):
+            self.flows.hold(name, _CODE)
+        self._name_on(tapirs, {ana: species[_TAPIR], cleo: species[_DEER]})
+        self._service.hand_back_assignment(
+            self.flows.scene.people[cleo],
+            self.flows.assignments[(cleo, _CODE)],
+            HandBackReason.NO_TIME,
+            None,
+        )
+        self.flows.hold(dario, _CODE)
+        self._name_on(tapirs, {bruno: species[_TAPIR], dario: species[_DEER]})
+        self._name_on(bears, {ana: species[_BEAR], bruno: species[_BEAR]})
+
+    def _name_on(self, sequences: Iterable[SequenceId], named: dict[str, FieldValueId]) -> None:
+        # Each person names her species on every sequence, and the records of all of them land.
+        (asked,) = self.flows.batches[_CODE].fields
+        for sequence in sequences:
+            for name, value in named.items():
+                self.flows.answering.answer(
                     self.flows.scene.people[name],
                     self.flows.assignments[(name, _CODE)],
                     sequence,
-                    chose(offer.fields[0], species[kind]),
+                    chose(asked, value),
                     land=False,
                 )
-        answering.land_all()
+        self.flows.answering.land_all()
 
     def _field_rows(self, offer: Offer) -> list[FieldOfASequenceId]:
         rows = self.flows.world.rows(
