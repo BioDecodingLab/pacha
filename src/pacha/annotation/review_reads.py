@@ -14,6 +14,7 @@ from types import MappingProxyType
 from typing import Final
 
 from pacha.annotation.answering import returned_during
+from pacha.annotation.consensus.named_species import NAMES_ANOTHER_SPECIES
 from pacha.annotation.doubt_reads import ENTRY_WAITS_FOR_AN_EXPERT
 from pacha.annotation.escalation_records import held_fields
 from pacha.annotation.reviewing import AnswerRow, FieldFacts, HeldRow, MessageRow, ProposalRow
@@ -104,6 +105,20 @@ _REVIEW_ROWS: Final = (
     " AND (:only IS NULL OR a.id = :only) GROUP BY a.id, s.id"
 )
 
+# The terms of Camtrap DP that a value of a person or a vehicle carries (D-966).
+_TERM_OF_KIND: Final = MappingProxyType({TrackKind.PERSON: "human", TrackKind.VEHICLE: "vehicle"})
+# The tracks of one kind, and the tracks on which a current answer names that kind while the field
+# is not Final as something else. A removed track stays out.
+_TRACKS_OF_KIND: Final = (
+    "SELECT COUNT(*) FROM track t WHERE t.sequence = ?1 AND (t.kind = ?2 OR EXISTS ("
+    "SELECT 1 FROM field_of_a_sequence f JOIN observation o ON o.field_of_a_sequence = f.id"
+    " JOIN answer a ON a.id = o.id JOIN observation_values v ON v.observation = o.id"
+    " JOIN field_value w ON w.id = v.field_value"
+    " WHERE f.track = t.id AND a.counted = 1 AND a.state = 'Current' AND w.camtrap_term = ?3"
+    " AND (f.state <> 'Final' OR v.field_value IN (SELECT x.field_value FROM"
+    " field_of_a_sequence_final_values x WHERE x.field_of_a_sequence = f.id))))"
+    " AND t.id NOT IN (SELECT removed FROM removal_record)"
+)
 # An escalated field reached her when its escalation was issued, not when her review batch was, so
 # the escalation's issue tells whether a return from repair came during it (UC-16 E1.2).
 # The statement joins the fixed columns above only, so no input reaches its text.
@@ -333,6 +348,8 @@ class ReviewReads:
         """Count the tracks of a sequence that show one kind of thing.
 
         A track that a give or a join ended is no animal any more, so it stays out (UC-02 V7.4).
+        A track counts as a person's or a vehicle's too while a current answer on it names one,
+        until its field is Final as something else (UC-18 V7, D-966).
 
         Args:
             sequence: The sequence.
@@ -342,9 +359,8 @@ class ReviewReads:
             The number of tracks.
         """
         (count,) = self._connection.execute(
-            "SELECT COUNT(*) FROM track WHERE sequence = ? AND kind = ?"
-            " AND id NOT IN (SELECT removed FROM removal_record)",
-            (str(sequence), kind.value),
+            _TRACKS_OF_KIND,
+            (str(sequence), kind.value, _TERM_OF_KIND.get(kind)),
         ).fetchone()
         return int(count)
 
@@ -585,8 +601,9 @@ class ReviewReads:
             The answers with the values they chose.
         """
         rows = self._connection.execute(
-            "SELECT a.id, a.classified_by, a.author_role, a.answer_kind, a.comment, a.flagged,"
-            " a.not_blind, a.counted, o.number_value,"
+            "SELECT a.id,"  # noqa: S608  # nosec B608  # The joined part is a module constant.
+            " a.classified_by, a.author_role, a.answer_kind, a.comment, a.flagged,"
+            f" a.not_blind, a.counted AND NOT {NAMES_ANOTHER_SPECIES}, o.number_value,"
             " COALESCE((SELECT json_group_array(v.field_value) FROM observation_values v"
             "  WHERE v.observation = a.id), '[]')"
             " FROM answer a JOIN observation o ON o.id = a.id"

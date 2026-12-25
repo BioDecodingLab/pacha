@@ -208,6 +208,36 @@ def test_a_field_that_names_a_sensitive_species_leaves_final_beside_the_sensitiv
     )
 
 
+def test_the_sex_of_a_newly_sensitive_species_leaves_final_beside_the_sensitive_target(
+    organisation: AnsweredFields,
+) -> None:
+    three = organisation.answered(3)
+    ((female,),) = organisation.world.rows(
+        "SELECT id FROM field_value WHERE field = ? AND position = 0",
+        str(organisation.rule.field(FieldRole.SEX)),
+    )
+    organisation.answered(
+        3, sequence=three, role=FieldRole.SEX, value=FieldValueId(uuid.UUID(str(female)))
+    )
+
+    # The sex depends on the species (D-510), so a species that the proposed values mark
+    # sensitive asks its 98.5% of the sex too (D-727).
+    preview = organisation.world.service.get_rule_preview(
+        organisation.rule.coordinator,
+        bare_parameters(sensitive_species=frozenset({organisation.rule.species})),
+    )
+
+    assert (
+        FieldEffect(
+            sequence=three,
+            field=organisation.rule.field(FieldRole.SEX),
+            sureness=0.9846,
+            asked=0.985,
+        )
+        in preview.effect.leaving_final
+    )
+
+
 def test_the_individual_of_a_newly_sensitive_species_shows_beside_the_sensitive_target(
     tmp_path: Path,
 ) -> None:
@@ -809,7 +839,7 @@ def test_a_judge_under_values_that_nobody_signed_refuses_to_write_a_state(
     now = organisation.world.clock.now()
 
     for proposed in (
-        ProposedVersion(version, weights, ArrivalKey(now, new_record_id(now)), NO_PLACEMENT),
+        ProposedVersion(version, weights, ArrivalKey(now, new_record_id(now)), NO_PLACEMENT, {}),
         ProposedCalibration(CalibrationId(uuid.uuid4()), {}, {}, now),
     ):
         with (

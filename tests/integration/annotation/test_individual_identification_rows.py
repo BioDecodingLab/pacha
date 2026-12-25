@@ -22,19 +22,22 @@ from pacha.annotation.checked_answers import expert_confirms
 from pacha.annotation.consensus.field_states import FieldStates
 from pacha.annotation.consensus.rule import arrival_order
 from pacha.shared_kernel.dtos import IndividualMerge
-from pacha.shared_kernel.enumerations import FieldState, IndividualAnswerKind
+from pacha.shared_kernel.enumerations import FieldState, IndividualAnswerKind, Role
+from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import (
     FieldOfASequenceId,
+    FieldValueId,
     IndividualId,
     MergeId,
     ObservationId,
     PersonId,
 )
 from pacha.shared_kernel.records import Record
-from tests.support.annotation import PartitionWorld
+from tests.support.annotation import PartitionWorld, wording_of
 from tests.support.annotation_founding import founding_record
 from tests.support.catalogue import EXPERT, RIVAL_EXPERT, Catalogue, both_flanks, give_species
 from tests.support.identification import IdentificationScene, left_and_right
+from tests.support.review_votes import keep_from_annotators, seed_vote
 
 _CATALOGUE = IndividualAnswerKind.CATALOGUE_INDIVIDUAL
 
@@ -71,6 +74,34 @@ def _second_expert(scene: IdentificationScene) -> PersonId:
     scene.world.service.take_batch(expert, scene.review.offer.batch)
     _land_since(scene, acts)
     return expert
+
+
+def _annotators_name_the_species(scene: IdentificationScene) -> None:
+    """Give the species the answers that make it Final, for a test that judges a past instant."""
+    ((row,),) = scene.world.rows(
+        "SELECT id FROM field_of_a_sequence WHERE field = ? AND track = ?",
+        str(scene.species_field),
+        str(scene.track),
+    )
+    with scene.world.by_hand() as rows:
+        rows.execute(
+            "INSERT INTO field_value (id, name, definition, shown_first, camtrap_term, added_at,"
+            " retired, field, position) VALUES (?, ?, NULL, 0, NULL, ?, 0, ?, 0)",
+            (
+                str(scene.catalogue.species),
+                to_column(wording_of("an invented species")),
+                scene.world.clock.now().isoformat(),
+                str(scene.species_field),
+            ),
+        )
+    for _ in range(3):
+        seed_vote(
+            scene.world,
+            PersonId(uuid.uuid4()),
+            FieldValueId(scene.catalogue.species),
+            role=Role.ANNOTATOR,
+            row=FieldOfASequenceId(uuid.UUID(str(row))),
+        )
 
 
 def _field(scene: IdentificationScene) -> tuple[object, ...]:
@@ -361,6 +392,7 @@ def test_the_field_before_an_answer_holds_the_merges_that_arrived_before_it_and_
     scene: IdentificationScene,
 ) -> None:
     kept, absorbed, other = (scene.individual(c) for c in ("Bear 1", "Bear 2", "Bear 3"))
+    _annotators_name_the_species(scene)
     _answer_and_land(scene, scene.expert, absorbed)
     _answer_and_land(scene, _second_expert(scene), kept)
     before_merge, after_merge = _second_expert(scene), _second_expert(scene)
@@ -381,6 +413,25 @@ def test_the_field_before_an_answer_holds_the_merges_that_arrived_before_it_and_
 
     # The first two answers tie, and the merge only joins them from its own arrival on.
     assert (final_before(before_merge), final_before(after_merge)) == (False, True)
+
+
+def test_an_answer_that_names_the_absorbed_individual_agrees_on_a_restricted_field(
+    scene: IdentificationScene,
+) -> None:
+    kept, absorbed = (scene.individual(code) for code in ("Bear 1", "Bear 2"))
+    _annotators_name_the_species(scene)
+    _answer_and_land(scene, scene.expert, absorbed)
+    _answer_and_land(scene, _second_expert(scene), kept)
+    # The restriction comes after both answers, since one answer alone would make the field Final
+    # and leave the second expert nothing to take.
+    keep_from_annotators(scene.world, FieldOfASequenceId(scene.review.field))
+    tied = _field(scene)[0]
+    acts = len(scene.world.outbox.appended)
+
+    scene.merge(kept, absorbed)
+    _land_since(scene, acts)
+
+    assert (tied, _field(scene)[0]) == (FieldState.OPEN.value, FieldState.FINAL.value)
 
 
 def test_a_merge_that_arrives_after_another_that_absorbed_the_same_code_counts_for_nothing(

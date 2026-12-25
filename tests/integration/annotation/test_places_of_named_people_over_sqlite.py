@@ -461,6 +461,14 @@ def test_a_person_who_may_not_see_a_field_that_a_discard_opens_is_refused(
             "UPDATE observation_field SET readers = ? WHERE id = ?",
             (FieldReaders.COORDINATORS_ONLY.value, str(batch.behaviours[0])),
         )
+        # The restriction asks three agreeing answers, so the discard of one opens the field. By
+        # default one is enough, and the field would stay Final (D-955).
+        connection.execute(
+            "INSERT INTO field_consensus_setting (id, agreeing_answers, consensus_rule,"
+            " observation_field) SELECT ?, 3, id, ? FROM consensus_rule"
+            " ORDER BY arrived_at DESC, arrived_record DESC LIMIT 1",
+            (str(uuid.uuid4()), str(batch.behaviours[0])),
+        )
 
     # The behaviour was Final, so it stopped nobody before the discard opened it (UC-07 E2).
     with pytest.raises(errors.PersonMayNotHoldBatch, match=str(batch.behaviours[0])):

@@ -298,7 +298,8 @@ class Scene:
         discard = str(uuid.uuid4())
         with self.world.by_hand() as rows:
             rows.execute(
-                "INSERT INTO discard (id, discarded_at, reason) VALUES (?, ?, ?)",
+                "INSERT INTO discard (id, discarded_at, reason, arrived_stamp)"
+                " VALUES (?1, ?2, ?3, ?2)",
                 (discard, "2030-01-07T09:00:00.000000+00:00", "a wrong camera clock"),
             )
             rows.execute(

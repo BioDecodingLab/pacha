@@ -886,8 +886,9 @@ def test_the_preview_lists_no_sequence_that_stays_open_because_of_a_changed_grou
     )
 
     # The easier target ends both fields, while the move to the unsure group leaves the species
-    # open. The sequence is not done now, so nothing about it changes.
-    assert (len(changed.becoming_final), len(moved.becoming_final)) == (2, 1)
+    # open, and the sex counts as Final only while its species is Final (D-865). The sequence is
+    # not done now, so nothing about it changes.
+    assert (len(changed.becoming_final), len(moved.becoming_final)) == (2, 0)
     assert moved.sequences_done_changing == ()
 
 

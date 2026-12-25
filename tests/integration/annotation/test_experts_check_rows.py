@@ -250,6 +250,28 @@ def test_a_restriction_that_arrives_takes_the_fields_final_sequences_out(tmp_pat
     assert drawn == [{SECOND, THIRD}]
 
 
+def test_a_restriction_that_makes_its_own_field_final_starts_no_check(tmp_path: Path) -> None:
+    with _founded(tmp_path) as pacha:
+        computer, records = pacha.computer, pacha.records
+        computer.land(records.settings(needed=2, size=5))
+        computer.make_final(records, FIRST, LIFE_STAGE)
+        sex = records.field_row(SECOND, computer.field(SEX))
+        computer.land(sex, records.answers(sex)[0])
+
+        # One agreeing answer makes the restricted sex Final (D-955), and a field that the check
+        # never asks brings no second Final sequence to it (UC-47 V6).
+        computer.land(
+            records.restriction(computer.field_columns(SEX), FieldReaders.COORDINATORS_ONLY)
+        )
+
+        checks = computer.checks()
+        ((state,),) = computer.world.rows(
+            "SELECT state FROM field_of_a_sequence WHERE sequence = ?", str(SECOND)
+        )
+
+    assert (state, checks) == ("Final", [])
+
+
 def test_a_lifted_restriction_brings_the_field_back_into_the_check(tmp_path: Path) -> None:
     with _founded(tmp_path) as pacha:
         computer, records = pacha.computer, pacha.records

@@ -9,11 +9,13 @@ Example: version 7 arrived with a notary stamp two seconds after this computer's
 version being set still comes after version 7, because the coordinator sets its values over it.
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 
 from pacha.annotation.consensus.calibrated import VersionArrival, Weights
 from pacha.annotation.consensus.judgement import RuleVersion, RuleVersions
 from pacha.annotation.consensus.taxa import Placement, SpeciesList
+from pacha.shared_kernel.identifiers import ObservationFieldId
 from pacha.shared_kernel.values import ArrivalKey
 
 
@@ -28,12 +30,15 @@ class ProposedVersion:
         arrival: The trusted time, with the highest record identifier, so the version follows
             every record that arrived at that instant (D-1091).
         placement: The species group in which the version being set places each species (A67).
+        agreeing_answers: The agreeing answers that the version sets on each restricted field it
+            names (A114, D-955). A field that it leaves out keeps the number in force.
     """
 
     version: RuleVersion
     weights: Weights
     arrival: ArrivalKey
     placement: Placement
+    agreeing_answers: Mapping[ObservationFieldId, int]
 
     def arriving_after(self, line: RuleVersions, species: SpeciesList | None) -> VersionArrival:
         """Place the version after every version and calibration that arrived.

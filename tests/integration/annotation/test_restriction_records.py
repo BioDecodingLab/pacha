@@ -11,14 +11,26 @@ from pathlib import Path
 
 import pytest
 
-from pacha.annotation.domain import AnswerBlanking, ObservationField
+from pacha.annotation.consensus.field_states import FieldStates
+from pacha.annotation.consensus.restricted import agreeing_answers_asked
+from pacha.annotation.defaults import FieldRole
+from pacha.annotation.domain import AnswerBlanking, FieldConsensusSetting, ObservationField
 from pacha.annotation.errors import DependentFieldsNotRestricted, RestrictionWarningNotConfirmed
 from pacha.annotation.field_reads import FieldReads
+from pacha.shared_kernel.dtos import RestrictedFieldAgreement
 from pacha.shared_kernel.enumerations import FieldReaders
 from pacha.shared_kernel.errors import InvalidInputError
 from pacha.shared_kernel.files import database_digest
-from pacha.shared_kernel.identifiers import ObservationFieldId, ObservationId, PersonId, RecordId
+from pacha.shared_kernel.identifiers import (
+    FieldOfASequenceId,
+    ObservationFieldId,
+    ObservationId,
+    PersonId,
+    RecordId,
+    RuleVersionNumber,
+)
 from pacha.shared_kernel.records import Record, Verdict, new_record_id
+from pacha.shared_kernel.values import ArrivalKey
 from tests.support.annotation_founding import founding_record
 from tests.support.annotation_records import replayed_digest
 from tests.support.clock import FakeClock
@@ -38,6 +50,7 @@ from tests.support.field_update_contract import (
     two_computers,
 )
 from tests.support.fields import COORDINATOR, EXPERT, FieldScene, draft, value_row
+from tests.support.rule_contract import bare_parameters, field_of
 
 _FOUNDING = founding_record(FakeClock())
 _ADMITTED = FieldReaders.COORDINATORS_EXPERTS_AND_SPECIALISTS
@@ -426,7 +439,7 @@ def test_the_deletion_of_a_restricted_field_takes_its_setting_with_it(tmp_path: 
         assert scene.world.rows("SELECT 1 FROM observation_field WHERE id = ?", str(field)) == []
 
 
-def test_a_setting_that_the_arrival_check_refuses_leaves_no_row(tmp_path: Path) -> None:
+def test_a_setting_that_the_arrival_check_refuses_sets_no_number(tmp_path: Path) -> None:
     with FieldScene.open(tmp_path) as scene:
         field = create_burrow(scene)
         restrict(scene.world.service, field)
@@ -436,7 +449,8 @@ def test_a_setting_that_the_arrival_check_refuses_leaves_no_row(tmp_path: Path) 
         scene.world.arrive(version)
         scene.world.arrive(setting, verdict=Verdict.NOT_COUNTED)
 
-        assert _setting_rows(scene, field) == []
+        # The restriction itself counts, so the field asks the one answer of the default (D-955).
+        assert (_setting_rows(scene, field), _asked(scene, field)) == ([], 1)
 
 
 def test_a_second_restriction_shows_only_the_setting_of_the_last_one(tmp_path: Path) -> None:
@@ -624,14 +638,305 @@ def test_the_rows_of_a_restriction_with_its_blanking_replay_to_the_same_file(
         assert replayed == database_digest(scene.world.own.connection)
 
 
+def test_a_restriction_replays_to_the_same_file_when_the_draw_takes_every_sequence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The draw reads the arrival that made the sequence Final (D-1085), so one draw more in the
+    # replay shows that a field was Final there before the agreeing answers arrived.
+    monkeypatch.setattr("pacha.annotation.consensus.review_queue.draw", lambda *_: 0.0)
+    with FieldScene.open(tmp_path / "live", founding=_FOUNDING) as scene:
+        field = create_burrow(scene)
+        answer_the_field(scene, field)
+        restrict(scene.world.service, field, blank=True)
+        scene.world.service.change_field_readers(COORDINATOR, field, _ADMITTED)
+        scene.world.arrive(*scene.acts_from())
+
+        arrived = [each.record for each in scene.world.history.arrivals.values()]
+        replayed = replayed_digest(tmp_path / "replay", arrived, live=scene.world)
+
+        assert replayed == database_digest(scene.world.own.connection)
+
+
+def test_the_agreeing_answers_of_a_restriction_count_from_the_arrival_of_their_record(
+    tmp_path: Path,
+) -> None:
+    with FieldScene.open(tmp_path, founding=_FOUNDING) as scene:
+        field = create_burrow(scene)
+        answer_the_field(scene, field)
+        scene.world.arrive(*scene.acts_from())
+        landed = len(scene.acts_from())
+        restrict(scene.world.service, field, blank=True)
+        version, setting = (
+            next(each for each in scene.acts_from()[landed:] if each.type == kind)
+            for kind in (ObservationField.record_type, FieldConsensusSetting.record_type)
+        )
+        waiting = _asked(scene, field)
+
+        scene.world.arrive(version)
+        before = (_asked(scene, field), _states(scene, field))
+        scene.world.arrive(setting)
+        after = (_asked(scene, field), _states(scene, field))
+
+    # One person answered: one agreeing answer is enough until the two that the act asks arrive.
+    assert (waiting, before, after) == (None, (1, ["Final"]), (2, ["Open"]))
+
+
+def test_a_restriction_that_does_not_count_leaves_the_vote_to_the_points(tmp_path: Path) -> None:
+    with FieldScene.open(tmp_path, founding=_FOUNDING) as scene:
+        field = create_burrow(scene)
+        answer_the_field(scene, field)
+        scene.world.arrive(*scene.acts_from())
+
+        scene.world.arrive(_restricted_version(scene, field, author=EXPERT))
+
+        assert (_asked(scene, field), _states(scene, field)) == (None, ["Open"])
+
+
+def test_a_version_that_lost_to_an_earlier_one_changes_no_vote(tmp_path: Path) -> None:
+    with FieldScene.open(tmp_path, founding=_FOUNDING) as scene:
+        field = create_burrow(scene)
+        scene.world.arrive(*scene.acts_from())
+        # Both versions replace the field's first one, and the first to arrive counts (D-580).
+        restricted = _restricted_version(scene, field, author=COORDINATOR)
+        open_to_all = _restricted_version(
+            scene, field, author=COORDINATOR, readers=FieldReaders.EVERY_MEMBER
+        )
+
+        scene.world.arrive(restricted, open_to_all)
+
+        assert _asked(scene, field) == 1
+
+
+def test_a_restriction_of_a_founding_field_moves_no_vote_while_it_waits(tmp_path: Path) -> None:
+    with FieldScene.open(tmp_path, founding=_FOUNDING) as scene:
+        # No other field depends on «Qué hace», so the restriction needs none beside it.
+        field = field_of(_FOUNDING, FieldRole.BEHAVIOUR)
+        restrict(scene.world.service, field)
+
+        waiting = _asked(scene, field)
+        scene.world.arrive(*scene.acts_from())
+
+        assert (waiting, _asked(scene, field)) == (None, 2)
+
+
+def test_the_newest_version_of_the_rule_gives_the_agreeing_answers(tmp_path: Path) -> None:
+    with FieldScene.open(tmp_path, founding=_FOUNDING) as scene:
+        field = create_burrow(scene)
+        restrict(scene.world.service, field)
+        scene.world.arrive(*scene.acts_from())
+        newer = str(uuid.uuid4())
+        with scene.world.own.transaction() as connection:
+            rule = connection.execute("SELECT * FROM consensus_rule")
+            columns = [each[0] for each in rule.description]
+            row = dict(zip(columns, rule.fetchone(), strict=True))
+            row |= {"id": newer, "arrived_at": "2099-01-01T00:00:00+00:00"}
+            marks = ", ".join("?" * len(columns))
+            connection.execute(
+                f"INSERT INTO consensus_rule VALUES ({marks})",  # noqa: S608  # Only question marks.
+                tuple(row.values()),
+            )
+            connection.execute(
+                "INSERT INTO field_consensus_setting"
+                " (id, agreeing_answers, consensus_rule, observation_field) VALUES (?, 3, ?, ?)",
+                (str(uuid.uuid4()), newer, str(field)),
+            )
+
+        assert _asked(scene, field) == 3
+
+
+def test_the_number_set_last_holds_after_a_version_that_kept_an_earlier_one(
+    tmp_path: Path,
+) -> None:
+    with FieldScene.open(tmp_path / "live", founding=_FOUNDING) as scene:
+        field = create_burrow(scene)
+        answer_the_field(scene, field)
+        scene.world.service.restrict_observation_field(
+            COORDINATOR, field, _ONLY, 2, blank_answers=False, warning_confirmed=True
+        )
+        scene.world.service.update_consensus_rule(
+            COORDINATOR,
+            RuleVersionNumber(1),
+            bare_parameters(
+                restricted_field_agreements=(
+                    RestrictedFieldAgreement(field=field, agreeing_answers=2),
+                )
+            ),
+        )
+        scene.world.service.lift_field_restriction(COORDINATOR, field)
+        scene.world.arrive(*scene.acts_from())
+        landed = len(scene.acts_from())
+        scene.world.service.restrict_observation_field(
+            COORDINATOR, field, _ONLY, 3, blank_answers=False, warning_confirmed=True
+        )
+        version, setting = scene.acts_from()[landed:]
+
+        scene.world.arrive(version)
+        before = (_asked(scene, field), _states(scene, field))
+        scene.world.arrive(setting)
+        after = (_asked(scene, field), _states(scene, field))
+
+        # The earlier number holds on every computer, the author's too, until the setting that
+        # replaces it arrives. The author's file then equals the one that the records give.
+        assert (before, after) == ((2, ["Open"]), (3, ["Open"]))
+        arrived = [each.record for each in scene.world.history.arrivals.values()]
+        replayed = replayed_digest(tmp_path / "replay", arrived, live=scene.world)
+        assert replayed == database_digest(scene.world.own.connection)
+
+
+def test_the_number_of_a_restriction_that_lost_to_an_earlier_one_never_rules(
+    tmp_path: Path,
+) -> None:
+    with two_computers(tmp_path, _FOUNDING) as (first, second):
+        field = create_burrow(first)
+        created = first.acts_from()
+        first.world.arrive(*created)
+        second.world.arrive(*created)
+        restrict(first.world.service, field)
+        second.world.service.restrict_observation_field(
+            COORDINATOR, field, _ONLY, 3, blank_answers=False, warning_confirmed=True
+        )
+
+        # Both versions replace the field's first one, and the first to arrive counts (D-580).
+        first.world.arrive(*first.acts_from()[len(created) :], *second.acts_from())
+
+        assert _asked(first, field) == 2
+
+
+def test_a_new_version_gives_no_number_to_a_field_whose_restriction_was_lifted(
+    tmp_path: Path,
+) -> None:
+    with FieldScene.open(tmp_path, founding=_FOUNDING) as scene:
+        field = create_burrow(scene)
+        restrict(scene.world.service, field)
+        scene.world.service.lift_field_restriction(COORDINATOR, field)
+        scene.world.service.update_consensus_rule(
+            COORDINATOR, RuleVersionNumber(1), bare_parameters()
+        )
+
+        scene.world.arrive(*scene.acts_from())
+
+        assert _setting_rows(scene, field) == []
+
+
+def test_a_new_version_takes_over_the_number_of_a_restricted_field_that_it_leaves_out(
+    tmp_path: Path,
+) -> None:
+    with FieldScene.open(tmp_path, founding=_FOUNDING) as scene:
+        field = create_burrow(scene)
+        restrict(scene.world.service, field)
+        scene.world.service.update_consensus_rule(
+            COORDINATOR, RuleVersionNumber(1), bare_parameters()
+        )
+
+        scene.world.arrive(*scene.acts_from())
+
+        assert (str(scene.rule_in_force()), 2) in _setting_rows(scene, field)
+
+
+def test_a_restriction_that_waits_gives_no_number_to_a_version_from_another_computer(
+    tmp_path: Path,
+) -> None:
+    with FieldScene.open(tmp_path, founding=_FOUNDING) as scene:
+        field = create_burrow(scene)
+        restrict(scene.world.service, field)
+        scene.world.service.lift_field_restriction(COORDINATOR, field)
+        scene.world.arrive(*scene.acts_from())
+        with scene.world.outbox.held() as version:
+            scene.world.service.update_consensus_rule(
+                COORDINATOR, RuleVersionNumber(1), bare_parameters()
+            )
+        scene.world.service.restrict_observation_field(
+            COORDINATOR, field, _ONLY, 3, blank_answers=False, warning_confirmed=False
+        )
+
+        scene.world.arrive(*version)  # pylint: disable=not-an-iterable  # held() yields a list.
+
+        # The other computers hold no restriction now, so the version gives the field no number.
+        # Only the row of her own waiting restriction stays here (D-370, D-1091).
+        assert [number for _rule, number in _setting_rows(scene, field)] == [3]
+
+
+def test_each_restricted_field_asks_its_own_number_of_agreeing_answers(tmp_path: Path) -> None:
+    with FieldScene.open(tmp_path, founding=_FOUNDING) as scene:
+        burrow = create_burrow(scene)
+        other = scene.create(draft("Otro campo", values=(value_row("Uno"),)))
+        for field, agreeing in ((burrow, 2), (other, 3)):
+            scene.world.service.restrict_observation_field(
+                COORDINATOR, field, _ONLY, agreeing, blank_answers=False, warning_confirmed=False
+            )
+
+        scene.world.arrive(*scene.acts_from())
+
+        assert (_asked(scene, burrow), _asked(scene, other)) == (2, 3)
+
+
+def test_a_past_reading_keeps_the_restriction_that_ruled_at_its_instant(tmp_path: Path) -> None:
+    with FieldScene.open(tmp_path, founding=_FOUNDING) as scene:
+        field = create_burrow(scene)
+        answer_the_field(scene, field)
+        restricted = _restrict_to(scene, field, 1)
+        scene.world.service.lift_field_restriction(COORDINATOR, field)
+        scene.world.arrive(*scene.last_act())
+        lifted = _arrival_of(scene, scene.last_act()[0])
+        restricted_again = _restrict_to(scene, field, 3)
+        ((row,),) = scene.world.rows(
+            "SELECT id FROM field_of_a_sequence WHERE field = ?", str(field)
+        )
+
+        states = FieldStates(scene.world.own.connection)
+        judged = [
+            states.judged_before(FieldOfASequenceId(uuid.UUID(str(row))), instant)
+            for instant in (restricted, lifted, restricted_again)
+        ]
+
+        # One annotator answered, which is enough only while the field asks one agreeing answer.
+        assert [each.state.value for each in judged if each is not None] == [
+            "Open",
+            "Final",
+            "Open",
+        ]
+        assert _states(scene, field) == ["Open"]
+
+
+def _restrict_to(scene: FieldScene, field: ObservationFieldId, agreeing: int) -> ArrivalKey:
+    """Restrict the field, let the act arrive, and give the arrival of the field's version."""
+    scene.world.service.restrict_observation_field(
+        COORDINATOR, field, _ONLY, agreeing, blank_answers=False, warning_confirmed=True
+    )
+    scene.world.arrive(*scene.last_act())
+    return _arrival_of(scene, scene.last_act()[0])
+
+
+def _arrival_of(scene: FieldScene, record: Record) -> ArrivalKey:
+    (found,) = (key for key in scene.world.history.arrivals if key.record == record.identifier)
+    return found
+
+
+def _asked(scene: FieldScene, field: ObservationFieldId) -> int | None:
+    return agreeing_answers_asked(scene.world.own.connection, field)
+
+
+def _states(scene: FieldScene, field: ObservationFieldId) -> list[str]:
+    return [
+        str(state)
+        for (state,) in scene.world.rows(
+            "SELECT state FROM field_of_a_sequence WHERE field = ?", str(field)
+        )
+    ]
+
+
 def _restricted_version(
-    scene: FieldScene, field: ObservationFieldId, *, author: PersonId
+    scene: FieldScene,
+    field: ObservationFieldId,
+    *,
+    author: PersonId,
+    readers: FieldReaders = _ONLY,
 ) -> Record:
     return scene.later_version(
         field,
         at=scene.world.clock.now(),
         becoming=lambda each: ObservationField.change_readers(
-            each, _ONLY, made_at=scene.world.clock.now()
+            each, readers, made_at=scene.world.clock.now()
         ),
         author=author,
     )

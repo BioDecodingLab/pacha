@@ -21,6 +21,7 @@ from pacha.shared_kernel.identifiers import (
     MediaId,
     PersonId,
     SequenceId,
+    SpeciesId,
     StationId,
     TrackId,
 )
@@ -149,7 +150,7 @@ def answered(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One answ
         connection.execute(
             "INSERT INTO answer (id, answer_kind, flagged, time_estimated, counted,"
             " accepted_proposal, locked, not_blind, blanked, state, classified_by, picked_views,"
-            " accepted_from) VALUES (?, 'Animal', 0, 0, ?, 0, 0, 0, 0, 'Current', ?, '[]', '[]')",
+            " accepted_from) VALUES (?, 'value', 0, 0, ?, 0, 0, 0, 0, 'Current', ?, '[]', '[]')",
             (answer, int(counted), str(uuid.uuid4())),
         )
     return seen
@@ -218,3 +219,51 @@ def _field(
             (field, state.value, SEEDED_ARRIVAL, str(sequence), observation_field, str(track)),
         )
     return field
+
+
+def correct_species(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One answer has these parts.
+    world: PartitionWorld,
+    sequence: SequenceId,
+    *,
+    assignment: str | None = None,
+    counted: bool = True,
+    arrived: bool = True,
+    named: SpeciesId | None = None,
+) -> None:
+    """Reopen the one Final field of the file with an answer, as an expert's correction does.
+
+    A correction is an answer that no assignment holds, that counts and that has arrived (D-865).
+
+    Args:
+        world: The wired module, whose one Final field is an animal's species.
+        sequence: The sequence of that animal.
+        assignment: The assignment that holds the answer, which then is no correction.
+        counted: Whether the answer counts.
+        arrived: Whether its record arrived.
+        named: The species that the answer names; another one than the field held when None.
+    """
+    answer = str(uuid.uuid4())
+    with world.own.transaction() as connection:
+        ((row,),) = connection.execute(
+            "SELECT field_of_a_sequence FROM field_of_a_sequence_final_values"
+        ).fetchall()
+        connection.execute("DELETE FROM field_of_a_sequence_final_values")
+        connection.execute(
+            "UPDATE field_of_a_sequence SET state = ? WHERE id = ?", (FieldState.OPEN.value, row)
+        )
+        write_observation(connection, answer, at=SEEN_AT, sequence=sequence, row=row)
+        connection.execute(
+            "UPDATE observation SET arrived_at = ? WHERE id = ?",
+            (SEEN_AT.isoformat() if arrived else None, answer),
+        )
+        connection.execute(
+            "INSERT INTO answer (id, answer_kind, flagged, time_estimated, counted,"
+            " accepted_proposal, locked, not_blind, blanked, state, classified_by, picked_views,"
+            " accepted_from, assignment)"
+            " VALUES (?, 'value', 0, 0, ?, 0, 0, 0, 0, 'Current', ?, '[]', '[]', ?)",
+            (answer, counted, str(uuid.uuid4()), assignment),
+        )
+        connection.execute(
+            "INSERT INTO observation_values (observation, field_value) VALUES (?, ?)",
+            (answer, str(named or uuid.uuid4())),
+        )

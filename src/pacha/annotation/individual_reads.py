@@ -15,6 +15,7 @@ from typing import Final
 
 from pacha.annotation import domain
 from pacha.annotation.consensus.experts import ExpertsInForce
+from pacha.annotation.consensus.named_species import NAMES_ANOTHER_SPECIES
 from pacha.annotation.undone_merges import FieldAhead, fields_ahead
 from pacha.shared_kernel.enumerations import (
     AnswerState,
@@ -72,10 +73,12 @@ _HELD_IDS: Final = (
 # and nobody is asked the fields of a track that a join or a give ended (UC-02 V7.4).
 _NAMING_FIELDS: Final = (
     HELD_BY_MERGES  # noqa: S608  # nosec B608  # The joined parts are module constants.
-    + " SELECT o.sequence, f.id, f.state FROM observation o"
+    + " SELECT o.sequence,"  # noqa: S608  # nosec B608  # The joined parts are module constants.
+    " f.id, f.state FROM observation o"
     " JOIN answer a ON a.id = o.id"
     " JOIN field_of_a_sequence f ON f.id = o.field_of_a_sequence"
     " WHERE o.named_individual IN (SELECT id FROM held) AND a.counted = 1"
+    f" AND NOT {NAMES_ANOTHER_SPECIES}"
     " AND f.track NOT IN (SELECT removed FROM removal_record)"
 )
 

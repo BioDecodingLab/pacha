@@ -22,6 +22,7 @@ from typing import Any, Final
 
 from pydantic import BaseModel, ConfigDict, JsonValue, TypeAdapter, ValidationError
 
+from pacha.annotation.consensus.restricted import agreeing_answers_set, readers_in_force
 from pacha.annotation.consensus.rule import MILLIONTHS
 from pacha.annotation.defaults import RULE_PARAMETERS, RuleValues
 from pacha.annotation.domain import ConsensusRule, RuleSettings
@@ -32,7 +33,7 @@ from pacha.shared_kernel.dtos import (
     RestrictedFieldAgreement,
     SpeciesThreat,
 )
-from pacha.shared_kernel.enumerations import TaxonRank, ThreatCategory
+from pacha.shared_kernel.enumerations import FieldReaders, TaxonRank, ThreatCategory
 from pacha.shared_kernel.errors import InvalidInputError
 from pacha.shared_kernel.files import OwnFile, to_column
 from pacha.shared_kernel.identifiers import (
@@ -438,12 +439,44 @@ class _SettingRows:
         Args:
             replaced: The identifier of the version replaced.
         """
-        for kind, left_out, insert in _CARRIED:
-            for row in self._connection.execute(
-                left_out, (replaced, str(self._version))
-            ).fetchall():
+        for row in self._connection.execute(
+            _RANGES_LEFT_OUT, (replaced, str(self._version))
+        ).fetchall():
+            self._connection.execute(
+                "INSERT OR REPLACE INTO number_field_setting"
+                " (id, consensus_rule, number_field, range, tolerance) VALUES (?, ?, ?, ?, ?)",
+                (
+                    self._row("number field setting", uuid.UUID(str(row[0]))),
+                    str(self._version),
+                    *row,
+                ),
+            )
+        self._carry_agreeing_answers(replaced)
+
+    def _carry_agreeing_answers(self, replaced: str) -> None:
+        # The number passes on from the records that arrived, since the version replaced may also
+        # hold the row of a restriction that waits on its author's computer alone (D-370, D-1091).
+        # A lifted restriction passes its number on only where a version of the rule set it too.
+        for (found,) in self._connection.execute(
+            _FIELDS_WITHOUT_AGREEING, (str(self._version),)
+        ).fetchall():
+            field = ObservationFieldId(uuid.UUID(str(found)))
+            number = agreeing_answers_set(self._connection, field)
+            restricted = readers_in_force(self._connection, field) is not FieldReaders.EVERY_MEMBER
+            of_the_rule = self._connection.execute(
+                _AGREEING_OF_THE_VERSION, (replaced, str(field))
+            ).fetchone()
+            if number is not None and (restricted or of_the_rule is not None):
                 self._connection.execute(
-                    insert, (self._row(kind, uuid.UUID(str(row[0]))), str(self._version), *row)
+                    "INSERT OR REPLACE INTO field_consensus_setting"
+                    " (id, consensus_rule, observation_field, agreeing_answers)"
+                    " VALUES (?, ?, ?, ?)",
+                    (
+                        self._row("field consensus setting", field),
+                        str(self._version),
+                        str(field),
+                        number,
+                    ),
                 )
 
     def _row(self, kind: str, item: uuid.UUID) -> str:
@@ -452,33 +485,25 @@ class _SettingRows:
         return str(uuid.uuid5(self._version, f"annotation: {kind}: {item}"))
 
 
-# The settings that pass from one version to the next when the new version leaves their item
-# out: the kind that derives the row's identifier, the rows left out and the copy's statement.
-_CARRIED: Final = (
-    (
-        "number field setting",
-        (
-            "SELECT number_field, range, tolerance FROM number_field_setting"
-            " WHERE consensus_rule = ? AND number_field NOT IN"
-            " (SELECT number_field FROM number_field_setting WHERE consensus_rule = ?)"
-        ),
-        (
-            "INSERT OR REPLACE INTO number_field_setting"
-            " (id, consensus_rule, number_field, range, tolerance) VALUES (?, ?, ?, ?, ?)"
-        ),
-    ),
-    (
-        "field consensus setting",
-        (
-            "SELECT observation_field, agreeing_answers FROM field_consensus_setting"
-            " WHERE consensus_rule = ? AND observation_field NOT IN"
-            " (SELECT observation_field FROM field_consensus_setting WHERE consensus_rule = ?)"
-        ),
-        (
-            "INSERT OR REPLACE INTO field_consensus_setting"
-            " (id, consensus_rule, observation_field, agreeing_answers) VALUES (?, ?, ?, ?)"
-        ),
-    ),
+# The ranges of the version replaced whose number field the new version leaves out.
+_RANGES_LEFT_OUT: Final = (
+    "SELECT number_field, range, tolerance FROM number_field_setting"
+    " WHERE consensus_rule = ? AND number_field NOT IN"
+    " (SELECT number_field FROM number_field_setting WHERE consensus_rule = ?)"
+)
+# The fields to which a version gives no number of agreeing answers of its own.
+_FIELDS_WITHOUT_AGREEING: Final = (
+    "SELECT f.id FROM observation_field f JOIN consensus_rule r ON r.organisation = f.organisation"
+    " WHERE r.id = ?1 AND f.id NOT IN"
+    " (SELECT observation_field FROM field_consensus_setting WHERE consensus_rule = ?1)"
+    " ORDER BY f.id"
+)
+# The number that a version of the rule gave a field, apart from the row of a restriction, which
+# carries the identifier of its setting's record.
+_AGREEING_OF_THE_VERSION: Final = (
+    "SELECT 1 FROM field_consensus_setting s WHERE s.consensus_rule = ?"
+    " AND s.observation_field = ?"
+    " AND NOT EXISTS (SELECT 1 FROM field_version w WHERE w.entity = s.id)"
 )
 
 

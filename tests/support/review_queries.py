@@ -277,14 +277,16 @@ class ReviewQueue:  # pylint: disable=too-many-instance-attributes  # One scene 
             person: Whose answers.
         """
         answers = self.world.rows("SELECT id FROM answer WHERE classified_by = ?", str(person))
+        discard = str(uuid.uuid4())
         with self.world.own.transaction() as connection:
             connection.execute(
-                "INSERT INTO discard (id, discarded_at, reason) VALUES ('discard', ?, ?)",
-                ("2030-01-08T09:30:00.000000+00:00", "the card was mislabelled"),
+                "INSERT INTO discard (id, discarded_at, reason, arrived_stamp)"
+                " VALUES (?1, ?2, ?3, ?2)",
+                (discard, "2030-01-08T09:30:00.000000+00:00", "the card was mislabelled"),
             )
             connection.executemany(
-                "INSERT INTO discard_discarded_answers (discard, answer) VALUES ('discard', ?)",
-                [(str(each[0]),) for each in answers],
+                "INSERT INTO discard_discarded_answers (discard, answer) VALUES (?, ?)",
+                [(discard, str(each[0])) for each in answers],
             )
 
     def lock_answer(self, member: PersonId | None = None) -> None:

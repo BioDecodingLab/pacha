@@ -1,39 +1,47 @@
-"""The scenario binding of UC-18, Correct a final record, for the flow whose operations have bodies.
+"""The scenario binding of UC-18, Correct a final record.
 
 Flow E1 asks where an expert's answer on a field that is not Final belongs: a field that waits in
 the review queue points to a review batch, and a field that nobody answered points to Annotate
 sequence. Both steps call ``get_answer_place`` and change nothing. Flow E4 reads the photos that the
-expert's computer lacks and fetches them again, and its steps live in ``uc_18_media``. Every other
-flow reports pending, with its reason, until the task that builds its operations binds its steps.
+expert's computer lacks and fetches them again, and its steps live in ``uc_18_media``. The other
+flows correct a Final field over the scene of ``uc_18_flows``, and the main flow, V4, V5 and E7
+have steps of their own beside it.
 """
 
 import re
+import uuid
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, NoReturn, Self
 
-import pytest
-
 from pacha.shared_kernel.enumerations import AnswerPlace
-from pacha.shared_kernel.identifiers import FieldOfASequenceId
-from tests.acceptance.steps.scenario import PENDING, Keyword, Step
+from pacha.shared_kernel.identifiers import FieldOfASequenceId, OrganisationId
+from tests.acceptance.steps.scenario import Keyword, Step
+from tests.scenario_bindings.annotation.uc_18_computers import Beside
+from tests.scenario_bindings.annotation.uc_18_damaged import DamagedPhotoSteps
+from tests.scenario_bindings.annotation.uc_18_flows import CorrectionScene
+from tests.scenario_bindings.annotation.uc_18_main import MainFlowSteps
 from tests.scenario_bindings.annotation.uc_18_media import MissingMediaFlow
+from tests.scenario_bindings.annotation.uc_18_restricted import RestrictedFieldSteps
+from tests.scenario_bindings.annotation.uc_18_species import SpeciesCorrectionSteps
 from tests.support.annotation import PartitionWorld
+from tests.support.consensus import FakeExperts
+from tests.support.exchange_world import Computer, world_in
+from tests.support.founding import DETAILS, PLACE, access, founding_world
+from tests.support.media_beside import MediaBeside
 from tests.support.media_world import MediaWorld
+from tests.support.notice_audience import FakeKeptActs
+from tests.support.people import founder_of
+from tests.support.people_beside import PeopleBeside
 from tests.support.review_queries import ReviewQueue
-from tests.support.scenario_worlds import digest_of, unknown_step
+from tests.support.scenario_worlds import ShellBeside, digest_of, unknown_step
 
-_MINE: Final = frozenset({"E1"})
-"""The flows whose steps this binding performs; binding another flow's steps adds it here."""
-_WAITING: Final = {
-    "main": (
-        "showing the sequence after the correction calls get_sequence_listing, which has no body"
-        " yet (task Q-A12, #206)"
-    ),
-}
-_STEPS_WAIT: Final = "its steps wait for the task that builds the rest of UC-18's operations"
+_SCENE_FLOWS: Final = frozenset(
+    {"main", "V1", "V2", "V3", "V4", "V5", "V6", "V7", "V8", "E2", "E3", "E5", "E6", "E7"}
+)
+"""The flows that correct a field over ``uc_18_flows``."""
 _SEX_WAITS: Final = re.compile(
     r"two answers disagree on the sex of a puma from the station \"ST07\", so the sex waits in"
     r" the review queue"
@@ -56,8 +64,17 @@ _PLACES: Final = {
 }
 
 
+FlowSteps = (
+    CorrectionScene
+    | DamagedPhotoSteps
+    | MainFlowSteps
+    | RestrictedFieldSteps
+    | SpeciesCorrectionSteps
+)
+
+
 @dataclass
-class CorrectionWorld:
+class CorrectionWorld:  # pylint: disable=too-many-instance-attributes  # The steps of a scenario share these parts.
     """An expert's review batch whose first field waits in the queue and whose second does not.
 
     Attributes:
@@ -73,6 +90,11 @@ class CorrectionWorld:
     before: bytes = b""
     open_media: Callable[[], MediaWorld] | None = None
     missing: MissingMediaFlow | None = None
+    scene: CorrectionScene | None = None
+    open_beside: Callable[[CorrectionScene], MediaBeside] | None = None
+    damaged: DamagedPhotoSteps | None = None
+    species: SpeciesCorrectionSteps | None = None
+    main: MainFlowSteps | None = None
 
     @classmethod
     @contextmanager
@@ -85,12 +107,38 @@ class CorrectionWorld:
         Yields:
             The world.
         """
-        with ExitStack() as stack, PartitionWorld.open(folder / "annotation") as world:
+        experts = FakeExperts(organisation=OrganisationId(uuid.UUID(int=3)))
+        kept = FakeKeptActs()
+        with (
+            ExitStack() as stack,
+            PartitionWorld.open(folder / "annotation", experts=experts) as world,
+            ShellBeside.beside(world, folder / "shell", kept=kept) as shell,
+        ):
 
             def open_media() -> MediaWorld:
                 return stack.enter_context(MediaWorld.open(folder / "media"))
 
-            yield cls(ReviewQueue.take(world), open_media=open_media)
+            def open_computer() -> PeopleBeside:
+                (folder / "sync").mkdir()
+                sync = stack.enter_context(founding_world(folder / "sync", locale="es_EC"))
+                sync.service.found_organisation(access(), PLACE, DETAILS)
+                return PeopleBeside.over(sync, world, founder_of(sync))
+
+            def open_exchange() -> Computer:
+                (folder / "exchange").mkdir()
+                return stack.enter_context(world_in(folder / "exchange")).computer("nadia")
+
+            def open_beside(scene: CorrectionScene) -> MediaBeside:
+                (folder / "beside").mkdir()
+                return MediaBeside.open(
+                    world, folder / "beside", stack, coordinator=scene.people["Nadia"]
+                )
+
+            queue = ReviewQueue.take(world)
+            scene = CorrectionScene(
+                queue, experts, shell, Beside(open_computer, open_exchange, kept)
+            )
+            yield cls(queue, open_media=open_media, scene=scene, open_beside=open_beside)
 
     @property
     def world(self) -> PartitionWorld:
@@ -105,9 +153,12 @@ class CorrectionWorld:
         """
         if step.text in _BACKGROUND:
             return
+        if step.flow in _SCENE_FLOWS:
+            act = self._known(step, self._steps_of(step.flow).given_step(step.text))
+            act()
+            return
         if step.flow == "E4" and self._missing().run(Keyword.GIVEN, step):
             return
-        _refuse_other_flows(step)
         if _SEX_WAITS.fullmatch(step.text):
             return  # The first field waits in the review queue, as the review queue's scene has it.
         if step.text == _NOBODY_ANSWERED:
@@ -126,9 +177,12 @@ class CorrectionWorld:
         Args:
             step: The step to perform.
         """
+        if step.flow in _SCENE_FLOWS:
+            act = self._known(step, self._steps_of(step.flow).when_step(step.text))
+            act()
+            return
         if step.flow == "E4" and self._missing().run(Keyword.WHEN, step):
             return
-        _refuse_other_flows(step)
         if (asks := _ASKS.fullmatch(step.text)) is None:
             self._unknown(step)
         fields = self.queue.scene.fields
@@ -149,15 +203,34 @@ class CorrectionWorld:
         Returns:
             True when it holds.
         """
+        if step.flow in _SCENE_FLOWS:
+            read = self._known(step, self._steps_of(step.flow).then_step(step.text))
+            return read()
         if step.flow == "E4" and self._missing().run(Keyword.THEN, step):
             return True
-        _refuse_other_flows(step)
         if step.text in _PLACES:
             return self._place() is _PLACES[step.text]
         if step.text == "PACHA changes nothing":
             self._place()
             return self.snapshot() == self.before
         return self._unknown(step)
+
+    def _steps_of(self, flow: str) -> "FlowSteps":
+        assert self.scene is not None, "the world was opened with a scene"
+        if flow == "main":
+            self.main = self.main or MainFlowSteps(self.scene)
+            return self.main
+        if flow == "V4":
+            self.species = self.species or SpeciesCorrectionSteps(self.scene)
+            return self.species
+        if flow == "V5":
+            return RestrictedFieldSteps(self.scene)
+        if flow != "E7":
+            return self.scene
+        if self.damaged is None:
+            assert self.open_beside is not None, "the world was opened with Media's opener"
+            self.damaged = DamagedPhotoSteps(self.scene, self.open_beside)
+        return self.damaged
 
     def _missing(self) -> MissingMediaFlow:
         if self.missing is None:
@@ -171,18 +244,14 @@ class CorrectionWorld:
         media = b"" if self.missing is None else self.missing.snapshot()
         return digest_of(self.world) + media
 
+    def _known[Found](self, step: Step, found: Found | None) -> Found:
+        # A flow's steps give None for a text that they do not know.
+        if found is None:
+            self._unknown(step)
+        return found
+
     def _unknown(self, step: Step) -> NoReturn:
         unknown_step("UC-18", step)
-
-
-def _refuse_other_flows(step: Step) -> None:
-    """Report a flow pending, with its reason, unless this binding performs its steps.
-
-    Raises:
-        pytest.skip.Exception: The flow is not one of this binding's.
-    """
-    if step.flow not in _MINE:
-        pytest.skip(f"{PENDING} UC-18 flow {step.flow}: {_WAITING.get(step.flow, _STEPS_WAIT)}")
 
 
 open_world = CorrectionWorld.open

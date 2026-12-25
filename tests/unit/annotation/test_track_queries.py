@@ -858,7 +858,8 @@ def test_a_discarded_answer_on_the_species_decides_no_individual_to_pick(tmp_pat
         )
         with scene.world.own.transaction() as connection:
             connection.execute(
-                "INSERT INTO discard (id, discarded_at, reason) VALUES ('discard', ?, ?)",
+                "INSERT INTO discard (id, discarded_at, reason, arrived_stamp)"
+                " VALUES ('discard', ?1, ?2, ?1)",
                 ("2030-01-08T09:30:00.000000+00:00", "the card was mislabelled"),
             )
             connection.executemany(

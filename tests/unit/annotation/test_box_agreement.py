@@ -502,7 +502,8 @@ def test_the_report_scores_the_boxes_that_people_placed_in_a_blind_batch(  # pyl
                 "UPDATE answer SET counted = 0 WHERE id = ?", (observations[(1, extra[0])],)
             )
             connection.execute(
-                "INSERT INTO discard (id, discarded_at, reason) VALUES ('d', ?, 'wrong boxes')",
+                "INSERT INTO discard (id, discarded_at, reason, arrived_stamp)"
+                " VALUES ('d', ?1, 'wrong boxes', ?1)",
                 ("2030-01-08T00:00:00.000000+00:00",),
             )
             connection.execute(

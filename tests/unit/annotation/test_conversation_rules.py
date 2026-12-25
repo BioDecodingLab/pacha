@@ -79,6 +79,7 @@ def _holders(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One argu
         flaggers=flaggers,
         final_flaggers=final_flaggers,
         locked_by=frozenset(),
+        closed_answerers=frozenset(),
         readers=readers,
         review_holds=tuple((each, holding) for each in sorted(review_holders)),
     )
