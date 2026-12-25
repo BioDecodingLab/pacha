@@ -2,7 +2,8 @@
 
 ``plan_import`` leaves out swaps, relocations and the entries that no placement opens, so the
 preview builds those deployments itself and marks each with its doubt and proposed fix, over the
-register's real SQLite file (D-652).
+register's real SQLite file (D-652). A recorded deployment also gets a doubt for each stretch
+whose times Media cannot rebuild, which a fake of Media gives (D-981).
 """
 
 import dataclasses
@@ -14,8 +15,15 @@ from pathlib import Path
 from pacha.field_register.import_views import planned_visit_id
 from pacha.field_register.imports import plan_import
 from pacha.field_register.rules import EARTH_RADIUS_KM
-from pacha.field_register.tables import DeploymentRow
-from pacha.shared_kernel.dtos import BuiltDeployment, ImportDoubt, Position
+from pacha.field_register.tables import DeploymentRow, VisitRow
+from pacha.shared_kernel.dtos import (
+    BuiltDeployment,
+    DoubtResolution,
+    ImportConfirmation,
+    ImportDoubt,
+    Period,
+    Position,
+)
 from pacha.shared_kernel.enumerations import DoubtKind, VisitAction
 from pacha.shared_kernel.identifiers import DeploymentId, StationId, VisitId
 from tests.contract_bindings.field_register.epicollect import (
@@ -208,3 +216,98 @@ def test_a_continuation_on_a_later_day_keeps_the_recorded_start_and_station(
         assert [(g.station, g.proposed_new) for g in preview.stations] == [
             (StationId(uuid.UUID(running.station)), False)
         ]
+
+
+def _continued_deployment(world: RegisterWorld) -> DeploymentId:
+    """Register CAM 301's placement at ST41, then leave the project with a later revision."""
+    connected(world)
+    placed = visit_entry(1, VisitAction.PLACEMENT, typed_time(2026, 3, 2, 9, 0))
+    world.epicollect.add(placed)
+    world.service.confirm_import(COORDINATOR, confirm_all(world, frozenset()))
+    (running,) = world.rows(DeploymentRow)
+    del world.epicollect.entries[placed.id]
+    _at(world, 90, VisitAction.REVISION, typed_time(2026, 3, 25, 9, 0))
+    return DeploymentId(uuid.UUID(running.id))
+
+
+def test_each_stretch_of_a_continued_deployment_gets_its_doubt_with_days_and_nights(
+    tmp_path: Path,
+) -> None:
+    # Media holds two stretches of CAM 301's recorded deployment: 18 nights from 4 to 22 March
+    # and one night from 24 to 25 March (UC-13 V9.2, E14.1, D-981).
+    with RegisterWorld.open(tmp_path) as world:
+        running = _continued_deployment(world)
+        world.times.spans[running] = [
+            Period(start=dt.date(2026, 3, 4), end=dt.date(2026, 3, 22)),
+            Period(start=dt.date(2026, 3, 24), end=dt.date(2026, 3, 25)),
+        ]
+        (shown,) = _shown(world)
+        listed = world.service.list_import_doubts(COORDINATOR, request(frozenset()))
+        assert [(d.reason, d.proposed_fix) for d in shown.doubts] == [
+            (
+                (
+                    "No se pudieron reconstruir las horas entre el 4 mar 2026 y el 22 mar 2026: "
+                    "18 noches."
+                ),
+                "Dejar esas 18 noches fuera del esfuerzo, con la marca «hora no recuperable».",
+            ),
+            (
+                (
+                    "No se pudieron reconstruir las horas entre el 24 mar 2026 y el 25 mar 2026: "
+                    "1 noche."
+                ),
+                "Dejar esa noche fuera del esfuerzo, con la marca «hora no recuperable».",
+            ),
+        ]
+        marked = (DoubtKind.UNRECOVERABLE_TIMES, running, None)
+        assert [(d.kind, d.built_deployment, d.visit) for d in shown.doubts] == [marked, marked]
+        # A resolution names its doubt, so two stretches need two identifiers.
+        assert len({d.doubt for d in shown.doubts}) == 2
+        assert listed == list(shown.doubts)
+
+
+def test_a_continued_deployment_without_a_stretch_carries_no_doubt_of_times(
+    tmp_path: Path,
+) -> None:
+    with RegisterWorld.open(tmp_path) as world:
+        _continued_deployment(world)
+        (shown,) = _shown(world)
+        assert shown.doubts == ()
+
+
+def test_a_deployment_that_the_import_builds_anew_carries_no_doubt_of_times(
+    tmp_path: Path,
+) -> None:
+    # A new deployment holds no media yet, so the preview asks Media nothing about it, even
+    # though the fake would answer for its identifier.
+    with RegisterWorld.open(tmp_path) as world:
+        connected(world)
+        _at(world, 91, VisitAction.PLACEMENT, typed_time(2026, 3, 2, 9, 0))
+        (planned,) = _shown(world)
+        world.times.spans[planned.built_deployment] = [
+            Period(start=dt.date(2026, 3, 4), end=dt.date(2026, 3, 22))
+        ]
+        (shown,) = _shown(world)
+        assert shown.doubts == ()
+
+
+def test_refusing_the_fix_of_a_stretch_still_records_the_visits_that_continue(
+    tmp_path: Path,
+) -> None:
+    # The nights stay out of the effort through Media whatever she answers, so her answer only
+    # has to exist (row FRC-3).
+    with RegisterWorld.open(tmp_path) as world:
+        running = _continued_deployment(world)
+        world.times.spans[running] = [Period(start=dt.date(2026, 3, 4), end=dt.date(2026, 3, 22))]
+        (shown,) = _shown(world)
+        refusal = DoubtResolution(
+            doubt=shown.doubts[0].doubt, accepted_fix=False, end_date=None, camera=None
+        )
+        confirmation = ImportConfirmation(
+            request=request(frozenset()),
+            grouping_corrections=(),
+            confirmed_deployments=frozenset({running}),
+            doubt_resolutions=(refusal,),
+        )
+        world.service.confirm_import(COORDINATOR, confirmation)
+        assert len(world.rows(VisitRow)) == 2

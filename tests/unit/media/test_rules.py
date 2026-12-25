@@ -16,12 +16,14 @@ from pacha.media.rules import (
     TimeCorrection,
     find_arrival_photo,
     first_visit_taking_out,
-    natural_key,
     plan_times,
 )
 from pacha.shared_kernel.dtos import CardVisit
 from pacha.shared_kernel.enumerations import DeploymentState, MediaKind, VisitAction
 from pacha.shared_kernel.identifiers import CameraId, DeploymentId, SequenceId, VisitId
+from pacha.shared_kernel.numbering import (
+    natural_key,
+)
 from tests.support.media_world import local
 
 START = dt.datetime(2025, 11, 2, 10, 0, tzinfo=dt.UTC)

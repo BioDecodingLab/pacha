@@ -32,6 +32,7 @@ from uuid import UUID
 
 from pacha.shared_kernel import dtos
 from pacha.shared_kernel.bus import ArrivedRecords
+from pacha.shared_kernel.clock_spans import CardFileTime, CardStay, unrecoverable_stretches
 from pacha.shared_kernel.copied_tables import CopiedTables, copying_tables
 from pacha.shared_kernel.dtos import (
     AgreementScope,
@@ -3822,12 +3823,80 @@ class MediaView(ReadOnlyView):
     def unrecoverable_spans(
         self, deployment: DeploymentId, period: Interval[dt.datetime] | None
     ) -> list[Period]:
-        """Reads data that another module offers through this read-only view.
+        """Give the days of each stretch of a deployment whose times the import could not rebuild.
 
-        Steps that call it: list_deployments_with_issues 3.1, get_camera_operation_matrix 3.1 and
+        The import marks «hora no recuperable» the files after a failure of the camera's clock at
+        an unknown moment, and the nights of each stretch stay out of the effort (D-981).
+        ``clock_spans.unrecoverable_stretches`` states where a stretch opens and closes. Media
+        reads every file whatever its state, since an erased file keeps its record (D-956).
+
+        Steps that call it: get_import_preview 4, list_import_doubts 2,
+        list_deployments_with_issues 3.1, get_camera_operation_matrix 3.1 and
         list_timestamp_issue_deployments 3.1.
+
+        Args:
+            deployment: The deployment, which the Field register holds.
+            period: The period that cuts the stretches, or None for the whole deployment.
+
+        Returns:
+            The first and the last day of each stretch at the deployment's place, in the order
+            of time. A stretch within one day holds no night, so none is given.
+
+        Raises:
+            UnknownIdentifierError: When a stretch exists and the register holds no such
+                deployment.
         """
-        raise NotImplementedError
+        found = unrecoverable_stretches(self._card_stays(deployment))
+        if not found:
+            return []
+        offset = dt.timezone(self._deployments.find_deployment(deployment).utc_offset)
+        lower = None if period is None else period.start
+        upper = None if period is None else period.end
+        spans: list[Period] = []
+        for stretch in found:
+            start = stretch.start if lower is None else max(stretch.start, lower)
+            end = stretch.end if upper is None else min(stretch.end, upper)
+            first, last = start.astimezone(offset).date(), end.astimezone(offset).date()
+            # A stretch within one day, or wholly outside the period, holds no night.
+            if last > first:
+                spans.append(Period(start=first, end=last))
+        return spans
+
+    def _card_stays(self, deployment: DeploymentId) -> list[CardStay]:
+        """Read the files of each card of a deployment that holds a file marked unrecoverable.
+
+        A card with no marked file still tells the last confirmed time before the next card, so
+        the read gives every card of the deployment once one card holds a mark.
+        """
+        rows = self._owner_file.rows(
+            'SELECT m."card", c."period", m."store_path", m."camera_timestamp", m."timestamp",'
+            ' m."time_confirmed", m."time_unrecoverable"'
+            ' FROM "card_medium" m JOIN "card" c ON c."id" = m."card"'
+            ' WHERE m."deployment" = ?1 AND EXISTS (SELECT 1 FROM "card_medium" x'
+            ' WHERE x."deployment" = ?1 AND x."time_unrecoverable" = 1)'
+            ' ORDER BY m."timestamp", m."id"',
+            (to_column(deployment),),
+        )
+        periods: dict[str, str] = {}
+        files: dict[str, list[CardFileTime]] = {}
+        for card, stay, path, camera_time, time, confirmed, unrecoverable in rows:
+            periods[str(card)] = str(stay)
+            files.setdefault(str(card), []).append(
+                CardFileTime(
+                    path=str(path),
+                    camera_time=dt.datetime.fromisoformat(str(camera_time)),
+                    time=dt.datetime.fromisoformat(str(time)),
+                    confirmed=bool(confirmed),
+                    unrecoverable=bool(unrecoverable),
+                )
+            )
+        return [
+            CardStay(
+                period=cast("Interval[dt.datetime]", from_column(Interval[dt.datetime], stay)),
+                files=tuple(files[card]),
+            )
+            for card, stay in periods.items()
+        ]
 
     def nights_in_recycle_bin(self, deployment: DeploymentId) -> int:
         """Reads data that another module offers through this read-only view.

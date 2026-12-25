@@ -15,7 +15,7 @@ from typing import Final
 from pacha.media.card_files import CardFile
 from pacha.media.card_queries import inside
 from pacha.media.domain import ArchiveFolder, CardMedium
-from pacha.media.rules import jumped_stretches, natural_key
+from pacha.media.rules import jumped_stretches
 from pacha.shared_kernel.dtos import (
     ArchiveCard,
     ArchiveDeploymentProposal,
@@ -36,6 +36,7 @@ from pacha.shared_kernel.identifiers import (
     StationId,
     VisitId,
 )
+from pacha.shared_kernel.numbering import natural_key
 from pacha.shared_kernel.values import Interval
 from pacha.shared_kernel.views import Deployment
 

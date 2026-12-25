@@ -4,7 +4,8 @@ Each test arranges the owner's rows with ModuleFiles, then reads them through th
 opens the owner's file read-only (D-1038, D-1057). The reads are the organisation of the data
 folder, the first and the last confirmed time of a deployment's media, whether Media holds a card,
 a person's display name, and the visits and the deployment that an import reads, with the visits'
-answers on the camera's clock (D-1036).
+answers on the camera's clock (D-1036). Media's rows also give the days of the stretches whose
+times cannot be rebuilt (D-981).
 """
 
 import datetime as dt
@@ -15,7 +16,7 @@ from typing import Final
 import pytest
 
 from pacha.media.adapters import MEDIA_STORE_FOLDER
-from pacha.shared_kernel.dtos import CardVisit, MediaSummary
+from pacha.shared_kernel.dtos import CardVisit, MediaSummary, Period
 from pacha.shared_kernel.enumerations import (
     DeploymentState,
     EndCause,
@@ -682,3 +683,71 @@ def test_an_unknown_person_has_no_display_name(module_files: ModuleFiles) -> Non
 
     with pytest.raises(UnknownIdentifierError):
         view.display_name_of(STRANGER)
+
+
+def _clock_medium(
+    card: CardId, number: int, timestamp: dt.datetime, *, unrecoverable: bool = False
+) -> dict[str, object]:
+    return {
+        "card": str(card),
+        "deployment": str(DEPLOYMENT),
+        "store_path": f"ST07_R1/IMG_{number}.JPG",
+        "camera_timestamp": timestamp,
+        "timestamp": timestamp,
+        "time_confirmed": not unrecoverable,
+        "time_unrecoverable": unrecoverable,
+    }
+
+
+def _arrange_failed_clock(files: ModuleFiles) -> MediaView:
+    """Arrange the card of the retrieval, whose clock failed after 21 March and was never set.
+
+    Its last confirmed photo reads 03:00 UTC, so it is of 20 March at the station's UTC-5.
+    """
+    _arrange_register(files)
+    fallen = dt.datetime(2019, 1, 1, tzinfo=dt.UTC)
+    files.arrange(Module.MEDIA, "card", {"id": str(CARD), "period": Interval(PLACED, RETRIEVED)})
+    files.arrange(
+        Module.MEDIA,
+        "card_medium",
+        _clock_medium(CARD, 1, dt.datetime(2029, 3, 21, 3, 0, tzinfo=dt.UTC)),
+        _clock_medium(CARD, 2, fallen, unrecoverable=True),
+    )
+    return _media_view(files)
+
+
+def test_a_stretch_of_media_s_rows_is_given_in_the_days_of_the_deployment_s_place(
+    module_files: ModuleFiles,
+) -> None:
+    view = _arrange_failed_clock(module_files)
+
+    found = view.unrecoverable_spans(DEPLOYMENT, None)
+
+    assert found == [Period(start=dt.date(2029, 3, 20), end=dt.date(2029, 4, 12))]
+
+
+def test_a_period_cuts_a_stretch_and_a_stretch_left_within_one_day_is_none(
+    module_files: ModuleFiles,
+) -> None:
+    view = _arrange_failed_clock(module_files)
+    april = dt.datetime(2029, 4, 1, 12, 0, tzinfo=dt.UTC)
+
+    later = view.unrecoverable_spans(DEPLOYMENT, Interval(april, None))
+    inside = view.unrecoverable_spans(DEPLOYMENT, Interval(PLACED, april))
+    one_day = view.unrecoverable_spans(DEPLOYMENT, Interval(april, april + dt.timedelta(hours=1)))
+    outside = view.unrecoverable_spans(
+        DEPLOYMENT, Interval(RETRIEVED, RETRIEVED + dt.timedelta(days=9))
+    )
+
+    assert later == [Period(start=dt.date(2029, 4, 1), end=dt.date(2029, 4, 12))]
+    assert inside == [Period(start=dt.date(2029, 3, 20), end=dt.date(2029, 4, 1))]
+    assert (one_day, outside) == ([], [])
+
+
+def test_a_deployment_without_a_marked_medium_has_no_stretch(module_files: ModuleFiles) -> None:
+    module_files.arrange(Module.MEDIA, "card", {"id": str(CARD), "period": Interval(PLACED, None)})
+    module_files.arrange(Module.MEDIA, "card_medium", _clock_medium(CARD, 1, REVISED))
+
+    found = _media_view(module_files).unrecoverable_spans(DEPLOYMENT, None)
+
+    assert not found

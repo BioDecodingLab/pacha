@@ -15,10 +15,11 @@ from typing import Final
 
 from pacha.media.domain import ProposedCard
 from pacha.media.readers import CLIP_EXTENSIONS, PHOTO_READERS
-from pacha.media.rules import natural_key, station_code_of, without_copy_prefix
+from pacha.media.rules import station_code_of, without_copy_prefix
 from pacha.shared_kernel.dtos import ArchiveConfirmation, CardImportConfirmation
 from pacha.shared_kernel.enumerations import FilesWithoutTimeChoice
 from pacha.shared_kernel.identifiers import StationId
+from pacha.shared_kernel.numbering import natural_key
 
 CAMERA_FOLDER: Final = "DCIM"
 """The folder in which a camera writes its files on a card (Design rule for Camera File system)."""
