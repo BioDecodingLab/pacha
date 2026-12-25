@@ -540,10 +540,16 @@ def test_an_expert_s_answer_after_the_draw_ends_the_wait_of_the_drawn_fields(
     [(AssignmentKind.ANNOTATION, Verdict.COUNTS), (AssignmentKind.REVIEW, Verdict.NOT_COUNTED)],
 )
 def test_an_annotator_s_later_answer_or_an_expert_s_that_does_not_count_leaves_the_wait(
-    scene: VoteScene, kind: AssignmentKind, verdict: Verdict
+    scene: VoteScene,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: AssignmentKind,
+    verdict: Verdict,
 ) -> None:
     late = scene.annotator(kind)
     _set_shares(scene, random_check=1.0, blank_audit=0.0)
+    # The refusal starts a replay, which makes the rule of the founding record again (D-694).
+    drawing = dataclasses.replace(DEFAULT_RULE, random_check_share=1.0, blank_audit_share=0.0)
+    monkeypatch.setattr("pacha.annotation.subscriber.DEFAULT_RULE", drawing)
     _answer(scene, _voters(scene, 3))
     drawn_at = _last_final(scene)
 

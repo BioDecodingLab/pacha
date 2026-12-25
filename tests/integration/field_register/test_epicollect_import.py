@@ -21,6 +21,9 @@ from pacha.field_register.tables import (
 from pacha.shared_kernel.dtos import QuestionMatch
 from pacha.shared_kernel.enumerations import EpicollectConnectionState, VisitAnswerKind
 from pacha.shared_kernel.errors import InvalidInputError
+from pacha.shared_kernel.files import Module
+from pacha.shared_kernel.records import Verdict
+from pacha.shared_kernel.views import OwnerFile
 from tests.contract_bindings.field_register.epicollect import (
     CLIENT,
     MAPPING,
@@ -30,6 +33,8 @@ from tests.contract_bindings.field_register.epicollect import (
     connections,
     season,
 )
+from tests.support.bus import arrival
+from tests.support.derived_state import derived_digest
 from tests.support.field_register import COORDINATOR, HERE, RegisterWorld, second_computer
 
 _TABLES = (
@@ -67,6 +72,36 @@ def test_a_second_computer_rebuilds_the_import_from_its_record_file(tmp_path: Pa
             # coordinator's computer holds the same rows as the author's (D-874).
             assert _rows(reader) == _rows(author)
             assert len(reader.rows(VisitRow)) == len(author.epicollect.entries)
+
+
+def test_an_import_that_arrives_not_counted_leaves_its_author_as_a_computer_that_never_showed_it(
+    tmp_path: Path,
+) -> None:
+    # The placement of the season marks the purpose «Cebo», so the import links a visit to it.
+    author_folder, reader_folder = tmp_path / "author", tmp_path / "reader"
+    with (
+        RegisterWorld.open(author_folder) as author,
+        RegisterWorld.open(reader_folder) as reader,
+    ):
+        season(author)
+        author.service.confirm_import(
+            COORDINATOR, confirm_all(author, frozenset({author.survey()}))
+        )
+        links_while_it_waited = len(author.rows(PurposeVisitsRow))
+        made = list(author.outbox.waiting.made)
+        refused = [arrival(r, m, Verdict.NOT_COUNTED) for m, r in enumerate(made)]
+        for world in (author, reader):
+            world.outbox.waiting.history.land(*refused)
+            world.outbox.bus.catch_up()
+
+        module = Module.FIELD_REGISTER
+        digests = {
+            derived_digest(OwnerFile.of(folder, module), module)
+            for folder in (author_folder, reader_folder)
+        }
+
+    assert links_while_it_waited == 1
+    assert len(digests) == 1
 
 
 def test_a_refused_client_app_records_and_keeps_nothing(tmp_path: Path) -> None:

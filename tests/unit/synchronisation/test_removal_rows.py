@@ -17,10 +17,12 @@ from hypothesis import strategies as st
 
 from pacha.shared_kernel.enumerations import InterfaceLanguage
 from pacha.shared_kernel.files import OwnFile, database_digest
-from pacha.shared_kernel.identifiers import ComputerKeyId, OrganisationId, PersonId, RecordId
-from pacha.shared_kernel.records import Record, make_record, new_record_id
+from pacha.shared_kernel.identifiers import ComputerKeyId, OrganisationId, PersonId
+from pacha.shared_kernel.records import Record, Verdict, make_record
+from pacha.shared_kernel.values import ArrivalKey
 from pacha.synchronisation import records
 from pacha.synchronisation.store import MembershipRows
+from pacha.synchronisation.subscriber import BlankingActHandler
 from pacha.synchronisation.tables import open_own_file
 from tests.support.clock import START, FakeClock
 from tests.support.people import keep_arrived
@@ -156,6 +158,23 @@ def test_a_removal_handled_twice_leaves_the_same_rows() -> None:
         assert database_digest(own.connection) == once
 
 
+def _blanking_act(clock: FakeClock) -> Record:
+    return make_record(
+        clock,
+        record_type=records.BLANKING_ACT,
+        version=records.VERSION,
+        author=_OTHER,
+        key=_KEY,
+        body={"person": str(_PERSON)},
+    )
+
+
+def _hand(own: OwnFile, act: Record, verdict: Verdict | None) -> None:
+    arrived = None if verdict is None else ArrivalKey(START, act.identifier)
+    with own.transaction():
+        BlankingActHandler(own).handle(act.model_copy(update={"verdict": verdict}), arrived)
+
+
 def test_a_blanking_act_blanks_only_her_person_records_and_a_repeat_changes_nothing() -> None:
     clock = FakeClock()
     hers, others = _naming(clock, _PERSON, "Nuno P."), _naming(clock, _OTHER, "Lena A.")
@@ -165,23 +184,42 @@ def test_a_blanking_act_blanks_only_her_person_records_and_a_repeat_changes_noth
     with _file() as own:
         for record in (hers, others, foreign):
             keep_arrived(own, record)
-        act = RecordId(new_record_id(START))
+        act = _blanking_act(clock)
 
         for _ in range(2):
-            with own.transaction() as connection:
-                MembershipRows(connection).put_blanking_act(
-                    act, records.BlankingActBody(person=_PERSON)
-                )
+            _hand(own, act, Verdict.COUNTS)
 
         with own.transaction() as connection:
             rows = MembershipRows(connection)
             kept = {record.type: record for record in rows.records_signed_by(_PERSON)}
             (kept_others,) = rows.records_signed_by(_OTHER)
         acts = own.connection.execute('SELECT "id", "person" FROM "blanking_act"').fetchall()
-        assert [tuple(act) for act in acts] == [(str(act), str(_PERSON))]
+        assert [tuple(row) for row in acts] == [(str(act.identifier), str(_PERSON))]
         assert kept[records.PERSON].body == {**hers.body, "display_name": None}
         assert kept_others == others.model_copy(update={"verdict": "counts"})
         assert kept["Answer"] == foreign.model_copy(update={"verdict": "counts"})
+
+
+@pytest.mark.parametrize(
+    ("verdict", "acts_kept"), [(None, 1), (Verdict.NOT_COUNTED, 0)], ids=["waiting", "refused"]
+)
+def test_a_blanking_act_leaves_the_kept_records_whole_until_it_arrives_and_counts(
+    verdict: Verdict | None, acts_kept: int
+) -> None:
+    # No replay could give the text back to the record series, so a waiting act takes nothing
+    # from it (D-370).
+    clock = FakeClock()
+    hers = _naming(clock, _PERSON, "Nuno P.")
+    with _file() as own:
+        keep_arrived(own, hers)
+
+        _hand(own, _blanking_act(clock), verdict)
+
+        with own.transaction() as connection:
+            (kept,) = MembershipRows(connection).records_signed_by(_PERSON)
+        (acts,) = own.connection.execute('SELECT count(*) FROM "blanking_act"').fetchone()
+        assert kept.body == hers.body
+        assert acts == acts_kept
 
 
 @pytest.mark.parametrize(

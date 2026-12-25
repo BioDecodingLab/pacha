@@ -19,7 +19,7 @@ from pacha.shared_kernel.enumerations import (
 )
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import PersonId
-from pacha.shared_kernel.records import Record, Verdict
+from pacha.shared_kernel.records import Record, Verdict, encode_record, fingerprint_of
 from pacha.synchronisation.domain import ComputerKey
 from pacha.synchronisation.exchange_store import FileState
 from pacha.synchronisation.records import PERSON
@@ -344,6 +344,21 @@ def test_a_person_recorded_here_awaits_no_role_while_her_record_waits(
         membership.append(record)
 
     assert not _of_kind(work, coordinator, PendingItemKind.MEMBER_AWAITING_ROLE)
+
+
+def test_a_record_that_arrived_no_longer_waits_while_the_outbox_still_holds_it(
+    work: WaitingWork, membership: WaitingMembership, coordinator: PersonId
+) -> None:
+    # PACHA stopped before the outbox let the record go. The record arrived not counted, so the
+    # person stands on her own sign-up, and the access check names her too.
+    record = person_record(work.person("Celso Rivas"), coordinator)
+    membership.append(record)
+    row = {"id": record.identifier, "line": fingerprint_of(encode_record(record))}
+    membership.work.files.arrange(
+        Module.SYNCHRONISATION, "record", row | {"verdict": Verdict.NOT_COUNTED}
+    )
+
+    assert _of_kind(work, coordinator, PendingItemKind.MEMBER_AWAITING_ROLE)
 
 
 def test_a_waiting_file_of_another_computer_tells_nothing_of_this_one(

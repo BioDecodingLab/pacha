@@ -174,8 +174,8 @@ class VoteScene:
             The scene; the founding and the first take have arrived.
         """
         answers = AnswerScene.take(world)
-        with world.own.transaction() as connection:
-            connection.execute(
+        with world.by_hand() as rows:
+            rows.execute(
                 "UPDATE observation_field SET several_values = 0 WHERE id = ?",
                 (str(answers.listed),),
             )
@@ -215,8 +215,8 @@ class VoteScene:
         written = [record for batch in self.world.outbox.appended for record in batch]
         voter = Voter(person, AssignmentId(written[-1].identifier))
         if not annotating:
-            with self.world.own.transaction() as connection:
-                connection.execute(
+            with self.world.by_hand() as rows:
+                rows.execute(
                     "UPDATE assignment SET kind = ? WHERE id = ?",
                     (kind.value, str(voter.assignment)),
                 )
@@ -230,12 +230,12 @@ class VoteScene:
             sensitive: Whether the rule in force marks the species sensitive (D-696, D-948).
         """
         name = "Tapirus pinchaque" if sensitive else "Odocoileus virginianus"
-        with self.world.own.transaction() as connection:
-            connection.execute(
+        with self.world.by_hand() as rows:
+            rows.execute(
                 "UPDATE observation_field SET kind = 'species' WHERE id = ?",
                 (str(self.answers.listed),),
             )
-            connection.execute(
+            rows.execute(
                 "INSERT INTO species (id, scientific_name, rank, sensitive,"
                 " identified_individually) VALUES (?, ?, 'species', ?, 0)",
                 (str(self.answers.values[0]), name, int(sensitive)),
@@ -243,9 +243,9 @@ class VoteScene:
 
     def term_blank_and_animal(self) -> None:
         """Give the list's two values the terms that «Vacía» and «Animal» carry (D-083)."""
-        with self.world.own.transaction() as connection:
+        with self.world.by_hand() as rows:
             for value, term in zip(self.answers.values, ("blank", "animal"), strict=True):
-                connection.execute(
+                rows.execute(
                     "UPDATE field_value SET camtrap_term = ? WHERE id = ?", (term, str(value))
                 )
 
@@ -512,8 +512,8 @@ def open_track(world: PartitionWorld, sequence: SequenceId) -> TrackId:
         The track.
     """
     track = TrackId(uuid.uuid4())
-    with world.own.transaction() as connection:
-        connection.execute(
+    with world.by_hand() as rows:
+        rows.execute(
             "INSERT INTO track (id, number, kind, origin, sequence, individual)"
             " VALUES (?, 1, 'animal', 'drawn', ?, NULL)",
             (str(track), str(sequence)),

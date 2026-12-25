@@ -8,12 +8,15 @@ rank, and ``replay`` gives the rows that one replay in arrival order leaves (D-6
 unranked ledger stands for a later version of the same reaction, which derives other rows from
 the same records, so a row that the earlier version left shows when no replay follows. The
 run lister writes into a table that also holds rows that no record gives, as the Desktop
-shell's background work does.
+shell's background work does. The status keeper writes the status and the note of a member, whose
+name no record gives, as a person's status stands beside her full name. It leaves what a waiting
+record gave when the record arrives not counted, so only a replay takes it back.
 """
 
 import datetime as dt
 import sqlite3
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Final
@@ -49,8 +52,37 @@ WORK_STATEMENT: Final = (
     'CREATE TABLE "work" ("id" TEXT NOT NULL PRIMARY KEY, "kind" TEXT NOT NULL) STRICT'
 )
 
+# A row of this table holds a name that no record gives beside the columns that records give, as
+# the rows of people in Synchronisation and membership do (D-770). Every record of a member gives
+# her status, and only some give a note.
+MEMBER_STATEMENT: Final = (
+    'CREATE TABLE "member" (\n'
+    '  "id" TEXT NOT NULL PRIMARY KEY,\n'
+    '  "name" TEXT,\n'
+    '  "status" TEXT NOT NULL,\n'
+    '  "note" TEXT\n'
+    ") STRICT"
+)
+
+MEMBER: Final = "lena"
+"""The member whom a record gives when its body names none."""
+
+MEMBER_NAME: Final = "Lena Arce"
+"""Her name, which ``add_member`` types and no record carries."""
+
+NO_STATUS: Final = "none yet"
+"""The status before any record gives one, which a replay sets again."""
+
 REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType({"ledger": EVERY_ROW})
 """The rows that the ledger handler writes, which the subscriber clears before a replay."""
+
+MEMBER_REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
+    {"member": DerivedRows.resetting({"status": NO_STATUS, "note": None}, always_given="status")}
+)
+"""The columns that the status keeper writes, which the subscriber resets before a replay."""
+
+type MemberRow = tuple[str, str | None, str, str | None]
+"""A row of the members' table: the member, her name, her status and her note."""
 
 type LedgerRow = tuple[str, str | None, int | None]
 """A row of the ledger: the record's identifier, its verdict and its rank among arrivals."""
@@ -132,11 +164,30 @@ class History:
         arrivals: Each arrival by its key; a second landing of a key adds nothing.
         reads: How many times a subscriber read the records after a checkpoint.
         withdrawn: How many arrivals left the history with a file withdrawn from its series.
+        at_replay: Writes the rows that a scene wrote by hand, when a subscriber that already
+            read an arrival starts over; None for a test that writes none.
     """
 
     arrivals: dict[ArrivalKey, Arrival] = field(default_factory=dict)
     reads: int = 0
     withdrawn: int = 0
+    at_replay: Callable[[], None] | None = None
+    _gave_arrivals: bool = False
+
+    @contextmanager
+    def of_one_world(self) -> Iterator[None]:
+        """Drop ``at_replay`` when a world closes its files.
+
+        A test may give the history to a core that opens files of its own. No replay of that core
+        then writes into the closed file of the world.
+
+        Yields:
+            None, while the world's files are open.
+        """
+        try:
+            yield
+        finally:
+            self.at_replay = None
 
     def land(self, *arrivals: Arrival) -> None:
         """Add arrivals, as the exchange does once their files pass the check.
@@ -167,8 +218,11 @@ class History:
             Each arrival whose key is greater.
         """
         self.reads += 1
+        if checkpoint is None and self._gave_arrivals and self.at_replay is not None:
+            self.at_replay()
         for key in sorted(self.arrivals):
             if checkpoint is None or key > checkpoint:
+                self._gave_arrivals = True
                 yield self.arrivals[key]
 
     def count_through(self, checkpoint: ArrivalKey) -> int:
@@ -198,10 +252,13 @@ class Waiting:
     Attributes:
         made: Every record that this computer made, in order.
         history: The arrived records, which no longer wait.
+        some_missing: True while a record stands neither here nor in the history, as one does whose
+            file went up and has not been read back.
     """
 
     history: History
     made: list[Record] = field(default_factory=list)
+    some_missing: bool = False
 
     def waiting(self) -> list[WaitingRecord]:
         """List the records made here that have not arrived, in the order they were made.
@@ -210,6 +267,10 @@ class Waiting:
             The records, each with the fingerprint of the line that an outbox stores for it.
         """
         return [WaitingRecord.stored(record) for record in self.records()]
+
+    def completes_history(self) -> bool:
+        """Tell whether the two lists hold every record, as the test set it."""
+        return not self.some_missing
 
     def records(self) -> list[Record]:
         """List the records made here that have not arrived, without their fingerprints.
@@ -352,6 +413,103 @@ class ListRun:
             "INSERT OR IGNORE INTO work (id, kind) VALUES (?, 'Training')",
             (str(record.identifier),),
         )
+
+
+@dataclass
+class StatusKeeper:
+    """A handler that gives a member the number of each record that waits or counts.
+
+    The record's body may name the member and may carry a note. A record without a note leaves
+    the member's note as it is, as a Person record leaves what it does not name. A record that
+    arrived not counted gives nothing, as the handlers of Synchronisation and membership do
+    (D-370). What it gave while it waited therefore stays until the subscriber replays.
+
+    Attributes:
+        connection: The module file's connection, inside the subscriber's transaction.
+        switch: The switch of the test's power cuts.
+        handings: The number of each record handed, in order.
+    """
+
+    connection: sqlite3.Connection
+    switch: CutSwitch = field(default_factory=CutSwitch)
+    handings: list[str] = field(default_factory=list)
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """Set the member's status to the record's number and take its note, if the record counts.
+
+        Args:
+            record: The record.
+            arrival: Its arrival key, or None while it waits.
+        """
+        del arrival  # The status follows the verdict alone.
+        number = str(record.body["number"])
+        self.handings.append(number)
+        if record.verdict is not Verdict.NOT_COUNTED:
+            self.connection.execute(
+                "INSERT INTO member (id, status, note) VALUES (?, ?, ?) ON CONFLICT (id)"
+                " DO UPDATE SET status = excluded.status, note = COALESCE(excluded.note, note)",
+                (record.body.get("member", MEMBER), number, record.body.get("note")),
+            )
+        self.switch.tick()
+
+
+def add_member(connection: sqlite3.Connection) -> None:
+    """Write the row of ``MEMBER`` with her name, as an act that types a name does, and commit it.
+
+    Args:
+        connection: The module file's connection, outside any transaction.
+    """
+    with connection:
+        connection.execute(
+            "INSERT INTO member VALUES (?, ?, ?, NULL)", (MEMBER, MEMBER_NAME, NO_STATUS)
+        )
+
+
+def member_rows(connection: sqlite3.Connection) -> list[MemberRow]:
+    """Read every row of the members' table.
+
+    Args:
+        connection: The module file's connection.
+
+    Returns:
+        The rows, in the order of the members' identifiers.
+    """
+    rows = connection.execute("SELECT id, name, status, note FROM member ORDER BY id")
+    return [(str(member), name, str(status), note) for member, name, status, note in rows]
+
+
+def replayed_members(
+    arrivals: Iterable[Arrival], waiting: Iterable[WaitingRecord], types: frozenset[str]
+) -> list[MemberRow]:
+    """Give the members' rows after one replay in arrival order, then the waiting records.
+
+    ``MEMBER`` keeps the name that ``add_member`` typed, so her row must have a record that
+    counts from the start. No act types the name of another member.
+
+    Args:
+        arrivals: Every arrived record, in any order.
+        waiting: The records of this computer that have not arrived, in the order it made them.
+        types: The record types that the status keeper handles.
+
+    Returns:
+        One row for each member whom a record that counts or waits gives, with the number of the
+        last such record and the last note.
+    """
+    counted = [
+        item.record
+        for item in sorted(arrivals, key=lambda each: each.key)
+        if item.record.verdict is Verdict.COUNTS
+    ]
+    rows: dict[str, MemberRow] = {}
+    for record in [*counted, *(item.record for item in waiting)]:
+        if record.type in types:
+            member = str(record.body.get("member", MEMBER))
+            given = record.body.get("note")
+            earlier = rows[member][-1] if member in rows else None
+            note = earlier if given is None else str(given)
+            name = MEMBER_NAME if member == MEMBER else None
+            rows[member] = (member, name, str(record.body["number"]), note)
+    return [rows[member] for member in sorted(rows)]
 
 
 def replay(

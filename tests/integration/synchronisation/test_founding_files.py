@@ -98,9 +98,14 @@ def test_a_second_computer_builds_the_same_rows_from_the_records_of_the_file(
             # on both computers (D-1091, C52 of D-1079).
             first.bus.catch_up()
 
-            for table in sorted(REBUILT):
+            for table in sorted(REBUILT.keys() - {"person"}):
                 assert _rows_of(second, table) == _rows_of(first.own, table), table
-            person = 'SELECT "id", "display_name", "language", "organisation" FROM "person"'
+            # No record carries the full name and the contact, so only the founder's computer
+            # holds them (D-770).
+            person = (
+                "SELECT id, display_name, status, anonymised, language, specialties, organisation"
+                " FROM person"
+            )
             assert (
                 second.connection.execute(person).fetchall()
                 == first.own.connection.execute(person).fetchall()

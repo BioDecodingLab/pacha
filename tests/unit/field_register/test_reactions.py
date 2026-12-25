@@ -21,6 +21,7 @@ from pacha.shared_kernel.identifiers import CardId
 from pacha.shared_kernel.records import Verdict
 from pacha.shared_kernel.values import Interval
 from tests.support.bus import arrival
+from tests.support.derived_state import rows_digest
 from tests.support.field_register_reactions import (
     DEER,
     PACA,
@@ -440,13 +441,15 @@ def test_body_without_the_keys_changes_nothing(tmp_path: Path) -> None:
     with Scene.open(tmp_path) as scene:
         world, first = scene.world, scene.first
         hand(world, medium(world, 1, Placed(first, sequence=40), 1))
-        before = world.snapshot()
+        with world.own.transaction() as connection:
+            before = rows_digest(connection)
         loose = sighting(world, 40, 20)
         loose = loose.model_copy(update={"body": {"sequence": loose.body["sequence"]}})
 
         world.outbox.bus.hand_on_waiting([loose])
 
-        assert world.snapshot() == before
+        with world.own.transaction() as connection:
+            assert rows_digest(connection) == before
 
 
 @pytest.mark.parametrize("first_kind", [CardProblem.UNREADABLE, CardProblem.LOST])

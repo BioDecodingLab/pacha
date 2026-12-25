@@ -561,3 +561,32 @@ def test_the_rows_of_a_merge_and_a_split_replay_to_the_same_file_in_any_landing_
         live = database_digest(scene.world.own.connection)
         assert replayed == live
         assert late == live
+
+
+def test_a_split_of_a_value_that_lost_its_name_to_a_late_rival_leaves_no_link(
+    tmp_path: Path,
+) -> None:
+    # The first computer splits the value that its own merge created. The second computer gave the
+    # same name earlier, so once its file lands the merged value has no row, and a link that names
+    # it would stay on the first computer alone (QA-4).
+    with two_computers(tmp_path / "live", _FOUNDING) as (first, second):
+        old = ReplacementScene.list_field(first)
+        made = first.acts_from()
+        start = len(first.world.outbox.appended)
+        first.world.arrive(*made)
+        second.world.arrive(*made)
+        merged, *parts = old.drafts(count=3)
+        second.world.service.split_value(EXPERT, old.field, old.old[2], [merged])
+        first.world.service.merge_values(EXPERT, old.field, set(old.old[:2]), merged)
+        first.world.service.split_value(
+            EXPERT, old.field, _names(first, old.field)[merged.name], parts
+        )
+        theirs, mine = second.acts_from(), first.acts_from(start)
+        records = [_FOUNDING, *made, *theirs, *mine]
+        rival = range(1 + len(made), len(records) - len(mine))
+        landed_late = [each for each in range(len(records)) if each not in rival] + [*rival]
+
+        in_order = replayed_digest(tmp_path / "in-order", records, live=first.world)
+        late = replayed_digest(tmp_path / "late", records, live=first.world, landing=landed_late)
+
+        assert late == in_order

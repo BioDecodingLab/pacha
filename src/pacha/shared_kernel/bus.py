@@ -30,7 +30,19 @@ grows, the subscriber clears the rows that its handlers derived from records and
 arrived record, so those rows always equal one replay in arrival order (D-694). Rows that no
 record gives, such as the exchange log of Synchronisation and membership or a download that the
 Desktop shell starts itself, stay, because no replay could rebuild them. A table can hold both
-kinds of row, so each module names the derived rows of each table as ``DerivedRows``.
+kinds of row, and one row can hold a column that no record gives, such as a person's full name
+(D-770), so each module names what its handlers derive in each table as ``DerivedRows``. A row
+with such a column outlives the clearing, so the subscriber deletes it once every record was
+handed and none of them gave it. For a while, a record can stand neither in the history nor among
+the waiting records, and the row then stays (``WaitingRecords.completes_history``).
+
+A record can also arrive not counted after the module applied it while it waited (D-370). The rows
+that it gave would then stay on its author's computer alone. For example, a coordinator who lost
+her role at 10:00 sets a person inactive at 10:03, and only her computer shows the person
+inactive. The module's file therefore keeps the line of each waiting record that a handler
+applied, until the record arrives. When such a line arrives not counted, the subscriber hands the
+record to its handler, clears the derived rows and replays, so the author's computer shows what
+every other computer shows. A record that arrives counted only takes its line out.
 
 Beside the checkpoint, the module's file keeps the declaration of the subscriber's reactions:
 the handler of each record type and the derived rows of each table. A later version of PACHA
@@ -42,6 +54,7 @@ Every call of the bus runs on the thread that made it. Python's sqlite3 lets a c
 only the thread that opened it, so PACHA's start makes the bus on the thread that opened the
 module files.
 """
+# pylint: disable=too-many-lines  # The subscriber, its declaration and its protocols change together (C16 of D-1066).
 
 import datetime as dt
 import itertools
@@ -55,7 +68,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Final, Protocol, Self, runtime_checkable
 
-from pacha.shared_kernel.files import Module, quoted, to_column
+from pacha.shared_kernel.files import ColumnValue, Module, quoted, to_column
 from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import RecordId
 from pacha.shared_kernel.records import Record, Verdict, encode_record, fingerprint_of
@@ -82,23 +95,45 @@ REACTIONS_STATEMENT: Final = (
     '  "declaration" TEXT NOT NULL -- JSON: the handler of each type, and REBUILT\n'
     ") STRICT"
 )
-SUBSCRIBER_STATEMENTS: Final = (CHECKPOINT_STATEMENT, REACTIONS_STATEMENT)
+WAITING_TABLE: Final = "subscriber_waiting"
+# The lines live on disk, because PACHA may close between the act and the arrival of its record.
+# The fingerprint names the line and not the record, since another copy of the record may reuse
+# its identifier with other content (UC-10 E17).
+WAITING_STATEMENT: Final = (
+    'CREATE TABLE "subscriber_waiting" (\n'
+    "  -- Fingerprint: the line of a waiting record that a handler applied\n"
+    '  "line" TEXT NOT NULL PRIMARY KEY\n'
+    ") STRICT"
+)
+SUBSCRIBER_STATEMENTS: Final = (CHECKPOINT_STATEMENT, REACTIONS_STATEMENT, WAITING_STATEMENT)
 """The tables of the subscriber, which tools/module_tables writes at the end of every file."""
+SUBSCRIBER_TABLES: Final = (CHECKPOINT_TABLE, REACTIONS_TABLE, WAITING_TABLE)
+"""The names of those tables, in the same order."""
 _TABLES: Final = "SELECT name FROM sqlite_schema WHERE type = 'table'"
 _COLUMNS: Final = "SELECT name FROM pragma_table_info(?)"
+_APPLIED_LINES: Final = "SELECT line FROM subscriber_waiting"
+_KEEP_LINE: Final = "INSERT OR IGNORE INTO subscriber_waiting (line) VALUES (?)"
+_FORGET_LINE: Final = "DELETE FROM subscriber_waiting WHERE line = ?"
 
 
 @dataclass(frozen=True, slots=True)
 class DerivedRows:
-    """The rows of one table that a module's handlers derive from records.
+    """What a module's handlers derive from records in one table.
 
-    When a record lands before the checkpoint, the subscriber deletes these rows and replays
-    every arrived record into them. A table that only the handlers write takes ``EVERY_ROW``.
-    A table that also holds rows that no record gives names the column and the values that mark
-    the derived rows. For example, the Desktop shell's table of background work can list a
-    training run from the run's record, beside a download that the shell starts itself
-    (D-1059). ``DerivedRows.where("kind", "Training")`` then clears the run and keeps the
-    download.
+    Before a replay, the subscriber clears what each table derives, and the replay of every
+    arrived record gives it again. A table takes one of the following three forms:
+
+    - ``EVERY_ROW``, for a table that only the handlers write. The subscriber deletes its rows.
+    - ``where``, for a table that also holds rows that no record gives. The subscriber deletes
+      the rows that a column marks. For example, the Desktop shell's table of background work can
+      list a training run from the run's record, beside a download that the shell starts itself
+      (D-1059). ``DerivedRows.where("kind", "Training")`` clears the run and keeps the download.
+    - ``resetting``, for a table whose rows also hold columns that no record gives. The subscriber
+      keeps each row and sets the named columns to their defaults. For example, a person's row
+      holds her full name, which only her computer or a coordinator's typed, beside the status
+      that records give (D-770). Every record that gives a row fills the column ``always_given``.
+      A row that still holds the default there once every record was handed is one that no record
+      gives, and the subscriber deletes it.
 
     The replay rebuilds a derived row from the records alone, so it undoes any change that no
     record gives inside that row. The shell's own operations make such changes: ``cancel_task``,
@@ -107,21 +142,36 @@ class DerivedRows:
     that kind must therefore live outside the derived rows.
 
     Attributes:
-        column: The column that marks the derived rows, or None when every row is derived.
-        values: The values of ``column`` that mark a derived row; empty when every row is.
+        column: The column that marks the derived rows, or None when no column marks them.
+        values: The values of ``column`` that mark a derived row; empty without a column.
+        reset: The columns to reset, each with its default; empty when the rows are deleted.
+        always_given: The column of ``reset`` that every record fills when it gives a row; None
+            when the rows are deleted.
     """
 
     column: str | None = None
     values: frozenset[str] = frozenset()
+    reset: tuple[tuple[str, ColumnValue], ...] = ()
+    always_given: str | None = None
 
     def __post_init__(self) -> None:
-        """Refuse a column without values, and values without a column.
+        """Refuse a form that names only a part of what it needs, and two forms at once.
 
         Raises:
-            ValueError: When only one of ``column`` and ``values`` is given.
+            ValueError: When only one of ``column`` and ``values`` is given, ``reset`` comes with
+                a column that marks rows to delete, or ``always_given`` is no column of ``reset``.
         """
         if (self.column is None) != (not self.values):
             message = "a column marks the derived rows only together with their values"
+            raise ValueError(message)
+        if self.reset and self.column is not None:
+            message = "a table either deletes its derived rows or resets its derived columns"
+            raise ValueError(message)
+        # Without this column, no replay could tell a row that no record gives from the others.
+        columns = {column for column, _ in self.reset}
+        named = self.always_given in columns if columns else self.always_given is None
+        if not named:
+            message = "a table that keeps its rows names the reset column that every record fills"
             raise ValueError(message)
 
     @classmethod
@@ -137,6 +187,24 @@ class DerivedRows:
             The derived rows of the table.
         """
         return cls(column, frozenset((value, *values)))
+
+    @classmethod
+    def resetting(cls, defaults: Mapping[str, ColumnValue], *, always_given: str) -> Self:
+        """Keep each row that a record gives, and reset the columns that records give.
+
+        Args:
+            defaults: Each column that records give, with the value that it holds before any
+                record gives one, as ``to_column`` writes it.
+            always_given: The column of ``defaults`` that every record fills when it gives a row,
+                always with another value than the default.
+
+        Returns:
+            The derived columns of the table.
+
+        Raises:
+            ValueError: When ``defaults`` does not name ``always_given``.
+        """
+        return cls(reset=tuple(sorted(defaults.items())), always_given=always_given)
 
 
 EVERY_ROW: Final = DerivedRows()
@@ -311,6 +379,23 @@ class WaitingRecords(Protocol):
             The records, each without a verdict and with the fingerprint of its stored line.
         """
 
+    def completes_history(self) -> bool:
+        """Tell whether this list and ``ArrivedRecords`` together hold every record.
+
+        A record stands in neither list in the following two states:
+
+        - Its file went up, so the outbox let it go, and this computer has not read the file back.
+        - Its file arrived, and a power cut came before the arrival check judged the record. The
+          history ends before the first such record (D-370).
+
+        A version of a field that waits for the version it replaces stands in the history, although
+        no handler hears it (UC-10 E5). No row that outlives a clearing comes from such a version,
+        so this method does not ask for it.
+
+        Returns:
+            False while such a record may exist, so no reader can tell what no record gives.
+        """
+
 
 class ActListener(Protocol):
     """Hears of the records of each act made on this computer, once the outbox holds them.
@@ -337,6 +422,14 @@ class RecordHandler(Protocol):
 
     - The record handed once as waiting and once as arrived, or only as arrived.
     - The same handing twice (C52 of D-1079).
+
+    A record that the module applied while it waited can arrive not counted. The subscriber then
+    hands it once while the rows that it gave still stand, clears the derived rows, and hands it
+    again in the replay. A handler therefore need not take its derived rows back. No replay clears
+    a row outside ``DerivedRows``, so a handler that writes one from a waiting record takes it
+    back at the first of those handings, or writes it only once the record arrives. A row that
+    only lists work of this computer may stay, such as a sequence that Models and datasets still
+    has to classify, because the row says nothing about the organisation's data.
 
     A handler never hands records to the bus.
     """
@@ -463,7 +556,7 @@ class Reactions(FrozenModel):
 
     Attributes:
         handlers: The name of the handler of each record type that the module reacts to.
-        rebuilt: The rows that those handlers derive, by table.
+        rebuilt: The rows or the columns that those handlers derive, by table.
         refusals: The name of the handler of the refused records that no handler of their type
             takes, or None for a module without one.
     """
@@ -479,11 +572,11 @@ class Reactions(FrozenModel):
         rebuilt: Mapping[str, DerivedRows],
         refusals: RefusalHandler | None = None,
     ) -> Self:
-        """Declare the reactions of a map of handlers and the rows they derive.
+        """Declare the reactions of a map of handlers and what they derive.
 
         Args:
             handlers: The handler of each record type that the module reacts to.
-            rebuilt: The rows that those handlers derive, by table.
+            rebuilt: The rows or the columns that those handlers derive, by table.
             refusals: The handler of the refused records that no handler of their type takes.
 
         Returns:
@@ -518,7 +611,12 @@ class Reactions(FrozenModel):
         # are sorted; the same file rebuilt in another run then keeps the same text and digest,
         # which the comparison of a rebuilt file with the live one needs (QA-4).
         rebuilt = {
-            table: {"column": rows.column, "values": sorted(rows.values)}
+            table: {
+                "column": rows.column,
+                "values": sorted(rows.values),
+                "reset": rows.reset,
+                "always_given": rows.always_given,
+            }
             for table, rows in self.rebuilt.items()
         }
         declared: dict[str, object] = {"handlers": dict(self.handlers), "rebuilt": rebuilt}
@@ -555,9 +653,14 @@ class Subscriber:
     """Hands records to one module's handlers and keeps the module's checkpoint.
 
     Each ``<Module>Subscriber`` of the class diagrams composes one, with its map from record
-    type to handler and the rows that those handlers derive, by table (C11 and C13 of D-1066).
+    type to handler and the rows or the columns that those handlers derive, by table (C11 and C13
+    of D-1066).
     The checkpoint moves over every arrived record, including those of types that the module
     does not handle, so a restart reads none of them again.
+
+    The module's file also keeps the line of each waiting record that a handler applied. The line
+    leaves when its record arrives and counts, or with the next replay. The line of a record that
+    the outbox took back never arrives, so it stays until that replay and changes nothing.
 
     The module's file also keeps the declaration of the subscriber's reactions. When a start
     finds another declaration kept, the subscriber clears the derived rows and the checkpoint,
@@ -589,8 +692,9 @@ class Subscriber:
             module: The module whose file keeps the checkpoint.
             file: The module's own file, open for writing.
             handlers: The handler of each record type that the module reacts to.
-            rebuilt: The rows that the handlers derive, by table. The subscriber clears them
-                before a replay, and every other row of the file stays.
+            rebuilt: The rows or the columns that the handlers derive, by table. The subscriber
+                deletes these rows and resets these columns before a replay, and every other
+                value of the file stays.
             refusals: The handler of the refused records that no handler of their type takes,
                 or None when the module reacts to none of them.
 
@@ -646,7 +750,7 @@ class Subscriber:
             module: The module.
             file: The module's own file, open for writing.
             factories: The module's map from record type to the maker of its handler.
-            rebuilt: The rows that those handlers derive, by table.
+            rebuilt: The rows or the columns that those handlers derive, by table.
 
         Returns:
             The subscriber, with one handler per record type.
@@ -666,7 +770,7 @@ class Subscriber:
 
     @property
     def reactions(self) -> Reactions:
-        """The declaration of the current handlers and their derived rows."""
+        """The declaration of the current handlers and of what they derive."""
         return self._reactions
 
     def take_waiting(self, records: Iterable[Record]) -> None:
@@ -685,25 +789,35 @@ class Subscriber:
     def catch_up(self, arrived: ArrivedRecords, waiting: WaitingRecords) -> None:
         """Handle every record that arrived after the checkpoint, then the waiting records.
 
-        When a record has landed before the checkpoint, or left the history, since the
-        subscriber saved it, the subscriber clears the rows that its handlers derived and
-        replays every arrived record.
+        The subscriber clears the rows that its handlers derived and replays every arrived
+        record in either of the following cases:
+
+        - A record landed before the checkpoint, or left the history, since the subscriber saved
+          the checkpoint (C52 of D-1079).
+        - A record that a handler applied while it waited has arrived not counted (D-370).
+
         A start that found another declaration kept has cleared them already, so the first
         catch-up after it replays every arrived record too. The waiting records follow, since
         the clearing lost their rows, and handing them again changes nothing.
+
+        The subscriber ends by deleting each row that ``DerivedRows.resetting`` kept and that no
+        record gives. While a record can stand in neither list, it deletes none and leaves them to
+        a later catch-up, since the missing record may give one (D-577).
 
         Args:
             arrived: The records that arrived on this computer.
             waiting: The records of this computer that have not arrived yet.
         """
         saved = self._saved
-        if saved is not None and arrived.count_through(saved.key) != saved.arrived:
-            with self._file.transaction() as connection:
-                self._clear(connection, {})
-            saved = None
-        count = None if saved is None else saved.arrived
+        late = saved is not None and arrived.count_through(saved.key) != saved.arrived
+        arrivals = list(arrived.after(None if late else self.checkpoint))
+        in_vain = self._applied_in_vain(arrivals)
+        if late or in_vain:
+            self._start_over(in_vain)
+        if in_vain and not late:
+            arrivals = list(arrived.after(None))
+        count = None if self._saved is None else self._saved.arrived
         unsaved: _Saved | None = None
-        arrivals = arrived.after(None if saved is None else saved.key)
         for key, sharing in itertools.groupby(arrivals, key=lambda arrival: arrival.key):
             shared = list(sharing)
             if count is None:
@@ -727,13 +841,63 @@ class Subscriber:
                 self._save(connection, unsaved)
             self._saved = unsaved
         self._take(waiting.waiting())
+        self._drop_rows_no_record_gives(waiting)
+
+    def _start_over(self, in_vain: Iterable[Arrival]) -> None:
+        # The clearing leaves the rows that no record gives. A handler may have written one from
+        # a record that waited, such as the progress of a run that the Desktop shell lists, and
+        # it finds that row through its derived rows. It therefore hears that the record does
+        # not count while those rows still stand, and hears it again in the replay.
+        with self._file.transaction() as connection:
+            for arrival in in_vain:
+                self._hand(arrival)
+            self._clear(connection, {})
+
+    def _applied_in_vain(self, arrivals: Iterable[Arrival]) -> list[Arrival]:
+        # An exchange that brings no refused record reads no line, so it takes no longer than
+        # before. A copy that reused a counted record's identifier never counts either, so the
+        # line that waited here goes even when the other copy counts (UC-10 E17). A vacated place
+        # carries the refused record too, and no handler hears it: the record's own place stands
+        # in the same list, since a place before the checkpoint makes the catch-up late.
+        # A version of a field that waits for the version it replaces is an unheard place as well.
+        # Nobody refused it, so what it gave here stays until the check judges it. That judgement
+        # vacates a place before the checkpoint, so the catch-up is late (UC-10 E5).
+        refused = [
+            arrival
+            for arrival in arrivals
+            if arrival.record.verdict is Verdict.NOT_COUNTED and not arrival.vacated
+        ]
+        if not refused:
+            return []
+        with self._file.transaction() as connection:
+            applied = {str(line) for (line,) in connection.execute(_APPLIED_LINES)}
+        return [arrival for arrival in refused if arrival.fingerprint in applied]
 
     def _take(self, waiting: Iterable[WaitingRecord]) -> None:
         for item in waiting:
             deliver = self._handlers.get(item.record.type)
             if deliver is not None:
-                with self._file.transaction():
+                # One transaction holds the handler's rows and the line, so no cut leaves rows
+                # whose record could arrive not counted without a replay.
+                with self._file.transaction() as connection:
                     deliver(item.record, None, item.fingerprint)
+                    connection.execute(_KEEP_LINE, (item.fingerprint,))
+
+    def _drop_rows_no_record_gives(self, waiting: WaitingRecords) -> None:
+        # The row waits for the last record, because the record that gives it can come after one
+        # that does not count. For example, a person signs up under the identifier that a refused
+        # creation gave her, and her full name must outlast the replay (D-770). Every catch-up
+        # ends here, so a cut in the middle of a replay leaves the row to the next one, and so does
+        # a record that this catch-up could not hand.
+        deletions = [
+            (_dropping(table, rows.always_given), (dict(rows.reset)[rows.always_given],))
+            for table, rows in self._rebuilt.items()
+            if rows.always_given is not None
+        ]
+        if deletions and waiting.completes_history():
+            with self._file.transaction() as connection:
+                for statement, default in deletions:
+                    connection.execute(statement, default)
 
     def _takes(self, arrival: Arrival) -> bool:
         # A vacated place only moves the checkpoint and the count, which the replay compares.
@@ -745,16 +909,21 @@ class Subscriber:
 
     def _handle(self, arrival: Arrival, saved: _Saved) -> None:
         # One transaction holds the handler's rows and the checkpoint, so a cut leaves both
-        # before the record or both after it. A reused copy shares its identifier with the
-        # counted record, so only the handler of refusals hears it (D-583).
-        deliver = None if arrival.reused is not None else self._handlers.get(arrival.record.type)
+        # before the record or both after it.
         with self._file.transaction() as connection:
-            if deliver is not None:
-                deliver(arrival.record, arrival.key, arrival.fingerprint)
-            elif self._refusals is not None:
-                self._refusals.refused(arrival)
+            self._hand(arrival)
+            connection.execute(_FORGET_LINE, (arrival.fingerprint,))
             self._save(connection, saved)
         self._saved = saved
+
+    def _hand(self, arrival: Arrival) -> None:
+        # A reused copy shares its identifier with the counted record, so only the handler of
+        # refusals hears it (D-583).
+        deliver = None if arrival.reused is not None else self._handlers.get(arrival.record.type)
+        if deliver is not None:
+            deliver(arrival.record, arrival.key, arrival.fingerprint)
+        elif self._refusals is not None:
+            self._refusals.refused(arrival)
 
     def _save(self, connection: sqlite3.Connection, saved: _Saved) -> None:
         connection.execute(
@@ -774,9 +943,11 @@ class Subscriber:
         # them (D-694). Rows that no record gives, such as a download that the Desktop shell
         # starts itself, may share a table with derived rows, so each deletion picks only the
         # derived rows. A table that both declarations name alike is cleared once, which saves
-        # a second scan of its rows.
+        # a second scan of its rows. The lines go too: the clearing undid what they gave, and
+        # the replay ends by handing the records that still wait, which keeps their lines again.
         for table, rows in dict.fromkeys([*kept.items(), *self._rebuilt.items()]):
-            connection.execute(*_deletion(table, rows))
+            connection.execute(*_clearing(table, rows))
+        connection.execute("DELETE FROM subscriber_waiting")
         connection.execute(
             "DELETE FROM subscriber_checkpoint WHERE subscriber = ?", (self.module.value,)
         )
@@ -802,25 +973,37 @@ def _refuse_unknown(
     if missing:
         message = f"the file of {module} has no table {', '.join(missing)} to rebuild"
         raise ValueError(message)
-    for own in (CHECKPOINT_TABLE, REACTIONS_TABLE):
+    for own in SUBSCRIBER_TABLES:
         if own in rebuilt:
             message = f"{own} is the subscriber's own table, not a rebuilt one"
             raise ValueError(message)
     for table, rows in rebuilt.items():
         columns = {str(name) for (name,) in connection.execute(_COLUMNS, (table,))}
-        if rows.column is not None and rows.column not in columns:
-            message = f"the table {table} of {module} has no column {rows.column}"
+        marks = () if rows.column is None else (rows.column,)
+        unknown = sorted({*marks, *dict(rows.reset)} - columns)
+        if unknown:
+            message = f"the table {table} of {module} has no column {', '.join(unknown)}"
             raise ValueError(message)
 
 
-def _deletion(table: str, rows: DerivedRows) -> tuple[str, tuple[str, ...]]:
-    # The subscriber's constructor found the table and the column in the file's own schema, and
-    # both are quoted, so no outside text reaches the statement; the values go as parameters.
+def _clearing(table: str, rows: DerivedRows) -> tuple[str, tuple[ColumnValue, ...]]:
+    # The subscriber's constructor found the table and the columns in the file's own schema, and
+    # all are quoted, so no outside text reaches the statement; the values go as parameters.
+    if rows.reset:
+        resets = ", ".join(f"{quoted(column)} = ?" for column, _ in rows.reset)
+        statement = f"UPDATE {quoted(table)} SET {resets}"  # noqa: S608  # nosec B608 # Schema names only.
+        return statement, tuple(default for _, default in rows.reset)
     statement = f"DELETE FROM {quoted(table)}"  # noqa: S608  # nosec B608 # Schema names only.
     if rows.column is None:
         return statement, ()
     marks = ", ".join("?" for _ in rows.values)
     return f"{statement} WHERE {quoted(rows.column)} IN ({marks})", tuple(sorted(rows.values))
+
+
+def _dropping(table: str, column: str) -> str:
+    # The names come from the file's own schema, as in _clearing. «IS» also finds a NULL default.
+    statement = f"DELETE FROM {quoted(table)}"  # noqa: S608  # nosec B608 # Schema names only.
+    return f"{statement} WHERE {quoted(column)} IS ?"
 
 
 class RecordBus:

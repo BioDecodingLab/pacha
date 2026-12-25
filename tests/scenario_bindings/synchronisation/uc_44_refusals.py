@@ -39,7 +39,6 @@ from pacha.shared_kernel.record_files import (
     write_record_file,
 )
 from pacha.shared_kernel.records import Record, encode_record, make_record
-from pacha.synchronisation.act_check import MembershipCheck
 from pacha.synchronisation.adapters.named_folder_store import NamedFolderStore
 from pacha.synchronisation.arrival_check import FORMAT_READERS
 from pacha.synchronisation.domain import (
@@ -51,8 +50,8 @@ from pacha.synchronisation.domain import (
 from pacha.synchronisation.exchange_sources import ORGANISATION_FOLDERS, FolderList, NoExtraKeys
 from pacha.synchronisation.exchange_store import ExchangeStore, FileState
 from pacha.synchronisation.file_parts import fingerprint_of_file, with_stamps
-from pacha.synchronisation.incoming import Incoming
-from pacha.synchronisation.key_trust import ChainHolders, TrustedKeys
+from pacha.synchronisation.incoming import ActJudgement, Incoming
+from pacha.synchronisation.key_trust import TrustedKeys
 from pacha.synchronisation.records import (
     COMPUTER_KEY_REGISTRATION,
     COUNTERSIGNATURE,
@@ -832,6 +831,5 @@ def _read_the_shared_folder(world: SignUpWorld, computer: FoundingWorld) -> None
         stamps=FakeStampChecker(),
         clock=computer.clock,
         organisation=world.organisation,
-        acts=MembershipCheck(),
-        holders=ChainHolders(computer.own),
+        judgement=ActJudgement.of_membership(computer.own),
     ).receive()

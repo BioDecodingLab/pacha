@@ -28,7 +28,6 @@ from pacha.shared_kernel.record_files import RecordSigner, computer_key_of
 from pacha.shared_kernel.services import RecordOutbox, TrustedClock
 from pacha.shared_kernel.work import BackgroundWork
 from pacha.synchronisation.access_check import AccessAlert, AccessCheck
-from pacha.synchronisation.act_check import MembershipCheck
 from pacha.synchronisation.answer_moves import AnswerMover, MovedFields
 from pacha.synchronisation.arrival_check import FORMAT_READERS
 from pacha.synchronisation.blankings import Blankings, StationTexts
@@ -55,7 +54,7 @@ from pacha.synchronisation.exchange_store import (
 )
 from pacha.synchronisation.failed_uploads import FailedUploads, OutboxFailureReports
 from pacha.synchronisation.file_findings import FileFindings
-from pacha.synchronisation.incoming import Incoming
+from pacha.synchronisation.incoming import ActJudgement, Incoming
 from pacha.synchronisation.key_trust import ChainHolders, TrustedKeys
 from pacha.synchronisation.listings import KeptListings
 from pacha.synchronisation.media_upload import MediaUpload, OutboxCardUploads, UploadParts
@@ -665,8 +664,7 @@ class FoundedExchange(ExchangeRun):
             stamps=services.stamps,
             clock=parts.clock,
             organisation=computer.organisation,
-            acts=MembershipCheck(),
-            holders=ChainHolders(parts.own),
+            judgement=ActJudgement.of_membership(parts.own),
             coordinators=RoleRows(parts.own.connection),
             bundles=BundledArrivals(parts.own, services.cloud, parts.clock),
             listing=listing,
@@ -976,5 +974,12 @@ class ThisComputersWaiting(WaitingRecords):
             The records in the outbox and in this computer's files that wait for their stamps,
             each with the fingerprint of its stored line.
         """
+        return list(self._in_the_folders().waiting())
+
+    def completes_history(self) -> bool:
+        """Tell whether the waiting list and the history together hold every record."""
+        return self._in_the_folders().completes_history()
+
+    def _in_the_folders(self) -> OwnWaitingRecords:
         store = ExchangeStore(self._own)
-        return list(OwnWaitingRecords(store, self._outbox, self._folders.written()).waiting())
+        return OwnWaitingRecords(store, self._outbox, self._folders.written())

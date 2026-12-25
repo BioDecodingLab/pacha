@@ -168,8 +168,8 @@ def threaten(
         national: Its category on the national list.
         sensitive: Whether the rule marks it sensitive.
     """
-    with scene.world.own.transaction() as connection:
-        connection.execute(
+    with scene.world.by_hand() as rows:
+        rows.execute(
             "INSERT INTO species_consensus_setting (id, iucn_category, national_category,"
             " sensitive, consensus_rule, species) VALUES (?, ?, ?, ?, ?, ?)",
             (

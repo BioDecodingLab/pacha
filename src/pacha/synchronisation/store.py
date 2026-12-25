@@ -45,6 +45,7 @@ from pacha.synchronisation.domain import (
     Person,
     RoleGrant,
 )
+from pacha.synchronisation.person_columns import PERSON_DEFAULTS
 from pacha.synchronisation.records import derived_identifier
 
 # The statement lists every column of the organisation table, one named value for each, so that
@@ -236,14 +237,12 @@ class MembershipRows:
                 "id": to_column(body.person),
                 "anonymised": 1 if body.anonymised else 0,
                 "status": status,
-                "initial_status": to_column(PersonStatus.ACTIVE),
+                "initial_status": PERSON_DEFAULTS["status"],
                 "display_name": body.display_name,
                 "language": None if language is None else to_column(language),
-                # Q4 of the contracts starts a language as the computer's when it is Spanish or
-                # English and as English otherwise, so a record that names none starts English.
-                "initial_language": to_column(InterfaceLanguage.ENGLISH),
+                "initial_language": PERSON_DEFAULTS["language"],
                 "specialties": specialties,
-                "initial_specialties": to_column(frozenset()),
+                "initial_specialties": PERSON_DEFAULTS["specialties"],
                 "organisation": to_column(body.organisation),
             },
         )
@@ -306,26 +305,32 @@ class MembershipRows:
         self._connection.execute('DELETE FROM "person" WHERE "id" = ?', (person,))
 
     def put_blanking_act(self, record: RecordId, body: records.BlankingActBody) -> None:
-        """Keep the blanking act, and blank the display name of her Person records kept here.
+        """Keep the blanking act, which names the person whose display name it blanks.
+
+        Args:
+            record: The identifier of the BlankingAct record.
+            body: The record's body.
+        """
+        self._connection.execute(
+            'INSERT OR IGNORE INTO "blanking_act" ("id", "person") VALUES (?, ?)',
+            (to_column(record), to_column(body.person)),
+        )
+
+    def blank_display_name(self, person: PersonId) -> None:
+        """Blank the display name of a person's Person records kept here.
 
         The kept records lose the text of the display name and keep every other field, as each
         computer does with its copy of the record series (D-933, D-953). A repeat finds no text
         left to blank.
 
         Args:
-            record: The identifier of the BlankingAct record.
-            body: The record's body.
+            person: The person whom a BlankingAct names.
         """
-        person = to_column(body.person)
-        self._connection.execute(
-            'INSERT OR IGNORE INTO "blanking_act" ("id", "person") VALUES (?, ?)',
-            (to_column(record), person),
-        )
         self._connection.execute(
             'UPDATE "record" SET "body" = json_set("body", \'$.display_name\', NULL)'
             ' WHERE "type" = ? AND json_extract("body", \'$.person\') = ?'
             " AND json_extract(\"body\", '$.display_name') IS NOT NULL",
-            (records.PERSON, person),
+            (records.PERSON, to_column(person)),
         )
 
     def put_computer_key_registration(

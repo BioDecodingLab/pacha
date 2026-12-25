@@ -8,6 +8,7 @@ countersignature names the holder of every other key.
 """
 
 import uuid
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Final
 
@@ -18,10 +19,12 @@ from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import ComputerId, ComputerKeyId, PersonId
 from pacha.shared_kernel.records import Verdict
 from pacha.shared_kernel.values import Interval
-from pacha.synchronisation.act_check import MembershipCheck
+from pacha.synchronisation.act_check import ActCheck, MembershipCheck
 from pacha.synchronisation.domain import ComputerKey, FoundingRecord, SpareKey
 from pacha.synchronisation.exchange_store import FileState
+from pacha.synchronisation.incoming import ActJudgement
 from pacha.synchronisation.records import COMPUTER_KEY_REGISTRATION, RecordMaker
+from tests.support.bus import PowerCutError
 from tests.support.exchange_world import ORGANISATION, Computer, World, world_in
 from tests.support.role_grants import GIVEN_AT
 
@@ -287,8 +290,34 @@ def test_her_spare_keys_countersignature_frees_her_new_keys_files_in_one_exchang
         assert iker.store.files_in(FileState.WAITING_FOR_KEY) == []
 
 
+def _exchange_whole(reader: Computer) -> None:
+    reader.synchronise()
+
+
+def _start_after_a_cut(reader: Computer) -> None:
+    """Cut the power before the last judgement of an exchange, then judge as PACHA's start does.
+
+    The first judgement counts the countersignature, which frees the file of the new key, so the
+    cut leaves the records of that file without a verdict (D-577).
+    """
+    judge_acts, judgements = reader.store.judge_acts, iter([True, False])
+
+    def judge_until_the_cut(acts: ActCheck, holders: Mapping[ComputerKeyId, PersonId]) -> int:
+        if not next(judgements):
+            message = "the power went out before the last judgement"
+            raise PowerCutError(message)
+        return judge_acts(acts, holders)
+
+    with pytest.MonkeyPatch.context() as cut:
+        cut.setattr(reader.store, "judge_acts", judge_until_the_cut)
+        with pytest.raises(PowerCutError):
+            reader.synchronise()
+    ActJudgement.of_membership(reader.own).judge()
+
+
+@pytest.mark.parametrize("judge", [_exchange_whole, _start_after_a_cut])
 def test_the_person_whom_the_countersignature_names_holds_the_key_though_its_file_claims_another(
-    tmp_path: Path,
+    tmp_path: Path, judge: Callable[[Computer], None]
 ) -> None:
     with world_in(tmp_path) as world:
         world.acts = MembershipCheck()
@@ -311,7 +340,7 @@ def test_the_person_whom_the_countersignature_names_holds_the_key_though_its_fil
         reader = world.computer("reader", countersigned=True)
         _coordinator(reader, GRETA)
 
-        reader.synchronise()
+        judge(reader)
 
         # Greta's countersignature makes the key trusted and names Nadia, so the claim in the
         # key's own first file is no act of Kurt's, wherever it stands (D-954, UC-10 E15).

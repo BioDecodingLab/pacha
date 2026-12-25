@@ -8,9 +8,8 @@ a replay in arrival order rebuilds the same rows (C52 of D-1079, D-1091). It rea
 needs from the body first, and a body without them changes no row, since one wrong body must not
 hold back every record behind it (D-370). The record shows at once on the computer that made it,
 where it still waits for its stamp. A record that the arrival check refuses changes no row, as
-D-370 asks, with one exception: the computer that made an erasure keeps the erasure's row and the
-message without its text until a replay, since her screen must not show again a text that she
-chose to erase (D-957).
+D-370 asks. The computer that made a refused erasure had dropped the message's text already, and
+the replay that the refusal starts there brings the text back (pacha.shared_kernel.bus).
 
 A coordinator's choice to read a field early is a shown field, which the handler of
 shown_records.py derives for this act and for the acts that show answers (D-744).

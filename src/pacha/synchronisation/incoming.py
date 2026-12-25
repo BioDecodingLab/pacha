@@ -58,15 +58,16 @@ judges it (UC-10 E13.1, E16.1).
 import datetime as dt
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from typing import Final
+from typing import Final, Self
 
 from pacha.shared_kernel.dtos import SharedFolder
-from pacha.shared_kernel.identifiers import ComputerKeyId, OrganisationId
+from pacha.shared_kernel.files import OwnFile
+from pacha.shared_kernel.identifiers import ComputerKeyId, OrganisationId, PersonId
 from pacha.shared_kernel.record_files import FirstLine, LastLine
 from pacha.shared_kernel.records import Record, decode_record
 from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.values import Fingerprint
-from pacha.synchronisation.act_check import ActCheck, KeyHolders
+from pacha.synchronisation.act_check import ActCheck, KeyHolders, MembershipCheck
 from pacha.synchronisation.arrival_check import Checked, FormatReaders
 from pacha.synchronisation.blanked_lines import blanked_beyond, listed_lines_of, with_records_of
 from pacha.synchronisation.blankings import WAITS_FOR_ACT, Blankings
@@ -89,6 +90,7 @@ from pacha.synchronisation.file_parts import (
     last_line_of,
     record_lines_of,
 )
+from pacha.synchronisation.key_trust import ChainHolders
 from pacha.synchronisation.listings import Looked, RecordListing, WholeListings
 from pacha.synchronisation.ports import (
     CloudStore,
@@ -148,6 +150,47 @@ class Received:
     changed: frozenset[str] = frozenset()
 
 
+class ActJudgement:
+    """Judges the acts that arrived, by one check and one list of key holders.
+
+    A record counts on every computer or on none, whatever started the judgement (D-370, D-694).
+    An exchange judges the acts that it received, and PACHA's start those that a power cut left
+    without a verdict (D-577), so both judge through this class. The class wraps its check in
+    ``RepeatedBundleCheck``, so no judgement counts two Bundle records of one week (D-601).
+    """
+
+    def __init__(self, store: ExchangeStore, acts: ActCheck, holders: KeyHolders) -> None:
+        """Set the judgement over the records that arrived.
+
+        Args:
+            store: The exchange's rows, which keep each record's verdict.
+            acts: The arrival check of each act (D-370).
+            holders: The holder of each key that the chain of trust names (D-954).
+        """
+        self._store = store
+        self._acts = RepeatedBundleCheck(acts)
+        self._holders = holders
+
+    @classmethod
+    def of_membership(cls, own: OwnFile) -> Self:
+        """Give the judgement by the membership that the module's own file holds.
+
+        Every exchange of the running core and PACHA's start take their judgement from here.
+
+        Args:
+            own: The module's own file, open for writing.
+        """
+        return cls(ExchangeStore(own), MembershipCheck(), ChainHolders(own))
+
+    def holders(self) -> Mapping[ComputerKeyId, PersonId]:
+        """Give the holder of each key, which the proof by witnesses reads too (D-908)."""
+        return self._holders.holders()
+
+    def judge(self) -> None:
+        """Judge each record from the first one without a verdict on, in arrival order (D-694)."""
+        self._store.judge_acts(self._acts, self.holders())
+
+
 class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per service the half reads.
     """Downloads the new files of the readable folders, checks them and applies their records."""
 
@@ -162,8 +205,7 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
         stamps: StampChecker,
         clock: TrustedClock,
         organisation: OrganisationId,
-        acts: ActCheck,
-        holders: KeyHolders,
+        judgement: ActJudgement,
         coordinators: CoordinatorRoles | None = None,
         bundles: BundledArrivals | None = None,
         listing: RecordListing | None = None,
@@ -181,10 +223,8 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
             stamps: The check of a notary's stamp.
             clock: The trusted clock, which dates the sight of each file (D-371).
             organisation: The organisation whose files this computer applies (UC-10 E22).
-            acts: The arrival check of each act (D-370). The half wraps it in
-                ``RepeatedBundleCheck``, so only the earliest Bundle record of a week counts on
-                every computer (D-601).
-            holders: The holder of each key that the chain of trust names (D-954).
+            judgement: The judgement of the acts that arrived, which PACHA's start shares, so
+                that both give one record one verdict (D-370).
             coordinators: Who held the coordinator role, and when, which decides whether a
                 witness is valid (D-908); None counts no witness.
             bundles: The weekly bundles, which deliver the files of past weeks; None downloads
@@ -203,8 +243,7 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
         self._stamps = stamps
         self._clock = clock
         self._organisation = organisation
-        self._acts = RepeatedBundleCheck(acts)
-        self._holders = holders
+        self._judgement = judgement
         self._coordinators = coordinators
         self._bundles = bundles
         self._listing = WholeListings(cloud) if listing is None else listing
@@ -250,9 +289,10 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
         finally:
             # The turn keeps every new file before it judges any act, so while no file waits for
             # its key, each record is judged once per turn, whatever order the files came in
-            # (QA-4, D-694). The judgement also takes the records that a turn cut short by a
-            # power cut left waiting (D-577).
-            self._judge_acts()
+            # (QA-4, D-694). The judgement also takes the records that an earlier turn left
+            # waiting when an error of the database stopped its judgement. PACHA's start judged
+            # those of a power cut (D-577).
+            self._judgement.judge()
         records += self._take_unvouched()
         records += self._judge_blanked(brought=files > 0)
         return Received(files=files, records=records, listed=listed, changed=looked.changed)
@@ -293,7 +333,7 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
                 records += self._prove_by_witnesses()
         finally:
             if files:
-                self._judge_acts()
+                self._judgement.judge()
         # The repair names a blanked copy altered only after its day, so it is an edited one now.
         self._reject_overdue()
         return Received(files=files, records=records)
@@ -389,7 +429,7 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
             # before this step. The proof runs again, so a file that the witness dated falls back
             # here as on a computer that read the store's copy (D-908, D-694).
             fresh += self._prove_by_witnesses()
-            self._judge_acts()
+            self._judgement.judge()
         return fresh
 
     def _judge_blanked(self, *, brought: bool) -> int:
@@ -446,7 +486,7 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
                 fresh += self._admit(file.path, file.content, file, blanked=True)
         fresh += self._retry_waiting()
         fresh += self._prove_by_witnesses()
-        self._judge_acts()
+        self._judgement.judge()
         return fresh
 
     def _try_claimed(self) -> int:
@@ -495,7 +535,7 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
                     content=self._held_copy(file),
                 )
                 self._store.move(file, row, ())
-            self._judge_acts()
+            self._judgement.judge()
         self._blankings.remember_taken()
 
     def _reject_overdue(self) -> None:
@@ -557,7 +597,7 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
         fresh = 0
         waiting = self._store.files_in(FileState.WAITING_FOR_KEY)
         while waiting:
-            self._judge_acts()
+            self._judgement.judge()
             for file in waiting:
                 if file.content is not None:
                     fresh += self._admit(file.path, file.content, file)
@@ -566,9 +606,6 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
                 break
             waiting = still
         return fresh
-
-    def _judge_acts(self) -> None:
-        self._store.judge_acts(self._acts, self._holders.holders())
 
     def _prove_by_witnesses(self) -> int:
         """Count each witnessed file from its earliest valid proof; return the records that arrived.
@@ -584,9 +621,9 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
         """
         if self._coordinators is None:
             return 0
-        self._judge_acts()
+        self._judgement.judge()
         carried = self._store.carried_witnesses()
-        witnessed = valid_witnesses(carried, self._holders.holders(), self._coordinators)
+        witnessed = valid_witnesses(carried, self._judgement.holders(), self._coordinators)
         visited = {file.fingerprint for file in self._store.files_by_witness() if file.fingerprint}
         for record in carried:
             witness = SignedWitness.read(record)

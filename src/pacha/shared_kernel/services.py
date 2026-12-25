@@ -330,6 +330,24 @@ class RecordOutbox:
                 for file in files
             )
 
+    def sent_files(self) -> list[Fingerprint]:
+        """List this computer's record files that went up to the cloud store.
+
+        A file that only waits in ``outgoing`` stays out, since the outbox still holds its records.
+        ``remove`` takes out the marks of a file's records once its upload ended, so a file that no
+        mark names went up.
+
+        Returns:
+            Each file's own fingerprint, in the order of its key, its folder and its number.
+        """
+        with self._transaction() as connection:
+            rows = connection.execute(
+                "SELECT fingerprint FROM outbox_files WHERE (key, folder, number)"
+                " NOT IN (SELECT key, folder, number FROM outbox_carried)"
+                " ORDER BY key, folder, number"
+            ).fetchall()
+        return [Fingerprint(str(fingerprint)) for (fingerprint,) in rows]
+
     def remembers_key(self, key: ComputerKeyId) -> bool:
         """Say whether this computer ever made a record under a key.
 

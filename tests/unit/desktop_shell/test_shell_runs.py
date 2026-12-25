@@ -12,9 +12,9 @@ from pacha.desktop_shell import store
 from pacha.desktop_shell.domain import CANCELLED_RUN_REASON, BackgroundTask, HardwareQueue
 from pacha.desktop_shell.runs import PACK_DOWNLOAD, task_of_run
 from pacha.shared_kernel.enumerations import TaskAction, TaskKind, TaskState
-from pacha.shared_kernel.files import database_digest
 from pacha.shared_kernel.records import Verdict
 from pacha.shared_kernel.work import HardwareUse
+from tests.support.derived_state import rows_digest
 from tests.support.heavy_runs import (
     ELSEWHERE,
     PRACTITIONER,
@@ -64,10 +64,10 @@ def test_a_record_that_waits_then_arrives_leaves_what_its_arrival_alone_leaves(
     with run_shell(tmp_path / "both", installed=True) as both:
         both.make(record)
         both.land(record, 5)
-        twice = database_digest(both.shell.own.connection)
+        twice = rows_digest(both.shell.own.connection)
     with run_shell(tmp_path / "arrival", installed=True) as alone:
         alone.land(record, 5)
-        once = database_digest(alone.shell.own.connection)
+        once = rows_digest(alone.shell.own.connection)
 
     assert twice == once
 
@@ -76,12 +76,12 @@ def test_a_record_handed_twice_changes_nothing(tmp_path: Path) -> None:
     record = run_record("Evaluation", "Queued", 1)
     with run_shell(tmp_path, installed=True) as runs:
         runs.land(record, 5)
-        before = database_digest(runs.shell.own.connection)
+        before = rows_digest(runs.shell.own.connection)
 
         runs.bus.hand_on_waiting([record])
         runs.land(record, 5)
 
-        assert database_digest(runs.shell.own.connection) == before
+        assert rows_digest(runs.shell.own.connection) == before
 
 
 def test_a_waiting_record_that_does_not_count_on_arrival_leaves_no_task(tmp_path: Path) -> None:

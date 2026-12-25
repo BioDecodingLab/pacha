@@ -30,13 +30,14 @@ from pacha.shared_kernel.identifiers import (
     TrackId,
 )
 from pacha.shared_kernel.records import Record, Verdict
-from tests.support.annotation import PartitionWorld, wording_of
+from tests.support.annotation import PartitionWorld
 from tests.support.annotation_founding import founding_record
 from tests.support.annotation_records import field_record
 from tests.support.answers import answer_on, given_value, unseen
 from tests.support.bus import stamp_at
 from tests.support.consensus import founded_field, land_waiting
 from tests.support.take import Scene
+from tests.support.value_tables import species_row, species_table
 
 _ASKED: Final = (
     FieldRole.OBSERVATION_TYPE,
@@ -44,7 +45,7 @@ _ASKED: Final = (
     FieldRole.COUNT,
     FieldRole.BEHAVIOUR,
 )
-_TAPIR: Final = FieldValueId(uuid.UUID(int=7))
+_TAPIR: Final = "Tapir"
 _BOX: Final = Box(bbox_x=0.2, bbox_y=0.3, bbox_width=0.25, bbox_height=0.2)
 
 
@@ -65,20 +66,15 @@ class _Screen:
         """Found the organisation, and let her take a batch that asks the four fields of _ASKED."""
         founding = founding_record(world.clock)
         world.arrive(founding)
+        species, _ = founded_field(world, founding.identifier, FieldRole.SPECIES)
+        scene = Scene(world)
+        # The value comes from a record, so a replay writes it again (C52 of D-1079).
+        expert = scene.person("expert", Role.EXPERT)
+        rows = species_table(species_row(_TAPIR, "Tapirus inventus"))
+        world.service.add_field_values(expert, species, rows)
+        land_waiting(world)
         founded = {role: founded_field(world, founding.identifier, role) for role in FieldRole}
         fields = {role: field for role, (field, _) in founded.items()}
-        with world.own.transaction() as connection:
-            connection.execute(
-                "INSERT INTO field_value (id, name, definition, shown_first, camtrap_term,"
-                " added_at, retired, field, position) VALUES (?, ?, NULL, 0, NULL, ?, 0, ?, 0)",
-                (
-                    str(_TAPIR),
-                    to_column(wording_of("Tapir")),
-                    to_column(world.clock.now()),
-                    str(fields[FieldRole.SPECIES]),
-                ),
-            )
-        scene = Scene(world)
         annotator = scene.person("annotator", Role.ANNOTATOR)
         offer = scene.annotation_batch(sequences=1, founded=tuple(fields[role] for role in _ASKED))
         world.media.sizes[offer.batch] = 1_000
@@ -110,13 +106,13 @@ class _Screen:
     def detected(self) -> TrackId:
         """Seed a track that the detector found on the first photo, which no task records yet."""
         track = TrackId(uuid.uuid4())
-        with self.world.own.transaction() as connection:
-            connection.execute(
+        with self.world.by_hand() as rows:
+            rows.execute(
                 "INSERT INTO track (id, number, kind, origin, sequence, individual)"
                 " VALUES (?, 1, 'animal', 'detected', ?, NULL)",
                 (str(track), str(self.sequence)),
             )
-            connection.execute(
+            rows.execute(
                 "INSERT INTO bounding_box (id, box, kind, score, instant, medium, observation,"
                 " track) VALUES (?, '[0.1,0.1,0.2,0.2]', 'detected', 0.9, NULL, ?, ?, ?)",
                 (str(uuid.uuid4()), str(self.photos[0]), str(uuid.uuid4()), str(track)),
@@ -131,7 +127,7 @@ class _Screen:
         """Give one tapir that does what the behaviours name."""
         return (
             self.choose(FieldRole.OBSERVATION_TYPE, "Animal"),
-            given_value(self.fields[FieldRole.SPECIES], str(_TAPIR)),
+            self.choose(FieldRole.SPECIES, _TAPIR),
             given_value(self.fields[FieldRole.COUNT], "1"),
             *(self.choose(FieldRole.BEHAVIOUR, name) for name in behaviours),
         )

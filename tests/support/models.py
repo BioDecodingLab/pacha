@@ -17,7 +17,7 @@ import hashlib
 import uuid
 from collections.abc import Iterator, Mapping
 from pathlib import Path
-from typing import Final
+from typing import Final, cast
 
 from pydantic import JsonValue
 
@@ -56,7 +56,7 @@ from pacha.shared_kernel.enumerations import (
     Role,
     TrainingAnswer,
 )
-from pacha.shared_kernel.files import Module, OwnFile, own_file_path, to_column
+from pacha.shared_kernel.files import ColumnValue, Module, OwnFile, own_file_path, to_column
 from pacha.shared_kernel.identifiers import (
     BatchId,
     CardId,
@@ -74,6 +74,7 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.records import Record, Verdict, encode_record, make_record
 from pacha.shared_kernel.views import OwnerFile
 from tests.support.bus import History, Waiting, arrival
+from tests.support.by_hand import RowsByHand
 from tests.support.classification import ImportedCard, card_records
 from tests.support.clock import FakeClock
 from tests.support.desktop_shell import ShellSetup, shell_in
@@ -108,6 +109,9 @@ NOT_LEARNED: Final = DeclaredTraining(
 )
 MB: Final = 1.0
 """The unit of the fake sizes and rooms: one megabyte."""
+
+type _Row = tuple[ColumnValue, ...]
+"""The values of one row, in the order of the statement's columns."""
 
 
 @dataclasses.dataclass
@@ -513,6 +517,7 @@ class ModelsWorld:
         runs: The line of this computer's inference runs, the real one over the fakes.
         store: Media's local store, which holds the copies of the imported cards' media.
         ports: The ports of the service.
+        rows_by_hand: The rows that a test writes by hand, which a replay writes again.
         line_ports: The ports of the line of runs.
         fields: The fields of the organisation and the names of their values.
         hardware: What each model size needs of the hardware.
@@ -553,6 +558,12 @@ class ModelsWorld:
     timing_files: FakeFiles
     line_files: FakeFiles
     signers: dict[ComputerKeyId, PersonId]
+    rows_by_hand: RowsByHand = dataclasses.field(init=False)
+
+    def __post_init__(self) -> None:
+        """Keep the rows that a test writes by hand, which a replay writes again."""
+        self.rows_by_hand = RowsByHand(self.own)
+        self.history.at_replay = self.rows_by_hand.write_again
 
     @classmethod
     @contextlib.contextmanager
@@ -776,8 +787,9 @@ class ModelsWorld:
                 filled[str(name)] = {"TEXT": "", "INTEGER": 0, "REAL": 0.0}[str(kind)]
         names, marks = ", ".join(filled), ", ".join("?" * len(filled))
         statement = f"INSERT INTO {table} ({names}) VALUES ({marks})"  # noqa: S608  # Tests name it.
-        with self.own.transaction() as connection:
-            connection.execute(statement, tuple(filled.values()))
+        with self.rows_by_hand.writing() as rows:
+            # Each test gives values that SQLite stores, and SQLite refuses any other.
+            rows.execute(statement, cast("_Row", tuple(filled.values())))
 
     def set_state(self, model: ModelId, state: ModelState) -> None:
         """Give a model a state that no merged operation gives yet, such as Rejected."""

@@ -716,6 +716,8 @@ def test_a_refused_escalation_gives_the_field_back_to_the_escalation_it_took_it_
         scene.world.service.record_answer(scene.expert, scene.field, scene.value_answer())
 
     scene.world.arrive(new, verdict=Verdict.NOT_COUNTED)
+    # The scene closes her review assignment without a record, so the replay opened it again.
+    scene.close(scene.assignment, "Handed back")
 
     assert _escalation_state(scene, escalation) == ("Issued", None)
     scene.world.service.record_answer(scene.expert, scene.field, scene.value_answer())

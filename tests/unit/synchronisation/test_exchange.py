@@ -7,6 +7,7 @@ the store and what arrived through the history that the bus reads (D-694).
 
 # pylint: disable=no-member  # World.store narrows the store's type by an isinstance check that Pylint does not follow.
 
+import datetime as dt
 from collections.abc import Callable
 from pathlib import Path
 
@@ -19,6 +20,7 @@ from pacha.shared_kernel.records import Verdict, encode_record
 from pacha.synchronisation.errors import KeyFilesNotRemembered
 from pacha.synchronisation.exchange_store import ExchangeOutcome, FileState
 from pacha.synchronisation.file_parts import last_line_of, record_lines_of
+from pacha.synchronisation.incoming import Received
 from pacha.synchronisation.ports import CloudStoreFullError, CloudStoreRefusedError
 from tests.support.exchange_world import SHARED, Computer, World, world_in
 from tests.support.record_check import first_line_for
@@ -541,6 +543,27 @@ def test_an_exchange_logs_its_counts(tmp_path: Path) -> None:
         assert row == (0, 0, 1, 2, "completed", "Request", "RecordsAndMedia")
         assert nadia.exchange.minutes_since_last_send() is None
         assert iker.exchange.minutes_since_last_send() == 5
+
+
+def test_an_exchange_leaves_one_row_with_its_start_and_its_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with world_in(tmp_path) as world:
+        iker = world.computer("iker")
+        started, receive = world.clock.now(), iker.incoming.receive
+
+        def receive_for_two_minutes() -> Received:
+            world.advance(2)
+            return receive()
+
+        monkeypatch.setattr(iker.incoming, "receive", receive_for_two_minutes)
+
+        iker.synchronise(REQUEST)
+
+        rows = iker.own.connection.execute("SELECT started_at, finished_at FROM exchange_log")
+        assert [tuple(map(dt.datetime.fromisoformat, row)) for row in rows] == [
+            (started, started + dt.timedelta(minutes=2))
+        ]
 
 
 def _ids(computer: Computer) -> list[RecordId]:

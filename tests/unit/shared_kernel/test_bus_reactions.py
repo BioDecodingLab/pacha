@@ -15,9 +15,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from pacha.shared_kernel.bus import (
-    CHECKPOINT_TABLE,
     EVERY_ROW,
-    REACTIONS_TABLE,
     DerivedRows,
     Reactions,
     RecordHandler,
@@ -158,6 +156,12 @@ _DERIVED = st.one_of(
         st.text(min_size=1, max_size=8),
         st.frozensets(st.text(max_size=8), min_size=1, max_size=4),
     ),
+    st.dictionaries(
+        st.text(min_size=1, max_size=8),
+        st.none() | st.integers() | st.text(max_size=8),
+        min_size=1,
+        max_size=4,
+    ).map(lambda defaults: DerivedRows.resetting(defaults, always_given=min(defaults))),
 )
 _DECLARATIONS = st.builds(
     Reactions,
@@ -180,6 +184,8 @@ def test_a_declaration_writes_its_types_tables_and_values_in_sorted_order(
     assert list(text["handlers"]) == sorted(declaration.handlers)
     assert list(text["rebuilt"]) == sorted(declaration.rebuilt)
     assert all(rows["values"] == sorted(rows["values"]) for rows in text["rebuilt"].values())
+    resets = [[column for column, _ in rows["reset"]] for rows in text["rebuilt"].values()]
+    assert all(columns == sorted(columns) for columns in resets)
 
 
 def test_a_first_start_keeps_its_declaration_and_hands_each_record_once(
@@ -391,7 +397,9 @@ def test_a_replay_that_a_failure_cut_short_resumes_from_its_checkpoint_at_the_ne
     ]
 
 
-@pytest.mark.parametrize("table", [CHECKPOINT_TABLE, REACTIONS_TABLE])
+@pytest.mark.parametrize(
+    "table", ["subscriber_checkpoint", "subscriber_reactions", "subscriber_waiting"]
+)
 def test_a_subscriber_refuses_to_rebuild_a_table_that_it_keeps_itself(
     own: OwnFile, table: str
 ) -> None:

@@ -54,6 +54,10 @@ class ClosedSteps(TabledSteps):  # pylint: disable=too-many-instance-attributes 
 
     def _on_the_bus(self) -> None:
         queue = self._world.take_batch(3)
+        # Her computer sends its files in order, so the records of her take arrive before her
+        # answers (D-581). In the other order, a replay finds no assignment for an answer.
+        world = self._world.world
+        world.arrive(*(record for written in world.outbox.appended for record in written))
         stack, folder = self._world.stack, self._world.folder
         assert stack is not None, "the world opens with a folder and a stack"
         assert folder is not None

@@ -13,7 +13,7 @@ record's file passes the arrival check (D-370).
 import datetime as dt
 import uuid
 from collections.abc import Callable, Collection, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final, Self
@@ -83,6 +83,7 @@ from pacha.shared_kernel.values import MultilingualText
 from tests.support.annotation_media import FakeMedia
 from tests.support.annotation_models import FakeModels
 from tests.support.bus import History, Waiting, arrival, stamp_at
+from tests.support.by_hand import RowsByHand
 from tests.support.clock import FakeClock
 from tests.support.consult_reads import FakeConsult
 from tests.support.fake_people import FakePeople
@@ -756,6 +757,7 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
         own: Annotation's own file, open for writing.
         clock: The trusted clock.
         history: The arrived records.
+        rows_by_hand: The rows that a test writes by hand, which a replay writes again.
         bus: The bus with Annotation's subscriber.
         outbox: The outbox the service writes to.
         key: This computer's key, which every record carries.
@@ -806,6 +808,7 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
     stations: StationReads = field(default_factory=FakeStations)
     minutes: int = 0
     service: Annotation = field(init=False)
+    rows_by_hand: RowsByHand = field(init=False)
 
     def __post_init__(self) -> None:
         """Subscribe Annotation's subscriber to the bus and wire the service to the fakes.
@@ -813,6 +816,8 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
         The subscriber and the service read the same limits, so a limit that a test sets decides
         both whether the command refuses a take and whether an arriving take counts (D-370).
         """
+        self.rows_by_hand = RowsByHand(self.own)
+        self.history.at_replay = self.rows_by_hand.write_again
         subscriber = AnnotationSubscriber(
             self.own,
             limits=self.limits_in_use(),
@@ -897,6 +902,7 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
         with (
             open_own_file(folder) as own,
             RecordOutbox(folder / _OUTBOX_FILE, OneFolder(SHARED_FOLDER)) as real,
+            history.of_one_world(),
         ):
             bus = RecordBus(history, waiting)
             outbox = HandingOutbox(real, waiting, bus)
@@ -964,6 +970,14 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
         self.history.land(*(arrival(record, self.minutes) for record in records))
         self.bus.catch_up()
 
+    def by_hand(self) -> AbstractContextManager[RowsByHand]:
+        """Write rows that no record of the test gives, and that a replay writes again.
+
+        Returns:
+            The context of one transaction, which gives the writer of the rows.
+        """
+        return self.rows_by_hand.writing()
+
     def give_field(self, field: ObservationFieldId, readers: FieldReaders) -> None:
         """Add an observation field that the module holds, with the readers it is kept to.
 
@@ -971,8 +985,8 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
             field: The field's identifier.
             readers: Who may read and answer the field.
         """
-        with self.own.transaction() as connection:
-            connection.execute(
+        with self.by_hand() as rows:
+            rows.execute(
                 "INSERT INTO observation_field (id, name, description, kind, several_values,"
                 " answer_granularity, level_of_measurement, fixed, retired, readers, model_on,"
                 " camtrap_column, has_standard_column, models, organisation)"
@@ -995,8 +1009,8 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
             sequence: The sequence.
             field: The observation field.
         """
-        with self.own.transaction() as connection:
-            connection.execute(
+        with self.by_hand() as rows:
+            rows.execute(
                 "INSERT INTO field_of_a_sequence (id, state, lead, answers_still_needed,"
                 " needs_another_expert, final_under_waiver, names_sensitive_species,"
                 " disputed_blank, refused, arrived_at, sequence, shown_by, field)"

@@ -35,6 +35,7 @@ from pacha.shared_kernel.views import HELD_SEQUENCES
 from tests.support.annotation import PartitionWorld
 from tests.support.bus import arrival
 from tests.support.clock import START, FakeClock
+from tests.support.derived_state import rows_digest
 from tests.support.media_facts import MediaFacts, medium_record
 from tests.support.take import Offer, Scene
 
@@ -277,11 +278,11 @@ def test_a_record_that_waits_or_that_the_arrival_refuses_changes_nothing(
 ) -> None:
     offer = stage.scene.annotation_batch(sequences=1)
     (sequence,) = offer.sequences
-    before = database_digest(stage.world.own.connection)
+    before = rows_digest(stage.world.own.connection)
     repair, withdrawal = stage.repair(sequence), stage.media.sequence(sequence, withdrawn=True)
 
     stage.world.outbox.append(repair, withdrawal)
-    waiting = database_digest(stage.world.own.connection)
+    waiting = rows_digest(stage.world.own.connection)
     stage.world.arrive(repair, withdrawal, verdict=Verdict.NOT_COUNTED)
 
     assert waiting == before

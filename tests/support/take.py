@@ -272,14 +272,14 @@ class Scene:
         """
         row = self._field_row(sequence, observation_field)
         answer = str(uuid.uuid4() if identifier is None else identifier)
-        with self.world.own.transaction() as connection:
-            connection.execute(
+        with self.world.by_hand() as rows:
+            rows.execute(
                 "INSERT INTO observation (id, classification_method, classification_timestamp,"
                 " arrived_at, number_value, sequence, field_of_a_sequence, named_individual)"
                 " VALUES (?, 'human', '2030-01-07T09:30:00.000000+00:00', ?, NULL, ?, ?, NULL)",
                 (answer, None if waits else SEEDED_ARRIVAL, str(sequence), row),
             )
-            connection.execute(
+            rows.execute(
                 "INSERT INTO answer (id, answer_kind, flagged, comment, time_taken, time_estimated,"
                 " author_role, not_counted_reason, counted_later_at, counted, accepted_proposal,"
                 " reply_opened_at, locked, not_blind, blanked, state, classified_by, picked_views,"
@@ -296,12 +296,12 @@ class Scene:
             answer: The answer's identifier.
         """
         discard = str(uuid.uuid4())
-        with self.world.own.transaction() as connection:
-            connection.execute(
+        with self.world.by_hand() as rows:
+            rows.execute(
                 "INSERT INTO discard (id, discarded_at, reason) VALUES (?, ?, ?)",
                 (discard, "2030-01-07T09:00:00.000000+00:00", "a wrong camera clock"),
             )
-            connection.execute(
+            rows.execute(
                 "INSERT INTO discard_discarded_answers (discard, answer) VALUES (?, ?)",
                 (discard, answer),
             )
@@ -322,8 +322,8 @@ class Scene:
             observation_field: The field.
         """
         self._field_row(sequence, observation_field)
-        with self.world.own.transaction() as connection:
-            connection.execute(
+        with self.world.by_hand() as rows:
+            rows.execute(
                 "UPDATE field_of_a_sequence SET state = 'Final' WHERE sequence = ? AND field = ?",
                 (str(sequence), str(observation_field)),
             )

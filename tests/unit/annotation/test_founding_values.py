@@ -71,6 +71,14 @@ def _wait_then_write(
         connection.executemany(statement, rows)
 
 
+def _refuse(world: PartitionWorld, record: Record) -> None:
+    # The handler alone hears the refusal, so what goes is what the handler takes back. The bus
+    # would clear every derived row besides (C52 of D-1079).
+    refused = arrival(record, 1, Verdict.NOT_COUNTED)
+    with world.own.transaction():
+        FoundingRecordHandler(world.own).handle(refused.record, refused.key)
+
+
 def _handle_twice(world: PartitionWorld, record: Record) -> None:
     # The handler runs outside the bus here, so the second handing is the handler's own.
     key = arrival(record, 1).key
@@ -264,7 +272,7 @@ def test_a_value_that_a_later_record_added_to_a_default_field_goes_with_its_fiel
         [("a later value",)],
     )
 
-    world.arrive(record, verdict=Verdict.NOT_COUNTED)
+    _refuse(world, record)
 
     assert world.rows("SELECT id FROM field_value") == []
 
@@ -291,7 +299,7 @@ def test_a_replacement_link_that_names_a_forgotten_value_goes_with_it(
         ],
     )
 
-    world.arrive(record, verdict=Verdict.NOT_COUNTED)
+    _refuse(world, record)
 
     assert world.rows(
         "SELECT replaced_values, replacing_values FROM field_value_replacing_values"

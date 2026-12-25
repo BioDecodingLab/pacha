@@ -16,6 +16,8 @@ denies it has withdrawn this person's access, so the exchange logs the refusal a
 A failure of the cloud store ends the exchange without an error for the caller, and the log
 keeps its outcome: the records still wait in the outbox, and the next exchange sends them whole
 (D-590, D-591). A store that refuses the computer or is full ends the exchange in the same way.
+A power cut or an error of the database ends the exchange before it can log its end. The exchange
+therefore writes its row before it receives a file, as stopped, and again at its end.
 ``RoomWatch`` reads the store's room before the exchange sends and keeps the state that the local
 API's enforcement point reads (D-594). ``StoreSilence`` keeps whether the store answered, which the
 point reads too (CE-4). Next, the exchange makes the third folder when this
@@ -47,7 +49,7 @@ week not yet bundled, once ``packs_for`` allows it (UC-10 V4, D-596).
 import datetime as dt
 import logging
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Final
 
 from pacha.shared_kernel.bus import RecordBus
@@ -256,21 +258,16 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         if self._reminder is not None:
             # The check comes first, so the exchange logs its start by the checked time (D-371).
             self._reminder.check()
-        started = self._clock.now()
+        begun = ExchangeEntry.begun(self._computer.key, self._clock.now(), trigger, scope)
         refusal = None if self._shared is None else self._shared.note_refusal()
         if refusal is None:
-            self._run_steps(member, trigger, scope, started)
+            self._run_steps(member, begun)
         else:
-            self._end_refused(member, trigger, scope, started, refusal)
+            self._end_refused(member, begun, refusal)
 
-    def _run_steps(
-        self,
-        member: PersonId,
-        trigger: SynchronisationTrigger,
-        scope: SynchronisationScope,
-        started: dt.datetime,
-    ) -> None:
+    def _run_steps(self, member: PersonId, begun: ExchangeEntry) -> None:
         """Run the steps of an exchange whose shared folder no storage refused."""
+        started = begun.started_at
         tally = _Tally()
         progress: TaskProgress | None = None
         outcome = ExchangeOutcome.COMPLETED
@@ -284,6 +281,12 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             # exchange halfway rather than leaving the store unreached (UC-10 E2.1).
             reached = True
             progress = self._work.start(TaskKind.SYNCHRONISATION, member, None)
+            # The row reads as stopped until the exchange logs its end. A power cut during a
+            # download can leave an answer here without the restriction that it was given under,
+            # and PACHA's next start judges that answer. The next exchange must then know that this
+            # one did not complete, or it would copy the answer into a folder that more people read
+            # (``_holds_every_file``, QA-0). The row therefore comes before the first download.
+            self._store.log(begun)
             self._drop_stored_records(tally)
             if self._room is not None:
                 self._room.measure()
@@ -295,7 +298,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
                 self._days.sign(member)
             # What the drop received reaches the modules only after this send, so no act may trust
             # yet that this computer knows every restriction (QA-0).
-            self._send(trigger, started, tally, None if tally.received.files else before)
+            self._send(begun.trigger, started, tally, None if tally.received.files else before)
             received = self._incoming.receive()
             tally.received = _sum(tally.received, received)
             self._outgoing.carry_stamps(member)
@@ -340,15 +343,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         if self._access is not None:
             self._access.run(member)
         outcome, reason = self._watch_bundles(member, tally, (outcome, reason))
-        self._tell(
-            member=member,
-            progress=progress,
-            started=started,
-            trigger=trigger,
-            scope=scope,
-            tally=tally,
-            ended=(outcome, reason),
-        )
+        self._tell(member, progress, begun, tally, (outcome, reason))
 
     def _tell_what_it_found(self, member: PersonId, outcome: ExchangeOutcome) -> None:
         # The findings follow the records of this exchange, since a role granted or removed in
@@ -432,14 +427,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             return None
         return int((self._clock.now() - last) / dt.timedelta(minutes=1))
 
-    def _end_refused(
-        self,
-        member: PersonId,
-        trigger: SynchronisationTrigger,
-        scope: SynchronisationScope,
-        started: dt.datetime,
-        reason: str,
-    ) -> None:
+    def _end_refused(self, member: PersonId, begun: ExchangeEntry, reason: str) -> None:
         """End an exchange whose shared folder the storage refuses, before it sends or removes.
 
         rclone lists a denied folder as an empty one, so the repair would name every held record
@@ -450,15 +438,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         """
         if self._room is not None:
             self._room.settle(ExchangeOutcome.REFUSED, member)
-        self._tell(
-            member=member,
-            progress=None,
-            started=started,
-            trigger=trigger,
-            scope=scope,
-            tally=_Tally(),
-            ended=(ExchangeOutcome.REFUSED, reason),
-        )
+        self._tell(member, None, begun, _Tally(), (ExchangeOutcome.REFUSED, reason))
 
     def _send(
         self,
@@ -753,26 +733,20 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
                 return ExchangeOutcome.STOPPED, f"a module could not apply its records: {failures}"
         return outcome, reason
 
-    def _tell(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # The last step reports every part of the exchange once.
+    def _tell(
         self,
-        *,
         member: PersonId,
         progress: TaskProgress | None,
-        started: dt.datetime,
-        trigger: SynchronisationTrigger,
-        scope: SynchronisationScope,
+        begun: ExchangeEntry,
         tally: _Tally,
         ended: tuple[ExchangeOutcome, str | None],
     ) -> None:
         outcome, reason = ended
         self._silence.keep(silent=tally.silent)
         self._store.log(
-            ExchangeEntry(
-                key=self._computer.key,
-                started_at=started,
+            replace(
+                begun,
                 finished_at=self._clock.now(),
-                trigger=trigger,
-                scope=scope,
                 sent_files=tally.sent_files,
                 sent_records=tally.sent_records,
                 received_files=tally.received.files,

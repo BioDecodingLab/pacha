@@ -212,12 +212,12 @@ class ConversationScene:  # pylint: disable=too-many-instance-attributes  # One 
             assignment=AssignmentId(uuid.uuid4()),
             identifier=new_record_id(self.world.clock.now()),
         )
-        with self.world.own.transaction() as connection:
-            connection.execute("UPDATE answer SET flagged = 1 WHERE id = ?", (answer,))
-            connection.execute(
+        with self.world.by_hand() as rows:
+            rows.execute("UPDATE answer SET flagged = 1 WHERE id = ?", (answer,))
+            rows.execute(
                 "UPDATE observation SET field_of_a_sequence = ? WHERE id = ?", (on_row, answer)
             )
-            connection.execute(
+            rows.execute(
                 "INSERT INTO message (id, text, written_at, author_role, instant, erased,"
                 " sequence, author, addressed_to, points_to, replies_to, flagged_answer,"
                 " escalation, field_of_a_sequence, counted) VALUES (?, ?, ?,"
@@ -236,7 +236,7 @@ class ConversationScene:  # pylint: disable=too-many-instance-attributes  # One 
 
     def become_final(self) -> None:
         """Make the field Final, as the consensus rule would after enough answers."""
-        with self.world.own.transaction() as connection:
-            connection.execute(
+        with self.world.by_hand() as rows:
+            rows.execute(
                 "UPDATE field_of_a_sequence SET state = 'Final' WHERE id = ?", (str(self.row),)
             )
