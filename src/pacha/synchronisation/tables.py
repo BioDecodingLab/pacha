@@ -365,7 +365,9 @@ TABLES: Final = Tables(
             '  "arrived_at" TEXT, -- DateTime (D-371): the later stamp\n'
             '  "seen_at" TEXT NOT NULL, -- DateTime (D-371): when this computer saw it\n'
             '  "content" TEXT, -- Optional[str]: its lines while it waits\n'
-            '  "unread_format" INTEGER -- Optional[int]: its format while left unread\n'
+            '  "unread_format" INTEGER, -- Optional[int]: its format while left unread\n'
+            '  "blanked_content" TEXT, -- Optional[str]: its lines without taken texts\n'
+            '  "content_sha256" TEXT -- Optional[str]: the hash of what a backup copies\n'
             ") STRICT"
         ),
         (

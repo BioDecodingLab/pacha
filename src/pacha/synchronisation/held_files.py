@@ -20,17 +20,33 @@ The file opens on the module's own connection as the schema ``held``, so one con
 both files and a query joins their tables. A copy is written in its own transaction before the
 transaction that accepts its file. A power cut between the two leaves at most a copy that no row
 names, and every accepted file has its copy (D-577).
+
+Each row also keeps the SHA-256 of its bytes, written in the statement that writes the bytes. Media
+lists the kept files through ``RecordView`` and reads one through ``HeldCopyReader``, so a list of
+several seasons reads no accepted file whole (UC-15 main.4, D-972). A file that still waits keeps
+its bytes and their hash in its row of ``received_file``, and Media reads it the same way. A text
+that an act took may stay in a file that waits, or in an accepted one with an answer that this
+computer still needs. The file's row then gives Media a version without the text, and the hash is
+that of the version (``ExchangeStore.blank_for_backups``).
 """
 
+import hashlib
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
-from pacha.shared_kernel.files import OWN_FILE_PRAGMAS, OwnFile, OwnFileError
+from pacha.shared_kernel.files import OWN_FILE_PRAGMAS, ColumnValue, OwnFile, OwnFileError
+from pacha.shared_kernel.held_copies import (
+    HeldCopy,
+    HeldCopyBytes,
+    HeldCopyDamagedError,
+    HeldCopyGoneError,
+)
 from pacha.shared_kernel.identifiers import ComputerKeyId
 from pacha.shared_kernel.values import Fingerprint
+from pacha.shared_kernel.views import OwnerFile
 
 HELD_FILE: Final = "synchronisation_held.sqlite3"
 _TABLE: Final = """CREATE TABLE IF NOT EXISTS held.held_file (
@@ -38,9 +54,16 @@ _TABLE: Final = """CREATE TABLE IF NOT EXISTS held.held_file (
     file_key TEXT NOT NULL,
     folder TEXT NOT NULL,
     number INTEGER NOT NULL,
+    content_sha256 TEXT NOT NULL,
     content BLOB NOT NULL,
+    blanked_content BLOB,
     missing INTEGER NOT NULL DEFAULT 0 CHECK (missing IN (0, 1))
 ) STRICT"""
+# A backup reads each file by the hash of its bytes, thousands of files for one season. Without the
+# index each of those reads would scan the whole table.
+_CONTENT_INDEX: Final = (
+    "CREATE INDEX IF NOT EXISTS held.held_file_content ON held_file (content_sha256)"
+)
 _WITHDRAWN_TABLE: Final = """CREATE TABLE IF NOT EXISTS held.withdrawn_file (
     fingerprint TEXT NOT NULL PRIMARY KEY,
     arrivals INTEGER NOT NULL CHECK (arrivals >= 0)
@@ -48,9 +71,11 @@ _WITHDRAWN_TABLE: Final = """CREATE TABLE IF NOT EXISTS held.withdrawn_file (
 _TAKEN_TABLE: Final = """CREATE TABLE IF NOT EXISTS held.taken_line (
     line TEXT NOT NULL PRIMARY KEY
 ) STRICT"""
+# The new row holds no version for the backups, so a file written again starts from its own bytes
+# (``ExchangeStore.blank_for_backups``).
 _HOLD: Final = (
-    "INSERT OR REPLACE INTO held.held_file (fingerprint, file_key, folder, number, content,"
-    " missing) VALUES (?, ?, ?, ?, ?, 0)"
+    "INSERT OR REPLACE INTO held.held_file (fingerprint, file_key, folder, number,"
+    " content_sha256, content, missing) VALUES (?, ?, ?, ?, ?, ?, 0)"
 )
 
 
@@ -119,6 +144,7 @@ class HeldFiles:
             message = f"the file of kept record files runs in journal mode {mode}, not WAL (QA-4)"
             raise OwnFileError(message)
         connection.execute(_TABLE)
+        connection.execute(_CONTENT_INDEX)
         connection.execute(_WITHDRAWN_TABLE)
         connection.execute(_TAKEN_TABLE)
         return connection
@@ -136,8 +162,9 @@ class HeldFiles:
         """
         connection = self.connection()
         key, folder, number = first
+        sha256 = hashlib.sha256(content).hexdigest()
         with self._own.transaction():
-            connection.execute(_HOLD, (fingerprint, key, folder, number, content))
+            connection.execute(_HOLD, (fingerprint, key, folder, number, sha256, content))
 
     def content_of(self, fingerprint: Fingerprint) -> bytes | None:
         """Give the bytes of a file that this computer accepted.
@@ -237,3 +264,79 @@ class HeldFiles:
         connection = self.connection()
         with self._own.transaction():
             connection.execute("DELETE FROM held.held_file WHERE fingerprint = ?", (fingerprint,))
+
+
+class HeldCopyReader(HeldCopyBytes):
+    """Reads the bytes of a listed file from this computer's files, on whatever thread asks.
+
+    Python's sqlite3 lets a connection serve only the thread that opened it. The core's thread
+    opened the module's connection, while long work such as a backup may run on a thread of its own
+    (D-1059). Each read therefore opens the files read-only for itself (D-1057).
+    """
+
+    def __init__(self, own_file: OwnerFile, held_file: OwnerFile) -> None:
+        """Name the two files that keep the bytes of record files.
+
+        Args:
+            own_file: The module's own file, whose rows keep the bytes of the files that wait.
+            held_file: ``HELD_FILE`` in PACHA's data folder, which keeps those of accepted files.
+        """
+        self._own_file = own_file
+        self._held_file = held_file
+
+    def bytes_of(self, copy: HeldCopy) -> bytes:
+        """Read one listed file.
+
+        Args:
+            copy: The file's entry, as ``RecordView.held_copies`` gave it.
+
+        Returns:
+            The file's bytes, whose SHA-256 is the entry's.
+
+        Raises:
+            HeldCopyGoneError: When this computer keeps no file with that hash any more, so the
+                caller lists the folder again.
+            HeldCopyDamagedError: When the disk changed the file's bytes, so the caller reports the
+                file and goes on.
+        """
+        damaged = False
+        for content in self._kept_under(copy.sha256):
+            if hashlib.sha256(content).hexdigest() == copy.sha256:
+                return content
+            damaged = True
+        if damaged:
+            message = f"the disk of this computer changed the bytes that it kept of {copy.name}"
+            raise HeldCopyDamagedError(message)
+        message = f"this computer no longer holds {copy.name} with the listed bytes"
+        raise HeldCopyGoneError(message)
+
+    def _kept_under(self, sha256: Fingerprint) -> Iterator[bytes]:
+        """Give the bytes of each file that a row keeps under this hash.
+
+        The accepted files come first, because a season holds thousands of them and an index finds
+        each one by its hash. The few files that wait take a scan of the module's rows.
+        """
+        # A computer has no file of kept bytes before its first exchange, which makes the file even
+        # when it accepts nothing.
+        if self._held_file.exists():
+            yield from _bytes_in(
+                self._held_file.rows(
+                    "SELECT COALESCE(blanked_content, content) FROM held_file"
+                    " WHERE content_sha256 = ?",
+                    (sha256,),
+                )
+            )
+        # The row keeps a waiting file as text. A damaged text may not read as UTF-8, and SQLite
+        # would refuse it before the hash could show the damage, so the bytes come as they are.
+        yield from _bytes_in(
+            self._own_file.rows(
+                "SELECT CAST(COALESCE(blanked_content, content) AS BLOB) FROM received_file"
+                " WHERE content_sha256 = ?",
+                (sha256,),
+            )
+        )
+
+
+def _bytes_in(rows: Iterable[Sequence[ColumnValue]]) -> Iterator[bytes]:
+    """Give the one column of each row, which both statements read as bytes."""
+    return (content for (content,) in rows if isinstance(content, bytes))

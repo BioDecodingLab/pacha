@@ -771,11 +771,20 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
             return 0
         public_key = self._keys.public_key_of(parts.first.key)
         if public_key is None:
-            self._store.note_file(
-                replace(base, state=FileState.WAITING_FOR_KEY, reason=_NO_KEY, content=content)
-            )
+            self._wait_for_key(replace(base, content=content), earlier)
             return 0
         return self._judge(base, content, parts, public_key, blanked=blanked)
+
+    def _wait_for_key(self, file: ReceivedFile, earlier: ReceivedFile | None) -> None:
+        """Let a file wait until the registration of its key arrives (UC-10 V6).
+
+        Every exchange tries the file again from the bytes in its row. The row of a file that still
+        waits stays as it is, because a new row would keep the hash of the bytes that the disk holds
+        now. A backup would then take damaged bytes for those of the file (UC-15 main.4).
+        """
+        waits = replace(file, state=FileState.WAITING_FOR_KEY, reason=_NO_KEY)
+        if earlier is None or (earlier.state, earlier.content) != (waits.state, waits.content):
+            self._store.note_file(waits)
 
     def _judge(
         self,

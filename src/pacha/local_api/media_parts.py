@@ -42,9 +42,11 @@ from pacha.shared_kernel.views import (
     MessageView,
     OrganisationView,
     OwnerFile,
+    RecordView,
     SurveyView,
     SyncView,
 )
+from pacha.synchronisation.held_files import HELD_FILE, HeldCopyReader
 
 
 def media_view(folder: Path) -> MediaView:
@@ -66,6 +68,22 @@ def media_view(folder: Path) -> MediaView:
     return MediaView(media, batches, deployments, local_store=folder / MEDIA_STORE_FOLDER)
 
 
+def record_files(folder: Path) -> tuple[RecordView, HeldCopyReader]:
+    """Make the list of the record files that this computer holds, and the reader of their bytes.
+
+    Args:
+        folder: PACHA's data folder, which holds the files of every module.
+
+    Returns:
+        The list and the reader, over the files of Synchronisation and membership.
+    """
+    # Synchronisation keeps the bytes of the accepted files in a file beside its rows, which no
+    # update rebuilds (D-267). Media opens both read-only (D-1057).
+    held_file = OwnerFile(folder / HELD_FILE)
+    rows = OwnerFile.of(folder, Module.SYNCHRONISATION)
+    return RecordView(rows, held_file), HeldCopyReader(rows, held_file)
+
+
 def media_wiring(parts: ComposedModule) -> MediaService:
     """Make the service of Media from the start-up's parts.
 
@@ -82,6 +100,7 @@ def media_wiring(parts: ComposedModule) -> MediaService:
     # store holds those by their identifiers alone (UC-49 main-create.2, D-227).
     store = MEDIA_ADAPTERS.media_store(parts.folder / MEDIA_STORE_FOLDER, stored_paths(parts.own))
     cloud = SignedInMediaCloud(parts.rclone, parts.exchange.folders, recorded_paths(parts.own))
+    held_copies, held_copy_bytes = record_files(parts.folder)
     ports = MediaPorts(
         outbox=HandingOutbox(parts.outbox, parts.bus),
         clock=parts.clock,
@@ -109,6 +128,8 @@ def media_wiring(parts: ComposedModule) -> MediaService:
         computers=ComputerView(OwnerFile.of(parts.folder, Module.SYNCHRONISATION)),
         people=parts.people,
         cloud_holdings=SyncView(OwnerFile.of(parts.folder, Module.SYNCHRONISATION)),
+        held_copies=held_copies,
+        held_copy_bytes=held_copy_bytes,
         # The unsaved work of a computer is Annotation's own, so a repair keeps or drops it there.
         local_work=AnnotationKeptWork(
             parts.unsaved_work, AssignmentView(OwnerFile.of(parts.folder, Module.ANNOTATION))

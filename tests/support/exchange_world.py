@@ -183,6 +183,14 @@ class Registry:
         """
         self._keys[signer.key] = signer.public_key()
 
+    def forget(self, signer: RecordSigner) -> None:
+        """Take a key out, as a countersignature that stops counting does.
+
+        Args:
+            signer: The computer's signer.
+        """
+        del self._keys[signer.key]
+
     def public_key_of(self, key: ComputerKeyId) -> bytes | None:
         """Give the public key of a registered key.
 

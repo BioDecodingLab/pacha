@@ -9,6 +9,7 @@ the same bytes. The listed fingerprint stays the one of the line that the author
 These functions read and write bytes alone. ``blankings`` decides which records an act names.
 """
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Final
@@ -18,6 +19,11 @@ from pacha.shared_kernel.values import Fingerprint
 from pacha.synchronisation.file_parts import last_line_of, lines_of, record_lines_of
 
 _LINE_END: Final = b"\n"
+# The shortest line that ``decode_record`` reads has 235 bytes, so a line under 200 bytes holds no
+# text that an act took. A file that no check has passed may hold millions of empty lines, and a
+# call for each of them would slow every exchange of each computer that reads its folder (RF-5 in
+# docs/security/threat-model.md). The pattern therefore finds the long lines alone.
+_RECORD_LINE: Final = re.compile(rb"^.{200,}", re.MULTILINE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,6 +114,30 @@ def blank_records(content: bytes, goes: Callable[[Record], bool]) -> bytes:
     first, *records, last = lines_of(content)
     kept = [blanked(line) if goes(decode_record(line)) else line for line in records]
     return _LINE_END.join([first, *kept, last]) + _LINE_END
+
+
+def blank_unchecked(content: bytes, goes: Callable[[Record], bool]) -> bytes:
+    """Write a file that no check has passed yet again without the bodies of some records.
+
+    The file may hold a line that someone edited, so a line that does not read as a record stays as
+    it is, and the other lines still lose the bodies that go. A line too short for a record stays
+    without being read. The first and the last line are no records, so they stay too.
+
+    Args:
+        content: The bytes of the file.
+        goes: Tells whether a record must lose its body.
+
+    Returns:
+        The file's bytes, unchanged when no record goes.
+    """
+    return _RECORD_LINE.sub(lambda found: _blanked_if(found[0], goes), content)
+
+
+def _blanked_if(line: bytes, goes: Callable[[Record], bool]) -> bytes:
+    try:
+        return blanked(line) if goes(decode_record(line)) else line
+    except ValueError:
+        return line
 
 
 def with_records_of(content: bytes, held: bytes) -> bytes:

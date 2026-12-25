@@ -4,8 +4,8 @@ The world is Media in a folder of its own, with fakes for the backup places and 
 (C12 of D-1066), and a Field register beside it, which answers V3's read of the deployment's
 state. Disks and accounts have invented names and locations, and every count is the use case's
 own. The flows V2, V3, V8, E4 and E5 run here, and V5 and E6 in restore_everything.py. Every
-other flow reports pending at its first step, since no task has bound its steps. The record files
-of the three folders wait for RecordView, which no task has given a method (MB7 in
+other flow reports pending at its first step, since no task has bound its steps. No backup holds
+the record files of the three folders until task M11 (#402) copies them (MB7 in
 docs/design/media.md), so the steps that show or lock them report pending.
 """
 
@@ -47,7 +47,7 @@ _OWN_ACCOUNT: Final = "own-onedrive:pacha"
 _ONEDRIVE: Final = "OneDrive de la coordinación"
 _PASSWORD: Final = "an invented backup phrase"  # noqa: S105  # An invented password, no secret.
 _RECORD_FILES: Final = (
-    "the record files of the three folders, which wait for RecordView to have a method (MB7)"
+    "the record files of the three folders, which task M11 (#402) puts into a backup (MB7)"
 )
 
 

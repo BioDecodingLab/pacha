@@ -40,11 +40,12 @@ the history, so a carried answer then counts from its copy (``blankings``, D-953
 # pylint: disable=too-many-lines  # One transaction writes several tables of the exchange, so their statements stay together (D-577).
 
 import datetime as dt
+import hashlib
 import heapq
 import json
 import sqlite3
 import uuid
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
@@ -66,10 +67,16 @@ from pacha.shared_kernel.services import RecordOutbox
 from pacha.shared_kernel.values import ArrivalKey, Fingerprint
 from pacha.synchronisation.act_check import AWAITS_VERSION, ActCheck, ActRefusal, ArrivedAct
 from pacha.synchronisation.answer_copies import keep_answer_rows
-from pacha.synchronisation.blanked_lines import ListedLine, blank_records, listed_lines_of
+from pacha.synchronisation.blanked_lines import (
+    ListedLine,
+    blank_records,
+    blank_unchecked,
+    listed_lines_of,
+)
 from pacha.synchronisation.blanking_rows import keep_blanked_row, keep_blanking_rows
 from pacha.synchronisation.file_parts import (
     first_line_of,
+    last_line_of,
     record_lines_of,
     store_name_matches,
 )
@@ -362,7 +369,31 @@ _HELD_FILES: Final = (
 # read it again and judge it anew (UC-10 E6.2).
 _REPLACE_FILE: Final = (
     "INSERT OR REPLACE INTO received_file (path, file_key, folder, number, fingerprint, state,"
-    " reason, arrived_at, seen_at, content) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    " reason, arrived_at, seen_at, content, content_sha256)"
+    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+)
+# What a backup copies of each file that waits (``held_files.HeldCopyReader``). The text comes as
+# bytes, since one that the disk damaged may not read as UTF-8.
+_WAITING_FOR_BACKUPS: Final = (
+    "SELECT path, folder, CAST(COALESCE(blanked_content, content) AS BLOB), content_sha256"
+    " FROM received_file WHERE content_sha256 IS NOT NULL"
+)
+_BLANK_WAITING: Final = (
+    "UPDATE received_file SET blanked_content = CAST(? AS TEXT), content_sha256 = ? WHERE path = ?"
+)
+# What a backup copies of each accepted file.
+_ACCEPTED_FOR_BACKUPS: Final = (
+    "SELECT fingerprint, folder, COALESCE(blanked_content, content), content_sha256"
+    " FROM held.held_file"
+)
+# Every line that arrived under the identifiers of some records. Another text may have come under
+# one of them (UC-10 E17.2), and an act on the record takes that text too.
+_LINES_UNDER: Final = (
+    "SELECT line FROM record WHERE id IN (SELECT value FROM json_each(?1))"
+    " UNION SELECT line FROM reused_record WHERE identifier IN (SELECT value FROM json_each(?1))"
+)
+_BLANK_ACCEPTED: Final = (
+    "UPDATE held.held_file SET blanked_content = ?, content_sha256 = ? WHERE fingerprint = ?"
 )
 _LEAVE_UNREAD: Final = (
     "INSERT OR REPLACE INTO received_file (path, state, reason, seen_at, unread_format)"
@@ -1269,6 +1300,67 @@ class ExchangeStore:
                     keep_blanked_row(connection, line, fingerprint)
         return sum(len(lines) for _, _, lines in changed)
 
+    def blank_for_backups(
+        self, goes: Callable[[Record, str], bool], needed: AbstractSet[RecordId]
+    ) -> None:
+        """Give the backups each kept file without the bodies that the acts took.
+
+        No backup made after an act may hold a text that the act took (UC-15, D-953, D-957).
+        ``blank`` leaves such a text in three kinds of file, and this step answers the first two:
+
+        - A file that waits.
+        - An accepted file with an answer that a coordinator's computer still needs.
+        - An accepted file that brings a record again after the record's text left, or in a folder
+          with wider readers than its counted copy has. The backups still get this text, until PACHA
+          removes such a file as UC-10 E17.3 asks.
+
+        The row of a file of the first two kinds keeps a blanked version for the backups beside the
+        file's own bytes, which this computer goes on using. The version has another hash, so a
+        backup also replaces the copy that it made before the act (UC-15 V7.1).
+
+        A new row starts from the file's own bytes again, so each exchange that completes takes this
+        step. An exchange that stops or is cut off may skip it, and the backups then get the texts
+        until another exchange completes.
+
+        Args:
+            goes: Tells whether a record must lose its body in the folder of a file.
+            needed: The records of accepted files that this computer keeps although an act took
+                them.
+        """
+        connection = self.held.connection()
+        waiting = _versions_without(connection.execute(_WAITING_FOR_BACKUPS).fetchall(), goes)
+        accepted = _versions_without(self._accepted_files_holding(needed), goes)
+        if waiting or accepted:
+            with self._own.transaction():
+                connection.executemany(_BLANK_WAITING, waiting)
+                connection.executemany(_BLANK_ACCEPTED, accepted)
+
+    def _accepted_files_holding(
+        self, records: AbstractSet[RecordId]
+    ) -> Iterator[tuple[str, str, bytes, str]]:
+        """Read every accepted file that holds one of some records, as the backups get the file.
+
+        A record's row names one file, and a later file with the same line leaves no row
+        (``_keep_record``, UC-10 E17.1). The signed list in the last line of each file therefore
+        tells which files hold the record. One pass reads the files one at a time, because those of
+        a season take hundreds of megabytes.
+
+        Args:
+            records: The records to look for. With none, no file is read, since most exchanges need
+                no answer and the pass over a season takes about a second.
+
+        Yields:
+            The file's fingerprint, its folder, its bytes for the backups and their SHA-256.
+        """
+        if not records:
+            return
+        connection = self.held.connection()
+        named = json.dumps(sorted(str(record) for record in records))
+        lines = {str(line) for (line,) in connection.execute(_LINES_UNDER, (named,))}
+        for fingerprint, folder, content, sha256 in connection.execute(_ACCEPTED_FOR_BACKUPS):
+            if _lists_any(content, lines):
+                yield fingerprint, folder, content, sha256
+
     def newly_blanked_files(self) -> list[tuple[ReceivedFile, list[ReadRecord]]]:
         """List the accepted files that hold a blanked line which no act that counts took here yet.
 
@@ -1913,6 +2005,46 @@ def blanked_records_of(content: bytes) -> list[ReadRecord]:
     return [each for each in read if each.blanked]
 
 
+def _versions_without(
+    rows: Iterable[tuple[str, str, bytes, str]], goes: Callable[[Record, str], bool]
+) -> list[tuple[bytes, str, str]]:
+    """Give each file that holds a body which must go a version without that body.
+
+    Args:
+        rows: For each file the key of its row, its folder, its bytes for the backups and their
+            SHA-256.
+        goes: Tells whether a record must lose its body in the folder of a file.
+
+    Returns:
+        The new bytes, their SHA-256 and the key of the row, for each file that changes.
+    """
+    versions: list[tuple[bytes, str, str]] = []
+    for key, folder, stored, sha256 in rows:
+        without = _without_taken(stored, folder, goes)
+        # Bytes that the disk changed stay as they are, since a new hash would hide the damage from
+        # the backup (``HeldCopyDamagedError``).
+        if without != stored and hashlib.sha256(stored).hexdigest() == sha256:
+            versions.append((without, hashlib.sha256(without).hexdigest(), key))
+    return versions
+
+
+def _lists_any(content: bytes, lines: AbstractSet[str]) -> bool:
+    """Tell whether the signed list of a kept file names one of some lines."""
+    try:
+        listed = last_line_of(content).fingerprints
+    except ValueError:
+        # The disk damaged the last line, so the file's entry stays as it is, as any damaged file's
+        # does (``_versions_without``). An error here would stop every exchange for as long as this
+        # computer needs an answer.
+        return False
+    return not lines.isdisjoint(listed)
+
+
+def _without_taken(content: bytes, folder: str, goes: Callable[[Record, str], bool]) -> bytes:
+    """Give a file of a folder without the bodies that go there."""
+    return blank_unchecked(content, lambda record: goes(record, folder))
+
+
 def _identifier_of(line: bytes) -> str | None:
     # A withdrawal reads every kept line, and parsing the JSON alone skips the checks of a whole
     # record, which only the copies of the withdrawn records then pass (ReadRecord.read).
@@ -2132,6 +2264,8 @@ def _file_row(file: ReceivedFile) -> tuple[object, ...]:
         None if file.arrived_at is None else to_column(file.arrived_at),
         to_column(file.seen_at),
         None if file.content is None else file.content.decode("utf-8"),
+        # A backup finds a file that waits by this hash (``held_files.HeldCopyReader``, D-972).
+        None if file.content is None else hashlib.sha256(file.content).hexdigest(),
     )
 
 

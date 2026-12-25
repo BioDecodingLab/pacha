@@ -81,6 +81,7 @@ from tests.support.bus import History, Waiting
 from tests.support.desktop_shell import ShellSetup, shell_in
 from tests.support.fake_people import FakePeople
 from tests.support.field_register import ORGANISATION
+from tests.support.held_copies import FakeHeldCopies
 from tests.support.kept_digest import KeptDigest
 from tests.support.media import (
     FakeAssignments,
@@ -839,6 +840,7 @@ class MediaWorld:
             people = FakePeople()
             holdings = FakeCloudHoldings()
             queries = FakeQueryViews()
+            record_files = FakeHeldCopies()
             reads.station_visits[STATION] = [reads.visit]
             ports = MediaPorts(
                 outbox=outbox,
@@ -857,6 +859,8 @@ class MediaWorld:
                 computers=FakeComputers(),
                 people=people,
                 cloud_holdings=holdings,
+                held_copies=record_files,
+                held_copy_bytes=record_files,
                 local_work=FakeLocalWork(),
                 queries=queries,
             )
