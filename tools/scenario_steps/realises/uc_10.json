@@ -35,7 +35,10 @@
   },
   "V7": {
     "Greta erases the 3 photos with «Borrar el archivo» and the reason «solicitud de la persona fotografiada»": "V7.2",
-    "Greta instead sends 3 other photos to «Papelera» as old media that nobody needs": "V7.1",
+    "Greta instead sends 3 other photos to «Papelera» as old media that nobody needs": [
+      "V7.1:get_file_state_warning",
+      "V7.1:change_file_state"
+    ],
     "PACHA tells the coordinators": "V7.5"
   },
   "V8": {

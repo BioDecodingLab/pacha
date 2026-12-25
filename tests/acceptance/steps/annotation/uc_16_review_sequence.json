@@ -705,11 +705,27 @@
       ]
     },
     {
+      "line": 223,
+      "keyword": "when",
+      "text": "Hanna's laptop battery dies before she saves",
+      "realises": [
+        "E3.1:keep_partial_work"
+      ],
+      "operations": [
+        {
+          "name": "keep_partial_work",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
       "line": 224,
       "keyword": "when",
       "text": "Hanna opens PACHA again",
       "realises": [
-        "main.1"
+        "E3.1:get_next_doubtful_field"
       ],
       "operations": [
         {

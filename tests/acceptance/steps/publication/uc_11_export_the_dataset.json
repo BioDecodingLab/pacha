@@ -195,11 +195,27 @@
       ]
     },
     {
+      "line": 102,
+      "keyword": "when",
+      "text": "Greta sets occasions of 7 days and gives the habitat and the altitude as covariates",
+      "realises": [
+        "V3.2:export_analysis_inputs"
+      ],
+      "operations": [
+        {
+          "name": "export_analysis_inputs",
+          "cqs": "command",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
       "line": 103,
       "keyword": "then",
       "text": "PACHA presents the detection history, one row per station and one column per occasion",
       "realises": [
-        "V3.2"
+        "V3.2:get_analysis_inputs"
       ],
       "operations": [
         {
@@ -215,12 +231,19 @@
       "keyword": "when",
       "text": "Greta asks for the capture histories of the Andean bear with the camera file, for secr, with the exact places, and gives a password",
       "realises": [
-        "V3.1"
+        "V3.1",
+        "V3.2:export_analysis_inputs"
       ],
       "operations": [
         {
           "name": "get_analysis_input_files",
           "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        },
+        {
+          "name": "export_analysis_inputs",
+          "cqs": "command",
           "module": "publication",
           "service": "Publication"
         }
@@ -231,12 +254,19 @@
       "keyword": "when",
       "text": "Greta asks for the camtrapR record table",
       "realises": [
-        "V3.1"
+        "V3.1",
+        "V3.2:export_analysis_inputs"
       ],
       "operations": [
         {
           "name": "get_analysis_input_files",
           "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        },
+        {
+          "name": "export_analysis_inputs",
+          "cqs": "command",
           "module": "publication",
           "service": "Publication"
         }
@@ -247,7 +277,7 @@
       "keyword": "then",
       "text": "PACHA also presents the camera table",
       "realises": [
-        "V3.2"
+        "V3.2:get_analysis_inputs"
       ],
       "operations": [
         {

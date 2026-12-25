@@ -91,10 +91,12 @@ from pacha.shared_kernel.dtos import (
     ExportProblem,
     ExportRequest,
     ExportScope,
+    FileStateWarning,
     HeightBandMetrics,
     HumanDisturbance,
     IndividualHistory,
     LevelDetectionCount,
+    MediaSelection,
     MetricMap,
     ModelOnlyAnalysis,
     OpenedView,
@@ -111,6 +113,7 @@ from pacha.shared_kernel.dtos import (
 )
 from pacha.shared_kernel.enumerations import (
     EvidenceLevel,
+    FileState,
     MapMetric,
     SamplingDesign,
     TaskKind,
@@ -213,6 +216,37 @@ class Publication:
         self._ports = ports
         # The last run of each request, which the list of problems reads (UC-11 E3.1, E6.1, E8.1).
         self._last_runs = LastRuns()
+
+    def export_analysis_inputs(self, coordinator: PersonId, request: AnalysisInputsRequest) -> None:
+        """Writes the files for R of the request to the destination, all together.
+
+        PACHA keeps one signed release record of the export. Use-case steps: UC-11 V3.2.
+
+        Preconditions:
+            P3: A password is given when the files carry the exact places (UC-11 V3.1, D-951,
+                D-1002).
+
+        Postconditions:
+            Q1: The files stand at the destination together, or none of them does.
+            Q2: The export carries one signed record of the rule version and the record files it
+                used (D-587, TC-12).
+
+        Effects outside PACHA's files:
+            Writes the files with their short R scripts to the destination, all together, with every
+            place moved unless she asked for the exact ones (UC-11 V3.2, UC-11 E6, D-765, D-982).
+            Locks every file with the password she gave when they carry the exact places, and marks
+            each one «interno: coordenadas exactas» (D-951, D-1002).
+
+        Records:
+            ReleaseRecord (D-587, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role in
+                force (UC-11 pre, UC-11 V3.2, D-190).
+            request: The request names at least one kind of file, and its occasion length is above
+                zero days (UC-11 V3.1, D-1114).
+        """
+        raise NotImplementedError
 
     def export_package(self, coordinator: PersonId, request: ExportRequest) -> None:
         """Writes the Camtrap DP package of the request to the destination.
@@ -634,6 +668,34 @@ class Publication:
         del coordinator
         self._refuse_unknown(request.scope, request.earlier_package)
         return self._preview(request)
+
+    def get_file_state_warning(
+        self, coordinator: PersonId, media: MediaSelection, state: FileState
+    ) -> FileStateWarning:
+        """Returns what stops counting if the files take the new state.
+
+        The warning also names the dataset versions that could no longer be trained again, and PACHA
+        shows it before a coordinator changes the state of the files. Use-case steps: UC-10 V7.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role in
+                force (UC-10 V7.1, D-190, D-1009).
+            media: The selection names at least one medium, and each medium that it names exists
+                (UC-10 V7.1).
+            state: The state that the files would take. A restore gives a warning with three empty
+                parts.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            nights: each deployment with the nights of its whole cards in the selection, the fourth
+                kind of a period worked without data (UC-22 main.2). Single files take no night
+                away, because that rule names cards.
+            detections: each species with the independent detections that would leave its count
+                (UC-23 main.2), with no rate.
+            versions: the dataset versions that hold one of the files and could no longer be trained
+                again (D-968, D-872).
+        """
+        raise NotImplementedError
 
     def get_human_disturbance(self, expert: PersonId, filters: AnalysisFilters) -> HumanDisturbance:
         """Returns the people and vehicle detections of the scope.

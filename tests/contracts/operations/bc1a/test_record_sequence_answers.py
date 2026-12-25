@@ -80,8 +80,8 @@ CONTRACT = Contract(
             "P4",
             (
                 "Every track, field, value, model and individual that the answer names exists, and "
-                "every track and every view that she picks belong to the sequence (UC-02 main.3, "
-                "UC-02 V1.6, UC-02 V15.2, I-66)."
+                "every track and every view that she picks or marks belong to the sequence (UC-02 "
+                "main.3, UC-02 V1.6, UC-02 V15.2, I-66)."
             ),
             ocl=(
                 "answer.sequence = sequence and answer.track_answers->forAll(t | "
@@ -89,8 +89,8 @@ CONTRACT = Contract(
                 "fields[f.field]->notEmpty())) and answer.track_answers->select(t | "
                 "t.individual->notEmpty())->forAll(t | (t.individual.individual->notEmpty() "
                 "implies individuals[t.individual.individual]->notEmpty()) and "
-                "t.individual.views->forAll(m | MediaView.mediaOf(sequence)->exists(x | x.id = "
-                "m)))"
+                "t.individual.views->union(t.individual.flanks->collect(v | v.medium))->forAll(m | "
+                "MediaView.mediaOf(sequence)->exists(x | x.id = m)))"
             ),
             param="answer",
         ),
@@ -116,15 +116,17 @@ CONTRACT = Contract(
             "P7",
             (
                 "The kind of each answer on an individual fits its parts: a catalogue individual "
-                "names one, a new individual picks views, and not identifiable names none (UC-02 "
-                "V15.2)."
+                "names one, a new individual picks views, and not identifiable names none. Each "
+                "view that she picks has its flank, and no view has two (UC-02 V15.2, D-1114)."
             ),
             ocl=(
                 "answer.track_answers->select(t | t.individual->notEmpty())->forAll(t | "
                 "(t.individual.kind = #CatalogueIndividual) = t.individual.individual->notEmpty() "
                 "and (t.individual.kind = #NewIndividual implies t.individual.views->notEmpty()) "
                 "and (t.individual.kind = #NotIdentifiable implies "
-                "t.individual.individual->isEmpty()))"
+                "t.individual.individual->isEmpty()) and t.individual.views->forAll(m | "
+                "t.individual.flanks->exists(v | v.medium = m)) and "
+                "t.individual.flanks->isUnique(v | v.medium))"
             ),
             param=None,
         ),
@@ -421,8 +423,14 @@ CONTRACT = Contract(
         ),
         Clause.postcondition(
             "Q32",
-            "Her answer picks the views that show the marks best.",
-            ocl="t.individual.views->forAll(m | new_answer^add_pickedViews(m))",
+            (
+                "Her answer picks the views that show the marks best, and keeps the flank that she "
+                "marked on each view."
+            ),
+            ocl=(
+                "t.individual.views->forAll(m | new_answer^add_pickedViews(m)) and "
+                "new_answer^set_viewFlanks(t.individual.flanks)"
+            ),
             guard="she picked views of the animal",
         ),
     ),

@@ -413,7 +413,7 @@ class FakeHeartbeats:
 
 
 @dataclass
-class FakeWork(LocalWorkStore):
+class FakeWork(LocalWorkStore):  # pylint: disable=too-many-instance-attributes  # One per kind of work.
     """Fakes the computer's unsaved work, and remembers the proposals it dropped.
 
     Attributes:
@@ -423,7 +423,8 @@ class FakeWork(LocalWorkStore):
             order.
         left_open: When the annotator last changed each sequence that she left open.
         cleared: The annotator and sequence of each clearing of the tracks from her work, in order.
-        field_work: The member, field and work of each field set aside, in order.
+        field_work: The member, field and work of each field set aside or left open, in order.
+        fields_left_open: When the member last changed each field that she left open.
         guides_closed: The people who closed the guide on this computer.
     """
 
@@ -433,6 +434,7 @@ class FakeWork(LocalWorkStore):
     left_open: dict[SequenceId, dt.datetime] = field(default_factory=dict)
     cleared: list[tuple[PersonId, SequenceId]] = field(default_factory=list)
     field_work: list[tuple[PersonId, FieldOfASequenceId, UnsavedWork]] = field(default_factory=list)
+    fields_left_open: dict[FieldOfASequenceId, dt.datetime] = field(default_factory=dict)
     guides_closed: set[PersonId] = field(default_factory=set)
 
     def mark_guide_closed(self, person: PersonId) -> None:
@@ -546,7 +548,40 @@ class FakeWork(LocalWorkStore):
             field_of_a_sequence: The field she set aside.
             work: What she had done on it.
         """
+        self.fields_left_open.pop(field_of_a_sequence, None)
         self.field_work.append((member, field_of_a_sequence, work))
+
+    def keep_open_work(
+        self,
+        member: PersonId,
+        field_of_a_sequence: FieldOfASequenceId,
+        work: UnsavedWork,
+        *,
+        assignment: AssignmentId,
+        changed_at: dt.datetime,
+    ) -> None:
+        """Remember the work of a member on the field open on her screen (UC-16 E3.1).
+
+        Args:
+            member: The expert or specialist.
+            field_of_a_sequence: The field that she works on.
+            work: What she had done on it.
+            assignment: Her assignment, which the fake does not keep, since it serves one alone.
+            changed_at: When she made the change.
+        """
+        del assignment
+        self.fields_left_open[field_of_a_sequence] = changed_at
+        self.field_work.append((member, field_of_a_sequence, work))
+
+    def drop_work(self, member: PersonId, field_of_a_sequence: FieldOfASequenceId) -> None:
+        """Forget the work of a member on a field that she answered.
+
+        Args:
+            member: The expert or specialist.
+            field_of_a_sequence: The field.
+        """
+        self.fields_left_open.pop(field_of_a_sequence, None)
+        self.field_work = [e for e in self.field_work if e[:2] != (member, field_of_a_sequence)]
 
     def open_work(self, assignment: AssignmentId) -> LocalWork:
         """Give the answers kept so far, each sequence at the place it was last kept.
@@ -563,7 +598,12 @@ class FakeWork(LocalWorkStore):
             fields.pop(field_of_a_sequence, None)
             fields[field_of_a_sequence] = work
         left_open = {s: self.left_open[s] for s in reversed(answers) if s in self.left_open}
-        return LocalWork(answers=answers, fields=fields, left_open=left_open)
+        fields_left_open = {
+            f: self.fields_left_open[f] for f in reversed(fields) if f in self.fields_left_open
+        }
+        return LocalWork(
+            answers=answers, fields=fields, left_open=left_open, fields_left_open=fields_left_open
+        )
 
 
 @dataclass

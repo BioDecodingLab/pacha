@@ -4,7 +4,7 @@
 
 ## Overview
 
-Publication and analysis, module BC6, writes Camtrap DP packages and answers the analysis queries of experts and coordinators. The module works as transaction scripts over DuckDB, an analytical database that runs inside the program that calls it. DuckDB runs inside the Python core, because no requirement forces a fourth process ([D-1050](../decisions.md#technology-of-the-modules), [D-1055](../decisions.md#technology-of-the-modules)). The module computes every figure when asked and stores none, because the sampling effort and the detection rates follow from the observations and deployments ([D-204](../decisions.md#phase-2-requirements-september-to-november-2026), [D-792](../decisions.md#phase-2-requirements-september-to-november-2026)). This page holds the module's 21 design classes, its services and stores, the path of one command and one query, and its 29 operations by use case. [D-587](../decisions.md#records-and-trust) gives every export a signed record of the rule version and the record files it used, and [D-1097](../decisions.md#design-points-fixed-before-the-code) keeps the name «release record» for that record.
+Publication and analysis, module BC6, writes Camtrap DP packages and answers the analysis queries of experts and coordinators. The module works as transaction scripts over DuckDB, an analytical database that runs inside the program that calls it. DuckDB runs inside the Python core, because no requirement forces a fourth process ([D-1050](../decisions.md#technology-of-the-modules), [D-1055](../decisions.md#technology-of-the-modules)). The module computes every figure when asked and stores none, because the sampling effort and the detection rates follow from the observations and deployments ([D-204](../decisions.md#phase-2-requirements-september-to-november-2026), [D-792](../decisions.md#phase-2-requirements-september-to-november-2026)). This page holds the module's 21 design classes, its services and stores, the path of one command and one query, and its 31 operations by use case. [D-587](../decisions.md#records-and-trust) gives every export a signed record of the rule version and the record files it used, and [D-1097](../decisions.md#design-points-fixed-before-the-code) keeps the name «release record» for that record.
 
 ## Background
 
@@ -183,11 +183,12 @@ The result is never stored ([D-204](../decisions.md#phase-2-requirements-septemb
 
 ## Operations by use case
 
-The module has 29 operations: 3 commands and 26 queries. The following table names them by use case:
+The module has 31 operations: 4 commands and 27 queries. The following table names them by use case:
 
 | Use case | Operations | Commands | Queries |
 |---|---|---|---|
-| UC-11 Export the dataset | 9 | `export_package`, `set_default_licences` | `get_analysis_input_files`, `get_analysis_inputs`, `get_default_licences`, `get_export_preview`, `get_next_package_version`, `list_export_problems`, `list_exported_packages` |
+| UC-10 Synchronise | 1 | none | `get_file_state_warning` |
+| UC-11 Export the dataset | 10 | `export_analysis_inputs`, `export_package`, `set_default_licences` | `get_analysis_input_files`, `get_analysis_inputs`, `get_default_licences`, `get_export_preview`, `get_next_package_version`, `list_export_problems`, `list_exported_packages` |
 | UC-21 Analyse observations | 16 | `keep_view` | `get_activity_pattern`, `get_analysis`, `get_analysis_files`, `get_behaviour_and_structure`, `get_detections_over_time`, `get_human_disturbance`, `get_map_by_metric`, `get_model_only_analysis`, `get_opened_view`, `get_r_inputs`, `get_scope_comparison`, `get_species_inventory`, `get_view`, `list_height_band_metrics`, `list_individual_histories` |
 | UC-23 Compute detection rates | 4 | none | `get_detection_rate_report`, `get_detection_rate_report_files`, `list_detection_counts_by_level`, `list_detection_rate_reports` |
 
@@ -246,7 +247,7 @@ The seven queries of UC-11 that belong to Publication serve the export's screen 
 | `list_export_problems` | Joins the metadata check, which needs no file, with what the last run of the same request met on this computer. | A coordinator reads the cause of a stopped export after it stops, and the thread apart keeps no state of its own ([D-1059](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). |
 | `list_exported_packages` | Reads the sidecar that the destination wrote beside each package. | The destination alone knows what it wrote (UC-11 main.4). |
 | `get_analysis_input_files` | Lists the files that the kind of request makes, each with its short R script, and reads the species' scientific name from Annotation's file. | The scripts name their file and level, and the camtrapR script says to run `cameraOperation` with `hasProblems = TRUE` ([D-982](../decisions.md#phase-2-requirements-september-to-november-2026)). |
-| `get_analysis_inputs` | Reads the files and the signed record beside them from the destination, and refuses a folder that holds none with `InvalidInputError`. | No operation writes analysis input files to a folder yet, so the real destination holds none ([D-587](../decisions.md#records-and-trust)). |
+| `get_analysis_inputs` | Reads the files and the signed record beside them from the destination, and refuses a folder that holds none with `InvalidInputError`. | `export_analysis_inputs` is to write the files and has no body yet, so the real destination holds none ([D-587](../decisions.md#records-and-trust)). |
 
 The design leaves the following points of the preview and of the problems open, and the code decides them. The planner may reopen each ([D-1114](../decisions.md#how-the-coding-runs)):
 
@@ -269,9 +270,26 @@ The design leaves the following points of the preview and of the problems open, 
 | The free room of a destination | The message of a destination without room says the free room and the room that the package needs in gigabytes with one decimal, each of 1024^3 bytes as a drive shows it (UC-11 E6.1). |
 | The stations' covariates | The file of the stations' covariates takes the kind `CameraFile`, since `AnalysisInputKind` has no kind for covariates. The planner may add one ([D-1114](../decisions.md#how-the-coding-runs)). |
 
+## What the two operations without a body must do
+
+The command `export_analysis_inputs` and the query `get_file_state_warning` have their contracts, and task P-FILES-R (#1035) writes their bodies. Until then, the local API answers 501 to both. The arbiter added the two operations on 24 December 2026, and each is reopenable ([D-1114](../decisions.md#how-the-coding-runs)). The following table gives what each contract asks:
+
+| Operation | What it takes | What it must do |
+|---|---|---|
+| `export_analysis_inputs` | A coordinator's request with at least one kind of file and an occasion length above zero days. A request for the exact places needs a password ([D-951](../decisions.md#phase-2-requirements-september-to-november-2026), [D-1002](../decisions.md#phase-2-requirements-september-to-november-2026)). | The files for R stand at the destination together, or none does ([UC-11](../use-cases/UC-11.md) V3.2). One signed release record names the rule version and the record files used ([D-587](../decisions.md#records-and-trust)). |
+| `get_file_state_warning` | A coordinator's selection of media, a card or a deployment, and the state that the files would take. | The query says what stops counting before she changes the state of the files ([UC-10](../use-cases/UC-10.md) V7.1, [D-1009](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+
+The command exists because a query writes no file, and `get_analysis_input_files` only lists the files that a request makes. A destination that cannot be written, or that lacks room, refuses the command as it refuses `export_package` ([UC-11](../use-cases/UC-11.md) E6).
+
+`FileStateWarning` holds the following three parts, all empty for a restore:
+
+- **`nights`:** each deployment with the nights that would leave its trap-nights. They are the nights of the whole cards in the selection, and single files take no night away, because the rule names cards ([UC-22](../use-cases/UC-22.md) main.2).
+- **`detections`:** each species with the independent detections that would leave its count ([UC-23](../use-cases/UC-23.md) main.2). The part reuses `SpeciesDetections` and leaves its rate empty.
+- **`versions`:** the dataset versions that hold one of the files and could no longer be trained again ([D-968](../decisions.md#phase-2-requirements-september-to-november-2026), [D-872](../decisions.md#phase-2-requirements-september-to-november-2026)).
+
 ## Left for later tasks
 
-P1-SPLIT adds the splits of a deployment at the periods without work and around a lost card, and the comments of «hora no recuperable». P1-NAMES adds the people's names to `classifiedBy` and `setupBy` of an internal package, and the names of contributors who are members. The queries of UC-11 are built; the writer of the files for R (issue #209) gives `get_analysis_inputs` something to read.
+P1-SPLIT adds the splits of a deployment at the periods without work and around a lost card, and the comments of «hora no recuperable». P1-NAMES adds the people's names to `classifiedBy` and `setupBy` of an internal package, and the names of contributors who are members. The queries of UC-11 are built; `export_analysis_inputs`, which P-FILES-R (#1035) writes, gives `get_analysis_inputs` something to read.
 
 No task covers the following four points, and the planner schedules them ([D-1114](../decisions.md#how-the-coding-runs)):
 

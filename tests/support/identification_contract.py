@@ -90,14 +90,15 @@ class RecordIndividualAnswerBinding(IdentificationBinding):
             "Q6": IndividualAnswerKind.NOT_IDENTIFIABLE,
             "Q7": IndividualAnswerKind.NEW_INDIVIDUAL,
             "Q8": IndividualAnswerKind.NEW_INDIVIDUAL,
+            "Q11": IndividualAnswerKind.NEW_INDIVIDUAL,
         }.get(clause.identifier, IndividualAnswerKind.CATALOGUE_INDIVIDUAL)
         named = self.individual if self.kind is IndividualAnswerKind.CATALOGUE_INDIVIDUAL else None
-        views = scene.views if clause.identifier in {"Q10", "Q7", "Q8"} else ()
+        views = scene.views if clause.identifier in {"Q10", "Q11", "Q7", "Q8"} else ()
         answer = scene.name(self.kind, named, views)
         return Call(self.world.service, {"member": scene.expert, "track": track, "answer": answer})
 
     def meets(self, precondition: Clause, call: Call) -> bool:
-        """Read P1 to P6 from the arranged state and the answer."""
+        """Read P1 to P7 from the arranged state and the answer."""
         scene = self.scene
         answer = call.arguments["answer"]
         assert isinstance(answer, IndividualAnswer)  # The binding arranged this argument.
@@ -123,6 +124,8 @@ class RecordIndividualAnswerBinding(IdentificationBinding):
                 answer.kind is not IndividualAnswerKind.NOT_IDENTIFIABLE
                 or answer.individual is None
             ),
+            "P7": answer.views <= {mark.medium for mark in answer.flanks}
+            and len({mark.medium for mark in answer.flanks}) == len(answer.flanks),
         }
         return reads[precondition.identifier]
 
@@ -165,6 +168,12 @@ class RecordIndividualAnswerBinding(IdentificationBinding):
             return len(proposed) == 1 and proposed[0][1] == str(scene.catalogue.species)
         if found == "Q9":
             return named == str(self.individual)
+        if found == "Q11":
+            return set(
+                self.world.rows(
+                    "SELECT medium, flank FROM answer_view_flank WHERE answer = ?", str(rows[0][0])
+                )
+            ) == {(str(scene.views[0]), "left"), (str(scene.views[1]), "right")}
         return (
             str(picked)
             == "[" + ",".join(f'"{view}"' for view in sorted(map(str, scene.views))) + "]"

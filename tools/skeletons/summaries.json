@@ -1083,9 +1083,9 @@
   "Returns the next blank answer that the sweep asks the expert to check.",
   "The least certain answers come first."
  ],
- "Returns the next doubtful field that waits for the person, with its sequence, its media, the place and the reasons it is doubtful; no earlier answer, proposal or comment.": [
+ "Returns the next doubtful field that waits for the person, with its sequence, its media, the place, the reasons it is doubtful and her unsaved work on it; no earlier answer, proposal or comment.": [
   "Returns the next doubtful field that waits for the person.",
-  "The field comes with its sequence, its media, the place and the reasons it is doubtful, and without any earlier answer, proposal or comment."
+  "The field comes with its sequence, its media, the place, the reasons it is doubtful and her unsaved work on it, and without any earlier answer, proposal or comment."
  ],
  "Returns the other track of the same sequence on which the person's own answers name the individual.": [
   "Returns the other track of the same sequence where the person named the individual.",

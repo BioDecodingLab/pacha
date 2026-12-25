@@ -36,7 +36,6 @@ from pacha.shared_kernel.bus import ArrivedRecords
 from pacha.shared_kernel.dtos import (
     AgreementScope,
     AnalysisFilters,
-    AnimalView,
     ArchiveSource,
     AssignmentSummary,
     BackupHeld,
@@ -3143,7 +3142,8 @@ class MediaView(ReadOnlyView):
         although no card holds it (UC-49 main-create.2).
 
         Steps that call it: get_individual 3.1.1, get_individual_by_code 3.1.1,
-        list_candidate_individuals 4.1 and list_known_individuals 5.2.1.
+        list_candidate_individuals 4.1, list_known_individuals 5.2.1 and
+        get_next_animal_to_identify 3.1.
 
         Args:
             medium: The medium.
@@ -3180,13 +3180,6 @@ class MediaView(ReadOnlyView):
 
         Steps that call it: get_individual_detail 3.2.1, list_individual_sightings 4,
         get_people_in_sequence 4 and get_people_and_vehicles 6.
-        """
-        raise NotImplementedError
-
-    def views_of(self, track: TrackId) -> list[AnimalView]:
-        """Reads data that another module offers through this read-only view.
-
-        Steps that call it: get_next_animal_to_identify 3.1.
         """
         raise NotImplementedError
 

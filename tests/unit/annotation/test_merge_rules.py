@@ -7,6 +7,7 @@ code kept. Undoing it returns both individuals as they were. Every rule here rea
 import dataclasses
 import datetime as dt
 import uuid
+from typing import Final
 
 import pytest
 from hypothesis import given
@@ -19,7 +20,7 @@ from pacha.annotation.domain import (
     ReferencePhoto,
     refuse_unfit_individual_answer,
 )
-from pacha.shared_kernel.dtos import IndividualAnswer
+from pacha.shared_kernel.dtos import IndividualAnswer, ViewFlank
 from pacha.shared_kernel.enumerations import (
     Flank,
     IndividualAnswerKind,
@@ -35,6 +36,7 @@ from pacha.shared_kernel.identifiers import (
     SpeciesId,
     TrackId,
 )
+from tests.support.identification import marked_in_turn
 
 _AT = dt.datetime(2030, 3, 1, 9, 0, tzinfo=dt.UTC)
 _LATER = _AT + dt.timedelta(minutes=5)
@@ -308,6 +310,10 @@ def test_any_merge_survives_its_record(
     assert Merge.read(merge.body(), record=merge.record, supersedes=merge.supersedes) == merge
 
 
+_VIEW: Final = MediaId(uuid.UUID(int=6))
+_BESIDE: Final = MediaId(uuid.UUID(int=7))
+
+
 @pytest.mark.parametrize(
     ("kind", "named", "views", "fits"),
     [
@@ -324,10 +330,43 @@ def test_any_merge_survives_its_record(
 def test_the_parts_of_an_answer_must_fit_its_kind(
     kind: IndividualAnswerKind, *, named: bool, views: bool, fits: bool
 ) -> None:
+    picked = frozenset({_VIEW}) if views else frozenset()
     answer = IndividualAnswer(
         kind=kind,
         individual=IndividualId(uuid.UUID(int=5)) if named else None,
-        views=frozenset({MediaId(uuid.UUID(int=6))}) if views else frozenset(),
+        views=picked,
+        flanks=marked_in_turn(picked),
+    )
+
+    if fits:
+        refuse_unfit_individual_answer(answer)
+    else:
+        with pytest.raises(InvalidInputError):
+            refuse_unfit_individual_answer(answer)
+
+
+@pytest.mark.parametrize(
+    ("marks", "fits"),
+    [
+        pytest.param([(_VIEW, Flank.LEFT)], True, id="the picked view has its flank"),
+        pytest.param(
+            [(_VIEW, Flank.LEFT), (_BESIDE, Flank.RIGHT)], True, id="a view beside it has one too"
+        ),
+        pytest.param([], False, id="no view has a flank"),
+        pytest.param([(_BESIDE, Flank.RIGHT)], False, id="only a view beside it has a flank"),
+        pytest.param(
+            [(_VIEW, Flank.LEFT), (_VIEW, Flank.RIGHT)], False, id="the picked view has two flanks"
+        ),
+    ],
+)
+def test_each_view_that_she_picks_has_one_flank(
+    marks: list[tuple[MediaId, Flank]], *, fits: bool
+) -> None:
+    answer = IndividualAnswer(
+        kind=IndividualAnswerKind.NEW_INDIVIDUAL,
+        individual=None,
+        views=frozenset({_VIEW}),
+        flanks=frozenset(ViewFlank(medium=medium, flank=flank) for medium, flank in marks),
     )
 
     if fits:

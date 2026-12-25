@@ -1,4 +1,4 @@
-"""The contract bindings of record_answer, escalate_fields and set_aside_field.
+"""The contract bindings of record_answer, escalate_fields, set_aside_field and keep_partial_work.
 
 The world is a review batch of two doubtful fields that an expert took (tests/support/
 review_answers.py). Each exception clause breaks one condition of the contract and leaves the
@@ -27,11 +27,12 @@ _COMMENT: Final = "las manchas se ven en la segunda foto"
 _DAYS: Final = 7
 _MICROSECONDS_A_DAY: Final = 86_400 * 1_000_000
 _SPECIALIST_CLAUSES: Final = {"Q6"}
+_KEEP_HER_WORK: Final = {"set_aside_field", "keep_partial_work"}
 
 
 @dataclass
 class ReviewBinding:
-    """Arranges and reads the clauses of the three commands of an expert's review.
+    """Arranges and reads the clauses of the four commands of an expert's review.
 
     Attributes:
         scene: The taken review batch.
@@ -77,7 +78,7 @@ class ReviewBinding:
         }.get(clause.identifier)
         if breaks is not None:
             breaks()
-        if self.operation == "set_aside_field":
+        if self.operation in _KEEP_HER_WORK:
             return Call(
                 self.world.service,
                 {
@@ -100,8 +101,8 @@ class ReviewBinding:
         )
 
     def _break_first(self) -> None:
-        # X1 of set_aside_field closes the assignment, and X1 of escalate_fields makes the
-        # person named inactive, so none of the fields can reach her.
+        # X1 of set_aside_field and of keep_partial_work closes the assignment, and X1 of
+        # escalate_fields makes the person named inactive, so none of the fields can reach her.
         if self.operation == "escalate_fields":
             self.world.people.give(self._holder(), Role.EXPERT, status=PersonStatus.INACTIVE)
         else:
@@ -221,7 +222,7 @@ class ReviewBinding:
         return bool(self.world.rows("SELECT 1 FROM field_of_a_sequence WHERE id = ?", row))
 
     def _tracks_belong(self, call: Call) -> bool:
-        named = call.arguments["work" if self.operation == "set_aside_field" else "answer"]
+        named = call.arguments["work" if self.operation in _KEEP_HER_WORK else "answer"]
         edits = cast("UnsavedWork | Answer", named).tracks
         return all(
             edit.track is None

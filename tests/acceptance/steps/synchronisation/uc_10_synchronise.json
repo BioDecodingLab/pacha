@@ -343,9 +343,16 @@
       "keyword": "when",
       "text": "Greta instead sends 3 other photos to «Papelera» as old media that nobody needs",
       "realises": [
-        "V7.1"
+        "V7.1:get_file_state_warning",
+        "V7.1:change_file_state"
       ],
       "operations": [
+        {
+          "name": "get_file_state_warning",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        },
         {
           "name": "change_file_state",
           "cqs": "command",
