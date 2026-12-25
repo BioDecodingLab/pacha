@@ -2314,7 +2314,8 @@ class MediaService:
 
         Returns:
             Each field of the result and the data it comes from:
-            first_medium_time: the time of the first medium (UC-13 E6.1).
+            first_medium_time: the time of the first medium with a confirmed time (UC-13 E6.1;
+                D-664).
             last_confirmed_medium_time: the last medium with a confirmed time; a later photo with an
                 unconfirmed time sets nothing (UC-13 E6.1; D-664).
             card: the card of the last medium (A55).
