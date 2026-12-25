@@ -858,6 +858,60 @@ def test_a_reopened_field_with_a_discarded_answer_makes_a_reminder_until_a_batch
     assert world.service.get_reopened_fields_reminder(_ALMA) is None
 
 
+def test_a_reopened_field_stays_in_the_reminder_once_its_queue_entry_ended(
+    world: PartitionWorld,
+) -> None:
+    sequence = _sequences(world)[0]
+    row = give_state(world, sequence, _SPECIES, FieldState.OPEN, waiting=True)
+    give_discarded_answer(world, sequence, row)
+    with world.own.transaction() as connection:
+        connection.execute("UPDATE review_queue_entry SET waiting = 0")
+
+    reminder = world.service.get_reopened_fields_reminder(_ALMA)
+
+    assert reminder is not None
+    assert reminder.fields_waiting == 1
+
+
+def test_the_reminder_names_the_sequences_and_fields_that_no_open_batch_holds(
+    world: PartitionWorld,
+) -> None:
+    free, held = _sequences(world)[:2]
+    other = field_id("Cuenta")
+    for sequence, field in ((free, _SPECIES), (held, other)):
+        row = give_state(world, sequence, field, FieldState.OPEN)
+        give_discarded_answer(world, sequence, row)
+    hold(world, _BRUNA, (held,), frozenset({_SPECIES}), name="again")
+
+    reminder = world.service.get_reopened_fields_reminder(_ALMA)
+
+    assert reminder is not None
+    assert (reminder.sequences, reminder.fields) == (frozenset({free}), frozenset({_SPECIES}))
+
+
+def test_a_narrowed_request_names_only_the_batches_that_hold_its_sequences(
+    world: PartitionWorld,
+) -> None:
+    free, held = _sequences(world)[:2]
+    hold(world, _BRUNA, (held,), frozenset({_SPECIES}), name="again")
+
+    narrowed = world.service.get_held_sequences(_ALMA, _request(narrowed_to=frozenset({free})))
+
+    assert narrowed.count == 0
+
+
+def test_a_narrowed_partition_takes_no_sequence_from_outside_its_scope(
+    world: PartitionWorld,
+) -> None:
+    inside = _sequences(world)[0]
+    outside = add_card(world, card="C2", station_code="S2", deployment_code="S2A", count=1)[0]
+    request = _request(narrowed_to=frozenset({inside, outside}))
+
+    proposal = world.service.get_partition_proposal(_ALMA, _lock(world), request)
+
+    assert [s for batch in proposal.batches for s in batch.sequences] == [inside]
+
+
 def test_an_answer_that_came_too_late_makes_no_reminder_of_reopened_fields(
     world: PartitionWorld,
 ) -> None:

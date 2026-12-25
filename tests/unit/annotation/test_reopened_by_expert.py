@@ -4,6 +4,7 @@ Such a field goes to the other experts at once, although its annotators are too 
 field whose answers disagree. A field that annotators alone leave open waits for more of them.
 """
 
+import dataclasses
 import uuid
 from typing import Final
 
@@ -18,6 +19,9 @@ from pacha.shared_kernel.identifiers import FieldValueId, PersonId
 from tests.support.votes import vote
 
 RULE: Final = Rule.of(DEFAULT_RULE)
+# Under this version a field waits for the experts only after ten annotators' answers, so a test
+# with six sees the reopening alone (D-986).
+PATIENT_RULE: Final = Rule.of(dataclasses.replace(DEFAULT_RULE, answers_before_experts=10))
 DEER: Final = FieldValueId(uuid.UUID(int=731))
 GOAT: Final = FieldValueId(uuid.UUID(int=732))
 SPECIES: Final = FieldShape(FieldKind.SPECIES, several_values=False)
@@ -56,7 +60,7 @@ def test_a_field_that_is_final_again_is_no_longer_reopened() -> None:
     final_again = [vote(DEER), vote(DEER)]
     last = vote(GOAT)
 
-    judged = judge([*final, reopening, *final_again, last], SPECIES, RULE)
+    judged = judge([*final, reopening, *final_again, last], SPECIES, PATIENT_RULE)
 
     waits = judged.history.disagreement
     assert judged.state is FieldState.OPEN

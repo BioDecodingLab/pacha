@@ -22,6 +22,8 @@ expert counting as two. The following cases change what the rule demands:
   needs is waived, and the field needs the sensitive target alone (D-273). The waiver is judged
   with the experts on hand when each answer arrived, and a field made Final under it stays Final
   until an expert answers it (D-947).
+- A field that is not Final once it holds the annotators' answers that the rule grants before
+  the experts waits for them, while an expert is on hand (UC-06 V5, D-986).
 
 The rule reads the answers, the detector's boxes, the versions of the rule and, in an individual
 field, the merges of two individuals and their undoing in the arrival order that every computer
@@ -51,9 +53,10 @@ from pacha.annotation.consensus.cases import (
     Case,
     Need,
     Waiver,
+    annotators_answering,
     names_sensitive_species,
 )
-from pacha.annotation.consensus.demand import ExpertsDemand, Mix
+from pacha.annotation.consensus.demand import Mix
 from pacha.annotation.consensus.detector import NOTHING_DETECTED, Detector, DetectorFinding
 from pacha.annotation.consensus.experts import Availability
 from pacha.annotation.consensus.history import (
@@ -132,8 +135,9 @@ class FieldJudgement:  # pylint: disable=too-many-instance-attributes  # The der
             species field gives the value of its settled rank, and none when the list holds only
             finer values of that taxon; `final_ranks` then names it.
         final_blank: Whether it is Final as blank, which the blank sweep draws from (D-277).
-        history: When it became Final and when a flag, a sensitive species or answers that agree
-            only on a coarser rank called an expert.
+        history: When it became Final and when a flag, a sensitive species, the annotators'
+            answers before the experts or answers that agree only on a coarser rank called an
+            expert.
         more_annotators: The further agreeing annotators that the field takes before it becomes
             Final or goes to the experts (D-541). A hold by a flag, an annotator's unknown or a
             disputed blank leaves 0, and so do a leading expert's unknown and a sensitive
@@ -283,6 +287,8 @@ class _Weighing:  # pylint: disable=too-many-instance-attributes  # Each part a 
     several_taxa: bool = False
     coarser_answer: bool = False
     sent_to_experts: bool = False
+    # As many annotators as the rule asks before the experts answered, and the field is not Final.
+    unsettled: bool = False
     options: tuple[OptionVote, ...] = ()
     final_ranks: tuple[FinalRank, ...] = ()
     decided_lead: Points = _NO_LEAD
@@ -449,21 +455,28 @@ class _Reading:
             or leader == AnswerKind.UNKNOWN.value
         )
         number, values = ahead_of(standings)
-        sent = _sent_to_experts(demand.experts, standings[0], self.agreed)
+        sent = demand.experts is not None and demand.experts.takes_over(standings[0], self.agreed)
+        # Once the field holds the answers of as many annotators as the rule grants before the
+        # experts, it waits for them and no annotation batch asks it (UC-06 V5, D-692, D-986).
+        # With no expert on hand nobody would answer it, so it stays with the annotators (D-947).
+        unsettled = not waiver.flag and (
+            annotators_answering(self.kept) >= rule.answers_before_experts
+        )
         need = case.need(demand, rule, standings)
         return _Weighing(
             None,
             number,
             lead,
-            # Annotators add nothing to a sensitive species that is with the experts (D-944).
-            replace(need, annotators=0) if sent else need,
-            waits_for_expert=waits,
+            # Annotators add nothing to a field that is with the experts (D-944, D-986).
+            replace(need, annotators=0) if sent or unsettled else need,
+            waits_for_expert=waits or unsettled,
             final_blank=False,
             disputed=case.disputed,
             values=values,
             flagged=case.flagged,
             flag_stands=case.flagged and not waiver.flag,
             sent_to_experts=sent,
+            unsettled=unsettled,
             options=deciding_options(standings),
             decided_lead=lead,
         )
@@ -757,21 +770,10 @@ def _waits(steps: Sequence[_Step]) -> Iterator[Waits]:
         for_doubt = finer_rank.flag or (finer_rank.coarser_answer and not finer_rank.disagreement)
         # A flag stands even after an expert answered (UC-06 V5).
         flag = reading.flag_stands or (for_doubt and not sent)
-        disagreement = (finer_rank.disagreement or step.reopened) and not (flag or sent)
+        disagreement = (finer_rank.disagreement or reading.unsettled or step.reopened) and not (
+            flag or sent
+        )
         yield Waits(flag, sensitive=sent, disagreement=disagreement)
-
-
-def _sent_to_experts(experts: ExpertsDemand | None, leader: Standing, agreed: int) -> bool:
-    # Once as many annotators as the rule asks beside one expert agree on a sensitive species'
-    # species, the field goes to the experts with the reason «Especie sensible», and it waits
-    # there until an expert agrees (D-944, D-741). Those annotators still agree when later answers
-    # for other species lead the vote. A waived expert leaves no demand of experts, so such a
-    # field waits for the experts only once it becomes Final under the waiver (D-273).
-    return (
-        experts is not None
-        and max(leader.annotators, agreed) >= experts.annotators_beside_one_expert
-        and experts.waits_for_expert(leader)
-    )
 
 
 def judge(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One per kind of arrival.

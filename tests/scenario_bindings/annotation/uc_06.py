@@ -4,8 +4,10 @@ The flows that cut a scope into batches and report them run against Annotation's
 subscriber and the real outbox, with fakes for what Media and the Field register tell it (C12 of
 D-1066). They are the main flow, V1, V4, E1, E2, E3, E4 and E6. The flows that change or end a
 batch, V2, V6, V8, V9 and V10, run in ``uc_06_changes.py``: V2, V8, V9 and V10 pass, and V6
-reports pending at the step that needs the shell's notice. The others queue doubtful fields or
-send the batch to annotators and wait for what they call.
+reports pending at the step that needs the shell's notice. V3 cuts a released set in
+``uc_06_ranked.py``, V5 makes review batches in ``uc_06_review.py``, V7 makes a blind batch in
+``uc_06_blind.py`` and V11 reminds of reopened counts in ``uc_06_reminder.py``. E5 has no world
+yet.
 """
 
 # pylint: disable=duplicate-code  # Every binding reads its steps in the same shape.
@@ -62,8 +64,11 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import new_record_id
 from tests.acceptance.steps.scenario import Keyword, Step
+from tests.scenario_bindings.annotation.uc_06_blind import BlindSteps
 from tests.scenario_bindings.annotation.uc_06_changes import FLOWS as CHANGE_FLOWS
 from tests.scenario_bindings.annotation.uc_06_changes import ChangeSteps
+from tests.scenario_bindings.annotation.uc_06_ranked import RankedSteps
+from tests.scenario_bindings.annotation.uc_06_reminder import ReminderSteps
 from tests.scenario_bindings.annotation.uc_06_review import ReviewSteps
 from tests.support.annotation import PartitionWorld, station_scope
 from tests.support.clock import START
@@ -76,17 +81,18 @@ from tests.support.partition_data import (
     give_dependency,
     give_state,
     hold,
-    named,
     person,
     request_of,
     station,
 )
 
 _REGISTRY: Final[list[tuple[Keyword, re.Pattern[str], Callable[..., None]]]] = []
-_MINE: Final = frozenset({"main", "V1", "V4", "V5", "E1", "E2", "E3", "E4", "E6"}) | CHANGE_FLOWS
+_MINE: Final = (
+    frozenset({"main", "V1", "V3", "V4", "V5", "V7", "V11", "E1", "E2", "E3", "E4", "E6"})
+    | CHANGE_FLOWS
+)
 _WAITING: Final = (
-    "its world is not written yet; the flows that queue doubtful fields or send a batch to "
-    "annotators wait for what they call"
+    "its world is not written yet: no world joins the repair of a photo in Media to the partition"
 )
 _FIELDS: Final = {
     "species": "Especie",
@@ -187,11 +193,47 @@ class PartitionScenario:  # pylint: disable=too-many-instance-attributes,too-man
     moved: tuple[SequenceId, ...] = ()
     review: ReviewSteps = field(init=False)
     changes: ChangeSteps = field(init=False)
+    blind: BlindSteps = field(init=False)
+    ranked: RankedSteps = field(init=False)
+    reminder: ReminderSteps = field(init=False)
 
     def __post_init__(self) -> None:
-        """Make the steps of V5, which read the review queue, over this world."""
+        """Make the steps of V3, V5, V7, V11 and the later changes over this world."""
         self.review = ReviewSteps(self)
         self.changes = ChangeSteps(self)
+        self.blind = BlindSteps(self)
+        self.ranked = RankedSteps(self)
+        self.reminder = ReminderSteps(self)
+
+    @staticmethod
+    def deployment_scope(code: str) -> PartitionScope:
+        """Give the annotation level of one deployment, as the steps of another module name it."""
+        return _deployment_scope(code)
+
+    @staticmethod
+    def set_scope(identifier: PrioritisedSetId) -> PartitionScope:
+        """Give the annotation level of one released set."""
+        return _set_scope(identifier)
+
+    def species(self) -> frozenset[ObservationFieldId]:
+        """Give the species field, which the world makes on first use."""
+        return self._species()
+
+    def card(self, code: str, station_code: str, count: int, *, per_day: int) -> list[SequenceId]:
+        """Describe a card of sequences in the fake reads of Media and the Field register."""
+        return self._card(code, station_code, count, per_day=per_day)
+
+    def advance_to_ten(self) -> None:
+        """Move the fake clock to 10:00."""
+        self._advance_to(at(10, 0))
+
+    def conflict_is_bruna_since_ten(self) -> None:
+        """Read that Bruna holds the level of the scope since 10:00, with every field."""
+        self._conflict_is_bruna_on(self.scope, 10, 0)
+
+    def new_lock(self) -> PartitionLockId:
+        """Give a new lock identifier of the fake clock's time."""
+        return self._new_lock()
 
     def given(self, step: Step) -> None:
         """Arrange the state that a Given step states."""
@@ -223,6 +265,12 @@ class PartitionScenario:  # pylint: disable=too-many-instance-attributes,too-man
         if step.flow not in _MINE:
             pytest.skip(f"pending: UC-06 flow {step.flow}: {_WAITING}")
         if step.flow == "V5" and self.review.run(keyword, step):
+            return
+        if step.flow == "V7" and self.blind.run(keyword, step):
+            return
+        if step.flow == "V3" and self.ranked.run(keyword, step):
+            return
+        if step.flow == "V11" and self.reminder.run(keyword, step):
             return
         if step.flow in CHANGE_FLOWS and self.changes.run(keyword, step):
             return
@@ -999,15 +1047,10 @@ class PartitionScenario:  # pylint: disable=too-many-instance-attributes,too-man
         r'deployment "(\w+)"',
     )
     def a_set_shares_sequences(self, found: re.Match[str]) -> None:
-        """Describe 500 sequences ranked from 1, the first ones of the locked deployment."""
+        """Release 500 sequences, the first ones of the locked deployment ranked from 1."""
         shared = sorted(self.world.reads.by_deployment[deployment(found[1])], key=str)
         extra = self._card("KUYSET_R1", "KUYSET", 500 - len(shared))
-        ranked = [*shared, *extra]
-        self.set_id = PrioritisedSetId(named("set", "released"))
-        self.world.reads.by_set[self.set_id] = set(ranked)
-        ranks = {sequence: rank for rank, sequence in enumerate(ranked, start=1)}
-        for sequence in ranked:
-            self._edit(sequence, lambda f: dataclasses.replace(f, rank=ranks[f.sequence]))
+        self.ranked.release([*shared, *extra])
 
     @_step(Keyword.WHEN, r"Alma asks for a partition of that set while Bruna still holds \"(\w+)\"")
     def alma_asks_for_the_set(self, found: re.Match[str]) -> None:

@@ -1,4 +1,4 @@
-"""The scenario binding of UC-42, Report on assignments, for the main flow and E1.
+"""The scenario binding of UC-42, Report on assignments, for the main flow, V2, E1 and E2.
 
 The world wires the real service over a file of its own and arranges the rows that the
 subscribers derive from the records of the cloud store: three batches, seven assignments and the
@@ -6,9 +6,10 @@ answers that they hold (``seeded_row``). The calendar of the scenario, today the
 October 2026, shifts onto the fake clock, so a date in a step becomes the same number of days
 before the clock's day.
 
-Flow V2 reports pending: its first When step starts a replacement and a discard in the window of
-Assign batch, a step that no operation of the catalog carries. Flow E2 reports pending: it asks
-``get_last_synchronisation_time``, which the world's stand-in for Synchronisation does not give.
+Flow V2 asks ``get_answer_summary`` for the assignment that Assign batch opens on, the query
+that its step file names, and checks that no assignment changes before she confirms there.
+Flow E2 opens a second computer of Synchronisation, logs one exchange at 07:40 in its file
+and asks its real service for the time.
 """
 
 import datetime as dt
@@ -17,14 +18,13 @@ import json
 import re
 import uuid
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final, NoReturn, Self
 
-import pytest
-
 from pacha.shared_kernel.dtos import (
+    AnswerSummary,
     AssignmentFilter,
     AssignmentRow,
     BatchHistory,
@@ -39,13 +39,51 @@ from pacha.shared_kernel.enumerations import (
 )
 from pacha.shared_kernel.files import database_digest
 from pacha.shared_kernel.identifiers import AssignmentId, ObservationFieldId, PersonId, SequenceId
-from tests.acceptance.steps.scenario import PENDING, Step
+from pacha.synchronisation.exchange_store import ExchangeOutcome
+from tests.acceptance.steps.scenario import Step
 from tests.support.annotation import PartitionWorld
+from tests.support.exchange_queries import key_of, log
+from tests.support.founding import DETAILS, PLACE, FoundingWorld, access, founding_world
 from tests.support.rows import seeded_row
 from tests.support.take import Scene
 
 _CALENDAR: Final = dt.date(2026, 10, 28)
 """The day that the scenario calls today."""
+
+_OFFLINE: Final = re.compile(r"Celia, a coordinator, works at a field station without internet")
+_OFFLINE_BATCH: Final = "RIO26-0625-a71f"
+_LAST_EXCHANGE: Final = re.compile(
+    r"her computer last synchronised at (?P<hour>\d\d):(?P<minute>\d\d)"
+)
+_HUGO_SILENT: Final = re.compile(
+    r"Hugo, an annotator, has not answered batch (?P<code>\S+) for 16 days, past the notice of 14, "
+    r"and his assignment is Being worked"
+)
+_IKER_DONE: Final = re.compile(
+    r"Iker, an annotator, completed his assignment on batch (?P<code>\S+) and counted from the "
+    r"wrong photos"
+)
+_READ_BY: Final = re.compile(
+    r"Celia (?:opens \"Seguimiento del trabajo\" and )?asks for the "
+    r"(?:assignments (?P<every>in every state|Being worked),|same assignments) read by "
+    r"(?P<by>person|batch)"
+)
+_ASKS_BEING_WORKED: Final = "Celia asks for the assignments Being worked"
+_OPENS_ASSIGN_BATCH: Final = re.compile(
+    r"Celia asks to (?:replace (?P<replaced>Hugo) on his assignment|discard (?P<discarded>Iker)'s "
+    r"answers from his Complete assignment)"
+)
+_CHOOSES: Final = "Celia chooses there to keep Iker's species answers and discard his counts"
+_STARTS_IN_ASSIGN_BATCH: Final = re.compile(
+    r"PACHA starts the (?P<act>replacement|discard) in Assign batch"
+)
+_IKER_STAYS: Final = (
+    "Iker's assignment stays Complete, with his species answers and his counts still counting, "
+    "until Celia confirms in Assign batch"
+)
+_AS_RECEIVED: Final = re.compile(
+    r"PACHA shows them as her computer last received them, at (?P<time>\d\d:\d\d)"
+)
 _MONTHS: Final = {"September": 9, "October": 10}
 _LIMIT: Final = dt.timedelta(days=14)
 """The days of the specialist's time limit, of which she has 4 left."""
@@ -53,6 +91,7 @@ _PEOPLE: Final = {
     "Celia": Role.COORDINATOR,
     "Alba": Role.ANNOTATOR,
     "Hugo": Role.ANNOTATOR,
+    "Iker": Role.ANNOTATOR,
     "Noa": Role.ANNOTATOR,
     "Sara": Role.SPECIALIST,
     "Irene": Role.EXPERT,
@@ -132,6 +171,11 @@ class ReportWorld:  # pylint: disable=too-many-instance-attributes  # One world 
         recorded: How many records the outbox held before the last When step.
         alba_batch: The batch of Alba's assignment, which Noa handed back before her.
         alba_sequences: Its sequences.
+        folder: The folder of the scenario.
+        opened: The worlds that a step opens, closed with this one.
+        assignments: The assignment of Hugo and of Iker in flow V2, by name.
+        summaries: What Assign batch read of each of those two assignments, by name.
+        office: The computer of Synchronisation that flow E2 asks for its last exchange.
     """
 
     scene: Scene
@@ -140,6 +184,11 @@ class ReportWorld:  # pylint: disable=too-many-instance-attributes  # One world 
     recorded: int = 0
     alba_batch: str = ""
     alba_sequences: list[SequenceId] = field(default_factory=list)
+    folder: Path = Path()
+    opened: ExitStack = field(default_factory=ExitStack)
+    assignments: dict[str, AssignmentId] = field(default_factory=dict)
+    summaries: dict[str, AnswerSummary] = field(default_factory=dict)
+    office: FoundingWorld | None = None
 
     @classmethod
     @contextmanager
@@ -152,8 +201,8 @@ class ReportWorld:  # pylint: disable=too-many-instance-attributes  # One world 
         Yields:
             The world.
         """
-        with PartitionWorld.open(folder) as world:
-            yield cls(Scene(world))
+        with PartitionWorld.open(folder) as world, ExitStack() as opened:
+            yield cls(Scene(world), folder=folder, opened=opened)
 
     @property
     def world(self) -> PartitionWorld:
@@ -263,7 +312,6 @@ class ReportWorld:  # pylint: disable=too-many-instance-attributes  # One world 
         Args:
             step: The step to arrange.
         """
-        self._wait_unless_mine(step)
         text = step.text
         if text in _UNCHANGED:
             return
@@ -276,12 +324,56 @@ class ReportWorld:  # pylint: disable=too-many-instance-attributes  # One world 
             (_IRENE, lambda m: self._irene(int(m["n"]), m["day"], int(m["done"]))),
             (_NOA, lambda m: self._noa(m["day"], m["note"])),
             (_NURIA, lambda m: self._nuria(m["issued"], m["done"])),
+            (_HUGO_SILENT, lambda m: self._hugo_silent(m["code"])),
+            (_IKER_DONE, lambda m: self._iker(m["code"])),
+            (_OFFLINE, lambda _: self._hugo_silent(_OFFLINE_BATCH)),
+            (_LAST_EXCHANGE, lambda m: self._last_exchange(int(m["hour"]), int(m["minute"]))),
         ]
         for pattern, arrange in arrangers:
             if (found := pattern.fullmatch(text)) is not None:
                 arrange(found)
                 return
         self._unknown(step)
+
+    def _hugo_silent(self, code: str) -> None:
+        # The calendar's today is the 28th of October, so the 12th is the 16 days of the step.
+        self._hugo(code, "8 October", "12 October")
+        [row] = self.world.rows(
+            "SELECT id FROM assignment WHERE holder = ?", str(self._person("Hugo"))
+        )
+        self.assignments["Hugo"] = AssignmentId(uuid.UUID(str(row[0])))
+
+    def _iker(self, code: str) -> None:
+        batch, sequences = self._batch("iker", code, review=False, count=2)
+        assignment = self._assignment(
+            "Iker",
+            batch,
+            sequences,
+            kind=AssignmentKind.ANNOTATION,
+            state=AssignmentState.COMPLETE,
+            issued=("Celia", "8 October"),
+            last_answer="12 October",
+        )
+        species, counts = (ObservationFieldId(uuid.uuid4()) for _ in range(2))
+        self._answers(
+            "Iker", assignment, [(each, asked) for each in sequences for asked in (species, counts)]
+        )
+        self.assignments["Iker"] = AssignmentId(uuid.UUID(assignment))
+
+    def _last_exchange(self, hour: int, minute: int) -> None:
+        folder = self.folder / "office"
+        folder.mkdir()
+        office = self.opened.enter_context(founding_world(folder))
+        office.service.found_organisation(access(), PLACE, DETAILS)
+        ended = dt.datetime.combine(
+            self.world.clock.now().date(), dt.time(hour, minute), tzinfo=dt.UTC
+        )
+        log(office, (ended - dt.timedelta(minutes=1), ended), ExchangeOutcome.COMPLETED)
+        self.office = office
+
+    def _last_synchronised(self) -> dt.datetime | None:
+        assert self.office is not None, "no step said when her computer last synchronised"
+        return self.office.service.get_last_synchronisation_time(key_of(self.office))
 
     def _alba(self, code: str, day: str, done: int, total: int) -> None:
         batch, sequences = self._batch("alba", code, review=False, count=total)
@@ -430,13 +522,30 @@ class ReportWorld:  # pylint: disable=too-many-instance-attributes  # One world 
         Args:
             step: The step to perform.
         """
-        self._wait_unless_mine(step)
         coordinator = self._person("Celia")
+        if (opened := _OPENS_ASSIGN_BATCH.fullmatch(step.text)) is not None:
+            who = opened["replaced"] or opened["discarded"]
+            self.summaries[who] = self.world.service.get_answer_summary(
+                coordinator, self.assignments[who]
+            )
+            return
+        if step.text == _CHOOSES:
+            # She chooses in the window of Assign batch, which asks nothing of the core until
+            # she confirms.
+            return
+        # The report records nothing from the moment she first asks for it, whatever she opens.
         self.recorded = len(self.world.outbox.appended)
-        if step.text.endswith(", read by person") or step.text.endswith("read by batch"):
-            read_by = ReadBy.PERSON if step.text.endswith("by person") else ReadBy.BATCH
+        if (read := _READ_BY.fullmatch(step.text)) is not None:
             asked = AssignmentFilter(
-                read_by=read_by,
+                read_by=ReadBy.PERSON if read["by"] == "person" else ReadBy.BATCH,
+                batch=None,
+                person=None,
+                state=None if read["every"] == "in every state" else AssignmentState.BEING_WORKED,
+                period=None,
+            )
+        elif step.text == _ASKS_BEING_WORKED:
+            asked = AssignmentFilter(
+                read_by=ReadBy.PERSON,
                 batch=None,
                 person=None,
                 state=AssignmentState.BEING_WORKED,
@@ -476,7 +585,6 @@ class ReportWorld:  # pylint: disable=too-many-instance-attributes  # One world 
         Returns:
             True when it holds.
         """
-        self._wait_unless_mine(step)
         assert self.asked is not None, f"«{step.text}» comes before the report was asked for"
         rows, histories = self.asked
         text = step.text
@@ -492,6 +600,8 @@ class ReportWorld:  # pylint: disable=too-many-instance-attributes  # One world 
         }
         if text in fixed:
             return fixed[text]
+        if (kept := self._kept(rows, text)) is not None:
+            return kept
         checks: list[tuple[re.Pattern[str], Callable[[re.Match[str]], bool]]] = [
             (_SHOWS, lambda m: self._shows(rows, m)),
             (_PAST, lambda m: self._row(rows, m["who"], AssignmentKind.ANNOTATION).past_notice),
@@ -507,6 +617,42 @@ class ReportWorld:  # pylint: disable=too-many-instance-attributes  # One world 
             if (found := pattern.fullmatch(text)) is not None:
                 return check(found)
         return self._unknown(step)
+
+    def _kept(self, rows: list[AssignmentRow], text: str) -> bool | None:
+        """Read a Then step of flow V2 or E2, or give None for a step of another flow."""
+        holds: bool | None = None
+        if (started := _STARTS_IN_ASSIGN_BATCH.fullmatch(text)) is not None:
+            who, answers = ("Hugo", 1) if started["act"] == "replacement" else ("Iker", 4)
+            shown = self.summaries.get(who)
+            holds = shown is not None and shown.answer_count == answers
+        elif text == "the report itself records nothing":
+            holds = len(self.world.outbox.appended) == self.recorded
+        elif text == "Hugo's assignment stays Being worked until Celia confirms in Assign batch":
+            holds = self._state("Hugo") == AssignmentState.BEING_WORKED.value
+        elif text == _IKER_STAYS:
+            summary = self.world.service.get_answer_summary(
+                self.scene.people["Celia"], self.assignments["Iker"]
+            )
+            complete = self._state("Iker") == AssignmentState.COMPLETE.value
+            holds = complete and summary.answer_count == 4
+        elif (received := _AS_RECEIVED.fullmatch(text)) is not None:
+            last = self._last_synchronised()
+            holds = (
+                last is not None
+                and f"{last:%H:%M}" == received["time"]
+                and any(each.person == "Hugo" for each in rows)
+            )
+        elif text == "PACHA says that their states and progress may have changed since":
+            # The window says it under the time: the time is all that the core owes it.
+            last = self._last_synchronised()
+            holds = last is not None and last < self.world.clock.now()
+        return holds
+
+    def _state(self, who: str) -> str:
+        [row] = self.world.rows(
+            "SELECT state FROM assignment WHERE id = ?", str(self.assignments[who])
+        )
+        return str(row[0])
 
     def _shows(self, rows: list[AssignmentRow], shown: re.Match[str]) -> bool:
         row = self._row(rows, shown["who"], AssignmentKind.ANNOTATION)
@@ -557,19 +703,6 @@ class ReportWorld:  # pylint: disable=too-many-instance-attributes  # One world 
         """Digest the module's file and what the world's fakes kept."""
         kept = (database_digest(self.world.own.connection), len(self.world.outbox.appended))
         return hashlib.sha256(repr(kept).encode()).digest()
-
-    @staticmethod
-    def _wait_unless_mine(step: Step) -> None:
-        if step.flow == "V2":
-            pytest.skip(
-                f"{PENDING} UC-42 flow V2: its When steps start a replacement and a discard in "
-                "the window of Assign batch, which no operation of the catalog carries"
-            )
-        if step.flow == "E2":
-            pytest.skip(
-                f"{PENDING} UC-42 flow E2: its Then step asks get_last_synchronisation_time of "
-                "Synchronisation, which this world answers through a stand-in with no last exchange"
-            )
 
     def _unknown(self, step: Step) -> NoReturn:
         message = f"the binding of UC-42 has no {step.keyword.value} step «{step.text}»"

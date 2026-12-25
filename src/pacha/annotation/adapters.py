@@ -20,7 +20,6 @@ D-1066). The following adapters exist:
 """
 
 import datetime as dt
-import json
 import shutil
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
@@ -32,6 +31,7 @@ from pacha.annotation.consensus.experts import ExpertsOnHand
 from pacha.annotation.consulting import MediumDescription, SequenceDescription
 from pacha.annotation.domain import MediumFacts, SequenceFacts
 from pacha.annotation.ports import BackupPort, LocalStore
+from pacha.annotation.prioritising import released_sequences
 from pacha.shared_kernel.dtos import (
     AgreementScope,
     ConsultScope,
@@ -43,7 +43,7 @@ from pacha.shared_kernel.dtos import (
 )
 from pacha.shared_kernel.dtos import DeploymentView as DeploymentPlace
 from pacha.shared_kernel.enumerations import Role, ScopeLevel
-from pacha.shared_kernel.errors import InvalidInputError, UnknownIdentifierError
+from pacha.shared_kernel.errors import InvalidInputError
 from pacha.shared_kernel.files import Module, OwnFile
 from pacha.shared_kernel.identifiers import (
     BatchId,
@@ -287,29 +287,39 @@ class PartitionViews:
 
         A survey covers the sequences of the deployments it groups. Stations cover those of every
         deployment that stood there, and only those of the scope's survey when the scope names
-        one. Deployments cover their own sequences, and batches the sequences they hold now. A
-        deleted deployment enters no level of a survey, of stations or of deployments, since its
-        media stop counting while the deletion stands (D-390).
+        one. Deployments cover their own sequences, batches the sequences they hold now, and a
+        released set its sequences. A deleted deployment enters no level of a survey, of
+        stations, of deployments or of a set, since its media stop counting while the deletion
+        stands (D-390).
 
         Args:
-            scope: The survey, stations, deployments or batches of the request.
+            scope: The survey, stations, deployments, released set or batches of the request.
 
         Returns:
             Every sequence of the level.
 
         Raises:
-            NotImplementedError: For a prioritised set. A partition of a set cuts it in rank order
-                (UC-06 V3.2), and the table ``prioritised_set`` keeps its sequences without their
-                order, so no read gives the ranks until release_prioritised_set keeps them.
             InvalidInputError: When a survey level names no survey, which the screen assures.
+            UnknownIdentifierError: When a set level names a set that this computer does not hold.
         """
         if scope.level is ScopeLevel.PRIORITISED_SET:
-            message = "no adapter serves the ranks of a prioritised set"
-            raise NotImplementedError(message)
+            if scope.prioritised_set is None:
+                field, problem = "prioritised_set", "a level of a released set names the set"
+                raise InvalidInputError(field, problem)
+            return self._live_of_set(scope.prioritised_set)
         if scope.level is ScopeLevel.BATCHES:
             return frozenset(self._held_by(scope.batches))
         deployments = self._deployments_of(scope)
         return frozenset(self._views.sequences.of_deployments(deployments))
+
+    def _live_of_set(self, released: PrioritisedSetId) -> frozenset[SequenceId]:
+        # The set keeps every sequence that was released, so the ones whose deployment was
+        # deleted since, or whose media have not arrived on this computer, leave the level.
+        readings = self._views.sequences.readings_of(
+            set(released_sequences(self._own.connection, released))
+        )
+        live = self._views.deployments.live_among({r.deployment for r in readings.values()})
+        return frozenset(s for s, reading in readings.items() if reading.deployment in live)
 
     def sequences_in(self, scope: AgreementScope) -> frozenset[SequenceId]:
         """List the sequences that a scope of agreement covers, bounded by its period.
@@ -634,7 +644,7 @@ class ConsultViews:
             )
         )
         if scope.prioritised_set is not None:
-            covered |= self._released(scope.prioritised_set)
+            covered |= set(released_sequences(self._own.connection, scope.prioritised_set))
         return frozenset(
             self._partition.taken_within(covered, scope.period_start, scope.period_end)
         )
@@ -734,12 +744,3 @@ class ConsultViews:
             True while it is marked «sin probar».
         """
         return self._views.models.current_is_untested()
-
-    def _released(self, released: PrioritisedSetId) -> set[SequenceId]:
-        row = self._own.connection.execute(
-            "SELECT sequences FROM prioritised_set WHERE id = ?", (str(released),)
-        ).fetchone()
-        if row is None:
-            message = f"no prioritised set has the identifier {released}"
-            raise UnknownIdentifierError(message)
-        return {SequenceId(UUID(str(sequence))) for sequence in json.loads(str(row[0]))}

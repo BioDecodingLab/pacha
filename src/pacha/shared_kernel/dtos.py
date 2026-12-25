@@ -6339,6 +6339,9 @@ class PartitionRequest(FrozenModel):
     doubt_reasons: frozenset[ReviewReason]
     batch_size: int
     blind: bool
+    # The sequences that the shortcut of the reopened-fields reminder narrows the scope to; None
+    # takes the whole scope (UC-06 V11.2).
+    narrowed_to: frozenset[SequenceId] | None = None
 
 
 class PendingItem(FrozenModel):
@@ -6753,6 +6756,10 @@ class ReopenedFieldsReminder(FrozenModel):
     fields_waiting: int
     surveys: frozenset[SurveyId]
     cards: frozenset[CardId]
+    # The sequences and observation fields that reopened, which the reminder's shortcut partitions
+    # and asks (UC-06 V11.2).
+    sequences: frozenset[SequenceId]
+    fields: frozenset[ObservationFieldId]
     cause: ReopenCause
 
 

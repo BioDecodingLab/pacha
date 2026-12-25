@@ -249,6 +249,7 @@ from pacha.shared_kernel.identifiers import (
     OrganisationId,
     PartitionLockId,
     PersonId,
+    PrioritisedSetId,
     RecordId,
     RuleVersionNumber,
     SequenceId,
@@ -1248,20 +1249,23 @@ _REVIEW_CRITERIA: Final = frozenset(
 def refuse_annotation_choices(request: PartitionRequest) -> None:
     """Refuse the choices of a request that only an annotation partition takes (UC-06 V5).
 
-    A review batch holds doubtful fields, so no filter of the sequences and no blind batch applies
-    to it, and only a species group or a survey cuts the queue (D-343, D-507). PACHA stops instead
-    of dropping such a choice in silence, since the coordinator would read the batches as narrowed.
+    A review batch holds doubtful fields, so no filter or narrowing of the sequences and no blind
+    batch applies to it, and only a species group or a survey cuts the queue (D-343, D-507). PACHA
+    stops instead of dropping such a choice in silence, since the coordinator would read the batches
+    as narrowed.
 
     Args:
         request: A review partition's request.
 
     Raises:
-        InvalidInputError: When the request sets a filter or blindness, or names another
-            criterion.
+        InvalidInputError: When the request sets a filter or blindness, narrows the scope to
+            some sequences, or names another criterion.
     """
     filters = request.filters
     if filters is not None and any(value is not None for value in filters.model_dump().values()):
         location, problem = "filters", "a review partition takes no filter of the sequences"
+    elif request.narrowed_to is not None:
+        location, problem = "narrowed_to", "a review partition is not narrowed to sequences"
     elif request.blind:
         location, problem = "blind", "a review batch is never blind"
     elif request.criterion not in _REVIEW_CRITERIA:
@@ -5745,6 +5749,7 @@ class AnnotationBatch(Batch):
         blind: bool,
         asked_fields: frozenset[ObservationFieldId],
         lock: PartitionLockId,
+        cut_from: PrioritisedSetId | None = None,
     ) -> None:
         """Start an annotation batch that asks the given fields and holds no sequence yet.
 
@@ -5757,6 +5762,7 @@ class AnnotationBatch(Batch):
             asked_fields: The fields the batch asks, at least one (UC-06 postcondition).
             lock: The lock that the coordinator held when she accepted; a batch counts only
                 while that lock held (UC-06 main.4, D-370).
+            cut_from: The released set that the batch was cut from, which the cut ends (D-868).
 
         Raises:
             ValueError: When no field is asked. A batch that asks nothing has no work to give,
@@ -5772,6 +5778,7 @@ class AnnotationBatch(Batch):
         self.sequences = set()
         self.asked_fields = asked_fields
         self.lock = lock
+        self.cut_from = cut_from
 
     @classmethod
     def create(
@@ -5781,6 +5788,7 @@ class AnnotationBatch(Batch):
         identifier: BatchId,
         code: BatchCode,
         lock: PartitionLockId,
+        cut_from: PrioritisedSetId | None = None,
     ) -> Self:
         """Create the annotation batch of a proposed batch, with its fields and no sequence yet.
 
@@ -5795,6 +5803,7 @@ class AnnotationBatch(Batch):
             identifier: The identifier of the batch's record.
             code: The batch's readable code.
             lock: The lock the coordinator holds.
+            cut_from: The released set that the cut takes the batch from, if any (D-868).
 
         Returns:
             The new batch.
@@ -5814,13 +5823,16 @@ class AnnotationBatch(Batch):
             blind=p.blind,
             asked_fields=p.fields,
             lock=lock,
+            cut_from=cut_from,
         )
 
-    def admit_sequences(self, p: ProposedBatch, *, made_at: dt.datetime) -> "list[BatchMembership]":
+    def admit_sequences(
+        self, p: ProposedBatch, *, made_at: dt.datetime, ranks: Mapping[SequenceId, int]
+    ) -> "list[BatchMembership]":
         """Admit each sequence of the proposed batch, each from the moment the batch is made.
 
-        The proposal carries no rank for a sequence cut from a prioritised set, so no rank is
-        kept here (Q10 of accept_partition; docs/design/annotation.md says why).
+        The proposal carries no rank, so the caller reads each rank from the set that the
+        coordinator's lock names (Q10 of accept_partition, UC-06 V3.2).
 
         Steps that call it: accept_partition 5 and change_batch 4.
 
@@ -5828,6 +5840,7 @@ class AnnotationBatch(Batch):
             p: The proposed batch whose sequences the batch holds.
             made_at: The trusted time at which the memberships start; the batch's own record
                 gives it.
+            ranks: The rank of each sequence cut from a prioritised set; empty for any other level.
 
         Returns:
             One membership for each sequence, in the proposal's order.
@@ -5836,7 +5849,7 @@ class AnnotationBatch(Batch):
             ValueError: When the proposal holds no sequence, or names one twice, since a batch
                 holds a sequence once and never stays empty (UC-06 V1).
         """
-        return self.admit(p.sequences, made_at=made_at, label=p.key)
+        return self.admit(p.sequences, made_at=made_at, label=p.key, ranks=ranks)
 
     def admit(
         self,
@@ -5893,6 +5906,7 @@ class AnnotationBatch(Batch):
             "blind": self.blind,
             "asked_fields": _sorted_ids(self.asked_fields),
             "computed_difficulty": self.computed_difficulty.value,
+            **({} if self.cut_from is None else {"cut_from": str(self.cut_from)}),
         }
 
     def free(

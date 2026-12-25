@@ -31,6 +31,24 @@ WORDING: Final = "torn ear edge"
 """The wording of the characteristic that the invented individual carries."""
 
 
+def her_listed_answer(scene: AnswerScene) -> str:
+    """Read her recorded answer to the scene's list field, the one that her boxes belong to.
+
+    Args:
+        scene: The annotator's scene, where she answered.
+
+    Returns:
+        The answer's identifier.
+    """
+    rows = scene.world.rows(
+        "SELECT a.id FROM answer a JOIN observation o ON o.id = a.id"
+        " WHERE a.classified_by = ? AND o.field_of_a_sequence = ?",
+        str(scene.holder),
+        scene.row_of(scene.listed),
+    )
+    return str(rows[0][0])
+
+
 def seed_box(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # A box has these parts.
     scene: AnswerScene,
     kind: BoxKind,

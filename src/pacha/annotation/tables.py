@@ -32,7 +32,9 @@ TABLES: Final = Tables(
             '  "recorded_fields" TEXT NOT NULL,\n'
             "  -- bool: its first record arrived; false while it waits\n"
             '  "arrived" INTEGER NOT NULL\n'
-            '    CHECK ("arrived" IN (0, 1))\n'
+            '    CHECK ("arrived" IN (0, 1)),\n'
+            "  -- Optional[PrioritisedSetId]: the released set it was cut from\n"
+            '  "cut_from" TEXT\n'
             ") STRICT"
         ),
         (

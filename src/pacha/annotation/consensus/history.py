@@ -54,7 +54,11 @@ class FieldHistory:
             as the genus of two species, since the finer rank then goes to the experts (D-293,
             D-702). It ends when the field becomes Final or the answers disagree no more. It ends
             too when a flag, an answer coarser than its own group accepts or a sensitive species
-            gives the reason instead, since one reason is enough.
+            gives the reason instead, since one reason is enough. A field that is not Final once
+            it holds the annotators' answers that the rule grants before the experts waits with
+            this reason too, whatever its kind (UC-06 V5, D-986). So does a field that an
+            expert's or a specialist's answer took out of Final, until it is Final again (UC-19
+            E7.1, D-943).
     """
 
     final_since: ArrivalKey | None = None
@@ -75,7 +79,10 @@ class Waits:
         flag: For a flag, or for a rank finer than the answers name.
         sensitive: For a sensitive species' species.
         disagreement: For answers that disagree on the animal, from the arrival at which only a
-            coarser rank than PACHA asks is Final.
+            coarser rank than PACHA asks is Final, for a field that is still not Final after the
+            number of annotators' answers that the rule sets (D-986), and for a field that an
+            expert's or a specialist's answer took out of Final, until it is Final again (UC-19
+            E7.1, D-943).
     """
 
     flag: bool

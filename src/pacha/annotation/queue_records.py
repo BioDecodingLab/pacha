@@ -118,8 +118,9 @@ class ReviewQueueEntryHandler:
 class PrioritisedSetHandler:
     """Keeps a released prioritised set with its sequences in the order released (D-868).
 
-    The set stays until a coordinator first cuts it into batches. The order of the list is the
-    rank, since the row keeps no number for each sequence.
+    The set counts until a coordinator first cuts it into batches. Its row then stays, and the
+    reads of ``pacha.annotation.prioritising`` leave it out. The order of the list is the rank,
+    since the row keeps no number for each sequence.
     """
 
     def __init__(self, own: OwnFile) -> None:

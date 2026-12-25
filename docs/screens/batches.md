@@ -9,8 +9,9 @@ each batch ([UC-06](../use-cases/UC-06.md)). She builds a sentence, PACHA
 proposes the batches, and one button creates them. The list then shows the
 progress of each open batch, and the menu of a row deletes, cancels, frees or
 changes the batch. The screen covers the main flow, the variants V1, V2 and V4
-to V11, and the exceptions E1 to E6, and it only words the sentence of V3, the
-prioritised set.
+to V11, and the exceptions E1 to E6. The screen also words the sentence of V3,
+the prioritised set, and offers it only to a coordinator who released the set as
+an expert.
 
 Against today's core, the partition cannot start. The core has not built
 `list_observation_fields`, which gives the names of the fields, so the page
@@ -207,8 +208,9 @@ The screen follows the frames 52:3183, 52:2737, 136:13449, 143:14309, 61:5977,
 the case screens 237:23053 (V5), 237:23356 (E1), 237:23659 (E3), 237:23962 (E4),
 925:141288 (V11), 925:142754 and 925:143103 (E6). The list follows frame
 153:15151 at 1024 px and frame 157:15150 at 640 px, and frame 249:41226 draws
-its dark mode. The sentence of V3 takes its words from frame 237:22447, whose whole screen
-has no baseline because the core cuts no prioritised set yet. Each row below differs from these frames, for the reason it gives
+its dark mode. The sentence of V3 takes its words from frame 237:22447, whose
+whole screen has no baseline yet. Each row below differs from these frames, for
+the reason it gives
 ([D-1117](../decisions.md#how-the-coding-runs)):
 
 | Refinement | Reason |
@@ -262,8 +264,9 @@ has no baseline because the core cuts no prioritised set yet. Each row below dif
 
 The following points stay open, and each one is reopenable ([D-1114](../decisions.md#how-the-coding-runs)):
 
-- The core cuts no prioritised set. The screen offers the set only when
-  `get_latest_prioritised_set` answers, which today it does for experts only.
+- No query gives a coordinator a set that another person released. The screen
+  offers a set only when `get_latest_prioritised_set` answers, and it answers
+  only with a set that the coordinator released as an expert.
 - The core applies no filter by species or type or by field state. The screen
   then shows the core's refusal in plain words.
 - `list_askable_fields` answers `Restricted` both for a restricted field and for

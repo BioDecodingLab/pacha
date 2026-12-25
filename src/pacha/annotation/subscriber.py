@@ -543,9 +543,14 @@ class AnnotationBatchHandler:
         # changes no row.
         self._connection.execute(
             "INSERT OR IGNORE INTO annotation_batch"
-            " (id, blind, held_off_offer, priority, sequences, recorded_fields, arrived)"
-            " VALUES (?, ?, 0, NULL, '[]', ?, 0)",
-            (str(batch), int(bool(record.body["blind"])), to_column(frozenset(fields))),
+            " (id, blind, held_off_offer, priority, sequences, recorded_fields, arrived,"
+            " cut_from) VALUES (?, ?, 0, NULL, '[]', ?, 0, ?)",
+            (
+                str(batch),
+                int(bool(record.body["blind"])),
+                to_column(frozenset(fields)),
+                record.body.get("cut_from"),
+            ),
         )
         # The batch frees no sequence while its record waits, since that record is on its
         # author's computer alone and every other computer frees the sequences at its arrival

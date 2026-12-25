@@ -157,6 +157,7 @@ from pacha.annotation.domain import (
     GroupReliability,
     HeldField,
     Individual,
+    LocalWork,
     Merge,
     Message,
     NotPublicMark,
@@ -595,6 +596,7 @@ from pacha.shared_kernel.enumerations import (
     ReviewReason,
     Role,
     ScheduleFrequency,
+    ScopeLevel,
     SequenceOrder,
     TakeResult,
     TaxonRank,
@@ -657,11 +659,16 @@ DEFAULT_BATCH_SIZE: Final[Mapping[BatchKind, int]] = MappingProxyType(
 REVIEW_REMINDER_FIELDS: Final = 50
 REVIEW_REMINDER_AGE: Final = dt.timedelta(days=3)
 FIELDS_REOPENED_BY_A_DISCARD: Final = (
-    "SELECT DISTINCT f.id, f.sequence FROM answer a JOIN observation o ON o.id = a.id"
+    "SELECT DISTINCT f.id, f.sequence, f.field FROM answer a JOIN observation o ON o.id = a.id"
     " JOIN field_of_a_sequence f ON f.id = o.field_of_a_sequence"
     " WHERE a.counted = 0 AND a.not_counted_reason = ? AND f.state != ?"
+    " AND NOT EXISTS (SELECT 1 FROM review_queue_entry q"
+    " WHERE q.field_of_a_sequence = f.id AND q.waiting = 1)"
 )
-"""The statement of the fields that lost a discarded answer and are not Final (UC-06 V11).
+"""The statement of the reopened fields that need an annotation batch (UC-06 V11).
+
+Each one lost an answer to a discard and is not Final. A field that waits for the experts stays out,
+since it needs a review batch (UC-06 V5).
 
 The statement starts at the discarded answers, since they are few and an index holds them apart. A
 statement that starts at the fields reads every discarded answer again for each field that is not
@@ -1414,15 +1421,21 @@ class Annotation:
         lock: PartitionLockId,
         coordinator: PersonId,
         made_at: dt.datetime,
+        released: PrioritisedSetId | None,
     ) -> list[Record]:
+        # The ranks are read before the cut's records are appended, since a batch that names the
+        # set ends it, and an ended set gives no rank (D-868).
+        ranks = prioritising.set_ranks(self._own.connection, released)
         records: list[Record] = []
         for p in annotation:
             identifier, code = self._batch_identity(p, made_at)
-            new_batch = AnnotationBatch.create(p, identifier=identifier, code=code, lock=lock)
+            new_batch = AnnotationBatch.create(
+                p, identifier=identifier, code=code, lock=lock, cut_from=released
+            )
             records.append(self._own_record(new_batch, coordinator, made_at))
             records.extend(
                 self._own_record(member, coordinator, made_at)
-                for member in new_batch.admit_sequences(p, made_at=made_at)
+                for member in new_batch.admit_sequences(p, made_at=made_at, ranks=ranks)
             )
         return records
 
@@ -1732,7 +1745,8 @@ class Annotation:
             her batches stay in the history, marked not counted (UC-06 main.4; D-370).
 
         Records:
-            AnnotationBatch (D-265, D-580).
+            AnnotationBatch (D-265, D-580). One cut from a released set names it, and the first
+            such cut ends the set (D-868).
             ReviewBatch (D-265, D-580).
             PartitionLock removal (D-228, D-265).
 
@@ -1774,7 +1788,8 @@ class Annotation:
         # Every entity is built before any record leaves, so a proposal that breaks a rule of
         # its batch makes no record at all.
         records: list[Record] = []
-        records.extend(self._annotation_records(annotation, lock, coordinator, now))
+        released = a_lock.scope.prioritised_set
+        records.extend(self._annotation_records(annotation, lock, coordinator, now, released))
         records.extend(self._review_records(review, lock, coordinator, now))
         removal = a_lock.release()
         records.append(self._record_of(removal.record_type, removal.body(), coordinator, now))
@@ -3632,11 +3647,14 @@ class Annotation:
                 differ in blindness (P4); it would empty a batch, or splits off none or all of one;
                 or it sets a difficulty outside 0 to 1 (UC-06 V1.1).
         """
-        del (
-            coordinator
-        )  # P1: PACHA identifies her before the call, and no read depends on who asks.
         sequences = [s for p in proposal.batches for s in p.sequences]
-        return adjust_proposal(proposal, adjustment, self._reads.facts_of(sequences))
+        facts = self._reads.facts_of(sequences)
+        # A proposal names no set, so the ranks come from a set that a lock of hers holds while
+        # she adjusts it (UC-06 main.2, V3.2). Without them a recut batch loses its priority.
+        for released in self._sets_locked_by(coordinator):
+            if _is_cut_of(proposal, prioritising.set_ranks(self._own.connection, released)):
+                facts = self._ranked(facts, released)
+        return adjust_proposal(proposal, adjustment, facts)
 
     def get_agreement_figures(
         self,
@@ -5120,12 +5138,12 @@ class Annotation:
 
         Raises:
             shared_kernel.errors.InvalidInputError: A review request sets a filter or blindness,
-                or names a criterion that cuts no review batch.
+                narrows its scope to some sequences, or names a criterion that cuts no review batch.
         """
         del (
             coordinator
         )  # P1: PACHA identifies her before the call, and no read depends on who asks.
-        covered = self._reads.sequences_of(request.scope)
+        covered = self._covered_by(request)
         if request.scope.kind is BatchKind.REVIEW:
             refuse_annotation_choices(request)
             doubts = [
@@ -6020,7 +6038,7 @@ class Annotation:
                 field that depends, directly or in turn, on a restricted field; or its criterion
                 cuts no annotation batches (UC-06 main.1, main.2, D-360, D-955, D-1021).
             shared_kernel.errors.InvalidInputError: A review request sets a filter or blindness,
-                or names a criterion that cuts no review batch.
+                narrows its scope to some sequences, or names a criterion that cuts no review batch.
             NotImplementedError: An annotation request sets a filter that waits for the tasks that
                 record answers, such as the species.
         """
@@ -6234,18 +6252,25 @@ class Annotation:
             surveys: the surveys of those sequences, read through the Field register's view
                 (D-1038).
             cards: the cards of those sequences, read through the Media view (D-1038).
+            sequences: the sequences of those rows, to which a partition from the reminder
+                narrows its scope (UC-06 V11.2).
+            fields: the observation fields of those rows, which that partition asks (UC-06
+                V11.2).
             cause: why the fields reopened: a discard or a new answer (UC-06 V10.2, V11.1).
         """
         del (
             coordinator
         )  # P1: PACHA identifies her before the call, and no read depends on who asks.
+        # A field that the discard sent to the experts waits for a review batch, which the
+        # review reminder counts, so it needs no annotation batch here (UC-06 V11.1, V5).
         rows = self._own.connection.execute(
             FIELDS_REOPENED_BY_A_DISCARD,
             (NotCountedReason.DISCARDED_BY_A_COORDINATOR.value, FieldState.FINAL.value),
         ).fetchall()
         sequences = [SequenceId(UUID(r[1])) for r in rows]
         held = self._held_by_open_batches(sequences)
-        waiting = [SequenceId(UUID(r[1])) for r in rows if SequenceId(UUID(r[1])) not in held]
+        reopened = [r for r in rows if SequenceId(UUID(r[1])) not in held]
+        waiting = [SequenceId(UUID(r[1])) for r in reopened]
         if not waiting:
             return None
         facts = self._reads.facts_of(sorted(set(waiting), key=str)).values()
@@ -6253,6 +6278,8 @@ class Annotation:
             fields_waiting=len(waiting),
             surveys=frozenset(f.survey for f in facts),
             cards=frozenset(f.card_id for f in facts),
+            sequences=frozenset(waiting),
+            fields=frozenset(ObservationFieldId(UUID(r[2])) for r in reopened),
             # The module keeps no mark of why a field reopened, and a discard is the one cause
             # that leaves a trace in its rows: an answer that a coordinator discarded.
             cause=ReopenCause.ANSWERS_DISCARDED,
@@ -7988,6 +8015,9 @@ class Annotation:
             ):
                 message = f"batch {a_batch.id} is held, has answers or is not open (P3, D-518)"
                 raise ValueError(message)
+        # A split, a merge or a move reshapes what the batches hold, so each result takes its
+        # priority from the ranks of the sequences that they hold now (UC-06 V9.2, D-533).
+        ranks = self._ranks_of(old)
         if change.kind in {ChangeKind.SPLIT, ChangeKind.MERGE}:
             # The new batches get their identifiers and codes only when the change is confirmed, so
             # the preview shows provisional ones, made by the rule that makes the real ones (D-348).
@@ -7996,9 +8026,9 @@ class Annotation:
             name, _ = self._shared_group_of(old)
             ended = [each.id for each in old]
             return [
-                self._projected_summary(ended, group, self._new_identity(old[0], now)).model_copy(
-                    update={"species_group": name}
-                )
+                self._projected_summary(
+                    ended, group, ranks, self._new_identity(old[0], now)
+                ).model_copy(update={"species_group": name})
                 for group in groups
             ]
         moved = set(self._freed_sequences(change, old))
@@ -8006,7 +8036,7 @@ class Annotation:
         shown = [(old[0].id, [each for each in stays[old[0].id] if each not in moved])]
         if change.kind is ChangeKind.MOVE:
             shown.append((old[1].id, [*stays[old[1].id], *sorted(moved, key=str)]))
-        return [self._projected_summary([each], held) for each, held in shown]
+        return [self._projected_summary([each], held, ranks) for each, held in shown]
 
     def list_batches_to_distribute(self, coordinator: PersonId) -> list[BatchToDistribute]:
         """Lists the batches that wait for people.
@@ -9638,15 +9668,7 @@ class Annotation:
         # A lock that came first holds, so the lists start with it (D-488).
         ordered = sorted(blocking, key=lambda lock: (lock.made_at, str(lock.id)))
         return [
-            lock.summarise_conflict(
-                scope,
-                tuple(
-                    level
-                    for level in lock.levels()
-                    if not self._reads.sequences_of(level).isdisjoint(covered)
-                ),
-            )
-            for lock in ordered
+            lock.summarise_conflict(scope, self._shared_levels(lock, covered)) for lock in ordered
         ]
 
     def list_scope_species(self, coordinator: PersonId, scope: ExportScope) -> list[ScopeSpecies]:
@@ -9879,7 +9901,12 @@ class Annotation:
         given = {} if answer is None else {each.track: each for each in answer.track_answers}
         media = tuple(self._need(self._media, "the media view").get_media(sequence))
         tracks = self._track_views(
-            sequence, given, media, hidden=self._hidden_boxes(sequence, annotator), viewer=annotator
+            sequence,
+            given,
+            media,
+            hidden=self._hidden_boxes(sequence, annotator),
+            viewer=annotator,
+            blind=self._blind_for(annotator, sequence),
         )
         # The window replaces the tracks of the open sequence with these, so a value of a field
         # restricted from her stays out here too (UC-02 E15.1).
@@ -13106,15 +13133,24 @@ class Annotation:
         Her tracks carry the work she kept on the sequence, as she left it, or else her Current
         answers (UC-02 V11.2, E2.1, V10.2).
         """
-        given = self._her_track_answers(a_assignment, annotator, sequence)
+        work = self._need(self._work, "the unsaved work").open_work(a_assignment.id)
+        given = self._her_track_answers(work, annotator, sequence)
         media = tuple(self._need(self._media, "the media view").get_media(sequence))
         fact = self._reads.facts_of([sequence])[sequence]
         roles = self._roles_of(annotator)
         (blind,) = self._own.connection.execute(
             "SELECT blind FROM annotation_batch WHERE id = ?", (str(a_assignment.batch),)
         ).fetchone()
+        # A blind batch measures what people see without a model, so she gets her own boxes and
+        # tracks and no proposal (UC-02 V17.1, UC-06 V7, D-796).
         tracks = self._track_views(
-            sequence, given, media, hidden=self._hidden_boxes(sequence, annotator)
+            sequence,
+            given,
+            media,
+            hidden=self._hidden_boxes(sequence, annotator),
+            viewer=annotator if blind else None,
+            blind=bool(blind),
+            unsaved=sequence in work.answers,
         )
         shown = {each.track for each in tracks}
         return SequenceToAnswer(
@@ -13127,7 +13163,9 @@ class Annotation:
                 time=fact.captured_at.time(),
                 height_band=self._reads.height_band_of(fact.deployment),
             ),
-            proposals=tuple(
+            proposals=()
+            if blind
+            else tuple(
                 each for each in self._proposals_of(sequence, annotator) if each.track in shown
             ),
             fields=self._field_statuses(a_assignment, annotator, sequence, roles, given),
@@ -13136,18 +13174,17 @@ class Annotation:
         )
 
     def _her_track_answers(
-        self, a_assignment: BatchAssignment, annotator: PersonId, sequence: SequenceId
+        self, work: LocalWork, annotator: PersonId, sequence: SequenceId
     ) -> dict[TrackId, TrackAnswer]:
         """Give the answers that her screen shows on each animal (UC-02 V11.2, E2.1, V10.2).
 
         The unsaved work that she kept on the sequence comes first, as she left it, and her
         Current answers otherwise.
         """
-        kept = self._need(self._work, "the unsaved work").open_work(a_assignment.id).answers
-        answer = kept.get(sequence) or self.get_current_answer(annotator, sequence)
+        answer = work.answers.get(sequence) or self.get_current_answer(annotator, sequence)
         return {} if answer is None else {t.track: t for t in answer.track_answers}
 
-    def _track_views(
+    def _track_views(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # Each argument chooses what a track shows.
         self,
         sequence: SequenceId,
         given: Mapping[TrackId, TrackAnswer],
@@ -13155,19 +13192,23 @@ class Annotation:
         *,
         hidden: HiddenBoxes,
         viewer: PersonId | None = None,
+        blind: bool = False,
+        unsaved: bool = False,
     ) -> tuple[TrackView, ...]:
         """Give each track of the sequence with its boxes and her answers on it (A58, A59, A88).
 
         A track that a give or a join ended keeps its row for its number (I-11), and the screen
         leaves it out, since PACHA removes an animal left without boxes (UC-02 V7.4). Without a
         viewer, a track shows every box it holds. With one, it shows the boxes of her answers and
-        the models' proposals, which a blind batch hides, and the code of the individual that her
-        answer names (UC-02 V17.1, V15.3). ``hidden`` names the boxes that stay out and the
-        animals that lose every box that way, which show only with an answer of hers (UC-26 V3).
-        A blind batch plays no part in which animals lose every box.
+        the models' proposals, which ``blind`` hides, and the code of the individual that her
+        answer names (UC-02 V17.1, V15.3). The caller sets ``blind`` from the batch that gives
+        her the sequence. ``hidden`` names the boxes that stay out and the animals that lose every
+        box that way, which show only with an answer of hers (UC-26 V3). Blindness has no part in
+        which animals ``hidden`` empties. A blind batch also leaves out each track on which she
+        sees no box and gave no answer, since a model or another person found that animal (UC-02
+        V17.1, V15.3). Her unsaved work keeps the behaviour spans as she left them, whether she set
+        the sequence aside (UC-02 V11.2) or left it open (E2.1).
         """
-        blind = viewer is not None and self._blind_for(viewer, sequence)
-        listed = identifier_list(hidden.boxes)
         views: list[TrackView] = []
         for track_id, kind in self._own.connection.execute(
             "SELECT id, kind FROM track WHERE sequence = ?"
@@ -13176,14 +13217,17 @@ class Annotation:
         ).fetchall():
             track = TrackId(UUID(str(track_id)))
             boxes = (
-                self._own.connection.execute(_BOXES_OF_A_TRACK, (str(track_id), listed))
+                self._own.connection.execute(
+                    _BOXES_OF_A_TRACK, (str(track_id), identifier_list(hidden.boxes))
+                )
                 if viewer is None
                 else self._own.connection.execute(
-                    _BOXES_SEEN_BY, (str(track_id), str(viewer), int(blind), listed)
+                    _BOXES_SEEN_BY,
+                    (str(track_id), str(viewer), int(blind), identifier_list(hidden.boxes)),
                 )
             ).fetchall()
             mine = given.get(track)
-            if mine is None and track in hidden.emptied:
+            if mine is None and (track in hidden.emptied or (blind and not boxes)):
                 continue
             # The best view is the medium of the box the detector was surest of; a track whose
             # boxes carry no score shows its first box, as the person placed it (UC-02 main.2).
@@ -13197,8 +13241,11 @@ class Annotation:
                     best_view=MediaId(UUID(str(best[0]))) if best else media[0].medium,
                     boxes=tuple(_box_view(row) for row in boxes),
                     field_answers=() if mine is None else mine.field_answers,
+                    # A recorded answer comes with no span, so a viewer's spans are read from
+                    # their records. Her unsaved work shows as she left it, whether she set the
+                    # sequence aside (UC-02 V11.2) or left it open (E2.1).
                     behaviour_spans=(() if mine is None else mine.behaviour_spans)
-                    if viewer is None
+                    if viewer is None or unsaved
                     else self._spans_of_hers(viewer, sequence, track),
                     individual=None if viewer is None else self._named_by(viewer, track),
                     following_progress=None,
@@ -14063,7 +14110,8 @@ class Annotation:
         screen and another person's recompute stay without her answer (UC-26 V3, D-835).
         """
         emptied = self._hidden_boxes(sequence, annotator).emptied
-        left_out = emptied - self._her_track_answers(a_assignment, annotator, sequence).keys()
+        work = self._need(self._work, "the unsaved work").open_work(a_assignment.id)
+        left_out = emptied - self._her_track_answers(work, annotator, sequence).keys()
         withheld = self._runs_withheld_from(
             annotator, (p.inference_run for each in fields for p in each.proposals)
         )
@@ -14459,6 +14507,23 @@ class Annotation:
             and held.holds_at(now, self._heartbeats.last_marked(held.id))
         }
 
+    def _shared_levels(
+        self, lock: PartitionLock, covered: frozenset[SequenceId]
+    ) -> tuple[PartitionScope, ...]:
+        """Name the levels of a lock in the way that share a sequence with the request.
+
+        A released set is one level, and a second lock on it can outlast the cut that ends it
+        (D-868). No read gives an ended set's sequences, so the lock's own say what it shares
+        (D-535).
+        """
+        if lock.scope.level is ScopeLevel.PRIORITISED_SET:
+            return lock.levels()
+        return tuple(
+            level
+            for level in lock.levels()
+            if not self._reads.sequences_of(level).isdisjoint(covered)
+        )
+
     def _find_lock(self, lock: PartitionLockId) -> PartitionLock:
         """Find a lock by its identifier.
 
@@ -14488,6 +14553,38 @@ class Annotation:
             (str(lock),),
         ).fetchone()
         return None if row is None else PartitionLock.from_row(*map(str, row))
+
+    def _sets_locked_by(self, coordinator: PersonId) -> list[PrioritisedSetId]:
+        """List the released sets whose level one of her locks holds now.
+
+        A lock lapses ten minutes after its last mark and keeps its row (D-904), so the read asks
+        each lock whether it still holds.
+        """
+        now = self._clock.now()
+        rows = self._own.connection.execute(
+            "SELECT id, holder, scope FROM partition_lock WHERE holder = ?"
+            " AND id NOT IN (SELECT removed FROM removal_record)",
+            (str(coordinator),),
+        ).fetchall()
+        locks = (PartitionLock.from_row(*map(str, row)) for row in rows)
+        return [
+            released
+            for a_lock in locks
+            if (released := a_lock.scope.prioritised_set) is not None
+            and a_lock.holds_at(now, self._heartbeats.last_marked(a_lock.id))
+        ]
+
+    def _ranked(
+        self,
+        facts: Mapping[SequenceId, SequenceFacts],
+        released: PrioritisedSetId | None,
+    ) -> Mapping[SequenceId, SequenceFacts]:
+        """Give each sequence of a released set its rank, which Media's facts lack (D-533)."""
+        ranks = prioritising.set_ranks(self._own.connection, released)
+        return {
+            sequence: replace(fact, rank=ranks.get(sequence, fact.rank))
+            for sequence, fact in facts.items()
+        }
 
     def _held_by_open_batches(self, sequences: Collection[SequenceId]) -> dict[SequenceId, BatchId]:
         """Find which of the sequences an open annotation batch holds, and which batch."""
@@ -14645,10 +14742,10 @@ class Annotation:
         if request.scope.kind is BatchKind.REVIEW:
             return self._cut_review(request)
         refuse_unjudgeable_filters(request.filters)
-        covered = sorted(self._reads.sequences_of(request.scope), key=str)
+        covered = sorted(self._covered_by(request), key=str)
         self._refuse_small_size(request.batch_size)
         marked = self._checked_fields(request.fields)
-        facts = self._reads.facts_of(covered)
+        facts = self._ranked(self._reads.facts_of(covered), request.scope.prioritised_set)
         held = self._held_by_open_batches(covered)
         dependencies = self._dependencies_of(marked)
         # A sequence is done for a field when the field has rows there and each is Final or waits
@@ -14677,6 +14774,15 @@ class Annotation:
             for s in covered
         }
         return _Cut(tuple(covered), facts, asked_in, causes)
+
+    def _covered_by(self, request: PartitionRequest) -> frozenset[SequenceId]:
+        """Give the sequences of the request's scope, narrowed when the request names some.
+
+        The shortcut of the reopened-fields reminder partitions the deployments of those
+        sequences, narrowed to them (UC-06 V11.2, D-986).
+        """
+        covered = self._reads.sequences_of(request.scope)
+        return covered if request.narrowed_to is None else covered & request.narrowed_to
 
     def _waiting_doubts_in(self, scope: PartitionScope) -> dict[DoubtKey, list[QueueRow]]:
         """Gather the waiting entries of the scope's sequences by doubtful field."""
@@ -15133,6 +15239,7 @@ class Annotation:
         self,
         sources: Sequence[BatchId],
         held: Collection[SequenceId],
+        ranks: Mapping[SequenceId, int],
         identity: tuple[BatchId, BatchCode] | None = None,
     ) -> BatchSummary:
         """Read a batch as a change would leave it, with the sequences it would hold.
@@ -15142,13 +15249,17 @@ class Annotation:
                 and the blindness that the result keeps, and a review batch reads the doubtful
                 fields of them all.
             held: The sequences the result would hold.
+            ranks: The rank of each sequence of the changed batches that a set ranked (D-533).
             identity: The identifier and code of a batch that does not exist yet, or None for the
                 first source itself, whose code a move or a take-out keeps (UC-06 V9).
 
         Returns:
             The summary, with no holder and no answer, since the change needs neither (P3).
         """
-        summary = self._summarise_batch(sources[0], held=held, joined=sources[1:])
+        priority = min((ranks[each] for each in held if each in ranks), default=None)
+        summary = self._summarise_batch(sources[0], held=held, joined=sources[1:]).model_copy(
+            update={"priority": priority}
+        )
         if identity is None:
             return summary
         return summary.model_copy(
@@ -17319,20 +17430,26 @@ class Annotation:
     ) -> AssignmentId | None:
         """Read the identifier of her assignment on a batch that holds the sequence, if she has one.
 
-        She may hold several, such as one she handed back and a later take, so an open one comes
-        first and then the latest. Every read of her assignment on a sequence takes this order, so
-        that two reads never name different assignments.
+        She may hold several, such as one she handed back and a later take. An Issued or Being
+        worked assignment comes first, because she changes no answer of a Complete one (UC-02
+        V10). A coordinator may also take the sequence out of a plain batch, cut it into a blind
+        one and give her both (UC-06 V9.1, V7, UC-01 E1). The batch that holds the sequence
+        therefore comes next, then one that freed it as complete, and then the latest. Every read
+        of her assignment on a sequence takes this order, so that two reads never name different
+        assignments.
         """
         row = self._own.connection.execute(
             "SELECT a.id FROM assignment a JOIN batch_assignment b ON b.id = a.id"
             " JOIN batch_membership m ON m.batch = b.batch"
             " WHERE a.holder = ? AND m.sequence = ?"
-            " ORDER BY a.state IN (?, ?) DESC, a.issued_at DESC LIMIT 1",
+            " ORDER BY a.state IN (?, ?) DESC, m.held DESC, m.freed_because IS ? DESC,"
+            " a.issued_at DESC LIMIT 1",
             (
                 str(annotator),
                 str(sequence),
                 AssignmentState.ISSUED.value,
                 AssignmentState.BEING_WORKED.value,
+                MembershipEnd.COMPLETE.value,
             ),
         ).fetchone()
         return None if row is None else AssignmentId(UUID(str(row[0])))
@@ -18366,6 +18483,18 @@ _BOX_ORIGINS: Final = MappingProxyType(
 _KIND_OF_ORIGIN: Final = MappingProxyType(
     {BoxOrigin.PLACED_BY_PERSON: BoxKind.PLACED, BoxOrigin.FILLED_BY_PACHA: BoxKind.FILLED}
 )
+
+
+def _is_cut_of(proposal: PartitionProposal, ranks: Mapping[SequenceId, int]) -> bool:
+    """Tell whether each batch holds the priority that a cut of the ranked set gives it (D-533).
+
+    A proposal names no set. A station's batch has no priority, so the ranks of a set that she
+    locks beside the station never reach it.
+    """
+    return all(
+        batch.priority == min((ranks[s] for s in batch.sequences if s in ranks), default=None)
+        for batch in proposal.batches
+    )
 
 
 def _holding_period(column: str) -> Interval[dt.datetime]:
