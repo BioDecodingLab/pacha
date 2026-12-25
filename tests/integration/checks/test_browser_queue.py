@@ -8,7 +8,8 @@ runs gate each merge (D-1114). These tests stand in an invented command for a br
 point PACHA_CHECK_CACHE, the folder of the queue's lock, at the test's own folder. Each test sets
 or removes PACHA_CHECK_JOBS itself, because the node's check sets it and an agent's run does not.
 It also removes PACHA_OWN_JOBS, which an agent's run may set and which marks no run. The queue's
-lock is held either by the test itself or by a queued run. The last test runs the function start
+lock is held either by the test itself or by a queued run. A step with cores of its own, such as
+the journeys of the merge queue's check, passes the queue. The last test runs the function start
 of scripts/check.sh, whose status lines the summary prints.
 """
 
@@ -903,6 +904,22 @@ def test_without_flock_the_step_runs_at_once_and_the_run_returns_its_status(
 
     assert result.stdout.splitlines() == [
         "flock is missing, so the step starts its browsers without waiting for a turn",
+        "started",
+    ]
+    assert result.returncode == 3
+
+
+@needs_flock
+def test_a_step_with_cores_of_its_own_starts_while_another_run_holds_the_queue(
+    tmp_path: Path,
+) -> None:
+    step, mark = f'"{BASH}" -c "echo started; exit 3"', "STEP_HAS_OWN_CORES=yes; "
+
+    with _held_queue(tmp_path):
+        result = _run(step, tmp_path, SHORT_WAIT, RunClass.PROGRAM, first=mark)
+
+    assert result.stdout.splitlines() == [
+        "the step has cores of its own, so it starts its browsers without waiting for a turn",
         "started",
     ]
     assert result.returncode == 3

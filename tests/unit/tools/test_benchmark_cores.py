@@ -1,11 +1,13 @@
-"""Tests of the rule that chooses the benchmarks' CPUs and the CPUs of the other pinned steps.
+"""Tests of the rule that chooses the CPUs of the benchmarks, other pinned steps and journeys.
 
 The rule is the planner's of 27 November 2026, under D-1114, with the shared cache of 23 December
 2026: the benchmarks take the highest CPU of each of four physical cores under one L3 cache, the
 other pinned steps take every CPU of the other cores, and nothing is pinned below 16 CPUs or eight
-cores. The property tests generate topologies with one to three hardware threads per core, CPU
-numbers in any order, an affinity that may leave out CPUs, and CPUs whose topology cannot be read,
-and they spread the cores over caches of any size.
+cores. The arbiter of Phase 5 added the journeys' cores on 24 December 2026: the journeys take the
+highest cores that are not timed, and the other checks keep the rest. The property tests generate
+topologies with one to three hardware threads per core, CPU numbers in any order, an affinity that
+may leave out CPUs, and CPUs whose topology cannot be read, and they spread the cores over caches
+of any size.
 """
 
 from collections.abc import Iterable
@@ -18,11 +20,13 @@ from hypothesis import strategies as st
 from tools.benchmark_cores import (
     LEAST_CORES,
     LEAST_CPUS,
+    JourneySplit,
     Part,
     Pins,
     cpu_groups,
     main,
     parse_cpu_list,
+    plan_journey_split,
     plan_pins,
 )
 
@@ -107,10 +111,10 @@ def core_lists(
 
 @st.composite
 def cores_under_caches(
-    draw: st.DrawFn,
+    draw: st.DrawFn, least_cores: int = LEAST_CORES
 ) -> tuple[tuple[frozenset[int], ...], tuple[frozenset[int], ...]]:
     """Draw cores that the rule pins, and the caches above them; a core may lie under none."""
-    cores = draw(core_lists(least_cores=LEAST_CORES, least_cpus=LEAST_CPUS))
+    cores = draw(core_lists(least_cores=least_cores, least_cpus=LEAST_CPUS))
     places = draw(st.lists(st.integers(0, 3), min_size=len(cores), max_size=len(cores)))
     caches = tuple(
         frozenset(
@@ -121,8 +125,47 @@ def cores_under_caches(
     return cores, tuple(cache for cache in caches if cache)
 
 
+@dataclass(frozen=True)
+class SplitRun:
+    """A generated check run whose journeys got cores of their own.
+
+    Attributes:
+        cores: Every physical core of the run, each as its usable CPUs.
+        caches: The L3 caches above the cores.
+        asked: The number of cores that the journeys asked for.
+        benchmarks: The timed CPUs of the same run without the split.
+        split: The CPUs of the journeys and of the other checks.
+    """
+
+    cores: tuple[frozenset[int], ...]
+    caches: tuple[frozenset[int], ...]
+    asked: int
+    benchmarks: tuple[int, ...]
+    split: JourneySplit
+
+
+@st.composite
+def split_runs(draw: st.DrawFn) -> SplitRun:
+    """Draw a run with room for the journeys' cores beside those of the other checks."""
+    asked = draw(st.integers(1, 5))
+    cores, caches = draw(cores_under_caches(least_cores=LEAST_CORES + asked))
+    pins, split = plan_pins(cores, caches), plan_journey_split(cores, caches, asked)
+    # The eight cores that remain may still hold fewer than 16 CPUs, which sets nothing aside.
+    assume(pins is not None and split is not None)
+    assert pins is not None
+    assert split is not None
+    return SplitRun(cores, caches, asked, pins.benchmarks, split)
+
+
 def _sorted_cores(cores: Iterable[frozenset[int]]) -> list[frozenset[int]]:
     return sorted(cores, key=min)
+
+
+def _numbered_cores(*sizes: int) -> tuple[frozenset[int], ...]:
+    """Give cores of the given sizes, whose CPUs count up from 0 in the order of the cores."""
+    return tuple(
+        frozenset(range(sum(sizes[:index]), sum(sizes[: index + 1]))) for index in range(len(sizes))
+    )
 
 
 def test_the_node_of_27_november_times_under_the_one_cache_that_lies_whole_in_it() -> None:
@@ -149,13 +192,37 @@ def test_fifteen_cpus_pin_nothing() -> None:
 
 
 def test_sixteen_cpus_on_seven_cores_pin_nothing() -> None:
-    sizes = (3, 3, 2, 2, 2, 2, 2)
-    cores = tuple(
-        frozenset(range(sum(sizes[:index]), sum(sizes[: index + 1]))) for index in range(len(sizes))
-    )
+    cores = _numbered_cores(3, 3, 2, 2, 2, 2, 2)
 
-    assert sum(sizes) == LEAST_CPUS
+    assert sum(len(core) for core in cores) == LEAST_CPUS
     assert plan_pins(cores, caches=()) is None
+
+
+def test_ten_cores_give_the_journeys_the_two_below_the_four_timed_ones() -> None:
+    split = plan_journey_split(_numbered_cores(*[2] * 10), caches=(), journey_cores=2)
+
+    assert split == JourneySplit(journeys=(8, 9, 10, 11), checks=(*range(8), *range(12, 20)))
+
+
+@pytest.mark.parametrize(
+    ("sizes", "asked", "set_aside"),
+    [
+        pytest.param([2] * 10, 2, True, id="sixteen-cpus-on-eight-cores-remain"),
+        pytest.param([2] * 10, 3, False, id="fourteen-cpus-on-seven-cores-remain"),
+        pytest.param([3] * 10, 3, False, id="twenty-one-cpus-on-seven-cores-remain"),
+        pytest.param(
+            [1, 2, 2, 2, 2, 2, 2, 2, 2], 1, False, id="fifteen-cpus-on-eight-cores-remain"
+        ),
+        # Six of the ten cores are not timed, so a request for seven must not wrap around to one.
+        pytest.param([2] * 10, 7, False, id="one-core-more-than-the-untimed-ones"),
+    ],
+)
+def test_cores_are_set_aside_only_where_sixteen_cpus_on_eight_cores_remain(
+    *, sizes: list[int], asked: int, set_aside: bool
+) -> None:
+    split = plan_journey_split(_numbered_cores(*sizes), caches=(), journey_cores=asked)
+
+    assert (split is not None) == set_aside
 
 
 def test_an_unread_cpu_joins_the_core_of_the_sibling_that_lists_it() -> None:
@@ -229,6 +296,41 @@ def test_the_benchmarks_take_the_four_highest_cores_of_the_highest_cache_that_ho
     assert list(pins.others) == sorted(cpu for core in rest for cpu in core)
 
 
+@given(split_runs())
+def test_the_journeys_get_the_number_of_whole_cores_asked_for_the_highest_untimed_ones(
+    run: SplitRun,
+) -> None:
+    journeys = [core for core in run.cores if core & set(run.split.journeys)]
+    untimed = [core for core in run.cores if max(core) not in run.benchmarks]
+    left = [core for core in untimed if core not in journeys]
+
+    assert len(journeys) == run.asked
+    assert list(run.split.journeys) == sorted(cpu for core in journeys for cpu in core)
+    assert all(core in untimed for core in journeys)
+    assert all(max(core) < min(max(taken) for taken in journeys) for core in left)
+
+
+@given(split_runs())
+def test_the_journeys_and_the_other_checks_together_hold_every_cpu_once(run: SplitRun) -> None:
+    every_cpu = sorted(cpu for core in run.cores for cpu in core)
+
+    assert sorted(run.split.journeys + run.split.checks) == every_cpu
+
+
+@given(split_runs())
+def test_the_rule_read_from_the_cpus_of_the_other_checks_times_on_the_same_four(
+    run: SplitRun,
+) -> None:
+    left = frozenset(run.split.checks)
+    cores = [core for core in run.cores if core <= left]
+    caches = [cache & left for cache in run.caches if cache & left]
+
+    pins = plan_pins(cores, caches)
+
+    assert pins is not None
+    assert pins.benchmarks == run.benchmarks
+
+
 @given(topologies(least_cores=LEAST_CORES, least_threads=2))
 def test_no_other_pinned_cpu_shares_a_readable_core_with_a_benchmark(topology: Topology) -> None:
     pins = plan_pins(cpu_groups(topology.affinity, topology.siblings), caches=())
@@ -258,15 +360,59 @@ def test_the_tool_prints_the_cpus_of_the_part_it_is_asked_for(
     assert capsys.readouterr().out == printed
 
 
-def test_the_tool_prints_an_empty_line_where_nothing_is_pinned(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    ("part", "printed"), [(Part.JOURNEYS, "4,5,132,133\n"), (Part.CHECKS, "6,7,134,135\n")]
+)
+def test_the_tool_prints_each_part_of_the_split_for_the_cores_it_is_given(
+    part: Part, printed: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    splits = {2: JourneySplit(journeys=(4, 5, 132, 133), checks=(6, 7, 134, 135))}
+    monkeypatch.setattr("tools.benchmark_cores.journey_split_of_this_process", splits.get)
+
+    status = main([part.value, "--cores=2"])
+
+    assert status == 0
+    assert capsys.readouterr().out == printed
+
+
+@pytest.mark.parametrize("arguments", [["benchmarks"], ["checks", "--cores=8"]])
+def test_the_tool_prints_an_empty_line_where_nothing_is_pinned_or_set_aside(
+    arguments: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr("tools.benchmark_cores.pins_of_this_process", lambda: None)
+    monkeypatch.setattr(
+        "tools.benchmark_cores.journey_split_of_this_process", lambda _journey_cores: None
+    )
 
-    status = main(["benchmarks"])
+    status = main(arguments)
 
     assert status == 0
     assert capsys.readouterr().out == "\n"
+
+
+# The last value is a full-width 8, which int() reads as 8.
+@pytest.mark.parametrize(
+    "cores", ["0", "00", "-1", "1.5", "eight", "", " 8", "1_0", "--help", "\uff18"]
+)
+def test_the_tool_refuses_a_number_of_cores_that_is_no_whole_number_of_at_least_1(
+    cores: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as stop:
+        main(["checks", f"--cores={cores}"])
+
+    assert stop.value.code == 2
+    assert f"«{cores}» is no whole number of at least 1" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("arguments", [["journeys"], ["checks"], ["others", "--cores=8"]])
+def test_only_the_parts_of_the_split_take_a_number_of_cores_and_both_need_it(
+    arguments: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as stop:
+        main(arguments)
+
+    assert stop.value.code == 2
+    assert "«journeys» and «checks» need --cores" in capsys.readouterr().err
 
 
 def test_the_help_shows_each_example_command_on_a_line_of_its_own(
@@ -279,3 +425,4 @@ def test_the_help_shows_each_example_command_on_a_line_of_its_own(
     assert stop.value.code == 0
     assert "python -m tools.benchmark_cores benchmarks    # 136,137,138,139" in lines
     assert "python -m tools.benchmark_cores others        # 5,6,12,13,133,134,140,141" in lines
+    assert "python -m tools.benchmark_cores journeys --cores=2    # 8,9,10,11" in lines

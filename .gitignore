@@ -20,6 +20,10 @@ build/
 # Node and Electron
 node_modules/
 out/
+# electron-vite bundles its settings into window/electron.vite.config.ts.<time>-<random>.mjs, loads
+# that file and deletes it. The journeys' build may run beside checks that read untracked files, so
+# a check that listed the file would fail when it vanished before the read.
+window/electron.vite.config.ts.*.mjs
 
 # Rust
 target/
