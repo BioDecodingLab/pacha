@@ -95,7 +95,7 @@ def test_nothing_is_left_only_when_she_answered_every_open_field(answered: list[
         for done in answered
     )
 
-    assert a_batch.has_nothing_left_for(person) is all(answered)
+    assert a_batch.has_nothing_left_for(person, {Role.EXPERT}) is all(answered)
 
 
 @pytest.mark.parametrize(

@@ -7,7 +7,8 @@ review batch, which ends by her choice (UC-16 V6).
 
 import datetime as dt
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
@@ -17,6 +18,7 @@ from pacha.shared_kernel.dtos import Doubt
 from pacha.shared_kernel.enumerations import AssignmentState, Role
 from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import (
+    AssignmentId,
     PersonId,
     RecordId,
 )
@@ -24,7 +26,7 @@ from pacha.shared_kernel.records import Verdict
 from pacha.shared_kernel.values import ArrivalKey
 from tests.support.annotation import PartitionWorld
 from tests.support.answers import START
-from tests.support.consensus import FakeExperts
+from tests.support.consensus import ActivityAwareExperts, FakeExperts
 from tests.support.records import sample_record
 from tests.support.review_queries import ReviewQueue
 from tests.support.review_votes import ReviewVotes
@@ -65,7 +67,7 @@ def test_a_record_that_takes_the_last_field_completes_the_review_batch(
     world, scene = queue.world, queue.scene
     with world.own.transaction() as connection:
         emptied = EmptiedAssignments(connection)
-        working = emptied.with_work_left(scene.fields)
+        working = emptied.with_work_left(scene.fields, _ARRIVAL)
         kept = None if still is None else str(scene.fields[1])
         hers = still is not None and still.endswith("by her, not arrived")
         connection.execute(
@@ -95,6 +97,114 @@ def test_a_record_that_takes_the_last_field_completes_the_review_batch(
     assert found == state.value
     stamp = to_column(_ARRIVAL.stamp) if state is AssignmentState.COMPLETE else None
     assert completed_at == stamp
+
+
+_BEFORE = START - dt.timedelta(days=1)
+"""The start of the grants of a scene, whose records arrived before every other record."""
+_GRANTED = ArrivalKey(_BEFORE, RecordId(uuid.UUID(int=0)))
+
+
+@dataclass(frozen=True)
+class _Colleague:
+    """The person who shares the reviews with the expert of a scene.
+
+    Attributes:
+        role: The role that she holds.
+        joined: The first instant of her role, when its record arrived too.
+        is_active: Whether no coordinator set her inactive; an inactive person keeps her role.
+    """
+
+    role: Role = Role.EXPERT
+    joined: dt.datetime = _BEFORE
+    is_active: bool = True
+
+
+@pytest.mark.parametrize(
+    ("beside", "show_arrives", "state"),
+    [
+        (_Colleague(role=Role.SPECIALIST), True, AssignmentState.ISSUED),
+        (_Colleague(), True, AssignmentState.COMPLETE),
+        (_Colleague(), False, AssignmentState.ISSUED),
+        (_Colleague(joined=START + dt.timedelta(days=9)), True, AssignmentState.ISSUED),
+        (_Colleague(is_active=False), True, AssignmentState.ISSUED),
+    ],
+    ids=[
+        "she is the only expert, beside a specialist",
+        "another expert is active",
+        "another expert is active, and her show still waits",
+        "another expert joins after the discard arrived",
+        "the other expert is inactive",
+    ],
+)
+def test_a_field_that_she_showed_keeps_her_review_batch_open_while_she_is_the_only_expert(
+    tmp_path: Path, beside: _Colleague, *, show_arrives: bool, state: AssignmentState
+) -> None:
+    experts = ActivityAwareExperts()
+    with PartitionWorld.open(tmp_path, experts=experts) as world:
+        queue = ReviewQueue.take(world, doubts=2)
+        scene, votes = queue.scene, ReviewVotes(queue)
+        flagged, showed = scene.fields
+        experts.organisation = world.people.organisation
+        experts.grants.append((scene.expert, Role.EXPERT, _BEFORE, _GRANTED))
+        colleague = experts.grant(beside.role, beside.joined)
+        if not beside.is_active:
+            experts.inactive.add(colleague)
+        coordinator = scene.another_expert(Role.COORDINATOR)
+        flag = votes.flag(queue.flagger, "the ears are hidden", row=flagged)
+        world.service.open_field_answers(scene.expert, {showed})
+        if show_arrives:
+            world.arrive(*world.outbox.appended[-1])
+
+        world.arrive(votes.discard(coordinator, flag))
+
+        ((found, _),) = world.rows(_STATE_OF, str(scene.expert))
+    assert found == state.value
+
+
+def test_the_end_of_the_wait_on_a_field_that_she_showed_completes_the_batch_of_the_only_expert(
+    tmp_path: Path,
+) -> None:
+    experts = FakeExperts()
+    with PartitionWorld.open(tmp_path, experts=experts) as world:
+        queue = ReviewQueue.take(world, doubts=1)
+        scene, votes = queue.scene, ReviewVotes(queue)
+        experts.organisation = world.people.organisation
+        experts.grants.append((scene.expert, Role.EXPERT, _BEFORE, _GRANTED))
+        coordinator = scene.another_expert(Role.COORDINATOR)
+        flag = votes.flag(queue.flagger, "the ears are hidden")
+        world.service.open_field_answers(scene.expert, {scene.field})
+        world.arrive(*world.outbox.appended[-1])
+
+        world.arrive(votes.discard(coordinator, flag))
+
+        ((found, _),) = world.rows(_STATE_OF, str(scene.expert))
+    assert found == AssignmentState.COMPLETE.value
+
+
+@pytest.mark.parametrize(
+    "read_experts",
+    [lambda: None, FakeExperts],
+    ids=["no reader of the experts is wired", "no record that names her has arrived"],
+)
+def test_a_field_that_she_showed_keeps_no_batch_open_while_pacha_cannot_tell_who_is_an_expert(
+    queue: ReviewQueue, read_experts: Callable[[], FakeExperts | None]
+) -> None:
+    world, scene = queue.world, queue.scene
+    doubted, showed = scene.fields
+    world.service.open_field_answers(scene.expert, {showed})
+    world.arrive(*world.outbox.appended[-1])
+
+    with world.own.transaction() as connection:
+        emptied = EmptiedAssignments(connection, read_experts())
+        working = emptied.with_work_left([doubted], _ARRIVAL)
+        connection.execute(
+            "UPDATE review_queue_entry SET waiting = 0 WHERE field_of_a_sequence = ?",
+            (str(doubted),),
+        )
+        emptied.complete(working, sample_record(), _ARRIVAL, hers=())
+
+    ((found, _),) = world.rows(_STATE_OF, str(scene.expert))
+    assert found == AssignmentState.COMPLETE.value
 
 
 def test_her_own_answers_to_the_last_fields_leave_the_review_batch_open(tmp_path: Path) -> None:
@@ -171,8 +281,8 @@ def test_other_answers_settle_an_escalation_only_once_it_arrived(
         with world.own.transaction() as connection:
             emptied = EmptiedAssignments(connection)
             # The judge reads both sets, the second for a record that the holder herself wrote.
-            working = emptied.with_work_left([scene.field])
-            hers = emptied.escalations_with_work(specialist)
+            working = emptied.with_work_left([scene.field], _ARRIVAL)
+            hers = emptied.escalations_with_work(specialist, _ARRIVAL)
             # Other people's answers end the wait of the escalated field.
             connection.execute(
                 "UPDATE review_queue_entry SET waiting = 0 WHERE field_of_a_sequence = ?",
@@ -197,7 +307,7 @@ def test_an_escalation_that_closed_before_its_last_field_settles_by_no_record(
         world.arrive(*world.outbox.appended[-1])
         with world.own.transaction() as connection:
             emptied = EmptiedAssignments(connection)
-            working = emptied.with_work_left([queue.scene.field])
+            working = emptied.with_work_left([queue.scene.field], _ARRIVAL)
             # The record's own handler closed the escalation, and took its last field with it.
             connection.execute(
                 "UPDATE assignment SET state = ? WHERE holder = ?",
@@ -305,6 +415,56 @@ def test_her_act_on_every_field_closes_her_escalation_as_the_act_says(
     assert (found, completed_at) == (state.value, stamp)
 
 
+def _show_the_second_escalated_field(
+    world: PartitionWorld, experts: FakeExperts
+) -> tuple[ReviewQueue, PersonId]:
+    # The expert who holds an escalation of two fields is a coordinator too, and the only expert.
+    queue, holder = _escalated(world, experts, fields=2, role=Role.EXPERT)
+    world.arrive(*world.outbox.appended[-1])
+    experts.grants.append((holder, Role.EXPERT, _BEFORE, _GRANTED))
+    world.people.give(holder, Role.EXPERT, Role.COORDINATOR)
+    world.service.open_field_answers(holder, {queue.scene.fields[1]})
+    world.arrive(*world.outbox.appended[-1])
+    world.clock.advance(dt.timedelta(hours=1))
+    return queue, holder
+
+
+@pytest.mark.parametrize("act", ["answers", "gives back"])
+def test_the_only_expert_completes_her_escalation_by_her_act_on_the_last_field_which_she_showed(
+    tmp_path: Path, act: str
+) -> None:
+    experts = FakeExperts()
+    with PartitionWorld.open(tmp_path, experts=experts) as world:
+        queue, holder = _show_the_second_escalated_field(world, experts)
+        scene, votes = queue.scene, ReviewVotes(queue)
+        coordinator = scene.another_expert(Role.COORDINATOR)
+        flag = votes.flag(queue.flagger, "the ears are hidden", row=scene.fields[0])
+        world.arrive(votes.discard(coordinator, flag))
+        ((before, _),) = world.rows(_STATE_OF, str(holder))
+
+        if act == "answers":
+            world.service.record_answer(holder, scene.fields[1], scene.value_answer())
+        else:
+            world.service.give_back_field(holder, scene.fields[1], "the tail is hidden")
+        world.arrive(*world.outbox.appended[-1])
+
+        ((after, _),) = world.rows(_STATE_OF, str(holder))
+    assert (before, after) == (AssignmentState.ISSUED.value, AssignmentState.COMPLETE.value)
+
+
+def test_a_replacement_leaves_out_a_field_that_the_only_expert_showed(tmp_path: Path) -> None:
+    experts = FakeExperts()
+    with PartitionWorld.open(tmp_path, experts=experts) as world:
+        queue, holder = _show_the_second_escalated_field(world, experts)
+        ((held,),) = world.rows("SELECT id FROM assignment WHERE holder = ?", str(holder))
+
+        with world.own.transaction() as connection:
+            emptied = EmptiedAssignments(connection, experts)
+            handed_on = emptied.waiting_fields(AssignmentId(uuid.UUID(str(held))), holder)
+
+    assert handed_on == {queue.scene.fields[0]}
+
+
 def test_her_escalation_on_that_still_waits_leaves_her_escalation_open(tmp_path: Path) -> None:
     with PartitionWorld.open(tmp_path) as world:
         queue = ReviewQueue.take(world, doubts=1)
@@ -314,7 +474,7 @@ def test_her_escalation_on_that_still_waits_leaves_her_escalation_open(tmp_path:
         world.service.escalate_fields(scene.expert, {scene.field}, doubt, holder)
         world.arrive(*world.outbox.appended[-1])
         with world.own.transaction() as connection:
-            working = EmptiedAssignments(connection).with_work_left([scene.field])
+            working = EmptiedAssignments(connection).with_work_left([scene.field], _ARRIVAL)
         world.clock.advance(dt.timedelta(hours=1))
         # She escalates the field on, and the record waits on her computer alone (C52 of D-1079).
         world.service.escalate_fields(holder, {scene.field}, doubt, specialist)

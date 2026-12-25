@@ -39,10 +39,7 @@ def _review(tmp_path: Path) -> Iterator[ReviewQueue]:
     with PartitionWorld.open(tmp_path) as world:
         review = ReviewQueue.take(world, doubts=1)
         OfferScene(review.scene.scene).describe(review.scene.offer.sequences)
-        _change(
-            review,
-            "UPDATE field_of_a_sequence SET state = 'Final', answers_still_needed = 0",
-        )
+        _make_every_row_final(review)
         yield review
 
 
@@ -60,6 +57,19 @@ def _coordinator(review: ReviewQueue) -> PersonId:
 def _change(review: ReviewQueue, statement: str, *values: str | int | None) -> None:
     with review.world.own.transaction() as connection:
         connection.execute(statement, values)
+
+
+def _make_every_row_final(review: ReviewQueue) -> None:
+    """Make every row Final and end its doubt, as the rule does when it judges a row (D-731)."""
+    _change(review, "UPDATE field_of_a_sequence SET state = 'Final', answers_still_needed = 0")
+    _change(review, "UPDATE review_queue_entry SET waiting = 0")
+
+
+def _reopen_the_kept_row(review: ReviewQueue) -> None:
+    """Take the row that the batch keeps out of Final, so that its doubt waits again."""
+    kept = str(review.scene.field)
+    _change(review, "UPDATE field_of_a_sequence SET state = 'Open' WHERE id = ?", kept)
+    _change(review, "UPDATE review_queue_entry SET waiting = 1 WHERE field_of_a_sequence = ?", kept)
 
 
 def _add_animal(
@@ -149,17 +159,35 @@ _FIRST, _SECOND = (FieldOfASequenceId(uuid.UUID(int=number)) for number in (1, 2
 
 
 @pytest.mark.parametrize(
-    ("answered", "escalated", "finished"),
+    ("answered", "escalated", "shown", "finished"),
     [
-        (set(), {_FIRST}, None),
-        ({_FIRST}, {_SECOND}, "escalated_by"),
-        (set(), {_FIRST, _SECOND}, "escalated_by"),
-        ({_FIRST, _SECOND}, {_SECOND}, "answered_by"),
+        (set(), {_FIRST}, set(), None),
+        ({_FIRST}, {_SECOND}, set(), "escalated_by"),
+        (set(), {_FIRST, _SECOND}, set(), "escalated_by"),
+        ({_FIRST, _SECOND}, {_SECOND}, set(), "answered_by"),
+        (set(), set(), {_FIRST}, None),
+        ({_FIRST}, set(), {_SECOND}, "shown_by"),
+        (set(), {_FIRST}, {_SECOND}, "shown_by"),
+        ({_FIRST, _SECOND}, set(), {_SECOND}, "answered_by"),
+        (set(), {_FIRST, _SECOND}, {_SECOND}, "escalated_by"),
     ],
-    ids=["one escalated", "one answered, one escalated", "both escalated", "both answered"],
+    ids=[
+        "one escalated",
+        "one answered, one escalated",
+        "both escalated",
+        "both answered",
+        "one shown",
+        "one answered, one shown",
+        "one escalated, one shown",
+        "both answered, one shown too",
+        "both escalated, one shown too",
+    ],
 )
-def test_an_escalation_ends_her_work_on_the_rows_that_it_names_alone(
-    answered: set[FieldOfASequenceId], escalated: set[FieldOfASequenceId], finished: str | None
+def test_an_escalation_or_a_show_ends_her_work_on_the_rows_that_it_names_alone(
+    answered: set[FieldOfASequenceId],
+    escalated: set[FieldOfASequenceId],
+    shown: set[FieldOfASequenceId],
+    finished: str | None,
 ) -> None:
     her = PersonId(uuid.uuid4())
 
@@ -167,10 +195,16 @@ def test_an_escalation_ends_her_work_on_the_rows_that_it_names_alone(
         waiting=frozenset({_FIRST, _SECOND}),
         answers=frozenset((row, her) for row in answered),
         escalations=frozenset((row, her) for row in escalated),
+        shows=frozenset((row, her) for row in shown),
     )
 
-    assert work.answered_by == (frozenset({her}) if finished == "answered_by" else frozenset())
-    assert work.escalated_by == (frozenset({her}) if finished == "escalated_by" else frozenset())
+    people = {
+        "answered_by": work.answered_by,
+        "escalated_by": work.escalated_by,
+        "shown_by": work.shown_by,
+    }
+    named = {name for name, finishers in people.items() if finishers == {her}}
+    assert named == ({finished} if finished else set())
 
 
 def _held_rows(review: ReviewQueue) -> list[FieldOfASequenceId]:
@@ -247,7 +281,7 @@ def test_a_field_stays_offered_to_an_expert_whose_answer_no_longer_stands(
     state: str,
     discarded: bool,  # noqa: FBT001  # pytest passes each parametrized value by keyword.
 ) -> None:
-    _change(review, "UPDATE field_of_a_sequence SET state = 'Open'")
+    _reopen_the_kept_row(review)
 
     assert _offered_after_an_answer(review, state=state, discarded=discarded) == [
         review.scene.offer.batch
@@ -357,7 +391,7 @@ def test_an_answer_in_the_file_of_the_audit_ends_its_wait_when_it_sorts_after_th
 
 
 def test_the_kept_row_leaves_the_batch_once_its_flag_was_withdrawn(review: ReviewQueue) -> None:
-    _change(review, "UPDATE field_of_a_sequence SET state = 'Open'")
+    _reopen_the_kept_row(review)
 
     _change(review, "UPDATE review_queue_entry SET waiting = 0")
 
@@ -426,7 +460,7 @@ def test_the_figures_of_a_review_batch_count_a_field_as_final_once_every_animal_
         return progress.field_progress, final, asked, summary.answers_still_needed
 
     before = figures()
-    _change(review, "UPDATE field_of_a_sequence SET state = 'Final'")
+    _make_every_row_final(review)
 
     # One doubtful field counts once, whatever the rows. Two of its animals wait, one for two
     # answers and the other for one.
@@ -437,6 +471,7 @@ def test_the_figures_of_a_review_batch_count_a_field_as_final_once_every_animal_
 def test_the_queue_names_the_review_batch_of_an_animal_whose_row_it_does_not_keep(
     review: ReviewQueue, waiting: FieldOfASequenceId
 ) -> None:
+    _reopen_the_kept_row(review)
     elsewhere = _rows_elsewhere(review)
     for row in elsewhere:
         review.queue(row, ReviewReason.ANSWERS_DISAGREE)

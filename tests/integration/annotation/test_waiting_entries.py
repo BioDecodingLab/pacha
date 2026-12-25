@@ -70,7 +70,9 @@ class _Unnamed(SubjectNames):
 
 def _days_on_the_coordinators_list(review: AnimalsUnderReview) -> list[int | None]:
     """Give the days that a coordinator's home shows for her list, three days after the start."""
-    coordinator = Reader(PersonId(uuid.uuid4()), frozenset({Role.COORDINATOR}))
+    coordinator = Reader(
+        PersonId(uuid.uuid4()), frozenset({Role.COORDINATOR}), is_only_expert=False
+    )
     now = START + dt.timedelta(days=3)
     reads = PendingReads(review.world.own.connection, coordinator, _Unnamed(), now)
     return [item.waited_days for item in reads.fields_needing_another_expert()]

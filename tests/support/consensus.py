@@ -438,6 +438,17 @@ class FoundedBatch:
         ]
         return sorted((self, *added), key=lambda animal: str(animal.kind_row), reverse=True)
 
+    def with_the_next_sequence(self) -> tuple[Self, Self]:
+        """Seed an animal on the batch's second sequence, and give the batch over each sequence.
+
+        Returns:
+            The batch over its first sequence, then over its second one.
+        """
+        first, second, *others = self.offer.sequences
+        offer = dataclasses.replace(self.offer, sequences=(second, first, *others))
+        track = open_track(self.world, second)
+        return self, dataclasses.replace(self, offer=offer, track=track)
+
     def take(self) -> Voter:
         """Let a new annotator take the batch, without landing her take.
 

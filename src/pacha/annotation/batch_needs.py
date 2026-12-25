@@ -16,7 +16,6 @@ from collections import defaultdict
 from dataclasses import dataclass
 
 from pacha.annotation.consensus.field_states import FieldStates
-from pacha.annotation.consensus.judgement import FieldJudgement
 from pacha.annotation.domain import Batch
 from pacha.annotation.doubt_reads import DoubtRows
 from pacha.shared_kernel.enumerations import BatchKind, FieldState
@@ -30,18 +29,19 @@ from pacha.shared_kernel.identifiers import (
 type _RowsOfFields = dict[
     tuple[SequenceId, ObservationFieldId], list[tuple[FieldOfASequenceId, FieldState, int]]
 ]
-"""The rows of each field of a sequence, each with its state and the answers it still needs."""
+"""The rows of each field of a sequence, each with its state and the answers it still asks for."""
 
 
 @dataclass(frozen=True)
 class FieldNeed:
-    """What one open field of one sequence still needs.
+    """What one field of one sequence that a batch still asks needs.
 
     Attributes:
         row: The field's row, or None while no answer gave it one.
         sequence: The sequence.
         field: The observation field.
-        still_needed: The agreeing answers that the field still needs.
+        still_needed: The agreeing answers that the field still needs, 1 for a Final field that
+            waits for an expert (D-731).
     """
 
     row: FieldOfASequenceId | None
@@ -63,15 +63,15 @@ class BatchNeeds:
         # The rule reads the shape of each observation field once, and a judgement writes nothing,
         # so one instance serves a whole query (QA-8).
         self._states = FieldStates(connection)
-        self._unanswered: dict[ObservationFieldId, FieldJudgement | None] = {}
+        self._needs_without_row: dict[ObservationFieldId, int] = {}
 
     def of(self, a_batch: Batch, *, exact: bool = False) -> list[FieldNeed]:
-        """Give the need of each open field of a batch, in the order of the sequences and fields.
+        """Give the need of each field that a batch still asks, by sequence and then by field.
 
         A field with several rows, one for each animal, gives one need for each row that is not
-        Final. A review batch leaves out an animal that nobody doubted, as its figures do. A field
-        with no row takes the need of an ordinary species, once for the observation field, whatever
-        the sequence.
+        Final. A review batch also gives one for each Final row that waits for an expert (D-731),
+        and leaves out an animal that nobody doubted, as its figures do. A field with no row takes
+        the need of an ordinary species, once for the observation field, whatever the sequence.
 
         Args:
             a_batch: The batch, with the fields that it still needs answered.
@@ -82,32 +82,39 @@ class BatchNeeds:
             The needs.
         """
         review = a_batch.kind is BatchKind.REVIEW
-        listed = sorted(a_batch.open_fields, key=lambda each: (str(each.sequence), str(each.field)))
+        # A review batch may ask one field twice, for its Final rows and for the others, while
+        # _doubtful_rows gives all of its rows at once.
+        listed = sorted({(each.sequence, each.field) for each in a_batch.open_fields}, key=str)
         rows = (
             self._doubtful_rows(a_batch.id)
             if review
-            else self._rows({field.sequence for field in listed})
+            else self._rows({sequence for sequence, _ in listed})
         )
         needs: list[FieldNeed] = []
-        for each in listed:
-            kept = rows.get((each.sequence, each.field))
+        for sequence, field in listed:
+            kept = rows.get((sequence, field))
             if not kept:
-                judged = self._without_row(each.field)
-                still = 0 if judged is None else judged.answers_still_needed
-                needs.append(FieldNeed(None, each.sequence, each.field, still))
+                needs.append(FieldNeed(None, sequence, field, self._need_without_row(field)))
                 continue
             for row, state, stored in kept:
-                if state is FieldState.FINAL:
+                is_final = state is FieldState.FINAL
+                if is_final and not (review and stored):
                     continue
-                judged = self._states.judgement(row) if exact else None
-                still = stored if judged is None else judged.answers_still_needed
-                needs.append(FieldNeed(row, each.sequence, each.field, still))
+                # The rule needs nothing more on a Final row, so judging it again would lose the
+                # one answer that it asks of an expert.
+                still = self._need_judged_again(row, stored) if exact and not is_final else stored
+                needs.append(FieldNeed(row, sequence, field, still))
         return needs
 
-    def _without_row(self, field: ObservationFieldId) -> FieldJudgement | None:
-        if field not in self._unanswered:
-            self._unanswered[field] = self._states.unanswered(field)
-        return self._unanswered[field]
+    def _need_without_row(self, field: ObservationFieldId) -> int:
+        if field not in self._needs_without_row:
+            judged = self._states.unanswered(field)
+            self._needs_without_row[field] = 0 if judged is None else judged.answers_still_needed
+        return self._needs_without_row[field]
+
+    def _need_judged_again(self, row: FieldOfASequenceId, stored: int) -> int:
+        judged = self._states.judgement(row)
+        return stored if judged is None else judged.answers_still_needed
 
     def _doubtful_rows(self, batch: BatchId) -> _RowsOfFields:
         # The offer, the take and the figures of a review batch read the same rows, so the lists of
@@ -115,7 +122,7 @@ class BatchNeeds:
         found: _RowsOfFields = defaultdict(list)
         for row in DoubtRows(self._connection).held_by(batch):
             found[row.doubt.sequence, row.doubt.field].append(
-                (row.identifier, row.state, row.still_needed)
+                (row.identifier, row.state, row.answers_asked)
             )
         return found
 

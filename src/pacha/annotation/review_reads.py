@@ -65,9 +65,13 @@ _BOX_ORIGINS: Final = MappingProxyType(
 # The columns that describe one row of a field for one person, with the statements that tell what
 # she did with it. A discarded answer counts as no answer (D-521). The doubt of a queue entry that
 # she raised, or an answer of hers that flags the field, makes it flagged (UC-16 E2). Her doubt of
-# a model's label waits for no review batch, so it takes no work from her (UC-21 V16.2, D-943).
+# a model's label waits for no review batch, so it takes no work from her (UC-21 V16.2, D-943). Her
+# own computer keeps a field that she showed while its record waits, so a read of what arrived
+# leaves that field out, as every other computer does (D-370).
 _ROW_COLUMNS: Final = (
-    "s.id, s.sequence, s.lead, s.shown_by,"  # noqa: S608  # nosec B608  # Fixed text, no value.
+    "s.id, s.sequence, s.lead,"  # noqa: S608  # nosec B608  # Fixed text, no value.
+    " EXISTS (SELECT 1 FROM shown_field w WHERE w.field_of_a_sequence = s.id"
+    "  AND w.person = :member AND (:arrived_only = 0 OR w.arrived_at IS NOT NULL)),"
     " EXISTS (SELECT 1 FROM review_queue_entry q"
     f"  WHERE q.field_of_a_sequence = s.id AND {ENTRY_WAITS_FOR_AN_EXPERT})"
     # The batch of an experts' check asks each of its fields without a queue entry (UC-47 V6).
@@ -176,7 +180,8 @@ class ReviewReads:
             member: The expert or specialist.
             only: Her one assignment to read, or None for each of her open assignments.
             arrived_only: Whether to read only what every computer derives alike: her answers
-                that PACHA counted, and her later escalations whose record arrived.
+                that PACHA counted, and the later escalations and shown fields of hers whose
+                record arrived.
 
         Returns:
             The rows of her review batches, then those of her escalations.
@@ -184,7 +189,7 @@ class ReviewReads:
         one = None if only is None else str(only)
         named = {"member": str(member), "only": one, "arrived_only": int(arrived_only)}
         rows = [
-            self._row(member, each[2:], assignment=each[0], batch=each[1], escalated=False)
+            self._row(each[2:], assignment=each[0], batch=each[1], escalated=False)
             for each in self._connection.execute(
                 _REVIEW_ROWS,
                 {
@@ -208,12 +213,11 @@ class ReviewReads:
                 # The escalation arrived before the record that creates its field's row. She has
                 # nothing to answer there yet, and her other work must still show (D-1091).
                 continue
-            rows.append(self._row(member, found, assignment=escalation, batch=None, escalated=True))
+            rows.append(self._row(found, assignment=escalation, batch=None, escalated=True))
         return rows
 
     @staticmethod
     def _row(
-        member: PersonId,
         found: tuple[object, ...],
         *,
         assignment: object,
@@ -225,7 +229,7 @@ class ReviewReads:
             field,
             sequence,
             lead,
-            shown_by,
+            shown,
             waiting,
             answered,
             flagged,
@@ -242,7 +246,7 @@ class ReviewReads:
             waiting=bool(waiting),
             answered=bool(answered),
             flagged=bool(flagged),
-            shown=str(member) in json.loads(str(shown_by)),
+            shown=bool(shown),
             in_repair=bool(in_repair),
             returned_at=returned_during(
                 None if returned is None else dt.datetime.fromisoformat(str(returned)),

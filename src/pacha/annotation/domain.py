@@ -699,6 +699,10 @@ def may_answer(readers: FieldReaders, roles: "frozenset[Role] | set[Role]") -> b
 class OpenField:
     """One field of one sequence that a batch still needs answered, and who answered it already.
 
+    A field answered per animal may hold Final rows that wait for an expert beside rows that are not
+    Final. A review batch then gives the field twice, once for each kind of row, since a specialist
+    answers the second kind alone (UC-16 V9).
+
     Attributes:
         sequence: The sequence.
         field: The observation field.
@@ -710,6 +714,11 @@ class OpenField:
             nobody, or escalated it to a person while it waits on the coordinators' list «necesita
             otro experto o un especialista»; the field is no work of theirs (UC-01 V1.2,
             UC-19 V4.2, D-941).
+        shown_by: The other people who can no longer answer the field blind, because they showed
+            the answers on what was left to them as coordinators. The field is left to another
+            expert, so the only active expert is not among them (UC-16 E9, D-744, D-782).
+        is_final: Whether the rows to answer are Final and wait for an expert to check them
+            (UC-16 V14, D-731).
     """
 
     sequence: SequenceId
@@ -717,11 +726,29 @@ class OpenField:
     readers: FieldReaders
     answered_by: frozenset[PersonId]
     escalated_by: frozenset[PersonId] = frozenset()
+    shown_by: frozenset[PersonId] = frozenset()
+    is_final: bool = False
+
+    def takes_answer_from(self, roles: "frozenset[Role] | set[Role]") -> bool:
+        """Tell whether PACHA saves an answer to the field from a person with these roles.
+
+        The coordinators choose who answers a restricted field (D-955). A specialist never corrects
+        a Final field, so only an expert checks one that waits (UC-16 V9, UC-18 E6). The act itself
+        asks ``FieldOfASequence.can_be_answered_by``, which refuses her answer for the same reason.
+
+        Args:
+            roles: The roles the person holds now.
+
+        Returns:
+            True when her roles let her answer.
+        """
+        return may_answer(self.readers, roles) and (not self.is_final or Role.EXPERT in roles)
 
     def waits_for(self, person: PersonId, roles: "frozenset[Role] | set[Role]") -> bool:
         """Tell whether the field is still work for the person.
 
-        She has not answered it, she did not pass it on, and her roles may answer it.
+        She has not answered it, she did not pass it on, her roles may answer it, and no other
+        expert has to answer it in her place because she showed its answers (UC-16 E9).
 
         Args:
             person: The person who would take the batch.
@@ -733,7 +760,8 @@ class OpenField:
         return (
             person not in self.answered_by
             and person not in self.escalated_by
-            and may_answer(self.readers, roles)
+            and person not in self.shown_by
+            and self.takes_answer_from(roles)
         )
 
 
@@ -1897,9 +1925,11 @@ class Batch:
     def can_be_taken_by(self, holder: PersonId, roles: set[Role]) -> bool:
         """Tell whether the batch is on offer and holds work that the person can still do.
 
-        The work is a field of a sequence that has no Final value, that she has not answered and
-        that her roles may answer. A batch held off the offer, or one that is no longer open, has
-        none for anyone (UC-01 E2, D-955, D-521).
+        The work is a field that she has not answered and that her roles may answer. The field has
+        no Final value or, in a review batch, has one and still waits for an expert (UC-16 V14,
+        D-731). A field whose answers she showed as a coordinator is work of hers only while she is
+        the only active expert (UC-16 E9). A batch held off the offer, or one that is no longer
+        open, has no work for anyone (UC-01 E2, D-955, D-521).
 
         Steps that call it: take_batch 5.
 
@@ -2034,8 +2064,8 @@ class Batch:
         """Tell whether a coordinator may name this person on the batch.
 
         She must be active, hold in force a role that the batch's kind takes, and be allowed to
-        see every field that the batch still asks (UC-07 E2, D-955). A field that became Final
-        on every sequence asks nobody, so its readers no longer matter.
+        see every field that the batch still asks (UC-07 E2, D-955). A field that asks nobody on
+        any sequence hides nothing from her, so its readers no longer matter.
 
         Steps that call it: assign_batch 4.
 
@@ -2092,22 +2122,34 @@ class Batch:
         """
         return self.state in {BatchState.CANCELLED, BatchState.DELETED}
 
-    def has_nothing_left_for(self, person: PersonId) -> bool:
-        """Tell whether the person has a counted answer on every field that the batch still asks.
+    def has_nothing_left_for(self, person: PersonId, roles: "frozenset[Role] | set[Role]") -> bool:
+        """Tell whether the batch asks no field that the person named could still answer.
 
-        A discarded answer counts as no answer, so a person whose answers were discarded still has
-        those fields to answer (UC-07 E6, D-547, D-967). A batch with no field left has nothing
-        for anyone.
+        Each field is out of her reach for one of three reasons:
+
+        - She has a counted answer on it. A discarded answer counts as no answer, so a person whose
+          answers were discarded still has those fields to answer (UC-07 E6, D-547, D-967).
+        - She showed its answers as a coordinator, and another expert is active (UC-16 E9).
+        - PACHA would refuse her answer, as it refuses a specialist's on a Final field that waits
+          for an expert (UC-16 V9).
+
+        A batch with no field left has nothing for anyone.
 
         Steps that call it: assign_batch 8.
 
         Args:
             person: The person named.
+            roles: The roles she holds now.
 
         Returns:
             True when nothing is left for her.
         """
-        return all(person in field.answered_by for field in self.open_fields)
+        return all(
+            person in field.answered_by
+            or person in field.shown_by
+            or not field.takes_answer_from(roles)
+            for field in self.open_fields
+        )
 
     def would_exceed_people(self, person: PersonId) -> bool:
         """Tell whether naming the person gives the batch more people than its limit.

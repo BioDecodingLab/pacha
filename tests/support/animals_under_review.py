@@ -1,4 +1,4 @@
-"""Two animals of one sequence, which annotators answer and an expert reviews.
+"""Two animals, of one sequence unless a scene sets them apart, which an expert reviews.
 
 Every act runs on PACHA's own operations and lands its records, so the consensus rule judges the
 fields and fills the review queue itself, as on every computer that receives the records (D-1091).
@@ -17,6 +17,7 @@ from pacha.annotation.domain import Audit, AuditDisagreement
 from pacha.annotation.doubt_reads import DoubtRows, RowInReview
 from pacha.shared_kernel.dtos import (
     Answer,
+    BatchSummary,
     Doubt,
 )
 from pacha.shared_kernel.enumerations import (
@@ -29,12 +30,15 @@ from pacha.shared_kernel.enumerations import (
     Role,
 )
 from pacha.shared_kernel.identifiers import (
+    BatchId,
     FieldOfASequenceId,
+    ObservationFieldId,
     ObservationId,
     OrganisationId,
     PartitionLockId,
     PersonId,
     RecordId,
+    SequenceId,
 )
 from pacha.shared_kernel.records import Record, make_record, new_record_id
 from tests.support.annotation import PartitionWorld
@@ -51,7 +55,7 @@ from tests.support.take import Offer, Scene
 
 @dataclass(frozen=True)
 class AnimalsUnderReview:  # pylint: disable=too-many-public-methods  # One for each act.
-    """Two animals of one sequence, which annotators answer and an expert reviews.
+    """Two animals that annotators answer and an expert reviews.
 
     Attributes:
         batch: The annotation batch, over the first animal.
@@ -67,20 +71,23 @@ class AnimalsUnderReview:  # pylint: disable=too-many-public-methods  # One for 
 
     @classmethod
     @contextmanager
-    def open(cls, folder: Path, *, experts: FakeExperts | None = None) -> Iterator[Self]:
+    def open(
+        cls, folder: Path, *, experts: FakeExperts | None = None, apart: bool = False
+    ) -> Iterator[Self]:
         """Found the scene in a folder, and close its files at the end of the with block.
 
         Args:
             folder: A folder of the test's own.
             experts: The grants that the people view gives, or None to waive no expert.
+            apart: Whether the second animal is on a sequence of its own.
 
         Yields:
             The scene, whose three people hold the annotation batch and answered nothing.
         """
         with PartitionWorld.open(folder, experts=experts) as world:
-            batch = FoundedBatch.found(world)
-            give_facts(world, [batch.sequence])
-            first, second = batch.with_more_animals(1)
+            batch = FoundedBatch.found(world, sequences=2 if apart else 1)
+            give_facts(world, batch.offer.sequences)
+            first, second = batch.with_the_next_sequence() if apart else batch.with_more_animals(1)
             her = world.people.give(PersonId(uuid.uuid4()), Role.ANNOTATOR, Role.EXPERT)
             voters = batch.take(), batch.take(), take_batch(world, batch.offer, her)
             batch.arrive_waiting()
@@ -136,6 +143,20 @@ class AnimalsUnderReview:  # pylint: disable=too-many-public-methods  # One for 
             ).body(),
         )
 
+    def count_places(self) -> None:
+        """Let the service limit the people of each batch by the consensus rule from now on.
+
+        A scene has more annotators than their batch has places, so it counts the places once they
+        hold it.
+        """
+        self.world.counts_places = True
+        self.world.service = self.world.wired(self.world.media)
+
+    def draw_everything(self) -> None:
+        """Let the random check take every sequence whose fields are all Final (D-721)."""
+        with self.world.own.transaction() as connection:
+            connection.execute("UPDATE consensus_rule SET random_check_share = 1.0")
+
     def make_species(self, *, sensitive: str, plain: str) -> None:
         """Make the observation type the species field, with two of its values as species.
 
@@ -176,11 +197,25 @@ class AnimalsUnderReview:  # pylint: disable=too-many-public-methods  # One for 
 
     def cut(self, reason: ReviewReason = ReviewReason.FLAG) -> Offer:
         """Cut the review batch over the observation type of the sequence, and land it."""
-        offer = Scene(self.world).review_batch_over(
-            ((self.batch.sequence, self.batch.kinds[0]),), reason
-        )
+        return self.cut_over((self.batch.sequence, self.batch.kinds[0]), reason=reason)
+
+    def cut_over(
+        self,
+        *doubts: tuple[SequenceId, ObservationFieldId],
+        reason: ReviewReason = ReviewReason.FLAG,
+    ) -> Offer:
+        """Cut the review batch over some fields, each with its sequence, and land it."""
+        offer = Scene(self.world).review_batch_over(doubts, reason)
         self.batch.arrive_waiting()
         return offer
+
+    def make_experts_check(self, offer: Offer, checked_by: PersonId) -> None:
+        """Make a review batch the check that PACHA cuts for one expert (UC-47 V6)."""
+        with self.world.own.transaction() as connection:
+            connection.execute(
+                "UPDATE review_batch SET is_experts_check = 1, checked_by = ? WHERE id = ?",
+                (str(checked_by), str(offer.batch)),
+            )
 
     def another_expert(self) -> PersonId:
         """Make one more expert, who has answered nothing."""
@@ -197,6 +232,11 @@ class AnimalsUnderReview:  # pylint: disable=too-many-public-methods  # One for 
     ) -> None:
         """Let an expert, the scene's own when None, answer the observation type of an animal."""
         self.write_review(animal, person or self.her.person, kind)
+        self.batch.arrive_waiting()
+
+    def show(self, animal: FoundedBatch) -> None:
+        """Let her show, as a coordinator, the answers on the observation type (UC-16 E9)."""
+        self.world.service.open_field_answers(self.her.person, {animal.kind_row})
         self.batch.arrive_waiting()
 
     def write_review(self, animal: FoundedBatch, person: PersonId, kind: str) -> None:
@@ -216,6 +256,22 @@ class AnimalsUnderReview:  # pylint: disable=too-many-public-methods  # One for 
         offers = self.world.service.list_offered_review_batches(person, local_media_only=False)
         return [need.answers_still_needed for each in offers for need in each.doubtful_fields]
 
+    def offers_to(self, person: PersonId) -> list[tuple[BatchId, int | None, list[int]]]:
+        """Give each review batch on offer to an expert.
+
+        Returns:
+            The batch, the fields left to her and the answers that each of them still needs.
+        """
+        offers = self.world.service.list_offered_review_batches(person, local_media_only=False)
+        return [
+            (
+                each.batch,
+                each.fields_left,
+                [need.answers_still_needed for need in each.doubtful_fields],
+            )
+            for each in offers
+        ]
+
     def needs_to_distribute(self, review: Offer, coordinator: PersonId) -> list[int]:
         """Give the answers that the review batch still needs, once if a coordinator sees it."""
         listed = self.world.service.list_batches_to_distribute(coordinator)
@@ -231,14 +287,18 @@ class AnimalsUnderReview:  # pylint: disable=too-many-public-methods  # One for 
 
     def asking(self, rows: tuple[RowInReview, ...]) -> set[str]:
         """Name the animals that ask an expert for an answer, by the rows that count."""
-        asking = {each.identifier for each in rows if each.waits_in_queue or not each.is_final}
+        asking = {each.identifier for each in rows if each.asks_an_expert}
         named = {"first": self.batch, "second": self.second}
         return {name for name, animal in named.items() if animal.kind_row in asking}
 
-    def answers_of(self, expert: Voter) -> frozenset[ObservationId]:
-        """Give the answers of an expert in the review batch that she took."""
+    def answers_of(self, voter: Voter) -> frozenset[ObservationId]:
+        """Give the observation types that a person answered in the batch that she took."""
         found = self.world.rows(
-            "SELECT id FROM answer WHERE assignment = ?", str(expert.assignment)
+            "SELECT a.id FROM answer a JOIN observation o ON o.id = a.id"
+            " JOIN field_of_a_sequence f ON f.id = o.field_of_a_sequence"
+            " WHERE a.assignment = ? AND f.field = ?",
+            str(voter.assignment),
+            str(self.batch.kinds[0]),
         )
         return frozenset(ObservationId(uuid.UUID(str(answer))) for (answer,) in found)
 
@@ -267,8 +327,8 @@ class AnimalsUnderReview:  # pylint: disable=too-many-public-methods  # One for 
             if entry.row == self.batch.kind_row
         }
 
-    def reasons_of_batch(self, review: Offer) -> list[ReviewReason]:
-        """Give the reason that the list of created batches shows for each field of a batch."""
+    def summary_of(self, review: Offer) -> BatchSummary:
+        """Give the review batch as a coordinator's list of created batches shows it."""
         coordinator = self.world.people.give(PersonId(uuid.uuid4()), Role.COORDINATOR)
         ((lock,),) = self.world.rows(
             "SELECT partition_lock FROM batch WHERE id = ?", str(review.batch)
@@ -276,7 +336,12 @@ class AnimalsUnderReview:  # pylint: disable=too-many-public-methods  # One for 
         created = self.world.service.list_created_batches(
             coordinator, PartitionLockId(uuid.UUID(str(lock)))
         )
-        return [each.reason for summary in created for each in summary.doubtful_fields]
+        (summary,) = (each for each in created if each.batch == review.batch)
+        return summary
+
+    def reasons_of_batch(self, review: Offer) -> list[ReviewReason]:
+        """Give the reason that the list of created batches shows for each field of a batch."""
+        return [each.reason for each in self.summary_of(review).doubtful_fields]
 
     def on_the_coordinators_list(self) -> bool:
         """Tell whether the first animal needs another expert or a specialist (D-941)."""
@@ -309,9 +374,11 @@ class AnimalsUnderReview:  # pylint: disable=too-many-public-methods  # One for 
         }
         return (self.batch.sequence, self.batch.kinds[0]) in doubts
 
-    def sequences_left(self) -> int:
-        """Give the sequences that her open review assignment still has for her."""
-        held = self.world.service.get_open_assignment(self.her.person, AssignmentKind.REVIEW)
+    def sequences_left(self, person: PersonId | None = None) -> int:
+        """Give the sequences that an open review assignment, hers when None, has for its holder."""
+        held = self.world.service.get_open_assignment(
+            person or self.her.person, AssignmentKind.REVIEW
+        )
         assert held is not None
         assert held.sequences_left is not None
         return held.sequences_left

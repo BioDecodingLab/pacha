@@ -88,10 +88,13 @@ class Reader:
     Attributes:
         person: The person.
         roles: Every role she holds in force, which together say what she may read (D-955).
+        is_only_expert: Whether she is the only active expert, whose doubts left include the fields
+            whose answers she showed as a coordinator (UC-16 E9, D-782).
     """
 
     person: PersonId
     roles: frozenset[Role]
+    is_only_expert: bool
 
 
 class PendingReads:
@@ -312,7 +315,7 @@ class PendingReads:
         # Where the media lie does not matter here: a doubt waits for her even when its photos
         # are still on their way to this computer.
         held = ReviewReads(self._connection).held_rows(self._reader.person)
-        return left_for_her(held, holds_here=None)
+        return left_for_her(held, holds_here=None, is_only_expert=self._reader.is_only_expert)
 
     def _final_fields(self) -> int:
         # A field answered per animal has one row for each animal, and it is Final once every row

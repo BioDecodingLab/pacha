@@ -4,8 +4,8 @@ A coordinator shows the answers that PACHA hides from her, one field at a time, 
 a sequence. Each field she shows is one ``ShownField`` record, whose author is the coordinator. The
 rows that derive from it follow three rules:
 
-- The field leaves her review work and her random checks: the set ``shown_by`` of its row in
-  ``field_of_a_sequence`` holds her (D-744, D-782).
+- The field leaves her random checks and, while another expert is active, her review work (D-744,
+  D-782). The set ``shown_by`` of its row in ``field_of_a_sequence`` holds her.
 - Her answers on the field after the moment she showed it are marked not blind, so the calibration
   learns nothing from them (D-744, D-782).
 - When she showed the whole sequence, her answers on it close, since she then saw what others

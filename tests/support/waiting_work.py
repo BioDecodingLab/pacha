@@ -376,6 +376,24 @@ class WaitingWork:
         self.files.arrange(Module.ANNOTATION, "annotation_batch", {"id": batch})
         return batch
 
+    def show(self, coordinator: PersonId, sequence: SequenceId, row: FieldOfASequenceId) -> None:
+        """Let a coordinator show the answers of one row of a field (D-744).
+
+        Args:
+            coordinator: Who showed them.
+            sequence: The row's sequence.
+            row: The row.
+        """
+        shown = {
+            "id": uuid.uuid4(),
+            "shown_at": days_ago(0),
+            "field_of_a_sequence": row,
+            "person": coordinator,
+            "sequence": sequence,
+            "closes_answers": False,
+        }
+        self.files.arrange(Module.ANNOTATION, "shown_field", shown)
+
     def review_batch(
         self,
         code: str,

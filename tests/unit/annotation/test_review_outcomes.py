@@ -138,6 +138,24 @@ def test_after_she_answers_the_earlier_answers_the_proposals_and_the_conversatio
     assert shown.outcome.field == queue.scene.field
 
 
+@pytest.mark.parametrize(
+    ("beside", "left"),
+    [(Role.EXPERT, slice(2, None)), (Role.SPECIALIST, slice(1, None))],
+    ids=["another expert is active", "she is the only expert"],
+)
+def test_the_sequences_left_hold_a_field_that_she_showed_only_while_no_other_expert_is_active(
+    queue: ReviewQueue, beside: Role, left: slice
+) -> None:
+    scene = queue.scene
+    scene.another_expert(beside)
+    queue.world.service.open_field_answers(scene.expert, {scene.fields[1]})
+    queue.answer()
+
+    shown = queue.world.service.get_answered_field(scene.expert, scene.field)
+
+    assert shown.sequences_left == tuple(scene.offer.sequences[left])
+
+
 def test_the_sequences_left_leave_out_the_answered_sequence_though_another_row_of_it_waits(
     queue: ReviewQueue,
 ) -> None:

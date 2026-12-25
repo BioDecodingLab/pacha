@@ -1130,7 +1130,10 @@ def _refusal_of(
         (a_batch.holding_roles().isdisjoint(reading.roles_in_force), lacking),
         (bool(hidden), RefusalReason.FIELD_NOT_VISIBLE),
         (a_batch.is_held_by(person), RefusalReason.ALREADY_HOLDS_BATCH),
-        (a_batch.has_nothing_left_for(person), RefusalReason.NOTHING_LEFT_TO_ANSWER),
+        (
+            a_batch.has_nothing_left_for(person, reading.roles_in_force),
+            RefusalReason.NOTHING_LEFT_TO_ANSWER,
+        ),
         (a_batch.would_exceed_people(person), RefusalReason.RULE_NEEDS_NO_MORE_PEOPLE),
     )
     reason = next((why for refused, why in checks if refused), None)
@@ -2073,20 +2076,24 @@ class Annotation:
             BatchNoLongerOnOffer: A selected batch is Cancelled or Deleted, was changed, or a
                 coordinator is changing it (UC-07 E5, UC-06 V2, UC-06 V6, UC-06 V9).
             PersonHasNothingLeftInBatch: The person named has a counted answer on every field still
-                open in the batch (UC-07 E6, UC-07 V3.3).
+                open in the batch that her roles let her answer (UC-07 E6, UC-07 V3.3, UC-16 V9).
+                A field whose answers she showed is left for another active expert (UC-16 E9).
             TooManyPeopleForBatch: The people named would be more than the consensus rule needs on a
                 sequence if everyone agrees (UC-07 E7, UC-07 V3.3).
             LookupError: No batch has the identifier, which breaks P2.
         """
         people = self._need(self._people, "the people view")
         now = self._clock.now()
+        active_experts = self._find_active_experts()
         found: dict[BatchId, Batch] = {}
         records: list[Record] = []
         # The namings come as a set, so a fixed order gives the same refusal for the same act.
         # Each person is checked against the batch with the people named before her, and the
         # records leave only once every person passed, so a refusal records nothing (UC-07 E7).
         for n in sorted(namings, key=lambda naming: str(naming.batch)):
-            a_batch = found.get(n.batch) or self._batch_to_assign(n.batch)
+            a_batch = found.get(n.batch) or self._batch_to_assign(
+                n.batch, active_experts=active_experts
+            )
             found[n.batch] = a_batch
             for named in sorted(n.people, key=lambda p: str(p.person)):
                 reading = people.get_person(named.person)
@@ -2103,10 +2110,16 @@ class Annotation:
         for record in records:
             self._outbox.append(record)
 
-    def _batch_to_assign(self, batch: BatchId, *, apart_from: AssignmentId | None = None) -> Batch:
+    def _batch_to_assign(
+        self,
+        batch: BatchId,
+        *,
+        apart_from: AssignmentId | None = None,
+        active_experts: frozenset[PersonId] = frozenset(),
+    ) -> Batch:
         # An unknown batch breaks P2, and the local API answers it as an unknown identifier.
         try:
-            return self._find_batch(batch, apart_from=apart_from)
+            return self._find_batch(batch, apart_from=apart_from, active_experts=active_experts)
         except LookupError as unknown:
             raise UnknownIdentifierError(str(unknown)) from unknown
 
@@ -2141,10 +2154,8 @@ class Annotation:
             ended = self._why_not_on_offer(a_batch)
             message = f"batch {a_batch.code} is no longer on offer because {ended}"
             raise BatchNoLongerOnOffer(message)
-        if a_batch.has_nothing_left_for(person):
-            message = (
-                f"{person} has a counted answer on every field still open in batch {a_batch.code}"
-            )
+        if a_batch.has_nothing_left_for(person, reading.roles_in_force):
+            message = f"batch {a_batch.code} asks no field that {person} could still answer"
             raise PersonHasNothingLeftInBatch(message)
         self._count_places(a_batch, discarded)
         if a_batch.would_exceed_people(person):
@@ -4039,7 +4050,11 @@ class Annotation:
             for message in reads.messages_on(field_of_a_sequence, member)
         )
         left = reviewing.next_in_order(
-            reviewing.left_for_her(reads.held_rows(member), holds_here=None),
+            reviewing.left_for_her(
+                reads.held_rows(member),
+                holds_here=None,
+                is_only_expert=reviewing.is_only_expert_among(member, self._find_active_experts()),
+            ),
             set_aside=(),
             left_open={},
         )
@@ -4111,7 +4126,7 @@ class Annotation:
                 assignment with this identifier, against P2, so the local API answers 404.
         """
         del holder  # The summary names the assignment's own holder (A8).
-        return self._summarise_assignment(assignment)
+        return self._summarise_assignment(assignment, self._find_active_experts())
 
     def get_assignment_closing(self, holder: PersonId, assignment: AssignmentId) -> ClosingView:
         """Returns how the assignment closed: hand-back, reassignment or cancellation.
@@ -4246,8 +4261,9 @@ class Annotation:
         made = reads.created_from(batch) if counted and reads.deleted(batch) else []
         return BatchChangeResult(
             batches=tuple(self._summarise_batch(each) for each in made or [batch]),
+            # The act freed every doubt of the batches it closed, so none is left for any expert.
             assignments_closed=tuple(
-                self._summarise_assignment(each) for each in effects.assignments_closed
+                self._summarise_assignment(each, frozenset()) for each in effects.assignments_closed
             ),
             sequences_freed=effects.sequences_freed,
             answers_discarded=effects.answers_discarded,
@@ -5819,7 +5835,9 @@ class Annotation:
         every = ReviewReads(connection).held_rows(member)
         animals = IdentifyingReads(connection).animals_waiting(every)
         left = reviewing.left_for_her(
-            [row for row in every if row.field in animals], holds_here=None
+            [row for row in every if row.field in animals],
+            holds_here=None,
+            is_only_expert=reviewing.is_only_expert_among(member, self._find_active_experts()),
         )
         work = self._field_work(every)
         ordered = reviewing.next_in_order(
@@ -5927,7 +5945,9 @@ class Annotation:
         every = reads.held_rows(member, assignment)
         media = self._need(self._media, "the media view")
         left = reviewing.left_for_her(
-            every, holds_here=media.holds_here if local_media_only else None
+            every,
+            holds_here=media.holds_here if local_media_only else None,
+            is_only_expert=reviewing.is_only_expert_among(member, self._find_active_experts()),
         )
         work = self._field_work(every)
         ordered = reviewing.next_in_order(
@@ -6127,7 +6147,9 @@ class Annotation:
         # Her assignment shows only once her take counts, so a take that waits shows none
         # (UC-01 main.4, E9.1; D-370).
         shown = [held for held in self._find_open_assignments(holder, kind) if held.counted]
-        return self._summarise_assignment(shown[0].assignment) if shown else None
+        if not shown:
+            return None
+        return self._summarise_assignment(shown[0].assignment, self._find_active_experts())
 
     def get_partition_proposal(
         self, coordinator: PersonId, lock: PartitionLockId, request: PartitionRequest
@@ -8000,11 +8022,13 @@ class Annotation:
         Returns:
             Each field of the result and the data it comes from:
             sequence_field: g.id, a field of a sequence held by the review batch (A93).
-            agreeing_answers_needed: g.answersStillNeeded (C51.answersStillNeeded, derived).
+            agreeing_answers_needed: g.answersStillNeeded (C51.answersStillNeeded, derived), and 1
+                for a Final field that waits for an expert (UC-16 V14, D-731).
 
         Raises:
-            ReviewBatchNothingLeft: The review batch holds no doubtful field that is not Final
-                (UC-07 E4).
+            ReviewBatchNothingLeft: No doubtful field of the review batch asks an expert for an
+                answer. Each is Final and waits for none (UC-07 E4, D-731), or its doubt left with
+                an answer that a coordinator discarded (UC-06 V5).
             ValueError: The batch is no review batch that holds a doubtful field, which breaks P2.
         """
         del coordinator  # The enforcement point checks who acts (D-190).
@@ -8013,11 +8037,11 @@ class Annotation:
             message = f"batch {batch} is no review batch that holds a doubtful field"
             raise ValueError(message)
         rows = DoubtRows(self._own.connection).held_by(batch)
-        if all(row.is_final for row in rows):
+        if not any(row.asks_an_expert for row in rows):
             message = f"review batch {batch} holds nothing left to review"
             raise ReviewBatchNothingLeft(message)
         return [
-            BatchFieldNeed(sequence_field=row.identifier, agreeing_answers_needed=row.still_needed)
+            BatchFieldNeed(sequence_field=row.identifier, agreeing_answers_needed=row.answers_asked)
             for row in rows
         ]
 
@@ -8262,8 +8286,8 @@ class Annotation:
         found = []
         for identifier in self._open_batch_ids():
             a_batch = self._find_batch(identifier)
-            # A batch with no field left to answer waits for nobody, a review batch whose fields
-            # all became Final included (UC-07 E4).
+            # A batch with no field left to answer waits for nobody. A review batch leaves the list
+            # once none of its fields asks an expert (UC-07 E4, D-731).
             if a_batch.open_fields:
                 found.append(self._to_distribute(a_batch, answer_time, silent[identifier]))
         return found
@@ -9068,7 +9092,8 @@ class Annotation:
             for row in DistributionReads(self._own.connection).of_batches(batches)
             if row.state is AssignmentState.ISSUED
         ]
-        return [self._summarise_assignment(row.assignment) for row in issued]
+        active_experts = self._find_active_experts()
+        return [self._summarise_assignment(row.assignment, active_experts) for row in issued]
 
     def list_job_values(self, ml_practitioner: PersonId, job: ObservationFieldId) -> list[JobValue]:
         """Lists the values of the job's field, which a model's categories map to.
@@ -9376,11 +9401,13 @@ class Annotation:
             period: the period of the batch's sequences, read through the Media view (D-1038).
             doubtful_fields: the fields of the batch that the expert has not answered, each with its
                 sequence, its field and FieldOfASequence.answersStillNeeded (A93,
-                C51.answersStillNeeded).
+                C51.answersStillNeeded). A Final field that waits for an expert needs one answer
+                (UC-16 V14, D-731).
             holders: the holders of the batch's unfinished assignments (A7, A8).
             assignment: the unfinished assignment of the batch, when someone holds it (A7).
-            fields_left: b.countFieldsLeft(expert), computed: the doubtful fields not Final that she
-                has not answered.
+            fields_left: b.countFieldsLeft(expert), computed: the doubtful fields that she has not
+                answered and that are not Final or wait for an expert while Final (D-731). A field
+                whose answers she showed counts only while no other expert is active (UC-16 E9).
 
         Raises:
             AssignmentStillOpen: The person holds an unfinished assignment of this kind, Issued or
@@ -9438,9 +9465,10 @@ class Annotation:
         # the people view refuses her identifier instead. The member acts, so the enforcement
         # point admits her by her roles in force (D-190).
         self._need(self._people, "the people view").get_person(holder)
+        active_experts = self._find_active_experts()
         # A take that waits for its arrival is no assignment she can work yet (UC-01 main.4).
         return [
-            self._summarise_assignment(held.assignment)
+            self._summarise_assignment(held.assignment, active_experts)
             for held in self._find_open_assignments(holder, None)
             if held.counted
         ]
@@ -9626,6 +9654,7 @@ class Annotation:
                 (C41.readers; D-955).
         """
         people = self._need(self._people, "the people view")
+        active_experts = self._find_active_experts()
         now = self._clock.now()
         found: dict[BatchId, Batch] = {}
         refused = []
@@ -9634,7 +9663,7 @@ class Annotation:
             # passes on the batch in memory, so the people named after her meet her place
             # (UC-07 E7).
             a_batch = found.get(naming.batch) or self._batch_to_assign(
-                naming.batch, apart_from=replaced_assignment
+                naming.batch, apart_from=replaced_assignment, active_experts=active_experts
             )
             found[naming.batch] = a_batch
             for named in sorted(naming.people, key=lambda each: str(each.person)):
@@ -10842,7 +10871,8 @@ class Annotation:
             PersonAlreadyHoldsBatch: The person named already holds the batch (UC-07 E3, UC-07
                 V1.1).
             PersonHasNothingLeftInBatch: The person named has a counted answer on every field still
-                open in the batch (UC-07 E6, UC-07 V1.1).
+                open in the batch that her roles let her answer (UC-07 E6, UC-07 V1.1, UC-16 V9).
+                A field whose answers she showed is left for another active expert (UC-16 E9).
             TooManyPeopleForBatch: The people named would be more than the consensus rule needs on a
                 sequence if everyone agrees (UC-07 E7, UC-07 V1.1).
             ValueError: The assignment is not Issued or Being worked, or its batch is cancelled,
@@ -10865,7 +10895,7 @@ class Annotation:
         # The same act discards those answers, so the person named and her place are judged on the
         # batch as the act leaves it (UC-07 V1.1, V1.2).
         discarded = frozenset(answers or ())
-        self._leave_out(a_batch, discarded)
+        self._leave_out(a_batch, discarded, self._find_active_experts())
         self._refuse_assignment(a_batch, new_holder, reading, replacing=True, discarded=discarded)
         now = self._clock.now()
         reassigned = a_assignment.reassign(
@@ -11918,7 +11948,7 @@ class Annotation:
         Raises:
             BatchNothingLeftForHolder: The batch is not on offer, or it holds no sequence or
                 doubtful field that the person has not answered and that her roles may answer (UC-01
-                E2).
+                E2). A field whose answers she showed is left for another active expert (UC-16 E9).
             HolderMayNotTake: The person is inactive, or holds no role in force that the batch needs
                 (UC-01 E4, UC-36).
             NoRoomForBatchMedia: The batch's media do not fit in the room free above the 2 GB the
@@ -11932,7 +11962,7 @@ class Annotation:
         # batches owns P3 (UC-01 E1.1), since an operation does not test the preconditions of its
         # contract (Object-Oriented Analysis and Design for Information Systems, §12.1).
         reading = self._need(self._people, "the people view").get_person(holder)
-        a_batch = self._find_batch(batch)
+        a_batch = self._find_batch(batch, active_experts=self._find_active_experts())
         if (
             reading.status is PersonStatus.INACTIVE
             or a_batch.needed_role() not in reading.roles_in_force
@@ -12383,7 +12413,13 @@ class Annotation:
             raise NotImplementedError(message)
         return part
 
-    def _find_batch(self, batch: BatchId, *, apart_from: AssignmentId | None = None) -> Batch:
+    def _find_batch(
+        self,
+        batch: BatchId,
+        *,
+        apart_from: AssignmentId | None = None,
+        active_experts: frozenset[PersonId] = frozenset(),
+    ) -> Batch:
         """Read a batch as the module's file holds it, with what a take reads of it.
 
         The batch comes back as the shared part of its two kinds: its state, its offer, the
@@ -12399,6 +12435,9 @@ class Annotation:
             apart_from: An assignment whose person gives up her place in the batch's limit, which
                 the reassignment of that assignment frees. Another assignment of hers that fills a
                 place still counts her.
+            active_experts: The active experts, among whom the only one still answers the fields
+                that she showed as a coordinator (UC-16 E9). An operation that asks what is left for
+                a person gives them; without them, a field that somebody showed is left to others.
 
         Returns:
             The batch.
@@ -12440,7 +12479,9 @@ class Annotation:
         found.difficulty_override = None if row[8] is None else BatchDifficulty(str(row[8]))
         found.completed_at = None if row[9] is None else dt.datetime.fromisoformat(str(row[9]))
         found.held_sequences = self._held_sequences(batch)
-        found.open_fields = self._open_doubts(batch) if is_review else self._open_fields(batch)
+        found.open_fields = (
+            self._open_doubts(batch, active_experts) if is_review else self._open_fields(batch)
+        )
         self._place_people(found, apart_from)
         return found
 
@@ -12506,19 +12547,33 @@ class Annotation:
         rows = self._own.connection.execute(HELD_SEQUENCES, (str(batch), str(batch))).fetchall()
         return frozenset(SequenceId(UUID(str(held[0]))) for held in rows)
 
+    def _find_active_experts(self) -> frozenset[PersonId]:
+        # A field whose answers an expert showed as a coordinator goes to another active expert, or
+        # back to her while the organisation has none (UC-16 E9, D-782). Each reading opens the
+        # file of Synchronisation and membership, so an operation reads it once for all its batches.
+        holders = self._need(self._people, "the people view").active_holders(
+            frozenset({Role.EXPERT})
+        )
+        return frozenset(each.person for each in holders)
+
     def _open_doubts(
-        self, batch: BatchId, discarded: frozenset[ObservationId] = frozenset()
+        self,
+        batch: BatchId,
+        active_experts: frozenset[PersonId],
+        discarded: frozenset[ObservationId] = frozenset(),
     ) -> tuple[OpenField, ...]:
-        # A doubtful field of a review batch has work left while a row that held_by gives is not
-        # Final. An animal that nobody doubted therefore leaves no work, and the batch leaves the
-        # experts' offer once every doubted animal is Final (UC-16 V4, UC-01 E2). A sequence in
-        # repair has no work left until its media open again, because nobody answers from damaged
-        # media (D-301, UC-02 E1.2). The answers that an act discards count as given by nobody, and
-        # the rule judges their rows with the experts on hand (UC-07 V1.2, D-273).
+        # A doubtful field of a review batch has work left while a row that held_by gives asks an
+        # expert, a Final row that the draw or the audit named included (UC-16 V14, D-731). An
+        # animal that nobody doubted therefore leaves no work, and the batch leaves the experts'
+        # offer once no doubted animal waits for one (UC-16 V4, UC-01 E2). A sequence in repair has
+        # no work left until its media open again, because nobody answers from damaged media
+        # (D-301, UC-02 E1.2). The answers that an act discards count as given by nobody, and the
+        # rule judges their rows with the experts on hand (UC-07 V1.2, D-273). The Final rows of a
+        # field are work apart from its other rows, since no specialist answers them (UC-16 V9). A
+        # field that the only active expert showed stays work of hers, marked not blind (UC-16 E9).
         reads = DoubtRows(self._own.connection)
         without = FieldStates(self._own.connection, self._experts).without(discarded)
-        left = [row for row in reads.held_by(batch, without) if not row.is_final]
-        work = reads.work_on(left)
+        left = [row for row in reads.held_by(batch, without) if row.asks_an_expert]
         pairs = self._own.connection.execute(
             "SELECT DISTINCT s.sequence, s.field, COALESCE(o.readers, ?)"
             " FROM field_of_a_sequence s LEFT JOIN observation_field o ON o.id = s.field"
@@ -12530,22 +12585,37 @@ class Annotation:
                 json.dumps([str(row.identifier) for row in left]),
             ),
         ).fetchall()
-        doubts = (
-            (DoubtKey(SequenceId(UUID(str(s))), ObservationFieldId(UUID(str(f)))), readers)
+        readers_of = {
+            DoubtKey(SequenceId(UUID(str(s))), ObservationFieldId(UUID(str(f)))): FieldReaders(
+                str(readers)
+            )
             for s, f, readers in pairs
-        )
+        }
         return tuple(
             OpenField(
                 doubt.sequence,
                 doubt.field,
-                FieldReaders(str(readers)),
-                work[doubt].answered_by,
-                work[doubt].escalated_by,
+                readers_of[doubt],
+                work.answered_by,
+                work.escalated_by,
+                frozenset(
+                    each
+                    for each in work.shown_by
+                    if not reviewing.is_only_expert_among(each, active_experts)
+                ),
+                is_final,
             )
-            for doubt, readers in doubts
+            for is_final in (False, True)
+            for doubt, work in reads.work_on([r for r in left if r.is_final is is_final]).items()
+            if doubt in readers_of
         )
 
-    def _leave_out(self, a_batch: Batch, discarded: frozenset[ObservationId]) -> None:
+    def _leave_out(
+        self,
+        a_batch: Batch,
+        discarded: frozenset[ObservationId],
+        active_experts: frozenset[PersonId],
+    ) -> None:
         """Show a batch as the discard of some of its answers leaves it.
 
         The person named finds open each field that only those answers made Final, and Final each
@@ -12558,9 +12628,10 @@ class Annotation:
         Args:
             a_batch: The batch, whose open fields and held sequences change in memory only.
             discarded: The answers that the act discards.
+            active_experts: The active experts, as for ``_find_batch``.
         """
         if a_batch.kind is BatchKind.REVIEW:
-            a_batch.open_fields = self._open_doubts(a_batch.id, discarded)
+            a_batch.open_fields = self._open_doubts(a_batch.id, active_experts, discarded)
             return
         judged = fields_after_discard(self._own.connection, self._experts, a_batch.id, discarded)
         touched = {(each.sequence, each.field) for each in judged}
@@ -12761,11 +12832,14 @@ class Annotation:
             (BatchState.OPEN.value,),
         ).fetchall()
         wanted = kind is BatchKind.REVIEW
+        active_experts = self._find_active_experts() if wanted else frozenset()
         found: list[Batch] = []
         for identifier, is_review in rows:
             if bool(is_review) is not wanted:
                 continue
-            a_batch = self._find_batch(BatchId(UUID(str(identifier))))
+            a_batch = self._find_batch(
+                BatchId(UUID(str(identifier))), active_experts=active_experts
+            )
             if not a_batch.is_offered_to(person, roles) or self._is_locked(a_batch.id):
                 continue
             self._count_places(a_batch)
@@ -13078,7 +13152,9 @@ class Annotation:
                 } & row.covered
         return frozenset(held)
 
-    def _summarise_assignment(self, assignment: AssignmentId) -> AssignmentSummary:
+    def _summarise_assignment(
+        self, assignment: AssignmentId, active_experts: frozenset[PersonId]
+    ) -> AssignmentSummary:
         """Read an assignment with its batch, the sequences left to its holder and their media.
 
         The sequences left are those the assignment covers that hold a field still waiting for
@@ -13088,6 +13164,7 @@ class Annotation:
 
         Args:
             assignment: The assignment.
+            active_experts: The active experts, as for ``_find_batch``.
 
         Returns:
             Its summary.
@@ -13106,19 +13183,18 @@ class Annotation:
             raise UnknownIdentifierError(message)
         kind, state, holder_text, batch_text, column = (str(part) for part in row)
         holder = PersonId(UUID(holder_text))
-        batch = BatchId(UUID(batch_text))
         covered, _ = BatchAssignment.read_column(column)
-        a_batch = self._find_batch(batch)
+        a_batch = self._find_batch(BatchId(UUID(batch_text)), active_experts=active_experts)
         roles = set(self._need(self._people, "the people view").get_person(holder).roles_in_force)
         left = {f.sequence for f in a_batch.open_fields if f.waits_for(holder, roles)}
         return AssignmentSummary(
             assignment=assignment,
-            batch=batch,
+            batch=a_batch.id,
             code=a_batch.code,
             kind=AssignmentKind(kind),
             state=AssignmentState(state),
             sequences_left=len(left & covered),
-            media_size=self._need(self._media, "the media view").total_size(batch),
+            media_size=self._need(self._media, "the media view").total_size(a_batch.id),
             holder=holder,
             sequence_count=len(covered),
         )
@@ -13300,11 +13376,11 @@ class Annotation:
             The offer.
         """
         # A field answered per animal holds one row per track, and DoubtfulFieldNeed names no
-        # track, so the pair shows the answers that its most demanding row still needs. The design
+        # track, so the pair shows the answers that its most demanding row still asks. The design
         # leaves this open, and the planner may reopen it (D-1114).
         needs: defaultdict[DoubtKey, int] = defaultdict(int)
         for row in DoubtRows(self._own.connection).held_by(a_batch.id):
-            needs[row.doubt] = max(needs[row.doubt], row.still_needed)
+            needs[row.doubt] = max(needs[row.doubt], row.answers_asked)
         mine = sorted(
             {(f.sequence, f.field) for f in a_batch.open_fields if f.waits_for(expert, roles)},
             key=str,
@@ -15223,7 +15299,9 @@ class Annotation:
     ) -> tuple[frozenset[ObservationFieldId], _Members, tuple[FieldProgressFigure, ...]]:
         # The doubt may lie on another animal's row than the held one, so the reason comes from
         # every row of the doubtful field (C103). The state and the need come from the rows that
-        # held_by gives, so an animal that needs no expert adds nothing to them (UC-16 V4).
+        # held_by gives, so an animal that needs no expert adds nothing to them (UC-16 V4). A Final
+        # field that waits for an expert counts as Final in the progress, and the one answer that it
+        # asks counts among those still needed (UC-16 V14, D-731).
         held_doubts = self._own.connection.execute(
             # The batch of an experts' check holds each field for the check itself, whatever entry
             # an earlier doubt left on the field (UC-47 V6).
@@ -15255,29 +15333,29 @@ class Annotation:
             for sequence, field, reason in held_doubts
             if held is None or SequenceId(UUID(str(sequence))) in held
         )
-        reads = DoubtRows(self._own.connection)
-        left: defaultdict[DoubtKey, int] = defaultdict(int)
-        for row in (row for batch in batches for row in reads.held_by(batch)):
-            if not row.is_final:
-                left[row.doubt] += row.still_needed
+        held_by = DoubtRows(self._own.connection).held_by
+        rows = [row for batch in batches for row in held_by(batch)]
+        not_final = {row.doubt for row in rows if not row.is_final}
+        asked: defaultdict[DoubtKey, int] = defaultdict(int)
+        for row in rows:
+            asked[row.doubt] += row.answers_asked
         shown = [DoubtKey(d.sequence, d.field) for d in doubtful]
         fields = frozenset(d.field for d in shown)
         progress = tuple(
             FieldProgressFigure(
                 field=field,
-                final=sum(1 for d in shown if d.field == field and d not in left),
+                final=sum(1 for d in shown if d.field == field and d not in not_final),
                 asked=sum(1 for d in shown if d.field == field),
             )
             for field in sorted(fields, key=str)
         )
-        final = sum(1 for d in shown if d not in left)
         sequences = tuple(dict.fromkeys(d.sequence for d in shown))
         members = _Members(
             sequences,
             sequences,
             doubtful,
-            final / len(shown) if shown else 0.0,
-            sum(left[d] for d in shown if d in left),
+            sum(d not in not_final for d in shown) / len(shown) if shown else 0.0,
+            sum(asked[d] for d in shown),
         )
         return fields, members, progress
 

@@ -31,7 +31,7 @@ from pacha.annotation.consensus.review_queue import (
     FIELD_REASONS,
     RECORDED_DOUBT_WAITS,
     STANDING_EXPERT_ANSWER,
-    field_entries,
+    ReviewQueue,
 )
 from pacha.shared_kernel.enumerations import (
     AnswerState,
@@ -88,23 +88,25 @@ ENTRY_WAITS_FOR_AN_EXPERT: Final = (
 #   since a field stays under review until it becomes Final (D-943, the postcondition of UC-16). An
 #   expert's answer ends no flag, so a row leaves the batch once its author withdraws the flag.
 # - The batch keeps it, and either the batch is an experts' check, which asks for each row that it
-#   keeps (UC-47 V6), or no row of the field ever entered the queue.
+#   keeps (UC-47 V6), or no row of the field has an entry and no answer on the field was discarded.
+#   A discard of the flagged answer takes the flag's entry away, and the field then leaves its
+#   review batch (UC-06 V5, D-1114).
 # A review batch keeps the row that arrived first, which tells nothing about the doubt, so the order
 # of two answers never decides whether an animal stays. The doubt of a model's label names the label
 # in its entry and sends nothing to the experts, so no part reads that entry (UC-21 V16.2, D-943).
 #
 # The first three parts read the rows and the entries of the queue as a discard will leave them. A
-# row that the discard judges again takes its state from that judgement, and with it the entries
-# that the answers of the field give. It keeps its other entries, which no judgement of one field
-# holds, and the wait of each ends by a rule of its own:
-# - An expert's doubt from an analysis and a disagreement of the audit follow RECORDED_DOUBT_WAITS,
-#   read from the row's state and from the experts' answers. The mark of either entry tells nothing
-#   here, since a discard may open a Final row on which the wait had ended (UC-21 V16, UC-47 V3.2).
-# - The draw gives its entry to the whole sequence, and that entry waits only while the field stays
-#   Final and no answer of an expert or a specialist has checked it (D-731).
-# A discard may also start the draw of the sequence anew, or take away the blind answer that ended
-# the wait of a drawn field. This reading leaves both waits out, since neither opens a field: each
-# only asks one expert to check a Final one.
+# row that the discard judges again takes its state from that judgement. ``entries_without`` of the
+# review queue gives the entries that its answers and its draws then hold, so a drawn field whose
+# blind answer the discard takes away waits again, for the expert who replaces its author (D-731).
+# The row keeps its other entries: an expert's doubt from an analysis and a disagreement of the
+# audit follow RECORDED_DOUBT_WAITS, read from the row's state and from the experts' answers. The
+# mark of either entry tells nothing here, since a discard may open a Final row on which the wait
+# had ended (UC-21 V16, UC-47 V3.2).
+#
+# The rows of an experts' check never say that an entry waits. PACHA cuts the check for one expert,
+# who answers the rows for the check itself, and a common review batch takes the entry to an expert
+# (UC-47 V6).
 _ROWS_HELD_BY: Final = (
     "WITH held AS"  # noqa: S608  # nosec B608  # Fixed text, no value.
     " (SELECT kept.id, kept.sequence, kept.field FROM held_field h"
@@ -112,8 +114,7 @@ _ROWS_HELD_BY: Final = (
     "  WHERE h.review_batch = :batch AND (h.held = 1"
     "   OR (:until_arrival = 1 AND json_extract(h.period, '$.waiting') = 1))),"
     " animal AS (SELECT DISTINCT f.id, f.sequence, f.field, f.track, f.arrived_at,"
-    "  f.needs_another_expert,"
-    "  again.key IS NOT NULL AS judged_again,"
+    "  f.needs_another_expert, again.key IS NOT NULL AS judged_again,"
     "  COALESCE(json_extract(again.value, '$.state'), f.state) AS state,"
     "  COALESCE(json_extract(again.value, '$.still_needed'), f.answers_still_needed)"
     "   AS still_needed"
@@ -125,16 +126,16 @@ _ROWS_HELD_BY: Final = (
     f"  WHERE {STANDING_EXPERT_ANSWER}"
     "   AND a.id NOT IN (SELECT value FROM json_each(:discarded))),"
     f" entry AS (SELECT f.id AS animal, q.reason, COALESCE({RECORDED_DOUBT_WAITS},"
-    "   q.waiting = 1 AND (f.state = :final"
-    "    OR q.reason NOT IN (SELECT value FROM json_each(:drawn)))) AS waits"
+    "   q.waiting = 1) AS waits"
     "  FROM animal f JOIN review_queue_entry q ON q.field_of_a_sequence = f.id"
     "  WHERE (NOT f.judged_again"
-    "   OR q.reason NOT IN (SELECT value FROM json_each(:from_the_answers)))"
+    "   OR q.reason NOT IN (SELECT value FROM json_each(:derived)))"
     "   AND q.model_label IS NULL"
     "  UNION ALL SELECT json_extract(value, '$.animal'), json_extract(value, '$.reason'),"
     "   json_extract(value, '$.waits') FROM json_each(:entries_again))"
     " SELECT f.id, f.sequence, f.field, f.state, f.still_needed, f.needs_another_expert,"
-    " EXISTS (SELECT 1 FROM entry q WHERE q.animal = f.id AND q.waits)"
+    " b.is_experts_check = 0"
+    "  AND EXISTS (SELECT 1 FROM entry q WHERE q.animal = f.id AND q.waits)"
     " FROM animal f JOIN review_batch b ON b.id = :batch"
     " WHERE f.arrived_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM removal_record r"
     "  WHERE r.removed = f.track AND r.arrived_at IS NOT NULL)"
@@ -145,11 +146,26 @@ _ROWS_HELD_BY: Final = (
     "   AND EXISTS (SELECT 1 FROM expert_answer e WHERE e.animal = f.id))"
     "  OR (f.id IN (SELECT id FROM held) AND (b.is_experts_check = 1"
     "   OR NOT EXISTS (SELECT 1 FROM animal other JOIN entry q ON q.animal = other.id"
-    "    WHERE other.sequence = f.sequence AND other.field = f.field))))"
+    "    WHERE other.sequence = f.sequence AND other.field = f.field"
+    "    UNION ALL SELECT 1 FROM animal other"
+    "    JOIN observation o ON o.field_of_a_sequence = other.id"
+    "    WHERE other.sequence = f.sequence AND other.field = f.field"
+    "    AND (o.id IN (SELECT answer FROM discard_discarded_answers)"
+    "     OR o.id IN (SELECT value FROM json_each(:discarded)))))))"
     " ORDER BY f.sequence, f.field, f.id"
 )
+_DERIVED_FROM_ANSWERS: Final = (*FIELD_REASONS, *DRAWN_REASONS)
+"""The reasons whose entries the consensus rule derives, so a discard may change them (D-265)."""
+
 _ENDED_BY_AN_EXPERT: Final = (ReviewReason.SENSITIVE_SPECIES, *DRAWN_REASONS)
 """The reasons whose entry an expert's answer ends while the field may stay Open (D-741, D-731)."""
+
+_ANSWERS_ASKED_OF_A_FINAL_ROW: Final = 1
+"""The answers that a Final row asks while an entry waits on it.
+
+The next answer of an expert or a specialist ends each such wait, such as the wait of a field that
+the random check drew (D-721, D-731).
+"""
 
 _NOTHING_DISCARDED: Final = DiscardedAnswers()
 
@@ -186,6 +202,13 @@ _ESCALATED_ROWS: Final = (
     " JOIN field_of_a_sequence s ON s.id = x.field_of_a_sequence"
     " WHERE s.sequence = ?1 AND s.field = ?2 AND s.needs_another_expert = 1"
     " AND NOT EXISTS (SELECT 1 FROM reassignment r WHERE r.id = a.id)"
+)
+# Each row whose answers a coordinator showed, with her. Her own computer reads the record while it
+# still waits, since PACHA offers her none of these fields from that moment (UC-16 E9, D-744).
+_SHOWN_ROWS: Final = (
+    "SELECT DISTINCT s.id, w.person FROM shown_field w"
+    " JOIN field_of_a_sequence s ON s.id = w.field_of_a_sequence"
+    " WHERE s.sequence = ? AND s.field = ?"
 )
 _ROWS: Final = (
     "SELECT f.id, f.sequence, f.field, f.track, f.needs_another_expert, o.kind, o.readers"
@@ -249,14 +272,17 @@ class RowInReview:
         identifier: The row, one of the field's rows when the field is answered per animal.
         doubt: The doubtful field that the row belongs to.
         state: The row's state.
-        still_needed: The agreeing answers that the row still needs.
+        still_needed: The agreeing answers that the rule still needs to make the row Final, 0 on a
+            Final row.
         needs_another_expert: Whether the row waits on the coordinators' list «necesita otro
             experto o un especialista» (D-941).
         waits_in_queue: Whether an entry of the review queue waits on the row. A Final row waits
             for the blind answer to a field that the draw took (D-721), for the expert that was
             waived when it became Final (D-273), or for the expert whom a disagreement of the
             audit asks (D-731). Each wait ends once an answer of an expert or a specialist arrives
-            after it began. A doubt from an analysis ends once the row is Final (D-731).
+            after it began. A doubt from an analysis ends once the row is Final (D-731). In an
+            experts' check the value is always False, since a common review batch takes the entry
+            to an expert (UC-47 V6).
     """
 
     identifier: FieldOfASequenceId
@@ -268,28 +294,46 @@ class RowInReview:
 
     @property
     def is_final(self) -> bool:
-        """Whether the row is Final, so that nobody has to answer it any more."""
+        """Whether the row is Final, which an expert may still have to check."""
         return self.state is FieldState.FINAL
+
+    @property
+    def asks_an_expert(self) -> bool:
+        """Whether an expert still has to answer the row (D-1114).
+
+        A Final row asks one only while an entry waits on it, since it then stays in the review
+        batch until she answers (UC-16 V14, D-731).
+        """
+        return self.waits_in_queue or not self.is_final
+
+    @property
+    def answers_asked(self) -> int:
+        """The answers that the row still asks of the experts, 0 once it asks none."""
+        if not self.is_final:
+            return self.still_needed
+        return _ANSWERS_ASKED_OF_A_FINAL_ROW if self.waits_in_queue else 0
 
 
 @dataclass(frozen=True, slots=True)
 class WorkOnDoubt:
-    """Who answered and who escalated the rows of one doubtful field of a review batch.
+    """Who answered, escalated and showed the rows of one doubtful field of a review batch.
 
     A person finished the field once no row of it still waits for her. ``DoubtRows.held_by`` leaves
     out the row of an animal that needs no expert, so that row keeps nobody from finishing.
 
     Attributes:
-        waiting: The rows of ``DoubtRows.held_by`` that are not Final.
+        waiting: The rows of ``DoubtRows.held_by`` that ask an expert.
         answers: Each row of the field with a person whose answer on it stands.
         escalations: Each row of the field with an expert who passed it to nobody, or who
             escalated it to a person while the row is on the coordinators' list «necesita otro
             experto o un especialista» (D-941).
+        shows: Each row of the field with a coordinator who showed its answers (D-744).
     """
 
     waiting: frozenset[FieldOfASequenceId]
     answers: frozenset[tuple[FieldOfASequenceId, PersonId]]
     escalations: frozenset[tuple[FieldOfASequenceId, PersonId]]
+    shows: frozenset[tuple[FieldOfASequenceId, PersonId]]
 
     @property
     def answered_by(self) -> frozenset[PersonId]:
@@ -300,6 +344,12 @@ class WorkOnDoubt:
     def escalated_by(self) -> frozenset[PersonId]:
         """The other people with no row left, because they escalated what they did not answer."""
         return self._finished_by(self.answers | self.escalations) - self.answered_by
+
+    @property
+    def shown_by(self) -> frozenset[PersonId]:
+        """The other people with no row left to answer blind, because they showed the rest."""
+        done = self._finished_by(self.answers | self.escalations | self.shows)
+        return done - self.answered_by - self.escalated_by
 
     def _finished_by(
         self, done: frozenset[tuple[FieldOfASequenceId, PersonId]]
@@ -435,7 +485,8 @@ class DoubtRows:
         A row counts when it is Final or when it waits in the review queue. A row whose wait an
         expert's answer ended counts too, until it is Final or that answer stands no more (UC-07
         V3, UC-16 V10). The row that the batch keeps counts whatever the queue says in an experts'
-        check (UC-47 V6), and in any other batch while no animal of its field entered the queue.
+        check (UC-47 V6). In any other batch it counts while no animal of its field has an entry of
+        the queue and no answer on the field was discarded (UC-06 V5).
 
         Args:
             batch: The review batch.
@@ -449,14 +500,14 @@ class DoubtRows:
             The rows by sequence, field and identifier, without those of an ended track. A batch
             that holds no doubtful field has none.
         """
+        entries_again = ReviewQueue(self._connection).entries_without(discarded)
         found = self._connection.execute(
             _ROWS_HELD_BY,
             {
                 "batch": str(batch),
                 "until_arrival": int(until_arrival),
                 "final": FieldState.FINAL.value,
-                "drawn": json.dumps([reason.value for reason in DRAWN_REASONS]),
-                "from_the_answers": json.dumps([reason.value for reason in FIELD_REASONS]),
+                "derived": json.dumps([reason.value for reason in _DERIVED_FROM_ANSWERS]),
                 "ended_by_an_expert": json.dumps([reason.value for reason in _ENDED_BY_AN_EXPERT]),
                 "discarded": identifier_list(discarded.answers),
                 "judged_again": json.dumps(
@@ -471,8 +522,8 @@ class DoubtRows:
                 "entries_again": json.dumps(
                     [
                         {"animal": str(row), "reason": entry.reason.value, "waits": entry.waiting}
-                        for row, judged in discarded.judged.items()
-                        for entry in field_entries(judged)
+                        for row, entries in entries_again.items()
+                        for entry in entries
                     ]
                 ),
             },
@@ -492,10 +543,10 @@ class DoubtRows:
         )
 
     def work_on(self, rows: Collection[RowInReview]) -> dict[DoubtKey, WorkOnDoubt]:
-        """Read who answered and who escalated the rows of some doubtful fields.
+        """Read who answered, escalated and showed the rows of some doubtful fields.
 
         Args:
-            rows: The rows that ``held_by`` gives for a review batch and that are not Final.
+            rows: The rows that ``held_by`` gives for a review batch and that ask an expert.
 
         Returns:
             The work done on each doubtful field of the rows.
@@ -508,6 +559,7 @@ class DoubtRows:
                 waiting=frozenset(of_doubt),
                 answers=self._row_and_person(_ANSWERED_ROWS, doubt, AnswerState.CURRENT.value),
                 escalations=self._row_and_person(_ESCALATED_ROWS, doubt),
+                shows=self._row_and_person(_SHOWN_ROWS, doubt),
             )
             for doubt, of_doubt in waiting.items()
         }

@@ -1,6 +1,6 @@
 """The steps of UC-16 where two experts answer one field and the vote's count decides.
 
-The flows V2, V10, E2, E5, E6 and E9 put several experts on one field, a field that an expert
+The flows V2, V10, E2, E5 and E6 put several experts on one field, a field that an expert
 flagged as an annotator, or a count that breaks a consistency rule. Each flow arranges what no
 command writes yet by seeding Annotation's own rows (tests/support/review_votes.py), and it
 reports pending, with its reason, at the first step whose operation has no body on main.
@@ -33,7 +33,7 @@ if TYPE_CHECKING:
     from tests.scenario_bindings.annotation.uc_16 import ReviewWorld
 
 _COUNT_OF_ZERO: Final = "an animal with a count of zero"
-FLOWS: Final = frozenset({"V2", "V10", "E2", "E5", "E6", "E9"})
+FLOWS: Final = frozenset({"V2", "V10", "E2", "E5", "E6"})
 """The flows whose steps this module performs."""
 _ANSWERERS: Final = 5
 """The people who answered the field of E6 before Greta: Nadia, Wilma, Oskar V., Hanna and Olga."""
@@ -41,10 +41,6 @@ _CORRECTION_WAIT: Final = (
     f"{PENDING} UC-16 flow V10: her review batch does not hold the Final life stage, and"
     " record_answer raises NotImplementedError for a field that no assignment of hers holds until"
     " the correction of a Final field of UC-18 exists (task AW4, #247)"
-)
-_CONSULT_WAIT: Final = (
-    f"{PENDING} UC-16 flow E9: consulting the sequence calls get_sequence_view (task Q-A12, #206)"
-    " and showing its answers calls open_field_answers (task A11, #159), which have no body yet"
 )
 
 
@@ -136,8 +132,6 @@ class CountSteps:  # pylint: disable=too-many-instance-attributes  # One scene o
             "Nadia, Oskar V. and Wilma, annotators, made the life stage of a sequence from station"
             " CAM16 Final as adult": self._life_stage_final,
             "Olga is another active expert": self._another_expert,
-            "Greta is a coordinator and an expert": self._greta_coordinator,
-            "Olga and Hanna are active experts": self._olga_and_hanna,
         }
         arranged = arrange.get(step.text) if step.flow in FLOWS else None
         if arranged is None:
@@ -247,15 +241,6 @@ class CountSteps:  # pylint: disable=too-many-instance-attributes  # One scene o
         olga = self._queue.scene.another_expert()
         self._name(olga, "Olga")
 
-    def _greta_coordinator(self) -> None:
-        queue = self._world.take_batch(2)
-        self._name(queue.scene.expert, "Greta")
-        self._world.world.people.give(queue.scene.expert, Role.EXPERT, Role.COORDINATOR)
-
-    def _olga_and_hanna(self) -> None:
-        for name in ("Olga", "Hanna"):
-            self._name(self._queue.scene.another_expert(), name)
-
     # --- When
 
     def when(self, step: Step) -> bool:
@@ -283,7 +268,6 @@ class CountSteps:  # pylint: disable=too-many-instance-attributes  # One scene o
                 self._hanna_deer
             ),
             "Hanna also answers the life stage, blind: juvenile": self._answer_the_life_stage,
-            "Greta consults a night sequence from CAM03": self._consult,
         }
         performed = act.get(step.text) if step.flow in FLOWS else None
         if performed is None:
@@ -373,9 +357,6 @@ class CountSteps:  # pylint: disable=too-many-instance-attributes  # One scene o
             self._answer(self._queue.scene.expert, juvenile, self.life_stage)
         except NotImplementedError:
             self._pend(_CORRECTION_WAIT)
-
-    def _consult(self) -> None:
-        self._pend(_CONSULT_WAIT)
 
     # --- Then
 

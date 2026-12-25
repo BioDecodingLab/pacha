@@ -78,6 +78,7 @@ from tests.acceptance.steps.scenario import PENDING, Step
 from tests.scenario_bindings.annotation import uc_02_changes, uc_02_offline, uc_02_recovery
 from tests.scenario_bindings.annotation.uc_02_changes import ChangeSteps
 from tests.scenario_bindings.annotation.uc_02_complete import SEQUENCES, CompleteSteps
+from tests.scenario_bindings.annotation.uc_02_doubts import DoubtSteps
 from tests.scenario_bindings.annotation.uc_02_following import FollowingSteps
 from tests.scenario_bindings.annotation.uc_02_guide import GuideSteps
 from tests.scenario_bindings.annotation.uc_02_offline import OfflineSteps
@@ -106,6 +107,7 @@ _MINE: Final = frozenset(
         "V1",
         "V2",
         "V3",
+        "V4",
         "V5",
         "V7",
         "V11",
@@ -182,6 +184,7 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
         recovery: The steps of E2, where the power goes off before she saves.
         experts: The experts on hand for the consensus rule; one is, whom no step names.
         ranks: The steps of V3, which answer a genus.
+        doubts: The steps of V4, where she flags a field and an expert replies.
     """
 
     world: PartitionWorld
@@ -208,6 +211,7 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
     complete: CompleteSteps = field(init=False)
     repair: RepairSteps = field(init=False)
     ranks: RankSteps = field(init=False)
+    doubts: DoubtSteps = field(init=False)
     recompute: RecomputeSteps = field(init=False)
     changes: ChangeSteps = field(init=False)
     offline: OfflineSteps = field(init=False)
@@ -223,6 +227,7 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
         self.stretch = StretchSteps(self)
         self.following = FollowingSteps(self)
         self.ranks = RankSteps(self, self.experts)
+        self.doubts = DoubtSteps(self)
         self.changes = ChangeSteps(self)
         self.offline = OfflineSteps(self, self.changes)
         self.recovery = RecoverySteps(self)
@@ -312,6 +317,7 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
             self.following,
             self.recompute,
             self.ranks,
+            self.doubts,
         )
         if any(part.given(step) for part in parts):
             return
@@ -574,6 +580,7 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
             self.recompute,
             self.recovery,
             self.ranks,
+            self.doubts,
         )
         if any(part.when(step) for part in parts):
             return
@@ -588,16 +595,16 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
                 self._answer_the_rest
             ),
             "the laptop connects at 12:00 and its answer arrives last": self._laptop_connects,
-            "Nora saves the answer": lambda _: self._save(),
+            "Nora saves the answer": lambda _: self.save(),
             "Nora sets the sequence aside": self._set_aside,
             "Nora reaches the end of the batch": self._reach_the_end,
             "Nora finishes the clip": self._finish_the_clip,
             'Nora answers "margay" and adds the comment "the tail looks long"': self._comment,
-            "Nora confirms the comment": lambda _: self._save(),
+            "Nora confirms the comment": lambda _: self.save(),
             "Nora boxes the three guans that Nora can follow": self._box_three,
             "Nora raises the count to 7 and saves": self._raise_count,
-            "Nora saves again": lambda _: self._save(second_look=True),
-            "Nora tries to save without the sex": lambda _: self._save(),
+            "Nora saves again": lambda _: self.save(second_look=True),
+            "Nora tries to save without the sex": lambda _: self.save(),
             'Nora answers the sex "No se ve", because the photos were taken at night, and saves': (
                 self._unseen_sex
             ),
@@ -664,7 +671,7 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
     def _unseen_sex(self, step: Step) -> None:
         del step
         self.draft[self._scene.track][self.fields["sex"]] = unseen(self.fields["sex"])
-        self._save()
+        self.save()
 
     def _sequence_answer(self, *, second_look: bool = False) -> SequenceAnswer:
         # The window counts the tracks of each species and sends that number as the count,
@@ -680,7 +687,12 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
             given[track] = tuple(sent.values())
         return scene.answer_tracks(given, comment=self.comment, second_look_confirmed=second_look)
 
-    def _save(self, *, second_look: bool = False) -> None:
+    def save(self, *, second_look: bool = False) -> None:
+        """Check and save what she answered on each track, as the screen does.
+
+        Args:
+            second_look: Whether she confirms the answer after PACHA asked her to look again.
+        """
         # The screen checks the answer, then saves it. An error blocks the save, and the save
         # refuses it too (UC-02 E8.1). A warning saves the answer and asks for a second look, and
         # saving again confirms the answer as it stands (UC-02 E5.1, D-305).
@@ -715,7 +727,7 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
     def _finish_the_clip(self, step: Step) -> None:
         del step
         self.draft = {track: self._species_on("Andean guan") for track in self._tracks()}
-        self._save()
+        self.save()
 
     def _comment(self, step: Step) -> None:
         species, comment = step.quoted
@@ -744,7 +756,7 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
         self.draft = {
             t: {**self._species_on("Andean guan"), scene.number: raised} for t in self._tracks()
         }
-        self._save()
+        self.save()
 
     # --- Then
 
@@ -773,6 +785,7 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
             self.recompute,
             self.recovery,
             self.ranks,
+            self.doubts,
         ):
             read = steps.then(step)
             if read is not None:

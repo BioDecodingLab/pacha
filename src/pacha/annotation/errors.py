@@ -97,7 +97,13 @@ class PersonAlreadyHoldsBatch(ContractError):
 
 
 class PersonHasNothingLeftInBatch(ContractError):
-    """A person named has a counted answer on every field still open in the batch (UC-07 E6)."""
+    """The batch asks no field that a person named could still answer.
+
+    She has a counted answer on every field still open in the batch (UC-07 E6), or she may not
+    answer the others. Those are Final fields that wait for an expert, and she is a specialist
+    (UC-16 V9), or fields whose answers she showed as a coordinator while another expert is active
+    (UC-16 E9).
+    """
 
 
 class TooManyPeopleForBatch(ContractError):
@@ -112,7 +118,11 @@ class NobodyCanTakeBatches(ContractError):
 
 
 class ReviewBatchNothingLeft(ContractError):
-    """The review batch holds nothing left to review, because its fields became Final (UC-07 E4)."""
+    """The review batch holds nothing left to review.
+
+    Its fields became Final and none of them waits for an expert, or their doubts left with answers
+    that a coordinator discarded (UC-07 E4, UC-06 V5).
+    """
 
 
 class AnswererLostRole(ContractError):

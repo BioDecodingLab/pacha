@@ -535,6 +535,26 @@ def test_an_expert_s_answer_after_the_draw_ends_the_wait_of_the_drawn_fields(
     assert _queue(scene) == _both_fields(scene, ReviewReason.RANDOM_CHECK, drawn_at, waiting=0)
 
 
+def test_a_specialist_s_answer_after_the_draw_ends_the_wait_as_an_expert_s_does(
+    scene: VoteScene,
+) -> None:
+    specialist = scene.annotator(AssignmentKind.REVIEW)
+    _set_shares(scene, random_check=1.0, blank_audit=0.0)
+    _answer(scene, _voters(scene, 3))
+    drawn_at = _last_final(scene)
+    _answer(scene, [specialist])
+
+    # An escalation gives her answers her own role, which this scene writes by hand (D-270).
+    with scene.world.by_hand() as rows:
+        rows.execute(
+            "UPDATE answer SET author_role = ? WHERE author_role = ?",
+            (Role.SPECIALIST.value, Role.EXPERT.value),
+        )
+    _draw_again(scene)
+
+    assert _queue(scene) == _both_fields(scene, ReviewReason.RANDOM_CHECK, drawn_at, waiting=0)
+
+
 @pytest.mark.parametrize(
     ("kind", "verdict"),
     [(AssignmentKind.ANNOTATION, Verdict.COUNTS), (AssignmentKind.REVIEW, Verdict.NOT_COUNTED)],

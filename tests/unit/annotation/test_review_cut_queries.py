@@ -487,6 +487,10 @@ def test_two_batches_that_share_a_sequence_merge_into_one_that_holds_every_doubt
     lock = scene.accept()
     batches = tuple(b.batch for b in scene.world.service.list_created_batches(ALMA, lock))
     scene.change("UPDATE field_of_a_sequence SET state = 'Final' WHERE id = ?", str(final))
+    # The rule ends the doubt of a field that it makes Final (D-731).
+    scene.change(
+        "UPDATE review_queue_entry SET waiting = 0 WHERE field_of_a_sequence = ?", str(final)
+    )
 
     (merged,) = _change_batches(scene, ChangeKind.MERGE, batches)
 
