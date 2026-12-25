@@ -94,6 +94,7 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.record_files import RecordSigner
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.role_grants import role_grant_at
+from pacha.shared_kernel.seen_versions import SeenVersions
 from pacha.shared_kernel.services import RecordOutbox, TrustedClock
 from pacha.synchronisation import domain, errors, guide
 from pacha.synchronisation.activity import PersonActivity
@@ -184,6 +185,8 @@ class Collaborators:
             that hold her person files (D-1038).
         waiting: This computer's records that have not arrived yet, in the outbox or in a sent
             file that waits for its stamps (D-1091).
+        people_read: The version of each person that each coordinator last saw, so that a change
+            over another coordinator's is refused (UC-36 E8).
     """
 
     storage: StorageProviderPort
@@ -197,6 +200,7 @@ class Collaborators:
     exchange: ExchangeRun
     activity: PersonActivity
     waiting: WaitingRecords
+    people_read: SeenVersions[PersonId, RecordVersion]
 
 
 # The kind of act that each type of record makes when it changes a person's access (UC-36 E12.2):
@@ -340,10 +344,6 @@ class Synchronisation:
         # The removals that the store did not answer, which a later founding carries out. The list
         # lives in memory, since UC-46 E4.1 says that PACHA records nothing on the computer.
         self._leftovers: list[_Leftover] = []
-        # The version of a person that each coordinator last read, so that update_person can tell
-        # that another coordinator changed her since (UC-36 E8). The core keeps it in memory,
-        # since a read that no change follows leaves nothing to record.
-        self._versions_read: dict[tuple[PersonId, PersonId], RecordVersion] = {}
         # Whether the last exchange found a file of this computer's key that it does not remember
         # sending. The refused call must leave the module's file as it was, so the core keeps the
         # refusal in memory until an exchange runs, and the first exchange after a start finds
@@ -399,15 +399,16 @@ class Synchronisation:
                 coordinator read (UC-36 E8).
         """
         target = self._find_person(person)
-        read_version = self._versions_read.get((coordinator, person))
+        read_version = self._collaborators.people_read.last_seen(coordinator, person)
         if read_version is not None and target.superseded_since(read_version):
             raise errors.PersonChangedMeanwhile(str(person))
+        before = target.version()
         files = self._find_person_files(person)
         maker = self._maker_of(coordinator)
         made = target.anonymise(maker=maker, author=coordinator)
         made.extend(file.destroy().record_of(maker, coordinator) for file in sorted(files))
         self._send(made)
-        self._note_read(coordinator, person)
+        self._note_change(coordinator, person, before, made)
 
     def change_display_name(self, person: PersonId, display_name: str) -> None:
         """Changes the display name of the person.
@@ -2838,7 +2839,7 @@ class Synchronisation:
             raise errors.OwnChangeNeedsAnotherCoordinator(str(person))
         if steps_down and not others:
             raise errors.LastActiveCoordinator(str(person))
-        read_version = self._versions_read.get((coordinator, person))
+        read_version = self._collaborators.people_read.last_seen(coordinator, person)
         if read_version is not None and target.superseded_since(read_version):
             raise errors.PersonChangedMeanwhile(str(person))
         if target.get_anonymised() and (
@@ -2848,12 +2849,12 @@ class Synchronisation:
         with self._own.transaction() as connection:
             keys = MembershipRows(connection).keys_of(coordinator)
         maker = RecordMaker(collaborators.clock, self._signer_of_this_computer(keys).key)
+        before = target.version()
         made = target.apply(changes, maker=maker, author=coordinator)
         if made:
             collaborators.outbox.append(*made)
             collaborators.bus.hand_on_waiting(made)
-        # She wrote what she sees now, so her next change to this person is not «meanwhile».
-        self._note_read(coordinator, person)
+        self._note_change(coordinator, person, before, made)
 
     def write_confidentiality_commitment(self, coordinator: PersonId, text: str) -> None:
         """Saves the text of the confidentiality commitment that each member accepts at sign-up.
@@ -2896,10 +2897,9 @@ class Synchronisation:
     def _note_read(self, coordinator: PersonId, person: PersonId) -> RecordVersion:
         """Remember the version of a person that a coordinator sees, and give it.
 
-        The task of ``get_person`` calls it when a coordinator opens a record, and ``update_person``
-        calls it after its own change, so that the next change compares with what she saw (UC-36
-        E8). The contract gives ``update_person`` no argument that carries the version, so the
-        service keeps it per coordinator and person.
+        ``get_person`` calls it when a coordinator opens a record, so that her next change compares
+        with what she saw (UC-36 E8). The contract gives ``update_person`` no argument that
+        carries the version, so the service notes it per coordinator and person.
 
         Args:
             coordinator: The coordinator who reads.
@@ -2909,8 +2909,31 @@ class Synchronisation:
             The version.
         """
         version = self._find_person(person).version()
-        self._versions_read[(coordinator, person)] = version
+        self._collaborators.people_read.note_read(coordinator, person, version)
         return version
+
+    def _note_change(
+        self, coordinator: PersonId, person: PersonId, before: RecordVersion, made: list[Record]
+    ) -> None:
+        """Remember the version of a person that a coordinator's own act wrote.
+
+        She wrote what she sees now, so her next change to this person is not «meanwhile». When
+        PACHA takes the act back, she stands again before the version she last read (UC-01 E6).
+
+        Args:
+            coordinator: The coordinator who made the act.
+            person: The person whom the act changed.
+            before: The version that the act replaced.
+            made: The records of the act; none when it changed nothing.
+        """
+        version = self._find_person(person).version()
+        read = self._collaborators.people_read
+        if made:
+            read.note_change(
+                coordinator, person, over=before, version=version, by=made[0].identifier
+            )
+        else:
+            read.note_read(coordinator, person, version)
 
     def _summarise(self, person: Person, at: dt.datetime) -> PersonListItem:
         """Give a person's line in a list, with the open load that Annotation's view counts.

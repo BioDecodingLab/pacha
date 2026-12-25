@@ -56,6 +56,7 @@ def models_wiring(parts: ComposedModule) -> Models:
         option_views=RunOptionViews.in_folder(parts.folder),
         job_kits=run_views,
         timings=unbuilt,
+        shown=parts.seen.settings,
     )
     # The lines look for owed work when PACHA opens, once records arrived and after each call, so
     # an imported card gets its run and a retry in the list is found (D-833, UC-50 V2).

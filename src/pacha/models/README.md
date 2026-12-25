@@ -51,9 +51,9 @@ Four more files answer the queries of the screens of inference runs:
 Another four files serve the choices of UC-26: `setting_rules.py` gives the
 comparison model in force and whether a model was ever current,
 `setting_rows.py` derives the rows from the standing changes, `job_settings.py`
-holds their records and what each expert was last shown, and `timings.py` times
-the models as background work. `setting_chains.py` in the shared kernel decides
-which change of a setting stands.
+holds their records, and `timings.py` times the models as background work. In
+the shared kernel, `setting_chains.py` decides which change of a setting stands,
+and `seen_versions.py` keeps what each expert was last shown.
 The worker itself lives in the package
 [`pacha_worker`](../../pacha_worker/README.md).
 

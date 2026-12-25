@@ -44,6 +44,10 @@ applied, until the record arrives. When such a line arrives not counted, the sub
 record to its handler, clears the derived rows and replays, so the author's computer shows what
 every other computer shows. A record that arrives counted only takes its line out.
 
+An act that needs the cloud store and never reached it leaves the outbox again (UC-01 E6). The
+subscriber then drops what the act's records gave in the same way, through ``take_back``. No other
+computer holds such a record and no history keeps it, so no handler of refusals hears it (D-370).
+
 Beside the checkpoint, the module's file keeps the declaration of the subscriber's reactions:
 the handler of each record type and the derived rows of each table. A later version of PACHA
 that adds or replaces a handler changes the declaration. At that version's first start, the
@@ -68,6 +72,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Final, Protocol, Self, runtime_checkable
 
+from pacha.shared_kernel.enumerations import StoreWrites
 from pacha.shared_kernel.files import ColumnValue, Module, quoted, to_column
 from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import RecordId
@@ -111,6 +116,11 @@ SUBSCRIBER_TABLES: Final = (CHECKPOINT_TABLE, REACTIONS_TABLE, WAITING_TABLE)
 """The names of those tables, in the same order."""
 _TABLES: Final = "SELECT name FROM sqlite_schema WHERE type = 'table'"
 _COLUMNS: Final = "SELECT name FROM pragma_table_info(?)"
+# A record that never left this computer counts nowhere, so its handler drops its rows as it drops
+# those of a refused record. The reason stays inside the handing, since nothing keeps the record.
+_TAKEN_BACK: Final = MappingProxyType(
+    {"verdict": Verdict.NOT_COUNTED, "reason": "it never reached the cloud store"}
+)
 _APPLIED_LINES: Final = "SELECT line FROM subscriber_waiting"
 _KEEP_LINE: Final = "INSERT OR IGNORE INTO subscriber_waiting (line) VALUES (?)"
 _FORGET_LINE: Final = "DELETE FROM subscriber_waiting WHERE line = ?"
@@ -413,6 +423,36 @@ class ActListener(Protocol):
         """
 
 
+@dataclass(frozen=True, slots=True)
+class NeverReached:
+    """Why an act never reached the cloud store, which the local API tells the person.
+
+    Attributes:
+        writes: What the store said of this computer's writes, such as Full (UC-10 E3); None when
+            the store did not answer (UC-01 E6).
+    """
+
+    writes: StoreWrites | None
+
+
+class SendListener(Protocol):
+    """Hears what became of the acts that need the cloud store, while an exchange decides it.
+
+    The local API listens, since it answers such an act only after its send (UC-01 E6). A listener
+    only takes note, as an ``ActListener`` does.
+    """
+
+    def acts_taken_back(self, records: Mapping[RecordId, NeverReached]) -> None:
+        """Take note that acts never reached the cloud store, so PACHA took them back.
+
+        Args:
+            records: Each record of those acts, with why it never reached the store.
+        """
+
+    def send_ended(self) -> None:
+        """Take note that PACHA keeps every act that it has not taken back by now."""
+
+
 class RecordHandler(Protocol):
     """One reaction of a module to one record type, which writes the module's own file.
 
@@ -659,8 +699,10 @@ class Subscriber:
     does not handle, so a restart reads none of them again.
 
     The module's file also keeps the line of each waiting record that a handler applied. The line
-    leaves when its record arrives and counts, or with the next replay. The line of a record that
-    the outbox took back never arrives, so it stays until that replay and changes nothing.
+    leaves when its record arrives and counts, or with the next replay. ``take_back`` replays at
+    once for an act that never reached the cloud store (UC-01 E6). The line of a cancelled import
+    never arrives either, but Media deletes that import's rows itself, so the line stays until the
+    next replay and changes nothing (UC-14 V15).
 
     The module's file also keeps the declaration of the subscriber's reactions. When a start
     finds another declaration kept, the subscriber clears the derived rows and the checkpoint,
@@ -842,6 +884,33 @@ class Subscriber:
             self._saved = unsaved
         self._take(waiting.waiting())
         self._drop_rows_no_record_gives(waiting)
+
+    def take_back(
+        self, records: Sequence[WaitingRecord], arrived: ArrivedRecords, waiting: WaitingRecords
+    ) -> None:
+        """Drop what records that the outbox took back gave, then handle every other one again.
+
+        The records never left this computer, so no history holds them. Their handlers hear a
+        record that does not count and that has no arrival key, which no notice names (D-370). A
+        subscriber that applied none of them does nothing, so a second call changes nothing.
+
+        Args:
+            records: The records taken back, each with the fingerprint of its stored line.
+            arrived: The records that arrived on this computer.
+            waiting: The records of this computer that still wait.
+        """
+        with self._file.transaction() as connection:
+            applied = {str(line) for (line,) in connection.execute(_APPLIED_LINES)}
+            gone = [item for item in records if item.fingerprint in applied]
+            if not gone:
+                return
+            for item in gone:
+                # The handler hears it before the clearing, for the reason that _start_over gives.
+                # Only the handler of the record's type notes a line, so the type has one here.
+                deliver = self._handlers[item.record.type]
+                deliver(item.record.model_copy(update=_TAKEN_BACK), None, item.fingerprint)
+            self._clear(connection, {})
+        self.catch_up(arrived, waiting)
 
     def _start_over(self, in_vain: Iterable[Arrival]) -> None:
         # The clearing leaves the rows that no record gives. A handler may have written one from
@@ -1029,6 +1098,7 @@ class RecordBus:
         self._waiting = waiting
         self._subscribers: list[Subscriber] = []
         self._listeners: list[ActListener] = []
+        self._send_listeners: list[SendListener] = []
         self._thread = threading.get_ident()
         self._busy = False
 
@@ -1059,6 +1129,18 @@ class RecordBus:
         """
         with self._handing():
             self._listeners.append(listener)
+
+    def listen_to_sends(self, listener: SendListener) -> None:
+        """Tell the listener whenever an exchange decided what became of the acts it had to send.
+
+        Args:
+            listener: What takes note of each decision.
+
+        Raises:
+            RuntimeError: When a thread other than the bus's own calls.
+        """
+        with self._handing():
+            self._send_listeners.append(listener)
 
     def hand_on_waiting(self, records: Iterable[Record]) -> None:
         """Hand records that just joined the outbox to the subscribers of their types.
@@ -1097,6 +1179,46 @@ class RecordBus:
                 lambda subscriber: subscriber.catch_up(self._arrived, self._waiting),
                 list(self._subscribers),
             )
+
+    def take_back(self, records: Sequence[WaitingRecord]) -> None:
+        """Let every subscriber drop what records gave that the outbox took back.
+
+        Args:
+            records: The records taken back, in the order they were made.
+
+        Raises:
+            ExceptionGroup: When a subscriber failed; the others dropped their rows, and a second
+                call finishes the rest.
+            RuntimeError: When a thread other than the bus's own calls.
+        """
+        with self._handing():
+            self._each(
+                lambda subscriber: subscriber.take_back(records, self._arrived, self._waiting),
+                list(self._subscribers),
+            )
+
+    def tell_taken_back(self, records: Mapping[RecordId, NeverReached]) -> None:
+        """Tell every listener of sends that acts never reached the cloud store.
+
+        Args:
+            records: The records of those acts, each with why.
+
+        Raises:
+            RuntimeError: When a thread other than the bus's own calls.
+        """
+        with self._handing():
+            for listener in self._send_listeners:
+                listener.acts_taken_back(records)
+
+    def end_send(self) -> None:
+        """Tell every listener of sends that the exchange keeps the acts not taken back by now.
+
+        Raises:
+            RuntimeError: When a thread other than the bus's own calls.
+        """
+        with self._handing():
+            for listener in self._send_listeners:
+                listener.send_ended()
 
     @contextmanager
     def _handing(self) -> Iterator[None]:

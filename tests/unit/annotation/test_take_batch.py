@@ -25,6 +25,7 @@ from pacha.shared_kernel.enumerations import (
 from pacha.shared_kernel.files import database_digest
 from pacha.shared_kernel.identifiers import BatchId, PartitionLockId, PersonId, SequenceId
 from pacha.shared_kernel.records import new_record_id
+from pacha.shared_kernel.seen_versions import SeenVersions
 from tests.support.annotation import KEY, PartitionWorld, station_scope
 from tests.support.take import Offer, Scene
 
@@ -576,6 +577,7 @@ def test_a_take_names_the_outside_part_that_no_adapter_serves_yet(
         reads=world.reads,
         heartbeats=world.heartbeats,
         work=world.work,
+        fields_read=SeenVersions.following(world.bus),
         people=None if missing == "people" else world.people,
         media=None if missing == "media" else world.media,
         store=None if missing == "store" else world.store,

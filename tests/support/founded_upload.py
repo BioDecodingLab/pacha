@@ -19,6 +19,7 @@ from pacha.shared_kernel.bus import RecordBus
 from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.identifiers import PersonId
 from pacha.shared_kernel.records import Record
+from pacha.shared_kernel.seen_versions import SeenVersions
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
 from pacha.shared_kernel.work import WorkApart
 from pacha.synchronisation.adapters.notaries import NotaryList
@@ -187,6 +188,7 @@ def founded_uploader[S: FakeCloudStore](  # noqa: PLR0913  # pylint: disable=too
                 exchange=FoundedExchange(parts),
                 activity=FakeActivity(),
                 waiting=ThisComputersWaiting(own, outbox, folders),
+                people_read=SeenVersions.following(bus),
             ),
         )
         service.found_organisation(access(), PLACE, DETAILS)

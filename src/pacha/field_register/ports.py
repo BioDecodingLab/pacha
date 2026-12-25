@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from pacha.field_register.domain import Entry
+from pacha.field_register.reads import EditedObject
 from pacha.field_register.rules import FAR_FROM_OTHER_DEPLOYMENTS_KM
 from pacha.shared_kernel.dtos import (
     FormQuestion,
@@ -25,10 +26,12 @@ from pacha.shared_kernel.identifiers import (
     EpicollectEntryId,
     OrganisationId,
     PersonId,
+    RecordId,
     StationId,
     SurveyId,
 )
 from pacha.shared_kernel.records import Record
+from pacha.shared_kernel.seen_versions import SeenVersions
 from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.values import CameraNames, Interval
 
@@ -507,6 +510,8 @@ class RegisterPorts:
         secrets: This computer's secure store, which keeps the client secret (D-677).
         coordinators_folder: The coordinators' folder, which keeps the client secret and the
             values of an import that only coordinators read (D-354, D-874).
+        reads: The record of each object that each person last read or changed, which the
+            refusals of UC-12 E5, UC-13 E7 and UC-35 E5 compare with the object's current one.
         far_from_others_km: The distance past which a new station's coordinates need the
             coordinator's confirmation (UC-13 E4).
     """
@@ -525,4 +530,5 @@ class RegisterPorts:
     epicollect: EpicollectPort
     secrets: SecretStore
     coordinators_folder: CoordinatorsFolder
+    reads: SeenVersions[EditedObject, RecordId | None]
     far_from_others_km: float = FAR_FROM_OTHER_DEPLOYMENTS_KM

@@ -76,6 +76,7 @@ from pacha.local_api.shell_releases import UNBUILT, releases_while
 from pacha.local_api.started_bin import erase_due, started_bin
 from pacha.local_api.synchronisation_in_force import SynchronisationInForce
 from pacha.local_api.synchronisation_parts import synchronisation_wiring
+from pacha.local_api.version_notes import VersionNotes
 from pacha.media.adapters import ADAPTERS as MEDIA_ADAPTERS
 from pacha.media.records import COORDINATOR_RECORD_TYPES as MEDIA_COORDINATOR_TYPES
 from pacha.media.subscriber import MediaSubscriber
@@ -123,6 +124,7 @@ from pacha.synchronisation.role_matrix import ROLE_MATRIX
 from pacha.synchronisation.schedule import UrgentActs
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
 from pacha.synchronisation.tables import open_own_file as open_synchronisation_file
+from pacha.synchronisation.unsent_acts import ActSends, drop_lines_taken_back
 
 if TYPE_CHECKING:
     from pacha.annotation.service import Annotation
@@ -373,6 +375,7 @@ class _Shared:  # pylint: disable=too-many-instance-attributes  # One field per 
     releases: Releases
     lines: ModelLines
     apart: ThreadsApart
+    seen: VersionNotes
 
     def services(self, key: KeyRead) -> "Composed":
         """Make each module's service with what the core read of this computer's key.
@@ -415,6 +418,7 @@ class _Shared:  # pylint: disable=too-many-instance-attributes  # One field per 
                     ShellStoreNotices(self.files[Module.DESKTOP_SHELL], signed.ports.clock),
                     self.lines,
                     starts,
+                    self.seen,
                 )
             )
         return Composed(key, MappingProxyType(made), starts.made())
@@ -562,6 +566,9 @@ class Core:  # pylint: disable=too-many-instance-attributes  # One per part that
             SynchronisationInForce(self._services_in_force), shared
         )
         """The exchanges that the clock, an urgent act and the closing start (D-565)."""
+        self.sends: Final = ActSends(shared.outbox, self.exchanges.send_now)
+        """The send that an act which needs the cloud store waits for (UC-01 E6)."""
+        shared.bus.listen_to_sends(self.sends)
         self._updates: Final = UpdateLook(shared.signed.ports.clock)
         self.lines: Final = shared.lines
         """The models worker and its three lines, which outlive each composition (D-1114)."""
@@ -660,6 +667,7 @@ class Core:  # pylint: disable=too-many-instance-attributes  # One per part that
                     )
                 ),
                 apart,
+                VersionNotes.following(bus),
             )
             # The threads of long work stop before the files close, since their steps write them,
             # and the conclusions of work that changed something outside PACHA's files run
@@ -674,6 +682,9 @@ class Core:  # pylint: disable=too-many-instance-attributes  # One per part that
             # arrived. The judgement therefore comes before the catch-up (D-370, D-577).
             ActJudgement.of_membership(files[Module.SYNCHRONISATION]).judge()
             bus.catch_up()
+            # A cut may have stopped PACHA after the outbox took an act back and before a module
+            # dropped the act's rows (UC-01 E6, D-577).
+            drop_lines_taken_back(outbox, bus)
             # The reminder follows the catch-up, whose replay would clear it, since no record
             # carries it (C52 of D-1079).
             if reminder is not None:
@@ -702,7 +713,8 @@ class Core:  # pylint: disable=too-many-instance-attributes  # One per part that
         actor = cast("PersonId | None", arguments.get(operation.actor or ""))
         self._enforcement.admit(operation.name, actor, arguments)
         erase_due(self._recycle_bin)
-        return operation.method(services[operation.module], **arguments)
+        with self.sends.act_of(operation.name, arguments):
+            return operation.method(services[operation.module], **arguments)
 
     def hand_back_overdue_assignments(self) -> None:
         """Hand back each assignment whose time limit has passed, at the trusted time.

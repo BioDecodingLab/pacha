@@ -5,6 +5,7 @@ the one thread of the core (D-1056, D-565).
 """
 
 import asyncio
+import contextlib
 import dataclasses
 import datetime as dt
 import functools
@@ -18,9 +19,15 @@ import pytest
 
 from pacha.local_api import core_thread
 from pacha.local_api.core_thread import CoreThread, ThreadsApart
+from pacha.local_api.enforcement import CloudNeeded
+from pacha.shared_kernel.bus import NeverReached
+from pacha.shared_kernel.enumerations import StoreWrites
 from pacha.shared_kernel.work import ThreadApart
+from pacha.synchronisation.ports import CloudStoreUnreachableError
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from pacha.local_api.core import Core
     from pacha.local_api.operations import Operation, OperationInput
 
@@ -77,11 +84,44 @@ class _Exchanges:
         return True
 
 
+class _Sends:
+    """Fakes the send that an act which needs the cloud store waits for."""
+
+    def __init__(self, jobs: list[str]) -> None:
+        self.jobs = jobs
+        # Whether the last call saved an act that owes its send, or the failure of that look.
+        self.owes: bool | sqlite3.Error = False
+        # Why the exchange took the act back; None keeps the act.
+        self.taken_back: NeverReached | None = None
+        self.receiving: threading.Event | None = None
+        # Whether the exchange stops before it says what became of the act.
+        self.stops = False
+
+    @property
+    def owed(self) -> bool:
+        if isinstance(self.owes, sqlite3.Error):
+            raise self.owes
+        return self.owes
+
+    def send(self, decided: "Callable[[NeverReached | None], None]") -> bool:
+        self.owes = False
+        self.jobs.append("send")
+        if self.stops:
+            message = "the module's file refused the exchange"
+            raise sqlite3.OperationalError(message)
+        decided(self.taken_back)
+        if self.receiving is not None and not self.receiving.wait(timeout=30):
+            self.jobs.append("received before the answer")
+        self.jobs.append("receive")
+        return True
+
+
 # pylint: disable-next=too-many-instance-attributes  # Each test arranges a switch or reads a note.
 class _Core:
     def __init__(self) -> None:
         self.jobs: list[str] = []
         self.exchanges = _Exchanges(self.jobs)
+        self.sends = _Sends(self.jobs)
         self.subscriber_fails = False
         self.hand_back_fails = False
         self.start_fails = False
@@ -179,8 +219,13 @@ class _Named:
 
 
 def _call(thread: CoreThread, operation: str = "take_batch") -> object:
+    # A thread that never answers fails the test instead of hanging it.
+    return asyncio.run(asyncio.wait_for(_run(thread, operation), timeout=30))
+
+
+async def _run(thread: CoreThread, operation: str = "take_batch") -> object:
     named = cast("Operation", _Named(operation))
-    return asyncio.run(thread.run(named, cast("OperationInput", None)))
+    return await thread.run(named, cast("OperationInput", None))
 
 
 def _pool(threads: list[str]) -> set[str]:
@@ -221,6 +266,89 @@ def test_a_call_whose_subscriber_failed_still_runs_the_exchange_of_its_act() -> 
         thread.tick()
 
     assert core.jobs == ["call", "after_act", "tick", "hand_back", "start", "closing", "close"]
+
+
+def test_an_act_that_never_reached_the_store_raises_that_the_store_does_not_answer() -> None:
+    # The local API answers 503 to this error, in the words of UC-01 E6.
+    core = _Core()
+    core.owes_exchange = False
+    core.sends.owes, core.sends.taken_back = True, NeverReached(writes=None)
+    with _opened(core) as thread, pytest.raises(CloudStoreUnreachableError, match="take_batch"):
+        _call(thread)
+
+    assert core.arrivals == [["call", "send", "receive"]]
+
+
+def test_an_act_that_the_store_did_not_take_raises_what_the_enforcement_point_raises() -> None:
+    # The local API answers 507 to this error and names the store's state (UC-10 E3.1).
+    core = _Core()
+    core.sends.owes, core.sends.taken_back = True, NeverReached(StoreWrites.RESERVE_ONLY)
+    with _opened(core) as thread, pytest.raises(CloudNeeded, match="take_batch") as raised:
+        _call(thread)
+
+    assert raised.value.writes is StoreWrites.RESERVE_ONLY
+
+
+def test_an_act_answers_once_its_send_ended_and_before_its_exchange_receives() -> None:
+    # An act waits for its own confirmation, never for the files of the others (UC-10).
+    core = _Core()
+    core.sends.owes = True
+    core.sends.receiving = threading.Event()
+    with _opened(core) as thread:
+        answer = _call(thread)
+        sent = list(core.jobs)
+        core.sends.receiving.set()
+
+    assert answer == "saved"
+    assert sent == ["call", "send"]
+    # The send carried what an urgent act of the same call would have sent.
+    assert core.jobs == ["call", "send", "receive", "closing", "close"]
+
+
+def test_an_act_whose_subscriber_failed_keeps_that_failure_when_pacha_takes_it_back() -> None:
+    core = _Core()
+    core.subscriber_fails = True
+    core.sends.owes, core.sends.taken_back = True, NeverReached(writes=None)
+    with _opened(core) as thread, pytest.raises(ExceptionGroup):
+        _call(thread)
+
+    assert core.jobs[:2] == ["call", "send"]
+
+
+@pytest.mark.parametrize("look_fails", [True, False], ids=["the look", "the exchange"])
+def test_a_failure_behind_an_act_leaves_its_answer_as_it_was(*, look_fails: bool) -> None:
+    # The act's records are saved, so its caller hears of the act and never of the exchange.
+    core = _Core()
+    core.owes_exchange = False
+    core.sends.stops = True
+    core.sends.owes = (
+        sqlite3.OperationalError("the outbox refused the look") if look_fails else True
+    )
+    with _opened(core) as thread:
+        answer = _call(thread)
+
+    assert answer == "saved"
+    assert not core.arrivals
+
+
+def test_a_call_whose_caller_left_before_it_began_saves_nothing() -> None:
+    async def call_and_leave() -> None:
+        call = asyncio.create_task(_run(thread))
+        # The task needs one turn to put its call in the thread's queue.
+        await asyncio.sleep(0)
+        call.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await call
+
+    core = _Core()
+    core.exchanges.answered = threading.Event()
+    with _opened(core) as thread:
+        _call(thread)
+        # The first call's exchange holds the thread, so the second call still waits its turn.
+        asyncio.run(call_and_leave())
+        core.exchanges.answered.set()
+
+    assert core.jobs == ["call", "after_act", "closing", "close"]
 
 
 def test_a_failing_automatic_exchange_leaves_a_log_line_and_the_thread_runs_the_next_job(

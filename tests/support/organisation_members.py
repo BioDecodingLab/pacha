@@ -21,10 +21,11 @@ from tests.support.running_cores import Computer, Computers
 ORGANISATION_NAME: Final = "Ridge Trust"
 """The invented organisation that the founder's computer founds."""
 
-NOTARY_LISTINGS: Final = 20
+NOTARY_LISTINGS: Final = 40
 """How often a test lists each notary for ``playing``.
 
-A core rests a listed notary for 15 s after it asks it, and a journey sends files faster.
+A core rests a listed notary for 15 s after it asks it. A journey sends files faster, because each
+act that needs the cloud store goes up in a file of its own (UC-01 E6).
 """
 
 

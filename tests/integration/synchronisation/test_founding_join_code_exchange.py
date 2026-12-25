@@ -39,6 +39,7 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.records import decode_record, encode_record
+from pacha.shared_kernel.seen_versions import SeenVersions
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
 from pacha.synchronisation import records
 from pacha.synchronisation.adapters.notaries import NotaryList
@@ -163,6 +164,7 @@ def _founder_computer(
             exchange=FoundedExchange(parts),
             activity=FakeActivity(),
             waiting=waiting,
+            people_read=SeenVersions.following(bus),
         )
         yield _Founder(own, secrets, Synchronisation(own, collaborators))
 
@@ -184,6 +186,7 @@ def _join_code_of(computer: Computer, world: World, member: PersonId, secret: st
         exchange=computer.exchange,
         activity=FakeActivity(),
         waiting=computer.waiting_records,
+        people_read=SeenVersions.following(computer.bus),
     )
     return Synchronisation(computer.own, collaborators).get_join_code(member)
 

@@ -187,6 +187,20 @@ class AutomaticExchanges:
             return False
         return self._run(SynchronisationTrigger.URGENT_ACT, SynchronisationScope.RECORDS_ONLY)
 
+    def send_now(self) -> bool:
+        """Run the exchange of an act that needs the cloud store, which no table must name urgent.
+
+        The exchange sends everything that waits, so an urgent act owes none after it (D-583).
+
+        Returns:
+            True when an exchange ran.
+
+        Raises:
+            KeyFilesNotRemembered: As ``tick`` does.
+        """
+        self._urgent.take()
+        return self._run(SynchronisationTrigger.URGENT_ACT, SynchronisationScope.RECORDS_ONLY)
+
     def closing(self) -> bool:
         """Run the last exchange before the core stops (D-565).
 

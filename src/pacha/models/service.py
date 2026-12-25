@@ -75,7 +75,6 @@ from pacha.models.job_settings import (
     ChoiceNoticeBody,
     ComparisonModelBody,
     CurrentModelBody,
-    ShownSettings,
     ThresholdBody,
 )
 from pacha.models.ports import ModelsPorts, ScopedSequences
@@ -363,8 +362,7 @@ class Models:
         self._run_plans = RunPlans(runs, ports.plan_views, ports.scopes, ports.room)
         self._run_options = RunOptions(ports.option_views)
         self._settings = SettingReads(own)
-        # What each expert was last shown, so a change that another one made is refused (CE-5).
-        self._shown = ShownSettings()
+        self._shown = ports.shown
         self._ports = ports
 
     def _record(
@@ -426,10 +424,10 @@ class Models:
     def _show_settings(self, expert: PersonId, job: ObservationFieldId) -> None:
         """Keep what the expert sees on opening the choice of a job (UC-26 main.1)."""
         choice = self._settings.choice_of(job)
-        self._shown.show(expert, SettingKind.CURRENT_MODEL, job, choice.current)
-        self._shown.show(expert, SettingKind.COMPARISON_MODEL, job, choice.comparison)
+        self._shown.note_read(expert, (SettingKind.CURRENT_MODEL, job), choice.current)
+        self._shown.note_read(expert, (SettingKind.COMPARISON_MODEL, job), choice.comparison)
         for detector, threshold in self._settings.detector_thresholds().items():
-            self._shown.show(expert, SettingKind.DETECTION_THRESHOLD, detector, threshold)
+            self._shown.note_read(expert, (SettingKind.DETECTION_THRESHOLD, detector), threshold)
 
     def _require_evaluated_boxes(self, job: ObservationFieldId, detector: ModelId) -> None:
         """Refuse a new detector whose boxes the current species model was never evaluated on.
@@ -5140,23 +5138,27 @@ class Models:
         species = self._ports.values.species_field()
         choice = self._settings.choice_of(species)
         current, comparison = choice.current, choice.comparison
-        if self._shown.moved(expert, SettingKind.COMPARISON_MODEL, species, comparison):
-            self._shown.show(expert, SettingKind.COMPARISON_MODEL, species, comparison)
+        setting = (SettingKind.COMPARISON_MODEL, species)
+        if self._shown.changed_since(expert, setting, comparison):
+            self._shown.note_read(expert, setting, comparison)
             message = f"the comparison model of {species} changed since {expert} saw it"
             raise ComparisonSettingChanged(message)
         if comparison_model is not None:
             self._require_comparable(self._store.facts(comparison_model), species, current)
-        if comparison_model != comparison:
-            body = ComparisonModelBody(job=species, comparison_model=comparison_model)
-            self._ports.outbox.append(
-                self._record(
-                    expert,
-                    RecordType.COMPARISON_MODEL,
-                    body.model_dump(mode="json"),
-                    self._settings.comparison_head(species),
-                )
-            )
-        self._shown.show(expert, SettingKind.COMPARISON_MODEL, species, comparison_model)
+        if comparison_model == comparison:
+            self._shown.note_read(expert, setting, comparison)
+            return
+        body = ComparisonModelBody(job=species, comparison_model=comparison_model)
+        change = self._record(
+            expert,
+            RecordType.COMPARISON_MODEL,
+            body.model_dump(mode="json"),
+            self._settings.comparison_head(species),
+        )
+        self._ports.outbox.append(change)
+        self._shown.note_change(
+            expert, setting, over=comparison, version=comparison_model, by=change.identifier
+        )
 
     def set_current_model(
         self, expert: PersonId, job: ObservationFieldId, model: ModelId, *, warning_confirmed: bool
@@ -5207,32 +5209,40 @@ class Models:
         facts = self._store.facts(model)
         choice = self._settings.choice_of(job)
         current = choice.current
-        if self._shown.moved(expert, SettingKind.CURRENT_MODEL, job, current):
-            self._shown.show(expert, SettingKind.CURRENT_MODEL, job, current)
+        setting = (SettingKind.CURRENT_MODEL, job)
+        if self._shown.changed_since(expert, setting, current):
+            self._shown.note_read(expert, setting, current)
             message = f"the current model of {job} changed since {expert} saw it"
             raise CurrentModelChanged(message)
-        if current != model:
-            self._require_job_of(facts, job)
-            if not _usable(facts):
-                message = f"model {model} is {facts.state} and may not be put in use"
-                raise ModelNotUsable(message)
-            if facts.detector:
-                self._require_evaluated_boxes(job, model)
-                self._require_threshold(facts)
-            body = CurrentModelBody(job=job, current_model=model)
-            self._ports.outbox.append(
-                self._record(
-                    expert,
-                    RecordType.CURRENT_MODEL,
-                    body.model_dump(mode="json"),
-                    self._settings.current_head(job),
-                )
+        if current == model:
+            self._shown.note_read(expert, setting, current)
+            return
+        self._require_job_of(facts, job)
+        if not _usable(facts):
+            message = f"model {model} is {facts.state} and may not be put in use"
+            raise ModelNotUsable(message)
+        if facts.detector:
+            self._require_evaluated_boxes(job, model)
+            self._require_threshold(facts)
+        body = CurrentModelBody(job=job, current_model=model)
+        change = self._record(
+            expert,
+            RecordType.CURRENT_MODEL,
+            body.model_dump(mode="json"),
+            self._settings.current_head(job),
+        )
+        self._ports.outbox.append(change)
+        self._shown.note_change(expert, setting, over=current, version=model, by=change.identifier)
+        if choice.comparison == model:
+            # The expert's own choice empties the slot that held the model (UC-26 V2.5), so
+            # the next comparison counts from an empty slot.
+            self._shown.note_change(
+                expert,
+                (SettingKind.COMPARISON_MODEL, job),
+                over=model,
+                version=None,
+                by=change.identifier,
             )
-            if choice.comparison == model:
-                # The expert's own choice empties the slot that held the model (UC-26 V2.5), so
-                # the next comparison counts from an empty slot.
-                self._shown.show(expert, SettingKind.COMPARISON_MODEL, job, None)
-        self._shown.show(expert, SettingKind.CURRENT_MODEL, job, model)
 
     def set_detection_threshold(
         self, expert: PersonId, detector: DetectorId, detection_threshold: float
@@ -5268,23 +5278,25 @@ class Models:
         """
         self._require_detector(detector)
         stored = self._store.facts(ModelId(detector)).detection_threshold
-        if self._shown.moved(expert, SettingKind.DETECTION_THRESHOLD, detector, stored):
-            self._shown.show(expert, SettingKind.DETECTION_THRESHOLD, detector, stored)
+        setting = (SettingKind.DETECTION_THRESHOLD, detector)
+        if self._shown.changed_since(expert, setting, stored):
+            self._shown.note_read(expert, setting, stored)
             message = f"the threshold of {detector} changed since {expert} saw it"
             raise DetectionThresholdChanged(message)
         _require_kept_score(detection_threshold)
         # The record is written even for an unchanged value, since it names who confirmed it and
         # when (D-965).
         body = ThresholdBody(detector=detector, detection_threshold=detection_threshold)
-        self._ports.outbox.append(
-            self._record(
-                expert,
-                RecordType.DETECTOR_THRESHOLD,
-                body.model_dump(mode="json"),
-                self._settings.threshold_head(detector),
-            )
+        change = self._record(
+            expert,
+            RecordType.DETECTOR_THRESHOLD,
+            body.model_dump(mode="json"),
+            self._settings.threshold_head(detector),
         )
-        self._shown.show(expert, SettingKind.DETECTION_THRESHOLD, detector, detection_threshold)
+        self._ports.outbox.append(change)
+        self._shown.note_change(
+            expert, setting, over=stored, version=detection_threshold, by=change.identifier
+        )
 
     def set_species_minimums(self, expert: PersonId, minimums: set[SpeciesMinimum]) -> None:
         """Raises the minimum of test tracks that the F1 drop needs to judge a category.

@@ -11,24 +11,22 @@ more times, every computer holds the same records with the same verdicts in the 
 nothing is lost and nothing counts twice (D-585, level 1; UC-10 E9, E13 to E18).
 """
 
-import hashlib
 import tempfile
 from contextlib import ExitStack
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from hypothesis import settings
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, invariant, precondition, rule
 
 from pacha.shared_kernel.enumerations import Role, SynchronisationScope, SynchronisationTrigger
-from pacha.shared_kernel.record_files import Ed25519Signer
 from pacha.synchronisation.act_check import MembershipCheck
 from pacha.synchronisation.exchange_store import FileState
 from pacha.synchronisation.file_parts import with_stamps
 from pacha.synchronisation.ports import CloudStoreFullError
 from tests.support.clock_episodes import SetClockError
+from tests.support.exchange_history import TRIGGERS, signer_of
 from tests.support.exchange_world import (
     SHARED,
     Computer,
@@ -43,11 +41,6 @@ if TYPE_CHECKING:
     from pacha.shared_kernel.identifiers import RecordId
 
 NAMES = ("iker", "nadia", "olga")
-TRIGGERS = [
-    SynchronisationTrigger.REQUEST,
-    SynchronisationTrigger.CLOCK,
-    SynchronisationTrigger.URGENT_ACT,
-]
 # A file that waited for its stamps needs one exchange to queue them, one to carry them and one for
 # every other computer to receive them. The notary list asks each notary once in 15 seconds, so an
 # exchange queues the stamps of one file, and a history of many such files needs many rounds.
@@ -59,16 +52,6 @@ FOUNDER = NAMES[0]
 # files' sizes vary with the random keys, and Hypothesis replays a draw only under equal bounds.
 PLACES = st.integers(min_value=0, max_value=1_000_000)
 ALTERED = "shared/records/altered-"
-
-
-def _signer_of(name: str) -> Ed25519Signer:
-    """Give a computer the same key in every example.
-
-    A file's name carries its key (D-582), and the rules pick files in the order of their names,
-    so Hypothesis replays an example only when each computer keeps its key.
-    """
-    seed = hashlib.sha256(name.encode()).digest()
-    return Ed25519Signer(Ed25519PrivateKey.from_private_bytes(seed))
 
 
 class ExchangeHistory(RuleBasedStateMachine):  # pylint: disable=too-many-instance-attributes  # Each kind of fault keeps what it did.
@@ -90,7 +73,7 @@ class ExchangeHistory(RuleBasedStateMachine):  # pylint: disable=too-many-instan
             name: self._world.computer(
                 name,
                 author=person_of(name),
-                signer=_signer_of(name),
+                signer=signer_of(name),
                 coordinators=coordinators,
                 clock_error=SetClockError() if name == FOUNDER else None,
             )

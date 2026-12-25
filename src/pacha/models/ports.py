@@ -3,6 +3,8 @@
 A test plugs a fake in behind each protocol, and an adapter serves it in PACHA (C12 of D-1066).
 """
 
+# pylint: disable=too-many-lines  # One protocol for each outside service keeps the ports in one file (C12 of D-1066).
+
 import datetime as dt
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
@@ -11,6 +13,7 @@ from typing import Protocol
 
 from pacha.models.datasets import DatasetSettings, ScopeContent
 from pacha.models.domain import Evaluation, InferenceRun, JobSheet, RunSettings, TrainingRun
+from pacha.models.job_settings import Setting, SettingShown
 from pacha.models.run_fields import RunFields
 from pacha.models.run_options import OptionViews
 from pacha.models.runs import RunOrder
@@ -49,6 +52,7 @@ from pacha.shared_kernel.identifiers import (
     TrainingRunId,
 )
 from pacha.shared_kernel.records import Record
+from pacha.shared_kernel.seen_versions import SeenVersions
 from pacha.shared_kernel.services import TrustedClock
 
 
@@ -974,6 +978,8 @@ class ModelsPorts:
         option_views: The cards, deployments, batches and fields that a person picks from.
         job_kits: The job kits of the runs sent to an HPC.
         timings: The timings of models on this computer (time_models).
+        shown: The value of each setting that each expert last saw, so that PACHA refuses a change
+            over one that another expert made (UC-26 E2, E6).
     """
 
     outbox: Outbox
@@ -998,3 +1004,4 @@ class ModelsPorts:
     option_views: OptionViews
     job_kits: JobKitReader
     timings: TimingLine
+    shown: SeenVersions[Setting, SettingShown]

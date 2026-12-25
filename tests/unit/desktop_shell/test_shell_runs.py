@@ -95,6 +95,32 @@ def test_a_waiting_record_that_does_not_count_on_arrival_leaves_no_task(tmp_path
         assert runs.rows("progress_record") == []
 
 
+def test_a_run_whose_waiting_record_is_taken_back_leaves_the_list(tmp_path: Path) -> None:
+    record = run_record("TrainingRun", "Running", 1)
+    with run_shell(tmp_path, installed=True) as runs:
+        runs.make(record)
+
+        runs.take_back(record)
+
+        # No file holds the record, so nothing runs that the list could follow (UC-01 E6, D-370).
+        assert _shown(runs) is None
+        assert runs.rows("run_record") == []
+        assert runs.rows("progress_record") == []
+
+
+def test_a_run_whose_removal_is_taken_back_returns_to_the_list(tmp_path: Path) -> None:
+    removal = withdrawal(2)
+    with run_shell(tmp_path, installed=True) as runs:
+        runs.land(run_record("TrainingRun", "Queued", 1), 1)
+        runs.make(removal)
+        while_it_waited = _shown(runs)
+
+        runs.take_back(removal)
+
+        assert while_it_waited is None
+        assert _listed(runs).state is TaskState.QUEUED
+
+
 def test_a_run_of_another_computer_lists_nothing_here(tmp_path: Path) -> None:
     with run_shell(tmp_path) as runs:
         runs.land(run_record("TrainingRun", "Running", 1, key=ELSEWHERE), 5)

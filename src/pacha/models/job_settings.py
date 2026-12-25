@@ -1,4 +1,4 @@
-"""The records of the settings an expert changes, and what PACHA last showed each expert (UC-26).
+"""The records of the settings that an expert changes, and the settings that she sees (UC-26).
 
 set_current_model, set_comparison_model and set_detection_threshold each write one record of a
 change, and post_choice_notice writes the notice that the expert is choosing. A handler keeps the
@@ -83,6 +83,12 @@ type SettingSubject = ObservationFieldId | DetectorId
 """The job or the detector that a setting belongs to."""
 type SettingShown = ModelId | float | None
 """The model or the threshold that a setting holds, or None for none."""
+type Setting = tuple[SettingKind, SettingSubject]
+"""One setting that an expert changes, such as the comparison model of the species job.
+
+``pacha.shared_kernel.seen_versions`` keeps the value that each expert last saw of it. Experts
+decide from what their screen shows, so PACHA refuses the act of an expert who saw another value
+(UC-26 E2, E6) and shows her the setting as it is now (CE-5)."""
 
 _KEEP: Final = """
 INSERT INTO setting_record
@@ -237,55 +243,3 @@ class ChoiceNoticeRecorded:
             "INSERT OR IGNORE INTO choice_notice (id, expert, job, since) VALUES (?, ?, ?, ?)",
             (str(body.id), str(body.expert), str(body.job), to_column(body.since)),
         )
-
-
-class ShownSettings:
-    """What PACHA last showed each expert, on this computer, of the settings an expert changes.
-
-    Experts decide from what their screen shows. When someone else changes a setting meanwhile,
-    PACHA refuses the act (UC-26 E2, E6) and shows the setting as it is now, so the next act counts
-    from there (CE-5). The memory lasts while the core runs, and the choice notice of step 1 fills
-    it. An expert who was never shown a setting meets no refusal for it.
-    """
-
-    def __init__(self) -> None:
-        """Start with nothing shown."""
-        self._seen: dict[tuple[PersonId, SettingKind, SettingSubject], SettingShown] = {}
-
-    def show(
-        self,
-        expert: PersonId,
-        setting: SettingKind,
-        subject: SettingSubject,
-        value: SettingShown,
-    ) -> None:
-        """Keep the value of a setting that the expert is shown.
-
-        Args:
-            expert: The expert.
-            setting: The kind of setting.
-            subject: The job or the detector.
-            value: The model or the threshold shown, or None for none.
-        """
-        self._seen[(expert, setting, subject)] = value
-
-    def moved(
-        self,
-        expert: PersonId,
-        setting: SettingKind,
-        subject: SettingSubject,
-        value: SettingShown,
-    ) -> bool:
-        """Tell whether a setting differs from what the expert was last shown.
-
-        Args:
-            expert: The expert.
-            setting: The kind of setting.
-            subject: The job or the detector.
-            value: The setting as it stands now.
-
-        Returns:
-            True when the expert was shown another value.
-        """
-        key = (expert, setting, subject)
-        return key in self._seen and self._seen[key] != value

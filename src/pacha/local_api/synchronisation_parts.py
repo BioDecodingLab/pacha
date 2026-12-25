@@ -92,6 +92,7 @@ def synchronisation_wiring(parts: ComposedModule) -> Synchronisation:
         exchange=exchange,
         activity=PersonActivityNotBuilt(),
         waiting=ThisComputersWaiting(parts.own, parts.outbox, parts.exchange.folders),
+        people_read=parts.seen.people,
     )
     return Synchronisation(parts.own, collaborators)
 

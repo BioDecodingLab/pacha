@@ -12,22 +12,28 @@ The next exchange sends again, whole, any file still in ``outgoing``, so the sto
 copy that applies once. A file sent while fewer than two notaries answer goes up marked stamp
 pending, with the one stamp that came or none. Once both notaries answer, this computer's next
 record file carries the two stamps in a ``FileStamps`` record (D-597).
+
+The outbox notes each upload before it begins, since a lost connection then leaves unknown whether
+the store holds the file. When a file carried an act that PACHA took back, the sending half writes
+the file again with its other records (UC-01 E9, ``UnsentActs``).
 """
 
 import datetime as dt
+import logging
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, Self
 
 from pacha.shared_kernel.identifiers import PersonId, RecordId
 from pacha.shared_kernel.own_lock import WrongKeyError, read_locked, save_locked
 from pacha.shared_kernel.record_files import discard_partial_files
 from pacha.shared_kernel.records import Record, decode_record, make_record
 from pacha.shared_kernel.services import RecordOutbox, TrustedClock
-from pacha.shared_kernel.values import Fingerprint
+from pacha.shared_kernel.values import Fingerprint, SentFile
 from pacha.synchronisation.answer_copies import ANSWER_COPY
+from pacha.synchronisation.blanked_lines import difference_of
 from pacha.synchronisation.exchange_parts import FolderPlan, SignerSource, ThisComputer
 from pacha.synchronisation.exchange_store import ExchangeStore, FileState, ReceivedFile
 from pacha.synchronisation.file_parts import (
@@ -39,7 +45,12 @@ from pacha.synchronisation.file_parts import (
     store_path,
     with_stamps,
 )
-from pacha.synchronisation.ports import CloudStore, NotaryPort
+from pacha.synchronisation.ports import (
+    CloudStore,
+    CloudStoreRefusedError,
+    NotaryPort,
+    StoredFileMissingError,
+)
 from pacha.synchronisation.records import FILE_STAMPS
 from pacha.synchronisation.restricted_fields import OBSERVATION_FIELD
 from pacha.synchronisation.stamps import STAMPS_NEEDED, decode_stamp, encode_stamp
@@ -47,6 +58,7 @@ from pacha.synchronisation.stamps import STAMPS_NEEDED, decode_stamp, encode_sta
 if TYPE_CHECKING:
     from pydantic import JsonValue
 
+_LOG: Final = logging.getLogger(__name__)
 _LOCAL_TIME: Final = "%Y%m%dT%H%M%S"
 _TOKEN_LENGTH: Final = 8
 
@@ -62,6 +74,10 @@ class Sent:
 
     files: int = 0
     records: int = 0
+
+    def __add__(self, other: Self) -> "Sent":
+        """Count two turns together."""
+        return Sent(self.files + other.files, self.records + other.records)
 
 
 class Outgoing:  # pylint: disable=too-many-instance-attributes  # The sending half keeps each service that it was given.
@@ -221,11 +237,95 @@ class Outgoing:  # pylint: disable=too-many-instance-attributes  # The sending h
             # until the second comes, and the author's next file carries both (D-597).
             content = with_stamps(content, stamps)
             save_locked(path, content)
-        self._cloud.write_file(store_path(first_line_of(content), _uploaded_at(path)), content)
-        records = [decode_record(line) for line in record_lines_of(content)]
+        # The note comes before the first byte, so no lost connection and no power cut leaves an
+        # upload that this computer takes for one that never began (UC-01 E9).
+        self._outbox.note_upload(sent_file_of(content))
+        self._cloud.write_file(_place_in_store(path, content), content)
+        return self.confirm(path)
+
+    def confirm(self, path: Path) -> Sent:
+        """Take a local file's records out of the outbox and delete the copy: the store holds it.
+
+        Args:
+            path: A file of ``waiting_files`` that the cloud store holds whole.
+
+        Returns:
+            The file and its records, counted as sent.
+        """
+        records = self.records_in(path)
         self._outbox.remove(records)
         path.unlink()
         return Sent(files=1, records=len(records))
+
+    def local_files(self) -> list[tuple[Path, SentFile]]:
+        """List the local files that wait, each with its place in its key's series.
+
+        Returns:
+            The paths of ``waiting_files``, in its order, each with what the outbox remembers.
+        """
+        return [(path, sent_file_of(read_locked(path))) for path in self.waiting_files()]
+
+    def lies_whole_in_store(self, path: Path) -> bool:
+        """Tell whether the store holds a local file whole, and clear a part that it holds.
+
+        A file stays whole when a coordinator's act took the text of one of its records, since every
+        computer goes on counting the file (D-953).
+
+        The part of an upload that stopped halfway counts for nobody (D-590). PACHA deletes the
+        part, because the file may not go up again under the same name. When the store refuses the
+        deletion, every computer goes on skipping the part, so the exchange goes on too.
+
+        Args:
+            path: A file of ``waiting_files`` whose upload began.
+
+        Returns:
+            True only when blanked record lines alone set the store's file apart from the local
+            copy, or nothing does.
+
+        Raises:
+            CloudStoreError: When the store did not answer.
+        """
+        content = read_locked(path)
+        place = _place_in_store(path, content)
+        try:
+            stored = self._cloud.read_file(place)
+        except StoredFileMissingError:
+            return False
+        if difference_of(content, stored) is not None:
+            return True
+        try:
+            self._cloud.remove_file(place)
+        except (CloudStoreRefusedError, StoredFileMissingError) as error:
+            _LOG.warning("the store keeps a part of a record file: %s", error)
+        return False
+
+    def write_again(self, files: Iterable[SentFile]) -> None:
+        """Write the local copies of forgotten files again, without the records taken back.
+
+        Each file keeps its local name and so the time in its name in the store. The files of a
+        series follow each other in order, so each names the one before it (D-581). A cut before
+        a file is written loses nothing: ``remembers`` deletes the old copy, and the next packing
+        carries its records (D-577).
+
+        Args:
+            files: The files that ``RecordOutbox.take_back`` forgot.
+        """
+        forgotten = frozenset(files)
+        if not forgotten:
+            return
+        signer = self._signers.signer_of(self._computer.key)
+        folders = {folder.folder: folder for folder in self._folders.written()}
+        for path, file in sorted(self.local_files(), key=lambda local: local[1].number):
+            if file not in forgotten:
+                continue
+            old = self.records_in(path)
+            path.unlink()
+            # Her answers to a folder that she writes no more wait, as new ones there do (D-929).
+            folder = folders.get(file.folder)
+            if folder is not None:
+                waiting = {record.identifier for record in self._outbox.records_for(folder)}
+                left = [record for record in old if record.identifier in waiting]
+                self._outbox.write_file(folder, left, self._computer.organisation, signer, path)
 
     def carry_stamps(self, person: PersonId) -> int:
         """Ask the notaries for the stamps of this computer's pending files and queue them.
@@ -311,6 +411,10 @@ def _lone_stamps(content: bytes | None) -> dict[str, str]:
 
 def _carries_stamps(content: bytes) -> bool:
     return bool(last_line_of(content).stamps)
+
+
+def _place_in_store(path: Path, content: bytes) -> str:
+    return store_path(first_line_of(content), _uploaded_at(path))
 
 
 def _uploaded_at(path: Path) -> dt.datetime:
