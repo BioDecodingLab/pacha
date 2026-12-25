@@ -22,7 +22,13 @@ PRIVATE_DATA = "PACHA_PRIVATE_DATA"
 
 # The fixtures give each test its own folder, files, ports, random stream and clock, and the
 # guards refuse a SQLite opening or a fixed port that breaks a boundary, in every test (D-1119).
-pytest_plugins = ("tests.support.fixtures", "tests.contracts.architecture.guards")
+# The last plugin starts the slow acceptance scenarios first, so that no test worker meets one
+# at the end of a run and goes on alone (D-1114).
+pytest_plugins = (
+    "tests.support.fixtures",
+    "tests.contracts.architecture.guards",
+    "tests.support.scenarios_first",
+)
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:

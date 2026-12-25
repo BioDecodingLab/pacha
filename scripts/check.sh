@@ -196,11 +196,11 @@ check_mypy() {
   return "$status"
 }
 
+# The hook's script holds the files and the options of both of Pylint's parts, so a commit and this
+# check read the same. The check sets UV_NO_SYNC, which the script's `uv run` reads as the option
+# --no-sync, because no check may install packages while the others run (D-1114).
 check_pylint() {
-  run pylint src tools || return 1
-  # A test's name states its behaviour, and pytest hands each fixture in under its own
-  # name, so these two messages would only repeat what the test already says.
-  PYTHONPATH=. run pylint --disable=missing-function-docstring,redefined-outer-name tests
+  UV_NO_SYNC=1 bash scripts/hooks/pylint.sh
 }
 
 check_tests() {
