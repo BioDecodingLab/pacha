@@ -1,0 +1,259 @@
+/*
+ * The tabs, the media of a card, the move and the archive of the screen «Tarjetas y medios»
+ * (Figma frames 137:13475, 791:106368 and 791:106769). Every colour comes from a token, and every
+ * text keeps at least 12 px (coding rules, section 3; D-1106, D-1117).
+ */
+
+.cards-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-self: flex-start;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--color-neutros-segmentado);
+}
+
+.cards-tabs__tab {
+  min-height: 34px;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--color-neutros-tinta-2);
+  font: inherit;
+  cursor: pointer;
+}
+
+.cards-tabs__tab[data-state='active'] {
+  border-color: var(--color-neutros-linea);
+  background: var(--color-neutros-superficie);
+  color: var(--color-neutros-tinta);
+  font-weight: 600;
+}
+
+.card-media,
+.archive-proposal,
+.blank-sweep,
+.imported-cards,
+.card-move {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.card-media__body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 346px;
+  gap: 24px;
+  align-items: start;
+}
+
+.card-media__size {
+  max-width: 220px;
+}
+
+.card-media__day {
+  margin: 12px 0 8px;
+  font-size: 15px;
+}
+
+.card-media__grid {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.media-tile {
+  padding: 6px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: 14px;
+  background: var(--color-neutros-superficie);
+}
+
+.media-tile[data-selected='true'] {
+  border-color: var(--color-marca-hoja);
+  border-width: 2px;
+  padding: 5px;
+}
+
+.media-tile__look {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.media-tile__name {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 32px;
+  font-size: 13px;
+}
+
+.media-tile__name input,
+.archive-proposal__check,
+.archive-proposal__list input {
+  width: 24px;
+  height: 24px;
+  accent-color: var(--color-marca-bosque);
+}
+
+.media-tile__length {
+  margin-left: auto;
+  color: var(--color-neutros-tinta-2);
+}
+
+.media-tile__away {
+  margin: 0;
+  color: var(--color-neutros-tinta-2);
+  font-weight: 600;
+}
+
+.media-picture {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  border-radius: 10px;
+}
+
+.media-picture__image {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.media-picture__note svg {
+  flex: none;
+  width: 24px;
+  height: 24px;
+}
+
+.media-picture__note {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 4 / 3;
+  padding: 8px;
+  background: var(--color-neutros-superficie-2);
+  color: var(--color-neutros-tinta-2);
+  font-size: 13px;
+  text-align: center;
+}
+
+.card-media__detail {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: 16px;
+  background: var(--color-neutros-superficie);
+}
+
+.card-media__detail h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.card-media__detail dl {
+  margin: 0;
+}
+
+.card-media__fact {
+  display: grid;
+  grid-template-columns: 110px 1fr;
+  gap: 8px;
+  padding: 3px 0;
+  font-size: 14px;
+}
+
+.card-media__fact dt {
+  color: var(--color-neutros-tinta-2);
+}
+
+.card-media__fact dd {
+  margin: 0;
+  font-weight: 600;
+}
+
+.card-media__bar {
+  position: sticky;
+  bottom: 0;
+  background: var(--color-neutros-fondo);
+}
+
+.card-media__more,
+.archive-proposal__acts,
+.card-move__acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
+
+.card-move__what {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.archive-proposal__list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.archive-proposal__list li,
+.archive-proposal__list label {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+}
+
+.archive-proposal__list label {
+  align-items: center;
+}
+
+.archive-proposal__figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px;
+}
+
+/* The annotation canvas draws its light ink on the dark ground of the annotation screen. */
+.blank-sweep__canvas {
+  display: flex;
+  flex-direction: column;
+  height: 620px;
+  border-radius: 14px;
+  background: var(--color-lienzo-de-anotacion-lienzo);
+}
+
+@media (width < 1024px) {
+  .card-media__body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.blank-sweep .choice-chip {
+  align-self: flex-start;
+}
+
+/* A card of a second camera holds hundreds of files, so their names run in columns. */
+.card-media__waiting {
+  columns: 16rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}

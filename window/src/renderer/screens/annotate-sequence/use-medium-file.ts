@@ -22,7 +22,7 @@ export type Shown =
  * @param medium - The medium.
  * @returns The address once the file opens, or why the caller has none.
  */
-export function useMediumFile(annotator: string, medium: CanvasMedium): Shown {
+export function useMediumFile(annotator: string, medium: Pick<CanvasMedium, 'medium'>): Shown {
   const api = useLocalApi();
   const [shown, setShown] = useState<{ readonly id: string; readonly value: Shown }>({
     id: medium.medium,

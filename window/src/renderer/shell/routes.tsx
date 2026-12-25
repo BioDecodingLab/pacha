@@ -25,11 +25,11 @@ import { ConsensusRuleScreen } from '../screens/consensus-rule/ConsensusRule.tsx
 import { CONVERSATIONS_SCREEN } from '../screens/conversation/address.ts';
 import { Conversations } from '../screens/conversation/Conversations.tsx';
 import { TEXTS as CONVERSATION } from '../screens/conversation/texts.ts';
+import { CardsScreen } from '../screens/card-media/CardsScreen.tsx';
 import { CampaignsScreen } from '../screens/deployments/CampaignsScreen.tsx';
 import { ExportPackageScreen } from '../screens/export-package/ExportPackage.tsx';
 import { HomeScreen } from '../screens/home/Home.tsx';
 import { HOME_LABEL } from '../screens/home/texts.ts';
-import { ImportCardScreen } from '../screens/import-card/ImportCardScreen.tsx';
 import { DatasetVersionsScreen } from '../screens/dataset-versions/DatasetVersions.tsx';
 import { IndividualsScreen } from '../screens/individuals/Individuals.tsx';
 import { ModelsScreen } from '../screens/models/Models.tsx';
@@ -163,7 +163,7 @@ export const ROUTES: readonly ScreenRoute[] = [
     group: ScreenGroup.Coordinate,
     label: 'Tarjetas y medios',
     icon: <Glyph name="stack" />,
-    Screen: ImportCardScreen,
+    Screen: CardsScreen,
   },
   {
     id: screenId('conjuntos'),

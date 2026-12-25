@@ -249,12 +249,21 @@ function RecordedElsewhereCards({ files, review, person }: RecordedElsewhereProp
   );
 }
 
+/** What the import takes from the screen that holds it. */
+export interface ImportCardScreenProps {
+  /**
+   * The tabs of «Tarjetas y medios», drawn under the header of step 1; a later step holds work
+   * that another tab would drop, so it shows none.
+   */
+  readonly tabs?: ReactNode | undefined;
+}
+
 /**
  * Draws the import of a card, from the folder to the result.
  *
  * @returns The screen.
  */
-export function ImportCardScreen(): ReactNode {
+export function ImportCardScreen({ tabs }: ImportCardScreenProps): ReactNode {
   const person = useCurrentPerson();
   return person === undefined ? (
     <div className="import-screen">
@@ -264,12 +273,15 @@ export function ImportCardScreen(): ReactNode {
       </EmptyState>
     </div>
   ) : (
-    <ImportFlow person={person} />
+    <ImportFlow person={person} tabs={tabs} />
   );
 }
 
 /** The import for one person, who acts as the coordinator. */
-function ImportFlow({ person }: { readonly person: string }): ReactNode {
+function ImportFlow({
+  person,
+  tabs,
+}: ImportCardScreenProps & { readonly person: string }): ReactNode {
   const api = useLocalApi();
   const [folder, setFolder] = useState('');
   const [timeLapse, setTimeLapse] = useState(false);
@@ -731,6 +743,7 @@ function ImportFlow({ person }: { readonly person: string }): ReactNode {
   return (
     <div className="import-screen" ref={screen}>
       <PageHeader title={PAGE.title} description={PAGE.description} />
+      {review === undefined ? tabs : null}
       {stage.kind === 'cancelled' ? (
         <Banner tone={BannerTone.Success} icon={<Glyph name="check" />} role="status">
           {STOPPED.cancelled(stage.card)}

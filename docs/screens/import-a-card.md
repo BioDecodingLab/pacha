@@ -26,7 +26,7 @@ The following table defines each term that this page relies on, with one example
 
 ## The screen opens at `#/tarjetas` and calls fifteen operations
 
-The route table holds one row for the screen, in the group «Coordinar», at `#/tarjetas`. The code lives in `window/src/renderer/screens/import-card/`, with its Spanish texts in `texts.ts`. The following table lists the operations that the screen calls:
+The route table holds one row for the screen, in the group «Coordinar», at `#/tarjetas`. This screen is the first of the four tabs that [the card media page](card-media.md) describes. The code lives in `window/src/renderer/screens/import-card/`, with its Spanish texts in `texts.ts`. The following table lists the operations that the screen calls:
 
 | Operation | When | Use-case step |
 | --- | --- | --- |
@@ -92,7 +92,7 @@ The following table records where the screen departs from its frames ([D-1117](.
 
 | Refinement | Reason |
 | --- | --- |
-| The tabs «Respaldar», «Liberar espacio», «Un archivo de muchas tarjetas» and «Importaciones hechas» are left out. | Their use cases belong to other tasks; a tab with no screen behind it would mislead. |
+| The tabs «Respaldar» and «Liberar espacio» are left out. | Their use cases belong to other tasks; a tab with no screen behind it would mislead. |
 | The buttons «Hacer la copia de respaldo» and «Partir en lotes», the first sequences' thumbnails and the time estimates are left out. | No operation that this screen calls gives them; the result offers «Importar otra tarjeta». |
 | The marks «Decidido · D-…», «(?)», «Caso n de 32» and «Prototipo v1» are left out. | The marks belong to the prototype's review layer, which the product does not show. |
 | Only «Importar y verificar» is amber; «Usar 60 s», «Corregir las horas» and the placement are grey. | The coding rules keep amber for the one primary action of a screen. |
