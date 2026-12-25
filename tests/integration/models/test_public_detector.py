@@ -22,6 +22,7 @@ from pacha.models.worker_messages import (
     JobKind,
     JobOutcome,
     JobSheet,
+    MediumUnread,
     RunSettings,
 )
 from pacha.shared_kernel.dtos import Box
@@ -36,6 +37,11 @@ pytestmark = pytest.mark.network
 
 QA_3_MINUTES_PER_1000_MEDIA: Final = 48.0
 """30,000 images a day leave 2.88 s for each image, that is 48 minutes for 1,000 (QA-3)."""
+
+_ROUNDS: Final = 5
+"""The timed rounds, which read 100 photos together: the test strategy's sample (D-1119)."""
+
+_PHOTOS_PER_ROUND: Final = 20
 
 _PHOTO_SIZE: Final = (2048, 1536)
 """Three megapixels, the size of a common camera trap's photo."""
@@ -134,11 +140,23 @@ def test_the_public_detector_finds_the_bright_block_of_each_invented_photo(
 def test_inference_on_the_cpu_keeps_the_30000_images_a_day_of_qa_3(
     tmp_path: Path, detector: Path, benchmark: BenchmarkFixture
 ) -> None:
-    # pytest-benchmark runs a slow call at least five times, so 20 photos a round make the 100
-    # invented photos of the test strategy (D-1119).
-    sheet = _sheet(JobKind.TIMING, detector, _invented_photos(tmp_path, 20))
+    sheet = _sheet(JobKind.TIMING, detector, _invented_photos(tmp_path, _PHOTOS_PER_ROUND))
+    messages: list[FromWorker] = []
 
-    with WorkerProcess(lambda _message: None) as worker:
-        minutes = benchmark(worker.measure, sheet)
+    with WorkerProcess(messages.append) as worker:
+        benchmark.pedantic(  # type: ignore[no-untyped-call]  # pytest-benchmark gives no types.
+            worker.measure, args=(sheet,), rounds=_ROUNDS, iterations=1, warmup_rounds=0
+        )
 
-    assert minutes <= QA_3_MINUTES_PER_1000_MEDIA
+    # The worker skips a photo that it cannot read, in almost no time, so a round with such a
+    # photo would make the detector look faster.
+    assert [message for message in messages if isinstance(message, MediumUnread)] == []
+    # The fixture keeps no statistics when pytest-benchmark is disabled, so a run without them
+    # fails here and never passes unmeasured.
+    assert benchmark.stats is not None
+    # The mean covers the 100 photos. The worker's own figure, which measure returns, covers one
+    # round, and other work on the node can slow so short a sample: on 25 December 2026 one round
+    # gave 53 minutes and the mean of five 42. The time of a round also holds the worker's start,
+    # which the worker's own figure leaves out, so the mean is never the more lenient of the two.
+    minutes = benchmark.stats["mean"] / _PHOTOS_PER_ROUND * 1000 / 60
+    assert minutes <= QA_3_MINUTES_PER_1000_MEDIA, f"{minutes:.1f} minutes for 1,000 photos"
