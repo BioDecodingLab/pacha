@@ -374,18 +374,25 @@ def withheld_by_act(
 
 
 def refresh_sequences(connection: sqlite3.Connection, batch: RecordId) -> None:
-    """Rewrite the set of sequences that an annotation batch holds from its memberships.
+    """Rewrite what an annotation batch derives from its memberships: sequences and priority.
+
+    The priority is the best rank among the sequences the batch holds, 1 being the highest, so
+    a split, a move or a freed sequence changes it with no record of its own (UC-06 V3.2,
+    D-533). A sequence freed as complete takes its rank with it too. A batch cut from no
+    released set holds no rank and has no priority.
 
     Args:
         connection: The connection to Annotation's own file.
         batch: The batch's identifier.
     """
     rows = connection.execute(
-        "SELECT sequence FROM batch_membership WHERE batch = ? AND held = 1", (str(batch),)
+        "SELECT sequence, rank FROM batch_membership WHERE batch = ? AND held = 1", (str(batch),)
     ).fetchall()
     held = frozenset(SequenceId(uuid.UUID(str(row[0]))) for row in rows)
+    priority = min((int(row[1]) for row in rows if row[1] is not None), default=None)
     connection.execute(
-        "UPDATE annotation_batch SET sequences = ? WHERE id = ?", (to_column(held), str(batch))
+        "UPDATE annotation_batch SET sequences = ?, priority = ? WHERE id = ?",
+        (to_column(held), priority, str(batch)),
     )
 
 

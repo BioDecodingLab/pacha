@@ -31169,6 +31169,8 @@ export interface components {
             /** Fields */
             fields: string[];
             filters: components["schemas"]["PartitionFilters"] | null;
+            /** Narrowed To */
+            narrowed_to?: string[] | null;
             period: components["schemas"]["Period"] | null;
             scope: components["schemas"]["PartitionScope"];
         };
@@ -32903,8 +32905,12 @@ export interface components {
             /** Cards */
             cards: string[];
             cause: components["schemas"]["ReopenCause"];
+            /** Fields */
+            fields: string[];
             /** Fields Waiting */
             fields_waiting: number;
+            /** Sequences */
+            sequences: string[];
             /** Surveys */
             surveys: string[];
         };

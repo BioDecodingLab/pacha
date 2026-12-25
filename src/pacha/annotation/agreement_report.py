@@ -369,16 +369,22 @@ def replace_reason(figure: Figure) -> Figure:
 
 
 def has_pairs(reading: FieldReading) -> bool:
-    """Tell whether any field row of the scope holds answers from more than one person.
+    """Tell whether any sequence of the scope holds answers of more than one person on the field.
+
+    A blind batch gives each person tracks of her own, so two people who both answered one
+    sequence may share no field row (UC-02 V17). The rule counts the people of a sequence.
 
     Args:
         reading: The field's answers over the scope.
 
     Returns:
-        True when a unit pairs at least two people's answers; an unknown pairs as an answer here,
+        True when two people or more answered one sequence; an unknown counts as an answer here,
         since the rule of UC-09 E1 counts people who answered, not values.
     """
-    return any(len(people) > 1 for people in _by_row(reading.answers).values())
+    people: dict[SequenceId, set[PersonId]] = defaultdict(set)
+    for given in reading.answers:
+        people[given.sequence].add(given.author)
+    return any(len(each) > 1 for each in people.values())
 
 
 def left_out_of(reading: FieldReading) -> int:

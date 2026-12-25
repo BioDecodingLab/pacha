@@ -85,7 +85,8 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         "D-904 and D-805: it also keeps the fields that its first record asks, so the fields "
         "it asks now follow from those and from the versions of the fields, in any order; "
         "D-370 and C52 of D-1079: it says whether its record arrived, since a batch whose record "
-        "waits is on its author's computer alone and frees no sequence there",
+        "waits is on its author's computer alone and frees no sequence there; D-868: it names the "
+        "released set it was cut from, which that cut ends",
         (
             optional(
                 "record",
@@ -98,6 +99,11 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
                 "frozenset[ObservationFieldId]: the fields the batch's first record asks",
             ),
             flag("arrived", "bool: its first record arrived; false while it waits"),
+            optional(
+                "cut_from",
+                "TEXT",
+                "Optional[PrioritisedSetId]: the released set it was cut from",
+            ),
         ),
     ),
     Addition(

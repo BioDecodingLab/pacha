@@ -424,6 +424,16 @@ def test_an_ended_track_s_rows_lose_their_drawn_entries_once_its_removal_arrives
     assert _queue(scene) == _both_fields(scene, ReviewReason.RANDOM_CHECK, drawn_at, waiting=1)
 
 
+def _other_waits(entries: set[tuple[object, ...]]) -> set[tuple[object, ...]]:
+    drawn = ReviewReason.RANDOM_CHECK.value
+    return {(field, reason, waiting) for field, reason, _, waiting in entries if reason != drawn}
+
+
+def _draws_of(entries: set[tuple[object, ...]]) -> set[tuple[object, ...]]:
+    # A field that five annotators left not Final also waits for the experts for that reason.
+    return {entry for entry in entries if entry[1] == ReviewReason.RANDOM_CHECK.value}
+
+
 def _entries(
     scene: VoteScene, entered: str, *, listed: int, number: int
 ) -> set[tuple[object, ...]]:
@@ -451,7 +461,9 @@ def test_a_drawn_field_that_stays_final_keeps_waiting_once_another_field_leaves_
     # more, and both keep the draw's arrival.
     assert drawn == _both_fields(scene, ReviewReason.RANDOM_CHECK, drawn_at, waiting=1)
     assert (scene.state()[0], scene.state(count=True)[0]) == ("Open", "Final")
-    assert _queue(scene) == _entries(scene, drawn_at, listed=0, number=1)
+    assert _draws_of(_queue(scene)) == _entries(scene, drawn_at, listed=0, number=1)
+    listed = str(scene.answers.listed)
+    assert _other_waits(_queue(scene)) == {(listed, ReviewReason.ANSWERS_DISAGREE.value, 1)}
 
 
 def test_a_field_drawn_twice_keeps_its_second_draw_while_another_field_leaves_and_returns(
@@ -478,8 +490,11 @@ def test_a_field_drawn_twice_keeps_its_second_draw_while_another_field_leaves_an
     reason = ReviewReason.RANDOM_CHECK.value
     listed, number = str(scene.answers.listed), str(scene.answers.number)
     assert first < second < third
-    assert while_open == {(listed, reason, second, 1), (number, reason, first, 0)}
-    assert _queue(scene) == {(listed, reason, second, 1), (number, reason, third, 1)}
+    assert _draws_of(while_open) == {(listed, reason, second, 1), (number, reason, first, 0)}
+    assert _draws_of(_queue(scene)) == {(listed, reason, second, 1), (number, reason, third, 1)}
+    disagree = ReviewReason.ANSWERS_DISAGREE.value
+    assert _other_waits(while_open) == {(number, disagree, 1)}
+    assert _other_waits(_queue(scene)) == {(number, disagree, 0)}
 
 
 def test_an_expert_s_answer_that_disputes_one_drawn_field_ends_the_wait_of_both(

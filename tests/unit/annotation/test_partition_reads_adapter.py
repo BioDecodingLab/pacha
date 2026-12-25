@@ -6,6 +6,7 @@ the owners' rows in its own data folder and opens Annotation's file as the core 
 """
 
 import datetime as dt
+import json
 import uuid
 from collections.abc import Iterator
 from dataclasses import replace
@@ -17,7 +18,7 @@ from pacha.annotation.domain import MediumFacts, SequenceFacts
 from pacha.annotation.tables import open_own_file
 from pacha.shared_kernel.dtos import HeightBand
 from pacha.shared_kernel.enumerations import FileState, ScopeLevel
-from pacha.shared_kernel.errors import InvalidInputError
+from pacha.shared_kernel.errors import InvalidInputError, UnknownIdentifierError
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import (
     BatchId,
@@ -31,6 +32,7 @@ from tests.support.clock import START
 from tests.support.module_files import ModuleFiles
 from tests.support.partition_data import request_of
 from tests.support.partition_views import FIRST_DAY, Medium, PartitionFiles, level_scope
+from tests.support.rows import seeded_row
 
 
 @pytest.fixture
@@ -111,11 +113,58 @@ def test_a_level_of_batches_covers_the_sequences_they_hold_now(
     assert sequences == {held}
 
 
-def test_a_prioritised_set_waits_for_the_ranks_that_no_table_keeps(reads: PartitionViews) -> None:
-    scope = level_scope(ScopeLevel.PRIORITISED_SET, prioritised_set=PrioritisedSetId(uuid.uuid4()))
+def test_a_level_of_a_released_set_leaves_out_the_sequences_of_a_deleted_deployment(
+    module_files: ModuleFiles, reads: PartitionViews
+) -> None:
+    arrange = PartitionFiles(module_files)
+    station = arrange.station()
+    live, deleted = arrange.deployment(station), arrange.deployment(station, deleted=True)
+    kept = arrange.sequences_at(live.deployment, 2)
+    lost = arrange.sequences_at(deleted.deployment, 1)
+    released = PrioritisedSetId(uuid.uuid4())
+    with open_own_file(module_files.folder) as own, own.transaction() as connection:
+        seeded_row(
+            connection,
+            "prioritised_set",
+            id=str(released),
+            sequences=json.dumps(sorted(str(each) for each in kept | lost)),
+            released_at="2026-10-05T09:00:00+00:00",
+            ranked_by=str(uuid.uuid4()),
+            released_by=str(uuid.uuid4()),
+        )
 
-    with pytest.raises(NotImplementedError, match="ranks of a prioritised set"):
-        reads.sequences_of(scope)
+    sequences = reads.sequences_of(
+        level_scope(ScopeLevel.PRIORITISED_SET, prioritised_set=released)
+    )
+
+    assert sequences == kept
+
+
+def test_a_level_of_a_released_set_that_a_batch_was_cut_from_is_refused(
+    module_files: ModuleFiles, reads: PartitionViews
+) -> None:
+    released = PrioritisedSetId(uuid.uuid4())
+    with open_own_file(module_files.folder) as own, own.transaction() as connection:
+        seeded_row(
+            connection,
+            "prioritised_set",
+            id=str(released),
+            sequences="[]",
+            released_at="2026-10-05T09:00:00+00:00",
+            ranked_by=str(uuid.uuid4()),
+            released_by=str(uuid.uuid4()),
+        )
+        seeded_row(connection, "annotation_batch", id=str(uuid.uuid4()), cut_from=str(released))
+
+    with pytest.raises(UnknownIdentifierError, match="no prioritised set"):
+        reads.sequences_of(level_scope(ScopeLevel.PRIORITISED_SET, prioritised_set=released))
+
+
+def test_a_level_of_a_released_set_without_its_set_is_refused_as_invalid_input(
+    reads: PartitionViews,
+) -> None:
+    with pytest.raises(InvalidInputError, match="names the set"):
+        reads.sequences_of(level_scope(ScopeLevel.PRIORITISED_SET))
 
 
 def test_a_level_of_deployments_leaves_out_a_deleted_one(

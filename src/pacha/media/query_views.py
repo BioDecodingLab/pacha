@@ -118,8 +118,8 @@ class MediaQueryViews:  # pylint: disable=too-many-instance-attributes  # One vi
     def sequences_in(self, request: PartitionRequest) -> set[SequenceId]:
         """Give the sequences of a partition request's scope, from Annotation's file.
 
-        The view reads the scope alone, so the request's period and filters narrow nothing here
-        (QR1 in docs/design/media.md).
+        The view reads the scope alone, so the request's period, filters and ``narrowed_to``
+        narrow nothing here (QR1 in docs/design/media.md).
 
         Args:
             request: The request.

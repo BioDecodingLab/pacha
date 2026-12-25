@@ -391,6 +391,7 @@ def test_a_move_of_a_review_batch_needs_no_warning_about_days() -> None:
     [
         ({"filters": filters_of(species="deer")}, "filters"),
         ({"blind": True}, "blind"),
+        ({"narrowed_to": frozenset()}, "narrowed_to"),
         ({"criterion": PartitionCriterion.BY_CARD}, "criterion"),
     ],
 )

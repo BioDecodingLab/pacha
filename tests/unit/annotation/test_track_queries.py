@@ -42,7 +42,7 @@ from pacha.shared_kernel.values import Interval
 from tests.support.annotation import PartitionWorld
 from tests.support.answers import AnswerScene, give_facts
 from tests.support.catalogue import Catalogue, both_flanks
-from tests.support.track_queries import seed_box
+from tests.support.track_queries import her_listed_answer, seed_box
 
 
 @contextmanager
@@ -55,18 +55,7 @@ def open_scene(folder: Path) -> Iterator[AnswerScene]:
 
 def _hers(scene: AnswerScene) -> str:
     scene.record()
-    return _her_answer(scene)
-
-
-def _her_answer(scene: AnswerScene) -> str:
-    # The answer to the list field is the one that her boxes belong to.
-    rows = scene.world.rows(
-        "SELECT a.id FROM answer a JOIN observation o ON o.id = a.id"
-        " WHERE a.classified_by = ? AND o.field_of_a_sequence = ?",
-        str(scene.holder),
-        scene.row_of(scene.listed),
-    )
-    return str(rows[0][0])
+    return her_listed_answer(scene)
 
 
 def _boxes_of(scene: AnswerScene) -> list[BoxOrigin]:
@@ -84,7 +73,7 @@ def _answered_by_another(scene: AnswerScene, **changes: str) -> str:
     Returns:
         The identifier of the other annotator's answer.
     """
-    mine = _her_answer(scene)
+    mine = her_listed_answer(scene)
     other = str(uuid.uuid4())
     with scene.world.own.transaction() as connection:
         _copy_row(connection, "observation", mine, other, **changes)
@@ -145,6 +134,17 @@ def test_a_blind_batch_hides_the_proposals_boxes_from_the_annotator(tmp_path: Pa
         assert _boxes_of(scene) == [BoxOrigin.PLACED_BY_PERSON]
 
 
+def test_a_plain_batch_shows_a_track_with_no_box_and_no_answer(tmp_path: Path) -> None:
+    with open_scene(tmp_path) as scene:
+        with scene.world.own.transaction() as connection:
+            connection.execute("DELETE FROM bounding_box")
+
+        shown = scene.world.service.get_next_sequence(scene.holder, scene.assignment)
+
+        assert shown is not None
+        assert scene.track in [each.track for each in shown.tracks]
+
+
 def test_a_box_that_a_removal_ended_shows_no_more(tmp_path: Path) -> None:
     with open_scene(tmp_path) as scene:
         box = seed_box(scene, BoxKind.PLACED, observation=_hers(scene))
@@ -188,7 +188,7 @@ def test_a_track_names_the_individual_of_her_latest_answer(tmp_path: Path) -> No
         first = catalogue.individual(catalogue.draft("T-07"))
         later = catalogue.individual(catalogue.draft("T-08"))
         scene.record()
-        mine = _her_answer(scene)
+        mine = her_listed_answer(scene)
         with scene.world.own.transaction() as connection:
             connection.execute(
                 "UPDATE observation SET named_individual = ? WHERE id = ?", (str(first), mine)

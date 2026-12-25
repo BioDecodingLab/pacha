@@ -207,6 +207,8 @@ class Rule:  # pylint: disable=too-many-instance-attributes  # The rule's parts 
         expert: What an expert's or a specialist's animal answer adds, at her starting reliability.
         minimum_people: The people who must agree, an expert counting as two.
         count_tolerance_share: The share of the median within which a count raised by hand agrees.
+        answers_before_experts: The annotators' answers after which a field that is not Final
+            goes to the experts (UC-06 V5).
         blank: The parameters of a blank's own vote.
         sensitive: The parameters of a sensitive species' species field.
         learned: The figures of the calibration in force on this field; None until a calibration
@@ -220,6 +222,7 @@ class Rule:  # pylint: disable=too-many-instance-attributes  # The rule's parts 
     count_tolerance_share: float
     blank: BlankRule
     sensitive: SensitiveRule
+    answers_before_experts: int
     learned: LearnedPoints | None = None
 
     def __post_init__(self) -> None:
@@ -264,6 +267,7 @@ class Rule:  # pylint: disable=too-many-instance-attributes  # The rule's parts 
             expert=points_of(values.expert_starting_reliability, animal),
             minimum_people=values.minimum_agreeing_people,
             count_tolerance_share=values.count_tolerance_share,
+            answers_before_experts=values.answers_before_experts,
             blank=BlankRule(
                 annotator=points_of(values.annotator_starting_reliability, blank),
                 expert=points_of(values.expert_starting_reliability, blank),

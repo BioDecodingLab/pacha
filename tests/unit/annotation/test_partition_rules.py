@@ -252,7 +252,7 @@ def test_each_sequence_gets_an_open_membership_from_the_time_of_the_batch() -> N
     batch = _annotation()()
     p = proposed_annotation(_SEQUENCES[:2], frozenset({_FIELD}))
 
-    memberships = batch.admit_sequences(p, made_at=START)
+    memberships = batch.admit_sequences(p, made_at=START, ranks={})
 
     assert [(m.batch, m.sequence, m.period, m.rank) for m in memberships] == [
         (_BATCH, sequence, Interval(START, None), None) for sequence in _SEQUENCES[:2]
@@ -266,7 +266,7 @@ def test_a_proposal_without_sequences_is_refused() -> None:
     p = proposed_annotation((), frozenset({_FIELD}))
 
     with pytest.raises(ValueError, match="never empty"):
-        batch.admit_sequences(p, made_at=START)
+        batch.admit_sequences(p, made_at=START, ranks={})
 
 
 def test_a_proposal_that_names_a_sequence_twice_is_refused() -> None:
@@ -274,7 +274,7 @@ def test_a_proposal_that_names_a_sequence_twice_is_refused() -> None:
     p = proposed_annotation((_SEQUENCES[0], _SEQUENCES[0]), frozenset({_FIELD}))
 
     with pytest.raises(ValueError, match="twice"):
-        batch.admit_sequences(p, made_at=START)
+        batch.admit_sequences(p, made_at=START, ranks={})
 
 
 def test_a_review_batch_holds_each_doubtful_field_from_the_time_of_the_batch() -> None:

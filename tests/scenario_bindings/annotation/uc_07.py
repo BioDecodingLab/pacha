@@ -2,7 +2,7 @@
 
 The world wires the real service, outbox, bus and subscriber over a file of its own, and plays the
 cloud store, which receives each record the coordinator signs (tests/acceptance/steps/scenario.py).
-Each flow has the steps of one of four worlds, or reports pending:
+Each flow has the steps of one of five worlds, or reports pending:
 
 - V7 and E9 change the days of the notice, in ``NoticeWorld``. Two Then steps of V7 read the
   notice of a silent assignment and the warning of a replacement, which task #460 binds.
@@ -20,9 +20,12 @@ Each flow has the steps of one of four worlds, or reports pending:
   and which this world of Annotation alone does not hold, and for the audience of the Desktop
   shell's notice of a reopened field, which only ``NobodyKnown`` answers until PACHA's start
   composes it.
-- V4 and E1 to E7 report pending for task #245, which binds them; E8 waits for the record that
-  carries a shortfall report to the coordinators' computers, which no task builds (QR8 in
-  docs/design/media.md).
+- V4 and E1 to E7 leave the coordinator with nothing assigned or refuse a person, in
+  ``RefusalFlows``.
+- E7 runs through the refusal and reports pending at the step where new answers make the batch
+  need more people, whose count task #732 builds and task #733 gives to the core.
+- E8 reports pending for the record that carries a shortfall report to the coordinators'
+  computers, which no task builds (QR8 in docs/design/media.md).
 
 A typed value reaches the service through the local API's strict input, as the window sends it.
 """
@@ -48,6 +51,7 @@ from tests.acceptance.steps.scenario import PENDING, Step
 from tests.scenario_bindings.annotation.assign_flows import AssignFlows
 from tests.scenario_bindings.annotation.hand_over_flows import HandOverFlows
 from tests.scenario_bindings.annotation.review_flows import ReviewFlows
+from tests.scenario_bindings.annotation.uc_07_refusals import RefusalFlows
 from tests.support.annotation import PartitionWorld
 from tests.support.take import Scene
 
@@ -246,8 +250,10 @@ _NOTICE_FLOWS: Final = frozenset({"V7", "E9"})
 _ASSIGN_FLOWS: Final = frozenset({"main", "V6", "V8", "V9"})
 _HAND_OVER_FLOWS: Final = frozenset({"V1", "V2", "V5"})
 _REVIEW_FLOW: Final = "V3"
+_REFUSAL_FLOWS: Final = frozenset({"V4", "E1", "E2", "E3", "E4", "E5", "E6", "E7"})
 _PENDING: Final = (
-    "task #245, which passes the waiting flows of partition and assignment, binds this flow"
+    "the record that carries a shortfall report to the coordinators' computers, which no task"
+    " builds (QR8 in docs/design/media.md)"
 )
 
 
@@ -268,6 +274,7 @@ class UC07World:
         self._flows = flows
         self._hand_over = HandOverFlows(flows)
         self._review = ReviewFlows(flows)
+        self._refusals = RefusalFlows(flows)
 
     @classmethod
     @contextmanager
@@ -284,7 +291,9 @@ class UC07World:
             scene = Scene(world)
             yield cls(NoticeWorld(scene), AssignFlows(scene))
 
-    def _world_of(self, step: Step) -> "NoticeWorld | AssignFlows | HandOverFlows | ReviewFlows":
+    def _world_of(
+        self, step: Step
+    ) -> "NoticeWorld | AssignFlows | HandOverFlows | ReviewFlows | RefusalFlows":
         if step.flow in _NOTICE_FLOWS:
             return self._notice
         if step.flow in _ASSIGN_FLOWS:
@@ -293,7 +302,9 @@ class UC07World:
             return self._hand_over
         if step.flow == _REVIEW_FLOW:
             return self._review
-        return pytest.skip(f"{PENDING} UC-07 flow {step.flow}: {_PENDING}")
+        if step.flow in _REFUSAL_FLOWS:
+            return self._refusals
+        return pytest.skip(f"{PENDING} UC-07 flow {step.flow} waits for {_PENDING}")
 
     def given(self, step: Step) -> None:
         """Build the state that a Given step states, in the world of its flow.

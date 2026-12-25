@@ -97,6 +97,7 @@ def test_the_default_rule_reads_as_points() -> None:
         expert=Points(3_476_099),
         minimum_people=3,
         count_tolerance_share=0.1,
+        answers_before_experts=5,
         blank=BlankRule(
             annotator=Points(693_147),
             expert=Points(1_738_049),
@@ -132,6 +133,7 @@ def test_the_smallest_rule_that_answers_can_meet_is_accepted() -> None:
         Points(1),
         minimum_people=1,
         count_tolerance_share=0.0,
+        answers_before_experts=1,
         blank=BlankRule(Points(1), Points(1), minimum_people=1, detector=Points(0)),
         sensitive=SensitiveRule(Points(1), experts=1, annotators_beside_one_expert=1),
     )

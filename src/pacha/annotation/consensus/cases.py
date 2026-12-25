@@ -228,6 +228,18 @@ class Case:
         return Need(max(still, 1), annotators, max(experts, 1), mixes)
 
 
+def annotators_answering(kept: Sequence[CountedAnswer]) -> int:
+    """Count the annotators whose current answers count on a field, one of each person (UC-06 V5).
+
+    Args:
+        kept: The field's current counted answers.
+
+    Returns:
+        The number of annotators, without the experts and specialists who answered.
+    """
+    return len({each.author for each in kept if each.role is Role.ANNOTATOR})
+
+
 def _flags(given: CountedAnswer) -> bool:
     # An annotator's unknown is a flag that sends the field to an expert (D-564).
     return given.flagged or (given.kind is AnswerKind.UNKNOWN and given.role is Role.ANNOTATOR)

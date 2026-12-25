@@ -38857,6 +38857,22 @@
               }
             ]
           },
+          "narrowed_to": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "type": "array",
+                "uniqueItems": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Narrowed To"
+          },
           "period": {
             "anyOf": [
               {
@@ -42751,9 +42767,27 @@
           "cause": {
             "$ref": "#/components/schemas/ReopenCause"
           },
+          "fields": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Fields",
+            "type": "array",
+            "uniqueItems": true
+          },
           "fields_waiting": {
             "title": "Fields Waiting",
             "type": "integer"
+          },
+          "sequences": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Sequences",
+            "type": "array",
+            "uniqueItems": true
           },
           "surveys": {
             "items": {
@@ -42769,6 +42803,8 @@
           "fields_waiting",
           "surveys",
           "cards",
+          "sequences",
+          "fields",
           "cause"
         ],
         "title": "ReopenedFieldsReminder",

@@ -163,16 +163,14 @@ def test_a_removed_box_keeps_no_animal_on_the_screen(scene: AnswerScene) -> None
     assert scene.world.service.list_tracks(scene.holder, scene.sequence) == []
 
 
-def test_a_blind_batch_keeps_an_animal_whose_box_shows_outside_it(scene: AnswerScene) -> None:
+def test_a_blind_batch_leaves_out_an_animal_that_only_a_model_found(scene: AnswerScene) -> None:
     with scene.world.own.transaction() as connection:
         connection.execute("DELETE FROM bounding_box WHERE kind = 'drawn'")
         connection.execute("UPDATE annotation_batch SET blind = 1")
     _detected(scene, 0.1)
     _detected(scene, 0.9)
 
-    (listed,) = scene.world.service.list_tracks(scene.holder, scene.sequence)
-
-    assert listed.boxes == ()
+    assert scene.world.service.list_tracks(scene.holder, scene.sequence) == []
 
 
 def test_the_preview_leaves_out_a_box_under_the_threshold(scene: AnswerScene) -> None:

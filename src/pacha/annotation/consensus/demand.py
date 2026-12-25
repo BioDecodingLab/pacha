@@ -67,6 +67,25 @@ class ExpertsDemand:
         """
         return standing.experts < min(self.experts, 1)
 
+    def takes_over(self, leader: Standing, agreed: int) -> bool:
+        """Tell whether the field goes to the experts with the reason «Especie sensible».
+
+        Once as many annotators as the rule asks beside one expert agree on the species, the
+        field goes to the experts and waits there until an expert agrees (D-944, D-741). Those
+        annotators still agree when later answers for other species lead the vote. A waived
+        expert leaves no demand of experts, so such a field waits for the experts only once it
+        becomes Final under the waiver (D-273).
+
+        Args:
+            leader: The standing of the field's leading option.
+            agreed: The most annotators who have agreed on one species of the field.
+
+        Returns:
+            True while enough annotators agreed and too few experts agree on the leader.
+        """
+        enough = max(leader.annotators, agreed) >= self.annotators_beside_one_expert
+        return enough and self.waits_for_expert(leader)
+
 
 @dataclass(frozen=True)
 class Demand:

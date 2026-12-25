@@ -15,8 +15,9 @@ import pytest
 from pacha.annotation.consensus.experts import ExpertsOnHand
 from pacha.annotation.consensus.judgement import judge
 from pacha.annotation.consensus.ranks import answers_disagree
-from pacha.annotation.consensus.rule import CountedAnswer, FieldShape
+from pacha.annotation.consensus.rule import CountedAnswer, FieldShape, Rule
 from pacha.annotation.consensus.taxa import Lineage, taxon_named
+from pacha.annotation.defaults import DEFAULT_RULE
 from pacha.shared_kernel.enumerations import AnswerKind, ReviewReason
 from pacha.shared_kernel.identifiers import FieldValueId, SpeciesGroupId
 from tests.support.cats import (
@@ -88,8 +89,11 @@ def test_two_species_of_a_genus_agree_at_a_family_that_the_list_gives_one_of_the
     unseen = vote(kind=AnswerKind.NOT_VISIBLE, role=EXPERT, author=SELMA, on_hand=ONLY_SELMA)
     shape = _with_a_margay(SMALL_CATS)
 
-    sent = judge([*cats, puma], shape, RULE)
-    corrected = judge([*cats, puma, unseen], shape, RULE)
+    # Ten annotators' answers come before the experts here, so these eight do not send the field
+    # to the experts by their number alone (D-986).
+    patient = Rule.of(dataclasses.replace(DEFAULT_RULE, answers_before_experts=10))
+    sent = judge([*cats, puma], shape, patient)
+    corrected = judge([*cats, puma, unseen], shape, patient)
 
     # One group holds both species and accepts the family, so the genus that they share is enough
     # too. The field therefore leaves the experts once the expert takes her puma back (UC-06 V5).
