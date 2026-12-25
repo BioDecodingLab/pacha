@@ -592,7 +592,7 @@ def test_a_second_expert_s_answer_after_the_draw_ends_the_wait_that_the_first_le
     assert _queue(scene) == _both_fields(scene, ReviewReason.RANDOM_CHECK, drawn_at, waiting=0)
 
 
-def test_the_rule_never_changes_an_entry_that_names_who_raised_it(scene: VoteScene) -> None:
+def test_the_rule_keeps_an_entry_that_names_who_raised_it(scene: VoteScene) -> None:
     late = scene.annotator()
     scene.flag(scene.annotator())
     _answer(scene, _voters(scene, 3))
@@ -610,7 +610,8 @@ def test_the_rule_never_changes_an_entry_that_names_who_raised_it(scene: VoteSce
 
     _answer(scene, [late])
 
-    # An expert's doubt from an analysis comes from her own record (A105, D-1014).
+    # An expert's doubt from an analysis comes from her own record, and it still waits while its
+    # field is Open (A105, D-1014, D-731).
     kept = scene.world.rows(
         "SELECT id, reason, entered_queue_at, waiting, raised_by, field_of_a_sequence"
         " FROM review_queue_entry WHERE raised_by IS NOT NULL"

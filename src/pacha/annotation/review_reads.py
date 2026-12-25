@@ -14,6 +14,7 @@ from types import MappingProxyType
 from typing import Final
 
 from pacha.annotation.answering import returned_during
+from pacha.annotation.doubt_reads import ENTRY_WAITS_FOR_AN_EXPERT
 from pacha.annotation.escalation_records import held_fields
 from pacha.annotation.reviewing import AnswerRow, FieldFacts, HeldRow, MessageRow, ProposalRow
 from pacha.annotation.shown_boxes import HiddenBoxes
@@ -66,9 +67,9 @@ _BOX_ORIGINS: Final = MappingProxyType(
 # she raised, or an answer of hers that flags the field, makes it flagged (UC-16 E2). Her doubt of
 # a model's label waits for no review batch, so it takes no work from her (UC-21 V16.2, D-943).
 _ROW_COLUMNS: Final = (
-    "s.id, s.sequence, s.lead, s.shown_by,"
+    "s.id, s.sequence, s.lead, s.shown_by,"  # noqa: S608  # nosec B608  # Fixed text, no value.
     " EXISTS (SELECT 1 FROM review_queue_entry q"
-    "  WHERE q.field_of_a_sequence = s.id AND q.waiting = 1)"
+    f"  WHERE q.field_of_a_sequence = s.id AND {ENTRY_WAITS_FOR_AN_EXPERT})"
     # The batch of an experts' check asks each of its fields without a queue entry (UC-47 V6).
     " OR EXISTS (SELECT 1 FROM held_field c JOIN review_batch k ON k.id = c.review_batch"
     "  WHERE c.field_of_a_sequence = s.id AND c.held = 1 AND k.checked_by = :member),"
@@ -81,7 +82,7 @@ _ROW_COLUMNS: Final = (
     "  AND (:arrived_only = 0 OR x.counted = 1)"
     "  AND x.id NOT IN (SELECT answer FROM discard_discarded_answers))"
     " OR EXISTS (SELECT 1 FROM review_queue_entry q"
-    "  WHERE q.field_of_a_sequence = s.id AND q.raised_by = :member AND q.waiting = 1),"
+    "  WHERE q.field_of_a_sequence = s.id AND q.raised_by = :member AND q.model_label IS NULL),"
     " EXISTS (SELECT 1 FROM sequence_repair r WHERE r.sequence = s.sequence AND r.in_repair = 1),"
     " (SELECT r.returned_at FROM sequence_repair r WHERE r.sequence = s.sequence)"
 )
@@ -262,8 +263,9 @@ class ReviewReads:
             which an expert outside the check never reads.
         """
         rows = self._connection.execute(
-            "SELECT reason FROM review_queue_entry WHERE field_of_a_sequence = :field"
-            " AND waiting = 1 UNION SELECT :check FROM held_field h"
+            "SELECT q.reason"  # noqa: S608  # nosec B608  # Fixed text, no value.
+            " FROM review_queue_entry q WHERE q.field_of_a_sequence = :field"
+            f" AND {ENTRY_WAITS_FOR_AN_EXPERT} UNION SELECT :check FROM held_field h"
             " JOIN review_batch r ON r.id = h.review_batch AND r.checked_by = :member"
             " WHERE h.field_of_a_sequence = :field AND h.held = 1",
             {
@@ -292,7 +294,7 @@ class ReviewReads:
         return None if row is None else PersonId(uuid.UUID(str(row[0])))
 
     def field_facts(self, field: FieldOfASequenceId) -> FieldFacts:
-        """Read a row's sequence, observation field, track, state and whether it waits.
+        """Read a row's sequence, observation field, track, state and whether an expert owes it.
 
         Args:
             field: The row.
@@ -304,9 +306,10 @@ class ReviewReads:
             UnknownIdentifierError: When the file holds no such row.
         """
         row = self._connection.execute(
-            "SELECT s.sequence, s.field, s.track, s.state, s.needs_another_expert,"
+            "SELECT s.sequence, s.field,"  # noqa: S608  # nosec B608  # Fixed text, no value.
+            " s.track, s.state, s.needs_another_expert,"
             " EXISTS (SELECT 1 FROM review_queue_entry q"
-            "  WHERE q.field_of_a_sequence = s.id AND q.waiting = 1)"
+            f"  WHERE q.field_of_a_sequence = s.id AND {ENTRY_WAITS_FOR_AN_EXPERT})"
             " FROM field_of_a_sequence s WHERE s.id = ?",
             (str(field),),
         ).fetchone()

@@ -620,8 +620,11 @@ class AuditHandler:
                     str(each.preferred_value),
                 ),
             )
-            # The disagreement waits in the review queue from the audit's arrival, so every
-            # computer places it at the same instant (D-371, D-739).
+            # The disagreement enters the review queue at the audit's arrival, so every computer
+            # places it at the same instant (D-371, D-739). It waits from then on, whatever the
+            # field's state, because the bus hands records in arrival order: no answer that ends
+            # the wait can be here before the audit. The judge ends the wait at such an answer
+            # (D-731, D-1091).
             self._connection.execute(
                 "INSERT OR IGNORE INTO review_queue_entry (id, reason, entered_queue_at, waiting,"
                 " raised_by, field_of_a_sequence, entered_queue_record)"

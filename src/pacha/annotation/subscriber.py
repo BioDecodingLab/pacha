@@ -162,6 +162,7 @@ from pacha.annotation.domain import (
     ThreatCategoryProposal,
     scope_from_json,
 )
+from pacha.annotation.doubt_reads import ENTRY_WAITS_FOR_AN_EXPERT
 from pacha.annotation.escalation_records import (
     ESCALATION,
     ESCALATION_CHANGE,
@@ -1657,15 +1658,17 @@ def awaited_rows(
         arrival: The record's arrival key, or None while it waits.
 
     Returns:
-        The fields with a waiting entry of the review queue or listed as needing another expert,
+        The fields with an entry that waits for an expert or listed as needing another expert,
         none while the record waits or for another role's grant.
     """
     other_role = record.type == ROLE_GRANT and record.body.get("role") != Role.EXPERT.value
     if arrival is None or other_role:
         return []
     found = connection.execute(
-        "SELECT id FROM field_of_a_sequence WHERE needs_another_expert = 1 UNION"
-        " SELECT field_of_a_sequence FROM review_queue_entry WHERE waiting = 1"
+        "SELECT id"  # noqa: S608  # nosec B608  # Fixed text, no value.
+        " FROM field_of_a_sequence WHERE needs_another_expert = 1 UNION"
+        " SELECT q.field_of_a_sequence FROM review_queue_entry q"
+        f" WHERE {ENTRY_WAITS_FOR_AN_EXPERT}"
     )
     return [FieldOfASequenceId(uuid.UUID(str(row[0]))) for row in found]
 

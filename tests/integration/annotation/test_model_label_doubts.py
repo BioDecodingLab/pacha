@@ -18,8 +18,10 @@ from pacha.shared_kernel.files import database_digest
 from pacha.shared_kernel.identifiers import BatchId, PartitionLockId, PersonId, SequenceId
 from pacha.shared_kernel.records import Record, make_record
 from pacha.shared_kernel.values import ArrivalKey
+from tests.support.animals_under_review import AnimalsUnderReview
 from tests.support.annotation import KEY, PartitionWorld
 from tests.support.bus import Waiting, arrival, stamp_at
+from tests.support.consensus import FoundedBatch, draw_nothing
 from tests.support.review_queries import ReviewQueue
 from tests.support.take import Scene
 
@@ -79,6 +81,35 @@ def test_a_doubted_model_label_leaves_its_field_with_the_annotators(tmp_path: Pa
     assert {each.sequence for each in waiting} == {labelled}
     assert for_experts == [answered_row]
     assert kept == {labelled_row: 0, answered_row: 1}
+
+
+def test_a_doubted_model_label_waits_for_no_expert_in_any_state_of_its_field(
+    tmp_path: Path,
+) -> None:
+    with PartitionWorld.open(tmp_path) as world:
+        batch = FoundedBatch.found(world)
+        draw_nothing(world)
+        *agreeing, dissenting = (batch.take() for _ in range(4))
+        batch.arrive_waiting()
+        states = []
+        # The field is Open after two answers, Final after three and Open again after a dissent.
+        for voters, kind in (
+            (agreeing[:2], "Animal"),
+            (agreeing[2:], "Animal"),
+            ([dissenting], "Persona"),
+        ):
+            for voter in voters:
+                batch.answer(voter, kind, "Camina")
+            batch.arrive_waiting()
+            world.arrive(_doubt(world, str(batch.kind_row), of_a_model=True))
+            states.append(batch.states()[0][0])
+
+        marks = world.rows("SELECT waiting FROM review_queue_entry")
+        for_experts = ConsultRows(world.own.connection).waiting_queue()
+
+    assert states == ["Open", "Final", "Open"]
+    assert marks == [(0,), (0,), (0,)]
+    assert not for_experts
 
 
 def test_after_a_restart_a_doubted_model_label_is_applied_once(tmp_path: Path) -> None:
@@ -147,6 +178,19 @@ def test_the_doubt_of_a_model_label_changes_no_figure_of_a_review_batch(tmp_path
         after = figures()
 
     assert after == before
+
+
+def test_an_animal_with_a_doubted_model_label_asks_no_expert_beside_a_flagged_one(
+    tmp_path: Path,
+) -> None:
+    with AnimalsUnderReview.open(tmp_path) as review:
+        review.flag(review.batch, review.annotators[0])
+        review.annotate(review.second, "Animal", review.annotators[1])
+        offered = review.cut()
+
+        review.world.arrive(_doubt(review.world, str(review.second.kind_row), of_a_model=True))
+
+        assert review.asking(review.rows_held(offered)) == {"first"}
 
 
 def test_a_batch_keeps_the_reason_of_another_entry_that_stopped_waiting(tmp_path: Path) -> None:

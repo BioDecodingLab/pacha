@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from pacha.annotation.distribution_reads import DistributionReads
-from pacha.annotation.doubt_reads import DoubtRows
+from pacha.annotation.doubt_reads import ENTRY_WAITS_FOR_AN_EXPERT, DoubtRows
 from pacha.shared_kernel.dtos import ConversationMessage
 from pacha.shared_kernel.enumerations import (
     AnswerKind,
@@ -231,7 +231,7 @@ class ConsultRows:
         self._connection = connection
 
     def waiting_queue(self, sequences: Collection[SequenceId] | None = None) -> list[QueueRow]:
-        """Read the entries that still wait in the review queue, the longest waiting first.
+        """Read the entries that still wait for an expert, the longest waiting first.
 
         Args:
             sequences: The sequences to keep, or None for every sequence.
@@ -240,7 +240,8 @@ class ConsultRows:
             The entries, with the open review batch that holds each one's field now.
         """
         statement = (
-            "SELECT q.reason, q.entered_queue_at, q.field_of_a_sequence, f.sequence,"
+            "SELECT q.reason,"  # noqa: S608  # nosec B608  # Fixed text, no value.
+            " q.entered_queue_at, q.field_of_a_sequence, f.sequence,"
             " f.field, f.needs_another_expert,"
             # The batch may hold the field through the row of another animal (UC-16 V4).
             " (SELECT h.review_batch FROM held_field h JOIN batch b ON b.id = h.review_batch"
@@ -248,7 +249,8 @@ class ConsultRows:
             "  WHERE named.sequence = f.sequence AND named.field = f.field"
             "  AND h.held = 1 AND b.state = 'Open' ORDER BY b.code, b.id LIMIT 1)"
             " FROM review_queue_entry q JOIN field_of_a_sequence f ON f.id = q.field_of_a_sequence"
-            " WHERE q.waiting = 1 AND (? IS NULL OR f.sequence IN (SELECT value FROM json_each(?)))"
+            f" WHERE {ENTRY_WAITS_FOR_AN_EXPERT}"
+            " AND (? IS NULL OR f.sequence IN (SELECT value FROM json_each(?)))"
             " ORDER BY q.entered_queue_at, q.id"
         )
         listed = None if sequences is None else _listed(sequences)
