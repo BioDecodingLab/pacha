@@ -361,6 +361,8 @@ class CheckComputer:
             The computer, whose file holds no record yet.
         """
         with PartitionWorld.open(folder, experts=experts, coordinators=_Founder()) as world:
+            for person in ANNOTATORS:
+                world.people.give(person, Role.ANNOTATOR)
             yield cls(world)
 
     def land(self, *records: Record, verdict: Verdict = Verdict.COUNTS) -> dt.datetime:

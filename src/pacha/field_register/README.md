@@ -18,9 +18,11 @@ this package: the service with the module's operations, the subscriber, the
 domain classes, the ports, the exceptions and the tables of the module's own
 SQLite file.
 
-Four more files hold what the module adds to that layout: `rules.py` keeps the
+Five more files hold what the module adds to that layout: `rules.py` keeps the
 pure rules of codes, coordinates, nights and restores, and `records.py` turns
-each object into its record and each record into its row. `reads.py` keeps the
+each object into its record and each record into its row.
+`survey_records.py` applies the record of a survey as far as its author's role
+allows. `reads.py` keeps the
 record of each object that each person last read, so that a change refuses a
 stale version (UC-12 E5, UC-35 E5). `reactions.py` reads the records of Media
 and Annotation that protect a station, archive a deployment or mark a card's

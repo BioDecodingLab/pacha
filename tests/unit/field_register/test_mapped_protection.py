@@ -45,7 +45,6 @@ from tests.support.field_register_reactions import (
     medium,
     replaced,
     rule_version,
-    setting,
 )
 
 _PUDU: Final = "Pudu mephistophiles"
@@ -148,11 +147,10 @@ def test_a_species_marked_after_the_category_left_it_protects_nothing(scene: Sce
     _guess(scene, _ST22, 10)
     _map(scene, 20, DEER)
     _map(scene, 30, PACA)
-    version_2 = RecordId(scene.marks[-1].identifier)
 
-    _land(scene, setting(scene.world, version_2, DEER, 40), minute=40)
+    _land(scene, rule_version(scene.world, 2, PACA, DEER, minute=40), minute=40)
 
-    # Version 2 marks the paca, and the setting marks the deer from minute 40, when the category
+    # Version 2 marks the paca, and version 3 marks the deer too from minute 40, when the category
     # no longer mapped to it.
     assert _protected(scene) == {"ST22": at(30)}
 
@@ -161,8 +159,7 @@ def test_the_first_replacing_record_ends_a_naming(scene: Scene) -> None:
     _guess(scene, _ST22, 10)
     _map(scene, 20, DEER)
     _map(scene, 30, _COATI)
-    version_2 = RecordId(scene.marks[-1].identifier)
-    _land(scene, setting(scene.world, version_2, DEER, 40), minute=40)
+    _land(scene, rule_version(scene.world, 2, PACA, DEER, minute=40), minute=40)
 
     _map(scene, 50, _COATI)
 
@@ -215,9 +212,8 @@ def test_a_mark_that_starts_as_a_mapping_is_replaced_protects_nothing(scene: Sce
     _guess(scene, _ST22, 10)
     _map(scene, 20, DEER)
     _map(scene, 30, _COATI)
-    version_2 = RecordId(scene.marks[-1].identifier)
 
-    _land(scene, setting(scene.world, version_2, DEER, 30), minute=30)
+    _land(scene, rule_version(scene.world, 2, PACA, DEER, minute=30), minute=30)
 
     assert not _protected(scene)
 
@@ -237,9 +233,8 @@ def test_a_record_of_another_model_ends_no_naming(scene: Scene) -> None:
     _map(scene, 30, _COATI, model=_OTHER_MODEL)
     # The classifier's mapping, signed at minute 20, arrives after the other model's later one.
     _land(scene, mapped(scene.world, {_PUDU: DEER}, 20), minute=35)
-    version_2 = RecordId(scene.marks[-1].identifier)
 
-    _land(scene, setting(scene.world, version_2, DEER, 40), minute=40)
+    _land(scene, rule_version(scene.world, 2, PACA, DEER, minute=40), minute=40)
 
     assert _protected(scene) == {"ST22": at(40)}
 
@@ -283,9 +278,8 @@ def test_the_earliest_guess_of_a_category_decides_even_when_it_arrives_last(scen
 def test_a_species_marked_while_the_category_names_it_protects(scene: Scene) -> None:
     _guess(scene, _ST22, 10)
     _map(scene, 20, DEER)
-    version_2 = RecordId(scene.marks[-1].identifier)
 
-    _land(scene, setting(scene.world, version_2, DEER, 40), minute=40)
+    _land(scene, rule_version(scene.world, 2, PACA, DEER, minute=40), minute=40)
 
     assert _protected(scene) == {"ST22": at(40)}
 
@@ -310,9 +304,8 @@ def test_an_answer_keeps_its_own_naming_beside_a_mapping(scene: Scene) -> None:
     _map(scene, 20, DEER)
     _land(scene, answer(scene.world, _ST22, 25, DEER), minute=25)
     _map(scene, 30, _COATI)
-    version_2 = RecordId(scene.marks[-1].identifier)
 
-    _land(scene, setting(scene.world, version_2, DEER, 40), minute=40)
+    _land(scene, rule_version(scene.world, 2, PACA, DEER, minute=40), minute=40)
 
     # The mapping stopped naming the deer at minute 30, and the answer still does.
     assert _protected(scene) == {"ST22": at(40)}
@@ -402,8 +395,7 @@ def test_a_species_listed_after_the_mapping_is_still_named(scene: Scene) -> None
     _map(scene, 20, _COATI)
 
     _land(scene, listed(scene.world, _COATI, minute=25), minute=25)
-    version_2 = RecordId(scene.marks[-1].identifier)
-    _land(scene, setting(scene.world, version_2, _COATI, 30), minute=30)
+    _land(scene, rule_version(scene.world, 2, PACA, _COATI, minute=30), minute=30)
 
     assert _protected(scene) == {"ST22": at(30)}
 

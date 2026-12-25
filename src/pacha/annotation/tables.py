@@ -493,6 +493,7 @@ TABLES: Final = Tables(
             '  "record_type" TEXT NOT NULL, -- the record\'s type: its kind of entity\n'
             '  "number" INTEGER NOT NULL, -- int: 1 for the record that creates it\n'
             '  "supersedes" TEXT, -- Optional[RecordId]: the version replaced\n'
+            '  "author" TEXT NOT NULL, -- PersonId: who signed the version (D-932)\n'
             '  "body" TEXT NOT NULL, -- JSON: the entity as the version gives it\n'
             '  "arrived_stamp" TEXT, -- Optional[DateTime] (D-1091): its arrival\n'
             '  "counts" INTEGER NOT NULL -- bool: judged once, when the record arrives\n'
