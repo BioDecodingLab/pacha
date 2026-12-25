@@ -4,7 +4,7 @@ import { expect, fn, within } from 'storybook/test';
 import { App } from '../App.tsx';
 import { FakeLocalApi } from '../api/fake-local-api.ts';
 import { CallOutcome } from '../api/local-api.ts';
-import { DeferredSignIn, done, NORA, SIGNED_IN_PATH } from '../api/sign-in-fixtures.ts';
+import { DeferredSignIn, done, NORA, openedCore, SIGNED_IN_PATH } from '../api/sign-in-fixtures.ts';
 
 // Each story opens the screen of its address, and the address returns to none after it.
 function atAddress(hash: string): () => () => void {
@@ -18,7 +18,7 @@ function atAddress(hash: string): () => () => void {
 
 // A founded computer: the core names Nora and lists no background work.
 function foundedComputer(): FakeLocalApi {
-  return new FakeLocalApi()
+  return openedCore()
     .answer(SIGNED_IN_PATH, done(NORA))
     .answer('/desktop_shell/list_background_tasks', { outcome: CallOutcome.Done, answer: [] });
 }

@@ -16,7 +16,6 @@ import {
   filterOf,
   finishedAt,
   hasProgress,
-  heavyWorkRuns,
   hoursText,
   metaLineOf,
   pillOf,
@@ -28,6 +27,7 @@ import {
   tasksOf,
   timeLeftText,
 } from './task-view.ts';
+import { heavyWorkRuns } from '../../../shared/heavy-work.ts';
 import { daysAtLimitText } from './texts.ts';
 
 const STATES = [

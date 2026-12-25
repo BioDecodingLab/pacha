@@ -13,6 +13,7 @@ import {
   NORA,
   type SignedInAnswer,
   SIGNED_IN_PATH,
+  openedCore,
 } from '../../api/sign-in-fixtures.ts';
 import type { components } from '../../../shared/api/schema.ts';
 
@@ -271,7 +272,7 @@ const UNREAD: readonly Schemas['Notice'][] = [
  * @returns The fake, whose answers a story or a test replaces.
  */
 export function homeCore(person: SignedInAnswer, work?: Schemas['PendingWork']): FakeLocalApi {
-  const api = new FakeLocalApi()
+  const api = openedCore()
     .answer(SIGNED_IN_PATH, done(person))
     .answer('/desktop_shell/list_notices', { outcome: CallOutcome.Done, answer: [...UNREAD] })
     .answer('/desktop_shell/list_background_tasks', { outcome: CallOutcome.Done, answer: [] })

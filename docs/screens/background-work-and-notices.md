@@ -4,7 +4,9 @@
 
 ## Overview
 
-This page describes how the window shows the person's background work (UC-50) and her notices (UC-51 V2). A pill at the end of every top bar says what PACHA does and opens the dialog «Lo que PACHA está haciendo». There she filters her tasks and cancels, retries or dismisses one. A bell opens the screen «Avisos», where she reads her notices and marks them read. Both lists follow the core's socket, so a new task shows within a second of its start ([D-1059](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The window keeps the computer awake while a model runs (S8 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The code lives in `window/src/renderer/screens/background-work/`.
+This page describes how the window shows the person's background work (UC-50) and her notices (UC-51 V2). A pill at the end of every top bar says what PACHA does and opens the dialog «Lo que PACHA está haciendo». There she filters her tasks and cancels, retries or dismisses one. A bell opens the screen «Avisos», where she reads her notices and marks them read. Both lists reread at each message of the core's socket ([D-1059](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)), which the core does not send yet.
+
+When PACHA opens, the window checks the disk's lock and recovers her work (UC-50 V3.1). PACHA keeps the computer awake while a model runs, also with the window closed (S8 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The code lives in `window/src/renderer/screens/background-work/`.
 
 ## Background
 
@@ -16,6 +18,7 @@ The following table defines the terms this page uses:
 | Pill | The rounded button at the end of the top bar that sums up the background work. | «Ejecutando el modelo · 66 % · 1 más». |
 | Notice | A short message that PACHA leaves the person when something that concerns her changes. | «Respondieron tu duda sobre la secuencia RIV03_R1-0412». |
 | Read mark | The mark that a notice was read; it stays on this computer and never becomes a record ([D-992](../decisions.md#phase-2-requirements-september-to-november-2026)). | Under «Solo sin leer», a marked notice leaves the list. |
+| Disk lock | The encryption of the computer's disk, which protects the data of a lost computer. | BitLocker on Windows, FileVault on a Mac. |
 | Keep-awake | Electron's power-save blocker, which stops the computer from sleeping. | Held while an evaluation runs; released when it ends. |
 | Unlisted route | A row of the route table that the sidebar does not show. | `#/avisos`, which only the bell opens. |
 | Current person | The person whose identifier every call carries, given to the screens by `CurrentPersonProvider`. | `list_notices` names her as `member`. |
@@ -57,11 +60,11 @@ The dialog files each task under one chip, and the chips count them:
 
 Three cancelled tasks keep work: a training run keeps its checkpoint, an archive import its finished cards, and a photo transfer the photos it moved (UC-50 V1.2, V5). A cancelled download therefore reads its count, as «40 de 120 · queda cinco días más en la lista», and the restart skips those photos. No task under «Terminadas» or «Fallidas» shows a time left, although the core still sends the last one it computed.
 
-A task behind another person's shows only «Espera una tarea de otra persona en esta computadora» ([D-936](../decisions.md#phase-2-requirements-september-to-november-2026)). Before the core answers, both parts say that PACHA does not respond yet. Before a person enters, the pill hides and the notices screen asks her to enter. After a failed act, a band says that the core refused it or that no answer came, and names no other cause.
+A task behind another person's shows only «Espera una tarea de otra persona en esta computadora» ([D-936](../decisions.md#phase-2-requirements-september-to-november-2026)). Before the core answers, both parts say that PACHA does not respond yet. Before a person enters, the pill hides and the notices screen asks her to enter. The pill also hides while PACHA checks the computer at its opening. After a failed act, a band says that the core refused it or that no answer came, and names no other cause.
 
 ## Refinements of the Figma, with their reasons
 
-The table covers the frames of this task: 51:2836, 368:43782, 368:43793, 128:13338 and the cases V1, V2, V4 and E2 of 398:88275, which are the flows that the task builds. The cases V3, V5 and E1 of 398:88275 arrive with a later task. The following points depart from these frames, for the Figma to be reconciled at the end ([D-1117](../decisions.md#how-the-coding-runs)):
+The table covers the frames of this task: 51:2836, 368:43782, 368:43793, 128:13338 and the cases V1, V2, V3, V4 and E2 of 398:88275. Case V3 is the frame «UC-50 V3 · PACHA arranca tras un corte de luz» [942:153877], and the warning of an unlocked disk also follows the frame of UC-44 V7 [960:184207]. The cases V5 and E1 of 398:88275 arrive with a later task. The following points depart from these frames, for the Figma to be reconciled at the end ([D-1117](../decisions.md#how-the-coding-runs)):
 
 | Point | Figma | Code | Reason |
 |---|---|---|---|
@@ -87,10 +90,32 @@ The table covers the frames of this task: 51:2836, 368:43782, 368:43793, 128:133
 | Second filter of «Avisos» | «Sin leer · 5», «Todos», «Escalaciones», «Sistema». | Left out. | `list_notices` filters by Unread or All only, and no design files kinds under the other two. |
 | Empty and waiting lists | None. | A plain line or an info band. | The frames lack these states. |
 | A failed act or warning read | None. | An error band above the list. | The frames lack these states; without the warning, the dialog cancels nothing (UC-50 V1.1). |
+| Cause of an interruption | «interrumpida porque se apagó la computadora», under the import and the backup copy (case V3). | No cause beside the chip «Interrumpida». | The recovery gives the task no cause, and it marks a task interrupted after a quit as after a power cut (UC-50 V3.1). |
+| Next file of an interrupted import | «211 de 400 archivos terminados; al reintentar sigue con el archivo 212» (case V3). | «211 de 400». | The counts carry no unit, and the task names no point to continue from. |
+| A task that continues by itself | «continúa sola», under the upload and the Epicollect fetch (case V3). | No such words. | The task does not say that the recovery continued it, and its chip already reads «En curso». |
+| Band of the start after a power cut | «PACHA reconstruyó el archivo de registro que quedó a medias y sincronizó lo que faltaba.» (case V3). | Not shown. | No operation says that PACHA rebuilt a record file, and PACHA does not yet run the missed synchronisation first ([Desktop shell](../design/desktop-shell.md)). |
+| Warning of an unlocked disk at a later opening | Drawn inside the sign-up (UC-44 V7). | A band of the same colours above the wait and every screen, in the notice's «Con acción» [395:703], with «Entendido». | UC-50 V3.1 warns at each opening, and no frame gives that warning a place. Without the button, the band would take room on every screen until she locks the disk. |
+| Lock that the warning names | BitLocker, «Cifrado de dispositivo» and FileVault (UC-44 V7). | The one lock of this computer's system. | `get_disk_lock_advice` answers that lock alone, as on the sign-up. |
+| Wait while PACHA checks the computer | None. | «PACHA revisa esta computadora» holds the screens. | UC-50 V3.1 checks before she asks anything. |
+| A check that fails | None. | The band says that PACHA could not check the disk or recover the work. | The frames lack these states, and a failed check must not stop her work. |
 
-## One limit lasts until the main process knows this computer's person
+## What happens when PACHA opens
 
-Closing the window keeps PACHA in the system tray ([D-1060](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)), and no page then reports heavy work. The blocker keeps its last state until the window opens again, so a run that ends meanwhile leaves the computer awake. The main process should read the queue from the core itself, but `list_background_tasks` asks for the person, whom only the window knows, since `get_signed_in_person` reaches the window through the bridge. The window shows the pill beside the bell for every computer that has a person.
+Once the window knows the person, it checks the computer before it shows any screen ([D-577](../decisions.md#records-and-trust), [D-959](../decisions.md#phase-2-requirements-september-to-november-2026)). The window runs the following steps once for each opening:
+
+1. `get_disk_lock_advice` asks whether the disk of this computer is locked (UC-50 V3.1). When the disk is not locked or PACHA cannot read it, an amber band says so at once, above the wait.
+2. `recover_background_work` then sets the person's network tasks under way to run again and marks the others interrupted ([D-571](../decisions.md#phase-2-requirements-september-to-november-2026), [D-572](../decisions.md#phase-2-requirements-september-to-november-2026)). A task of the current launch keeps its state.
+3. The screens show, and the band also says when the core refused the recovery.
+
+While the two calls run, «PACHA revisa esta computadora» holds the screens. A core that does not answer holds them too, and the window asks again every two seconds for what the core has not answered. A refused call does not hold the screens, since the band says what PACHA could not do. «Entendido» closes the lines that the band shows until the next opening, and a line that arrives later still shows.
+
+The founding, the sign-up and the screen that replaces the client run no check, since they show no background work. The code lives in `window/src/renderer/shell/`, in `opening-checks.ts` and `OpeningNotice.tsx`.
+
+## What keeps the computer awake with the window closed
+
+Closing the window keeps PACHA in the system tray ([D-1060](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)), and no page then reports heavy work. The main process then asks the core every 30 seconds who uses PACHA and lists that person's tasks. The main process holds the blocker while a model runs and releases it when the work ends (S8 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The clock stands in for the socket, on which the core sends no message yet.
+
+A read that fails keeps the last state, so a slow core does not let the computer sleep during a run. A core that ended, or a computer with no person, releases the blocker. The watch stops when a window opens, and the pill reports again. The code lives in `window/src/main/closed-window-watch.ts`.
 
 ## Tests
 
@@ -99,5 +124,9 @@ The following tests cover the part:
 - Unit and property tests in `task-view.test.ts` and `notice-view.test.ts`: the chips split every list whole, durations read back, and one unit of time reads in the singular. A stopped task shows no time left, a task discarded whole shows no count, a cancelled download keeps its count, only a failed or interrupted task turns its bar red, and heavy work holds exactly while a model runs.
 - Component tests in `BackgroundWork.test.tsx` against `FakeLocalApi`: each act calls its operation, a socket message rereads the list, the warning asks twice and leaves with the second word, a failed warning read cancels nothing, a task discarded whole draws no bar, and focus returns to the pill.
 - `window/src/main/keep-awake.test.ts`: one blocker while heavy work runs, and none for a foreign page.
+- `Opening.test.tsx`: the order of the two calls, the warning before the recovery ends, each advice, a refusal, a silent core and its two-second wait, the closing of the band and the screens that run no check.
+- `window/src/main/closed-window-watch.test.ts`: with a fake core, the blocker holds while a model runs with the window closed, stays as it was when a read fails and releases after the run ends.
 - Stories in `BackgroundWork.stories.tsx`, one per state, with the accessibility add-on: the cases of UC-50, the warning, both bands, an empty filter, the top bar before a person enters, and the notices listed, empty, unanswered, before a person enters and after a failed mark.
 - Playwright in `e2e/background-work.spec.ts`: axe on each state's story in both modes, one keyboard-only path from the pill to the notices, and baselines at 1440, 1024 and 640 px for a reviewer to approve.
+- Stories in `Opening.stories.tsx` and Playwright in `e2e/opening.spec.ts`: the wait and the warnings with axe, the band closed with the keyboard alone, and its baselines at 1440, 1024 and 640 px in both modes.
+- Playwright in `e2e/interrupted-work.spec.ts`: a real core restarts over an import left under way, and the dialog shows it interrupted, with the keyboard alone and axe.

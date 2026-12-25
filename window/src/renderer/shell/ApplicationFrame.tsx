@@ -5,7 +5,7 @@
  * table and hands every screen the client of the local API. A screen may hand the top bar its
  * deeper crumbs, a detail line, a status and its own controls through `useScreenBar`. The frame
  * itself calls no operation; the application gives it what takes the screen's place while the
- * window does not know who uses PACHA.
+ * window cannot act, and the warnings that stand above the screen.
  */
 
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
@@ -40,6 +40,8 @@ export interface ApplicationFrameProps {
    * person; the sidebar and the top bar stay.
    */
   readonly holding?: ReactNode;
+  /** The warnings that stand above the screen, such as an unlocked disk. */
+  readonly notice?: ReactNode;
 }
 
 /**
@@ -58,6 +60,7 @@ export function ApplicationFrame({
   onSearch,
   tools,
   holding,
+  notice,
 }: ApplicationFrameProps): ReactNode {
   const layout = useWindowLayout();
   const [addressed, openScreen] = useScreenAddress();
@@ -97,7 +100,10 @@ export function ApplicationFrame({
         }
         sidebarFooter={person === undefined ? undefined : <PersonCard {...person} />}
       >
-        <ScreenBarHost onBar={setBar}>{holding ?? content}</ScreenBarHost>
+        <ScreenBarHost onBar={setBar}>
+          {notice}
+          {holding ?? content}
+        </ScreenBarHost>
       </AppShell>
     </LocalApiProvider>
   );

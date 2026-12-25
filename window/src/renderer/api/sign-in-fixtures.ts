@@ -54,6 +54,22 @@ export function done(answer: SignedInAnswer | null): OperationResult<typeof SIGN
 }
 
 /**
+ * Answers the two calls that the window makes once it knows the person: the disk is locked, so
+ * no warning shows, and the recovery of the background work ran (UC-50 V3.1).
+ *
+ * @param api - The fake that receives the answers; a new one by default.
+ * @returns The same fake, so a test sets further answers in one expression.
+ */
+export function openedCore(api: FakeLocalApi = new FakeLocalApi()): FakeLocalApi {
+  return api
+    .answer('/synchronisation/get_disk_lock_advice', { outcome: CallOutcome.Done, answer: null })
+    .answer('/desktop_shell/recover_background_work', {
+      outcome: CallOutcome.Done,
+      answer: undefined,
+    });
+}
+
+/**
  * A client whose answers to the sign-in query come when a test gives them.
  *
  * Every call to the query waits, in the order it came, until `answer` gives its result; the
