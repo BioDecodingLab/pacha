@@ -32,13 +32,15 @@ import type { OpenWork } from '../hand-back/hand-back-view.ts';
 import { ShortcutsDialog } from '../annotate-sequence/ShortcutsDialog.tsx';
 import { SHORTCUT_ROWS } from '../annotate-sequence/shortcuts.ts';
 import { SHORTCUT_TEXTS } from '../annotate-sequence/texts.ts';
+import { SPECIALIST_TEXTS } from '../escalation/texts.ts';
 import { ReviewEnd } from './ReviewEnd.tsx';
-import { ReviewPanel } from './ReviewPanel.tsx';
+import { Reviewer, ReviewPanel } from './ReviewPanel.tsx';
 import { REVIEW_KEYS, REVIEW_TEXTS } from './review-texts.ts';
 import { canvasOf, fieldsLeft } from './review-view.ts';
 import { type ShownField, useReviewFlow } from './use-review-flow.ts';
 
 import '../annotate-sequence/annotate-sequence.css';
+import '../escalation/escalation.css';
 import './review.css';
 
 /** What the screen needs. */
@@ -67,6 +69,8 @@ export interface ReviewDoubtfulFieldProps {
    * lote» only while she is in a batch and this is given.
    */
   readonly onHandBack?: ((request: ReviewHandBack) => void) | undefined;
+  /** What the person may do with a doubtful field besides answering it; an expert by default. */
+  readonly reviewer?: Reviewer | undefined;
 }
 
 /** What the hand-back of a review batch needs from the screen that the person leaves. */
@@ -220,6 +224,7 @@ export function ReviewDoubtfulField({
   onNoFieldWaits,
   onEndedCardClosed,
   onHandBack,
+  reviewer = Reviewer.Expert,
 }: ReviewDoubtfulFieldProps): ReactNode {
   const flow = useReviewFlow(member, given);
   // The last answered field that she saw in this visit, for «Revisar mis respuestas» (UC-16 V6.2).
@@ -332,6 +337,7 @@ export function ReviewDoubtfulField({
             noticeSlot={noticeSlot}
             onNext={moveOn}
             onAnswered={setLastAnswered}
+            reviewer={reviewer}
             onHandBack={
               onHandBack === undefined || flow.assignment === undefined
                 ? undefined
@@ -429,7 +435,11 @@ function Stage({
           >
             <Glyph name="caret-left" />
           </button>
-          <span className="review-pager__place">{REVIEW_TEXTS.pagerPosition(position, total)}</span>
+          <span className="review-pager__place">
+            {under.batch === null
+              ? SPECIALIST_TEXTS.pager(position, total)
+              : REVIEW_TEXTS.pagerPosition(position, total)}
+          </span>
           <button
             type="button"
             className="review-pager__button"
