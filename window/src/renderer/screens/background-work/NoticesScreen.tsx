@@ -5,6 +5,10 @@
  *
  * A read mark stays on this computer and never becomes a record file, so nobody else sees it
  * (D-992). The list changes as the core's socket announces new notices (D-1059).
+ *
+ * A coordinator also gets the dialog «Avisos para coordinadoras» of the bell when she opens the
+ * screen with cards unread, and the list of the acts that do not count, apart from the acts that
+ * count (UC-10 V6, E9.1, E12, E15, E18, E23, E27).
  */
 
 import { ToggleGroup } from 'radix-ui';
@@ -12,7 +16,8 @@ import { type ReactNode, useCallback, useEffect, useState } from 'react';
 
 import { useListChanges, useLocalApi } from '../../api/LocalApiContext.tsx';
 import { CallOutcome } from '../../api/local-api.ts';
-import { type PersonId, useCurrentPerson } from '../../api/current-person.tsx';
+import { useCurrentPerson } from '../../api/current-person.tsx';
+import { useSignedInPerson } from '../../api/sign-in.tsx';
 import { Banner, BannerTone } from '../../components/Banner.tsx';
 import { Button, ButtonVariant } from '../../components/Button.tsx';
 import { Glyph } from '../../components/icons.tsx';
@@ -20,12 +25,15 @@ import { PageHeader } from '../../components/PageHeader.tsx';
 import '../../components/choice-chips.css';
 import type { components } from '../../../shared/api/schema.ts';
 import { ShellList } from '../../../shared/api/shell-lists.ts';
-import { WorkGlyph } from './glyphs.tsx';
-import { groupByDay, noticeTitle, type NoticeDay } from './notice-view.ts';
+import { CoordinatorDialog } from './CoordinatorDialog.tsx';
+import { peopleNamedIn, type WordsContext } from './notice-kinds.ts';
+import { type Listing, NoticeList, RefusedList } from './NoticeList.tsx';
 import { NOTICES } from './texts.ts';
+import { useCoordinatorDialog } from './use-coordinator-dialog.ts';
+import { usePeopleNames } from './use-people-names.ts';
+import { useRefusedActs } from './use-refused-acts.ts';
 import './background-work.css';
 
-type Notice = components['schemas']['Notice'];
 type NoticeFilter = components['schemas']['NoticeFilter'];
 
 const FILTERS: readonly { readonly value: NoticeFilter; readonly label: string }[] = [
@@ -36,12 +44,6 @@ const FILTERS: readonly { readonly value: NoticeFilter; readonly label: string }
 function isNoticeFilter(value: string): value is NoticeFilter {
   return value === 'Unread' || value === 'All';
 }
-
-/** What the screen knows of the list. */
-type Listing =
-  | { readonly state: 'loading' }
-  | { readonly state: 'unavailable' }
-  | { readonly state: 'ready'; readonly notices: readonly Notice[] };
 
 /** What the screen needs besides the core. */
 export interface NoticesScreenProps {
@@ -58,6 +60,9 @@ export interface NoticesScreenProps {
 export function NoticesScreen({ now }: NoticesScreenProps): ReactNode {
   const api = useLocalApi();
   const member = useCurrentPerson();
+  const signedIn = useSignedInPerson();
+  const coordinator = signedIn?.roles.includes('coordinator') === true ? member : undefined;
+  const present = now ?? new Date();
   const [filter, setFilter] = useState<NoticeFilter>('Unread');
   const [listing, setListing] = useState<Listing>({ state: 'loading' });
   const [markFailed, setMarkFailed] = useState(false);
@@ -103,10 +108,25 @@ export function NoticesScreen({ now }: NoticesScreenProps): ReactNode {
     reread();
   };
 
-  const unread =
-    listing.state === 'ready'
-      ? listing.notices.filter((notice) => !notice.read && notice.notice !== null)
-      : [];
+  const notices = listing.state === 'ready' ? listing.notices : [];
+  const unread = notices.filter((notice) => !notice.read && notice.notice !== null);
+  const refusals = useRefusedActs(coordinator);
+  const files = refusals.state === 'ready' ? refusals.files : [];
+  const nameOf = usePeopleNames(coordinator, [
+    ...peopleNamedIn(notices),
+    ...files.map((file) => file.author),
+  ]);
+  const context: WordsContext = { now: present, nameOf };
+
+  const coordinators = useCoordinatorDialog({
+    coordinator,
+    notices,
+    settled: listing.state === 'ready' && refusals.state !== 'loading',
+    files,
+    context,
+    markRead: (notice) => void markRead([notice]),
+  });
+
   return (
     <div className="notices">
       <PageHeader
@@ -150,108 +170,21 @@ export function NoticesScreen({ now }: NoticesScreenProps): ReactNode {
         member={member}
         listing={listing}
         filter={filter}
-        now={now ?? new Date()}
+        context={context}
         onMark={(notice) => void markRead([notice])}
+        onReview={coordinators.review}
+        mayReview={coordinator !== undefined}
       />
+      <RefusedList refusals={refusals} context={context} />
       <p className="notices__footnote">{NOTICES.footnote}</p>
+      {signedIn !== undefined && coordinators.cards.length > 0 ? (
+        <CoordinatorDialog
+          name={signedIn.displayName}
+          cards={coordinators.cards}
+          markFailed={markFailed}
+          onClose={coordinators.close}
+        />
+      ) : null}
     </div>
-  );
-}
-
-interface NoticeListProps {
-  readonly member: PersonId | undefined;
-  readonly listing: Listing;
-  readonly filter: NoticeFilter;
-  readonly now: Date;
-  readonly onMark: (notice: string) => void;
-}
-
-/**
- * Draws the notices by day, or what the screen knows instead of them.
- *
- * @param props - The person, the list, the filter, the present and the mark of reading.
- * @returns The list or a line that says why no list shows.
- */
-function NoticeList({ member, listing, filter, now, onMark }: NoticeListProps): ReactNode {
-  if (member === undefined) {
-    return <p className="notices__status">{NOTICES.noPerson}</p>;
-  }
-  if (listing.state === 'loading') {
-    return (
-      <p className="notices__status" role="status">
-        {NOTICES.loading}
-      </p>
-    );
-  }
-  if (listing.state === 'unavailable') {
-    return (
-      <Banner tone={BannerTone.Info} icon={<Glyph name="info" />}>
-        {NOTICES.coreUnavailable}
-      </Banner>
-    );
-  }
-  if (listing.notices.length === 0) {
-    return (
-      <p className="notices__status">{filter === 'Unread' ? NOTICES.noneUnread : NOTICES.none}</p>
-    );
-  }
-  return (
-    <section className="notices__list" aria-label={NOTICES.listLabel}>
-      {groupByDay(listing.notices, now).map((day, index) => (
-        <NoticeGroup key={`${day.label}-${index.toString()}`} day={day} onMark={onMark} />
-      ))}
-    </section>
-  );
-}
-
-/**
- * Draws the notices of one day under its heading, «Hoy», «Ayer» or the date.
- *
- * @param props - The day and the mark of reading.
- * @param props.day - The day's heading and notices.
- * @param props.onMark - Marks one notice read.
- * @returns The heading and the day's list.
- */
-function NoticeGroup({
-  day,
-  onMark,
-}: {
-  readonly day: NoticeDay;
-  readonly onMark: (notice: string) => void;
-}): ReactNode {
-  return (
-    <>
-      <h2 className="notices__day">{day.label}</h2>
-      <ul className="notices__day-list">
-        {day.notices.map((notice, index) => (
-          <li key={notice.notice ?? `${day.label}-${index.toString()}`} className="notice-row">
-            <span className="notice-row__tile" aria-hidden="true">
-              <WorkGlyph name="bell" />
-            </span>
-            <div className="notice-row__texts">
-              <p className="notice-row__title">{noticeTitle(notice)}</p>
-              <p className="notice-row__state">{notice.read ? NOTICES.read : NOTICES.unread}</p>
-            </div>
-            {!notice.read && notice.notice !== null ? (
-              <Button
-                variant={ButtonVariant.Soft}
-                aria-label={`${NOTICES.markOne}: ${noticeTitle(notice)}`}
-                onClick={() => {
-                  onMark(notice.notice ?? '');
-                }}
-              >
-                {NOTICES.markOne}
-              </Button>
-            ) : null}
-            <span
-              className={
-                notice.read ? 'notice-row__dot' : 'notice-row__dot notice-row__dot--unread'
-              }
-              aria-hidden="true"
-            />
-          </li>
-        ))}
-      </ul>
-    </>
   );
 }

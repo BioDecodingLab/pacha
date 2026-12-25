@@ -8,6 +8,8 @@ This page describes how the window shows the person's background work (UC-50) an
 
 When PACHA opens, the window checks the disk's lock and recovers her work (UC-50 V3.1). PACHA keeps the computer awake while a model runs, also with the window closed (S8 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The code lives in `window/src/renderer/screens/background-work/`.
 
+A coordinator also reads the notices of UC-10 there: the new computers and keys, what PACHA refused and what stopped. Her dialog «Avisos para coordinadoras» draws them as the Figma's bell does, and a list under the notices holds the acts that do not count.
+
 ## Background
 
 The following table defines the terms this page uses:
@@ -22,6 +24,10 @@ The following table defines the terms this page uses:
 | Keep-awake | Electron's power-save blocker, which stops the computer from sleeping. | Held while an evaluation runs; released when it ends. |
 | Unlisted route | A row of the route table that the sidebar does not show. | `#/avisos`, which only the bell opens. |
 | Current person | The person whose identifier every call carries, given to the screens by `CurrentPersonProvider`. | `list_notices` names her as `member`. |
+| Kind of notice | The value of `NoticeKind` that says what a notice is about. | `ComputerAdded` for a new computer. |
+| Card | One entry of the coordinator's dialog: a notice, or a file that does not count, with its sentence and «Entendido». | «Computadora nueva. Tania Rosero añadió una computadora.» |
+| Act that does not count | A record that PACHA keeps and never applies, such as one signed with a revoked key. | A file of 2 records from a stolen laptop. |
+| Access check | The check by which a coordinator's computer finds who else can open a folder of the organisation ([D-595](../decisions.md#phase-2-requirements-september-to-november-2026)). | A link to the shared folder that anyone can open. |
 
 ## The screens and their routes
 
@@ -32,7 +38,8 @@ The following table gives each part, where it opens and the Figma frame it follo
 | Pill `BackgroundWorkTools` | The top bar of every screen. | «Navegación/Trabajo en segundo plano» [368:43782] |
 | Dialog `BackgroundWorkDialog` | The pill. | «Trabajo en segundo plano (UC-50)» [51:2836] and the case screens [398:88275] |
 | Bell | The top bar of every screen; a link to `#/avisos`. | «Navegación/Campana» [368:43793] |
-| Screen `NoticesScreen` | The bell; the route `avisos`, out of the sidebar. | «Avisos: lo que te espera» [128:13338] |
+| Screen `NoticesScreen` | The bell; the route `avisos`, out of the sidebar. | «Avisos: lo que te espera» [128:13338] and «Pantalla · UC-10 E28» [959:175746] |
+| Dialog `CoordinatorDialog` | `NoticesScreen`, at its first lists or on «Revisar el acceso». | «Pantalla · UC-10 V6», «E12», «E15», «E18» and «E27» [959:168482, 754:103866, 959:169292, 959:170507, 959:173342] |
 
 ## The operations each part calls
 
@@ -44,7 +51,9 @@ Every call names the person who acts, which `CurrentPersonProvider` hands down o
 | `get_cancel_warning` | Dialog | When she presses «Cancelar»; a warning asks for a second word (UC-50 V1.1). A failed read shows a band and cancels nothing. |
 | `cancel_task`, `retry_task`, `dismiss_task` | Dialog | On «Cancelar», «Reintentar» and «Descartar», each shown only when the core offers it. |
 | `list_notices` | Notices screen | At the start, at each change of filter and at each `notices` message. |
-| `mark_notices_read` | Notices screen | On «Marcar como leído» of one notice, or «Marcar todo como leído». |
+| `mark_notices_read` | Notices screen and coordinator's dialog | On «Marcar como leído» or «Entendido» of one notice, or «Marcar todo como leído». |
+| `list_refused_acts` | Notices screen, for a coordinator alone | At the start and at each `notices` or `background_tasks` message of the socket. |
+| `get_person` | Notices screen, for a coordinator alone ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026)) | Once for each person whom a notice or a refused act names by identifier. |
 
 `get_background_task` stays unused, because the list already gives each task whole.
 
@@ -62,9 +71,32 @@ Three cancelled tasks keep work: a training run keeps its checkpoint, an archive
 
 A task behind another person's shows only «Espera una tarea de otra persona en esta computadora» ([D-936](../decisions.md#phase-2-requirements-september-to-november-2026)). Before the core answers, both parts say that PACHA does not respond yet. Before a person enters, the pill hides and the notices screen asks her to enter. The pill also hides while PACHA checks the computer at its opening. After a failed act, a band says that the core refused it or that no answer came, and names no other cause.
 
+## The coordinators' notices of UC-10
+
+A notice carries one text, so the window words each kind from it (`notice-kinds.ts`). A kind without a row in that table, or a text that does not read as its kind's, keeps the plain row with the core's text. The following table gives each kind that this part words:
+
+| Kind | Flow of UC-10 | What it says | Act | In the dialog |
+|---|---|---|---|---|
+| `ComputerAdded` | V6, E12 | The member who added a computer, or whose restored computer made a new key. The command in the text tells the two apart. | «Entendido» | Yes |
+| `KeyRegistrationRefused` | E15 | A coordinator's computer did not sign a registration, so nobody trusts the key ([D-954](../decisions.md#records-and-trust)). The core does not raise this notice yet; the card will then name the person record, the account and the computer (E15.2). | «Entendido» | Yes |
+| `RecordFileRejected` | E15 | A file's signature is false, or nobody registered its key; each cause has its own words and the first 8 characters of the key (E15.1). A file rejected for another cause keeps the plain row. | «Entendido» | Yes |
+| `RecordsKeptNotCounted` | E9.1 | How many acts of one author arrived too late, and whether her access or her role had ended first. The coordinators may count them, but the catalog has no operation for it. | «Entendido» | Yes |
+| `ItemsRemaining` | E27 | The items left in the shared drive at 80 % of its limit ([D-890](../decisions.md#phase-2-requirements-september-to-november-2026)). The same kind carries a lost backup place (UC-15 V6.2) under the key `deployments`, worded as a row of its own. | «Entendido»; «Marcar como leído» for the backup place | Yes, the items alone |
+| `FolderAccess` | E10 | Each access and folder, what PACHA removed or turned off and what it could not. The card adds who granted each access and when, where the storage reports it ([D-595](../decisions.md#phase-2-requirements-september-to-november-2026)). | «Revisar el acceso», which opens its card; «Marcar como leído» for a member who is no coordinator | On that act |
+| `MemberAwaitingRole` | E10 | Who waits for a role that no coordinator invited. | «Marcar como leído» | No |
+| `NoCoordinatorSynchronised` | E28 | Which checks stopped, to every member ([D-908](../decisions.md#phase-2-requirements-september-to-november-2026)). | None | No |
+
+A `FolderAccess` text that names only a role keeps the plain row. The core keeps the access alerts of a person whose coordinator role ended, and no card opens for her. A person whom `get_person` gives no name reads «una persona anonimizada» once inactive ([D-770](../decisions.md#phase-2-requirements-september-to-november-2026)), and «una persona del equipo» otherwise.
+
+Revoked keys and acts outside a role (E18, E23) raise no notice on a coordinator's computer. The window therefore reads `list_refused_acts` and shows one entry for each file, author and cause, with its count of records. The entries stand under «Actos que no cuentan», apart from the notices and from the acts that count.
+
+The dialog opens over «Avisos» when its first lists hold an unread card or a file that she has not yet understood. It opens once on each visit, so a notice that arrives after the dialog closed shows only as a row. «Cerrar» closes the dialog, and so does «Entendido» on its last card. The dialog also closes when a new read of the list drops the notice that she reviews.
+
+«Entendido» on a card of a file that does not count keeps a mark on this computer, as a read mark stays there ([D-992](../decisions.md#phase-2-requirements-september-to-november-2026)). The list still shows the file.
+
 ## Refinements of the Figma, with their reasons
 
-The table covers the frames of this task: 51:2836, 368:43782, 368:43793, 128:13338 and the cases V1, V2, V3, V4 and E2 of 398:88275. Case V3 is the frame «UC-50 V3 · PACHA arranca tras un corte de luz» [942:153877], and the warning of an unlocked disk also follows the frame of UC-44 V7 [960:184207]. The cases V5 and E1 of 398:88275 arrive with a later task. The following points depart from these frames, for the Figma to be reconciled at the end ([D-1117](../decisions.md#how-the-coding-runs)):
+The table covers the frames 51:2836, 368:43782, 368:43793, 128:13338 and the cases V1, V2, V3, V4 and E2 of 398:88275. Case V3 is the frame «UC-50 V3 · PACHA arranca tras un corte de luz» [942:153877], and the warning of an unlocked disk also follows the frame of UC-44 V7 [960:184207]. The table also covers the coordinator's frames 959:168482, 754:103866, 959:169292, 959:170507, 959:173342 and 959:175746. The cases V5 and E1 of 398:88275 arrive with a later task. The following points depart from these frames, for the Figma to be reconciled at the end ([D-1117](../decisions.md#how-the-coding-runs)):
 
 | Point | Figma | Code | Reason |
 |---|---|---|---|
@@ -86,7 +118,20 @@ The table covers the frames of this task: 51:2836, 368:43782, 368:43793, 128:133
 | «Retomar desde el punto de control» | On the cancelled training run (case V1). | None. | A new run from the checkpoint belongs to UC-29 V4, which has no operation in this task. |
 | Grey lines, counts, footnote | «Neutros/tinta 3». | «Neutros/tinta 2». | Tinta 3 reaches 3.0:1 on white and never carries text ([D-1106](../decisions.md#rules-of-the-code)). |
 | Pill and bell lines | «Neutros/línea». | «Neutros/tinta 2». | Línea stands 1.25:1 from white, under the 3:1 of a control. |
-| Notice rows | A title, a detail, an act such as «Revisar», and a tile per kind. | The core's text, «Sin leer» or «Leído», and «Marcar como leído». | The notice carries one text; the acts open other use cases (UC-51 V1). |
+| Notice rows | A title, a detail, an act such as «Revisar», and a tile per kind. | The kinds of UC-10 above have their title, tile and act. Every other kind shows the core's text, «Sin leer» or «Leído», and «Marcar como leído». | The notice carries one text; the other acts open other use cases (UC-51 V1). |
+| Access row of E10 | «PACHA quitó un acceso que no debería existir», with the role after each name (128:13338). | The name alone. Without a removed access the title reads «Alguien que no debería puede abrir una carpeta», or «PACHA apagó «los editores pueden compartir»» when the check only turned the setting off. | The notice names the person alone, and the frame's title would claim a removal that did not happen. |
+| Who granted an access (E10) | Neither the row nor a card says who granted it or when (128:13338). | The card of «Revisar el acceso» adds one sentence for each access, such as «lo dio Tania Rosero ayer a las 18:05». | UC-10 E10.1 names both where the storage reports them; the row keeps the frame's length. |
+| Where the dialog opens | The five frames of the bell draw it over «Inicio»; the prototype's bell opens «Avisos». | It opens over «Avisos», where the bell leads. | One place for the bell keeps «Avisos» within reach. |
+| Cards of a new computer and a new key | The member's role, the check of the Drive account, the signing time, the answers that wait and the keys' first characters (frames V6 and E12). | The member's name, what she did, that other computers wait for a signature, and the arrival. | The notice carries the person and the command alone, and the signature may come later. |
+| Cards of E15 | The owner of the computer and what the file answers; the two accounts of the refused registration. | The key's first characters, and a registration without names. | The rejected file's notice names a key alone, and the core does not raise the notice of a refused registration yet. |
+| Card of a key that nobody registered | Not drawn. | «Archivo de una llave sin registro», which says that PACHA checks the file again if the registration arrives. | UC-10 E15.1 names this second cause, and the file keeps waiting for its registration. |
+| Cause of the kept acts (E9.1) | No frame. | The card says whether the access or the role had ended. | The notice carries the cause, and the coordinator decides on the acts by it. |
+| Cards of E18 and E27 | 40 answered sequences and the time of the revocation; 400 000 of 500 000 items. | The count of records and the arrival; the items that remain alone. | The refused acts and the notice carry no other count. |
+| Line under the dialog's title | «Cada aviso es un registro que reciben todas las coordinadoras.» | «Cada coordinadora recibe estos avisos en la suya.» | The notices of the room and of rejected files come from each computer's own checks, not from records. |
+| Chips «Decidido» and the case captions | On every frame of the bell. | Left out. | The chips and captions annotate the prototype and are no part of the application. |
+| Files that do not count, E23 and E9.1 | No list on «Avisos», and no frame for E23 or E9.1. | The list «Actos que no cuentan», and cards as frame E18 draws them. | UC-10 E18.1 and E23.1 ask for a list, and the flows need a card each. |
+| «Entendido» on a file that does not count | «Entendido» (frame E18). | «Entendido» keeps a mark of its own in the window. | The core keeps no read mark for a refused act. |
+| Read rows of the kinds above | A grey dot. | A grey ring, and «Sin leer» or «Leído» for a screen reader. | Colour never carries a meaning alone ([D-1106](../decisions.md#rules-of-the-code)). |
 | Second filter of «Avisos» | «Sin leer · 5», «Todos», «Escalaciones», «Sistema». | Left out. | `list_notices` filters by Unread or All only, and no design files kinds under the other two. |
 | Empty and waiting lists | None. | A plain line or an info band. | The frames lack these states. |
 | A failed act or warning read | None. | An error band above the list. | The frames lack these states; without the warning, the dialog cancels nothing (UC-50 V1.1). |
@@ -121,6 +166,9 @@ A read that fails keeps the last state, so a slow core does not let the computer
 
 The following tests cover the part:
 
+- `notice-kinds.test.ts` and `refused-acts.test.ts`: each reason and cause with its sentence, the variants of an access and of its grant, and one and many. A property keeps each refused record in exactly one entry, and tests keep the window's copies of the core's strings true.
+- `CoordinatorNotices.test.tsx`: each card and row with its sentence, the calls of each act, when the dialog opens and closes, and what a member who is no coordinator never asks.
+- Stories in `CoordinatorNotices.stories.tsx`, and Playwright in `e2e/coordinator-notices.spec.ts`: axe on each state in both modes, two keyboard-only paths and baselines at 1440, 1024 and 640 px for a reviewer to approve.
 - Unit and property tests in `task-view.test.ts` and `notice-view.test.ts`: the chips split every list whole, durations read back, and one unit of time reads in the singular. A stopped task shows no time left, a task discarded whole shows no count, a cancelled download keeps its count, only a failed or interrupted task turns its bar red, and heavy work holds exactly while a model runs.
 - Component tests in `BackgroundWork.test.tsx` against `FakeLocalApi`: each act calls its operation, a socket message rereads the list, the warning asks twice and leaves with the second word, a failed warning read cancels nothing, a task discarded whole draws no bar, and focus returns to the pill.
 - `window/src/main/keep-awake.test.ts`: one blocker while heavy work runs, and none for a foreign page.

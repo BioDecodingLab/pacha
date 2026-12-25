@@ -295,7 +295,7 @@ The following table lists what each reaction reads from its record. The writer o
 | `CalibrationPrepared` | none | `CalibrationAwaits` | Each coordinator. | None. |
 | `ComputerKeyRegistration` | `act`: `register_computer_key` or `make_computer_key`; `person`, `computer_key` | `ComputerAdded` | Each coordinator but the author, once for each key. | The keys `person` and `act`, as JSON. |
 | `CardMedium` | `act`: `send_sequence_to_repair` or `send_track_to_repair`; `media`, `sequence`, `since` | `MediumMissingOrAltered` | Each coordinator but the author, once for each sequence and instant. | The sequence's name. |
-| `BackupPlace` | `act`: `record_backup_place_lost`; `backup_place` | `ItemsRemaining` | Each coordinator but the author, when deployments need a copy. | The count of deployments. |
+| `BackupPlace` | `act`: `record_backup_place_lost`; `backup_place` | `ItemsRemaining` | Each coordinator but the author, when deployments need a copy. | The key `deployments`, as JSON, which keeps the count apart from the store's bare count of items. |
 | `FileDeletedForGood` | `model`, `space_freed` | `CopyRemoved` | The author. | The bytes freed. |
 | `UploadFailure` | `path`, `medium` | `UploadFailed` | The author and each coordinator. | The two keys, as JSON; `medium` is null for a weekly bundle. |
 | `MisplacedCopyRemoval` | `computer_key`, `folder`, `number`, `found_in` | `CopyRemoved` | Each coordinator, the author included; one notice per copy. | The four keys, as JSON. |

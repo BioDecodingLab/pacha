@@ -238,6 +238,37 @@ export function failedText(reason: string): string {
 
 const CLOCK = new Intl.DateTimeFormat('es', { hour: 'numeric', minute: '2-digit' });
 const DAY_OF_MONTH = new Intl.DateTimeFormat('es', { day: 'numeric', month: 'long' });
+const DAY_WITH_YEAR = new Intl.DateTimeFormat('es', {
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+});
+
+/**
+ * Says when something happened, such as «a las 9:10», «ayer a las 18:05» or «el 10 de noviembre
+ * a las 9:30».
+ *
+ * A date of another year names its year, since a date without one reads as this year's.
+ *
+ * @param moment - The moment, in the person's time.
+ * @param day - The calendar day of that moment, counted from the present.
+ * @param now - The present, which tells whether the year differs.
+ * @returns The phrase.
+ */
+export function momentText(moment: Date, day: CalendarDay, now: Date): string {
+  // Spanish says «a la» before one o'clock and «a las» before every other hour.
+  const at = `${moment.getHours() === 1 ? 'a la' : 'a las'} ${CLOCK.format(moment)}`;
+  switch (day) {
+    case 'today':
+      return at;
+    case 'yesterday':
+      return `ayer ${at}`;
+    case 'earlier': {
+      const date = moment.getFullYear() === now.getFullYear() ? DAY_OF_MONTH : DAY_WITH_YEAR;
+      return `el ${date.format(moment)} ${at}`;
+    }
+  }
+}
 
 /**
  * Says when a task finished, as the Figma's rows do: «terminada a las 10:52».
@@ -250,16 +281,8 @@ const DAY_OF_MONTH = new Intl.DateTimeFormat('es', { day: 'numeric', month: 'lon
  * @returns The phrase, such as «terminada ayer a las 18:05».
  */
 export function finishedText(moment: Date, day: CalendarDay): string {
-  // Spanish says «a la» before one o'clock and «a las» before every other hour.
-  const at = `${moment.getHours() === 1 ? 'a la' : 'a las'} ${CLOCK.format(moment)}`;
-  switch (day) {
-    case 'today':
-      return `terminada ${at}`;
-    case 'yesterday':
-      return `terminada ayer ${at}`;
-    case 'earlier':
-      return `terminada el ${DAY_OF_MONTH.format(moment)} ${at}`;
-  }
+  // A finished task leaves the list after seven days, so its date needs no year.
+  return `terminada ${momentText(moment, day, moment)}`;
 }
 
 /**
@@ -405,4 +428,392 @@ export function storeFindingText(finding: StoreFinding): string | null {
     default:
       return null;
   }
+}
+
+/** The fixed texts of the coordinators' notices of UC-10 and of the dialog that shows them. */
+export const COORDINATOR = {
+  dialogTitle: 'Avisos para coordinadoras',
+  close: 'Cerrar',
+  understood: 'Entendido',
+  reviewAccess: 'Revisar el acceso',
+  // The Figma draws the files that do not count as cards only; the list on «Avisos» has no
+  // frame (D-1117).
+  refusedHeading: 'Actos que no cuentan',
+  refusedUnavailable: 'PACHA no pudo leer los actos que no cuentan. Vuelve a entrar en «Avisos».',
+  aPerson: 'una persona del equipo',
+  // An anonymised person has no name left (D-770), and «Personas» calls her the same.
+  anonymised: 'una persona anonimizada',
+} as const;
+
+/**
+ * Says under the dialog's title whose computer shows the notices.
+ *
+ * @param name - The coordinator's name.
+ * @returns The line.
+ */
+export function dialogLine(name: string): string {
+  return `En la computadora de ${name}, coordinadora. Cada coordinadora recibe estos avisos en la suya.`;
+}
+
+/** The title and the sentence of one notice, as a row and as a card draw them. */
+export interface NoticeText {
+  readonly title: string;
+  readonly detail: string;
+}
+
+// The core countersigns by itself, and no computer applies the files of a key before it does
+// (UC-10 V6.1, E12.3; D-954).
+const untilSigned = (files: string): string =>
+  `Antes de aplicar los archivos ${files}, las demás computadoras esperan la firma de una computadora de la coordinación.`;
+
+/**
+ * Words the notice of a member who added a computer (UC-10 V6.1).
+ *
+ * @param name - The member's name.
+ * @param when - When the registration arrived, such as «a las 9:10», or null when unknown.
+ * @returns The title and the sentence.
+ */
+export function computerAddedText(name: string, when: string | null): NoticeText {
+  const arrived = when === null ? '' : ` Llegó ${when}.`;
+  return {
+    title: 'Computadora nueva',
+    detail: `${capitalised(name)} añadió una computadora. ${untilSigned('de la computadora nueva')}${arrived}`,
+  };
+}
+
+/**
+ * Words the notice of a new key of a computer that was restored or copied (UC-10 E12.3).
+ *
+ * @param name - The computer's person.
+ * @param when - When the registration arrived, or null when unknown.
+ * @returns The title and the sentence.
+ */
+export function newKeyText(name: string, when: string | null): NoticeText {
+  const arrived = when === null ? '' : ` Llegó ${when}.`;
+  return {
+    title: 'Llave nueva',
+    detail: `La computadora de ${name} tiene una llave nueva: se restauró desde una copia o se clonó. ${untilSigned('firmados con la llave nueva')}${arrived}`,
+  };
+}
+
+/** The notice of a key registration that a coordinator's computer refused (UC-10 E15.2). */
+export const KEY_REFUSED: NoticeText = {
+  title: 'Registro de llave rechazado',
+  detail:
+    'Una computadora de la coordinación no firmó el registro de una llave, porque lo escribió una cuenta ajena o porque no prueba la contraseña de PACHA de la persona. Ninguna computadora confía en esa llave.',
+};
+
+/**
+ * Words the notice of a record file without a valid signature (UC-10 E15.1).
+ *
+ * @param key - The first characters of the key that the file names.
+ * @returns The title and the sentence.
+ */
+export function falseSignatureText(key: string): NoticeText {
+  return {
+    title: 'Archivo rechazado',
+    detail: `Un archivo nombra la computadora con la llave ${key}…, pero su firma no es la de esa computadora. No se aplicó nada de él; sigue en la nube tal como está.`,
+  };
+}
+
+/**
+ * Words the notice of a record file whose key nobody registered (UC-10 E15.1). The file keeps
+ * waiting, so a registration that arrives later still applies it.
+ *
+ * @param key - The first characters of the key that the file names.
+ * @returns The title and the sentences.
+ */
+export function unregisteredKeyText(key: string): NoticeText {
+  return {
+    title: 'Archivo de una llave sin registro',
+    detail: `Un archivo nombra la computadora con la llave ${key}…, pero esa llave no está registrada a nombre de nadie: en un día no llegó su registro. No se aplicó nada de él; sigue en la nube, y PACHA lo vuelve a revisar si llega el registro.`,
+  };
+}
+
+/**
+ * Words the notice of the item limit of the organisation's shared drive (UC-10 E27.1).
+ *
+ * @param items - The items that remain.
+ * @returns The title and the sentence.
+ */
+export function itemsRemainingText(items: number): NoticeText {
+  return {
+    title: 'Quedan pocos elementos en la nube',
+    detail: `La carpeta de la organización llegó al 80 % del límite de elementos de su unidad compartida. Quedan ${items.toLocaleString('es')}. Se sigue importando y respondiendo.`,
+  };
+}
+
+/**
+ * Words the notice of a backup place recorded lost (UC-15 V6.2), which the core lists under the
+ * same kind as the item limit.
+ *
+ * @param deployments - The deployments whose only verified copy lived there.
+ * @returns The title and the sentence.
+ */
+export function copiesLostText(deployments: number): NoticeText {
+  const which =
+    deployments === 1
+      ? 'un despliegue necesita'
+      : `${deployments.toLocaleString('es')} despliegues necesitan`;
+  return {
+    title: 'Se perdió un lugar de respaldo',
+    detail: `Desde que se registró la pérdida, ${which} una copia verificada nueva.`,
+  };
+}
+
+// What stops while no coordinator's computer synchronises, by the name that the core gives it
+// (`StoppedCheck` in synchronisation/coordinator_days.py).
+const STOPPED_CHECKS: Readonly<Partial<Record<string, string>>> = {
+  AccessCheck: 'la revisión de accesos',
+  Witnessing: 'la constancia de los archivos pendientes',
+  KeyCountersigning: 'la firma de llaves nuevas',
+  CopyRemoval: 'el borrado de copias fuera de lugar',
+  PositionBlanking: 'el borrado de la posición antigua de las estaciones protegidas',
+  WeeklyBundle: 'el paquete semanal',
+};
+
+/**
+ * Words the notice that no coordinator's computer synchronised for three days (UC-10 E28.1).
+ *
+ * @param stopped - The checks that stopped, by the core's names; a name without words is left out.
+ * @returns The title and the sentence.
+ */
+export function silentCoordinatorsText(stopped: readonly string[]): NoticeText {
+  const words = stopped.flatMap((check) => STOPPED_CHECKS[check] ?? []);
+  const list = words.length === 0 ? '' : `Están detenidos: ${joined(words)}. `;
+  return {
+    title: 'Ninguna computadora de coordinación sincronizó en tres días',
+    detail: `${list}Se pide a la coordinación que deje una computadora en línea.`,
+  };
+}
+
+/** One access to a folder that the access check met, worded for the notice (UC-10 E10.2). */
+export interface AccessWords {
+  /** The access, such as «el acceso de Tania Rosero a la carpeta compartida». */
+  readonly phrase: string;
+  /** Whether the storage removed the access. */
+  readonly removed: boolean;
+  /** Who granted it and when, as `grantText` words them, or null when nothing is reported. */
+  readonly grant: string | null;
+}
+
+// The folders of the organisation, by the name of their kind (`FolderKind` in the schema).
+const FOLDERS: Readonly<Partial<Record<string, string>>> = {
+  SharedFolder: 'la carpeta compartida',
+  CoordinatorsFolder: 'la carpeta de la coordinación',
+  ThirdFolder: 'la tercera carpeta',
+};
+
+/**
+ * Names a folder by its kind.
+ *
+ * @param kind - The kind that the core gives.
+ * @returns The folder's words, or null for a kind without them.
+ */
+export function folderName(kind: string): string | null {
+  return FOLDERS[kind] ?? null;
+}
+
+/**
+ * Words one access to a folder.
+ *
+ * @param kind - The folder's kind.
+ * @param audience - «Account», «Group» or «Anyone», as the core names it.
+ * @param holder - The name of the person who holds the access, or null.
+ * @param account - The account or the group's address when no person holds it, or null.
+ * @returns The phrase, such as «el enlace de la carpeta compartida abierto a cualquiera».
+ */
+export function accessPhrase(
+  kind: string,
+  audience: string,
+  holder: string | null,
+  account: string | null,
+): string {
+  const folder = folderName(kind);
+  if (audience === 'Anyone') {
+    return `el enlace de ${folder ?? 'una carpeta'} abierto a cualquiera`;
+  }
+  const group = account === null ? 'de un grupo' : `del grupo ${account}`;
+  const who = audience === 'Group' ? group : `de ${holder ?? account ?? COORDINATOR.aPerson}`;
+  return folder === null ? `el acceso ${who}` : `el acceso ${who} a ${folder}`;
+}
+
+/**
+ * Says who granted one access and when (UC-10 E10.1, D-595).
+ *
+ * @param phrase - The access, as `accessPhrase` words it.
+ * @param granter - The granter's name or account, or null when the storage reports none.
+ * @param when - When, such as «ayer a las 18:05», or null when the storage reports no day.
+ * @returns The sentence, or null when the storage reports neither.
+ */
+export function grantText(
+  phrase: string,
+  granter: string | null,
+  when: string | null,
+): string | null {
+  if (granter === null && when === null) {
+    return null;
+  }
+  const given = granter === null ? 'se dio' : `lo dio ${granter}`;
+  const day = when === null ? '' : ` ${when}`;
+  return `${capitalised(phrase)}: ${given}${day}.`;
+}
+
+/**
+ * Words the alert of the access check, as the Figma's row of UC-10 E10 does (128:13338).
+ *
+ * @param accesses - Each access met, with whether the storage removed it.
+ * @param sharingOff - The folders whose «los editores pueden compartir» PACHA turned off.
+ * @returns The title and the sentences.
+ */
+export function folderAccessText(
+  accesses: readonly AccessWords[],
+  sharingOff: readonly string[],
+): NoticeText {
+  const phrases = (removed: boolean): readonly string[] =>
+    accesses.filter((access) => access.removed === removed).map((access) => access.phrase);
+  const removed = phrases(true);
+  const left = phrases(false);
+  const off =
+    sharingOff.length === 0 ? [] : [`«los editores pueden compartir» en ${joined(sharingOff)}`];
+  const sentences = [
+    ...(removed.length === 0 ? [] : [`Quitó ${joined(removed)}`]),
+    ...(off.length === 0 ? [] : [`Apagó ${joined(off)}`]),
+    ...(left.length === 0 ? [] : [`No pudo quitar ${joined(left)}`]),
+  ];
+  // A check that only turned a setting off met no access, so there is none to remove by hand.
+  const advice =
+    accesses.length === 0
+      ? []
+      : ['Lo que no puede quitar, quítalo en la nube: el aviso se repite.'];
+  return {
+    title: accessTitle(removed.length, left.length),
+    detail: [...sentences.map((sentence) => `${sentence}.`), ...advice].join(' '),
+  };
+}
+
+// The frame's title says that PACHA removed an access, which holds only when it removed one.
+function accessTitle(removed: number, left: number): string {
+  if (removed > 0) {
+    return 'PACHA quitó un acceso que no debería existir';
+  }
+  return left > 0
+    ? 'Alguien que no debería puede abrir una carpeta'
+    : 'PACHA apagó «los editores pueden compartir»';
+}
+
+/**
+ * Words the notice of members who wait for a role that no coordinator invited (UC-10 E10.1).
+ *
+ * @param names - Their names, at least one.
+ * @returns The title and the sentence.
+ */
+export function awaitingRoleText(names: readonly string[]): NoticeText {
+  const one = names.length === 1;
+  return {
+    title: one ? 'Alguien sin invitación espera un rol' : 'Personas sin invitación esperan un rol',
+    detail: `${capitalised(joined(names))} ${one ? 'espera' : 'esperan'} un rol, y ninguna coordinadora envió esa invitación. Revisa en «Personas» antes de dar el rol.`,
+  };
+}
+
+/** What ended before the kept acts arrived: the author's access, her role, or either. */
+export const KEPT_CAUSE = { Access: 'Access', Role: 'Role', Either: 'Either' } as const;
+
+/** One of the causes of the kept acts. */
+export type KeptCause = (typeof KEPT_CAUSE)[keyof typeof KEPT_CAUSE];
+
+// What ended, as the sentence says it of one act and of several.
+const ENDED: Readonly<Record<KeptCause, (one: boolean) => string>> = {
+  Access: () => 'su acceso',
+  Role: (one) => `el rol que ${one ? 'lo' : 'los'} permitía`,
+  Either: (one) => `su acceso o el rol que ${one ? 'lo' : 'los'} permitía`,
+};
+
+/**
+ * Words the notice of acts kept but not counted that a coordinator may count (UC-10 E9.1).
+ *
+ * @param name - Their author's name.
+ * @param acts - How many acts, at least one.
+ * @param cause - What ended before they arrived.
+ * @returns The title and the sentence.
+ */
+export function keptActsText(name: string, acts: number, cause: KeptCause): NoticeText {
+  const one = acts === 1;
+  const which = one ? 'un acto que llegó' : `${acts.toLocaleString('es')} actos que llegaron`;
+  return {
+    title: one ? 'Acto guardado que no cuenta' : 'Actos guardados que no cuentan',
+    detail: `${capitalised(name)} envió ${which} después de que terminara ${ENDED[cause](one)}. ${one ? 'Se guarda' : 'Se guardan'} sin contar, y la coordinación puede contar${one ? 'lo' : 'los'}.`,
+  };
+}
+
+/** The records of one file that PACHA does not count and no coordinator can count. */
+export interface RefusedFileWords {
+  /** The name of their author. */
+  readonly name: string;
+  /** The first characters of the key that signed the file. */
+  readonly key: string;
+  /** How many records of the file, at least one. */
+  readonly records: number;
+  /** When the file arrived, such as «a las 21:05». */
+  readonly when: string;
+}
+
+const NEVER_COUNTED =
+  'Se guarda marcado «no contado», con su razón, y ninguna coordinadora puede contarlo.';
+
+/**
+ * Words the file of a revoked key (UC-10 E18.1).
+ *
+ * @param file - The author, the key, the records and the arrival.
+ * @returns The title and the sentence.
+ */
+export function revokedKeyText({ name, key, records, when }: RefusedFileWords): NoticeText {
+  const holds = records === 1 ? 'un registro' : `${records.toLocaleString('es')} registros`;
+  return {
+    title: 'Archivo que no cuenta',
+    detail: `Un archivo de ${name} con ${holds} llegó ${when}, firmado con la llave ${key}…, que estaba revocada. ${NEVER_COUNTED}`,
+  };
+}
+
+/**
+ * Words the acts that their author was not allowed to make (UC-10 E23.1).
+ *
+ * @param file - The author, the key, the records and the arrival.
+ * @returns The title and the sentence.
+ */
+export function actNotAllowedText({ name, key, records, when }: RefusedFileWords): NoticeText {
+  const one = records === 1;
+  const acts = one ? 'un acto' : `${records.toLocaleString('es')} actos`;
+  return {
+    title: one ? 'Acto que no cuenta' : 'Actos que no cuentan',
+    detail: `${capitalised(name)} envió, con la llave ${key}…, ${acts} que no podía hacer. ${one ? 'El acto llegó' : 'Los actos llegaron'} ${when}. ${one ? 'Se guarda marcado «no contado»' : 'Se guardan marcados «no contados»'}, con su razón, y ninguna coordinadora puede contar${one ? 'lo' : 'los'}.`,
+  };
+}
+
+/**
+ * Words the records that PACHA cannot read (UC-10 E23.1). Only they do not count: PACHA judges
+ * every other record of the file on its own (UC-10 E23.2).
+ *
+ * @param file - The author, the key, the records and the arrival.
+ * @returns The title and the sentence.
+ */
+export function unreadableText({ name, key, records, when }: RefusedFileWords): NoticeText {
+  const one = records === 1;
+  const holds = one ? 'un registro' : `${records.toLocaleString('es')} registros`;
+  const kept = one
+    ? 'El registro se guarda marcado «no contado», con su razón, y ninguna coordinadora puede contarlo.'
+    : 'Los registros se guardan marcados «no contados», con su razón, y ninguna coordinadora puede contarlos.';
+  return {
+    title: one ? 'Registro que no se puede leer' : 'Registros que no se pueden leer',
+    detail: `PACHA no pudo leer ${holds} de un archivo de ${name}. El archivo, firmado con la llave ${key}…, llegó ${when}. ${kept}`,
+  };
+}
+
+function joined(words: readonly string[]): string {
+  const last = words.at(-1) ?? '';
+  return words.length < 2 ? last : `${words.slice(0, -1).join(', ')} y ${last}`;
+}
+
+function capitalised(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }
