@@ -624,8 +624,14 @@ def recorded_paths(own: OwnRows) -> MediumPaths:
     """
 
     def path_of(medium: MediaId) -> PurePosixPath | None:
+        # A freeing asks for the path of each of its files, so the query reads that column alone
+        # and not the whole row (QF7 in docs/design/media.md; D-1114).
         with own.bound():
-            row = CardMediumRow.get_or_none(CardMediumRow.id == str(medium))
+            row = (
+                CardMediumRow.select(CardMediumRow.store_path)
+                .where(CardMediumRow.id == str(medium))
+                .get_or_none()
+            )
         return None if row is None else PurePosixPath(str(row.store_path))
 
     return path_of

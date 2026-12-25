@@ -354,8 +354,8 @@ class FreeingWorld:  # pylint: disable=too-many-instance-attributes  # One scene
 
     def _held(self) -> list[MediaId]:
         assert self.season is not None
-        store = self.world.store
-        return [medium for medium in self.season.media if store.holds(medium)]
+        here = self.world.store.held_among(self.season.media)
+        return [medium for medium in self.season.media if medium in here]
 
     def _records_kept(self) -> bool:
         return self._records() == self.records_before and (

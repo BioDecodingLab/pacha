@@ -24,8 +24,10 @@ from pacha.desktop_shell.domain import BackgroundTask
 from pacha.desktop_shell.store import all_tasks
 from pacha.media.adapters import recorded_paths
 from pacha.media.card_files import CameraTags, CardFile, FileReading, MediaDigests
+from pacha.media.local_copy import stored_paths
 from pacha.media.ports import MediaPorts
 from pacha.media.service import MediaService
+from pacha.media.store_paths import PathsAmong
 from pacha.media.subscriber import MediaSubscriber
 from pacha.media.tables import CardMediumRow, CardRow, MediaRow, SequenceRow, open_own_file
 from pacha.shared_kernel.bus import RecordBus
@@ -48,7 +50,7 @@ from pacha.shared_kernel.enumerations import (
     VisitAction,
 )
 from pacha.shared_kernel.errors import UnknownIdentifierError
-from pacha.shared_kernel.files import OwnRows, database_digest
+from pacha.shared_kernel.files import OwnRows
 from pacha.shared_kernel.identifiers import (
     BatchCode,
     BatchId,
@@ -79,6 +81,7 @@ from tests.support.bus import History, Waiting
 from tests.support.desktop_shell import ShellSetup, shell_in
 from tests.support.fake_people import FakePeople
 from tests.support.field_register import ORGANISATION
+from tests.support.kept_digest import KeptDigest
 from tests.support.media import (
     FakeAssignments,
     FakeCloudHoldings,
@@ -581,15 +584,19 @@ class WatchedStore(FakeMediaStore):
     """
 
     def __init__(
-        self, source: FakeSourceFolder, paths: Callable[[MediaId], PurePosixPath | None]
+        self,
+        source: FakeSourceFolder,
+        paths: Callable[[MediaId], PurePosixPath | None],
+        paths_among: PathsAmong | None = None,
     ) -> None:
         """Start empty, with nothing to do after a copy.
 
         Args:
             source: The fake card folders whose files the store copies.
             paths: Gives the path of each medium's file inside the store.
+            paths_among: Gives the paths of many media at once, as FakeMediaStore takes it.
         """
-        super().__init__(source, paths)
+        super().__init__(source, paths, paths_among)
         self.copied = 0
         self.after_copy: Callable[[int], None] | None = None
         self.spoiled: set[str] = set()
@@ -777,6 +784,7 @@ class MediaWorld:
         people: The people whom the organisation holds, which a test gives her roles.
         holdings: The media that the cloud store holds, as Synchronisation keeps them.
         queries: What the other modules' views answer to the queries on media.
+        digest: The digest of the module's file, kept until the file changes.
     """
 
     folder: Path
@@ -794,6 +802,11 @@ class MediaWorld:
     people: FakePeople
     holdings: FakeCloudHoldings
     queries: FakeQueryViews
+    digest: KeptDigest = dataclasses.field(init=False)
+
+    def __post_init__(self) -> None:
+        """Keep a digest of this world's own file, which no other world reads."""
+        self.digest = KeptDigest(self.own)
 
     @classmethod
     @contextlib.contextmanager
@@ -819,7 +832,7 @@ class MediaWorld:
             shell = stack.enter_context(shell_in(folder / "shell"))
             outbox = _outbox_for(stack, folder, own, real=real_outbox)
             source = FakeSourceFolder()
-            store = WatchedStore(source, recorded_paths(own))
+            store = WatchedStore(source, recorded_paths(own), stored_paths(own))
             reads = invented_visits()
             destination = FakeBackupDestination()
             cloud = FakeMediaCloud(paths=recorded_paths(own))
@@ -980,6 +993,8 @@ class MediaWorld:
     def snapshot(self, *, with_list: bool = True) -> bytes:
         """Digest the module's file, the records waiting, the store and the shell's list.
 
+        The rows of the file are digested again only when the file changed (KeptDigest).
+
         Args:
             with_list: Whether the digest includes the shell's list of background work, which an
                 import changes even when it changes nothing else, as it lists its own task.
@@ -987,8 +1002,7 @@ class MediaWorld:
         Returns:
             The digest's text.
         """
-        with self.own.transaction() as connection:
-            digest = database_digest(connection)
+        digest = self.digest.current()
         copies = sorted(str(path) for path in self.store.copies)
         waiting = [str(record.identifier) for record in self.outbox.waiting.made]
         listed = self.shell.snapshot().decode() if with_list else ""
