@@ -433,3 +433,34 @@ def test_a_set_gives_one_text_whatever_order_its_items_arrived_in() -> None:
 @given(st.lists(st.uuids(), min_size=2, unique=True))
 def test_a_set_of_identifiers_gives_one_text_in_any_arrival_order(members: list[uuid.UUID]) -> None:
     assert to_column(frozenset(members)) == to_column(frozenset(reversed(members)))
+
+
+def _write_on_a_full_disk(own: OwnFile) -> None:
+    with own.transaction() as connection:
+        connection.execute("INSERT INTO note VALUES ('undone')")
+        message = "the disk filled"
+        raise RuntimeError(message)
+
+
+def test_a_commit_listener_runs_after_each_commit_and_never_after_a_rollback(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "shell.sqlite"
+    with OwnFile.prepare(sqlite3.connect(path), PEOPLE) as own:
+        with own.transaction() as connection:
+            connection.execute("CREATE TABLE note (text TEXT)")
+        seen: list[int] = []
+
+        def count() -> None:
+            # A second connection sees only what was committed.
+            with closing(sqlite3.connect(path)) as other:
+                seen.append(other.execute("SELECT count(*) FROM note").fetchone()[0])
+
+        own.after_each_commit(count)
+
+        with own.transaction() as connection:
+            connection.execute("INSERT INTO note VALUES ('kept')")
+        with pytest.raises(RuntimeError):
+            _write_on_a_full_disk(own)
+
+    assert seen == [1]

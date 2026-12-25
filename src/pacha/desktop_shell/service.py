@@ -129,8 +129,8 @@ class DesktopShell:  # pylint: disable=too-many-instance-attributes  # One per v
         a_task.set_kept(units)
         self._keep(a_task)
         # A download on its own thread hears the cancel only through its next report, so the
-        # delivery that tells it comes now and not at the person's next look (UC-50 V1.2).
-        self._deliver_downloads()
+        # delivery that tells it comes now and not at the clock's next beat (UC-50 V1.2).
+        self._releases.downloads.deliver()
 
     def dismiss_task(
         self,
@@ -599,7 +599,7 @@ class DesktopShell:  # pylint: disable=too-many-instance-attributes  # One per v
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: cancel_task 2, dismiss_task 2, retry_task 2, get_background_task 2 and
-        get_cancel_warning 2. A running download's report reaches the file first (see
+        get_cancel_warning 2. The end of a download's copy reaches the file first (see
         ``_deliver_downloads``).
         """
         self._deliver_downloads()
@@ -680,14 +680,15 @@ class DesktopShell:  # pylint: disable=too-many-instance-attributes  # One per v
         return store.all_tasks(self._own.connection)
 
     def _deliver_downloads(self) -> None:
-        """Write what the downloads of a version reached into the file, on the core's thread.
+        """Write how the ended downloads of a version ended into the file, on the core's thread.
 
         A download copies on a thread of its own, which never touches the file, since a connection
         of Python's sqlite3 serves only the thread that opened it (D-1057). Every read of a task
-        therefore delivers the bytes copied so far and the ends first, so the person who looks
-        sees the task as it stands now (QA-9; UC-50 V1).
+        therefore delivers the ends first, so the person who looks sees an ended task as ended.
+        The bytes of a running copy wait for the clock's beat: a write here would name the list
+        that the window is reading, and it would read the list again without end (QA-9, D-1059).
         """
-        self._releases.downloads.deliver()
+        self._releases.downloads.deliver_ends()
 
     def _download(self, member: PersonId, offer: VersionRecord) -> None:
         """Start the download of an offered version, or run again the task that lists it.

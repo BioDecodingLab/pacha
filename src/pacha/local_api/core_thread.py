@@ -1,13 +1,14 @@
 """The one thread that runs every call of the core, and the clock that starts its timed work.
 
-Python's SQLite connections and the bus serve only the thread that opened them, so every call
-of the local API, every exchange and every look for a new version that the clock starts, and the
-exchange after an urgent act run on this one thread, one at a time (D-1056, D-1057). The clock
-runs on a thread of its own and only hands its ticks to the core's thread. Long work, such as the
-upload of a card's files, runs apart on threads of its own and hands its writes back the same way
-(D-1059). Closing the core stops the clock, runs the closing exchange and then closes the files
-(D-565). Closing the window leaves all of this running, since PACHA stays in the system tray until
-«Salir de PACHA» (D-1060).
+Python's SQLite connections and the bus serve only the thread that opened them (D-1056, D-1057).
+Four kinds of work therefore run on this one thread, one at a time: the calls of the local API,
+the exchanges and looks for a new version that the clock starts, the deliveries of a download's
+progress and the exchange after an urgent act. The clock beats on two threads of its own, one for
+its ticks and one for the downloads, and each only hands its beats to the core's thread. Long
+work, such as the upload of a card's files, runs apart on threads of its own and hands its writes
+back the same way (D-1059). Closing the core stops the clock, runs the closing exchange and then
+closes the files (D-565). Closing the window leaves all of this running, since PACHA stays in the
+system tray until «Salir de PACHA» (D-1060).
 """
 
 import asyncio
@@ -39,6 +40,10 @@ most a minute late (D-583). The same tick asks whether a day has passed since th
 new version (D-592)."""
 
 _LOG: Final = logging.getLogger(__name__)
+
+
+DOWNLOAD_BEAT: Final = dt.timedelta(seconds=1)
+"""How often the progress of a running download reaches the list of background work (QA-9)."""
 
 
 def log_failure(what: str, step: Callable[[], object]) -> None:
@@ -253,8 +258,8 @@ class CoreThread:
 
         Args:
             open_core: Opens the core; the thread runs it first.
-            ticks: How often the clock ticks, such as ``EXCHANGE_TICK``; None starts no clock, so
-                a test ticks by hand.
+            ticks: How often the clock ticks, such as ``EXCHANGE_TICK``; None starts no clock and
+                no beat of the downloads, so a test ticks and delivers by hand.
         """
         self._thread = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pacha-core")
         try:
@@ -269,7 +274,13 @@ class CoreThread:
         self._thread.submit(
             log_failure, "the starts at PACHA's opening", self._core.start_at_opening
         )
-        self._clock = None if ticks is None else Metronome(self.tick, ticks)
+        # The downloads have a beat of their own, since a tick comes minutes apart and their
+        # progress is due within a second (QA-9).
+        self._beats = (
+            ()
+            if ticks is None
+            else (Metronome(self.tick, ticks), Metronome(self.deliver_downloads, DOWNLOAD_BEAT))
+        )
 
     async def run(self, operation: Operation, checked: OperationInput) -> object:
         """Run one call on the core's thread, without blocking the event loop.
@@ -297,11 +308,17 @@ class CoreThread:
         """
         return self._thread.submit(self._tick).result()
 
+    def deliver_downloads(self) -> None:
+        """Deliver on the core's thread what the running downloads of a version reached."""
+        self._thread.submit(
+            log_failure, "the delivery of a download", self._core.deliver_downloads
+        ).result()
+
     def close(self) -> None:
-        """Stop the clock, run the closing exchange, close the core, then stop the thread."""
+        """Stop both beats, run the closing exchange, close the core, then stop the thread."""
         try:
-            if self._clock is not None:
-                self._clock.stop()
+            for beat in self._beats:
+                beat.stop()
             self._thread.submit(self._automatic, self._core.exchanges.closing).result()
             self._thread.submit(self._core.close).result()
         finally:

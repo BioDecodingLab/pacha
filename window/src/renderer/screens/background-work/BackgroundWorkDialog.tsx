@@ -1,7 +1,7 @@
 /**
  * The dialog «Lo que PACHA está haciendo» of the Figma frame «Trabajo en segundo plano (UC-50)»
  * [51:2836] and its case screens [398:88275]: the person's tasks on this computer, filtered by
- * state, each with its progress and the acts that the core offers (UC-50 main, V1, V2, V4, E2).
+ * state, each with its progress and the acts that the core offers (UC-50 main, V1 to V5, E1, E2).
  *
  * The dialog is a Radix Primitives dialog, so the focus stays inside it while it is open, Escape
  * closes it, and the focus goes back to the pill that opened it (D-1106).
@@ -28,6 +28,7 @@ import {
   isCancelledRun,
   metaLineOf,
   progressWarns,
+  restartedLineOf,
   stateLabelOf,
   TaskFilter,
   tasksOf,
@@ -266,6 +267,10 @@ function TaskRow({ task, now, work, onAct, onBand }: TaskRowProps): ReactNode {
   const [warning, setWarning] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const title = TASK_TITLE[task.kind];
+  // The list may show a restarted transfer cancelled for minutes, so the row says that the core
+  // accepted the restart and offers it no second time (UC-50 V5.1).
+  const restartAccepted = work.restarted.has(task.task);
+  const offersRestart = task.offered.includes('StartAgain');
 
   const run = async (path: TaskAct): Promise<void> => {
     setBusy(true);
@@ -309,6 +314,16 @@ function TaskRow({ task, now, work, onAct, onBand }: TaskRowProps): ReactNode {
               {WORK.cancel}
             </Button>
           ) : null}
+          {offersRestart && !restartAccepted ? (
+            <Button
+              variant={ButtonVariant.Text}
+              busy={busy}
+              aria-label={`${WORK.startAgain}: ${title}`}
+              onClick={() => void run(TaskAct.StartAgain)}
+            >
+              {WORK.startAgain}
+            </Button>
+          ) : null}
           {task.offered.includes('Retry') ? (
             <Button
               variant={ButtonVariant.Text}
@@ -331,7 +346,11 @@ function TaskRow({ task, now, work, onAct, onBand }: TaskRowProps): ReactNode {
           ) : null}
         </div>
       </div>
-      <p className="work-task__meta">{metaLineOf(task, now)}</p>
+      {/* The line of a transfer that can start again is a status, so a screen reader hears
+          what changed after the button went (WCAG 2.2, criterion 4.1.3). */}
+      <p className="work-task__meta" role={offersRestart ? 'status' : undefined}>
+        {restartAccepted ? restartedLineOf(task) : metaLineOf(task, now)}
+      </p>
       {hasProgress(task) && task.units_done !== null && task.units_total !== null ? (
         <ProgressBar
           label={title}

@@ -16,3 +16,13 @@ body:has(.import-card) .sync-pill {
   overflow: hidden;
   white-space: nowrap;
 }
+
+/*
+ * The core names each change of the background work, so the pill's ring may turn or show dashes
+ * when a picture is taken. Each picture draws the whole ring of an idle computer, beside the idle
+ * text that the journey writes (D-1059, D-1119).
+ */
+.work-pill__ring {
+  border: 3px solid var(--color-marca-hoja) !important;
+  animation: none !important;
+}

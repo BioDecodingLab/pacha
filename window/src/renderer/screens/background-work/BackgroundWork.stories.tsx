@@ -16,12 +16,16 @@ import { BackgroundWorkDialog } from './BackgroundWorkDialog.tsx';
 import { BackgroundWorkTools, NOTICES_SCREEN } from './BackgroundWorkTools.tsx';
 import {
   CANCEL_TASKS,
+  CANCELLED_UPLOAD,
+  FAILED_DOWNLOAD,
   FAILED_TASKS,
   MAIN_TASKS,
   MEMBER,
   NOTICES,
   NOW,
+  RESTARTED_TASKS,
   RETRY_TASKS,
+  WAITING_TASKS,
 } from './fixtures.ts';
 import { NoticesScreen } from './NoticesScreen.tsx';
 import type { BackgroundTask } from './task-view.ts';
@@ -52,7 +56,11 @@ const REFUSED = {
 } as const;
 
 function coreWith(tasks: readonly BackgroundTask[] | undefined, core: CoreCase): FakeLocalApi {
-  const api = new FakeLocalApi();
+  // The list stays as it was after a restart, as on the real core until the next exchange.
+  const api = new FakeLocalApi().answer('/media/restart_photo_transfer', {
+    outcome: 'done',
+    answer: undefined,
+  });
   // An annotator's notices hold no coordinator's card, whose stories are in
   // CoordinatorNotices.stories.tsx.
   api.answer(SIGNED_IN_PATH, signedIn(MARIO));
@@ -186,6 +194,28 @@ export const Failed: Story = { args: { tasks: FAILED_TASKS } };
 /** The dialog in the dark mode. */
 export const FailedDark: Story = { args: { tasks: FAILED_TASKS }, globals: { mode: 'oscuro' } };
 
+/** UC-50 V3: PACHA opened again after a power cut, two tasks interrupted and two going on. */
+export const Restarted: Story = { args: { tasks: RESTARTED_TASKS } };
+
+/** UC-50 V5: a cancelled upload, with its photos complete and «Empezar otra vez». */
+export const CancelledTransfer: Story = { args: { tasks: [CANCELLED_UPLOAD] } };
+
+/** UC-50 V5.1 once the core accepted the restart: the row says when the transfer goes on. */
+export const RestartAccepted: Story = {
+  args: { tasks: [CANCELLED_UPLOAD] },
+  play: async () => {
+    const dialog = within(await within(document.body).findByRole('dialog'));
+    await userEvent.click(
+      await dialog.findByRole('button', { name: 'Empezar otra vez: Subida de fotos' }),
+    );
+    await expect(await dialog.findByText(/sigue con la próxima sincronización/u)).toBeVisible();
+    await expect(dialog.queryByRole('button', { name: /Empezar otra vez/u })).toBeNull();
+  },
+};
+
+/** UC-50 E1: a download that failed, with what it kept. */
+export const FailedDownload: Story = { args: { tasks: [FAILED_DOWNLOAD] } };
+
 /** The dialog while no core answers. */
 export const CoreUnavailable: Story = { args: { tasks: undefined } };
 
@@ -263,6 +293,20 @@ function atAddress(hash: string): () => () => void {
 export const TopBar: StoryObj<typeof FrameCase> = {
   render: (args) => <FrameCase {...args} />,
   args: { tasks: MAIN_TASKS },
+  beforeEach: atAddress('#/inicio'),
+};
+
+/** A list whose tasks only wait, so the pill says so with a ring that does not turn (QA-1). */
+export const TopBarWaiting: StoryObj<typeof FrameCase> = {
+  render: (args) => <FrameCase {...args} />,
+  args: { tasks: WAITING_TASKS },
+  beforeEach: atAddress('#/inicio'),
+};
+
+/** The top bar over a cancelled upload, for the keyboard path that starts it again. */
+export const TopBarCancelledTransfer: StoryObj<typeof FrameCase> = {
+  render: (args) => <FrameCase {...args} />,
+  args: { tasks: [CANCELLED_UPLOAD] },
   beforeEach: atAddress('#/inicio'),
 };
 

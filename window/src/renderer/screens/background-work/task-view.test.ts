@@ -4,12 +4,15 @@ import { describe, expect, it } from 'vitest';
 import {
   aTask,
   CANCEL_TASKS,
+  CANCELLED_UPLOAD,
+  FAILED_DOWNLOAD,
   FAILED_TASKS,
   listedAfter,
   MAIN_TASKS,
   NOW,
   nth,
   RETRY_TASKS,
+  WAITING_TASKS,
 } from './fixtures.ts';
 import {
   countsOf,
@@ -19,7 +22,9 @@ import {
   hoursText,
   metaLineOf,
   pillOf,
+  PillState,
   progressWarns,
+  restartedLineOf,
   secondsOf,
   sizeText,
   stateLabelOf,
@@ -160,7 +165,7 @@ describe('the words of a task', () => {
     });
 
     expect(metaLineOf(download, NOW)).toBe(
-      'Reserva Los Robles · 40 de 120 · queda cinco días más en la lista',
+      'Reserva Los Robles · cancelada el sábado · 40 de 120 completas · queda cinco días más en la lista',
     );
     expect(hasProgress(download)).toBe(true);
     expect(metaLineOf(untouched, NOW)).toBe(
@@ -191,7 +196,7 @@ describe('the words of a task', () => {
 
   it('writes the upload of the main flow with its time, its daily limit and its room', () => {
     expect(metaLineOf(nth(MAIN_TASKS, 2), NOW)).toBe(
-      'Reserva Los Robles · 1 de 6 · faltan unos 15 min · menos de un día al límite diario · ocupan 55 MB en tu computadora hasta que suban',
+      'Reserva Los Robles · continúa sola · 1 de 6 · faltan unos 15 min · menos de un día al límite diario · ocupan 55 MB en tu computadora hasta que suban',
     );
   });
 
@@ -292,7 +297,9 @@ describe('the words of a task', () => {
     const cancelledUpload = nth(FAILED_TASKS, 2);
 
     expect(metaLineOf(failed, NOW)).toContain('falló: se cortó la conexión');
-    expect(metaLineOf(cancelledUpload, NOW)).toContain('recordatorio diario');
+    expect(metaLineOf(cancelledUpload, NOW)).toBe(
+      'Reserva Los Robles · 2 de 6 completas · recordatorio de hoy: sus fotos aún no están en la nube',
+    );
     expect(metaLineOf(nth(CANCEL_TASKS, 3), NOW)).toContain('no se puede cancelar');
     expect(metaLineOf(nth(CANCEL_TASKS, 2), NOW)).toContain('se descartó entera');
   });
@@ -306,12 +313,166 @@ describe('the words of a task', () => {
       expect(metaLineOf({ ...download, state }, NOW)).not.toContain('faltan');
     }
     expect(metaLineOf(download, NOW)).toBe(
-      'Reserva Los Robles · falló: se cortó la conexión · 40 de 120',
+      'Reserva Los Robles · falló: se cortó la conexión · recibiste 40 de 120; al reintentar sigue con las otras 80',
     );
-    expect(metaLineOf(nth(FAILED_TASKS, 1), NOW)).toBe('Reserva Los Robles · 211 de 400');
-    expect(metaLineOf({ ...download, state: 'Running' }, NOW)).toBe(
-      'Reserva Los Robles · 40 de 120 · faltan unos 2 min',
+    expect(metaLineOf(nth(FAILED_TASKS, 1), NOW)).toBe(
+      'Reserva Los Robles · interrumpida porque PACHA se cerró o la computadora se apagó · 211 de 400 terminados; al reintentar sigue con los otros 189',
     );
+    expect(metaLineOf({ ...download, state: 'Running', offered: [] }, NOW)).toBe(
+      'Reserva Los Robles · continúa sola · 40 de 120 · faltan unos 2 min',
+    );
+  });
+});
+
+describe('the rows of the cases V3, V5 and E1', () => {
+  it.each([
+    ['Upload', true],
+    ['Download', true],
+    ['NotaryStamp', true],
+    ['EpicollectFetch', true],
+    ['Import', false],
+    ['Synchronisation', false],
+  ] as const)('says that a running %s carries on by itself: %s (UC-50 V3.1)', (kind, alone) => {
+    const line = metaLineOf({ ...FAILED_DOWNLOAD, kind, state: 'Running', failure: null }, NOW);
+
+    expect(line.includes('continúa sola')).toBe(alone);
+  });
+
+  it.each([
+    ['Inference', 412, 900, '412 de 900 terminados; al reintentar sigue con los otros 488'],
+    ['Training', 9, 24, '9 de 24 terminadas; al reintentar sigue desde el último punto de control'],
+  ] as const)(
+    'names every cause of an interrupted %s, and does not say that it failed (UC-50 V3.1, E1)',
+    (kind, done, total, kept) => {
+      const run = {
+        ...FAILED_DOWNLOAD,
+        kind,
+        state: 'Interrupted',
+        failure: 'CrashOrShutdown',
+        units_done: done,
+        units_total: total,
+      } as const;
+
+      expect(metaLineOf(run, NOW)).toBe(
+        'Reserva Los Robles · interrumpida porque hubo un fallo de la tarjeta gráfica o al ' +
+          `ejecutar el modelo, PACHA se cerró o la computadora se apagó · ${kept}`,
+      );
+    },
+  );
+
+  // Every code of the core's closed lists: the stop reasons of a run, the failed downloads and
+  // the synchronisations that did not complete.
+  const CODES = [
+    'Cancelled',
+    'CrashOrShutdown',
+    'CheckpointDamaged',
+    'OutOfGraphicsMemory',
+    'MediaNotOnThisComputer',
+    'MediaMissingOrChanged',
+    'MediaErased',
+    'HpcJobFailed',
+    'ContinuedByNewRun',
+    'WeightsDeleted',
+    'ResultsFailChecksums',
+    'NoRoomInLocalStore',
+    'CannotContinue',
+    'TrainingPackNotDownloaded',
+    'NotDownloaded',
+    'SignatureInvalid',
+    'unreachable',
+    'refused',
+    'full',
+    'stopped',
+  ];
+
+  // The reason of a line, which is its second part, after the words that open it.
+  const causeOf = (code: string, state: 'Failed' | 'Interrupted'): string =>
+    metaLineOf({ ...FAILED_DOWNLOAD, state, failure: code }, NOW)
+      .split(' · ')[1]
+      ?.replace(/^(falló:|interrumpida porque) /u, '') ?? '';
+
+  it.each(CODES)('words the code %s in Spanish, for a failure and for an interruption', (code) => {
+    const failed = metaLineOf({ ...FAILED_DOWNLOAD, failure: code }, NOW);
+    const interrupted = metaLineOf(
+      { ...FAILED_DOWNLOAD, state: 'Interrupted', failure: code },
+      NOW,
+    );
+
+    expect(failed).toContain('· falló: ');
+    expect(failed).not.toContain(code);
+    expect(interrupted).toContain('· interrumpida porque ');
+    expect(interrupted).not.toContain(code);
+    expect(causeOf(code, 'Interrupted')).toBe(causeOf(code, 'Failed'));
+  });
+
+  it('gives each code a cause of its own', () => {
+    const causes = CODES.map((code) => causeOf(code, 'Failed'));
+
+    expect(new Set(causes).size).toBe(CODES.length);
+  });
+
+  it('writes the units done and left with their thousands separator', () => {
+    const backup = {
+      ...FAILED_DOWNLOAD,
+      kind: 'Backup',
+      units_done: 10000,
+      units_total: 22000,
+    } as const;
+
+    expect(metaLineOf(backup, NOW)).toContain(
+      '10.000 de 22.000 terminados; al reintentar sigue con los otros 12.000',
+    );
+  });
+
+  it('calls a task that failed with no reason neither interrupted nor anything else', () => {
+    const line = metaLineOf({ ...FAILED_DOWNLOAD, failure: null, offered: [] }, NOW);
+
+    expect(line).toBe('Reserva Los Robles · 40 de 120');
+  });
+
+  it.each([
+    ['Download', 40, 'recibiste 40 de 120; al reintentar sigue con las otras 80'],
+    ['Upload', 119, '119 de 120 ya en la nube; al reintentar sigue con la otra'],
+    ['ArchiveImport', 30, '30 de 120 terminadas; al reintentar sigue con las otras 90'],
+    ['Evaluation', 6, '6 de 120 terminadas; al reintentar sigue con las otras 114'],
+    ['Backup', 119, '119 de 120 terminados; al reintentar sigue con el otro'],
+    ['Training', 9, '9 de 120 terminadas; al reintentar sigue desde el último punto de control'],
+    ['Import', 120, '120 de 120 terminados'],
+  ] as const)('says what a failed %s kept after %i units (UC-50 E1)', (kind, done, kept) => {
+    const line = metaLineOf({ ...FAILED_DOWNLOAD, kind, units_done: done }, NOW);
+
+    expect(line).toBe(`Reserva Los Robles · falló: se cortó la conexión · ${kept}`);
+  });
+
+  it.each([
+    [{ organisation: null }, 'sigue con la próxima sincronización · 2 de 6 completas'],
+    [{ units_done: null }, 'Reserva Los Robles · sigue con la próxima sincronización'],
+  ])('leaves out of an accepted restart what the task lacks, %j (UC-50 V5.1)', (lacks, line) => {
+    expect(restartedLineOf({ ...CANCELLED_UPLOAD, ...lacks })).toBe(line);
+  });
+
+  it('promises no retry to a task that offers none, or that finished no unit', () => {
+    expect(metaLineOf({ ...FAILED_DOWNLOAD, offered: [] }, NOW)).toContain('· 40 de 120');
+    expect(metaLineOf({ ...FAILED_DOWNLOAD, offered: [] }, NOW)).not.toContain('reintentar');
+    expect(metaLineOf({ ...FAILED_DOWNLOAD, units_done: 0 }, NOW)).toContain('· 0 de 120');
+    expect(metaLineOf({ ...FAILED_DOWNLOAD, units_done: 0 }, NOW)).not.toContain('reintentar');
+  });
+
+  it.each([
+    [new Date(2026, 10, 16, 8, 0), 'cancelada hoy'],
+    [new Date(2026, 10, 15, 8, 0), 'cancelada ayer'],
+    [new Date(2026, 10, 13, 8, 0), 'cancelada el viernes'],
+    // The present is a Monday, so the Monday of a week before says which one it is.
+    [new Date(2026, 10, 9, 15, 0), 'cancelada el lunes pasado'],
+  ])('names the day of a cancelled download, %s, as «%s» (UC-50 V5)', (end, day) => {
+    const download = {
+      ...CANCELLED_UPLOAD,
+      kind: 'Download',
+      daily_reminder: false,
+      listed_until: listedAfter(end),
+    } as const;
+
+    expect(metaLineOf(download, NOW)).toContain(`· ${day} · 2 de 6 completas`);
   });
 });
 
@@ -391,13 +552,28 @@ describe('the reading of times and sizes', () => {
 });
 
 describe('the pill and the heavy work', () => {
-  it('names the first task under way with its share and how many more run', () => {
+  it('names the first task under way with its share and how many more run or wait', () => {
     expect(pillOf(MAIN_TASKS)).toEqual({
       text: 'Ejecutando el modelo · 66 % · 1 más',
-      working: true,
+      state: PillState.Working,
     });
-    expect(pillOf([])).toEqual({ text: 'Nada en segundo plano', working: false });
-    expect(pillOf([nth(MAIN_TASKS, 0)]).working).toBe(false);
+    // A task that waits leads the list, and one that runs behind it names the pill (QA-1).
+    expect(pillOf([...WAITING_TASKS, nth(MAIN_TASKS, 1)])).toEqual({
+      text: 'Ejecutando el modelo · 66 % · 2 más',
+      state: PillState.Working,
+    });
+    expect(pillOf([nth(RETRY_TASKS, 1)]).state).toBe(PillState.Working);
+  });
+
+  it('says that PACHA waits, with no turning ring, when every active task waits (QA-1)', () => {
+    expect(pillOf(WAITING_TASKS)).toEqual({ text: 'En cola · 1 más', state: PillState.Waiting });
+    expect(pillOf([nth(WAITING_TASKS, 1)])).toEqual({
+      text: 'Espera el límite diario',
+      state: PillState.Waiting,
+    });
+    for (const list of [[], [nth(MAIN_TASKS, 0)], [FAILED_DOWNLOAD]]) {
+      expect(pillOf(list)).toEqual({ text: 'Nada en segundo plano', state: PillState.Idle });
+    }
   });
 
   it('keeps the computer awake only while a run of a model is under way', () => {

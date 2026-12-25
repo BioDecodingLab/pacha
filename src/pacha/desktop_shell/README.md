@@ -20,6 +20,8 @@ domain classes, the ports, the exceptions and the tables of the module's own
 SQLite file. Two more files serve the list of background work: `store.py` reads
 each task and notice with the change that a person's command kept, and
 `work.py` lets every module start a task and report its progress.
+`announcements.py` names each list of the shell once a write of it commits, so
+that every open window reads the list again.
 
 Three more files serve a new version of PACHA: `releases.py` reads the folder of
 releases, trusts only the records that the release key signed and starts the
