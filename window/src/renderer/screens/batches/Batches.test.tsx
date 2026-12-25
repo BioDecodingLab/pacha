@@ -1,6 +1,6 @@
 /** The flows of UC-06 through the screen, against the fake core. */
 
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -12,6 +12,7 @@ import {
   type OperationPath,
   type OperationResult,
 } from '../../api/local-api.ts';
+import { renderWithAnswers } from '../../testing/render-with-answers.ts';
 import { Batches, type BatchesProps } from './Batches.tsx';
 import { handOverPartition } from './handover.ts';
 import {
@@ -53,16 +54,22 @@ afterAll(() => {
 });
 
 const QUIET: LockTiming = { heartbeatMs: 600_000, clock: () => 0 };
+// The application's heartbeat (D-535). A test that waits for a heartbeat uses fake timers and moves
+// the time on with `pass`, because a real heartbeat of 20 ms brings updates faster than a loaded
+// machine renders them, and the opening then never ends (rule 12 of docs/testing.md).
+const BEAT = 5000;
 
-function show(api: FakeLocalApi, props: Partial<BatchesProps> = {}) {
-  return render(
-    <LocalApiProvider api={api}>
-      <Batches coordinator={COORDINATOR} timing={QUIET} {...props} />
-    </LocalApiProvider>,
-  );
+async function show(api: FakeLocalApi, props: Partial<BatchesProps> = {}): Promise<void> {
+  await renderWithAnswers(() => {
+    render(
+      <LocalApiProvider api={api}>
+        <Batches coordinator={COORDINATOR} timing={QUIET} {...props} />
+      </LocalApiProvider>,
+    );
+  });
 }
 
-const partition = (api: FakeLocalApi, props: Partial<BatchesProps> = {}) =>
+const partition = (api: FakeLocalApi, props: Partial<BatchesProps> = {}): Promise<void> =>
   show(api, { page: 'partition', draft: DRAFT, ...props });
 
 const paths = (api: FakeLocalApi): OperationPath[] => api.calls.map((call) => call.path);
@@ -167,16 +174,20 @@ const proposal = () => screen.findByRole('table', { name: /Propuesta: 4 lotes/ }
 
 const done = <T,>(answer: T) => ({ outcome: CallOutcome.Done, answer }) as const;
 
+// Moves the virtual time on, so that the heartbeats of a span run and no test sleeps.
+const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
 describe('the page «Lotes»', () => {
-  it('shows the loading state until the core answers', () => {
-    show(new HoldingApi(['/annotation/list_batches_to_distribute']));
+  it('shows the loading state until the core answers', async () => {
+    await show(new HoldingApi(['/annotation/list_batches_to_distribute']));
 
     expect(screen.getByRole('status', { name: 'Cargando los lotes' })).toBeInTheDocument();
   });
 
   it('offers to partition and to import while there are no batches', async () => {
-    show(partitionApi());
-    await screen.findByText('Todavía no hay lotes');
+    await show(partitionApi());
+    // The first answers that this file reads: they show at once, or the opening ended too early.
+    screen.getByText('Todavía no hay lotes');
 
     await userEvent.click(screen.getByRole('button', { name: 'Importar una tarjeta' }));
 
@@ -190,21 +201,21 @@ describe('the page «Lotes»', () => {
     handOverPartition(DRAFT);
     const api = partitionApi();
 
-    const first = show(api);
+    await show(api);
 
     await waitFor(() => {
       expect(JSON.stringify(inputsOf(api, '/annotation/get_partition_proposal'))).toContain(
         String(DRAFT.stations[1]),
       );
     });
-    first.unmount();
-    show(partitionApi());
+    cleanup();
+    await show(partitionApi());
     expect(await screen.findByText('Todavía no hay lotes')).toBeInTheDocument();
   });
 
   it('words a failure and reads again', async () => {
     const api = partitionApi().answer('/annotation/list_batches_to_distribute', refused(403));
-    show(api);
+    await show(api);
     expect(await screen.findByRole('alert')).toHaveTextContent('Solo la coordinación');
     api.answer('/annotation/list_batches_to_distribute', done([]));
 
@@ -213,10 +224,10 @@ describe('the page «Lotes»', () => {
     expect(await screen.findByText('Todavía no hay lotes')).toBeInTheDocument();
   });
 
-  it('asks her to enter before anything', () => {
+  it('asks her to enter before anything', async () => {
     const api = partitionApi();
 
-    show(api, { coordinator: undefined });
+    await show(api, { coordinator: undefined });
 
     expect(screen.getByText(/Entra con tu cuenta/)).toBeInTheDocument();
     expect(api.calls).toEqual([]);
@@ -227,7 +238,7 @@ describe('the proposal (UC-06 main)', () => {
   it('locks the level before it proposes, and counts what stays out', async () => {
     const api = partitionApi();
 
-    partition(api);
+    await partition(api);
     await proposal();
 
     expect(paths(api).indexOf('/annotation/lock_partition')).toBeLessThan(
@@ -246,7 +257,7 @@ describe('the proposal (UC-06 main)', () => {
 
   it('waits for a field before it locks anything', async () => {
     const api = partitionApi();
-    partition(api, { draft: { ...DRAFT, fields: [] } });
+    await partition(api, { draft: { ...DRAFT, fields: [] } });
     await screen.findByRole('checkbox', { name: /Especie/ });
     expect(paths(api)).not.toContain('/annotation/lock_partition');
 
@@ -258,7 +269,7 @@ describe('the proposal (UC-06 main)', () => {
 
   it('keeps the lock for another size and takes a new one for another level', async () => {
     const api = partitionApi();
-    partition(api);
+    await partition(api);
     await proposal();
 
     await userEvent.click(screen.getByRole('button', { name: 'Tamaño: 40 secuencias' }));
@@ -285,7 +296,7 @@ describe('the proposal (UC-06 main)', () => {
 
   it('refuses a size out of range and keeps the old one (E4)', async () => {
     const api = partitionApi();
-    partition(api);
+    await partition(api);
     await proposal();
 
     await userEvent.click(screen.getByRole('button', { name: 'Tamaño: 40 secuencias' }));
@@ -304,7 +315,7 @@ describe('the proposal (UC-06 main)', () => {
       '/annotation/get_batch_size_range',
       done({ min: 1, max: 30 }),
     );
-    partition(api);
+    await partition(api);
 
     expect(await screen.findByRole('alert')).toHaveTextContent('entre 1 y 30');
     expect(paths(api)).not.toContain('/annotation/lock_partition');
@@ -319,7 +330,7 @@ describe('the proposal (UC-06 main)', () => {
 
   it('leaves a level with no sequence to the words of E1, with no size to type', async () => {
     const api = partitionApi().answer('/annotation/get_batch_size_range', done({ min: 1, max: 0 }));
-    partition(api);
+    await partition(api);
 
     await waitFor(() => {
       expect(paths(api)).toContain('/annotation/get_partition_proposal');
@@ -344,7 +355,7 @@ describe('the proposal (UC-06 main)', () => {
       }
     }
     const api = new SilentApi();
-    partition(api);
+    await partition(api);
     await proposal();
 
     await userEvent.click(screen.getByRole('button', { name: /^Alcance/ }));
@@ -362,7 +373,7 @@ describe('the proposal (UC-06 main)', () => {
       done({ ...PROPOSAL, batches: [], sequences_entering: 0 }),
     );
 
-    partition(api);
+    await partition(api);
 
     expect(await screen.findByText(/Ninguna secuencia puede entrar/)).toBeInTheDocument();
     expect(paths(api)).toContain('/annotation/abandon_partition');
@@ -380,7 +391,7 @@ describe('the proposal (UC-06 main)', () => {
         ]),
       );
 
-    partition(api, { draft: { ...DRAFT, fields: [] } });
+    await partition(api, { draft: { ...DRAFT, fields: [] } });
 
     expect(await screen.findByText('En el alcance')).toBeInTheDocument();
     expect(screen.getByText('En el alcance').nextSibling).toHaveTextContent('5');
@@ -392,7 +403,7 @@ describe('the proposal (UC-06 main)', () => {
   it('asks the counts with another field when the core refuses one (E1)', async () => {
     const api = new RefusingFirstFieldApi();
 
-    partition(api, { draft: { ...DRAFT, fields: [] } });
+    await partition(api, { draft: { ...DRAFT, fields: [] } });
 
     expect(await screen.findByText('En el alcance')).toBeInTheDocument();
     const asked = inputsOf<Asked>(api.inner, '/annotation/list_left_out_groups');
@@ -413,7 +424,7 @@ describe('the proposal (UC-06 main)', () => {
         }),
       );
 
-    partition(api);
+    await partition(api);
 
     // UC-06 E3.1: who, since when, what she asked for and the levels that both share.
     const since = hourOf('2026-11-02T15:00:00Z');
@@ -442,7 +453,7 @@ describe('the proposal (UC-06 main)', () => {
       ]),
     );
 
-    partition(api);
+    await partition(api);
 
     expect(
       await screen.findByText(
@@ -457,7 +468,7 @@ describe('the proposal (UC-06 main)', () => {
 
   it('names the open batches that hold sequences, once (E2)', async () => {
     const api = partitionApi().answer('/annotation/get_held_sequences', done(HELD));
-    partition(api);
+    await partition(api);
     const dialog = await screen.findByRole('dialog', {
       name: '6 secuencias ya están en un lote abierto',
     });
@@ -471,7 +482,7 @@ describe('the proposal (UC-06 main)', () => {
   });
 
   it('lists the media that keep sequences out (E5)', async () => {
-    partition(partitionApi());
+    await partition(partitionApi());
     await proposal();
     expect(screen.getByText(/1 secuencia con un medio sin verificar/)).toBeInTheDocument();
 
@@ -491,7 +502,7 @@ describe('the proposal (UC-06 main)', () => {
         model: { model: uuid(9, 1), name: 'm', untested: false },
       }),
     );
-    partition(api, { draft: { ...DRAFT, choice: 'Survey' } });
+    await partition(api, { draft: { ...DRAFT, choice: 'Survey' } });
     await proposal();
 
     await userEvent.click(screen.getByRole('button', { name: /^Alcance/ }));
@@ -505,7 +516,7 @@ describe('the proposal (UC-06 main)', () => {
   });
 
   it('does not offer a set that her role may not read', async () => {
-    partition(partitionApi());
+    await partition(partitionApi());
     await proposal();
 
     await userEvent.click(screen.getByRole('button', { name: /^Alcance/ }));
@@ -515,7 +526,7 @@ describe('the proposal (UC-06 main)', () => {
 
   it('narrows by a filter, and takes it off again', async () => {
     const api = partitionApi();
-    partition(api);
+    await partition(api);
     await proposal();
 
     await userEvent.click(screen.getByRole('button', { name: 'Día o noche: + día o noche' }));
@@ -533,7 +544,7 @@ describe('the proposal (UC-06 main)', () => {
 
   it('words a partition that the core cannot cut yet, and keeps no lock for it', async () => {
     const api = partitionApi().answer('/annotation/get_partition_proposal', refused(501));
-    partition(api);
+    await partition(api);
 
     expect(await screen.findByRole('alert')).toHaveTextContent('todavía no puede partir');
     expect(paths(api)).toContain('/annotation/abandon_partition');
@@ -543,7 +554,7 @@ describe('the proposal (UC-06 main)', () => {
 describe('the changes of the proposal (UC-06 V1, V7)', () => {
   it('sends a blind batch as blind, and shows its proposals as hidden', async () => {
     const api = partitionApi();
-    partition(api);
+    await partition(api);
     await proposal();
 
     await userEvent.click(screen.getByRole('switch', { name: 'Lote 1 a ciegas' }));
@@ -558,7 +569,7 @@ describe('the changes of the proposal (UC-06 V1, V7)', () => {
 
   it('merges only batches that ask the same work', async () => {
     const api = partitionApi();
-    partition(api);
+    await partition(api);
     await proposal();
     const merge = screen.getByRole('button', { name: 'Unir' });
 
@@ -583,7 +594,7 @@ describe('the changes of the proposal (UC-06 V1, V7)', () => {
 
   it('sets the difficulty she chooses', async () => {
     const api = partitionApi();
-    partition(api);
+    await partition(api);
     await proposal();
 
     await userEvent.click(screen.getByRole('button', { name: /Dificultad de Lote 1: Fácil/ }));
@@ -598,7 +609,7 @@ describe('the changes of the proposal (UC-06 V1, V7)', () => {
   });
 
   async function openMove(api: FakeLocalApi, button = 'Mover secuencias') {
-    partition(api);
+    await partition(api);
     await proposal();
     await userEvent.click(screen.getByRole('checkbox', { name: 'Marcar Lote 2' }));
     await userEvent.click(screen.getByRole('button', { name: button }));
@@ -643,7 +654,7 @@ describe('the changes of the proposal (UC-06 V1, V7)', () => {
     const api = partitionApi()
       .answer('/annotation/get_sequence_listing', refused(501))
       .answer('/annotation/get_adjusted_proposal', done(PROPOSAL));
-    partition(api);
+    await partition(api);
     await proposal();
     await userEvent.click(screen.getByRole('checkbox', { name: 'Marcar Lote 2' }));
     await userEvent.click(screen.getByRole('button', { name: 'Mover secuencias' }));
@@ -676,7 +687,7 @@ describe('the changes of the proposal (UC-06 V1, V7)', () => {
     const api = partitionApi()
       .answer('/annotation/get_sequence_listing', refused(501))
       .answer('/annotation/get_adjusted_proposal', done(PROPOSAL));
-    partition(api);
+    await partition(api);
     await proposal();
     await userEvent.click(screen.getByRole('checkbox', { name: 'Marcar Lote 2' }));
     await userEvent.click(screen.getByRole('button', { name: 'Mover secuencias' }));
@@ -697,7 +708,7 @@ describe('the changes of the proposal (UC-06 V1, V7)', () => {
   ])('says beside the targets of %s why a batch is missing (D-513)', async (source, why) => {
     // A second blind batch, so that the blind one has a target and the line shows.
     const blind = BATCHES.map((batch, index) => ({ ...batch, blind: index >= 2 }));
-    partition(
+    await partition(
       partitionApi().answer(
         '/annotation/get_partition_proposal',
         done({ ...PROPOSAL, batches: blind }),
@@ -717,7 +728,7 @@ describe('the changes of the proposal (UC-06 V1, V7)', () => {
       blind: false,
       fields: index === 3 ? [SPECIES] : [SPECIES, COUNT],
     }));
-    partition(
+    await partition(
       partitionApi().answer(
         '/annotation/get_partition_proposal',
         done({ ...PROPOSAL, batches: mixed }),
@@ -743,7 +754,7 @@ describe('the changes of the proposal (UC-06 V1, V7)', () => {
 
   it('splits no batch of a single sequence', async () => {
     const one = BATCHES.map((batch) => ({ ...batch, sequences: batch.sequences.slice(0, 1) }));
-    partition(
+    await partition(
       partitionApi().answer(
         '/annotation/get_partition_proposal',
         done({ ...PROPOSAL, batches: one }),
@@ -800,7 +811,7 @@ describe('the changes of the proposal (UC-06 V1, V7)', () => {
 describe('the acceptance (UC-06 main.3, main.4, E6, V4)', () => {
   it('creates the batches of the proposal and shows their codes', async () => {
     const api = partitionApi();
-    partition(api);
+    await partition(api);
     await proposal();
 
     await userEvent.click(screen.getByRole('button', { name: 'Aceptar la partición' }));
@@ -827,7 +838,7 @@ describe('the acceptance (UC-06 main.3, main.4, E6, V4)', () => {
         sequences_freed: 0,
       }),
     );
-    partition(api);
+    await partition(api);
     await proposal();
 
     await userEvent.click(screen.getByRole('button', { name: 'Aceptar la partición' }));
@@ -843,7 +854,7 @@ describe('the acceptance (UC-06 main.3, main.4, E6, V4)', () => {
 
   it('says that it proposed again only once the new proposal is on the screen (E6)', async () => {
     const api = new TakenLevelApi();
-    partition(api);
+    await partition(api);
     await proposal();
 
     await userEvent.click(screen.getByRole('button', { name: 'Aceptar la partición' }));
@@ -860,7 +871,7 @@ describe('the acceptance (UC-06 main.3, main.4, E6, V4)', () => {
   });
 
   it('warns that the model is untested', async () => {
-    partition(
+    await partition(
       partitionApi().answer(
         '/annotation/get_partition_proposal',
         done({ ...PROPOSAL, model_unproven: true }),
@@ -875,7 +886,7 @@ describe('the acceptance (UC-06 main.3, main.4, E6, V4)', () => {
       '/annotation/accept_partition',
       refused(409, 'PartitionLockLapsed'),
     );
-    partition(api);
+    await partition(api);
     await proposal();
 
     await userEvent.click(screen.getByRole('button', { name: 'Aceptar la partición' }));
@@ -890,27 +901,28 @@ describe('the acceptance (UC-06 main.3, main.4, E6, V4)', () => {
   });
 
   it('marks the lock alive while the proposal is open, and yields it to an earlier one', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const api = partitionApi();
-    partition(api, { timing: { heartbeatMs: 30, clock: () => 0 } });
+    await partition(api, { timing: { heartbeatMs: BEAT, clock: () => 0 } });
     await proposal();
-    await waitFor(() => {
-      expect(inputsOf(api, '/annotation/lock_partition').length).toBeGreaterThan(2);
-    });
+    await pass(2 * BEAT);
     const locks = inputsOf<Lock>(api, '/annotation/lock_partition');
+    expect(locks.length).toBeGreaterThan(2);
     expect(new Set(locks.map((call) => call.lock)).size).toBe(1);
 
     act(() => {
       api.answer('/annotation/lock_partition', refused(409, 'LevelLockedByAnotherCoordinator'));
       api.answer('/annotation/get_lock_conflict', refused(404));
     });
+    await pass(BEAT);
 
-    expect(await screen.findByText(/Otra coordinadora reservó/)).toBeInTheDocument();
+    expect(screen.getByText(/Otra coordinadora reservó/)).toBeInTheDocument();
     expect(screen.queryByRole('table', { name: /Propuesta/ })).not.toBeInTheDocument();
   });
 
   it('releases the lock and goes back when she abandons (V4)', async () => {
     const api = partitionApi();
-    partition(api);
+    await partition(api);
     await proposal();
 
     await userEvent.click(screen.getByRole('button', { name: 'Abandonar' }));
@@ -921,10 +933,10 @@ describe('the acceptance (UC-06 main.3, main.4, E6, V4)', () => {
 
   it('releases the lock when she leaves the screen', async () => {
     const api = partitionApi();
-    const view = partition(api);
+    await partition(api);
     await proposal();
 
-    view.unmount();
+    cleanup();
 
     await waitFor(() => {
       expect(paths(api)).toContain('/annotation/abandon_partition');
@@ -934,7 +946,7 @@ describe('the acceptance (UC-06 main.3, main.4, E6, V4)', () => {
 
 describe('what the sentence asks', () => {
   it('starts with the only survey and the size she used last', async () => {
-    partition(partitionApi(), { draft: { ...DRAFT, survey: undefined, size: '' } });
+    await partition(partitionApi(), { draft: { ...DRAFT, survey: undefined, size: '' } });
 
     expect(
       await screen.findByRole('button', { name: 'Campaña: Monitoreo 2025' }),
@@ -945,7 +957,7 @@ describe('what the sentence asks', () => {
   it('asks no field that the scope refuses', async () => {
     const api = partitionApi();
 
-    partition(api, { draft: { ...DRAFT, fields: [NEST, SPECIES] } });
+    await partition(api, { draft: { ...DRAFT, fields: [NEST, SPECIES] } });
     await proposal();
 
     const sent = inputsOf<Asked>(api, '/annotation/get_partition_proposal');
@@ -954,7 +966,7 @@ describe('what the sentence asks', () => {
 
   it('sends the period she gives, and each filter in its own type', async () => {
     const api = partitionApi();
-    partition(api);
+    await partition(api);
     await proposal();
 
     await userEvent.click(screen.getByRole('button', { name: 'Periodo: cualquier periodo' }));
@@ -982,7 +994,7 @@ describe('what the sentence asks', () => {
         { survey: uuid(2, 2), name: 'Monitoreo 2026' },
       ] as never),
     );
-    partition(api);
+    await partition(api);
     await proposal();
 
     await userEvent.click(screen.getByRole('button', { name: /^Campaña/ }));
@@ -1010,7 +1022,7 @@ describe('what the sentence asks', () => {
       ]),
     );
 
-    partition(api);
+    await partition(api);
     await proposal();
 
     expect(screen.queryByText(/está reservad/)).not.toBeInTheDocument();
@@ -1019,30 +1031,31 @@ describe('what the sentence asks', () => {
 
 describe('the lock and the answers of the core', () => {
   it('counts down the lock while the core stops answering', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     let now = 0;
     const api = partitionApi();
-    partition(api, { timing: { heartbeatMs: 20, clock: () => now } });
+    await partition(api, { timing: { heartbeatMs: BEAT, clock: () => now } });
     await proposal();
     expect(screen.getByText(/quedan 10:00/)).toBeInTheDocument();
 
     api.answer('/annotation/lock_partition', { outcome: CallOutcome.CoreUnavailable });
     const marks = inputsOf(api, '/annotation/lock_partition').length;
-    await waitFor(() => {
-      expect(inputsOf(api, '/annotation/lock_partition').length).toBeGreaterThan(marks);
-    });
+    await pass(BEAT);
+    expect(inputsOf(api, '/annotation/lock_partition').length).toBeGreaterThan(marks);
     now = 48_000;
+    await pass(BEAT);
 
-    expect(await screen.findByText(/quedan 9:12/, {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(screen.getByText(/quedan 9:12/)).toBeInTheDocument();
   });
 
   it('restarts the countdown with each mark that the core takes', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let now = 0;
-    partition(partitionApi(), { timing: { heartbeatMs: 500, clock: () => now } });
+    await partition(partitionApi(), { timing: { heartbeatMs: 500, clock: () => now } });
     await proposal();
 
     now = 300_000;
-    await act(() => vi.advanceTimersByTimeAsync(2000));
+    await pass(2000);
 
     expect(screen.getByText(/quedan 10:00/)).toBeInTheDocument();
   });
@@ -1051,7 +1064,7 @@ describe('the lock and the answers of the core', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let now = 0;
     const api = partitionApi();
-    partition(api, { timing: { heartbeatMs: 600_000, clock: () => now } });
+    await partition(api, { timing: { heartbeatMs: 600_000, clock: () => now } });
     await proposal();
 
     now = 300_000;
@@ -1061,24 +1074,24 @@ describe('the lock and the answers of the core', () => {
     await waitFor(() => {
       expect(inputsOf(api, '/annotation/get_partition_proposal')).toHaveLength(2);
     });
-    await act(() => vi.advanceTimersByTimeAsync(2000));
+    await pass(2000);
 
     expect(screen.getByText(/quedan 10:00/)).toBeInTheDocument();
   });
 
   it('says that nothing can enter when the core offers no field for that reason', async () => {
-    partition(partitionApi().answer('/annotation/list_askable_fields', refused(409)));
+    await partition(partitionApi().answer('/annotation/list_askable_fields', refused(409)));
 
     expect(await screen.findByText(FAILURES.nothingEnters)).toBeInTheDocument();
   });
 
   it('does not send a proposal whose sentence changed before its turn to be accepted', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const api = new GatedMarkApi();
-    partition(api, { timing: { heartbeatMs: 20, clock: () => 0 } });
+    await partition(api, { timing: { heartbeatMs: BEAT, clock: () => 0 } });
     await proposal();
-    await waitFor(() => {
-      expect(api.marks).toBeGreaterThan(1);
-    });
+    await pass(BEAT);
+    expect(api.marks).toBeGreaterThan(1);
 
     await userEvent.click(screen.getByRole('button', { name: /^Criterio/ }));
     await userEvent.click(screen.getByRole('radio', { name: 'azar' }));
@@ -1100,7 +1113,7 @@ describe('the lock and the answers of the core', () => {
 
   it('shows the codes that the list of created batches gives', async () => {
     const listed = CREATED.map((batch) => ({ ...batch, code: `${batch.code}-b` }));
-    partition(partitionApi().answer('/annotation/list_created_batches', done(listed)));
+    await partition(partitionApi().answer('/annotation/list_created_batches', done(listed)));
     await proposal();
 
     await userEvent.click(screen.getByRole('button', { name: 'Aceptar la partición' }));
@@ -1109,7 +1122,7 @@ describe('the lock and the answers of the core', () => {
   });
 
   it('shows the batches of the result when the list of them fails', async () => {
-    partition(partitionApi().answer('/annotation/list_created_batches', refused(500)));
+    await partition(partitionApi().answer('/annotation/list_created_batches', refused(500)));
     await proposal();
 
     await userEvent.click(screen.getByRole('button', { name: 'Aceptar la partición' }));
@@ -1119,7 +1132,7 @@ describe('the lock and the answers of the core', () => {
 
   it('drops a sentence that she changes while the batches are written', async () => {
     const api = new GatedApi();
-    partition(api);
+    await partition(api);
     await proposal();
     await userEvent.click(screen.getByRole('button', { name: 'Aceptar la partición' }));
     expect(screen.getByRole('button', { name: 'Aceptar la partición' })).toHaveAttribute(
@@ -1156,13 +1169,13 @@ describe('what the screen reads before it proposes', () => {
     '/field_register/list_cameras',
     '/annotation/get_last_batch_size',
   ] as const)('says why it cannot start when %s is refused', async (path) => {
-    partition(partitionApi().answer(path, refused(403)));
+    await partition(partitionApi().answer(path, refused(403)));
 
     expect(await screen.findByRole('alert')).toHaveTextContent(FAILURES.role);
   });
 
   it('says that the field names cannot be read while the core has not built that read', async () => {
-    partition(partitionApi().answer('/annotation/list_observation_fields', refused(501)));
+    await partition(partitionApi().answer('/annotation/list_observation_fields', refused(501)));
 
     expect(await screen.findByRole('alert')).toHaveTextContent(FAILURES.noFieldNames);
   });
@@ -1185,7 +1198,7 @@ describe('what the screen reads before it proposes', () => {
   it('asks for no counts while the sentence names one day of its period', async () => {
     const api = partitionApi().answer('/annotation/list_askable_fields', refused(409));
 
-    partition(api, { draft: { ...DRAFT, fields: [], from: '2025-05-01' } });
+    await partition(api, { draft: { ...DRAFT, fields: [], from: '2025-05-01' } });
 
     expect(await screen.findByText(FAILURES.nothingEnters)).toBeInTheDocument();
     expect(paths(api)).not.toContain('/annotation/list_left_out_groups');
