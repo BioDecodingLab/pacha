@@ -165,9 +165,9 @@ class MediaStore(Protocol):
     def holds(self, medium: MediaId) -> bool:
         """Tells whether the store holds the file of a medium, and changes nothing.
 
-        Steps that call it: free_space 3, list_free_space_previews 3, get_free_space_result 3,
-        get_media_wait 4, count_fields_waiting_for_media 4, list_field_missing_media 4,
-        list_sequence_media 4, list_inference_missing_media 4 and 2 more.
+        Steps that call it: get_media_wait 4, count_fields_waiting_for_media 4,
+        list_field_missing_media 4, list_sequence_media 4, list_inference_missing_media 4 and 2
+        more.
         """
 
     def held_among(self, media: Collection[MediaId]) -> frozenset[MediaId]:
@@ -175,10 +175,11 @@ class MediaStore(Protocol):
 
         The class diagram asks about one medium at a time. The core's thread asks about every
         photo that a person ever took, after each exchange, so one call answers for them all
-        and the window waits less than a second (QA-6).
+        and the window waits less than a second (QA-6). A freeing asks about every file of its
+        deployments in one call too (QF7 in docs/design/media.md; D-1114).
 
-        Steps that call it: AssignmentMedia.start, LocalCopy.start and
-        LocalCopy.erase_if_access_lost.
+        Steps that call it: free_space 3, list_free_space_previews 3, get_free_space_result 3,
+        AssignmentMedia.start, LocalCopy.start and LocalCopy.erase_if_access_lost.
 
         Args:
             media: The media.

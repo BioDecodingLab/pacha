@@ -417,7 +417,8 @@ class FreeSpaceChoices:  # pylint: disable=too-many-instance-attributes  # One s
         return self.world.service.get_free_space_result(self.world.coordinator, ComputerKeyId(KEY))
 
     def _held(self, code: str) -> list[MediaId]:
-        return [medium for medium in self.seasons[code].media if self.world.store.holds(medium)]
+        here = self.world.store.held_among(self.seasons[code].media)
+        return [medium for medium in self.seasons[code].media if medium in here]
 
     def _all_here(self, code: str) -> bool:
         return len(self._held(code)) == len(self.seasons[code].media)

@@ -1,6 +1,7 @@
 """Unit tests of what the fakes of Media's ports let a test arrange beyond their contract."""
 
 import uuid
+from collections.abc import Collection, Mapping
 from pathlib import PurePosixPath
 
 import pytest
@@ -62,3 +63,21 @@ def test_the_fake_tree_holds_the_card_folders_under_the_top_folder() -> None:
     assert [(f.name, f.parents, f.size_bytes) for f in tree.folders] == [
         ("ST03_R1", ("Survey 2025",), 8)
     ]
+
+
+def test_a_lookup_of_many_media_serves_held_among_in_one_question() -> None:
+    medium, other = MediaId(uuid.uuid4()), MediaId(uuid.uuid4())
+    path = PurePosixPath("CAM03_R4/X.JPG")
+    asked: list[Collection[MediaId]] = []
+
+    def paths_among(media: Collection[MediaId]) -> Mapping[MediaId, PurePosixPath]:
+        asked.append(media)
+        return {medium: path}
+
+    store = FakeMediaStore(FakeSourceFolder(), dict[MediaId, PurePosixPath]().get, paths_among)
+    store.copies[path] = b"a file"
+
+    held = store.held_among([medium, other])
+
+    assert held == {medium}
+    assert asked == [[medium, other]]

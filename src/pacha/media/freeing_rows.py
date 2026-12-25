@@ -10,7 +10,7 @@ Writes run inside ``own.transaction()`` and reads inside ``own.bound()``.
 import dataclasses
 import enum
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from typing import Final, NewType, cast
 
 import peewee
@@ -25,6 +25,13 @@ FreeingRunId = NewType("FreeingRunId", uuid.UUID)
 
 _CHUNK: Final = 500
 """How many rows one statement writes, under SQLite's cap on the parameters of one statement."""
+
+type HeldAmong = Callable[[Collection[MediaId]], frozenset[MediaId]]
+"""Names which of some media lie on this computer, as MediaStore.held_among does.
+
+A freeing asks about many files in one call, since one call for each of the 16,412 files of UC-41
+kept the coordinator waiting (QF7 in docs/design/media.md; D-1114).
+"""
 
 
 class FreedOutcome(enum.StrEnum):
@@ -84,7 +91,7 @@ def _insert_waiting(run: FreeingRunId, files: Sequence[MediaId]) -> None:
 
 
 def find_cut_runs(
-    deployments: set[DeploymentId], holds: Callable[[MediaId], bool]
+    deployments: set[DeploymentId], held_among: HeldAmong
 ) -> list[tuple[FreeingRunId, TaskId]]:
     """Give the cut runs that a call for these deployments can take up, the latest first.
 
@@ -96,7 +103,8 @@ def find_cut_runs(
 
     Args:
         deployments: The deployments that the call names.
-        holds: Tells whether a medium's file lies on this computer, as MediaStore.holds does.
+        held_among: Names the media whose file lies on this computer, asked once for each unended
+            run that holds files of a deployment of the call.
 
     Returns:
         Each such run with its task.
@@ -109,9 +117,12 @@ def find_cut_runs(
     for row in unended:
         run = FreeingRunId(uuid.UUID(row.id))
         noted = _deployment_of_each(run)
-        if not deployments.isdisjoint(noted.values()) and all(
-            deployment in deployments or not holds(medium) for medium, deployment in noted.items()
-        ):
+        if deployments.isdisjoint(noted.values()):
+            continue
+        elsewhere = [
+            medium for medium, deployment in noted.items() if deployment not in deployments
+        ]
+        if not held_among(elsewhere):
             cuts.append((run, TaskId(uuid.UUID(row.task))))
     return cuts
 
@@ -120,7 +131,7 @@ def continue_run(
     run: FreeingRunId,
     task: TaskId,
     files: Sequence[MediaId],
-    holds: Callable[[MediaId], bool],
+    held_among: HeldAmong,
 ) -> int:
     """Take a cut run in hand again, with each file of this call waiting once more.
 
@@ -134,14 +145,15 @@ def continue_run(
         run: The cut run.
         task: The task of the list of background work that shows the run.
         files: The media whose local files this call frees, each of them on this computer.
-        holds: Tells whether a medium's file lies on this computer, as MediaStore.holds does.
+        held_among: Names the media whose file lies on this computer, asked once for the files
+            that the run noted.
 
     Returns:
         The count of files that the run noted, which are the units of its task.
     """
-    for medium in _noted(run):
-        if not holds(medium):
-            note_removed(run, medium)
+    noted = _noted(run)
+    here = held_among(noted)
+    _settle(run, [medium for medium in noted if medium not in here], FreedOutcome.REMOVED, None)
     _insert_waiting(run, files)
     # Another freeing may have run since the cut. SQLite gives a replaced row a new rowid, so this
     # run is the latest one again (UC-41 main.4).
@@ -172,21 +184,27 @@ def _deployment_of_each(run: FreeingRunId) -> dict[MediaId, DeploymentId]:
 
 def note_removed(run: FreeingRunId, medium: MediaId) -> None:
     """Note that a run removed a medium's local file."""
-    _settle(run, medium, FreedOutcome.REMOVED, None)
+    _settle(run, [medium], FreedOutcome.REMOVED, None)
 
 
 def note_kept(run: FreeingRunId, medium: MediaId, reason: KeptReason) -> None:
     """Note that a run kept a medium's local file, with the reason it stays (UC-41 E8.1)."""
-    _settle(run, medium, FreedOutcome.KEPT, reason)
+    _settle(run, [medium], FreedOutcome.KEPT, reason)
 
 
 def _settle(
-    run: FreeingRunId, medium: MediaId, outcome: FreedOutcome, reason: KeptReason | None
+    run: FreeingRunId,
+    media: Sequence[MediaId],
+    outcome: FreedOutcome,
+    reason: KeptReason | None,
 ) -> None:
-    # pylint: disable-next=no-value-for-parameter  # Peewee's update reads as a function.
-    FreeingFileRow.update(
-        outcome=outcome.value, reason=None if reason is None else reason.value
-    ).where((FreeingFileRow.run == str(run)) & (FreeingFileRow.media == str(medium))).execute()
+    """Note one outcome for some files of a run, in updates of up to _CHUNK files."""
+    for start in range(0, len(media), _CHUNK):
+        chunk = [str(medium) for medium in media[start : start + _CHUNK]]
+        # pylint: disable-next=no-value-for-parameter  # Peewee's update reads as a function.
+        FreeingFileRow.update(
+            outcome=outcome.value, reason=None if reason is None else reason.value
+        ).where((FreeingFileRow.run == str(run)) & FreeingFileRow.media.in_(chunk)).execute()
 
 
 def end(run: FreeingRunId, interrupted_by: FreeSpaceInterruption | None) -> None:
@@ -213,7 +231,7 @@ def end(run: FreeingRunId, interrupted_by: FreeSpaceInterruption | None) -> None
     ).where(FreeingRunRow.id == str(run)).execute()
 
 
-def find_result(holds: Callable[[MediaId], bool]) -> FreeSpaceResult:
+def find_result(held_among: HeldAmong) -> FreeSpaceResult:
     """Give what the latest run removed and kept, as the result of freeing space shows it.
 
     A run that never ended was cut short, and the only thing that cuts a run short without a word
@@ -222,7 +240,8 @@ def find_result(holds: Callable[[MediaId], bool]) -> FreeSpaceResult:
     ``own.bound()``.
 
     Args:
-        holds: Tells whether a medium's file lies on this computer, as MediaStore.holds does.
+        held_among: Names the media whose file lies on this computer, asked once for the files
+            noted as waiting.
 
     Returns:
         The result; every count is 0 when no run happened on this computer.
@@ -233,11 +252,12 @@ def find_result(holds: Callable[[MediaId], bool]) -> FreeSpaceResult:
             removed_files=0, files_still_here=0, space_freed=0, kept_files=(), interrupted_by=None
         )
     files = _files_of(run.id)
+    here = held_among([file.medium for file in files if file.outcome is FreedOutcome.WAITING])
     removed = [
         file.size
         for file in files
         if file.outcome is FreedOutcome.REMOVED
-        or (file.outcome is FreedOutcome.WAITING and not holds(file.medium))
+        or (file.outcome is FreedOutcome.WAITING and file.medium not in here)
     ]
     kept = tuple(
         KeptFile(file_name=file.name, reason=KeptReason(str(file.reason)))

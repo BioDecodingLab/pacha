@@ -944,16 +944,20 @@ class MediaService:
         del this_computer
         store = self._ports.store
         with self._own.bound():
-            held = [
+            chosen = [
                 medium
                 for deployment in sorted(deployments, key=str)
                 for medium in records.deployment_media(deployment)
-                if store.holds(medium.id)
             ]
+            ids_here = store.held_among([medium.id for medium in chosen])
+            held = [medium for medium in chosen if medium.id in ids_here]
             # A place recorded lost stops counting as verified, so no file goes on its strength
-            # (D-913).
-            backed_up = {medium.id for medium in held if restore_rows.held_anywhere(medium.id)}
-            cuts = freeing_rows.find_cut_runs(deployments, store.holds)
+            # (D-913). UC-41 main.4 asks for this check just before each file. One read before the
+            # first file gives that answer until the last file, because the core's thread answers
+            # one call at a time and only Media writes its file (D-1057). A freeing that moves to a
+            # thread of its own must ask again before each file (QF7 in docs/design/media.md).
+            backed_up = restore_rows.backed_up_in(deployments)
+            cuts = freeing_rows.find_cut_runs(deployments, store.held_among)
         freeing = self._begin_freeing(coordinator, held, cuts)
         try:
             for done, medium in enumerate(freeing.files, start=freeing.settled + 1):
@@ -1010,7 +1014,7 @@ class MediaService:
                 # The list no longer holds the task, so nothing can show this run (UC-50 main.2).
                 continue
             with self._own.transaction():
-                noted = freeing_rows.continue_run(run, task, media, self._ports.store.holds)
+                noted = freeing_rows.continue_run(run, task, media, self._ports.store.held_among)
             progress.set_total(noted)
             return _Freeing(run, progress, noted - len(held), tuple(held))
         progress = self._ports.work.start(TaskKind.COPY_REMOVAL, coordinator, len(held))
@@ -2062,7 +2066,7 @@ class MediaService:
         # neither argument is read again here (UC-41 main.4).
         del coordinator, this_computer
         with self._own.bound():
-            return freeing_rows.find_result(self._ports.store.holds)
+            return freeing_rows.find_result(self._ports.store.held_among)
 
     def get_grouping_interval_check(
         self, coordinator: PersonId, grouping_interval: dt.timedelta
@@ -3550,16 +3554,14 @@ class MediaService:
         previews: list[FreeSpacePreview] = []
         for deployment in sorted(deployments, key=str):
             with self._own.bound():
-                here = [
-                    medium
-                    for medium in records.deployment_media(deployment)
-                    if store.holds(medium.id)
-                ]
-                unbacked = [medium for medium in here if not restore_rows.held_anywhere(medium.id)]
+                media = records.deployment_media(deployment)
+                ids_here = store.held_among([medium.id for medium in media])
+                here = [medium for medium in media if medium.id in ids_here]
+                backed_up = restore_rows.backed_up_in({deployment})
+                unbacked = [medium for medium in here if medium.id not in backed_up]
             # Each hash comes from the cloud store, so a computer without a connection raises
             # ConnectionError here and the screen says that freeing space needs one (UC-41 E7).
             mismatched = [medium for medium in here if not self._cloud_copy_matches(medium)]
-            ids = frozenset(medium.id for medium in here)
             previews.append(
                 FreeSpacePreview(
                     deployment=deployment,
@@ -3567,9 +3569,9 @@ class MediaService:
                     size_here=sum(medium.size_bytes for medium in here),
                     files_without_verified_backup=tuple(sorted(m.file_name for m in unbacked)),
                     files_without_whole_cloud_copy=tuple(sorted(m.file_name for m in mismatched)),
-                    open_batches_here=queries.batches_needing_here(ids, coordinator),
-                    dataset_versions=queries.versions_referencing(ids),
-                    runs_reading=queries.runs_reading_here(ids, this_computer),
+                    open_batches_here=queries.batches_needing_here(ids_here, coordinator),
+                    dataset_versions=queries.versions_referencing(ids_here),
+                    runs_reading=queries.runs_reading_here(ids_here, this_computer),
                 )
             )
         return previews

@@ -1,11 +1,13 @@
-"""The rows that the restore and a lost medium read from Media's own file (UC-14 V5, E13).
+"""The rows that the restore, a lost medium and a freeing read from Media's own file.
 
 Each function reads inside ``own.bound()`` and changes nothing. The restore reads, for each
 medium, the places whose copy of it counts; a lost mark reads the medium's rows and the states
-of the media of its sequence (D-302, D-913).
+of the media of its sequence (UC-14 V5, E13; D-302, D-913). A freeing reads which media of its
+deployments a restore could bring back (UC-41).
 """
 
 import uuid
+from collections.abc import Collection
 from typing import TYPE_CHECKING, cast
 
 import peewee
@@ -79,6 +81,24 @@ def held_anywhere(medium: MediaId) -> bool:
     """
     wanted = CardMediumRow.select(CardMediumRow.id).where(CardMediumRow.id == str(medium))
     return bool(counted_places(wanted))
+
+
+def backed_up_in(deployments: Collection[DeploymentId]) -> frozenset[MediaId]:
+    """Name the media of some deployments that have a copy which counts as verified.
+
+    Read it inside ``own.bound()``. It asks counted_places once for them all, so a freeing does
+    not ask about each file (QF7 in docs/design/media.md; D-1114).
+
+    Args:
+        deployments: The deployments.
+
+    Returns:
+        The media of those deployments that a restore could bring back.
+    """
+    wanted = CardMediumRow.select(CardMediumRow.id).where(
+        CardMediumRow.deployment.in_([str(deployment) for deployment in deployments])
+    )
+    return frozenset(MediaId(uuid.UUID(medium)) for medium in counted_places(wanted))
 
 
 def counted_places(media: peewee.SelectQuery) -> dict[str, tuple[BackupPlaceId, ...]]:

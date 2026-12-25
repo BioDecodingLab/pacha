@@ -3,16 +3,20 @@
 Each test arranges a small deployment whose files lie on this computer, are backed up and whole in
 the fake cloud store, then frees it through the real service. The result and the task in the list
 of background work come from the notes that the run keeps in Media's own file (QF1 to QF3, QF5 and
-QF6 in docs/design/media.md).
+QF6 in docs/design/media.md). A freeing and its preview ask about their files a number of times
+that does not grow with the files (QF7).
 """
 
-from collections.abc import Callable, Iterator
+import dataclasses
+import functools
+from collections.abc import Callable, Collection, Iterator
 from pathlib import Path
 
 import peewee
 import pytest
 
 from pacha.desktop_shell.domain import BackgroundTask
+from pacha.media import freeing_rows
 from pacha.media.service import MediaService
 from pacha.media.tables import VerifiedCopyRow
 from pacha.shared_kernel.dtos import FreeSpaceResult
@@ -32,6 +36,7 @@ _FILES = 6
 _SIZE = 100
 _GPS = 2
 _BATCH = BatchCode("RIO03-0625-a71f")
+_FEW, _MANY = 3, 30
 
 
 class PowerCut(BaseException):
@@ -703,3 +708,149 @@ def test_a_freeing_after_a_finished_one_lists_a_task_of_its_own(
     assert [task.state for task in _tasks(scene)] == [TaskState.FINISHED, TaskState.FINISHED]
     # The second run found no file on this computer, so its result counts none (UC-41 E4).
     assert _result(scene).removed_files == 0
+
+
+@dataclasses.dataclass(frozen=True)
+class _Questions:
+    """What one operation asked about its files.
+
+    Attributes:
+        lookups: The calls of held_among. The store's holds calls it too, so a question for
+            each file counts once for each file.
+        copy_reads: The statements that read the table of verified copies.
+    """
+
+    lookups: int
+    copy_reads: int
+
+
+@pytest.fixture(name="few_and_many")
+def fixture_few_and_many(tmp_path: Path) -> Iterator[tuple[RestoreScene, list[FreedSeason]]]:
+    """Give a deployment of 3 files and one of 30, each backed up and whole in the cloud store."""
+    with restore_scene_in(tmp_path) as scene:
+        scene.back_up()
+        yield (
+            scene,
+            [
+                arrange_season_to_free(scene, label=label, files=files, size=_SIZE, with_gps=0)
+                for label, files in (("RIO05_R1", _FEW), ("RIO07_R1", _MANY))
+            ],
+        )
+
+
+def _questions_of(
+    scene: RestoreScene, monkeypatch: pytest.MonkeyPatch, operation: Callable[[], object]
+) -> _Questions:
+    """Count what an operation asks the store and Media's file about the files."""
+    store = scene.world.store
+    held_among = store.held_among
+    lookups: list[Collection[MediaId]] = []
+    statements: list[str] = []
+
+    def counted(media: Collection[MediaId]) -> frozenset[MediaId]:
+        lookups.append(media)
+        return held_among(media)
+
+    with scene.world.own.transaction() as connection:
+        connection.set_trace_callback(statements.append)
+    statements.clear()
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "held_among", counted)
+        operation()
+    connection.set_trace_callback(None)
+    return _Questions(len(lookups), sum('"verified_copy"' in each for each in statements))
+
+
+def test_a_freeing_asks_once_about_its_files_however_many_they_are(
+    few_and_many: tuple[RestoreScene, list[FreedSeason]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene, seasons = few_and_many
+
+    asked = [
+        _questions_of(scene, monkeypatch, functools.partial(_free, scene, season))
+        for season in seasons
+    ]
+
+    assert asked == [_Questions(lookups=1, copy_reads=1)] * 2
+
+
+def test_a_freeing_that_takes_up_a_cut_run_asks_as_often_for_30_files_as_for_3(
+    few_and_many: tuple[RestoreScene, list[FreedSeason]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene, seasons = few_and_many
+    asked: list[_Questions] = []
+    for season in seasons:
+        _free_until_the_power_goes(scene, season, removals=1, after_removal=False)
+        [cut] = [task for task in _tasks(scene) if task.state is TaskState.INTERRUPTED]
+        scene.world.shell.service.retry_task(scene.world.coordinator, cut.task)
+
+        asked.append(_questions_of(scene, monkeypatch, functools.partial(_free, scene, season)))
+
+    # The call asks about its files, about the cut run's files elsewhere and about its noted files.
+    assert asked == [_Questions(lookups=3, copy_reads=1)] * 2
+
+
+def test_the_result_of_a_cut_run_asks_once_about_its_waiting_files(
+    few_and_many: tuple[RestoreScene, list[FreedSeason]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene, seasons = few_and_many
+    asked: list[_Questions] = []
+    for season in seasons:
+        _free_until_the_power_goes(scene, season, removals=1, after_removal=False)
+
+        asked.append(_questions_of(scene, monkeypatch, functools.partial(_result, scene)))
+
+    assert asked == [_Questions(lookups=1, copy_reads=0)] * 2
+
+
+def test_the_previews_ask_once_for_each_deployment(
+    few_and_many: tuple[RestoreScene, list[FreedSeason]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene, seasons = few_and_many
+    world = scene.world
+    preview = functools.partial(
+        world.service.list_free_space_previews, world.coordinator, ComputerKeyId(KEY)
+    )
+
+    asked = [
+        _questions_of(scene, monkeypatch, functools.partial(preview, {season.deployment}))
+        for season in seasons
+    ]
+    both = _questions_of(
+        scene, monkeypatch, functools.partial(preview, {season.deployment for season in seasons})
+    )
+
+    assert asked == [_Questions(lookups=1, copy_reads=1)] * 2
+    assert both == _Questions(lookups=2, copy_reads=2)
+
+
+def test_a_retry_counts_every_file_that_left_when_they_fill_more_than_one_update(
+    season: tuple[RestoreScene, FreedSeason], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene, freed = season
+    world = scene.world
+    monkeypatch.setattr(freeing_rows, "_CHUNK", 2)
+    refused: list[MediaId] = []
+
+    def refuse_five_and_go_off(medium: MediaId) -> None:
+        if len(refused) == _FILES - 1:
+            raise PowerCut
+        refused.append(medium)
+        raise PermissionError(medium)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(world.store, "remove_file", refuse_five_and_go_off)
+        with pytest.raises(PowerCut):
+            _free(scene, freed)
+    # The five files that the run noted as kept leave the computer while PACHA is closed.
+    for medium in refused:
+        world.store.remove_file(medium)
+    world.shell.service.recover_background_work(world.coordinator)
+    world.service = MediaService(world.own, world.ports)
+    [task] = _tasks(scene)
+    world.shell.service.retry_task(world.coordinator, task.task)
+
+    _free(scene, freed)
+
+    done = _result(scene)
+    assert (done.removed_files, done.files_still_here, done.kept_files) == (_FILES, 0, ())

@@ -18,7 +18,7 @@ from pacha.media.copies import OneAtATime
 from pacha.media.domain import ArchiveFolder, ArchiveTree
 from pacha.media.readers import reader_for
 from pacha.media.shared_copies import shared_copy_fingerprint
-from pacha.media.store_paths import MediumPaths, store_path
+from pacha.media.store_paths import MediumPaths, PathsAmong, store_path
 from pacha.shared_kernel.dtos import (
     ArchiveSource,
     IndividualAnswer,
@@ -230,18 +230,35 @@ def card_file_of(content: bytes, file: str = "DCIM/IMG_0001.JPG") -> CardFile:
     return _card_file(PurePosixPath(file), content)
 
 
+def _one_at_a_time(paths: MediumPaths) -> PathsAmong:
+    """Make a lookup of many media out of a lookup of one."""
+
+    def paths_among(media: Collection[MediaId]) -> Mapping[MediaId, PurePosixPath]:
+        return {medium: path for medium in media if (path := paths(medium)) is not None}
+
+    return paths_among
+
+
 class FakeMediaStore:
     """Serves MediaStore from copies kept in memory, taken from a FakeSourceFolder."""
 
-    def __init__(self, source: FakeSourceFolder, paths: MediumPaths) -> None:
+    def __init__(
+        self,
+        source: FakeSourceFolder,
+        paths: MediumPaths,
+        paths_among: PathsAmong | None = None,
+    ) -> None:
         """Starts empty, with 64 GB free.
 
         Args:
             source: The fake card folders whose files the store copies.
             paths: Gives the path of each medium's file inside the store.
+            paths_among: Gives the paths of many media at once, which held_among then asks, as
+                the adapter does; None asks ``paths`` once for each medium.
         """
         self._source = source
         self._paths = paths
+        self._paths_among = paths_among or _one_at_a_time(paths)
         self.copies: dict[PurePosixPath, bytes] = {}
         self.free_bytes = FREE_SPACE
 
@@ -304,7 +321,9 @@ class FakeMediaStore:
         Returns:
             The media that have a path where a copy lies.
         """
-        return frozenset(medium for medium in media if self._paths(medium) in self.copies)
+        return frozenset(
+            medium for medium, path in self._paths_among(media).items() if path in self.copies
+        )
 
     def remove_file(self, medium: MediaId) -> None:
         """Removes the medium's copy; a medium without a copy changes nothing.
