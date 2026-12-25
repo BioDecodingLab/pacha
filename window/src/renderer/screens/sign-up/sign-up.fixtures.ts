@@ -80,27 +80,34 @@ const PREFIX = '/synchronisation/';
  * @returns The fake; a test or story replaces the answers of the path it walks.
  */
 export function invitedApi(): FakeLocalApi {
-  return new FakeLocalApi()
-    .answer(`${PREFIX}get_storage_account`, done(ACCOUNT))
-    .answer(`${PREFIX}list_organisations_found`, done([PARAMO]))
-    .answer(
-      `${PREFIX}get_sign_up_prefill`,
-      done({
-        suggested_full_name: 'Sara Ortiz',
-        recorded_by_coordinator: true,
-        commitment_text: COMMITMENT,
-      }),
-    )
-    .answer(`${PREFIX}sign_up`, done(undefined))
-    .answer(`${PREFIX}register_computer_key`, done(undefined))
-    .answer(
-      `${PREFIX}get_sign_up_result`,
-      done({
-        organisation: PARAMO.name,
-        roles: ['annotator'],
-        account: ACCOUNT,
-        computer_key: 'llave-inventada',
-      }),
-    )
-    .answer(`${PREFIX}get_disk_lock_advice`, done(null));
+  return (
+    new FakeLocalApi()
+      .answer(`${PREFIX}get_storage_account`, done(ACCOUNT))
+      .answer(`${PREFIX}list_organisations_found`, done([PARAMO]))
+      .answer(
+        `${PREFIX}get_sign_up_prefill`,
+        done({
+          suggested_full_name: 'Sara Ortiz',
+          recorded_by_coordinator: true,
+          commitment_text: COMMITMENT,
+        }),
+      )
+      .answer(`${PREFIX}sign_up`, done(undefined))
+      .answer(`${PREFIX}register_computer_key`, done(undefined))
+      .answer(
+        `${PREFIX}get_sign_up_result`,
+        done({
+          organisation: PARAMO.name,
+          roles: ['annotator'],
+          account: ACCOUNT,
+          computer_key: 'llave-inventada',
+        }),
+      )
+      .answer(`${PREFIX}get_disk_lock_advice`, done(null))
+      // The frame that follows a sign-up recovers the background work before its screens call.
+      .answer('/desktop_shell/recover_background_work', {
+        outcome: CallOutcome.Done,
+        answer: undefined,
+      })
+  );
 }

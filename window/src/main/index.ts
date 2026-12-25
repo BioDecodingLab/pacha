@@ -10,8 +10,9 @@
  * D-1061). An installed PACHA starts its packed core with a new key at each launch, connects the
  * bridge to the core's local API and relays the core's socket to the pages. A development window
  * from `npm run dev` or the journeys starts no core, so every call answers that none is
- * available. Closing the window keeps PACHA in the system tray, and «Salir de PACHA» stops the
- * core before PACHA ends (D-1060).
+ * available. Closing the window keeps PACHA in the system tray, where this process watches the
+ * background work so that the computer stays awake while heavy work runs (S8 of D-1061), and
+ * «Salir de PACHA» stops the core before PACHA ends (D-1060).
  */
 
 import { dirname, join } from 'node:path';
@@ -35,6 +36,7 @@ import markFile from '../renderer/assets/pacha-mark.png?asset';
 import { BridgeChannel } from '../shared/bridge.ts';
 import { AppPages } from './app-pages.ts';
 import { BridgeHost } from './bridge-host.ts';
+import { ClosedWindowWatch, watchWhileNoWindow } from './closed-window-watch.ts';
 import { isConsolePage } from './console-pages.ts';
 import { coreSocketUrl } from './core-origin.ts';
 import {
@@ -83,6 +85,7 @@ const keepAwake = new KeepAwake(appPages, powerSaveBlocker);
 
 let core: CoreProcess | undefined;
 let localApi: LocalApiClient | undefined;
+const closedWindowWatch = new ClosedWindowWatch(() => localApi, keepAwake);
 let coreSocket: CoreSocket | undefined;
 let stopping: Promise<void> | undefined;
 // The tray icon lives as long as PACHA; without this reference, the collector would remove it.
@@ -150,7 +153,10 @@ async function startCore(): Promise<void> {
     closed: () => undefined,
   });
   started.onExit(() => {
+    // A core that ended on its own runs no work, so the watch must not hold the computer awake
+    // for the last answer it gave.
     bridgeHost.connect(undefined);
+    localApi = undefined;
   });
 }
 
@@ -283,9 +289,9 @@ if (app.requestSingleInstanceLock()) {
     });
   });
 
-  // Closing the last window keeps PACHA working in the tray (D-1060). Without this listener,
-  // Electron would quit.
-  app.on('window-all-closed', () => undefined);
+  // Closing the last window keeps PACHA working in the tray (D-1060). No page then reports heavy
+  // work, so the main process watches it (S8 of D-1061).
+  watchWhileNoWindow(app, closedWindowWatch);
 
   // PACHA ends only after the core has closed its files. The first quit waits for the core's
   // stop, and the quit that follows finds no core left.

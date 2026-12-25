@@ -133,9 +133,17 @@ async function openWindow(
     });
     await expect(greeting).toBeVisible({ timeout: CORE_WORK_MS });
     await expectNoViolation(page);
+    const hands = withKeyboard ? keyboard(page) : pointer();
+    // A computer whose disk is not locked, as the node's, is warned at each opening (UC-50
+    // V3.1). The person closes the warning before she works, and no picture holds it.
+    const understood = page.getByRole('button', { name: 'Entendido' });
+    if (await understood.isVisible()) {
+      await hands.press(understood);
+      await expect(understood).toHaveCount(0);
+    }
     return {
       page,
-      hands: withKeyboard ? keyboard(page) : pointer(),
+      hands,
       // The baselines are drawn on Linux, as those of every other journey.
       pictured: !withKeyboard && process.platform === 'linux',
       close: () => application.close(),

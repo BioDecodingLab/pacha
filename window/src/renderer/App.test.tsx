@@ -7,7 +7,7 @@ import { App } from './App.tsx';
 import { FakeLocalApi } from './api/fake-local-api.ts';
 import { CallOutcome } from './api/local-api.ts';
 import { RETRY_AFTER_MS, type Role } from './api/sign-in.tsx';
-import { DeferredSignIn, done, NORA, SIGNED_IN_PATH } from './api/sign-in-fixtures.ts';
+import { DeferredSignIn, done, NORA, openedCore, SIGNED_IN_PATH } from './api/sign-in-fixtures.ts';
 import { MAIN_TASKS } from './screens/background-work/fixtures.ts';
 
 // The preload script hands the real window its bridge; here a double stands in for a core that
@@ -33,7 +33,7 @@ class SilentResizeObserver {
 
 // A core that knows its person and lists background work, as a founded computer does.
 function coreOfNora(): FakeLocalApi {
-  return new FakeLocalApi()
+  return openedCore()
     .answer(SIGNED_IN_PATH, done(NORA))
     .answer('/desktop_shell/list_background_tasks', { outcome: CallOutcome.Done, answer: [] });
 }
@@ -93,10 +93,12 @@ describe('App with the bridge of the window', () => {
 
   it('keeps the computer awake through the bridge while heavy work runs for the person', async () => {
     const keepAwake = vi.fn<PachaBridge['keepAwake']>();
-    // The core answers the person and the list of work, and nothing else, as a core that
-    // started in a moment would.
+    // The core answers the person, the checks of the opening and the list of work, and nothing
+    // else, as a core that started in a moment would.
     const answers: Readonly<Record<string, unknown>> = {
       [SIGNED_IN_PATH]: NORA,
+      '/synchronisation/get_disk_lock_advice': null,
+      '/desktop_shell/recover_background_work': null,
       '/desktop_shell/list_background_tasks': MAIN_TASKS,
     };
     const request: PachaBridge['request'] = (call) =>
@@ -187,7 +189,7 @@ describe('App, the four states of the reading of the person', () => {
 
   it("gives the person's roles to the synchronisation pill, which asks the outbox summary only for roles that the core admits", async () => {
     const asksOutbox = async (roles: readonly Role[]): Promise<boolean> => {
-      const api = new FakeLocalApi().answer(SIGNED_IN_PATH, done({ ...NORA, roles: [...roles] }));
+      const api = openedCore().answer(SIGNED_IN_PATH, done({ ...NORA, roles: [...roles] }));
       render(<App api={api} onHeavyWorkChange={vi.fn()} />);
       await settle();
       cleanup();
@@ -216,7 +218,7 @@ describe('App, the four states of the reading of the person', () => {
     expect(screen.queryByText('Falta saber quién eres')).not.toBeInTheDocument();
 
     // The core starts, and the next try of the window finds the person.
-    api
+    openedCore(api)
       .answer(SIGNED_IN_PATH, done(NORA))
       .answer('/desktop_shell/list_background_tasks', { outcome: CallOutcome.Done, answer: [] });
     await act(async () => {

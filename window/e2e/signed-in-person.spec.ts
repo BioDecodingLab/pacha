@@ -10,15 +10,20 @@
  * the launch key, the part of `LocalApiClient` that the installed journey checks.
  */
 
-import { type ChildProcess, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
-import { _electron as electron, expect, type Locator, type Page, test } from '@playwright/test';
+import { _electron as electron, expect, test } from '@playwright/test';
 
+import {
+  CORE_READY_MS,
+  foundWithTheKeyboard,
+  startAtTheTop,
+  startCore,
+  tabTo,
+} from './keyboard-founding.ts';
 import { CORE_CAN_RUN, expectNoViolation, relayToCore } from './running-core.ts';
 
 // The core opens its seven files and starts rclone before it reports its port, and each step of
@@ -26,11 +31,8 @@ import { CORE_CAN_RUN, expectNoViolation, relayToCore } from './running-core.ts'
 // minutes, so it has more time than the 30 s of playwright.config.ts, as smoke.spec.ts does
 // (D-1119). A step still ends the moment its wait holds, and no journey retries.
 const JOURNEY_LIMIT_MS = 240_000;
-const CORE_START_MS = 120_000;
-const FOUNDING_MS = 120_000;
 test.describe.configure({ timeout: JOURNEY_LIMIT_MS });
 
-const REPOSITORY = fileURLToPath(new URL('../..', import.meta.url));
 const WINDOW = fileURLToPath(new URL('..', import.meta.url));
 
 // The journey needs the three programs that the core's tests need: uv runs the core from the
@@ -39,126 +41,6 @@ test.skip(
   !CORE_CAN_RUN,
   'The journey needs uv, rclone and openssl on the PATH to run the core from the source.',
 );
-
-interface RunningCore {
-  /** The core's address, such as «http://127.0.0.1:50123». */
-  readonly origin: string;
-  /** Closes the core's input, as the window does when PACHA quits, and waits for its end. */
-  stop(): Promise<void>;
-}
-
-async function startCore(folder: string, key: string): Promise<RunningCore> {
-  const child: ChildProcess = spawn(
-    'uv',
-    ['run', '--no-sync', 'python', '-m', 'tests.support.journey_core', folder],
-    { cwd: REPOSITORY, stdio: ['pipe', 'pipe', 'inherit'] },
-  );
-  const { stdin, stdout } = child;
-  if (stdin === null || stdout === null) {
-    throw new Error('The core has no pipes for its key and its port.');
-  }
-  stdin.write(`${key}\n`);
-  const lines = createInterface({ input: stdout });
-  const first = await new Promise<string>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      reject(new Error(`The core reported no port within ${String(CORE_START_MS)} ms.`));
-    }, CORE_START_MS);
-    lines.once('line', (line) => {
-      clearTimeout(timer);
-      resolve(line);
-    });
-    child.once('exit', (code) => {
-      clearTimeout(timer);
-      reject(new Error(`The core ended with code ${String(code)} before its port.`));
-    });
-  });
-  const reported = JSON.parse(first) as { readonly port: number };
-  return {
-    origin: `http://127.0.0.1:${String(reported.port)}`,
-    stop: async () => {
-      lines.close();
-      stdin.end();
-      if (child.exitCode === null) {
-        await new Promise<void>((resolve) => {
-          child.once('exit', () => {
-            resolve();
-          });
-        });
-      }
-    },
-  };
-}
-
-// Presses Tab until the focus reaches the control, as a keyboard user does.
-async function tabTo(page: Page, control: Locator): Promise<void> {
-  for (let presses = 0; presses < 80; presses += 1) {
-    if (await control.evaluate((element) => element === document.activeElement)) {
-      return;
-    }
-    await page.keyboard.press('Tab');
-  }
-  await expect(control).toBeFocused();
-}
-
-// The keyboard reaches a control with Tab and works it with Enter or Space. A radio group moves
-// its choice with the arrow keys, so a choice here focuses its radio and presses Space.
-async function press(page: Page, control: Locator, key = 'Enter'): Promise<void> {
-  await control.focus();
-  await expect(control).toBeFocused();
-  await page.keyboard.press(key);
-}
-
-async function fill(page: Page, field: Locator, text: string): Promise<void> {
-  await field.focus();
-  await expect(field).toBeFocused();
-  await page.keyboard.type(text);
-}
-
-// The focus leaves for the page's body, so the next Tab reaches the skip link, the first
-// control of the page.
-async function startAtTheTop(page: Page): Promise<void> {
-  await page.evaluate(() => {
-    document.body.tabIndex = -1;
-    document.body.focus();
-    document.body.removeAttribute('tabindex');
-  });
-}
-
-async function foundWithTheKeyboard(page: Page): Promise<void> {
-  await page.evaluate(() => {
-    window.location.hash = '#/fundar';
-  });
-  await expect(page.getByRole('heading', { level: 1, name: 'Empieza con PACHA' })).toBeVisible();
-  await expectNoViolation(page);
-
-  await press(page, page.getByRole('radio', { name: 'Una unidad de red' }), 'Space');
-  await expect(page.getByRole('radio', { name: 'Una unidad de red' })).toBeChecked();
-  await press(page, page.getByRole('button', { name: 'Seguir' }));
-
-  await expect(page.getByRole('heading', { name: 'Tu unidad de red' })).toBeFocused();
-  await fill(page, page.getByRole('textbox', { name: 'Usuario' }), 'oficina');
-  await fill(page, page.getByLabel('Contraseña'), 'clave-inventada');
-  await press(page, page.getByRole('button', { name: 'Seguir' }));
-
-  await expect(
-    page.getByRole('heading', { name: 'Elige dónde va la carpeta de la organización' }),
-  ).toBeFocused();
-  await press(page, page.getByRole('radio', { name: /Proyectos/u }), 'Space');
-  await expect(page.getByRole('radio', { name: /Proyectos/u })).toBeChecked();
-  await press(page, page.getByRole('button', { name: 'Usar este lugar' }));
-
-  await expect(page.getByRole('heading', { name: 'Funda tu organización' })).toBeFocused();
-  await fill(page, page.getByRole('textbox', { name: 'Nombre de la organización' }), 'Grupo Nube');
-  await fill(page, page.getByRole('textbox', { name: 'Nombre completo' }), 'Marta Salcedo');
-  await fill(page, page.getByRole('textbox', { name: 'Tu nombre visible' }), 'Marta');
-  await fill(page, page.getByRole('textbox', { name: 'Cómo contactarte' }), 'marta@example.org');
-  await press(page, page.getByRole('button', { name: 'Fundar la organización' }));
-
-  await expect(page.getByRole('heading', { name: 'Tu organización está lista' })).toBeFocused({
-    timeout: FOUNDING_MS,
-  });
-  await press(page, page.getByRole('button', { name: 'Ir al inicio' }));
-}
 
 test('the window learns the founder from the core and acts for her, with the keyboard alone', async ({}, testInfo) => {
   const world = testInfo.outputPath('world');
@@ -176,7 +58,7 @@ test('the window learns the founder from the core and acts for her, with the key
     await relayToCore(application, core.origin, key);
 
     // The core knows nobody on a computer that has founded nothing, so the start screen asks.
-    await expect(page.getByText('Falta saber quién eres')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText('Falta saber quién eres')).toBeVisible({ timeout: CORE_READY_MS });
     await expect(page.getByRole('button', { name: /Lo que PACHA está haciendo/u })).toHaveCount(0);
 
     await foundWithTheKeyboard(page);
@@ -187,7 +69,7 @@ test('the window learns the founder from the core and acts for her, with the key
     // only once the strip shows, because until then the home is still reading and its content may
     // move.
     await expect(page.getByRole('heading', { level: 1, name: 'Hola, Marta' })).toBeVisible({
-      timeout: 30_000,
+      timeout: CORE_READY_MS,
     });
     await expect(
       page.getByRole('list', { name: 'Trabajo por etapa' }).getByText('Lotes abiertos'),

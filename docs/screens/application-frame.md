@@ -46,7 +46,7 @@ The frame calls no operation of the catalog itself. Each screen reaches the core
 | Breadcrumbs, search, person's card | `components/Breadcrumbs.tsx`, `SearchBox.tsx`, `PersonCard.tsx` | «Navegación/Migas» [395:690], «Navegación/Buscar» [368:43778], «Navegación/Persona» [379:78676] | Draw the three parts of the Figma's navigation components. |
 | Client of the local API | `api/local-api.ts`, `api/LocalApiContext.tsx`, `api/fake-local-api.ts`, `shared/api/shell-lists.ts` | none | Calls an operation and gives a result by outcome: done, refused with its status, no core, or not sent. `useListChanges` reads a list again when the core announces it. |
 | Sign-in | `api/sign-in.tsx`, `api/sign-in-fixtures.ts`, `App.tsx` | none | Asks `get_signed_in_person` when PACHA opens and again when a founding ends, through the one function `useRefreshSignIn`. A known person reaches `CurrentPersonProvider`, and `useSignedInPerson` gives her organisation, name, roles and computer key. |
-| Hold | `shell/SignInHold.tsx` | none | Takes the screen's place while the first answer is awaited, «Buscando quién usa PACHA», and while no core answers, «PACHA todavía no responde». Until the core answers, the window asks again two seconds after each failed answer and never cancels a call that still runs, since the core may start after the window (S9 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). |
+| Hold | `shell/SignInHold.tsx` | none | Takes the screen's place while the first answer is awaited, «Buscando quién usa PACHA», while PACHA checks the computer at its opening ([page](background-work-and-notices.md)), and while no core answers, «PACHA todavía no responde». Until the core answers, the window asks again two seconds after each failed answer and never cancels a call that still runs, since the core may start after the window (S9 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). |
 
 The sidebar, the rail and the narrow menu existed before this page; `shell/AppShell.tsx` and `shell/Sidebar.tsx` hold them.
 
@@ -54,9 +54,9 @@ The sidebar, the rail and the narrow menu existed before this page; `shell/AppSh
 
 A screen calls `useScreenBar` with the levels below its own crumb, from the widest to the one on view, and builds that bar with `useMemo`. The route gives the crumbs down to the screen's own, such as «Anotar», so the screen of [take-a-batch.md](take-a-batch.md) adds only «Tomar un lote» and, on «Lote tomado», the batch's code. The bar leaves when the screen goes away, so a screen that hands none keeps the trail of its route. Below 1024 px the bar shows the last crumb alone, as the screen's name.
 
-## The frame has seven states
+## The frame has nine states
 
-The following table lists the states, each shown by a story of `ApplicationFrame.stories.tsx`, `AppShell.stories.tsx` or `SignIn.stories.tsx`:
+The following table lists the states, each shown by a story of `ApplicationFrame.stories.tsx`, `AppShell.stories.tsx`, `SignIn.stories.tsx` or `Opening.stories.tsx`:
 
 | State | What the person sees |
 | --- | --- |
@@ -66,6 +66,8 @@ The following table lists the states, each shown by a story of `ApplicationFrame
 | Home of the person's own work | «Inicio» alone in the breadcrumbs, with no group before it. |
 | No screen yet | The sidebar with its logo only, no top bar and an empty screen, as the window ships before the screen tasks; the window's name is «PACHA». |
 | Waiting for the person | The sidebar and the top bar, and «Buscando quién usa PACHA» in place of the screen. |
+| Checking the computer | The sidebar and the top bar, and «PACHA revisa esta computadora» in place of the screen. |
+| Warning of the opening | An amber band with «Entendido» under the top bar, above the screen or above «PACHA revisa esta computadora». |
 | No core answers | The sidebar and the top bar, and «PACHA todavía no responde» in place of the screen, until the core answers. |
 
 ## Refinements depart from the Figma where it lacks a state or conflicts with a decision

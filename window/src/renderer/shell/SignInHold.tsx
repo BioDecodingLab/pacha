@@ -1,21 +1,24 @@
 /**
  * What the frame shows in place of the screen while it cannot act: the first reading of the
- * person who uses PACHA has not come yet, or no core answers.
+ * person who uses PACHA has not come yet, the checks of the opening still run, or no core
+ * answers.
  *
  * The screens say «Falta saber quién eres» only for a computer with no person. While the window
  * does not know that, the frame says so itself, so a person never reads that line by mistake
- * while the core starts. The Figma draws neither state, so both use the design system's empty
- * state (D-1117).
+ * while the core starts. The Figma draws none of the three states, so all use the design
+ * system's empty state (D-1117).
  */
 
 import type { ReactNode } from 'react';
 
-import { SignInKind, type SignInState } from '../api/sign-in.tsx';
+import { type SignedInPerson, SignInKind, type SignInState } from '../api/sign-in.tsx';
 import { EmptyState } from '../components/EmptyState.tsx';
 import { Glyph } from '../components/icons.tsx';
+import type { Opening } from './opening-checks.ts';
+import { OPENING_TEXTS } from './opening-texts.ts';
 import './sign-in-hold.css';
 
-/** The texts of the two states, in the words that the pill of the background work uses. */
+/** The texts of the sign-in's two states, in the words that the background work's pill uses. */
 export const HOLD = {
   loading: {
     title: 'Buscando quién usa PACHA',
@@ -44,6 +47,24 @@ export function holdFor(state: SignInState): ReactNode {
     case SignInKind.Known:
       return undefined;
   }
+}
+
+/**
+ * Chooses what takes the screen's place while the checks of the opening run.
+ *
+ * @param person - The person whom the window knows, whose screens the checks hold.
+ * @param opening - Where the checks stand.
+ * @returns The wait or the news that no core answers; none for no person or checks that ended.
+ */
+export function holdForOpening(person: SignedInPerson | undefined, opening: Opening): ReactNode {
+  if (person === undefined || opening.kind === 'done') {
+    return undefined;
+  }
+  return opening.kind === 'no-answer' ? (
+    <SignInHold icon="wifi-slash" {...HOLD.unavailable} />
+  ) : (
+    <SignInHold icon="spinner" {...OPENING_TEXTS.checking} />
+  );
 }
 
 interface SignInHoldProps {

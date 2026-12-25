@@ -11,9 +11,13 @@ standard output, as ``serve`` defines them (S9 of D-1061).
 The seam is safe for an installation. Only a core that runs from the source reads the file of
 replaced services that ``PACHA_TEST_SERVICES`` names, and the packed core of an installer ignores
 it (C46 to C48 of D-1075).
+
+A journey that restarts its core sets ``PACHA_JOURNEY_KEYRING`` to a file, because a computer
+keeps its key over a restart and the keyring of memory would forget it.
 """
 
 import datetime as dt
+import json
 import os
 import sys
 from collections.abc import Iterator, Mapping, Sequence
@@ -31,7 +35,7 @@ from pacha.local_api.outside import (
     ReplacedServices,
 )
 from pacha.synchronisation.adapters.network_drives import NETWORK_DRIVES_VARIABLE
-from tests.support.synchronisation import NtpReply, local_notary, ntp_server
+from tests.support.synchronisation import InMemoryKeyring, NtpReply, local_notary, ntp_server
 
 SERVICES_FILE: Final = "services.json"
 """The file of replaced services, which the journey's folder holds."""
@@ -42,12 +46,68 @@ KEYRING_VARIABLE: Final = "PYTHON_KEYRING_BACKEND"
 KEYRING_BACKEND: Final = "tests.support.synchronisation.InMemoryKeyring"
 """The backend that keeps keys in the core's memory and forgets them when the core stops."""
 
+KEYRING_FILE_VARIABLE: Final = "PACHA_JOURNEY_KEYRING"
+"""The variable that names a file for the core's keys, so that they outlive a restart."""
+
+FILE_KEYRING_BACKEND: Final = "tests.support.journey_core.FileKeyring"
+"""The backend that keeps keys in the file that ``KEYRING_FILE_VARIABLE`` names."""
+
 PLACE_NAME: Final = "Proyectos"
 """The folder of the journey's drive that a founder picks as the organisation's place."""
 
 _NOTARIES: Final = ("Invented notary A", "Invented notary B")
 _USAGE_ERROR: Final = 2
 _ARGUMENTS: Final = 2
+
+
+class FileKeyring(InMemoryKeyring):
+    """A test keyring that keeps its passwords in a file, as a computer keeps them over a restart.
+
+    A core that starts again without the computer's key knows nobody (UC-46), and the node's own
+    keyring refuses every key (D-1119).
+
+    The keyring library builds every backend that a process imported, to pick the best one. The
+    class therefore builds without a file, and its rank keeps the library from picking it: only a
+    program that names it gets it.
+    """
+
+    priority = -1.0
+
+    def __init__(self) -> None:
+        """Read the passwords that an earlier core of the journey kept."""
+        super().__init__()
+        named = os.environ.get(KEYRING_FILE_VARIABLE)
+        self._file = None if named is None else Path(named)
+        if self._file is not None and self._file.exists():
+            for service, username, password in json.loads(self._file.read_text(encoding="utf-8")):
+                super().set_password(service, username, password)
+
+    def set_password(self, service: str, username: str, password: str) -> None:
+        """Keep a password in memory and in the file.
+
+        Args:
+            service: The service's name.
+            username: The user name.
+            password: The password.
+        """
+        super().set_password(service, username, password)
+        self._write()
+
+    def delete_password(self, service: str, username: str) -> None:
+        """Forget a password in memory and in the file.
+
+        Args:
+            service: The service's name.
+            username: The user name.
+        """
+        super().delete_password(service, username)
+        self._write()
+
+    def _write(self) -> None:
+        if self._file is None:
+            return
+        kept = [(*name, password) for name, password in self.passwords.items()]
+        self._file.write_text(json.dumps(kept), encoding="utf-8")
 
 
 class _Present:
@@ -148,6 +208,8 @@ def main(arguments: Sequence[str]) -> int:
         return _USAGE_ERROR
     with journey_services(Path(arguments[1])) as environment:
         os.environ.update(environment)
+        if KEYRING_FILE_VARIABLE in os.environ:
+            os.environ[KEYRING_VARIABLE] = FILE_KEYRING_BACKEND
         return start.main()
 
 

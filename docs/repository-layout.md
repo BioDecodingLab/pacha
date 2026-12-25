@@ -399,13 +399,13 @@ From each root, the walk follows the relative imports of scripts, style sheets a
 | Opens stories, such as `import-card.spec.ts` | The screens in the folders of its story files, such as `src/renderer/screens/import-card/`. A screen's stories live in its folder, whether they import the screen or mount it through the table. |
 | Neither | None. |
 
-An import of the table counts as an import of a screen only when the table takes from that file nothing but components that its rows name as `Screen`. Every other import of the table is ordinary, since every frame shows it. `ROUTE_LABEL` of `src/renderer/screens/take-a-batch/texts.ts` names the sidebar's first entry, so a change to that file runs every spec file that loads the table. A change to `Surveys.tsx` runs `surveys.spec.ts`, the four Electron journeys and, because `CampaignsScreen.tsx` imports that file, also `deployments.spec.ts` and `field-register.spec.ts`.
+An import of the table counts as an import of a screen only when the table takes from that file nothing but components that its rows name as `Screen`. Every other import of the table is ordinary, since every frame shows it. `ROUTE_LABEL` of `src/renderer/screens/take-a-batch/texts.ts` names the sidebar's first entry, so a change to that file runs every spec file that loads the table. A change to `Surveys.tsx` runs `surveys.spec.ts`, the five Electron journeys and, because `CampaignsScreen.tsx` imports that file, also `deployments.spec.ts` and `field-register.spec.ts`.
 
 Each changed file then decides as the following table gives:
 
 | Changed file | Journeys that run |
 | --- | --- |
-| Outside `window/` | None. `signed-in-person.spec.ts` and `main-journey.spec.ts` start the core, and the checks of main and of the merge queue run every journey. |
+| Outside `window/` | None. `signed-in-person.spec.ts`, `interrupted-work.spec.ts` and `main-journey.spec.ts` start the core, and the checks of main and of the merge queue run every journey. |
 | Reached by a spec file's walk, or a screenshot baseline of the spec | That spec file. |
 | Unreached under `src/`, `e2e/` or `.storybook/` and still on the disk, such as a unit test | None. |
 | Deleted under `src/`, `e2e/` or `.storybook/`, such as a story file | Every journey, since no walk can read which spec read the file. A deleted unit test or Markdown file runs none. |

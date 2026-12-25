@@ -30,6 +30,7 @@ TABLE_SPECS = frozenset({"e2e/cameras.spec.ts", "e2e/surveys.spec.ts", "e2e/smok
 REPOSITORY_ELECTRON_SPECS = frozenset(
     {
         "e2e/installed-app.spec.ts",
+        "e2e/interrupted-work.spec.ts",
         "e2e/main-journey.spec.ts",
         "e2e/signed-in-person.spec.ts",
         "e2e/smoke.spec.ts",

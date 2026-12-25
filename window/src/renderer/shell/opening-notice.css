@@ -1,0 +1,13 @@
+/* The warning of the opening sits above the screen with the screen's own side margins. It holds
+   a button, so it keeps the values of the notice's «Con acción» (D-1117). */
+.opening-notice {
+  padding: 16px 32px 0;
+}
+
+.opening-notice__line {
+  display: block;
+}
+
+.shell--narrow .opening-notice {
+  padding-inline: 16px;
+}

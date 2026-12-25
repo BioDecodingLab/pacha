@@ -7,6 +7,7 @@
  */
 
 import type { components } from '../../../shared/api/schema.ts';
+import type { BackgroundTask } from '../../../shared/heavy-work.ts';
 import { calendarDayOf } from '../../text/calendar-day.ts';
 import {
   checkpointText,
@@ -26,8 +27,7 @@ import {
   WORK,
 } from './texts.ts';
 
-/** One task of the list, as the core gives it (UC-50 main.2). */
-export type BackgroundTask = components['schemas']['BackgroundTask'];
+export type { BackgroundTask };
 
 type TaskState = components['schemas']['TaskState'];
 
@@ -415,26 +415,4 @@ export function pillOf(tasks: readonly BackgroundTask[]): PillSummary {
     text += ` · ${(running.length - 1).toString()} más`;
   }
   return { text, working: true };
-}
-
-// The long runs that hold the processor or the graphics card (HeavyTaskKind of the contract).
-const HEAVY_KINDS: ReadonlySet<BackgroundTask['kind']> = new Set([
-  'Training',
-  'Evaluation',
-  'Inference',
-]);
-
-/**
- * Tells whether heavy work runs, during which PACHA keeps the computer awake (S8 of D-1061).
- *
- * @param tasks - The whole list.
- * @returns True while a training, an evaluation or an inference runs or stops.
- */
-export function heavyWorkRuns(tasks: readonly BackgroundTask[]): boolean {
-  return tasks.some(
-    (task) =>
-      HEAVY_KINDS.has(task.kind) &&
-      (task.state === 'Running' || task.state === 'Stopping') &&
-      !task.waits_for_other_person,
-  );
 }
