@@ -6,6 +6,7 @@
 
 import type { components } from '../../../shared/api/schema.ts';
 import { CalendarDay, calendarDayOf } from '../../text/calendar-day.ts';
+import { escalationNotice } from '../escalation/escalation-view.ts';
 import { NOTICES, storeFindingText, type StoreFinding } from './texts.ts';
 
 type Notice = components['schemas']['Notice'];
@@ -124,8 +125,9 @@ export function readStoreFinding(text: string | null): StoreFinding | null {
 /**
  * Gives the words that a notice's row shows.
  *
- * A notice of the check of the cloud store is worded in Spanish from its keys. Any other notice
- * shows the text the core gave it, and a notice without text shows «Aviso de PACHA».
+ * A notice of the check of the cloud store is worded in Spanish from its keys. A notice that an
+ * escalation raises is worded by `escalationNotice`. Any other notice shows the text the core
+ * gave it, and a notice without text shows «Aviso de PACHA».
  *
  * @param notice - The notice.
  * @returns The title of its row.
@@ -138,5 +140,5 @@ export function noticeTitle(notice: Notice): string {
       return words;
     }
   }
-  return notice.text ?? NOTICES.untitled;
+  return escalationNotice(notice) ?? notice.text ?? NOTICES.untitled;
 }

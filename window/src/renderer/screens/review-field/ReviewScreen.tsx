@@ -22,6 +22,7 @@ import { PageHeader } from '../../components/PageHeader.tsx';
 import { TakeABatch, type TakeABatchProps } from '../take-a-batch/TakeABatch.tsx';
 import { HandBackDialog } from '../hand-back/HandBackDialog.tsx';
 import { ReviewDoubtfulField, type ReviewHandBack } from './ReviewDoubtfulField.tsx';
+import { Reviewer } from './ReviewPanel.tsx';
 import { ROUTE_TEXTS } from './review-texts.ts';
 
 /** What the row takes besides the core: the waits of the take, which tests give 0. */
@@ -115,6 +116,8 @@ function Row({
           key={view.visit}
           member={person.person}
           assignment={view.assignment}
+          // A person who holds both roles escalates, because only the expert role allows it.
+          reviewer={mayChoose ? Reviewer.Expert : Reviewer.Specialist}
           takeFocus={view.visit > 0}
           onNoFieldWaits={
             mayChoose

@@ -23,10 +23,18 @@ export interface FieldFacts {
   readonly names: Names;
 }
 
+// The local API's status for an act that the person's roles do not allow (D-190).
+const ROLE_REFUSED = 403;
+
+// A read that ended: the field, or the words of the refusal of her role.
+type FieldAnswer = { readonly facts: FieldFacts } | { readonly refusal: string };
+
 /** The state of the read and the way to ask again. */
 export interface FieldRead {
   /** The state of the latest read. */
   readonly read: Loaded<FieldFacts>;
+  /** Whether the core refused her role the field, until the core admits that role (D-190). */
+  readonly roleRefused: boolean;
   /** Reads the field again. */
   readonly retry: () => void;
 }
@@ -41,23 +49,37 @@ export interface FieldRead {
 export function useFieldInfo(member: string, field: string): FieldRead {
   const api = useLocalApi();
   const [attempt, setAttempt] = useState(0);
-  const read = useLoaded<FieldFacts>(
+  const answer = useLoaded<FieldAnswer>(
     async () => {
       const result = await api.call('/annotation/get_observation_field', { member, field });
       if (result.outcome !== CallOutcome.Done) {
-        return { kind: 'failed', message: `${FAILURE_TEXTS.fieldReadFailed} ${failure(result)}` };
+        const message = `${FAILURE_TEXTS.fieldReadFailed} ${failure(result)}`;
+        return result.outcome === CallOutcome.Refused && result.refusal.status === ROLE_REFUSED
+          ? { kind: 'ready', value: { refusal: message } }
+          : { kind: 'failed', message };
       }
       return {
         kind: 'ready',
-        value: { info: fieldInfoOf(result.answer), names: namesOf(result.answer) },
+        value: { facts: { info: fieldInfoOf(result.answer), names: namesOf(result.answer) } },
       };
     },
     `${member}/${field}/${String(attempt)}`,
   );
   return {
-    read,
+    read: shownRead(answer),
+    roleRefused: answer.kind === 'ready' && 'refusal' in answer.value,
     retry: () => {
       setAttempt((count) => count + 1);
     },
   };
+}
+
+// A refused role reads as a failure to every reader of the field, with its words.
+function shownRead(answer: Loaded<FieldAnswer>): Loaded<FieldFacts> {
+  if (answer.kind !== 'ready') {
+    return answer;
+  }
+  return 'facts' in answer.value
+    ? { kind: 'ready', value: answer.value.facts }
+    : { kind: 'failed', message: answer.value.refusal };
 }

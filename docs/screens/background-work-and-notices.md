@@ -116,6 +116,8 @@ The dialog opens over «Avisos» when its first lists hold an unread card or a f
 
 «Entendido» on a card of a file that does not count keeps a mark on this computer, as a read mark stays there ([D-992](../decisions.md#phase-2-requirements-september-to-november-2026)). The list still shows the file.
 
+The notices of an escalation take the words of [Escalate a field](escalate-a-field.md#words-of-the-notices).
+
 ## Refinements of the Figma, with their reasons
 
 The table covers the frames 51:2836, 368:43782, 368:43793, 128:13338 and the cases V1 to V5, E1 and E2 of 398:88275. Case V3 is the frame «UC-50 V3 · PACHA arranca tras un corte de luz» [942:153877], and the warning of an unlocked disk also follows the frame of UC-44 V7 [960:184207]. The table also covers the coordinator's frames 959:168482, 754:103866, 959:169292, 959:170507, 959:173342 and 959:175746. The following points depart from these frames, for the Figma to be reconciled at the end ([D-1117](../decisions.md#how-the-coding-runs)):
