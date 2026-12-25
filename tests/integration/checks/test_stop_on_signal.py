@@ -20,6 +20,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.support.default_signals import with_default_signals
+
 # The node runs check.sh on Linux, and Windows's signal module lacks SIGHUP and SIGKILL
 # (D-1119). mypy, which checks the code as Windows too, follows only a test of sys.platform, so
 # this assertion tells it the module's systems. conftest.py keeps pytest on Windows from
@@ -40,16 +42,6 @@ stop_on_signal
 wait
 echo "the run ended without a signal"
 """
-# Bash cannot trap a signal that was ignored when it started, and a pytest session started in
-# the background of a non-interactive shell hands its children INT ignored, as nohup does HUP.
-# This small program puts INT, TERM and HUP back to their defaults and then becomes the run's
-# bash, so each test gives the same verdict wherever pytest runs (D-1119).
-DEFAULT_SIGNALS = (
-    "import os, signal, sys\n"
-    "for stop in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):\n"
-    "    signal.signal(stop, signal.SIG_DFL)\n"
-    "os.execv(sys.argv[1], sys.argv[1:])\n"
-)
 # Each wait below polls a condition and gives up after this many seconds (D-1119).
 DEADLINE_SECONDS = 20.0
 
@@ -129,15 +121,7 @@ def _start(folder: Path, *, leads_its_group: bool) -> Iterator[Run]:
     with (
         log.open("wb") as output,
         subprocess.Popen(  # noqa: S603 -- the test runs its own script with bash.
-            [
-                sys.executable,
-                "-c",
-                DEFAULT_SIGNALS,
-                BASH,
-                str(script),
-                str(STOP_LIBRARY),
-                str(folder),
-            ],
+            with_default_signals([BASH, str(script), str(STOP_LIBRARY), str(folder)]),
             stdout=output,
             stderr=subprocess.STDOUT,
             start_new_session=leads_its_group,
