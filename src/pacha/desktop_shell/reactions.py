@@ -55,16 +55,6 @@ class GiveBackBody(Reading):
     reason: str
 
 
-class ExclusionBody(Reading):
-    """The key of a Discard that tells an exclusion of a person's answers from the other five.
-
-    Six commands write a Discard, and only ``exclude_person_answers`` has a row for the shell
-    (UC-36 V12.4).
-    """
-
-    act: Literal["exclude_person_answers"]
-
-
 class ComputerAddedBody(Reading):
     """The keys of a ComputerKeyRegistration that the coordinators' notice names.
 
@@ -404,7 +394,7 @@ class SettledEscalationNotice:
         """List the notices of each escalation that the record completed, once.
 
         Args:
-            record: A record that changes a field's state, or an escalation.
+            record: A record that changes a field's state, an escalation or a replacement.
             arrival: The record's arrival key, or None while the record waits.
         """
         if arrival is None or not counted(record, arrival):
@@ -482,24 +472,23 @@ class LateAnswerNotice(_FieldsReopened):
         self.tell_coordinators(record, arrival, self.tell_authors(record, arrival))
 
 
-class AnswersExcludedNotice(_FieldsReopened):
-    """Tells the authors of the answers on each reopened field, and the coordinators (UC-36 V12.4).
+class AnswersDiscardedNotice(_FieldsReopened):
+    """Tells of the fields that a coordinator's discard of answers took out of Final (D-943).
 
-    A coordinator who removes an expert's role may exclude the answers that the expert gave in it.
-    Each field that leaves Final goes back for the answers it still needs, and the authors of the
-    answers on it check them again (D-943).
+    A coordinator discards answers when she cancels or reassigns an assignment, cancels a batch,
+    explains a count or removes an expert's role (UC-06 V6.2, UC-07 V1.2, V2.2 and V5.2,
+    UC-36 V12.4). Each field that leaves Final goes back for the answers it still needs, and the
+    authors of the other answers on it check them again.
     """
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
         """List a notice for each author of an answer on a reopened field, and for each coordinator.
 
         Args:
-            record: A Discard record; only that of ``exclude_person_answers`` counts.
+            record: A Discard record, whichever command wrote it.
             arrival: The record's arrival key, or None while the record waits.
         """
         if arrival is None or not counted(record, arrival):
-            return
-        if read_body(ExclusionBody, record) is None:
             return
         self.tell_coordinators(record, arrival, self.tell_authors(record, arrival))
 
@@ -928,7 +917,8 @@ REACTIONS: Final[Mapping[str, tuple[ReactionMaker, ...]]] = MappingProxyType(
     {
         "Answer": (LateAnswerNotice, SettledEscalationNotice),
         "Cancellation": (CancellationNotice,),
-        "Reassignment": (ReassignmentNotice,),
+        # A replacement issues an escalation, which may have nothing left to answer (UC-19 E7.1).
+        "Reassignment": (ReassignmentNotice, SettledEscalationNotice),
         "HandBack": (TimeLimitNotice,),
         "RoleGrant": (RoleRemovedNotice,),
         # Each record that can change a field's state may complete an escalation (UC-19 E7.1).
@@ -941,7 +931,7 @@ REACTIONS: Final[Mapping[str, tuple[ReactionMaker, ...]]] = MappingProxyType(
         "Species": (SettledEscalationNotice,),
         "TaxonomicGroup": (SettledEscalationNotice,),
         "GiveBack": (GiveBackNotice, SettledEscalationNotice),
-        "Discard": (AnswersExcludedNotice, SettledEscalationNotice),
+        "Discard": (AnswersDiscardedNotice, SettledEscalationNotice),
         "Merge": (MergeUndoneNotice, SettledEscalationNotice),
         "Calibration": (CalibrationAcceptedNotice, SettledEscalationNotice),
         "CalibrationPrepared": (CalibrationAwaitsNotice,),

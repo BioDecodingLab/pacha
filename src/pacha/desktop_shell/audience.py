@@ -12,61 +12,23 @@ record, and a view answers as of that key, never as of today. The same record th
 notices on every computer and in every replay (D-1091).
 """
 
-from dataclasses import dataclass
 from typing import Protocol
 
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BackupPlaceId,
-    FieldOfASequenceId,
     MediaId,
     PersonId,
     RecordId,
 )
-from pacha.shared_kernel.values import ArrivalKey
-
-
-@dataclass(frozen=True, slots=True)
-class ReopenedField:
-    """A field of a sequence that stopped being Final, with the people whose answers it holds.
-
-    Attributes:
-        field: The field.
-        authors: The authors of the answers on the field, who check them again (D-943).
-    """
-
-    field: FieldOfASequenceId
-    authors: frozenset[PersonId]
-
-
-@dataclass(frozen=True)
-class ClosedAssignment:
-    """An assignment that a record closed, with the people to tell (UC-16 E8, UC-19 E7, E10).
-
-    Attributes:
-        assignment: The closed assignment.
-        holder: The person who held it.
-        escalating_expert: The expert who escalated its fields, or None for a review batch.
-        fields: The escalated fields that it still held, none for a review batch.
-        successor: The assignment that replaced it, or None.
-        successor_holder: The person whom that assignment names, or None.
-        successor_fields: The escalated fields that the successor holds, none for a review batch.
-    """
-
-    assignment: AssignmentId
-    holder: PersonId
-    escalating_expert: PersonId | None = None
-    fields: tuple[FieldOfASequenceId, ...] = ()
-    successor: AssignmentId | None = None
-    successor_holder: PersonId | None = None
-    successor_fields: tuple[FieldOfASequenceId, ...] = ()
+from pacha.shared_kernel.values import ArrivalKey, ClosedAssignment, ReopenedField
 
 
 class NoticeAudience(Protocol):
     """What the other modules tell the shell about who a notice goes to.
 
-    Annotation, Synchronisation and membership, Media and the Field register hold these facts in
-    their own files and offer them through read-only views (D-1038, D-1057). A reaction asks the
+    Annotation, Synchronisation and membership, and Media hold these facts in their own files and
+    offer them through read-only views (D-1038, D-1057). A reaction asks the
     port while it handles a record, inside the subscriber's transaction. A question that depends on
     the moment takes the record's arrival key, and the view answers as of that key, so a replay
     that hands the record again gets the same answer (C52 of D-1079, D-1091). The caller keeps the
@@ -115,7 +77,7 @@ class NoticeAudience(Protocol):
 
         Args:
             as_of: The arrival key of a record that changes a field's state, or of an escalation
-                that arrived after its fields were settled.
+                or a replacement that arrived after its fields were settled.
 
         Returns:
             Each escalation that became Complete at that arrival (UC-19 E7.1).
@@ -130,8 +92,8 @@ class NoticeAudience(Protocol):
                 record.
 
         Returns:
-            Each field that left Final through it, with the authors of the answers it held at that
-            arrival; empty while Annotation has not derived the fields yet.
+            Each field that left Final through it, with the authors of the answers that counted at
+            that arrival; empty while Annotation has not derived the fields yet.
         """
 
     def medium_name(self, media: MediaId, as_of: ArrivalKey) -> str | None:
@@ -158,48 +120,48 @@ class NoticeAudience(Protocol):
 
 
 class NobodyKnown:
-    """Stands in until PACHA's start composes the port from the views: it names no one.
+    """Stands in for a shell that is made without an audience, such as a test's: it names no one.
 
-    The subscriber of the shell is built from the shell's file alone, as the wiring of the local
-    API builds every module's subscriber. Until that wiring hands over the real audience, each
-    reaction finds nobody to tell and lists nothing. The notice that tells an author her act was
-    refused needs no audience, so it still reaches her.
+    PACHA's start hands the shell the audience that reads the other modules' views
+    (pacha.local_api.notice_audience). Without it, each reaction finds nobody to tell and lists
+    nothing. The notice that tells an author her act was refused needs no audience, so it still
+    reaches her.
     """
 
     def coordinators(self, as_of: ArrivalKey) -> frozenset[PersonId]:
         """Name no one."""
-        del as_of  # No view answers yet.
+        del as_of  # No view answers.
         return frozenset()
 
     # pylint: disable-next=useless-return  # The protocol answers None, and mypy wants the return.
     def escalating_expert(self, escalation: AssignmentId) -> PersonId | None:
         """Know no escalation."""
-        del escalation  # No view answers yet.
+        del escalation  # No view answers.
         return None
 
     # pylint: disable-next=useless-return  # The protocol answers None, and mypy wants the return.
     def closed_by(self, record: RecordId) -> ClosedAssignment | None:
         """Know no closing."""
-        del record  # No view answers yet.
+        del record  # No view answers.
         return None
 
     def settled_escalations(self, as_of: ArrivalKey) -> tuple[ClosedAssignment, ...]:
         """Know no settled escalation."""
-        del as_of  # No view answers yet.
+        del as_of  # No view answers.
         return ()
 
     def reopened_fields(self, as_of: ArrivalKey) -> tuple[ReopenedField, ...]:
         """Know no reopened field."""
-        del as_of  # No view answers yet.
+        del as_of  # No view answers.
         return ()
 
     # pylint: disable-next=useless-return  # The protocol answers None, and mypy wants the return.
     def medium_name(self, media: MediaId, as_of: ArrivalKey) -> str | None:
         """Know no medium."""
-        del media, as_of  # No view answers yet.
+        del media, as_of  # No view answers.
         return None
 
     def deployments_without_verified_copy(self, place: BackupPlaceId, as_of: ArrivalKey) -> int:
         """Know no deployment."""
-        del place, as_of  # No view answers yet.
+        del place, as_of  # No view answers.
         return 0

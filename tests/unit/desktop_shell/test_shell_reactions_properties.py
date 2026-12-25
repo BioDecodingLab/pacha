@@ -14,9 +14,9 @@ from pathlib import Path
 from hypothesis import given
 from hypothesis import strategies as st
 
-from pacha.desktop_shell.audience import ReopenedField
 from pacha.desktop_shell.subscriber import DesktopShellSubscriber
 from pacha.shared_kernel.records import Record
+from pacha.shared_kernel.values import ReopenedField
 from tests.support.bus import History, Waiting, arrival
 from tests.support.desktop_shell import ShellSetup, shell_in
 from tests.support.notice_audience import (

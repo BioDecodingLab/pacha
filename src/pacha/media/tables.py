@@ -181,6 +181,14 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "lost_backup_place" (\n'
+            '  "record" TEXT NOT NULL PRIMARY KEY, -- RecordId: the record of the loss\n'
+            '  "backup_place" TEXT NOT NULL, -- BackupPlaceId: the place lost\n'
+            "  -- int: deployments left without a verified copy\n"
+            '  "deployments_left" INTEGER NOT NULL\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "media" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the Media\n'
             '  "kind" TEXT NOT NULL, -- MediaKind\n'
@@ -206,6 +214,15 @@ TABLES: Final = Tables(
             "  -- int: the bytes free above the floor\n"
             '  "room_free_above_floor" INTEGER NOT NULL,\n'
             '  PRIMARY KEY ("person", "batch")\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "medium_in_repair" (\n'
+            "  -- RecordId: the record that sent the medium to repair\n"
+            '  "record" TEXT NOT NULL PRIMARY KEY,\n'
+            '  "medium" TEXT NOT NULL, -- MediaId\n'
+            "  -- str: its sequence's code, such as ST07_R2-0133\n"
+            '  "sequence_code" TEXT NOT NULL\n'
             ") STRICT"
         ),
         (
@@ -583,6 +600,19 @@ class HeldSequenceRow(peewee.Model):
         table_name = "held_sequence"
 
 
+class LostBackupPlaceRow(peewee.Model):
+    """One row of the table lost_backup_place, which keeps one place recorded lost (UC-15 V6.2)."""
+
+    record = peewee.TextField(primary_key=True)
+    backup_place = peewee.TextField()
+    deployments_left = peewee.IntegerField()
+
+    class Meta:
+        """The table that the model maps."""
+
+        table_name = "lost_backup_place"
+
+
 class MediaRow(peewee.Model):
     """One row of the table media, which keeps one Media."""
 
@@ -617,6 +647,19 @@ class MediaShortfallRow(peewee.Model):
 
         table_name = "media_shortfall"
         primary_key = peewee.CompositeKey("person", "batch")
+
+
+class MediumInRepairRow(peewee.Model):
+    """One row of the table medium_in_repair, which keeps one medium sent to repair (UC-02 E1.2)."""
+
+    record = peewee.TextField(primary_key=True)
+    medium = peewee.TextField()
+    sequence_code = peewee.TextField()
+
+    class Meta:
+        """The table that the model maps."""
+
+        table_name = "medium_in_repair"
 
 
 class PhotoTransferRow(peewee.Model):
@@ -791,8 +834,10 @@ ROWS: Final[tuple[type[peewee.Model], ...]] = (
     FreeingFileRow,
     FreeingRunRow,
     HeldSequenceRow,
+    LostBackupPlaceRow,
     MediaRow,
     MediaShortfallRow,
+    MediumInRepairRow,
     PhotoTransferRow,
     RestoreFailureRow,
     RestoreRunRow,

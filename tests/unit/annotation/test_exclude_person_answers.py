@@ -5,7 +5,6 @@ them have their own tests), excludes one person's answers in one role, and asser
 or the rows (UC-36 V12.3, D-914, D-943).
 """
 
-import json
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
@@ -15,7 +14,6 @@ import pytest
 
 from pacha.annotation.batch_acts import ActId, ActMark, BatchAct
 from pacha.annotation.batch_records import EXCLUDE_PERSON_ANSWERS, ROLE_REMOVED_REASON
-from pacha.desktop_shell.reactions import ExclusionBody
 from pacha.shared_kernel.enumerations import NotCountedReason, Role
 from pacha.shared_kernel.errors import InvalidInputError
 from pacha.shared_kernel.identifiers import BatchId, PersonId
@@ -58,12 +56,11 @@ def test_the_record_names_each_counted_answer_of_that_person_in_that_role(
     assert record.body["reason"] == ROLE_REMOVED_REASON == "role removed"
 
 
-def test_the_record_carries_the_act_that_the_shell_reads(answers: Exclusions) -> None:
-    """The Desktop shell tells this discard from the five others by the word of the act."""
+def test_the_record_names_its_act(answers: Exclusions) -> None:
+    """The word of the act tells this discard from the five others."""
     record = _exclude(answers)
 
-    assert record.body["act"] == EXCLUDE_PERSON_ANSWERS
-    assert ExclusionBody.model_validate_json(json.dumps(record.body)).act == EXCLUDE_PERSON_ANSWERS
+    assert record.body["act"] == EXCLUDE_PERSON_ANSWERS == "exclude_person_answers"
 
 
 def test_the_answers_stop_counting_and_stay_in_the_history(answers: Exclusions) -> None:

@@ -23,21 +23,9 @@ from pacha.shared_kernel.identifiers import ComputerKeyId
 from pacha.synchronisation.ports import SecretStoreError
 from tests.support.annotation import KEY
 from tests.support.clock import FakeClock
+from tests.support.signed_in_core import SilentKeys
 
 _OLDER_KEY: Final = ComputerKeyId("b" * 64)
-
-
-class _SilentKeys:
-    """A secure store that refuses every reading of the key."""
-
-    def key(self) -> ComputerKeyId | None:
-        """Refuse, as a locked keyring does.
-
-        Raises:
-            SecretStoreError: Always.
-        """
-        message = "the test's secure store does not answer"
-        raise SecretStoreError(message)
 
 
 @pytest.mark.parametrize(
@@ -51,7 +39,7 @@ class _SilentKeys:
 def test_a_silent_secure_store_keeps_the_last_key_or_leaves_the_key_unread(
     last: KeyRead, expected: KeyRead
 ) -> None:
-    assert key_in_force(_SilentKeys(), last) == expected
+    assert key_in_force(SilentKeys(), last) == expected
 
 
 def test_a_secure_store_that_answers_gives_its_key_whatever_the_last_reading_gave() -> None:

@@ -8,19 +8,27 @@ since no builder may import ``core.py``, which imports them all.
 """
 
 import datetime as dt
-from collections.abc import Callable, Mapping
+import functools
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
+from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Final
 
 from pacha.desktop_shell.domain import OutsideFacts
+from pacha.desktop_shell.runs import RunParts
 from pacha.desktop_shell.service import DesktopShell
+from pacha.desktop_shell.subscriber import DesktopShellSubscriber
 from pacha.local_api.composed_module import ComposedModule
+from pacha.local_api.notice_audience import open_audience
 from pacha.local_api.pending_work import PendingWorkOfOwners
 from pacha.local_api.shell_disk_lock import ShellDiskLock
 from pacha.local_api.stand_ins import SearchNotBuilt, not_built
 from pacha.shared_kernel.enumerations import RestartReason, TaskKind
+from pacha.shared_kernel.files import Module, OwnFile
 from pacha.shared_kernel.identifiers import PersonId, TaskId
-from pacha.shared_kernel.views import PeopleView
+from pacha.shared_kernel.services import KeyMemory
+from pacha.shared_kernel.views import OwnerFile, PeopleView, RefusedActView
 from pacha.synchronisation.adapters.disk_lock import OsDiskLock
 
 if TYPE_CHECKING:
@@ -121,6 +129,34 @@ class ViewReadings:
         """
         del evaluation  # No view reads the runs.
         not_built("the finished runs of an evaluation")
+
+
+@contextmanager
+def shell_subscriber(
+    folder: Path, people: PeopleView, keys: KeyMemory
+) -> Iterator[Callable[[OwnFile], DesktopShellSubscriber]]:
+    """Give the maker of the shell's subscriber, which asks the other modules' views.
+
+    The subscriber hears whom each notice goes to, which refused acts a coordinator may count
+    (UC-10 E9.1) and which records this computer made. The training pack has no source until task
+    REL-PACK, so a run that needs the pack lists no download (D-1096).
+
+    Args:
+        folder: PACHA's data folder, whose modules' files exist.
+        people: The view of Synchronisation and membership's people.
+        keys: The outbox, which remembers each key that this computer made a record under.
+
+    Yields:
+        The maker, which takes the shell's own file, as the core makes every subscriber. The
+        subscriber asks its questions until the block ends.
+    """
+    with open_audience(folder, people) as audience:
+        yield functools.partial(
+            DesktopShellSubscriber,
+            audience=audience,
+            runs=RunParts(this_computer=keys),
+            kept=RefusedActView(OwnerFile.of(folder, Module.SYNCHRONISATION)),
+        )
 
 
 def desktop_shell_wiring(parts: ComposedModule) -> DesktopShell:

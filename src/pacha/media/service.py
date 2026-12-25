@@ -2161,7 +2161,7 @@ class MediaService:
         del coordinator
         place = self._existing_place(backup_place)
         with self._own.bound():
-            placed = backup_rows.find_placed_media(place)
+            placed = backup_rows.find_placed_media(place.id)
             leftover = self._places_not_yet_cleaned().get(place.id)
         cards, deployments = left_without_copy(placed)
         archived = (self._ports.visits.find_deployment(deployment) for deployment in deployments)

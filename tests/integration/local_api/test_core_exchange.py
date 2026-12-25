@@ -27,7 +27,6 @@ import keyring
 import pytest
 from fastapi.testclient import TestClient
 
-from pacha.desktop_shell.audience import NobodyKnown
 from pacha.local_api.app import create_app
 from pacha.local_api.changes import ChangeFeed
 from pacha.local_api.core import Core, CoreThread, KernelPorts
@@ -282,10 +281,7 @@ def test_the_core_tells_the_coordinators_of_an_act_that_arrived_after_its_author
     control: RcloneControl, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     with _founded(control, tmp_path, monkeypatch) as founded:
-        world, coordinator = founded.world, PersonId(UUID(founded.founder))
-        # No module names the coordinators to the shell of the running core until task
-        # D-AUDIENCE (#435), so the test names the founder in its place.
-        monkeypatch.setattr(NobodyKnown, "coordinators", lambda _self, _as_of: {coordinator})
+        world = founded.world
         founded.synchronise()
         bruno = founded.other("bruno")
         founded.sign_up(bruno)

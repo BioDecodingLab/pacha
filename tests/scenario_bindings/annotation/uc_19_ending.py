@@ -2,24 +2,23 @@
 
 The expert escalates a field of her review batch through ``escalate_fields``. PACHA hands the
 assignment back when its limit passes, and a coordinator replaces the specialist or cancels the
-assignment. The shell's audience is a fake, which each When step tells what Annotation would say,
-and the Then steps read the outcome through ``get_escalation_outcome`` and ``list_notices``.
+assignment. The shell reads whom to tell from Annotation's file, as PACHA does, and the Then steps
+read the outcome through ``get_escalation_outcome`` and ``list_notices``.
 """
 
 import datetime as dt
 import re
 from typing import TYPE_CHECKING, ClassVar, Final
 
-from pacha.desktop_shell.audience import ClosedAssignment
 from pacha.shared_kernel.dtos import Doubt, EscalatedField
 from pacha.shared_kernel.enumerations import HandBackReason, NoticeKind, Role, WaitsFor
 from pacha.shared_kernel.identifiers import AssignmentId, FieldOfASequenceId, PersonId
-from pacha.shared_kernel.records import Record
 from tests.scenario_bindings.annotation.step_tables import Acts, Checks, TabledSteps
 from tests.support.answers import START
 from tests.support.consensus import queue_as_disagreeing
 
 if TYPE_CHECKING:
+    from pacha.shared_kernel.records import Record
     from tests.scenario_bindings.annotation.uc_19 import EscalationWorld
 
 _LIMIT_DAYS: Final = 5
@@ -75,22 +74,10 @@ class EndingSteps(TabledSteps):
         (escalation,) = [each for each in records if each.type == "Escalation"]
         self._field = field
         self._host.escalations["Wanda"] = AssignmentId(escalation.identifier)
-        self._host.shell.issued_by(self._host.escalations["Wanda"], henrik)
         world.arrive(*records)
 
-    def _closed(self, record: Record, successor_holder: PersonId | None = None) -> None:
-        # The fake audience says what Annotation's view would: whom the record closed, and the
-        # escalation that replaced it.
-        successor = None if successor_holder is None else AssignmentId(record.identifier)
-        self._host.shell.audience.closed[record.identifier] = ClosedAssignment(
-            self._old,
-            self._host.people["Wanda"],
-            self._host.people["Henrik"],
-            fields=() if successor else (self._row,),
-            successor=successor,
-            successor_holder=successor_holder,
-            successor_fields=(self._row,) if successor else (),
-        )
+    def _land_closing(self) -> None:
+        (record,) = self._host.world.outbox.appended[-1]
         self._record = record
         world = self._host.world
         # A record arrives after the trusted time, so that a time limit reads its stamp as the
@@ -127,8 +114,7 @@ class EndingSteps(TabledSteps):
         world.people.keys[world.key] = self._named("Nadia", Role.COORDINATOR)
         world.clock.advance(dt.timedelta(days=_LIMIT_DAYS, seconds=1))
         world.service.hand_back_overdue_assignments(world.clock.now())
-        (record,) = world.outbox.appended[-1]
-        self._closed(record)
+        self._land_closing()
 
     def _replaces(self) -> None:
         world = self._host.world
@@ -137,16 +123,14 @@ class EndingSteps(TabledSteps):
         world.service.reassign_assignment(
             self._named("Nadia", Role.COORDINATOR), self._old, greta, "Wanda is away", set()
         )
-        (record,) = world.outbox.appended[-1]
-        self._closed(record, successor_holder=greta)
+        self._land_closing()
 
     def _cancels(self) -> None:
         world = self._host.world
         world.service.cancel_assignment(
             self._named("Nadia", Role.COORDINATOR), self._old, "Wanda is away", set()
         )
-        (record,) = world.outbox.appended[-1]
-        self._closed(record)
+        self._land_closing()
 
     # -- Then -----------------------------------------------------------------------------------
 

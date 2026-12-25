@@ -2,7 +2,7 @@
 
 Greta replaces Olga with Hanna after 20 answers, Hanna escalates the guan's species, the 22nd
 field of the batch, and PACHA hands the escalation back when Freya's limit passes. The Desktop
-shell stands beside the world, and its fake audience says what Annotation's view would say. The
+shell stands beside the world and reads whom to tell from Annotation's file, as PACHA does. The
 last step removes the clip from Freya's computer, which waits for Media.
 """
 
@@ -13,11 +13,10 @@ from typing import TYPE_CHECKING, Final
 import pytest
 
 from pacha.annotation.errors import AssignmentNoLongerOpen
-from pacha.desktop_shell.audience import ClosedAssignment
 from pacha.shared_kernel.dtos import Doubt, Notice
 from pacha.shared_kernel.enumerations import NoticeKind, Role
 from pacha.shared_kernel.files import Module
-from pacha.shared_kernel.identifiers import AssignmentId, FieldOfASequenceId, PersonId
+from pacha.shared_kernel.identifiers import FieldOfASequenceId, PersonId
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.views import AssignmentView, OwnerFile
 from tests.acceptance.steps.scenario import PENDING
@@ -50,7 +49,6 @@ class ReassignedSteps(TabledSteps):  # pylint: disable=too-many-instance-attribu
         self._world = world
         self._shell: ShellBeside | None = None
         self._people: dict[str, PersonId] = {}
-        self._escalation: AssignmentId | None = None
 
     # -- Shortcuts ------------------------------------------------------------------------------
 
@@ -95,29 +93,14 @@ class ReassignedSteps(TabledSteps):  # pylint: disable=too-many-instance-attribu
         greta = scene.another_expert(Role.COORDINATOR)
         hanna = self._people["Hanna"] = scene.another_expert(Role.EXPERT)
         world.service.reassign_assignment(greta, scene.assignment, hanna, _REASON, set())
-        records = tuple(world.outbox.appended[-1])
-        (closing,) = [each for each in records if each.type == "Reassignment"]
-        (taken,) = [each for each in records if each.type == "BatchAssignment"]
-        assert self._shell is not None
-        self._shell.audience.closed[closing.identifier] = ClosedAssignment(
-            scene.assignment,
-            olga,
-            successor=AssignmentId(taken.identifier),
-            successor_holder=hanna,
-        )
-        self._land(records)
+        self._land(tuple(world.outbox.appended[-1]))
 
     def _escalated(self) -> None:
         world, hanna = self._world.world, self._people["Hanna"]
         freya = self._people["Freya"] = self._world.queue_now.scene.another_expert(Role.SPECIALIST)
         world.time_limits.days[freya] = _LIMIT_DAYS
         world.service.escalate_fields(hanna, {self._guan}, Doubt(reason=None, text=None), freya)
-        records = tuple(world.outbox.appended[-1])
-        (escalation,) = [each for each in records if each.type == "Escalation"]
-        self._escalation = AssignmentId(escalation.identifier)
-        assert self._shell is not None
-        self._shell.issued_by(self._escalation, hanna)
-        self._land(records)
+        self._land(tuple(world.outbox.appended[-1]))
 
     def _opens_pacha(self) -> None:
         # Her computer holds every record that has arrived, so opening PACHA writes nothing.
@@ -128,16 +111,7 @@ class ReassignedSteps(TabledSteps):  # pylint: disable=too-many-instance-attribu
         world.people.keys[world.key] = scene.another_expert(Role.COORDINATOR)
         world.clock.advance(dt.timedelta(days=_LIMIT_DAYS, seconds=1))
         world.service.hand_back_overdue_assignments(world.clock.now())
-        (record,) = world.outbox.appended[-1]
-        assert self._shell is not None
-        assert self._escalation is not None
-        self._shell.audience.closed[record.identifier] = ClosedAssignment(
-            self._escalation,
-            self._people["Freya"],
-            self._people["Hanna"],
-            fields=(self._guan,),
-        )
-        self._land((record,))
+        self._land(tuple(world.outbox.appended[-1]))
 
     # -- Then -----------------------------------------------------------------------------------
 

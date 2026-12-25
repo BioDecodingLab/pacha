@@ -138,34 +138,54 @@ class EmptiedAssignments:
         rows = ReviewReads(self._connection).held_rows(holder, escalation, arrived_only=True)
         return frozenset(row.field for row in reviewing.still_waiting(rows))
 
-    def complete(self, working: Iterable[Holding], record: Record, arrival: ArrivalKey) -> None:
+    def complete(
+        self,
+        working: Iterable[Holding],
+        record: Record,
+        arrival: ArrivalKey,
+        *,
+        hers: Iterable[Holding],
+    ) -> None:
         """Complete each assignment that had work before the record and has none after it.
 
         An escalation that the record issues completes too when nothing in it waits already, so
         the order of the two arrivals leaves no escalation open (UC-19 E7).
 
         Args:
-            working: The assignments that had work left before the judgement.
+            working: The assignments that still had work left once the record's own rows were
+                written, before the judgement.
             record: The record judged.
             arrival: Its arrival, whose stamp the assignment keeps as its end.
+            hers: The escalations of the record's author that had work left before the record. When
+                one has nothing left and ``working`` lacks it, her own act took its last field.
         """
         issued = self._connection.execute(
             _ISSUED, (str(record.identifier), *_OPEN, FieldState.FINAL.value)
         )
-        for each in {*working, *map(_holding, issued)}:
+        settled = {*working, *map(_holding, issued)}
+        for each in {*settled, *hers}:
             if not (self._left(each) or self._awaits(each)):
-                self._connection.execute(
-                    # The record's own handler may have closed it just now, as a give-back of
-                    # every field does, and that state and its stamp stay (UC-19 E8.2).
-                    "UPDATE assignment SET state = ?, completed_at = ?"
-                    " WHERE id = ? AND state IN (?, ?)",
-                    (
-                        AssignmentState.COMPLETE.value,
-                        to_column(arrival.stamp),
-                        str(each.assignment),
-                        *_OPEN,
-                    ),
-                )
+                self._complete(each.assignment, arrival, record if each in settled else None)
+
+    def _complete(
+        self, assignment: AssignmentId, arrival: ArrivalKey, settled_by: Record | None
+    ) -> None:
+        completed = self._connection.execute(
+            # The record's own handler may have closed it just now, as a give-back of every field
+            # does, and that state and its stamp stay (UC-19 E8.2).
+            "UPDATE assignment SET state = ?, completed_at = ? WHERE id = ? AND state IN (?, ?)",
+            (AssignmentState.COMPLETE.value, to_column(arrival.stamp), str(assignment), *_OPEN),
+        )
+        # The Desktop shell tells the holder and the escalating expert that no answer is needed,
+        # so the escalation names the record that settled it (UC-19 E7.1). The holder's own answer,
+        # give-back or escalation on settles nothing for her, but a discard or a version of the
+        # rule that she signs as a coordinator does. A review batch has no row here, since its
+        # holder is told of nothing.
+        if completed.rowcount and settled_by is not None:
+            self._connection.execute(
+                "UPDATE escalation SET settled_by = ? WHERE id = ?",
+                (str(settled_by.identifier), str(assignment)),
+            )
 
     def _awaits(self, holding: Holding) -> bool:
         # Records arrive in any order (C52 of D-1079), so a field that no row describes yet may

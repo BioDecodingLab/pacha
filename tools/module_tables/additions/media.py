@@ -108,6 +108,22 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             optional("batch", "TEXT", "Optional[BatchId]: the batch that holds it"),
         ),
     ),
+    # The Desktop shell reads what a loss left without a copy when it handles the record of the
+    # loss, which on a computer that catches up comes after Media handled every later record. A
+    # backup made since then would hide the deployments, so Media notes them when it handles the
+    # loss (docs/design/desktop-shell.md, «Who each notice goes to»).
+    Addition(
+        "lost_backup_place",
+        "place recorded lost (UC-15 V6.2)",
+        (
+            required("record", "TEXT", "RecordId: the record of the loss"),
+            required("backup_place", "TEXT", "BackupPlaceId: the place lost"),
+            required(
+                "deployments_left", "INTEGER", "int: deployments left without a verified copy"
+            ),
+        ),
+        key=("record",),
+    ),
     # A computer that refuses the media of an assignment tells the coordinators with the
     # person, the batch and the figures (UC-07 E8.1). The design names no record for the
     # report, so the table holds what a later task's reaction writes, and the query only reads
@@ -123,6 +139,19 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             required("room_free_above_floor", "INTEGER", "int: the bytes free above the floor"),
         ),
         key=("person", "batch"),
+    ),
+    # The code of a sequence counts the sequences of its card, so a card's media that arrive
+    # later may change it. Media therefore notes the code that a medium's sequence had when the
+    # medium went to repair, which the coordinators' notice names.
+    Addition(
+        "medium_in_repair",
+        "medium sent to repair (UC-02 E1.2)",
+        (
+            required("record", "TEXT", "RecordId: the record that sent the medium to repair"),
+            required("medium", "TEXT", "MediaId"),
+            required("sequence_code", "TEXT", "str: its sequence's code, such as ST07_R2-0133"),
+        ),
+        key=("record",),
     ),
     # The design reads what a restore returned from the backup place, and no port keeps
     # it, while a medium's rows cannot tell a file that a run wrote from one that never

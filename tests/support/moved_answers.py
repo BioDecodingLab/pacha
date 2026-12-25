@@ -13,7 +13,7 @@ from pacha.shared_kernel.bus import ArrivedRecords
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.enumerations import FieldReaders, FolderKind
 from pacha.shared_kernel.files import OwnFile
-from pacha.shared_kernel.identifiers import ComputerKeyId, ObservationFieldId, RecordId
+from pacha.shared_kernel.identifiers import ObservationFieldId, RecordId
 from pacha.shared_kernel.services import FolderRule, RecordOutbox
 from pacha.shared_kernel.values import ArrivalKey
 from pacha.shared_kernel.views import FieldView
@@ -53,21 +53,6 @@ class FieldRows:
         """Tell whether Annotation judged every version, which the test decides for all."""
         del arrival, history  # The test names no place in the history.
         return not self.behind
-
-
-@dataclass(frozen=True)
-class OneKey:
-    """A computer that held one key only, for a test of the third folder's maker.
-
-    Attributes:
-        key: The key.
-    """
-
-    key: ComputerKeyId
-
-    def remembers_key(self, key: ComputerKeyId) -> bool:
-        """Tell whether a key is the computer's one key."""
-        return key == self.key
 
 
 @dataclass(frozen=True)

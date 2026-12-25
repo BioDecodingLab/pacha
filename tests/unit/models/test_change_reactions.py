@@ -52,7 +52,7 @@ from tests.support.models import COORDINATOR, PRACTITIONER
 from tests.support.models import ModelsWorld as VersionsWorld
 
 if TYPE_CHECKING:
-    from pacha.shared_kernel.views import PeopleView, RefusedActView
+    from pacha.shared_kernel.views import PeopleView
 
 _FIRST_MODEL = ModelId(uuid.UUID(int=901))
 _SECOND_MODEL = ModelId(uuid.UUID(int=902))
@@ -611,10 +611,9 @@ def test_only_a_coordinator_that_the_people_view_names_counts_for_an_arrived_bla
     with VersionsWorld.open(tmp_path) as world:
         generate(world, content=scope())
         bus = RecordBus(world.history, world.outbox.waiting)
-        refused = cast("RefusedActView", object())  # The maker of Models reads no refused act.
         view = cast("PeopleView", people)
         # pylint: disable-next=protected-access  # The test reads the core's wiring of Models.
-        maker = core._subscribers(view, refused)[Module.MODELS]  # noqa: SLF001  # No public way.
+        maker = core._subscribers(view)[Module.MODELS]  # noqa: SLF001  # No public way.
         bus.subscribe(maker(world.own).subscriber)
         authors = (annotator, coordinator, coordinator, PersonId(uuid.uuid4()))
         blankings = [

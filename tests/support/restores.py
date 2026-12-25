@@ -2,9 +2,9 @@
 
 A coordinator imports one invented card of three photos, the last with GPS, records a disk and
 the coordinators' backup password, and backs the card up, each through its own command (D-1056).
-A test may import a second card into a second deployment first. A test then damages a medium as
-another command would: it appends the medium's record with a new state, so the rows follow from
-the records as on any computer.
+A test may first import a second card, into a second deployment or into the same one. A test then
+damages a medium as another command would: it appends the medium's record with a new state, so the
+rows follow from the records as on any computer.
 """
 
 import dataclasses
@@ -31,7 +31,7 @@ GPS_PHOTO = "IMG_0003.JPG"
 """The card's photo with GPS, whose original the backup locks (D-861)."""
 
 SECOND_CARD = "/cards/CAM04_R1"
-"""A second invented card of two photos without GPS, for a second deployment."""
+"""A second invented card of two photos without GPS, for a second deployment or for the first."""
 
 SECOND_DEPLOYMENT = DeploymentId(uuid.UUID(int=64))
 """The second card's deployment, an invented one."""
@@ -63,8 +63,12 @@ class RestoreScene:
             update={"code": "CAM04"}
         )
 
-    def import_second_card(self) -> None:
-        """Import the second card into the second deployment, before the backup."""
+    def import_second_card(self, deployment: DeploymentId = SECOND_DEPLOYMENT) -> None:
+        """Import the second card, before the backup.
+
+        Args:
+            deployment: The deployment of its files, the second one unless a test names the first.
+        """
         first = local(2025, 10, 6, 9, 0)
         files = {
             f"DCIM/100MEDIA/{name}": content
@@ -72,7 +76,7 @@ class RestoreScene:
         }
         self.world.source.add_card(SECOND_CARD, files)
         self.know_second_deployment()
-        placements = tuple(FilePlacement(file=file, deployment=SECOND_DEPLOYMENT) for file in files)
+        placements = tuple(FilePlacement(file=file, deployment=deployment) for file in files)
         self.world.import_card(SECOND_CARD, file_placements=placements)
         self.world.shell.later()
 
