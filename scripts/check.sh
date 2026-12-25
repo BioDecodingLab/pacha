@@ -15,9 +15,10 @@
 # out each hook of .pre-commit-config.yaml that another check below covers, and gives the other hooks
 # the files that the branch changes, or on main those of the last merge. When the run changes a file
 # that starts the hooks, the check tries every hook on every tracked file (D-1114). A later task adds
-# its tool as a check function and one start line before the first wait below, and as a hook only
-# when a person edits the hooks file. The journeys and then the benchmarks run alone after that wait,
-# since both measure time.
+# its tool as a check function and one start line above the wait that comes before the journeys, and
+# as a hook only when a person edits the hooks file. The journeys and the benchmarks measure time,
+# so the benchmarks run alone at the end, and the journeys start after every other check, unless the
+# run gives them cores of their own.
 #
 # Usage: bash scripts/check.sh
 #
@@ -30,6 +31,12 @@
 # stays an own run, since PACHA_OWN_JOBS marks nothing. PACHA_CHECK_JOBS wins over PACHA_OWN_JOBS,
 # so a run of the program keeps the number that the program chose, whatever the node's environment
 # holds. An empty value counts as none (D-1114).
+#
+# PACHA_JOURNEY_CORES gives the journeys a number of whole physical cores, as in
+# PACHA_JOURNEY_CORES=8 bash scripts/check.sh. The journeys then run beside the other checks, which
+# keep off those cores, so the run ends sooner. The program sets the variable on the merge queue's
+# check alone, since every run of one computer would choose the same cores. Without it, or with an
+# empty value, the journeys wait for the other checks (D-1114).
 
 set -uo pipefail
 
@@ -707,6 +714,15 @@ take_rust_target() {
   echo "cargo could not clean the slot, so the Rust checks build in $RUST_TARGET"
 }
 
+# From here on, each check inherits the CPUs that this move leaves to the checks beside the
+# journeys. The installs above end before it, since the tool that chooses the CPUs runs in the
+# environment that they build.
+if ! set_journey_cores_aside; then
+  echo "PACHA_JOURNEY_CORES is «${PACHA_JOURNEY_CORES:-}», and the run could not set those cores" \
+    "aside, so it stops before its first check."
+  exit 1
+fi
+
 # The three checks that build the Rust crate start while the run holds its slot of the lasting
 # Rust build folder, and each keeps the lock that it inherits until it ends. The check «pre-commit»
 # builds the crate only when it tries every hook, yet a run cannot tell that before it starts the
@@ -738,6 +754,7 @@ start window-prettier window_format
 start window-generated window_generated
 start window-tests in_browser_queue window_tests "$OUT"
 start storybook window_storybook "$OUT"
+STORYBOOK=$!
 start npm-audit check_npm_audit
 start npm-licences check_npm_licences
 start vale check_vale
@@ -750,14 +767,20 @@ start scenario-flows run python -m tools.scenario_flows --all
 start flow-coverage check_flow_coverage
 start commitlint check_commitlint
 start commitlint-packages check_commitlint_packages
-wait
 
-# The journeys run alone, after the other checks, because each journey has 30 s of wall time,
-# Electron's start included. Beside the other checks, Electron waits for the cores and the
-# journeys measure the load instead of the window: two journeys on main ran out of their 30 s
-# that way, while the same five passed in 3.5 s alone (D-1119). The limit stays at 30 s,
-# except in smoke.spec.ts, which allows 120 s. No journey retries. Other runs on the node drive
-# browsers too, so the journeys also wait for their turn in the browser queue.
+# Each journey has 30 s of wall time, Electron's start included. Where the other checks use the same
+# cores, Electron waits for them and the journeys measure the load instead of the window: two
+# journeys on main ran out of their 30 s that way on 13 November 2026, while the same five passed
+# in 3.5 s alone (D-1119). The journeys therefore start after every other check, and other runs on
+# the node drive browsers too, so they also wait for their turn in the browser queue. The limit
+# stays at 30 s, except in the spec files that name a longer one with its reason, such as
+# smoke.spec.ts, and no journey retries.
+#
+# On the evening of 24 December 2026, the journeys added 489 to 682 s to each merge queue's check
+# that way. Journeys with cores of their own therefore wait for the check «storybook» alone, whose
+# build the design-system journeys open. They also take no turn in the browser queue, where they
+# would wait 6 to 8 minutes for window-tests of their own run. The arbiter ruled this order that day
+# under D-1114.
 #
 # On 15 December 2026 the journeys ran about 14 minutes in each turn, while other runs waited
 # up to 48 minutes for theirs. The program therefore runs the check of a pull request with
@@ -776,6 +799,11 @@ wait
 # main does, so a person can still run the whole set on main.
 check_journeys() {
   local chosen="$OUT/journeys.chosen" specs=()
+  if [ -n "$JOURNEY_CPUS" ]; then
+    move_to_journey_cores || return 1
+    # The assignment stays in this check's subshell, so window-tests still takes its turn.
+    STEP_HAS_OWN_CORES=yes
+  fi
   if choose_journeys "$chosen"; then
     mapfile -t specs <"$chosen"
     if [ "${#specs[@]}" -eq 0 ]; then
@@ -815,6 +843,11 @@ choose_journeys() {
     return 1
   fi
 }
+if [ -n "$JOURNEY_CPUS" ]; then
+  wait "$STORYBOOK"
+else
+  wait
+fi
 start journeys check_journeys
 wait
 
