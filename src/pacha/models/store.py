@@ -8,7 +8,7 @@ as removed once its removal's record arrived and counts (D-228, D-370).
 import datetime as dt
 import json
 import uuid
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
@@ -111,20 +111,44 @@ SELECT id FROM model WHERE name = ? AND version = ? AND model_size = ?
 # organisation's settings covered while the worker ran that model (D-835). A recompute never
 # counts, and a run that failed or was cancelled covers nothing (D-570). The worker runs one
 # detector for each run, the one that pacha.models.runs.run_detector picks: a current or named
-# detector with the lowest identifier. A species model, a comparison model and a second detector
-# of the same run only appear in its model_use rows, and they hold no result of that run (UR4 of
-# docs/design/models-and-datasets.md).
+# detector with the lowest identifier. A comparison detector and a second detector of the same run
+# only appear in its model_use rows, and they hold no result of that run (UR4 of
+# docs/design/models-and-datasets.md). A classifier, which is a species model, a model of another
+# field or a comparison model, holds a result where the run sent it to the worker. That result
+# names the boxes of the run's detector, so it counts for that detector alone (UR3).
+# With no sequences asked, «looked_at» holds every run. With some, it holds only the runs that
+# were sent one of them, found by index, because the runs of a project list far more sequences
+# than one run does. CROSS JOIN keeps SQLite to that order.
 _USUAL: Final = """
-SELECT DISTINCT covered.value FROM inference_run
- JOIN model_use ON model_use.inference_run = inference_run.id AND model_use.model = ?
- JOIN detector ON detector.id = model_use.model,
+WITH wanted AS (SELECT value AS sequence FROM json_each(:sequences)),
+ looked_at AS (
+  SELECT DISTINCT run_sequence.inference_run AS id FROM wanted
+   CROSS JOIN run_sequence ON run_sequence.sequence = wanted.sequence
+  UNION ALL SELECT id FROM inference_run WHERE :sequences IS NULL)
+SELECT DISTINCT covered.value FROM looked_at
+ CROSS JOIN inference_run ON inference_run.id = looked_at.id
+ CROSS JOIN model_use
+  ON model_use.inference_run = inference_run.id AND model_use.model = :model,
  json_each(inference_run.covered_sequences) AS covered
  WHERE inference_run.state = 'Finished' AND inference_run.uses_usual_settings = 1
- AND model_use.role IN ('current', 'named')
- AND NOT EXISTS (
-  SELECT 1 FROM model_use AS other JOIN detector AS rival ON rival.id = other.model
-   WHERE other.inference_run = model_use.inference_run AND other.role IN ('current', 'named')
-   AND other.model < model_use.model)
+ AND (:sequences IS NULL OR covered.value IN (SELECT sequence FROM wanted))
+ AND ((model_use.names_boxes = 1 AND :detector = (
+   SELECT MIN(ran.model) FROM model_use AS ran JOIN detector ON detector.id = ran.model
+    WHERE ran.inference_run = inference_run.id AND ran.role IN ('current', 'named')))
+  OR (model_use.model IN (SELECT id FROM detector) AND model_use.role IN ('current', 'named')
+   AND NOT EXISTS (
+    SELECT 1 FROM model_use AS other JOIN detector AS rival ON rival.id = other.model
+     WHERE other.inference_run = model_use.inference_run AND other.role IN ('current', 'named')
+     AND other.model < model_use.model)))
+"""
+
+# Each job's choice, without the models that a counted removal names (D-228).
+_CHOICES: Final = """
+WITH removed AS (SELECT model FROM model_removal WHERE counted)
+SELECT job,
+ CASE WHEN current_model IN removed THEN NULL ELSE current_model END,
+ CASE WHEN comparison_model IN removed THEN NULL ELSE comparison_model END
+FROM job_setting ORDER BY job
 """
 
 # One model that exists and that no counted removal names, whichever its role in a run: a job's
@@ -583,12 +607,13 @@ class ModelStore:
     def job_choices(self) -> list[JobChoice]:
         """List what the experts chose for each job: its current and its comparison model.
 
+        A model that a counted removal names counts as no choice, so no run holds it (D-228). The
+        choice and the removal can come from two computers, in either order.
+
         Returns:
             One choice per job, in the order of the jobs' identifiers.
         """
-        rows = self._connection.execute(
-            "SELECT job, current_model, comparison_model FROM job_setting ORDER BY job"
-        ).fetchall()
+        rows = self._connection.execute(_CHOICES).fetchall()
         return [
             JobChoice(
                 ObservationFieldId(uuid.UUID(job)),
@@ -614,17 +639,49 @@ class ModelStore:
         ).fetchone()
         return None if row is None else self.facts(ModelId(uuid.UUID(row[0])))
 
-    def usual_results(self, model: ModelId) -> frozenset[SequenceId]:
+    def usual_results(self, model: ModelId, detector: ModelId | None) -> frozenset[SequenceId]:
         """List the sequences that carry the usual result of a model (D-835).
 
         Args:
             model: The model.
+            detector: The detector whose boxes a classifier is to have named, or None when no
+                detector runs, so that a classifier holds nothing. A detector's own results
+                count whatever this argument says.
 
         Returns:
             The sequences that a Finished run with the organisation's settings covered while
             the worker ran this model. A model that no run has run yet holds none.
         """
-        rows = self._connection.execute(_USUAL, (str(model),)).fetchall()
+        return self._usual(model, detector, None)
+
+    def usual_results_among(
+        self, model: ModelId, detector: ModelId | None, sequences: Collection[SequenceId]
+    ) -> frozenset[SequenceId]:
+        """List which of some sequences carry the usual result of a model (D-835).
+
+        It reads only the runs that were sent one of them, so a run that starts costs what its
+        own sequences cost, however many the project already classified (QA-6).
+
+        Args:
+            model: The model.
+            detector: The detector whose boxes a classifier is to have named, as for
+                ``usual_results``.
+            sequences: The sequences asked about.
+
+        Returns:
+            Those of them that ``usual_results`` would list.
+        """
+        return self._usual(model, detector, json.dumps([str(sequence) for sequence in sequences]))
+
+    def _usual(
+        self, model: ModelId, detector: ModelId | None, sequences: str | None
+    ) -> frozenset[SequenceId]:
+        asked = {
+            "model": str(model),
+            "detector": None if detector is None else str(detector),
+            "sequences": sequences,
+        }
+        rows = self._connection.execute(_USUAL, asked).fetchall()
         return frozenset(SequenceId(uuid.UUID(row[0])) for row in rows)
 
     def run_state(self, run: InferenceRunId) -> InferenceRunState:

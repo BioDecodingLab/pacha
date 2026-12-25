@@ -1,15 +1,16 @@
 """What the line of inference runs holds in memory of each run, and the proposals that a run gives.
 
 The line itself, which starts, queues and ends the runs, is in ``pacha.models.classification``.
-A run that waits or works keeps here its job sheet, its media and the boxes that the worker found
-so far, until its end turns them into Proposal records (D-833, D-130).
+A run that waits or works keeps here its job sheet, its media, the boxes that the detector found
+so far and what each classifier named them, until its end turns them into Proposal records (D-833,
+D-130). The classifiers of a sheet name the animals in the detector's boxes (UC-33 V1).
 """
 
 import dataclasses
 import datetime as dt
 import uuid
 from collections import defaultdict
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from pathlib import Path
 
 from pacha.models.ports import RunnableModel
@@ -17,11 +18,13 @@ from pacha.models.run_bodies import InferenceRunBody, ModelUseBody, ProposalBody
 from pacha.models.runs import lowest_score_for
 from pacha.models.store import ModelFacts
 from pacha.models.worker_messages import (
+    BoxClassifier,
     Detected,
     DetectedBox,
     Ended,
     JobKind,
     JobSheet,
+    LearnedField,
     MediumUnread,
 )
 from pacha.shared_kernel.enumerations import InferenceRunState, ModelUseRole
@@ -82,6 +85,78 @@ class LineDetector:
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
+class LineClassifier:
+    """A classifier of a run, which names the animals in the detector's boxes (UC-33 V1).
+
+    Attributes:
+        job: The field that the classifier proposes values for.
+        model: The classifier.
+        mapping: The value of the field that each category of the classifier stands for.
+    """
+
+    job: ObservationFieldId
+    model: ModelId
+    mapping: Mapping[str, FieldValueId]
+
+    @classmethod
+    def of(cls, facts: ModelFacts) -> "LineClassifier":
+        """Give a classifier of the module's file as a run reads it.
+
+        Args:
+            facts: What the file keeps of the classifier.
+
+        Returns:
+            The classifier.
+
+        Raises:
+            ValueError: When the model serves several fields, whose categories one sheet entry
+                would rank together under one field. A model imported from outside serves one
+                field (A132).
+        """
+        if len(facts.jobs) != 1:
+            problem = (
+                f"classifier {facts.id} serves {len(facts.jobs)} fields, and a sheet names one"
+            )
+            raise ValueError(problem)
+        (job,) = facts.jobs
+        return cls(job=job, model=facts.id, mapping=facts.mapping)
+
+
+def line_classifiers(facts: Iterable[ModelFacts]) -> tuple[LineClassifier, ...]:
+    """Give a run's classifiers in the one order in which every sheet of the run lists them.
+
+    A journal keeps each guess by the classifier's position in the sheet, and a retry builds its
+    sheet from the stored record, which keeps no order of the plan. The order of the models'
+    identifiers is the same from the plan and from the record (UC-33 E10, UC-02 E6).
+
+    Args:
+        facts: What the file keeps of each classifier of the run.
+
+    Returns:
+        The classifiers, in the order of their identifiers.
+    """
+    ordered = sorted(facts, key=lambda found: str(found.id))
+    return tuple(LineClassifier.of(found) for found in ordered)
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class GuessKey:
+    """What one proposal of a classifier gathers: the boxes that it named one category (D-130).
+
+    Attributes:
+        classifier: The classifier's position among the sheet's classifiers.
+        field: The field that the classifier named.
+        sequence: The sequence of the boxes.
+        category: The category, as the model names it.
+    """
+
+    classifier: int
+    field: ObservationFieldId
+    sequence: SequenceId
+    category: str
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
 class LineMedium:
     """A medium that a run sends to the worker.
 
@@ -111,7 +186,9 @@ class LineRun:
         media: The run's media, by the path that each result names.
         task: The run's task in the list of background work, None until the list shows the run.
         progress: The report on that task, None until this launch showed the run in the list.
+        classifiers: The classifiers that the sheet lists, in its order.
         boxes: The boxes found so far, by sequence and category.
+        guesses: The boxes that each classifier named a category, with its probability.
         read: The sequences with a medium that the worker read.
         done: The media finished so far, read or not.
         unread: The media that the worker could not read.
@@ -129,7 +206,11 @@ class LineRun:
     media: dict[Path, LineMedium]
     task: TaskId | None = None
     progress: TaskProgress | None = None
+    classifiers: tuple[LineClassifier, ...] = ()
     boxes: dict[tuple[SequenceId, int], list[ProposedBox]] = dataclasses.field(
+        default_factory=lambda: defaultdict(list)
+    )
+    guesses: dict[GuessKey, list[tuple[ProposedBox, float]]] = dataclasses.field(
         default_factory=lambda: defaultdict(list)
     )
     read: set[SequenceId] = dataclasses.field(default_factory=set)
@@ -140,7 +221,10 @@ class LineRun:
     ended: Ended | None = None
 
     def take_in(self, result: Detected | MediumUnread) -> None:
-        """Count one finished medium, and keep the boxes that the detector found in it.
+        """Count one finished medium, and keep its boxes and the classifiers' guesses on them.
+
+        Each classifier ranks every category of a box, and the most probable one is its guess
+        for that box, since PACHA applies no threshold (D-130).
 
         Args:
             result: The worker's result; one that names no medium of the run changes nothing.
@@ -154,7 +238,12 @@ class LineRun:
             return
         self.read.add(medium.sequence)
         for found in result.boxes:
-            self.boxes[medium.sequence, found.category].append(_proposed(medium, found))
+            proposed = _proposed(medium, found)
+            self.boxes[medium.sequence, found.category].append(proposed)
+            for ranking in found.rankings:
+                best = ranking.categories[0]
+                key = GuessKey(ranking.classifier, ranking.field, medium.sequence, best.category)
+                self.guesses[key].append((proposed, best.probability))
 
     def report(self) -> bool:
         """Report the finished media to the list of background work.
@@ -171,6 +260,34 @@ class LineRun:
         if self.progress is None:
             return True
         return self.progress.advance(max(self.done, self.progress.progress.units_done))
+
+
+def sent_by(
+    line: Iterable[LineRun], detector: ModelId, classifiers: frozenset[ModelId]
+) -> frozenset[SequenceId]:
+    """List the sequences to which runs of the line are to give these models' usual results.
+
+    A lock on the module's file may keep back the row of such a run until the bus hands its record
+    again. The reads of the file miss that run, so a second one would give each sequence the same
+    proposals twice (D-833, D-835).
+
+    Args:
+        line: The runs that work or wait in the line.
+        detector: The detector of the run that asks.
+        classifiers: The classifiers of the run that asks, each of which the other run must send.
+
+    Returns:
+        The sequences.
+    """
+    return frozenset(
+        sequence
+        for run in line
+        if run.detector.model == detector
+        and classifiers <= {found.model for found in run.classifiers}
+        and run.body.uses_usual_settings
+        and not run.closed
+        for sequence in run.body.sent_sequences
+    )
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -190,6 +307,7 @@ class Launch:
         survey: The survey that the run covers, or None.
         recompute: Whether the run recomputes the proposals of one sequence (UC-02 V16).
         brighter_copy: Whether the worker reads a brighter copy of each photo.
+        classifiers: The classifiers that name the animals in the detector's boxes.
     """
 
     author: PersonId
@@ -203,6 +321,7 @@ class Launch:
     survey: SurveyId | None = None
     recompute: bool = False
     brighter_copy: bool = False
+    classifiers: tuple[LineClassifier, ...] = ()
 
     def first_body(
         self,
@@ -279,15 +398,66 @@ def launch_over(run: LineRun, media: list[LineMedium], current: Collection[Model
         survey=body.survey,
         recompute=not body.uses_usual_settings,
         brighter_copy=body.uses_brighter_copy,
+        classifiers=run.classifiers,
     )
 
 
-def sheet_of(
+def animal_categories(
+    categories: Sequence[str],
+    mapping: Mapping[str, FieldValueId],
+    animals: Collection[FieldValueId],
+) -> tuple[int, ...]:
+    """Give the positions of the detector's categories whose value is an animal.
+
+    A species model reads only the boxes of these categories (UC-33 V1). For example, a detector
+    that lists «animal» and «person» and maps only the first to an animal gives (0,).
+
+    Args:
+        categories: The detector's own categories, in the order of its output.
+        mapping: The value that each category stands for.
+        animals: The values that stand for an animal.
+
+    Returns:
+        The positions, in the order of the detector's categories.
+    """
+    return tuple(
+        position for position, name in enumerate(categories) if mapping.get(name) in animals
+    )
+
+
+def box_classifiers(
+    loaded: Sequence[tuple[LineClassifier, RunnableModel]], categories: tuple[int, ...]
+) -> list[tuple[Path, BoxClassifier]]:
+    """Give each classifier's weights and settings, as a job sheet lists them.
+
+    Args:
+        loaded: Each classifier with its files and categories on this computer.
+        categories: The positions of the detector's categories whose boxes they read.
+
+    Returns:
+        The weights and settings, in the order of the classifiers.
+    """
+    return [
+        (
+            model.weights[0],
+            BoxClassifier(
+                input_size=model.settings.input_size,
+                fields=(LearnedField(classifier.job, model.categories),),
+                detector_categories=categories,
+            ),
+        )
+        for classifier, model in loaded
+    ]
+
+
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments  # One per sheet part.
+def sheet_of(  # noqa: PLR0913, PLR0917  # One per sheet part.
     kind: JobKind,
     body: InferenceRunBody,
     detector: LineDetector,
     model: RunnableModel,
     paths: list[Path],
+    classifiers: Sequence[tuple[Path, BoxClassifier]] = (),
 ) -> JobSheet:
     """Give the job sheet of a run over some media, with the settings that its record keeps.
 
@@ -297,6 +467,7 @@ def sheet_of(
         detector: The detector that the worker runs.
         model: The detector's files and settings on this computer.
         paths: The media, in the order that the worker reads them.
+        classifiers: The classifiers that name the animals in the detector's boxes.
 
     Returns:
         The sheet.
@@ -310,11 +481,16 @@ def sheet_of(
         lowest_score=lowest_score_for(model.settings.lowest_score, threshold),
         brighter_copy=body.uses_brighter_copy,
     )
-    return JobSheet.create(kind, str(body.id), list(model.weights), paths, settings)
+    sheet = JobSheet.create(kind, str(body.id), list(model.weights), paths, settings)
+    return sheet.with_classifiers(list(classifiers))
 
 
 def proposals_of(run: LineRun, now: dt.datetime) -> list[ProposalBody]:
-    """Give one proposal per sequence and category that the detector found, in a fixed order.
+    """Give one proposal per model, sequence and category found, in a fixed order.
+
+    The detector's proposals come first, then those of the classifiers, which name the animals in
+    its boxes (UC-33 V1). Each keeps its model, so the guesses of the current and the comparison
+    model stay apart (UC-02 E6).
 
     Args:
         run: The finished run.
@@ -343,6 +519,81 @@ def proposals_of(run: LineRun, now: dt.datetime) -> list[ProposalBody]:
                 proposed_by=run.detector.model,
                 inference_run=run.body.id,
                 boxes=ordered,
+                names_sensitive_species=0,
+            )
+        )
+    return proposals + _classified(run, now)
+
+
+def unheld(proposals: Sequence[ProposalBody], uses: Sequence[ModelUseBody]) -> list[ProposalBody]:
+    """Leave out what a run read again for another model.
+
+    A sheet lists every medium for every model of the run, so a model reads again the sequences
+    that only another model lacks, and it keeps the result that it held (D-835). A result that
+    another run gave a model since this run started is not left out, so the later one stays in
+    the history (D-926).
+
+    Args:
+        proposals: The proposals of a run.
+        uses: Each model of the run, with the sequences that it reads only for another model.
+
+    Returns:
+        The proposals to record, in the order given.
+    """
+    again = {use.model: frozenset(use.read_again) for use in uses}
+    return [found for found in proposals if found.sequence not in again.get(found.proposed_by, ())]
+
+
+def flagged(
+    proposals: Sequence[ProposalBody], sensitive: Collection[FieldValueId]
+) -> list[ProposalBody]:
+    """Mark each proposal that names a sensitive species, which protects its station (D-949).
+
+    Args:
+        proposals: The proposals of a run.
+        sensitive: The values that name a species which the rule in force marks as sensitive.
+
+    Returns:
+        The same proposals, each with 1 as its mark when its value is sensitive.
+    """
+    return [
+        found.model_copy(update={"names_sensitive_species": 1})
+        if found.value in sensitive
+        else found
+        for found in proposals
+    ]
+
+
+def _classified(run: LineRun, now: dt.datetime) -> list[ProposalBody]:
+    """Give one proposal per classifier, field, sequence and category that it named."""
+    proposals: list[ProposalBody] = []
+    for key, guesses in sorted(
+        run.guesses.items(),
+        key=lambda item: (str(item[0].sequence), item[0].classifier, item[0].category),
+    ):
+        classifier = run.classifiers[key.classifier]
+        boxes = tuple(
+            sorted((box for box, _ in guesses), key=lambda box: (-box.score, str(box.medium)))
+        )
+        proposals.append(
+            ProposalBody(
+                # One proposal per run, model, field, sequence and category, so its identifier
+                # follows from the five and a repeated end writes the same proposal.
+                id=ObservationId(
+                    uuid.uuid5(
+                        run.body.id,
+                        f"{classifier.model}/{key.field}/{key.sequence}/{key.category}",
+                    )
+                ),
+                sequence=key.sequence,
+                field=key.field,
+                value=classifier.mapping.get(key.category),
+                model_category=key.category,
+                classification_probability=max(probability for _, probability in guesses),
+                classification_timestamp=now,
+                proposed_by=classifier.model,
+                inference_run=run.body.id,
+                boxes=boxes,
                 names_sensitive_species=0,
             )
         )

@@ -7,6 +7,7 @@ import uuid
 import pytest
 
 from pacha.models.report_rules import (
+    ResultKey,
     RunFilter,
     StoredRun,
     StoredUse,
@@ -51,6 +52,11 @@ def _use(model: ModelId = _DETECTOR, *, detector: bool = True) -> StoredUse:
         untested_when_run=False,
         detection_threshold=0.2 if detector else None,
     )
+
+
+def _key(sequence: SequenceId, model: ModelId = _DETECTOR) -> ResultKey:
+    """Name a result over the boxes of the usual detector."""
+    return ResultKey(model, _DETECTOR, sequence)
 
 
 def _run(number: int = 1, **changes: object) -> StoredRun:
@@ -169,7 +175,7 @@ def test_the_earliest_usual_result_of_a_sequence_counts() -> None:
 
     counting = counting_results([later, earlier])
 
-    assert counting == {(_DETECTOR, _FIRST): earlier, (_DETECTOR, _SECOND): later}
+    assert counting == {_key(_FIRST): earlier, _key(_SECOND): later}
     assert (sequences_not_used(later, counting), sequences_not_used(earlier, counting)) == (1, 0)
 
 
@@ -178,7 +184,7 @@ def test_the_identifier_orders_two_runs_of_one_time(arrived_at: dt.datetime | No
     first, second = (_run(number, recorded_at=_MORNING, arrived_at=arrived_at) for number in (1, 2))
 
     for runs in ((first, second), (second, first)):
-        assert counting_results(runs)[_DETECTOR, _FIRST] == first
+        assert counting_results(runs)[_key(_FIRST)] == first
         assert sorted(runs, key=lambda run: run.order) == [first, second]
 
 
@@ -186,7 +192,7 @@ def test_a_result_that_waits_comes_after_every_result_that_arrived() -> None:
     waiting = _run(1, arrived_at=None)
     arrived = _run(2)
 
-    assert counting_results([waiting, arrived])[_DETECTOR, _FIRST] == arrived
+    assert counting_results([waiting, arrived])[_key(_FIRST)] == arrived
 
 
 def test_the_result_of_another_detector_counts_no_sequence_apart() -> None:
@@ -209,6 +215,35 @@ def test_only_a_finished_run_of_a_detector_with_the_usual_settings_holds_a_resul
     changes: dict[str, object],
 ) -> None:
     assert not counting_results([_run(1, **changes)])
+
+
+def test_a_sequence_that_a_species_model_alone_needed_counts_as_used() -> None:
+    species = dataclasses.replace(_use(_OTHER_MODEL, detector=False), names_boxes=True)
+    old = _run(1)
+    new = _run(2, uses=(_use(), species))
+
+    counting = counting_results([old, new])
+
+    # The detector's result gives way to the earlier one, but the species model's result counts.
+    assert counting[_key(_FIRST, _OTHER_MODEL)] == new
+    assert sequences_not_used(new, counting) == 0
+
+
+def test_a_species_models_guesses_give_way_only_to_guesses_over_the_same_detector() -> None:
+    species = dataclasses.replace(_use(_OTHER_MODEL, detector=False), names_boxes=True)
+    another = ModelId(uuid.UUID(int=7))
+    old = _run(1, uses=(_use(), species))
+    between = _run(2, uses=(_use(another),))
+    new = _run(3, uses=(_use(another), species))
+
+    later = _run(4, uses=(_use(another), species))
+
+    counting = counting_results([old, between, new, later])
+
+    # The boxes of the second detector had no guess yet, so the third run's guesses are in use.
+    # The fourth run's guesses give way to them, as its boxes give way to the second run's.
+    assert sequences_not_used(new, counting) == 0
+    assert sequences_not_used(later, counting) == 1
 
 
 def test_a_recompute_counts_no_sequence_apart() -> None:

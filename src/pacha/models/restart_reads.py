@@ -77,16 +77,20 @@ def withdrawn_sequences(connection: sqlite3.Connection) -> frozenset[SequenceId]
 
 
 def coming_from_other_runs(
-    connection: sqlite3.Connection, detector: ModelId, sent: Iterable[SequenceId]
+    connection: sqlite3.Connection,
+    detector: ModelId,
+    classifiers: frozenset[ModelId],
+    sent: Iterable[SequenceId],
 ) -> frozenset[SequenceId]:
-    """Give the sequences new to a run whose detector result another run is still to give.
+    """Give the sequences new to a run whose results another run is still to give.
 
-    Another run gives that result when it uses the usual settings, sends its sequences to the
-    same detector and is neither Finished nor Failed, such as a run that an earlier restart made
-    here or one of the computer that regrouped. A run sends to one detector, the one that
-    ``run_detector`` picks, so a comparison detector that ``model_use`` also lists gets no result
-    (UR4 of docs/design/models-and-datasets.md). A Finished run holds results only for what it
-    covered, and a Failed run writes no proposal (D-570, D-835).
+    Another run gives them when it uses the usual settings, sends its sequences to the same
+    detector and to every classifier of the run that asks, and is neither Finished nor Failed,
+    such as a run that an earlier restart made here or one of the computer that regrouped. A run
+    sends to one detector, the one that ``run_detector`` picks, so a comparison detector that
+    ``model_use`` also lists gets no result (UR4 of docs/design/models-and-datasets.md). A
+    Finished run holds results only for what it covered, and a Failed run writes no proposal
+    (D-570, D-835).
 
     A sequence that the run was already sent is never given: the other run may be interrupted
     and then never give it a result.
@@ -94,6 +98,7 @@ def coming_from_other_runs(
     Args:
         connection: The module's own file.
         detector: The detector of the run that asks.
+        classifiers: The classifiers of the run that asks.
         sent: The sequences that the run that asks was sent.
 
     Returns:
@@ -107,12 +112,29 @@ def coming_from_other_runs(
         str(run)
         for (run,) in unfinished
         if run_detector(detectors_of_run(connection, str(run))) == detector
+        and classifiers <= classifiers_of_run(connection, str(run))
     ]
     rows = connection.execute(
         "SELECT sequence FROM run_sequence WHERE inference_run IN (SELECT value FROM json_each(?))",
         (json.dumps(sending),),
     )
     return _sequences(rows).difference(sent)
+
+
+def classifiers_of_run(connection: sqlite3.Connection, run: str) -> frozenset[ModelId]:
+    """Give the classifiers that a run sends to the worker.
+
+    Args:
+        connection: The module's own file.
+        run: The run's identifier, as the file writes it.
+
+    Returns:
+        The classifiers.
+    """
+    rows = connection.execute(
+        "SELECT model FROM model_use WHERE inference_run = ? AND names_boxes", (run,)
+    )
+    return frozenset(ModelId(uuid.UUID(str(row[0]))) for row in rows)
 
 
 def detectors_of_run(

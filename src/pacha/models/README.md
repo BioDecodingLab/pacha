@@ -20,9 +20,13 @@ domain classes, the ports, the exceptions and the tables of the module's own
 SQLite file. Three files join them: `worker_messages.py` holds the job sheet
 and the other messages to and from the models worker, `adapters.py` holds
 `WorkerProcess`, which serves `WorkerPort` with the worker's process, and
-`classification.py` runs the current detector over a card's sequences right
-after its import ([D-833][d-833]) and holds the line that also serves the runs
-of a person, whose pure rules live in `runs.py`. Five files serve that line:
+`classification.py` runs the current detector, and the classifiers that name the
+animals in its boxes, over a card's sequences right after its import
+([D-833][d-833]). The same file holds the line that serves the runs of a person,
+whose pure rules live in `runs.py`. Seven files serve that line:
+`run_models.py` gives the models that a run holds, the classifiers of its sheet
+and the proposals that it records, `run_fields.py` reads from Annotation the
+fields whose models run and the values of animals and of sensitive species,
 `line_runs.py` holds a run as the line keeps it in memory, `run_tasks.py` shows
 each run in the list of background work, `waiting_sequences.py` reads the
 sequences that wait for a run and their media, `stored_runs.py` saves the

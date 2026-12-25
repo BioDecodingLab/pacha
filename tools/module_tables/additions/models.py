@@ -261,6 +261,19 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         indexes=(("model",),),
     ),
     Addition(
+        "model_use",
+        "D-835 and D-1114: a species model holds a usual result only in a run whose worker ran "
+        "it, and earlier runs recorded such a model without running it",
+        (
+            flag("names_boxes", "bool: the worker ran this classifier on the detector's boxes"),
+            optional(
+                "read_again",
+                "TEXT",
+                "the JSON list of the sequences read only for another model, or NULL",
+            ),
+        ),
+    ),
+    Addition(
         "moved_medium",
         "D-681: a CardMedium record of a medium that a coordinator moved to another deployment",
         (

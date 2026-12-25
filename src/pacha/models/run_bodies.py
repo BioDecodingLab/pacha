@@ -49,12 +49,22 @@ class ModelUseBody(FrozenModel):
             import uses the models in use, so each of its uses is Current.
         untested_when_run: Whether the model was still marked «sin probar» (D-851).
         detection_threshold: A detector's threshold at the run's start (D-965).
+        names_boxes: Whether the worker ran this classifier on the detector's boxes, so that
+            each sequence the run covers holds its usual result (D-835). False for a detector,
+            and for every use of an earlier version, which recorded classifiers without running
+            them (D-1093).
+        read_again: The sequences of the run that the model held the usual result of when the
+            run started. It reads them only for another model, and the run records no proposal
+            of it for them (D-835). Empty for a recompute, which records every proposal, and in
+            every record of an earlier version (D-1093).
     """
 
     model: ModelId
     role: ModelUseRole
     untested_when_run: bool
     detection_threshold: float | None
+    names_boxes: bool = False
+    read_again: tuple[SequenceId, ...] = ()
 
 
 class InferenceRunBody(FrozenModel):
@@ -133,12 +143,14 @@ class ProposalBody(FrozenModel):
         field: The model's job, the field it proposes a value for.
         value: The field's value that the model's mapping gives the category, or None.
         model_category: The category as the model names it.
-        classification_probability: The best score of the category's boxes (D-130).
+        classification_probability: The best score of the category's boxes (D-130): the
+            detector's score, or for a species model its probability for the category.
         classification_timestamp: When the run wrote the proposal.
         proposed_by: The model.
         inference_run: The run.
         boxes: Every box of the category in the sequence's media, best score first.
-        names_sensitive_species: Always 0 for a detector, which names no species.
+        names_sensitive_species: 1 when the value names a species that the rule in force marks
+            sensitive at the moment of the guess (D-949).
     """
 
     id: ObservationId

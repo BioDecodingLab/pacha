@@ -38,6 +38,7 @@ the rows that the change gives, and ``ChoiceNoticeRecorded`` keeps the notice of
 choosing.
 """
 
+import json
 import uuid
 from collections.abc import Callable, Mapping
 from functools import partial
@@ -293,14 +294,19 @@ class ScopedRunRecorded:
         for use in body.model_uses:
             connection.execute(
                 "INSERT OR REPLACE INTO model_use"
-                " (id, role, untested_when_run, detection_threshold, inference_run, model)"
-                " VALUES (?, ?, ?, ?, ?, ?)",
+                " (id, role, untested_when_run, detection_threshold, names_boxes,"
+                " read_again, inference_run, model)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     # One use per run and model, so the identifier follows from the two.
                     str(uuid.uuid5(body.id, str(use.model))),
                     use.role.value,
                     int(use.untested_when_run),
                     use.detection_threshold,
+                    int(use.names_boxes),
+                    json.dumps([str(sequence) for sequence in use.read_again])
+                    if use.read_again
+                    else None,
                     run,
                     str(use.model),
                 ),

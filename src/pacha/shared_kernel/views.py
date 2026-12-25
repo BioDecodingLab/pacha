@@ -2453,7 +2453,7 @@ class FieldValueView(ReadOnlyView):
         """Give the values that name a species which the rule in force marks as sensitive (D-949).
 
         A value that is no species of the list is left out. Models and datasets reads it to flag a
-        guess that names a sensitive species (task MD16).
+        guess that names a sensitive species.
 
         Args:
             values: The values to look up.
@@ -2463,6 +2463,25 @@ class FieldValueView(ReadOnlyView):
         """
         rows = self._owner_file.rows(
             'SELECT "id" FROM "species" WHERE "sensitive" = 1'
+            ' AND "id" IN (SELECT "value" FROM json_each(?))',
+            (identifier_list(values),),
+        )
+        return {FieldValueId(UUID(str(row[0]))) for row in rows}
+
+    def animal_among(self, values: set[FieldValueId]) -> set[FieldValueId]:
+        """Give the values that stand for an animal, by their Camtrap DP term «animal».
+
+        Models and datasets reads it to learn which of a detector's categories hold animals, so
+        that a species model reads only those boxes (UC-33 V1).
+
+        Args:
+            values: The values to look up.
+
+        Returns:
+            The values among them whose term is «animal».
+        """
+        rows = self._owner_file.rows(
+            'SELECT "id" FROM "field_value" WHERE "camtrap_term" = \'animal\''
             ' AND "id" IN (SELECT "value" FROM json_each(?))',
             (identifier_list(values),),
         )
@@ -2528,6 +2547,23 @@ class FieldView(ReadOnlyView):
         Steps that call it: set_comparison_model 2 and get_comparison_setting 2.
         """
         raise NotImplementedError
+
+    def model_fields(self) -> frozenset[ObservationFieldId]:
+        """Give the fields whose model runs after the detector (UC-33 main.2, D-980).
+
+        The species field's model always runs, and the model of another field runs only while a
+        coordinator has turned it on. A retired field asks no value, so it gets no model. The
+        class diagrams lack the method (D-1114).
+
+        Returns:
+            The species field and every turned-on field that is not retired.
+        """
+        rows = self._owner_file.rows(
+            'SELECT "id" FROM "observation_field" WHERE "retired" = 0'
+            ' AND ("kind" = ? OR "model_on" = 1)',
+            (FieldKind.SPECIES.value,),
+        )
+        return frozenset(ObservationFieldId(UUID(str(row[0]))) for row in rows)
 
     def names_of(self, version: DatasetVersionId) -> list[str]:
         """Reads data that another module offers through this read-only view.
@@ -4102,8 +4138,8 @@ class ModelsView(ReadOnlyView):
     def a_run_follows_an_import(self) -> bool:
         """Tell whether an import made now starts a run of the models in use (D-833).
 
-        The run after an import uses the current detector, the only kind of model that the worker
-        runs so far, and writes its proposals (IR2 and IR4 of docs/design/models-and-datasets.md).
+        The run after an import needs a current detector, whose boxes the classifiers read, and
+        writes their proposals (IR2 and IR4 of docs/design/models-and-datasets.md).
 
         Steps that call it: get_sequence_view 9, through Annotation's ConsultReads.
 

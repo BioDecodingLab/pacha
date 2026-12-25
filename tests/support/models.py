@@ -79,6 +79,7 @@ from tests.support.classification import ImportedCard, card_records
 from tests.support.clock import FakeClock
 from tests.support.desktop_shell import ShellSetup, shell_in
 from tests.support.media_upload import InlineApart
+from tests.support.run_fields import FakeRunFields
 from tests.support.run_options import FakeOptionViews
 from tests.support.run_views import FakeRunViews
 from tests.support.version_views import FakeSequenceViews, FakeVersionViews
@@ -443,6 +444,9 @@ class _Fakes:
     scopes: FakeScopes = dataclasses.field(default_factory=FakeScopes)
     worker: FakeWorker = dataclasses.field(default_factory=FakeWorker)
     fields: FakeFields = dataclasses.field(default_factory=FakeFields)
+    run_fields: FakeRunFields = dataclasses.field(
+        default_factory=lambda: FakeRunFields(turned_on={SPECIES}, animals={ANIMAL})
+    )
     hardware: FakeHardware = dataclasses.field(default_factory=FakeHardware)
     sources: FakeSources = dataclasses.field(default_factory=FakeSources)
     versions: FakeVersionViews = dataclasses.field(default_factory=FakeVersionViews)
@@ -478,6 +482,7 @@ def _line_ports(
         model_files=fakes.line_files,
         media_store=folder / "store",
         journals=folder / "journals",
+        fields=fakes.run_fields,
     )
 
 
@@ -549,6 +554,7 @@ class ModelsWorld:
     ports: ModelsPorts
     line_ports: ClassificationPorts
     fields: FakeFields
+    run_fields: FakeRunFields
     hardware: FakeHardware
     sources: FakeSources
     versions: FakeVersionViews
@@ -606,6 +612,7 @@ class ModelsWorld:
                 scopes=fakes.scopes,
                 runs=runs,
                 values=fakes.fields,
+                fields=fakes.run_fields,
                 hardware=fakes.hardware,
                 people=FakePeople(people),
                 datasets=fakes.sources,
@@ -636,6 +643,7 @@ class ModelsWorld:
                 ports,
                 line_ports,
                 fakes.fields,
+                fakes.run_fields,
                 fakes.hardware,
                 fakes.sources,
                 fakes.versions,

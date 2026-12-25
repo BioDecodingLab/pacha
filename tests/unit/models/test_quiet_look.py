@@ -1,20 +1,27 @@
-"""Unit tests of the looks for owed work that start nothing, which follow each call of the window.
+"""Unit tests of the cost of the looks for owed work and of the starts of a run.
 
-The store of a project keeps millions of rows, so a look that read a whole table would slow every
-click while it finds nothing (QA-6, D-1114). One test asks SQLite how it runs each statement of
-such a look, since the plan of a query stays the same whatever the number of rows. The other counts
-the instructions that SQLite runs while cards wait for their weights, a count that no busy node
-changes.
+A look for owed work follows each call of the window, and the store of a project keeps millions of
+rows, so a look that read a whole table would slow every click (QA-6, D-1114). One test asks SQLite
+how it runs each statement of a look that starts nothing, since the plan of a query stays the same
+whatever the number of rows. The others count the instructions that SQLite runs, a count that no
+busy node changes. They count while cards wait for their weights and while a run starts, whose cost
+may not grow with the sequences that other runs classified.
 """
 
+import json
 import sqlite3
+import uuid
 from collections.abc import Callable
 from pathlib import Path
+
+import pytest
 
 from pacha.models.following import FollowingPorts, TrackFilling
 from pacha.models.local_models import LocalFillingModel
 from pacha.models.reference_photos import PhotoPorts, ReferencePhotoChecks
-from tests.support.inference import current_detector, request_over
+from pacha.shared_kernel.enumerations import ModelUseRole
+from pacha.shared_kernel.identifiers import ModelId
+from tests.support.inference import current_detector, regroup_first_sequence, request_over
 from tests.support.models import KEY, PRACTITIONER, FakeFiles, ModelsWorld
 
 
@@ -105,3 +112,68 @@ def test_a_look_costs_the_same_however_many_cards_wait_for_their_weights(tmp_pat
         assert many == few
         world.line_files.absent.clear()
         assert len(world.runs.start_owed()) == 6
+
+
+def _classified_earlier(world: ModelsWorld, detector: ModelId, sequences: int) -> None:
+    """Write a finished run of the detector over sequences that no card of the test holds."""
+    run = str(uuid.uuid4())
+    covered = [str(uuid.uuid4()) for _ in range(sequences)]
+    world.write(
+        "inference_run",
+        id=run,
+        state="Finished",
+        uses_usual_settings=1,
+        covered_sequences=json.dumps(covered),
+    )
+    world.write(
+        "model_use",
+        id=str(uuid.uuid4()),
+        role=ModelUseRole.CURRENT.value,
+        inference_run=run,
+        model=str(detector),
+    )
+    for sequence in covered:
+        world.write("run_sequence", inference_run=run, sequence=sequence)
+
+
+def _launch_after_an_import(world: ModelsWorld) -> Callable[[], object]:
+    world.import_card([1, 1])
+    return world.runs.start_owed
+
+
+def _restart_after_a_regrouping(world: ModelsWorld) -> Callable[[], object]:
+    imported = world.import_card([1, 1])
+    world.runs.start_owed()
+    regroup_first_sequence(world, imported)
+    return world.runs.start_owed
+
+
+def _start_by_a_person(world: ModelsWorld) -> Callable[[], object]:
+    request = request_over(world.import_card([1, 1]))
+    return lambda: world.service.start_inference_run(PRACTITIONER, request)
+
+
+def _runs_recorded(world: ModelsWorld) -> int:
+    return sum(made.type == "InferenceRun" for made in world.outbox.waiting.made)
+
+
+@pytest.mark.parametrize(
+    "arrange", [_launch_after_an_import, _restart_after_a_regrouping, _start_by_a_person]
+)
+def test_starting_a_run_costs_the_same_however_many_sequences_other_runs_classified(
+    tmp_path: Path, arrange: Callable[[ModelsWorld], Callable[[], object]]
+) -> None:
+    # The window waits for each of these starts, so none may read the project's results (QA-6).
+    costs = []
+    for earlier in (1, 100):
+        with ModelsWorld.open(tmp_path / str(earlier)) as world:
+            _classified_earlier(world, current_detector(world), earlier)
+            start = arrange(world)
+            before = _runs_recorded(world)
+
+            costs.append(_instructions(world.own.connection, start))
+
+            assert _runs_recorded(world) > before
+    # Random identifiers move a few instructions from one project to the other, while a read of
+    # the 99 added results takes hundreds.
+    assert costs[1] - costs[0] < 50

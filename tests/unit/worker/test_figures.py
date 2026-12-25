@@ -104,3 +104,24 @@ def test_probabilities_add_up_to_one_and_keep_the_order_of_the_outputs(
 
     assert np.allclose(shares.sum(axis=1), 1.0, atol=1e-5)
     assert (np.argmax(shares, axis=1) == np.argmax(logits, axis=1)).all()
+
+
+def test_a_model_that_gives_probabilities_itself_keeps_them() -> None:
+    # A second softmax would show 0.71 for the first category.
+    outputs = np.asarray([[0.95, 0.05]], dtype=np.float32)
+
+    assert probabilities(outputs).tolist() == outputs.tolist()
+
+
+@pytest.mark.parametrize(
+    "outputs",
+    [[[0.7, 0.4]], [[1.5, -0.5]], [[0.95, 0.05], [2.0, 1.0]]],
+    ids=["sum", "below-zero", "one-row-of-two"],
+)
+def test_outputs_that_are_no_probabilities_get_the_softmax(outputs: list[list[float]]) -> None:
+    logits = np.asarray(outputs, dtype=np.float32)
+
+    shares = probabilities(logits)
+
+    softmax = np.exp(logits) / np.exp(logits).sum(axis=1, keepdims=True)
+    assert np.allclose(shares, softmax, atol=1e-6)

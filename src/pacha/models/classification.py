@@ -24,7 +24,8 @@ that task in step with the run's records (pacha.models.run_tasks).
 A run writes its proposals only once the worker has finished every medium, because a cancelled
 task is discarded whole (D-570). Without a tracker, a sequence gets one proposal for each
 category that the detector found in it, with every box of that category and the best score as
-its probability (D-130).
+its probability (D-130). The species model, the models of turned-on fields and the comparison
+model read the detector's animal boxes and give their proposals the same way (UC-33 V1).
 
 The same line serves the runs that a person starts in UC-33 and the recompute of one sequence in
 UC-02 V16 (``start``), and their cancel and retry (``cancel``, ``retry``). ``RunJournals`` keeps
@@ -52,7 +53,8 @@ from pacha.models.line_runs import (
     LineDetector,
     LineRun,
     launch_over,
-    proposals_of,
+    line_classifiers,
+    sent_by,
     sheet_of,
 )
 from pacha.models.owed_work import TakenMarks, WaitLog
@@ -65,7 +67,15 @@ from pacha.models.restart_reads import (
     withdrawn_sequences,
 )
 from pacha.models.run_bodies import RECORD_VERSION, InferenceRunBody, ModelUseBody
+from pacha.models.run_fields import RunFields
 from pacha.models.run_journal import RunJournals
+from pacha.models.run_models import (
+    model_use,
+    planned_models,
+    recorded_proposals,
+    sheet_classifiers,
+    with_read_again,
+)
 from pacha.models.run_tasks import (
     FILES_UNUSABLE,
     RUN_ENDED,
@@ -138,6 +148,7 @@ class ClassificationPorts:
         media_store: The folder of Media's local store, which holds one folder per card (TC-11).
         journals: The folder of the run journals, one file for each run that works on this
             computer (QA-4).
+        fields: The fields whose models run and the values that Annotation knows (D-1038).
     """
 
     outbox: Outbox
@@ -149,6 +160,7 @@ class ClassificationPorts:
     model_files: ModelFilesPort
     media_store: Path
     journals: Path
+    fields: RunFields
 
 
 # pylint: disable-next=too-many-instance-attributes  # One per service and per part of the line.
@@ -207,13 +219,14 @@ class CardClassifications:
         (UC-14 V3.2, V8.2; D-833, D-835). A sequence withdrawn from annotation is left out, and
         a card left with no sequence gets no run (D-302).
 
-        The run uses the current detector, the only kind of model that the core sends so far.
-        Without one, no job has a model to run, and the owed sequences are taken with no run, so
-        a later choice of model skips that import (UC-14 main.4). The one exception is an update
-        that replaces the module's file while the import's Sequence records still wait: the
-        replay owes those sequences again, and the detector current by then runs over them (S2
-        of D-1061). While the detector's files are not whole on this computer, the sequences stay
-        owed, so a card imported before the weights arrive still gets its run (D-833).
+        The run uses the current detector and the classifiers that the plan of a run lists, which
+        name the animals in its boxes (D-852, D-980). Without a detector, no job has a box to
+        read, and the owed sequences are taken with no run, so a later choice of model skips that
+        import (UC-14 main.4). The one exception is an update that replaces the module's file
+        while the import's Sequence records still wait: the replay owes those sequences again,
+        and the detector current by then runs over them (S2 of D-1061). While the files of a
+        model of the run are not whole on this computer, the sequences stay owed, so a card
+        imported before the weights arrive still gets its run (D-833).
 
         Returns:
             The runs that start again, then the new ones in the order of their cards.
@@ -226,82 +239,79 @@ class CardClassifications:
             self._go_on()
 
     def _start_cards(self) -> list[InferenceRunId]:
-        """Start one run of the current detector for each card of the owed sequences.
+        """Start one run of the current detector and its classifiers for each card owed.
 
-        The detector's files come before the owed rows. The weights may take days to arrive, a
+        The models' files come before the owed rows. The weights may take days to arrive, a
         season's cards may wait for them, and each call of the window waits for this look (QA-6).
         """
         self._taken.repeat_refused()
-        connection = self._own.connection
-        if not a_sequence_waits(connection):
+        if not a_sequence_waits(self._own.connection):
             return []
         facts = self._store.current_detector()
         if facts is None:
-            self._taken.take(owed_sequences(connection))
+            self._taken.take(owed_sequences(self._own.connection))
             return []
-        if not self._holds_files_of(facts.id):
+        classifiers = [
+            model
+            for model in planned_models(self._store, self._ports.fields, None)
+            if not model.detector
+        ]
+        ran = frozenset(use.model for use in classifiers)
+        if not self._holds_files_of(facts.id, *ran):
             return []
-        owed = owed_sequences(connection)
-        served = served_sequences(connection, facts.id) | self._sent_here(facts.id)
+        owed = owed_sequences(self._own.connection)
+        served = served_sequences(self._own.connection, facts.id, ran) | sent_by(
+            [*self._runs.values(), *self._queued], facts.id, ran
+        )
         media = self._media.by_card(owed.keys() - served)
         sent = {card: {medium.sequence for medium in media[card]} for card in media}
         # A run already serves each of the others, or this computer holds no copy of its media.
         self._taken.take(owed.keys() - set().union(*sent.values()))
         detector = LineDetector.of(facts)
-        use = ModelUseBody(
-            model=detector.model,
-            role=ModelUseRole.CURRENT,
-            untested_when_run=detector.untested,
-            detection_threshold=detector.detection_threshold,
+        uses = (
+            ModelUseBody(
+                model=detector.model,
+                role=ModelUseRole.CURRENT,
+                untested_when_run=detector.untested,
+                detection_threshold=detector.detection_threshold,
+            ),
+            *(model_use(use, names_boxes=True) for use in classifiers),
         )
+        named = line_classifiers(self._store.facts(use.model) for use in classifiers)
         started: list[InferenceRunId] = []
         for card in sorted(media, key=str):
             author = min((owed[sequence] for sequence in sent[card]), key=str)
-            started.append(self._launch(Launch(author, detector, media[card], (use,), (card,))))
+            launch = Launch(author, detector, media[card], uses, (card,), classifiers=named)
+            started.append(self._launch(launch))
             self._taken.take(sent[card])
         return started
 
-    def _sent_here(self, detector: ModelId) -> frozenset[SequenceId]:
-        """List the sequences to which a run of this line is to give a detector's usual result.
-
-        A lock on the module's file may keep back the row of such a run until the bus hands its
-        record again. The reads of the file miss that run, so a second one would give each
-        sequence the same proposals twice (D-833, D-835).
-        """
-        return frozenset(
-            sequence
-            for run in [*self._runs.values(), *self._queued]
-            if run.detector.model == detector and run.body.uses_usual_settings and not run.closed
-            for sequence in run.body.sent_sequences
-        )
-
-    def _holds_files_of(self, detector: ModelId) -> bool:
-        """Tell whether the worker could run the detector, and log once while it could not."""
-        try:
-            self._runnable(detector)
-        except UnknownIdentifierError as refusal:
-            self._waits.waits(
-                detector, logging.INFO, "The runs wait for their detector: %s", refusal
-            )
-            return False
-        self._waits.ended(detector)
+    def _holds_files_of(self, *models: ModelId) -> bool:
+        """Tell whether the worker could run each model, and log once while one could not."""
+        for model in models:
+            try:
+                self._runnable(model)
+            except UnknownIdentifierError as refusal:
+                self._waits.waits(model, logging.INFO, "The runs wait for a model: %s", refusal)
+                return False
+            self._waits.ended(model)
         return True
 
-    def _runnable(self, detector: ModelId) -> RunnableModel:
-        """Give what the worker needs to run a detector, or refuse the act that asks for the run.
+    def _runnable(self, model: ModelId) -> RunnableModel:
+        """Give what the worker needs to run a model, or refuse the act that asks for the run.
 
         A computer that did not import the model lacks its files until the cloud store's copy
         arrives, whole or half copied at first. The contracts name no exception for that state,
-        so the local API answers it as a detector that this computer does not know (UR20 of
+        so the local API answers it as a model that this computer does not know (UR20 of
         docs/design/models-and-datasets.md, D-1114).
 
         Raises:
-            UnknownIdentifierError: When the detector's files are missing or damaged here.
+            UnknownIdentifierError: When the model's files are missing or damaged here.
         """
         try:
-            return self._ports.model_files.runnable(detector)
+            return self._ports.model_files.runnable(model)
         except (FileNotFoundError, ValueError) as problem:
-            message = f"the files of model {detector} are not whole on this computer: {problem}"
+            message = f"the files of model {model} are not whole on this computer: {problem}"
             raise UnknownIdentifierError(message) from problem
 
     def _take_up_last_launch(self) -> None:
@@ -426,10 +436,11 @@ class CardClassifications:
     def start(self, order: RunOrder) -> InferenceRunId:
         """Record the run that a person asked for, and send its sheet unless the hardware is held.
 
-        The sheet lists the media of the run's detector only: each model gets the sequences that
-        lack its own usual result, and the core sends no other kind of model (UC-33 E4.1, D-835).
-        A run whose detector has no sequence has nothing for the worker to do, so it ends at once
-        and covers no sequence, which leaves every other model without a usual result.
+        Each model gets the sequences that lack its own usual result (UC-33 E4.1, D-835). The
+        sheet lists the media of those sequences for the detector and for each classifier, since a
+        classifier reads only the boxes that the detector finds again. A run that sends no medium,
+        such as one where only a comparison detector lacks a result, ends at once and covers no
+        sequence (UR14 of docs/design/models-and-datasets.md).
 
         Args:
             order: The run, which names its models, their sequences and what it covers.
@@ -438,24 +449,19 @@ class CardClassifications:
             The new run.
 
         Raises:
-            ValueError: When no medium of the detector's sequences is on this computer.
-            UnknownIdentifierError: When the detector's files are missing or damaged here.
+            ValueError: When no medium of the models' sequences is on this computer, or a
+                classifier serves several fields.
+            UnknownIdentifierError: When a model's files are missing or damaged here.
         """
         chosen = order.detector
-        media = self._media.of(chosen.sequences)
-        if chosen.sequences and not media:
+        sent = [use for use in order.models if not use.detector and use.sequences]
+        read = set(chosen.sequences).union(*(use.sequences for use in sent))
+        media = self._media.of(read)
+        if read and not media:
             problem = "no medium of the run's sequences is on this computer"
             raise ValueError(problem)
         detector = LineDetector.of(self._store.facts(chosen.model))
-        uses = tuple(
-            ModelUseBody(
-                model=use.model,
-                role=use.role,
-                untested_when_run=use.untested,
-                detection_threshold=use.detection_threshold,
-            )
-            for use in order.models
-        )
+        uses = tuple(model_use(use, names_boxes=use in sent) for use in order.models)
         return self._launch(
             Launch(
                 order.author,
@@ -469,6 +475,7 @@ class CardClassifications:
                 survey=order.survey,
                 recompute=order.recompute,
                 brighter_copy=order.brighter_copy,
+                classifiers=line_classifiers(self._store.facts(use.model) for use in sent),
             )
         )
 
@@ -541,9 +548,9 @@ class CardClassifications:
         The new run's record lists the new sequences, so ``_start_cards`` starts no second run
         over them (UC-14 V3.2, V8.2; D-833).
 
-        A run whose detector lost its files on this computer goes on as it is, since no run could
-        take its place. The new sequences then stay owed, and a later look starts the run again or
-        gives them a run of the current detector once the files are back (D-833).
+        A run with a model that lost its files on this computer goes on as it is, since no run
+        could take its place. The new sequences then stay owed, and a later look starts the run
+        again or gives them a run of the current detector once the files are back (D-833).
         """
         # Each run asks for its own sequences by index, because a look follows every call of the
         # window while a long run works (D-1114). A run that the line closed, or whose task the
@@ -554,7 +561,7 @@ class CardClassifications:
             if lost_a_sequence(self._own.connection, run.body.id)
             and not run.closed
             and not self._tasks.is_cancelled(run)
-            and self._holds_files_of(run.detector.model)
+            and self._holds_files_of(run.detector.model, *(c.model for c in run.classifiers))
         ]
         restarted: list[InferenceRunId] = []
         for run in regrouped:
@@ -573,8 +580,8 @@ class CardClassifications:
         continues it.
 
         A run with the usual settings also leaves out each sequence that holds the usual result
-        of its detector (D-835), and each new one that another run is to give that result
-        (``coming_from_other_runs``, ``_sent_here``).
+        of its detector and of each classifier (D-835), and each new one whose results another run
+        is to give to all of them (``coming_from_other_runs``, ``sent_by``).
 
         When another detector became the current one since the old run started, the new sequences
         stay owed to it, and the same look starts its run over them too (``launch_over``).
@@ -588,10 +595,15 @@ class CardClassifications:
             return None
         if run.body.uses_usual_settings:
             detector = run.detector.model
+            classifiers = frozenset(found.model for found in run.classifiers)
             sent = run.body.sent_sequences
-            coming = coming_from_other_runs(connection, detector, sent)
-            coming |= self._sent_here(detector).difference(sent)
-            served = self._store.usual_results(detector) | coming
+            coming = coming_from_other_runs(connection, detector, classifiers, sent)
+            line = [*self._runs.values(), *self._queued]
+            coming |= sent_by(line, detector, classifiers).difference(sent)
+            served = {medium.sequence for medium in media}
+            for model in (detector, *classifiers):
+                served &= self._store.usual_results_among(model, detector, served)
+            served |= coming
             media = [medium for medium in media if medium.sequence not in served]
         if not media:
             self._end_in_line(run, StopReason.CONTINUED_BY_NEW_RUN, run.author)
@@ -614,7 +626,7 @@ class CardClassifications:
             member: The person who retries it, who signs the record of its new start.
 
         Raises:
-            UnknownIdentifierError: When the detector was removed, or its files are missing or
+            UnknownIdentifierError: When a model was removed, or its files are missing or
                 damaged on this computer. The run then stays Interrupted for a later retry.
         """
         latest, stored = self._records.latest(run)
@@ -652,12 +664,18 @@ class CardClassifications:
             The run, whose sheet lists only the media that the journal lacks.
 
         Raises:
-            UnknownIdentifierError: When the detector was removed since, or its files are missing
-                or damaged on this computer.
+            UnknownIdentifierError: When a model was removed since, or its files are missing or
+                damaged on this computer.
         """
         run = stored.id
         detector = self._detector_of_stored(run, stored)
         model = self._runnable(detector.model)
+        classifiers = line_classifiers(
+            self._store.facts(use.model) for use in stored.model_uses if use.names_boxes
+        )
+        boxes = sheet_classifiers(
+            self._ports.fields, detector, model.categories, classifiers, self._runnable
+        )
         media = {medium.path: medium for medium in self._media.of(stored.sent_sequences)}
         kept = self._journals.finished_media(run, media)
         rebuilt = LineRun(
@@ -667,10 +685,11 @@ class CardClassifications:
             categories=model.categories,
             author=author,
             sheet=sheet_of(
-                JobKind.RESUME, stored, detector, model, media_to_resume(list(media), kept)
+                JobKind.RESUME, stored, detector, model, media_to_resume(list(media), kept), boxes
             ),
             media=media,
             task=self._tasks.task_to_resume(run),
+            classifiers=classifiers,
         )
         for result in kept.values():
             rebuilt.take_in(result)
@@ -683,7 +702,7 @@ class CardClassifications:
             (use.model, use.role) for use in stored.model_uses if facts[use.model].detector
         )
         if chosen is None:
-            problem = f"run {run} used no current or named detector, the kind that the core sends"
+            problem = f"run {run} used no current or named detector, whose boxes a run reads"
             raise ValueError(problem)
         return LineDetector.of(facts[chosen])
 
@@ -719,8 +738,17 @@ class CardClassifications:
         if not launch.media:
             return self._end_unrun(launch)
         now = self._ports.clock.now()
+        # Every model loads before the record goes out, so a missing file leaves no run behind.
         model = self._runnable(launch.detector.model)
+        boxes = sheet_classifiers(
+            self._ports.fields,
+            launch.detector,
+            model.categories,
+            launch.classifiers,
+            self._runnable,
+        )
         run = InferenceRunId(uuid.uuid4())
+        launch = with_read_again(launch, self._store)
         # A long run waits while another one holds the hardware, and its sheet goes out when that
         # run ends (UC-33 E8, D-394, D-1079). A recompute is a quick request: the worker takes it
         # ahead of a long run, which keeps its place, so it never waits (S7 of D-1061).
@@ -753,8 +781,10 @@ class CardClassifications:
                     launch.detector,
                     model,
                     [medium.path for medium in launch.media],
+                    boxes,
                 ),
                 media={medium.path: medium for medium in launch.media},
+                classifiers=launch.classifiers,
             )
         )
         if continues is not None:
@@ -772,11 +802,10 @@ class CardClassifications:
     def _end_unrun(self, launch: Launch) -> InferenceRunId:
         """Record a run that has no medium for the worker as Finished at once, covering nothing.
 
-        The core sends the worker no classifier yet, so a run whose detector holds a result
-        for every sequence has nothing to do, although a species model of the run still lacks
-        its result. The run holds neither the hardware nor a task, and it covers no sequence,
-        so no model gains a usual result and a later run finds those sequences again (UR4 of
-        docs/design/models-and-datasets.md, D-835).
+        An order gives at least one model a sequence, so here only a comparison detector lacks a
+        result, and the worker never runs it (UR14 of docs/design/models-and-datasets.md). The run
+        holds neither the hardware nor a task, and it covers no sequence, so no model gains a
+        usual result from it (UR12, D-835).
         """
         run = InferenceRunId(uuid.uuid4())
         now = self._ports.clock.now()
@@ -891,7 +920,8 @@ class CardClassifications:
         now = self._ports.clock.now()
         if ended.outcome is JobOutcome.FINISHED and not run.stopping:
             proposals = [
-                self._record("Proposal", run.author, body) for body in proposals_of(run, now)
+                self._record("Proposal", run.author, body)
+                for body in recorded_proposals(self._ports.fields, run, now)
             ]
             covered = tuple(sorted(run.read, key=str))
             closing = self._closed(run, InferenceRunState.FINISHED, None, covered)

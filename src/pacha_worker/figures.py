@@ -21,6 +21,9 @@ type Scores = npt.NDArray[np.float32]
 RANKED: Final = 5
 """The most probable categories that a prediction keeps (D-829)."""
 
+SUM_TOLERANCE: Final = 1e-4
+"""How far from 1 a row of a model's own probabilities may add up, as float32 rounds them."""
+
 
 def field_slices(fields: Sequence[LearnedField]) -> Iterator[tuple[LearnedField, slice]]:
     """Give each field with the slice of the outputs that holds its categories.
@@ -41,12 +44,20 @@ def field_slices(fields: Sequence[LearnedField]) -> Iterator[tuple[LearnedField,
 def probabilities(logits: Scores) -> Scores:
     """Turn one field's outputs into probabilities that add up to 1 for each crop.
 
+    Some exported models end in their own softmax, and a second one would flatten their figures,
+    such as 0.95 into 0.71 between two categories. Outputs that are probabilities already
+    therefore stay as they are (D-130; row W22 of the design page).
+
     Args:
         logits: The field's slice of the outputs.
 
     Returns:
-        The softmax of each row.
+        The outputs when every row holds probabilities, else the softmax of each row.
     """
+    # Raw outputs add up to 1 with no value below 0 only by a rare accident, so the test cannot
+    # mistake them for probabilities in practice.
+    if (logits >= 0).all() and np.allclose(logits.sum(axis=1), 1.0, rtol=0, atol=SUM_TOLERANCE):
+        return logits.astype(np.float32)
     # Subtracting each row's largest output keeps the exponentials finite and leaves the
     # probabilities unchanged.
     shifted = np.exp(logits - logits.max(axis=1, keepdims=True))
@@ -65,7 +76,7 @@ def shares_by_field(
         rows: The number of crops that the model read.
 
     Yields:
-        Each field and the softmax of its slice, one row per crop.
+        Each field and the probabilities of its slice, one row per crop.
 
     Raises:
         ValueError: The outputs hold another number of rows or categories than the crops and the

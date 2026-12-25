@@ -8,6 +8,7 @@ V16). The fake worker runs no model: a test feeds the results that a worker woul
 
 import json
 import uuid
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
@@ -20,12 +21,14 @@ from pacha.models.runs import run_detector
 from pacha.models.service import Models
 from pacha.models.store import ModelStore
 from pacha.models.worker_messages import (
+    BoxRanking,
     Detected,
     DetectedBox,
     Ended,
     JobKind,
     JobOutcome,
     JobSheet,
+    RankedCategory,
 )
 from pacha.shared_kernel.dtos import (
     Box,
@@ -248,6 +251,22 @@ def test_a_scope_whose_sequences_all_hold_the_usual_result_is_refused(tmp_path: 
         assert world.snapshot() == before
 
 
+def test_a_start_over_a_batch_and_a_card_leaves_out_what_the_card_holds(tmp_path: Path) -> None:
+    with ModelsWorld.open(tmp_path, accepting=True) as world:
+        current_detector(world)
+        lacking, held = world.import_card([1]), world.import_card([1])
+        _finish_over(world, request_over(held))
+        batches = frozenset({_batch(world, lacking, 1)})
+        scope = EMPTY_SCOPE.model_copy(update={"batches": batches, "cards": frozenset({held.card})})
+
+        world.service.start_inference_run(
+            PRACTITIONER, InferenceRequest(scope=scope, named_model=None)
+        )
+
+        # The run over the held card and the new run over the batch, and none over the card again.
+        assert len(runs(world)) == 2
+
+
 def _finish_over(world: ModelsWorld, request: InferenceRequest) -> JobSheet:
     """Start a run, let the worker give boxes on every medium it was sent, and end the run."""
     world.service.start_inference_run(PRACTITIONER, request)
@@ -257,7 +276,20 @@ def _finish_over(world: ModelsWorld, request: InferenceRequest) -> JobSheet:
     return sheet
 
 
-def test_a_species_model_that_never_ran_holds_no_usual_result(tmp_path: Path) -> None:
+def _classify_over(world: ModelsWorld, request: InferenceRequest) -> JobSheet:
+    """Start a run, let the worker name an animal in a box of every medium, and end the run."""
+    world.service.start_inference_run(PRACTITIONER, request)
+    sheet = world.worker.submitted[-1]
+    named = RankedCategory(category="animal", probability=0.9)
+    ranking = BoxRanking(classifier=0, field=SPECIES, categories=(named,))
+    box = _BOX.model_copy(update={"rankings": (ranking,)})
+    for medium in sheet.media_paths:
+        world.runs.receive(Detected(subject=sheet.subject, medium=medium, boxes=(box,)))
+    _end(world, sheet)
+    return sheet
+
+
+def test_a_species_model_gains_its_usual_result_once_the_worker_ran_it(tmp_path: Path) -> None:
     with ModelsWorld.open(tmp_path, accepting=True) as world:
         detector = current_detector(world)
         species = world.classifier(detector, "PACHA-Andes")
@@ -267,48 +299,11 @@ def test_a_species_model_that_never_ran_holds_no_usual_result(tmp_path: Path) ->
         _finish_over(world, request_over(imported))
 
         store = ModelStore(world.own)
-        assert store.usual_results(detector) == frozenset(imported.sequences)
-        assert store.usual_results(species) == frozenset()
+        assert store.usual_results(detector, detector) == frozenset(imported.sequences)
+        assert store.usual_results(species, detector) == frozenset(imported.sequences)
 
 
-def test_a_second_start_after_a_run_with_a_species_model_still_finds_the_sequences(
-    tmp_path: Path,
-) -> None:
-    with ModelsWorld.open(tmp_path, accepting=True) as world:
-        detector = current_detector(world)
-        species = world.classifier(detector, "PACHA-Andes")
-        world.choose_current(species, job=SPECIES)
-        imported = world.import_card([1, 1])
-        _finish_over(world, request_over(imported))
-
-        world.service.start_inference_run(PRACTITIONER, request_over(imported))
-
-        later = [body for body in _bodies(world) if body.state is InferenceRunState.FINISHED]
-        assert len(later) == 2
-        assert later[-1].covered_sequences == ()
-        assert {use.model for use in later[-1].model_uses} == {detector, species}
-        assert ModelStore(world.own).usual_results(species) == frozenset()
-
-
-def test_a_detector_that_covered_a_sequence_does_not_run_on_it_again(tmp_path: Path) -> None:
-    with ModelsWorld.open(tmp_path, accepting=True) as world:
-        detector = current_detector(world)
-        imported = world.import_card([1, 1])
-        _finish_over(world, request_over(imported))
-        species = world.classifier(detector, "PACHA-Andes")
-        world.choose_current(species, job=SPECIES)
-
-        world.service.start_inference_run(PRACTITIONER, request_over(imported))
-
-        assert len(world.worker.submitted) == 1
-        assert len(_proposals(world)) == 2
-        assert len(world.tasks()) == 1
-        latest = _bodies(world)[-1]
-        assert (latest.state, latest.sent_sequences) == (InferenceRunState.FINISHED, ())
-        assert ModelStore(world.own).usual_results(detector) == frozenset(imported.sequences)
-
-
-def test_a_new_species_model_gives_the_detector_only_the_sequences_it_lacks(
+def test_a_new_species_model_has_the_detector_read_again_and_records_only_missing_results(
     tmp_path: Path,
 ) -> None:
     with ModelsWorld.open(tmp_path, accepting=True) as world:
@@ -321,13 +316,17 @@ def test_a_new_species_model_gives_the_detector_only_the_sequences_it_lacks(
             named_model=None,
         )
         _finish_over(world, first)
-        world.choose_current(world.classifier(detector, "PACHA-Andes"), job=SPECIES)
+        species = world.classifier(detector, "PACHA-Andes")
+        world.choose_current(species, job=SPECIES)
 
-        second = _finish_over(world, request_over(imported))
+        second = _classify_over(world, request_over(imported))
 
-        assert len(second.media_paths) == 1
-        assert second.media_paths[0] not in world.worker.submitted[0].media_paths
-        assert ModelStore(world.own).usual_results(detector) == frozenset(imported.sequences)
+        assert len(second.media_paths) == 3
+        later = Counter(body.proposed_by for body in _proposals(world)[2:])
+        assert later == {detector: 1, species: 3}
+        assert ModelStore(world.own).usual_results(species, detector) == frozenset(
+            imported.sequences
+        )
 
 
 def test_a_comparison_detector_runs_no_job_and_holds_no_usual_result(tmp_path: Path) -> None:
@@ -341,8 +340,8 @@ def test_a_comparison_detector_runs_no_job_and_holds_no_usual_result(tmp_path: P
 
         store = ModelStore(world.own)
         assert sheet.kind is JobKind.INFERENCE
-        assert store.usual_results(detector) == frozenset(imported.sequences)
-        assert store.usual_results(other) == frozenset()
+        assert store.usual_results(detector, detector) == frozenset(imported.sequences)
+        assert store.usual_results(other, detector) == frozenset()
 
 
 def test_of_two_current_detectors_the_one_with_the_lowest_identifier_runs(tmp_path: Path) -> None:
@@ -359,8 +358,8 @@ def test_of_two_current_detectors_the_one_with_the_lowest_identifier_runs(tmp_pa
 
         store = ModelStore(world.own)
         (waiting,) = {first, second} - {running}
-        assert store.usual_results(running) == frozenset(imported.sequences)
-        assert store.usual_results(waiting) == frozenset()
+        assert store.usual_results(running, running) == frozenset(imported.sequences)
+        assert store.usual_results(waiting, running) == frozenset()
 
 
 def test_a_recompute_never_counts_as_the_usual_result(tmp_path: Path) -> None:

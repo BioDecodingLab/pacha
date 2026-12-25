@@ -316,7 +316,12 @@ def test_a_run_of_a_replaced_detector_starts_again_beside_a_run_of_the_one_in_us
             species: ModelUseRole.CURRENT,
             comparison: ModelUseRole.COMPARISON,
         }
-        assert {use.model: use.role for use in own.model_uses} == {in_use: ModelUseRole.CURRENT}
+        # The run of the detector in use has the classifiers too, which name its animals.
+        assert {use.model: use.role for use in own.model_uses} == {
+            in_use: ModelUseRole.CURRENT,
+            species: ModelUseRole.CURRENT,
+            comparison: ModelUseRole.COMPARISON,
+        }
 
 
 def test_a_regrouped_run_whose_detector_lost_its_files_starts_again_once_they_are_back(
