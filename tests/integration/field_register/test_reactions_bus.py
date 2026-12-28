@@ -19,6 +19,7 @@ from pacha.field_register.reactions import REACTION_TABLES
 from pacha.field_register.subscriber import FieldRegisterSubscriber
 from pacha.shared_kernel.bus import RecordBus
 from pacha.shared_kernel.files import Module, own_file_path
+from pacha.shared_kernel.identifiers import SpeciesId
 from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.records import Record, Verdict
 from tests.support.bus import History, Waiting, arrival
@@ -33,13 +34,14 @@ from tests.support.field_register_reactions import (
     copy,
     guessed_by,
     hand,
+    ident,
     ingested,
     land,
+    listed,
     mapped,
     medium,
     place_lost,
     replaced,
-    setting,
     sighting,
 )
 
@@ -97,11 +99,10 @@ def _acts(scene: Scene) -> list[Record]:
 
 
 def _acts_that_count_from_their_arrival(scene: Scene) -> list[Record]:
-    """Give the records of a setting, a merge and a mapping, whose rows depend on their arrival."""
-    rule = scene.marks[-1].identifier
+    """Give the records whose rows depend on their arrival: a merge, a mapping and a species."""
     return [
-        setting(scene.world, rule, DEER, 45),
         replaced(scene.world, DEER, PACA, minute=50),
+        listed(scene.world, SpeciesId(ident(8003)), 52),
         mapped(scene.world, {"Cuniculus": PACA}, 55),
     ]
 

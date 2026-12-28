@@ -12,9 +12,10 @@ The records are the following:
 - A change of a batch assignment: the moment its holder first worked it, or ended it.
 
 Every answer is a record, and the state of a field is never stored (D-235). An answer counts only
-when its record reaches the cloud store while her assignment is open, so the answer's handler
-judges it once, at its arrival, from the rows that the earlier arrivals left (UC-02 E4.1, D-370).
-A replay in arrival order therefore rebuilds the same rows (C52 of D-1079, D-1091).
+when its record reaches the cloud store while her assignment is open and she holds the role that
+the assignment needs, so the answer's handler judges it once, at its arrival, from the rows that
+the earlier arrivals left (UC-02 E4.1, UC-10 E9, D-370). A replay in arrival order therefore
+rebuilds the same rows (C52 of D-1079, D-1091).
 
 Each handler writes with ``INSERT OR IGNORE`` on the record's identifier, so a second handing
 leaves the same rows. Each handler first reads the keys it needs from the body; a body without
@@ -23,10 +24,12 @@ them changes no row, since one wrong body must not hold back every record behind
 
 import json
 import uuid
+from dataclasses import dataclass
 from typing import Final, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
 
+from pacha.annotation.arrival_roles import RolesHeld
 from pacha.annotation.batch_records import mark_completed
 from pacha.annotation.domain import Answer, BehaviourSpan, Message, NotPublicMark
 from pacha.annotation.escalation_records import settle_escalation_of_answer
@@ -42,6 +45,7 @@ from pacha.shared_kernel.coordinators import CoordinatorsInForce, blanking_count
 from pacha.shared_kernel.enumerations import (
     AnswerKind,
     AnswerState,
+    AssignmentKind,
     AssignmentState,
     BatchState,
     ClassificationMethod,
@@ -211,14 +215,29 @@ def _read[B: _Body](reading: type[B], record: Record) -> B | None:
         return None
 
 
+@dataclass(frozen=True)
+class _Judgement:
+    """Whether an answer counts at its arrival, and the reason that its row keeps when it does not.
+
+    An answer that its author had no right to give at all keeps no reason, as one that the arrival
+    check refused, so it never joins the late acts that a coordinator may still count (CE-7).
+    """
+
+    counts: bool
+    reason: NotCountedReason | None = None
+
+
 class AnswerHandler:
     """Derives the observation and the answer from an answer's record, and judges its arrival.
 
     The author's computer keeps the answer at once, not counted and with no arrival. At the
-    arrival, the answer counts when its assignment is neither handed back, reassigned nor
-    cancelled and its batch is not cancelled (UC-02 E4.1, D-370). A record that the arrival check
-    refuses stays in the history, not counted (D-370). The judgement happens once, at the first
-    handing with an arrival, so a later closing of the assignment changes no earlier verdict. A
+    arrival, the answer counts when its author holds the assignment, when the assignment is
+    neither handed back, reassigned nor cancelled and its batch is not cancelled, and when she
+    held a role that the assignment needs (UC-02 E4.1, UC-10 E9, D-370). An answer weighs by the
+    kind of its assignment, so an annotator's answer in a review assignment would otherwise weigh
+    as an expert's (D-914, D-1114). A record that the arrival check refuses stays in the history,
+    not counted (D-370). The judgement happens once, at the first handing with an arrival, so a
+    later closing of the assignment or a later loss of the role changes no earlier verdict. A
     later version of an answer writes no row of the answer and only marks it, and only the
     answer's author may mark it: its time as estimated (UC-02 E12.2) or the moment she opened the
     reply to its doubt (UC-45 V3.2). The opening locks her answers on the sequence at once, and an
@@ -240,17 +259,23 @@ class AnswerHandler:
             coordinators: Tells whether the author of a blanking was a coordinator at its arrival.
                 None says that no reader is wired, and then no blanking counts, since nothing
                 shows its author's right (UC-43 E8, QA-5).
-            people: Reads who held a role when a record arrived, which tells whether the author may
-                still answer a restricted field (UC-02 E15). None judges no restriction.
+            people: Reads who held a role when a record arrived, which tells whether the author held
+                the role that her assignment needs (UC-10 E9) and whether she may still answer a
+                restricted field (UC-02 E15). None judges neither.
         """
         self._connection = own.connection
         self._coordinators = coordinators
         self._people = people
+        self._roles = RolesHeld(people)
 
     @property
     def reaction(self) -> str:
-        """The name of the rows that the handler derives, with the restriction (C52 of D-1079)."""
-        return reaction_judging_restrictions(self)
+        """The name of the rows that the handler derives, with its rules (C52 of D-1079).
+
+        The rule on the author's assignment and role joined the name, so a file kept before it
+        replays once and judges every earlier answer again.
+        """
+        return f"{reaction_judging_restrictions(self)}, by the holder and her role at the arrival"
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
         """Keep the answer's rows, then judge them once the record arrives.
@@ -269,7 +294,7 @@ class AnswerHandler:
             self._apply_version(record, body, arrival)
             return
         answer = str(record.identifier)
-        self._write(answer, body)
+        self._write(answer, body, record.author)
         # A version of her own may have arrived before this record, and its mark and its opening
         # wait for it, as does a coordinator's blanking.
         self._settle_mark(answer)
@@ -282,22 +307,14 @@ class AnswerHandler:
         ).fetchone()
         if judged is None or judged[0] is not None:
             return
-        if record.verdict is Verdict.NOT_COUNTED:
-            # The verdict carries no reason, so the row keeps none (NotCountedReason).
-            counted, reason = False, None
-        else:
-            counted = self._assignment_open(body.assignment)
-            reason = None if counted else NotCountedReason.ASSIGNMENT_CLOSED.value
-            if counted and self._answers_closed(body):
-                counted = False
-                reason = NotCountedReason.GIVEN_AFTER_HER_ANSWERS_CLOSED.value
+        judgement = self._judge(record, body, arrival)
         self._connection.execute(
             "UPDATE observation SET arrived_at = ? WHERE id = ?",
             (to_column(arrival.stamp), answer),
         )
         self._connection.execute(
             "UPDATE answer SET counted = ?, not_counted_reason = ? WHERE id = ?",
-            (int(counted), reason, answer),
+            (int(judgement.counts), to_column(judgement.reason), answer),
         )
         # An answer on a field restricted from its author stops counting before anything else
         # acts on it (UC-02 E15).
@@ -469,7 +486,7 @@ class AnswerHandler:
             (answer,),
         )
 
-    def _write(self, answer: str, body: _AnswerBody) -> None:
+    def _write(self, answer: str, body: _AnswerBody, author: PersonId) -> None:
         made_at = to_column(body.classification_timestamp)
         self._connection.execute(
             "INSERT OR IGNORE INTO observation (id, classification_method,"
@@ -537,25 +554,39 @@ class AnswerHandler:
             "INSERT OR IGNORE INTO answer_view_flank (answer, medium, flank) VALUES (?, ?, ?)",
             [(answer, to_column(mark.medium), mark.flank.value) for mark in body.view_flanks],
         )
-        # The assignment's last answer is derived from its answers (D-235).
+        # The assignment's last answer is derived from its answers (D-235), and only its holder's
+        # record gives it one, since a forged one would put off the notice of an idle assignment.
         self._connection.execute(
             "UPDATE assignment SET last_answer_at = ?"
-            " WHERE id = ? AND (last_answer_at IS NULL OR last_answer_at < ?)",
-            (made_at, to_column(body.assignment), made_at),
+            " WHERE id = ? AND holder = ? AND (last_answer_at IS NULL OR last_answer_at < ?)",
+            (made_at, to_column(body.assignment), to_column(author), made_at),
         )
 
-    def _assignment_open(self, assignment: AssignmentId) -> bool:
+    def _judge(self, record: Record, body: _AnswerBody, arrival: ArrivalKey) -> _Judgement:
+        if record.verdict is Verdict.NOT_COUNTED:
+            # The verdict carries no reason, so the row keeps none (NotCountedReason).
+            return _Judgement(counts=False)
         row = self._connection.execute(
-            "SELECT a.state, b.state FROM assignment a"
+            "SELECT a.holder, a.kind, a.state, b.state FROM assignment a"
             " LEFT JOIN batch_assignment t ON t.id = a.id LEFT JOIN batch b ON b.id = t.batch"
             " WHERE a.id = ?",
-            (to_column(assignment),),
+            (to_column(body.assignment),),
         ).fetchone()
-        # A take that lost on arrival has no rows, so its answers count for no assignment. An
-        # escalation has no batch, so only its own state decides (UC-16 V13, UC-19 E5).
-        return (
-            row is not None and row[0] in _ANSWER_COUNTS_IN and row[1] != BatchState.CANCELLED.value
-        )
+        if row is None:
+            # A take that lost on arrival has no rows, so its answers count for no assignment.
+            return _Judgement(counts=False, reason=NotCountedReason.ASSIGNMENT_CLOSED)
+        holder, kind, state, batch_state = row
+        if {str(record.author), str(body.classified_by)} != {str(holder)}:
+            return _Judgement(counts=False)
+        reason = None
+        # An escalation has no batch, so only its own state decides (UC-16 V13, UC-19 E5).
+        if state not in _ANSWER_COUNTS_IN or batch_state == BatchState.CANCELLED.value:
+            reason = NotCountedReason.ASSIGNMENT_CLOSED
+        elif self._answers_closed(body):
+            reason = NotCountedReason.GIVEN_AFTER_HER_ANSWERS_CLOSED
+        elif not self._roles.may_answer(record.author, AssignmentKind(str(kind)), arrival):
+            reason = NotCountedReason.ROLE_OR_ACCESS_ENDED
+        return _Judgement(counts=reason is None, reason=reason)
 
 
 class MessageHandler:
@@ -736,6 +767,10 @@ class AssignmentRecordHandler:
     which moves its derived state to Being worked or Complete (D-235). A change that the arrival
     check refuses takes back the moment it set. A completion that arrived is marked beside the
     assignment, since the places of a batch count only what arrived (D-370).
+
+    Only the holder works her assignment, so another person's record changes neither moment, and
+    one that the arrival check refuses takes back none of hers. The arrival check cannot see who
+    holds an assignment (CE-7, D-1114).
     """
 
     def __init__(self, own: OwnFile, takes: RecordHandler) -> None:
@@ -752,10 +787,14 @@ class AssignmentRecordHandler:
     def reaction(self) -> str:
         """The name of the reaction, which names the handler of the takes beside this one.
 
-        A version that changes how a take is judged then replays the file (C52 of D-1079).
+        A version that changes how a take or a change of an assignment is judged then replays the
+        file (C52 of D-1079).
         """
         kind = type(self)
-        return f"{kind.__module__}.{kind.__qualname__} with {reaction_name(self._takes)}"
+        return (
+            f"{kind.__module__}.{kind.__qualname__} by the holder's records"
+            f" with {reaction_name(self._takes)}"
+        )
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
         """React to a take or to a change of an assignment.
@@ -771,6 +810,12 @@ class AssignmentRecordHandler:
         if body is None:
             return
         assignment = to_column(body.assignment)
+        held_by_author = self._connection.execute(
+            "SELECT 1 FROM assignment WHERE id = ? AND holder = ?",
+            (assignment, to_column(record.author)),
+        ).fetchone()
+        if held_by_author is None:
+            return
         if record.verdict is Verdict.NOT_COUNTED:
             # A completion's body holds the earlier opening too, so it takes back its end only.
             if body.completed_at is not None:

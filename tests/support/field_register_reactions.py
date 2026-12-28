@@ -20,7 +20,13 @@ from pacha.field_register.tables import DeploymentRow, StationRow
 from pacha.shared_kernel.dtos import NewStation
 from pacha.shared_kernel.enumerations import CardProblem, DeploymentState, FileState
 from pacha.shared_kernel.files import to_column
-from pacha.shared_kernel.identifiers import DeploymentId, RecordId, SpeciesId, StationId
+from pacha.shared_kernel.identifiers import (
+    DeploymentId,
+    ObservationFieldId,
+    RecordId,
+    SpeciesId,
+    StationId,
+)
 from pacha.shared_kernel.records import Record, Verdict, make_record
 from pacha.shared_kernel.values import Interval
 from tests.support.bus import arrival
@@ -119,13 +125,20 @@ DEER: Final = SpeciesId(uuid.UUID("0190f2a4-0000-7000-8000-000000008002"))
 BEFORE_THE_ACTS: Final = -1000
 """The minute at which the scene's list and its version 2 arrive, before any act of a test."""
 
+SPECIES_FIELD: Final = ObservationFieldId(uuid.UUID("0190f2a4-0000-7000-8000-000000009101"))
+"""The field that holds the species of the scene's list."""
+
 MODEL: Final = uuid.UUID("0190f2a4-0000-7000-8000-000000009001")
 """The classifier that proposes the scenes' categories."""
 
 
 def listed(world: RegisterWorld, species: SpeciesId, minute: int = BEFORE_THE_ACTS) -> Record:
     """Make the Species record that adds a species to the list; the two share one identifier."""
-    body: dict[str, JsonValue] = {"value": str(species), "scientific_name": "Cuniculus inventus"}
+    body: dict[str, JsonValue] = {
+        "value": str(species),
+        "field": str(SPECIES_FIELD),
+        "scientific_name": "Cuniculus inventus",
+    }
     made = record(world, "Species", body, minute)
     return made.model_copy(update={"identifier": RecordId(species)})
 
@@ -162,9 +175,14 @@ def replaced(
     *by: SpeciesId,
     minute: int,
     supersedes: RecordId | None = None,
+    field: ObservationFieldId = SPECIES_FIELD,
 ) -> Record:
-    """Make a FieldValue record that changes a species; ``by`` lists all that replaced it so far."""
-    body: dict[str, JsonValue] = {"value": str(species), "retired": bool(by)}
+    """Make a FieldValue record that changes a value; ``by`` lists all that replaced it so far."""
+    body: dict[str, JsonValue] = {
+        "value": str(species),
+        "field": str(field),
+        "retired": bool(by),
+    }
     if by:
         body["replaced_by"] = [str(each) for each in by]
     over = RecordId(species) if supersedes is None else supersedes
@@ -172,10 +190,17 @@ def replaced(
     return made.model_copy(update={"superseded_record": over})
 
 
-def answer(world: RegisterWorld, sequence: int, minute: int, *values: uuid.UUID) -> Record:
+def answer(
+    world: RegisterWorld,
+    sequence: int,
+    minute: int,
+    *values: uuid.UUID,
+    field: ObservationFieldId = SPECIES_FIELD,
+) -> Record:
     """Make an Answer that gives sequence «sequence» some values, as Annotation writes it."""
     body: dict[str, JsonValue] = {
         "sequence": str(ident(sequence)),
+        "field": str(field),
         "answer_kind": "value",
         "values": [str(value) for value in values],
     }
@@ -189,6 +214,7 @@ def guess(
     body: dict[str, JsonValue] = {
         "id": str(ident(5000 + minute)),
         "sequence": str(ident(sequence)),
+        "field": str(SPECIES_FIELD),
         "value": None if value is None else str(value),
         "names_sensitive_species": flagged,
     }
@@ -208,6 +234,7 @@ def guessed_by(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # A test
     body: dict[str, JsonValue] = {
         "id": str(ident(5000 + minute)),
         "sequence": str(ident(sequence)),
+        "field": str(SPECIES_FIELD),
         "value": None if value is None else str(value),
         "model_category": category,
         "proposed_by": str(model),

@@ -134,7 +134,7 @@ class ProposalBody(FrozenModel):
     """The body of a Proposal record: one value that a model proposes for one field of a sequence.
 
     Annotation keeps the proposal as an observation of the sequence (concept C113). To protect
-    stations (D-949), the Field register reads ``sequence``, ``value``, ``proposed_by``,
+    stations (D-949), the Field register reads ``sequence``, ``field``, ``value``, ``proposed_by``,
     ``model_category`` and ``names_sensitive_species``.
 
     Attributes:

@@ -3,7 +3,7 @@
 import uuid
 from typing import Final
 
-from pacha.shared_kernel.enumerations import FieldKind, FieldReaders, Role
+from pacha.shared_kernel.enumerations import BatchKind, FieldKind, FieldReaders, Role
 from pacha.shared_kernel.identifiers import (
     ObservationFieldId,
     PersonId,
@@ -21,7 +21,9 @@ THREE_NAMES: Final = ("Animal", "Persona", "Vehículo")
 
 
 def newcomers(world: PartitionWorld, offer: Offer, number: int) -> list[Record]:
-    """Make the takes of new annotators on other computers, in the order of their arrivals.
+    """Make the takes of new people on other computers, in the order of their arrivals.
+
+    Each one holds the role that the kind of the batch needs, so only the places judge her take.
 
     Args:
         world: The wired module.
@@ -32,7 +34,9 @@ def newcomers(world: PartitionWorld, offer: Offer, number: int) -> list[Record]:
         The record of each take, which the test lands.
     """
     scene = Scene(world)
-    return [scene.foreign_take(PersonId(uuid.uuid4()), offer) for _ in range(number)]
+    role = Role.EXPERT if offer.kind is BatchKind.REVIEW else Role.ANNOTATOR
+    people = [world.people.give(PersonId(uuid.uuid4()), role) for _ in range(number)]
+    return [scene.foreign_take(person, offer) for person in people]
 
 
 def counted(world: PartitionWorld, takes: list[Record]) -> list[bool]:
