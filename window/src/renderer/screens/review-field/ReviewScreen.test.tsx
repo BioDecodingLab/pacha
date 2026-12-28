@@ -18,6 +18,7 @@ import { EXCEPTIONS, REVIEW, TRAIL_CRUMB } from '../take-a-batch/texts.ts';
 import { EXPERT, MAIN, OPEN_REVIEW, REVIEW_ASSIGNMENT } from './fixtures.ts';
 import { END_REVIEW_TEXTS, REVIEW_TEXTS, ROUTE_TEXTS } from './review-texts.ts';
 import { ReviewScreen } from './ReviewScreen.tsx';
+import { ESCALATE_TEXTS } from '../escalation/texts.ts';
 import type { FakeLocalApi } from '../../api/fake-local-api.ts';
 import { answeringHandBack, handBackCore, PREVIEW } from '../hand-back/fixtures.ts';
 import { ESCALATED, ReviewRowCore, type ReviewRowSetup } from './row-fixtures.ts';
@@ -363,5 +364,18 @@ describe('«Devolver el lote» opens the hand-back of the review batch (UC-05 V2
     await field();
 
     expect(screen.queryByRole('button', { name: 'Devolver el lote' })).toBeNull();
+  });
+});
+
+describe('the role in which the row reviews', () => {
+  it.each([
+    [['expert'], 1],
+    [['expert', 'specialist'], 1],
+    [['specialist'], 0],
+  ] as const)('offers the roles %j %i ways to escalate by button', async (roles, offers) => {
+    await arrange({ roles, waiting: [MAIN] });
+    await screen.findByRole('button', { name: /^Listo, siguiente/u });
+
+    expect(screen.queryAllByRole('button', { name: ESCALATE_TEXTS.open })).toHaveLength(offers);
   });
 });

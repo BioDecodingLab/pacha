@@ -12,12 +12,17 @@ import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'rea
 
 import { Button, ButtonVariant } from '../../components/Button.tsx';
 import { CardHeader } from '../../components/CardHeader.tsx';
+import { Glyph } from '../../components/icons.tsx';
 import { SegmentedControl, SegmentLayout } from '../../components/SegmentedControl.tsx';
 import { CheckNotice } from '../annotate-sequence/CheckNotice.tsx';
 import { SecondLookDialog } from '../annotate-sequence/SecondLookDialog.tsx';
 import { SequenceFooter } from '../annotate-sequence/SequenceFooter.tsx';
 import type { OpenWork } from '../hand-back/hand-back-view.ts';
 import { useKeys } from '../annotate-sequence/use-keys.ts';
+import { EscalateDialog } from '../escalation/EscalateDialog.tsx';
+import { GiveBackCard } from '../escalation/GiveBackCard.tsx';
+import { ESCALATE_TEXTS, FIELD_WORD, SPECIALIST_TEXTS } from '../escalation/texts.ts';
+import { useSpecialistOrigin } from '../escalation/use-specialist-origin.ts';
 import {
   ConversationList,
   EarlierCard,
@@ -67,7 +72,19 @@ export interface ReviewPanelProps {
    * shows «Devolver el lote» only when the screen gives this.
    */
   readonly onHandBack?: ((open: OpenWork) => void) | undefined;
+  readonly reviewer: Reviewer;
 }
+
+/**
+ * The role in which the person reviews. An expert may escalate a field (UC-19); a specialist
+ * answers or gives back what was given to her by name, and never escalates (D-270).
+ */
+export const Reviewer = {
+  Expert: 'expert',
+  Specialist: 'specialist',
+} as const;
+
+export type Reviewer = (typeof Reviewer)[keyof typeof Reviewer];
 
 /**
  * Draws the panel and the footer for the field on screen.
@@ -83,15 +100,22 @@ export function ReviewPanel({
   onNext,
   onAnswered,
   onHandBack,
+  reviewer,
 }: ReviewPanelProps): ReactNode {
   const { under, field } = shown;
-  const { read, retry } = useFieldInfo(member, field.observation_field);
+  const [escalating, setEscalating] = useState(false);
+  const specialist = reviewer === Reviewer.Specialist;
+  const origin = useSpecialistOrigin(specialist ? member : undefined, under.assignment);
+  const { read, retry, roleRefused } = useFieldInfo(member, field.observation_field);
   const facts = read.kind === 'ready' ? read.value : undefined;
+  // The core refuses a specialist the field's names and values, so she answers without them. Any
+  // other failure keeps its own words and «Reintentar».
+  const nameless = specialist && roleRefused;
   const answer = useReviewAnswer({
     member,
     field: field.field,
     observationField: field.observation_field,
-    fieldName: facts?.info.name,
+    fieldName: facts?.info.name ?? (nameless ? FIELD_WORD.toLowerCase() : undefined),
     tracks: under.tracks.length,
     initial: shown.answered,
   });
@@ -113,7 +137,21 @@ export function ReviewPanel({
     }
   };
   const act = revealed ? moveOn : answer.submit;
-  useKeys(scope, { a: facts === undefined ? undefined : act });
+  const answerable = facts !== undefined || nameless;
+  useKeys(scope, { a: answerable ? act : undefined });
+  const outcome = revealedOutcome(answer.reveal);
+  // A field that is Final no longer needs anyone, and a field passed with the arrows keeps her
+  // locked answer, which counts as it stands (UC-16 V12).
+  const escalate =
+    specialist || outcome?.state === 'Final'
+      ? undefined
+      : (): void => {
+          setEscalating(true);
+        };
+  const giveBack =
+    specialist && under.batch === null && !revealed ? (
+      <GiveBackCard specialist={member} field={field.field} onGivenBack={onNext} />
+    ) : null;
   const later = (): void => {
     if (aside.current) {
       return;
@@ -153,7 +191,18 @@ export function ReviewPanel({
               {REVIEW_TEXTS.loadingField}
             </p>
           ) : null}
-          {read.kind === 'failed' ? (
+          {nameless && !conversation ? (
+            <NamelessField
+              explanation={
+                under.batch === null ? SPECIALIST_TEXTS.unread : SPECIALIST_TEXTS.unreadInBatch
+              }
+              origin={origin}
+              answer={answer}
+              disabled={answer.save.kind === 'saving'}
+              onRetry={retry}
+            />
+          ) : null}
+          {read.kind === 'failed' && !nameless ? (
             <div className="review-failed">
               <p className="answer-note" role="alert">
                 {read.message}
@@ -163,19 +212,22 @@ export function ReviewPanel({
               </Button>
             </div>
           ) : null}
-          {facts === undefined ? null : conversation ? (
+          {conversation ? (
             <ConversationList
               messages={answer.reveal.view.conversation}
               href={conversationHash(shown.under.sequence)}
             />
-          ) : (
+          ) : facts === undefined ? null : (
             <LabelTab
               shown={shown}
               facts={facts}
               answer={answer}
               disabled={answer.save.kind === 'saving'}
+              origin={origin}
+              onEscalate={escalate}
             />
           )}
+          {giveBack}
         </div>
       </div>
       <SequenceFooter
@@ -189,7 +241,7 @@ export function ReviewPanel({
         }
         problem={answer.save.kind === 'failed' ? answer.save.message : undefined}
         saving={answer.save.kind === 'saving' ? 'done' : undefined}
-        onDone={facts === undefined ? undefined : act}
+        onDone={answerable ? act : undefined}
         onLater={revealed ? undefined : later}
         onHandBack={
           onHandBack === undefined
@@ -202,6 +254,23 @@ export function ReviewPanel({
       />
       {answer.save.kind === 'blocked' ? (
         <CheckNotice text={answer.save.message} slot={noticeSlot} />
+      ) : null}
+      {escalating ? (
+        <EscalateDialog
+          member={member}
+          field={{ field: field.field, observationField: field.observation_field }}
+          others={under.fields
+            .filter((one) => one.field !== field.field)
+            .map((one) => ({ field: one.field, observationField: one.observation_field }))}
+          answered={revealed}
+          onWithdraw={() => {
+            setEscalating(false);
+          }}
+          onLeft={() => {
+            setEscalating(false);
+            onNext();
+          }}
+        />
       ) : null}
       {answer.save.kind === 'second-look' ? (
         <SecondLookDialog
@@ -231,11 +300,15 @@ function LabelTab({
   facts,
   answer,
   disabled,
+  origin,
+  onEscalate,
 }: {
   readonly shown: ShownField;
   readonly facts: FieldFacts;
   readonly answer: ReturnType<typeof useReviewAnswer>;
   readonly disabled: boolean;
+  readonly origin: readonly string[];
+  readonly onEscalate: (() => void) | undefined;
 }): ReactNode {
   const { field } = shown;
   const { info, names } = facts;
@@ -265,13 +338,14 @@ function LabelTab({
         )}
         {outcome === undefined ? null : <OutcomeCard outcome={outcome} names={names} />}
         <LockedAnswer outcome={outcome} fallback={choiceWords} names={names} />
+        <EscalateButton onEscalate={onEscalate} />
       </>
     );
   }
   const unknown = answer.choice?.kind === 'unknown';
   return (
     <>
-      <WhyNote lines={whyLines(field, info.name)} blind />
+      <WhyNote lines={[...origin, ...whyLines(field, info.name)]} blind />
       <FieldCard
         fieldName={info.name}
         flaggedBy={field.flagged_by}
@@ -286,20 +360,89 @@ function LabelTab({
           disabled={disabled}
           onChoose={answer.choose}
         >
-          <button
-            type="button"
-            className="choice-chip answer-not-visible"
-            aria-pressed={unknown}
-            data-state={unknown ? 'on' : 'off'}
-            disabled={disabled}
-            onClick={() => {
-              answer.choose(unknown ? null : { kind: 'unknown' });
-            }}
-          >
-            {CARD_TEXTS.unknown}
-          </button>
+          <div className="escalation-chips">
+            <button
+              type="button"
+              className="choice-chip answer-not-visible"
+              aria-pressed={unknown}
+              data-state={unknown ? 'on' : 'off'}
+              disabled={disabled}
+              onClick={() => {
+                answer.choose(unknown ? null : { kind: 'unknown' });
+              }}
+            >
+              {CARD_TEXTS.unknown}
+            </button>
+            {onEscalate === undefined ? null : (
+              <button type="button" className="choice-chip" onClick={onEscalate}>
+                {ESCALATE_TEXTS.chip}
+              </button>
+            )}
+          </div>
         </ValuePicker>
+        <EscalateButton onEscalate={onEscalate} />
       </section>
+    </>
+  );
+}
+
+function EscalateButton({
+  onEscalate,
+}: {
+  readonly onEscalate: (() => void) | undefined;
+}): ReactNode {
+  return onEscalate === undefined ? null : (
+    <div className="escalation-open">
+      <Button variant={ButtonVariant.Text} icon={<Glyph name="arrow-right" />} onClick={onEscalate}>
+        {ESCALATE_TEXTS.open}
+      </Button>
+    </div>
+  );
+}
+
+// The panel of a specialist whom the core gives no names: she reads why the field came to her,
+// and she can still say that she does not know.
+function NamelessField({
+  explanation,
+  origin,
+  answer,
+  disabled,
+  onRetry,
+}: {
+  readonly explanation: string;
+  readonly origin: readonly string[];
+  readonly answer: ReturnType<typeof useReviewAnswer>;
+  readonly disabled: boolean;
+  readonly onRetry: () => void;
+}): ReactNode {
+  const unknown = answer.choice?.kind === 'unknown';
+  if (answer.reveal !== undefined) {
+    // Without the field's names, only the answer that she gave here can be written out.
+    return (
+      <SavedNote answer={unknown ? CARD_TEXTS.saved(CARD_TEXTS.unknown) : SPECIALIST_TEXTS.saved} />
+    );
+  }
+  return (
+    <>
+      <WhyNote lines={origin} blind />
+      <p className="answer-note" role="status">
+        {explanation}
+      </p>
+      <Button variant={ButtonVariant.Secondary} onClick={onRetry}>
+        {REVIEW_TEXTS.retry}
+      </Button>
+      <button
+        type="button"
+        className="choice-chip answer-not-visible"
+        aria-pressed={unknown}
+        data-state={unknown ? 'on' : 'off'}
+        disabled={disabled}
+        onClick={() => {
+          answer.choose(unknown ? null : { kind: 'unknown' });
+        }}
+      >
+        {CARD_TEXTS.unknown}
+      </button>
     </>
   );
 }

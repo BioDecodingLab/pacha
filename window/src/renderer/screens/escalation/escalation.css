@@ -1,0 +1,97 @@
+/* The body of the dialog that escalates a field (frame 50:2908) and the card that gives a
+   field back (frame 947:157078). */
+.escalation {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.escalation-give-back {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.escalation__message {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.escalation__message textarea {
+  resize: vertical;
+}
+
+.escalation__note {
+  margin: 0;
+  font: var(--text-etiqueta-12-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.escalation__warning {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 14px;
+  border-radius: var(--radius-field);
+  font: var(--text-etiqueta-13-seminegrita);
+  color: var(--color-estados-aviso-tinta);
+  background: var(--color-estados-aviso-2);
+}
+
+.escalation__warning > svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+
+.escalation__warning p {
+  margin: 0;
+}
+
+.escalation__subtitle {
+  margin: 0;
+  font: var(--text-subtitulo-16-negrita);
+  color: var(--color-neutros-tinta);
+}
+
+.escalation__lines {
+  margin: 0;
+  padding-inline-start: 20px;
+  color: var(--color-neutros-tinta);
+}
+
+.escalation__lines p {
+  margin: 0;
+}
+
+.escalation__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: flex-end;
+  align-items: center;
+  padding-top: 16px;
+  border-top: 1px solid var(--color-neutros-linea);
+}
+
+/* The act of «Devolver el campo» starts the line, with its need of a connection beside it
+   (frame 947:157078). */
+.escalation__give-act {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+/* «Tampoco sé» and «Escalar» stand side by side (frame 193:16005). */
+.escalation-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* The text button under the card of her answer (frame 193:16005). */
+.escalation-open {
+  align-self: flex-start;
+}
