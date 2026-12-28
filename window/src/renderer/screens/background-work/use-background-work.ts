@@ -7,7 +7,7 @@
  * alone decides the new state of a task.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useListChanges, useLocalApi } from '../../api/LocalApiContext.tsx';
 import { CallOutcome } from '../../api/local-api.ts';
@@ -31,15 +31,35 @@ export const ListState = {
 export type ListState = (typeof ListState)[keyof typeof ListState];
 
 interface Listing {
+  /** The person whose list this is; undefined before the first answer. */
+  readonly member: string | undefined;
   readonly state: ListState;
   readonly tasks: readonly BackgroundTask[];
 }
 
-/** The three acts on a task that this screen offers (UC-50 V1, V2, V4). */
+// What the window knows before the person's first answer. It also stands while another person's
+// list is the last one read, so no pill shows her the tasks of that person (UC-50 main.2).
+const UNREAD: Listing = { member: undefined, state: ListState.Loading, tasks: [] };
+
+// A restart is waited for only while the list still shows its task cancelled. A task that moved
+// on and was cancelled again offers the restart again (UC-50 V5.1).
+function stillCancelled(
+  accepted: ReadonlySet<string>,
+  tasks: readonly BackgroundTask[],
+): ReadonlySet<string> {
+  return new Set(
+    tasks
+      .filter((task) => task.state === 'Cancelled' && accepted.has(task.task))
+      .map((task) => task.task),
+  );
+}
+
+/** The four acts on a task that this screen offers (UC-50 V1, V2, V4, V5). */
 export const TaskAct = {
   Cancel: '/desktop_shell/cancel_task',
   Retry: '/desktop_shell/retry_task',
   Dismiss: '/desktop_shell/dismiss_task',
+  StartAgain: '/media/restart_photo_transfer',
 } as const;
 
 /** One of the acts on a task. */
@@ -63,6 +83,8 @@ export interface BackgroundWork {
   readonly state: ListState;
   /** The tasks, in the core's order; empty until the list is ready. */
   readonly tasks: readonly BackgroundTask[];
+  /** The cancelled transfers whose restart the core accepted and the list does not show yet. */
+  readonly restarted: ReadonlySet<string>;
   /**
    * Runs one act on a task, then reads the list again.
    *
@@ -86,33 +108,58 @@ export interface BackgroundWork {
 export function useBackgroundWork(): BackgroundWork {
   const api = useLocalApi();
   const member = useCurrentPerson();
-  const [listing, setListing] = useState<Listing>({ state: ListState.Loading, tasks: [] });
-  // Each announcement of the core raises the revision, and the effect reads the list again.
-  const [revision, setRevision] = useState(0);
+  const [listing, setListing] = useState<Listing>(UNREAD);
+  const [restarted, setRestarted] = useState<ReadonlySet<string>>(new Set());
+  // The read of the list in force, which every announcement and every act asks for again.
+  const readAgain = useRef<() => void>(() => undefined);
   const reread = useCallback(() => {
-    setRevision((count) => count + 1);
+    readAgain.current();
   }, []);
 
   useEffect(() => {
     if (member === undefined) {
       return undefined;
     }
-    // An answer that arrives after a newer read started, or after the screen left, is dropped,
-    // so a slow answer never replaces a fresher list.
+    // One read runs at a time, and a change heard during it asks for one more read after it. A
+    // run that reports unit by unit announces faster than a read returns, so dropping each
+    // overtaken answer would leave the list unchanged until the run ended (QA-9, D-1059). An
+    // answer that arrives after the screen left, or for another person, is dropped.
     let current = true;
-    void api.call('/desktop_shell/list_background_tasks', { member }).then((result) => {
-      if (current) {
-        setListing(
-          result.outcome === CallOutcome.Done
-            ? { state: ListState.Ready, tasks: result.answer }
-            : { state: ListState.Unavailable, tasks: [] },
-        );
+    let reading = false;
+    let asked = 0;
+    const read = async (): Promise<void> => {
+      asked += 1;
+      if (reading) {
+        return;
       }
-    });
+      reading = true;
+      let answered = 0;
+      while (answered < asked) {
+        answered = asked;
+        const result = await api.call('/desktop_shell/list_background_tasks', { member });
+        // The screen left, or another person entered, so no later read of this one counts.
+        if (!current) {
+          return;
+        }
+        if (result.outcome === CallOutcome.Done) {
+          setListing({ member, state: ListState.Ready, tasks: result.answer });
+          setRestarted((accepted) => stillCancelled(accepted, result.answer));
+        } else {
+          setListing({ member, state: ListState.Unavailable, tasks: [] });
+        }
+      }
+      reading = false;
+    };
+    readAgain.current = () => {
+      void read();
+    };
+    readAgain.current();
     return () => {
       current = false;
+      // Once the person leaves, a change of the list must not read it in her name.
+      readAgain.current = () => undefined;
     };
-  }, [api, member, revision]);
+  }, [api, member]);
   useListChanges(ShellList.BackgroundTasks, reread);
 
   const act = useCallback(
@@ -121,6 +168,9 @@ export function useBackgroundWork(): BackgroundWork {
         return CallOutcome.NotSent;
       }
       const result = await api.call(path, { member, task });
+      if (path === TaskAct.StartAgain && result.outcome === CallOutcome.Done) {
+        setRestarted((accepted) => new Set(accepted).add(task));
+      }
       reread();
       return result.outcome;
     },
@@ -142,7 +192,8 @@ export function useBackgroundWork(): BackgroundWork {
     [api, member, reread],
   );
 
+  const { state, tasks } = listing.member === member ? listing : UNREAD;
   return member === undefined
-    ? { state: ListState.NoPerson, tasks: [], act, cancelWarning }
-    : { state: listing.state, tasks: listing.tasks, act, cancelWarning };
+    ? { state: ListState.NoPerson, tasks: [], restarted, act, cancelWarning }
+    : { state, tasks, restarted, act, cancelWarning };
 }

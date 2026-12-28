@@ -71,9 +71,7 @@ export function BackgroundWorkTools({
           }}
         >
           <span
-            className={
-              summary.working ? 'work-pill__ring work-pill__ring--working' : 'work-pill__ring'
-            }
+            className={`work-pill__ring work-pill__ring--${summary.state}`}
             aria-hidden="true"
           />
           <span className="work-pill__text">{summary.text}</span>

@@ -2,8 +2,9 @@
 
 Each test arranges the owner's rows with ModuleFiles, then reads them through the view, which
 opens the owner's file read-only (D-1038, D-1057). The reads are the organisation of the data
-folder, a deployment's last confirmed time, whether Media holds a card, and the visits and the
-deployment that an import reads, with the visits' answers on the camera's clock (D-1036).
+folder, the first and the last confirmed time of a deployment's media, whether Media holds a card,
+a person's display name, and the visits and the deployment that an import reads, with the visits'
+answers on the camera's clock (D-1036).
 """
 
 import datetime as dt
@@ -238,6 +239,76 @@ def test_the_last_confirmed_time_is_the_latest_corrected_time_of_the_deployment_
     latest = _media_view(module_files).last_confirmed_time(DEPLOYMENT)
 
     assert latest == dt.datetime(2029, 4, 10, 23, 59, 59, 999999, tzinfo=dt.UTC)
+
+
+def test_the_first_medium_s_time_is_the_earliest_corrected_time_of_the_deployment_s_media(
+    module_files: ModuleFiles,
+) -> None:
+    first = dt.datetime(2029, 3, 1, 15, 4, 5, 1, tzinfo=dt.UTC)
+    module_files.arrange(
+        Module.MEDIA,
+        "card_medium",
+        _medium(DEPLOYMENT, REVISED, confirmed=True),
+        _medium(DEPLOYMENT, first, confirmed=True),
+        _medium(DEPLOYMENT, first + dt.timedelta(microseconds=1), confirmed=True),
+        # An earlier photo of another deployment stays out.
+        _medium(OTHER_DEPLOYMENT, PLACED, confirmed=True),
+    )
+
+    earliest = _media_view(module_files).first_medium_time(DEPLOYMENT)
+
+    assert earliest == first
+
+
+def test_an_unconfirmed_photo_that_a_failed_clock_dated_years_early_is_no_first_medium(
+    module_files: ModuleFiles,
+) -> None:
+    # The clock fell back to its factory date in the middle of the deployment, so its later photos
+    # keep an unconfirmed time that lies before every right one (UC-14 E4.3, D-664).
+    factory_date = dt.datetime(2019, 1, 1, tzinfo=dt.UTC)
+    module_files.arrange(
+        Module.MEDIA,
+        "card_medium",
+        _medium(DEPLOYMENT, PLACED, confirmed=True),
+        _medium(DEPLOYMENT, factory_date, confirmed=False),
+    )
+
+    assert _media_view(module_files).first_medium_time(DEPLOYMENT) == PLACED
+
+
+def test_a_deployment_without_a_medium_of_confirmed_time_has_no_first_medium_time(
+    module_files: ModuleFiles,
+) -> None:
+    module_files.arrange(
+        Module.MEDIA,
+        "card_medium",
+        _medium(DEPLOYMENT, REVISED, confirmed=False),
+        _medium(OTHER_DEPLOYMENT, REVISED, confirmed=True),
+    )
+
+    assert _media_view(module_files).first_medium_time(DEPLOYMENT) is None
+
+
+@pytest.mark.parametrize("state", [FileState.IN_THE_RECYCLE_BIN, FileState.ERASED])
+def test_a_first_medium_whose_file_left_still_gives_the_first_time(
+    module_files: ModuleFiles, state: FileState
+) -> None:
+    # The medium keeps its record and its link to the deployment, whatever its file does (D-956).
+    gone, kept = str(uuid.uuid4()), str(uuid.uuid4())
+    module_files.arrange(
+        Module.MEDIA,
+        "media",
+        {"id": gone, "file_state": state},
+        {"id": kept, "file_state": FileState.AVAILABLE},
+    )
+    module_files.arrange(
+        Module.MEDIA,
+        "card_medium",
+        {"id": gone, **_medium(DEPLOYMENT, PLACED, confirmed=True)},
+        {"id": kept, **_medium(DEPLOYMENT, REVISED, confirmed=True)},
+    )
+
+    assert _media_view(module_files).first_medium_time(DEPLOYMENT) == PLACED
 
 
 def test_a_card_counts_as_imported_only_once_media_s_file_holds_it(
@@ -576,24 +647,34 @@ def test_a_sequence_with_no_medium_does_not_lie_here(module_files: ModuleFiles) 
 NAMED: Final = PersonId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f600030"))
 UNNAMED: Final = PersonId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f600031"))
 STRANGER: Final = PersonId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f600032"))
+DELETED: Final = PersonId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f600033"))
 
 
 def _people_view(files: ModuleFiles) -> PeopleView:
     files.arrange(
         Module.SYNCHRONISATION,
         "person",
-        {"id": str(NAMED), "display_name": "Freya"},
-        {"id": str(UNNAMED), "display_name": None},
+        {"id": str(NAMED), "full_name": "Freya Invented", "display_name": "Freya"},
+        # A coordinator typed her full name, and she has not signed up yet.
+        {"id": str(UNNAMED), "full_name": "Runa Invented", "display_name": None},
     )
+    # A deletion takes the person's row and keeps the removal, which names her (D-228).
+    files.arrange(Module.SYNCHRONISATION, "person_removal", {"id": str(DELETED)})
     return PeopleView(files.owner_file(Module.SYNCHRONISATION), FakeClock())
 
 
-def test_a_person_shows_her_display_name_and_nothing_while_her_file_has_none(
+def test_a_person_shows_her_display_name_and_never_the_full_name_that_a_coordinator_typed(
     module_files: ModuleFiles,
 ) -> None:
     view = _people_view(module_files)
 
     assert (view.display_name_of(NAMED), view.display_name_of(UNNAMED)) == ("Freya", "")
+
+
+def test_a_deleted_person_shows_an_empty_name(module_files: ModuleFiles) -> None:
+    # A survey may still credit her, since delete_person reads only the records that she signed
+    # (X1 of its contract), so her name must not fail the whole read.
+    assert _people_view(module_files).display_name_of(DELETED) == ""
 
 
 def test_an_unknown_person_has_no_display_name(module_files: ModuleFiles) -> None:

@@ -144,6 +144,12 @@
   animation: work-pill-turn 1.2s linear infinite;
 }
 
+/* A ring of dashes that stands still says that PACHA waits, apart from the whole ring of an idle
+   computer and the turning one of work (QA-1). */
+.work-pill__ring--waiting {
+  border-style: dashed;
+}
+
 @keyframes work-pill-turn {
   to {
     transform: rotate(360deg);

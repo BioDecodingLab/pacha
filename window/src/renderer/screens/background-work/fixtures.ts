@@ -202,6 +202,70 @@ export const FAILED_TASKS: readonly BackgroundTask[] = [
   }),
 ];
 
+/** UC-50 V3: PACHA opened again after a power cut, which two network tasks outlived. */
+export const RESTARTED_TASKS: readonly BackgroundTask[] = [
+  aTask('00000000-0000-4000-8000-000000000041', {
+    state: 'Interrupted',
+    units_done: 211,
+    units_total: 400,
+    offered: ['Retry', 'Dismiss'],
+  }),
+  aTask('00000000-0000-4000-8000-000000000042', {
+    kind: 'Upload',
+    units_done: 2,
+    units_total: 6,
+    offered: ['Cancel'],
+  }),
+  aTask('00000000-0000-4000-8000-000000000043', {
+    kind: 'EpicollectFetch',
+    units_done: 1,
+    units_total: 2,
+    offered: ['Cancel'],
+  }),
+  aTask('00000000-0000-4000-8000-000000000044', {
+    kind: 'Backup',
+    state: 'Interrupted',
+    offered: ['Retry', 'Dismiss'],
+  }),
+];
+
+/** UC-50 V5: an upload cancelled with 2 of its 6 photos complete, which she may start again. */
+export const CANCELLED_UPLOAD: BackgroundTask = aTask('00000000-0000-4000-8000-000000000051', {
+  kind: 'Upload',
+  state: 'Cancelled',
+  units_done: 2,
+  units_total: 6,
+  kept: '2',
+  daily_reminder: true,
+  offered: ['StartAgain'],
+});
+
+/** UC-50 E1: a download that failed after PACHA had received 40 of its 120 photos. */
+export const FAILED_DOWNLOAD: BackgroundTask = aTask('00000000-0000-4000-8000-000000000061', {
+  kind: 'Download',
+  state: 'Failed',
+  failure: 'se cortó la conexión',
+  units_done: 40,
+  units_total: 120,
+  offered: ['Retry', 'Dismiss'],
+});
+
+/** A list whose tasks only wait: a model in the queue and an upload held by the daily limit. */
+export const WAITING_TASKS: readonly BackgroundTask[] = [
+  aTask('00000000-0000-4000-8000-000000000071', {
+    kind: 'Inference',
+    state: 'Queued',
+    offered: ['Cancel'],
+  }),
+  aTask('00000000-0000-4000-8000-000000000072', {
+    kind: 'Upload',
+    state: 'WaitingForDailyLimit',
+    units_done: 3,
+    units_total: 40,
+    offered: ['Cancel'],
+  }),
+];
+
 /**
  * Makes a notice raised at a time of the fixture's days.
  *

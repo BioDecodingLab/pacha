@@ -1,4 +1,4 @@
-"""The core's version, the end of its downloads at closing, and the looks that it never makes.
+"""The core's version, the progress and end of its downloads, and the looks that it never makes.
 
 ``Core.open`` composes the core with fixed parts. The shell's file and the outbox's view are
 real, and a fake or nothing stands for the folder of releases.
@@ -9,12 +9,14 @@ real, and a fake or nothing stands for the folder of releases.
 import logging
 import threading
 from collections.abc import Callable
+from contextlib import closing
 from pathlib import Path
 from typing import Final
 from uuid import UUID
 
 import pytest
 
+from pacha.desktop_shell.changes import ShellList
 from pacha.desktop_shell.domain import Version
 from pacha.desktop_shell.downloads import Ended, Report
 from pacha.desktop_shell.ports import ReleaseFilesPort
@@ -22,10 +24,13 @@ from pacha.desktop_shell.releases import Releases
 from pacha.desktop_shell.tables import open_own_file
 from pacha.local_api.changes import ChangeFeed
 from pacha.local_api.core import BEFORE_SYNCHRONISATION, Core, CoreThread, KernelPorts
+from pacha.local_api.core_thread import EXCHANGE_TICK
 from pacha.local_api.no_record_file_read import NoRecordFileRead
 from pacha.local_api.shell_releases import releases_of
 from pacha.shared_kernel.enumerations import TaskKind, TaskState
+from pacha.shared_kernel.files import Module, own_file_path
 from pacha.shared_kernel.identifiers import PersonId
+from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.work import BackgroundWork
 from pacha.synchronisation.ports import SecretStoreError
 from tests.support.annotation import KEY
@@ -107,6 +112,51 @@ def test_closing_the_core_stops_a_download_in_flight_and_ends_its_task_cancelled
     with open_own_file(data_folder) as own:
         rows = own.connection.execute("SELECT kind, state FROM background_task").fetchall()
     assert rows == [("Download", "Cancelled")]
+
+
+class _HearsTheBytes(ChangeFeed):
+    """A change feed that notes when a named list of background work holds a copy's first byte."""
+
+    def __init__(self, data_folder: Path) -> None:
+        super().__init__()
+        self._file = own_file_path(data_folder, Module.DESKTOP_SHELL)
+        self.heard = threading.Event()
+
+    def announce(self, changed: ShellList) -> None:
+        if changed is ShellList.BACKGROUND_TASKS:
+            with closing(open_file(self._file, read_only=True)) as other:
+                if other.execute("SELECT max(units_done) FROM progress_record").fetchone()[0] == 1:
+                    self.heard.set()
+        super().announce(changed)
+
+
+def test_the_running_core_names_a_download_s_progress_with_no_call_of_the_window(
+    data_folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    over = threading.Event()
+
+    def copies_one_byte(report: Report) -> Ended:
+        report(1)
+        over.wait(30)
+        return Ended(TaskState.CANCELLED)
+
+    def started_with_a_copy(
+        folder: Path, work: BackgroundWork, running: Version, files: ReleaseFilesPort
+    ) -> Releases:
+        parts = releases_of(folder, work, running, files)
+        progress = work.start(TaskKind.DOWNLOAD, PersonId(UUID(MEMBER)), 2)
+        parts.downloads.start(progress, copies_one_byte, "NotDownloaded")
+        return parts
+
+    monkeypatch.setattr("pacha.local_api.shell_releases.releases_of", started_with_a_copy)
+    feed = _HearsTheBytes(data_folder)
+
+    with CoreThread(lambda: Core.open(data_folder, _ports(), feed), ticks=EXCHANGE_TICK):
+        # The clock ticks a minute apart, so only the beat of the downloads writes this soon.
+        heard = feed.heard.wait(10)
+        over.set()
+
+    assert heard
 
 
 def _reading(files: FakeReleaseFiles) -> Callable[..., Releases]:

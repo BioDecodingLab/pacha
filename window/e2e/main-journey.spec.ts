@@ -382,15 +382,15 @@ async function exportTheDataset(office: Session, destination: string): Promise<v
   await expect(before).toBeVisible({ timeout: CORE_WORK_MS });
   await expectScreen(office, 'before-export');
   await hands.press(before.getByRole('button', { name: 'Producir el paquete' }));
-  await expect(
-    page.getByRole('heading', { name: 'PACHA está escribiendo el paquete' }),
-  ).toBeVisible({ timeout: CORE_WORK_MS });
+  // The core announces each change of the background work, so the open window moves from the
+  // writing page to the written package by itself (D-1059).
+  await expect(page.getByRole('heading', { name: 'Paquete listo' })).toBeVisible({
+    timeout: CORE_WORK_MS,
+  });
   await expectNoViolation(page);
 }
 
-// No part of the core announces yet that the background work changed, so an open window neither
-// moves the writing page on nor reads the list again. A window that the person closes and opens
-// again reads it, while the core kept working (D-1060, UC-50).
+// The same window lists the export as ended, since it read the list again when the core named it.
 async function readTheFinishedExport({ page, hands }: Session): Promise<void> {
   await hands.press(page.getByRole('button', { name: /Lo que PACHA está haciendo$/u }));
   const work = page.getByRole('dialog', { name: 'Lo que PACHA está haciendo' });
@@ -429,15 +429,10 @@ async function journey(folder: string, world: JourneyWorld, withKeyboard: boolea
   const again = await openWindow(folder, world.computers.office, withKeyboard);
   try {
     await exportTheDataset(again, world.export);
+    await readTheFinishedExport(again);
     await world.run('check-export');
   } finally {
     await again.close();
-  }
-  const reopened = await openWindow(folder, world.computers.office, withKeyboard);
-  try {
-    await readTheFinishedExport(reopened);
-  } finally {
-    await reopened.close();
   }
 }
 

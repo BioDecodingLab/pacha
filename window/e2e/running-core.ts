@@ -62,6 +62,33 @@ export async function relayToCore(
     },
     { channel: BridgeChannel.Request, origin, key },
   );
+  // The installed window also hands each page the core's changes of its lists, so the screens of
+  // a journey read their lists again as they do there (D-1059). The socket opens before the
+  // journey goes on, so no change of an act goes unheard.
+  await application.evaluate(
+    async ({ BrowserWindow }, relay) => {
+      // Node's WebSocket takes the headers in its second argument, which its type leaves out.
+      const options = { headers: { Authorization: `Bearer ${relay.key}` } };
+      const socket = new WebSocket(
+        `${relay.origin.replace(/^http/u, 'ws')}/changes`,
+        options as never,
+      );
+      socket.addEventListener('message', (event) => {
+        for (const window of BrowserWindow.getAllWindows()) {
+          window.webContents.send(relay.channel, String(event.data));
+        }
+      });
+      await new Promise<void>((resolve, reject) => {
+        socket.addEventListener('open', () => {
+          resolve();
+        });
+        socket.addEventListener('error', () => {
+          reject(new Error('The core refused the socket of its changes.'));
+        });
+      });
+    },
+    { channel: BridgeChannel.CoreMessage, origin, key },
+  );
 }
 
 export async function expectNoViolation(page: Page): Promise<void> {

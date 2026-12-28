@@ -518,7 +518,7 @@ The pointer run also compares 15 screens with their visual baselines at 1440 px,
 | `cut-review-batch` | The step cuts the flagged field into a review batch ([UC-06](use-cases/UC-06.md)). |
 | `check-export` | The step validates the exported package with `frictionless` and the copies of Camtrap DP that PACHA carries, so the check needs no network. The step also reads the package's title and observations. |
 
-Two limits of PACHA shape the journey. An open screen does not read again after an exchange, so the journey leaves the screen and opens it once more. No part of the core announces yet that the background work changed ([D-1059](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)), so the export's writing page does not move on. The journey therefore checks the package through the program. The journey then closes the window, opens it again ([D-1060](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)) and reads the finished export in the dialog of the background work.
+One limit of PACHA shapes the journey: an open screen does not read again after an exchange, so the journey leaves the screen and opens it once more. The core names each change of the background work ([D-1059](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)), and the journey's relay hands each name to the window, as the installed PACHA does. The open window therefore moves from the export's writing page to «Paquete listo» by itself and lists the export as ended in the dialog of the background work. The step `check-export` then checks the package through the program.
 
 ## Exploratory sessions
 

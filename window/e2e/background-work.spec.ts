@@ -47,6 +47,26 @@ const STATES: readonly { readonly id: string; readonly ready: (page: Page) => Lo
     ready: (page) => page.getByText(/se cortó la conexión/u),
   },
   {
+    id: 'screens-backgroundwork--restarted',
+    ready: (page) => page.getByText(/interrumpida porque PACHA se cerró/u).first(),
+  },
+  {
+    id: 'screens-backgroundwork--cancelled-transfer',
+    ready: (page) => page.getByRole('button', { name: 'Empezar otra vez: Subida de fotos' }),
+  },
+  {
+    id: 'screens-backgroundwork--restart-accepted',
+    ready: (page) => page.getByText(/sigue con la próxima sincronización/u),
+  },
+  {
+    id: 'screens-backgroundwork--failed-download',
+    ready: (page) => page.getByText(/sigue con las otras 80/u),
+  },
+  {
+    id: 'screens-backgroundwork--top-bar-waiting',
+    ready: (page) => page.getByRole('button', { name: /En cola · 1 más/u }),
+  },
+  {
     id: 'screens-backgroundwork--core-unavailable',
     ready: (page) => page.getByText(/PACHA todavía no responde/u),
   },
@@ -92,6 +112,17 @@ async function startAtTheTop(page: Page): Promise<void> {
   });
 }
 
+async function tabTo(page: Page, target: Locator): Promise<void> {
+  for (
+    let step = 0;
+    step < 12 && !(await target.evaluate((el) => el === document.activeElement));
+    step += 1
+  ) {
+    await page.keyboard.press('Tab');
+  }
+  await expect(target).toBeFocused();
+}
+
 async function noViolations(page: Page): Promise<void> {
   expect((await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()).violations).toEqual([]);
 }
@@ -125,14 +156,7 @@ test('the keyboard alone opens the work, filters it, closes it and reaches the n
   await startAtTheTop(page);
 
   // The skip link, the sidebar's one entry, then the pill at the end of the top bar.
-  for (
-    let step = 0;
-    step < 12 && !(await pill.evaluate((el) => el === document.activeElement));
-    step += 1
-  ) {
-    await page.keyboard.press('Tab');
-  }
-  await expect(pill).toBeFocused();
+  await tabTo(page, pill);
   await page.keyboard.press('Enter');
   const dialog = page.getByRole('dialog', { name: 'Lo que PACHA está haciendo' });
   await expect(dialog).toBeVisible();
@@ -166,10 +190,43 @@ test('the keyboard alone opens the work, filters it, closes it and reaches the n
   await noViolations(page);
 });
 
+test('the keyboard alone starts a cancelled upload again (UC-50 V5)', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openStory(page, origin, storyIds, 'screens-backgroundwork--top-bar-cancelled-transfer');
+  const pill = page.getByRole('button', { name: /Nada en segundo plano/u });
+  await pill.waitFor();
+  await startAtTheTop(page);
+  await tabTo(page, pill);
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Lo que PACHA está haciendo' });
+  const startAgain = dialog.getByRole('button', { name: 'Empezar otra vez: Subida de fotos' });
+  await startAgain.waitFor();
+
+  await tabTo(page, startAgain);
+  await page.keyboard.press('Enter');
+
+  // The core's list stays cancelled until the next exchange, so the row says when it goes on.
+  await expect(dialog.getByRole('status')).toContainText('sigue con la próxima sincronización');
+  await expect(startAgain).toHaveCount(0);
+  await noViolations(page);
+});
+
 test.describe('visual baselines', () => {
   test.skip(process.platform !== 'linux', 'The baselines hold the text as Linux draws it.');
 
-  for (const id of [MAIN_FLOW, NOTICES]) {
+  const shots = [
+    { id: MAIN_FLOW, shown: /Subida de fotos/u },
+    { id: NOTICES, shown: /Las fotos de tu lote/u },
+    { id: 'screens-backgroundwork--restarted', shown: /Copia de respaldo/u },
+    { id: 'screens-backgroundwork--cancelled-transfer', shown: /2 de 6 completas/u },
+    { id: 'screens-backgroundwork--failed-download', shown: /sigue con las otras 80/u },
+    { id: 'screens-backgroundwork--top-bar-waiting', shown: undefined },
+  ];
+  for (const { id, shown } of shots) {
     for (const width of WIDTHS) {
       test(`${id} at ${String(width)} px wide matches its baseline`, async ({
         page,
@@ -178,10 +235,11 @@ test.describe('visual baselines', () => {
       }) => {
         await page.setViewportSize({ width, height: 960 });
         await openStory(page, origin, storyIds, id);
-        await page
-          .getByRole('listitem')
-          .filter({ hasText: /Subida de fotos|Las fotos de tu lote/u })
-          .waitFor();
+        await (
+          shown === undefined
+            ? page.getByRole('button', { name: /En cola · 1 más/u })
+            : page.getByRole('listitem').filter({ hasText: shown })
+        ).waitFor();
         await page.waitForFunction(() => document.getAnimations().length === 0);
 
         await expect(page).toHaveScreenshot(`${id}-${String(width)}.png`, {

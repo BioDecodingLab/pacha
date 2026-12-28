@@ -155,6 +155,7 @@ def test_the_call_returns_while_the_copy_still_runs_and_the_task_shows_its_bytes
     world.shell.service.download_new_version(world.shell.member)
 
     assert world.files.began.wait(COPY_SECONDS)
+    world.parts.downloads.deliver()  # The clock's beat, which alone writes a running copy's bytes.
     (task,) = (
         shown
         for shown in world.shell.service.list_background_tasks(world.shell.member)
@@ -315,6 +316,7 @@ def test_a_look_after_a_failed_download_runs_the_same_task_again_from_its_first_
 
     world.shell.service.download_new_version(world.shell.member)
     assert world.files.began.wait(COPY_SECONDS)
+    world.parts.downloads.deliver()  # The clock's beat, which alone writes a running copy's bytes.
     running = world.shell.service.get_background_task(world.shell.member, failed)
     world.files.hold.set()
     let_the_copies_end(world.parts)

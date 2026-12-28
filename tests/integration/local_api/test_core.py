@@ -7,6 +7,7 @@ time (QA-5, threat LA-3); an act inside her roles reaches its module.
 """
 
 import logging
+import time
 from collections.abc import Iterable, Iterator
 from contextlib import closing
 from dataclasses import dataclass, field
@@ -19,6 +20,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from pacha.annotation.domain import PartitionLock
+from pacha.desktop_shell.changes import ShellList
 from pacha.desktop_shell.tables import open_own_file as open_desktop_shell_file
 from pacha.desktop_shell.work import ShellWork
 from pacha.local_api.app import create_app
@@ -370,6 +372,53 @@ def test_a_card_import_lists_its_task_in_the_shell_s_file_before_it_reads_the_vi
     # holds no such visit, so the answer is 404 while the list keeps the task (QA-9, D-1059).
     assert response.status_code == 404
     assert listed == [(TaskKind.IMPORT.value, str(COORDINATOR))]
+
+
+def test_an_open_window_hears_of_a_new_task_within_a_second_of_its_start(
+    module_files: ModuleFiles, tmp_path: Path
+) -> None:
+    _grant(module_files, COORDINATOR, Role.COORDINATOR, RoleGrantState.GRANTED)
+    # An import lists its task before it reads the visit, which no register holds here, so the
+    # task starts and fails at once (QA-9, D-1059).
+    card = tmp_path / "CARD02"
+    card.mkdir()
+    confirmation: dict[str, object] = {
+        "card_folder": str(card),
+        "visit": str(fresh_id()),
+        "grouping_interval": None,
+        "time_lapse": False,
+        "camera_details": None,
+        "excluded_files": [],
+        "file_placements": [],
+        "control_photo_times": [],
+        "arrival_photo_answers": [],
+        "files_without_time": None,
+    }
+    history = NoRecordFileRead()
+    ports = KernelPorts(history, history, OneFolder(SHARED_FOLDER), FakeClock(), KEY)
+    feed = ChangeFeed()
+
+    with (
+        CoreThread(lambda: Core.open(module_files.folder, ports, feed)) as core,
+        TestClient(create_app(LaunchKey(THE_KEY), core, feed)) as test_client,
+        test_client.websocket_connect("/changes", headers=HEADERS) as window,
+    ):
+        started = time.monotonic()
+        test_client.post(
+            "/media/import_card",
+            json={"coordinator": str(COORDINATOR), "confirmation": confirmation},
+            headers=HEADERS,
+        )
+        # The core announced during the call, so this last announcement closes the messages of
+        # the import and no receive can wait for ever.
+        feed.announce(ShellList.MEASUREMENT_EVENTS)
+        heard = []
+        while ShellList.MEASUREMENT_EVENTS not in heard:
+            heard.append(ShellList(window.receive_json()["list"]))
+        waited = time.monotonic() - started
+
+    assert ShellList.BACKGROUND_TASKS in heard
+    assert waited < 1
 
 
 def _model_from_another_computer(module_files: ModuleFiles, tmp_path: Path) -> ModelId:

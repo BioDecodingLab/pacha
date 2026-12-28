@@ -3613,12 +3613,35 @@ class MediaView(ReadOnlyView):
         """
         return self._counted(deployment, None, None)
 
-    def first_medium_time(self, deployment: DeploymentId) -> dt.datetime:
-        """Reads data that another module offers through this read-only view.
+    def first_medium_time(self, deployment: DeploymentId) -> dt.datetime | None:
+        """Give the time of the deployment's first medium whose time Media confirmed.
+
+        The Field register lets no new start fall after that photo or clip (UC-13 E6). A card's
+        first photos are right, so their times are confirmed. A clock that fails later can date
+        its photos years early, and such a time sets no date until Media confirms it (D-664).
+        Example: a card's photos start on 4 March 2025, and 214 later ones read 1 January 2019,
+        unconfirmed; the answer is 4 March. When no control photo, visit's answer or arrival
+        photo shows the clock's error, Media confirms the 214 times too (UC-14 E2.1), and the
+        answer is 1 January 2019. The state of the file changes nothing, since an erased file
+        keeps its record (D-956).
 
         Steps that call it: update_deployment 9.
+
+        Args:
+            deployment: The deployment.
+
+        Returns:
+            The corrected time of that medium, or None while no medium of the deployment has a
+            confirmed time.
         """
-        raise NotImplementedError
+        # Each instant keeps a fixed text form in UTC that sorts as the instant does
+        # (files.to_column), so the smallest text is the earliest time.
+        ((earliest,),) = self._owner_file.rows(
+            'SELECT MIN("timestamp") FROM "card_medium" WHERE "deployment" = ?'
+            ' AND "time_confirmed" = 1',
+            (to_column(deployment),),
+        )
+        return None if earliest is None else dt.datetime.fromisoformat(str(earliest))
 
     def last_confirmed_time(self, deployment: DeploymentId) -> dt.datetime | None:
         """Give the time of the deployment's last medium whose time Media confirmed.
@@ -5169,23 +5192,34 @@ class PeopleView(ReadOnlyView):
     def display_name_of(self, person: PersonId) -> str:
         """Read the name that PACHA shows beside a person's work.
 
+        The name is always the one that she wrote herself, never the full name that a coordinator
+        typed, so every role may read it (D-928).
+
         Steps that call it: get_evaluation_deletion 3, list_inference_runs 3.4,
         get_next_doubtful_field 4, get_answered_field 4, get_escalation_outcome 3 and
-        list_review_assignments 3.
+        list_review_assignments 3. The Field register also reads it for the members that a survey
+        credits (UC-35 main-retrieve.2).
 
         Args:
             person: The person.
 
         Returns:
             Her display name, which D-810 asks every person file to carry; empty while this
-            computer holds no file of hers.
+            computer holds no file of hers, and once a coordinator anonymised or deleted her.
 
         Raises:
-            UnknownIdentifierError: When Synchronisation's file holds no such person, because the
-                caller broke the precondition that she exists.
+            UnknownIdentifierError: When Synchronisation's file holds neither such a person nor
+                her removal, because the caller broke the precondition that she exists.
         """
+        # A deletion takes her row and keeps her removal (D-228), so one table at most names her.
+        # A survey may still credit a deleted member, since delete_person reads only the records
+        # that she signed, never those that name her (X1 of its contract). An error here would
+        # close the whole survey.
+        asked = to_column(person)
         rows = self._owner_file.rows(
-            'SELECT "display_name" FROM "person" WHERE "id" = ?', (to_column(person),)
+            'SELECT "display_name" FROM "person" WHERE "id" = ?'
+            ' UNION ALL SELECT NULL FROM "person_removal" WHERE "id" = ?',
+            (asked, asked),
         )
         if not rows:
             message = f"no person {person} exists in this organisation"

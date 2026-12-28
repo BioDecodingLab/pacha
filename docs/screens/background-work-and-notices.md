@@ -4,7 +4,7 @@
 
 ## Overview
 
-This page describes how the window shows the person's background work (UC-50) and her notices (UC-51 V2). A pill at the end of every top bar says what PACHA does and opens the dialog «Lo que PACHA está haciendo». There she filters her tasks and cancels, retries or dismisses one. A bell opens the screen «Avisos», where she reads her notices and marks them read. Both lists reread at each message of the core's socket ([D-1059](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)), which the core does not send yet.
+This page describes how the window shows the person's background work (UC-50) and her notices (UC-51 V2). A pill at the end of every top bar says what PACHA does and opens the dialog «Lo que PACHA está haciendo». There she filters her tasks, cancels, retries or dismisses one, and starts a cancelled photo transfer again. A bell opens the screen «Avisos», where she reads her notices and marks them read. Both lists follow the core's socket, so a new task shows within a second of its start ([D-1059](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)).
 
 When PACHA opens, the window checks the disk's lock and recovers her work (UC-50 V3.1). PACHA keeps the computer awake while a model runs, also with the window closed (S8 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The code lives in `window/src/renderer/screens/background-work/`.
 
@@ -20,6 +20,7 @@ The following table defines the terms this page uses:
 | Pill | The rounded button at the end of the top bar that sums up the background work. | «Ejecutando el modelo · 66 % · 1 más». |
 | Notice | A short message that PACHA leaves the person when something that concerns her changes. | «Respondieron tu duda sobre la secuencia RIV03_R1-0412». |
 | Read mark | The mark that a notice was read; it stays on this computer and never becomes a record ([D-992](../decisions.md#phase-2-requirements-september-to-november-2026)). | Under «Solo sin leer», a marked notice leaves the list. |
+| Network task | A task that only waits on the network, which PACHA carries on by itself after a restart ([D-571](../decisions.md#phase-2-requirements-september-to-november-2026)). | An upload, a download, an Epicollect search or a notary stamp. |
 | Disk lock | The encryption of the computer's disk, which protects the data of a lost computer. | BitLocker on Windows, FileVault on a Mac. |
 | Keep-awake | Electron's power-save blocker, which stops the computer from sleeping. | Held while an evaluation runs; released when it ends. |
 | Unlisted route | A row of the route table that the sidebar does not show. | `#/avisos`, which only the bell opens. |
@@ -47,9 +48,10 @@ Every call names the person who acts, which `CurrentPersonProvider` hands down o
 
 | Operation | Called by | When |
 |---|---|---|
-| `list_background_tasks` | Pill and dialog, one list for both | At the start and at each `background_tasks` message of the socket. |
+| `list_background_tasks` | Pill and dialog, one list for both | At the start, after each act and at each `background_tasks` message of the socket. One read runs at a time, and a message heard during it asks for one more. |
 | `get_cancel_warning` | Dialog | When she presses «Cancelar»; a warning asks for a second word (UC-50 V1.1). A failed read shows a band and cancels nothing. |
 | `cancel_task`, `retry_task`, `dismiss_task` | Dialog | On «Cancelar», «Reintentar» and «Descartar», each shown only when the core offers it. |
+| `restart_photo_transfer` | Dialog | On «Empezar otra vez», shown only when the core offers it (UC-50 V5.1). |
 | `list_notices` | Notices screen | At the start, at each change of filter and at each `notices` message. |
 | `mark_notices_read` | Notices screen and coordinator's dialog | On «Marcar como leído» or «Entendido» of one notice, or «Marcar todo como leído». |
 | `list_refused_acts` | Notices screen, for a coordinator alone | At the start and at each `notices` or `background_tasks` message of the socket. |
@@ -68,6 +70,26 @@ The dialog files each task under one chip, and the chips count them:
 | «Fallidas» | Failed, Interrupted and Cancelled, each with its reason. A cancelled task that keeps nothing reads «se descartó entera», with no count and no bar, and how many days it stays. |
 
 Three cancelled tasks keep work: a training run keeps its checkpoint, an archive import its finished cards, and a photo transfer the photos it moved (UC-50 V1.2, V5). A cancelled download therefore reads its count, as «40 de 120 · queda cinco días más en la lista», and the restart skips those photos. No task under «Terminadas» or «Fallidas» shows a time left, although the core still sends the last one it computed.
+
+The line under a title adds what the case frames of UC-50 V3, V5 and E1 say:
+
+| Task | What its line says |
+|---|---|
+| A running network task | «continúa sola» (UC-50 V3.1; [D-571](../decisions.md#phase-2-requirements-september-to-november-2026), [D-572](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Interrupted, with no reason from the core | «interrumpida porque PACHA se cerró o la computadora se apagó». |
+| Failed or interrupted, with `CrashOrShutdown` | «hubo un fallo de la tarjeta gráfica o al ejecutar el modelo, PACHA se cerró o la computadora se apagó». The core records this one code for all these causes (W13 of [the Models and datasets design](../design/models-and-datasets.md), UC-29 E3). |
+| Failed or interrupted, with a reason | «falló:» or, when interrupted, «interrumpida porque», then the reason. A code of the core reads in Spanish, such as «la memoria gráfica no alcanzó» for `OutOfGraphicsMemory`. |
+| Failed or interrupted, with «Reintentar» | What it finished and where the retry continues, as «recibiste 40 de 120; al reintentar sigue con las otras 80» (UC-50 E1, V2.1). A training run says that the retry continues from the last checkpoint. |
+| Cancelled photo transfer | The day of a cancelled download, the photos complete, as «2 de 6 completas», and for an upload «recordatorio de hoy: sus fotos aún no están en la nube» (UC-50 V5; [D-936](../decisions.md#phase-2-requirements-september-to-november-2026)). «Empezar otra vez» starts it again. |
+| Cancelled photo transfer whose restart the core accepted | «sigue con la próxima sincronización» and the photos complete, with no «Empezar otra vez» until the list gives the task another state (UC-50 V5.1). The window keeps the accepted restart in memory, so PACHA opened again offers it once more. |
+
+The pill tells work from waiting, since a volunteer must tell them apart at a glance (QA-1):
+
+| The list holds | Pill text | Ring |
+|---|---|---|
+| A task running or stopping | What it does, its share and how many more run or wait, as «Importando · 62 % · 1 más». | Turns. |
+| Active tasks that all wait | «En cola» or «Espera el límite diario», and how many more. | Dashed and still. |
+| No task running or waiting | «Nada en segundo plano». | Whole and still. |
 
 A task behind another person's shows only «Espera una tarea de otra persona en esta computadora» ([D-936](../decisions.md#phase-2-requirements-september-to-november-2026)). Before the core answers, both parts say that PACHA does not respond yet. Before a person enters, the pill hides and the notices screen asks her to enter. The pill also hides while PACHA checks the computer at its opening. After a failed act, a band says that the core refused it or that no answer came, and names no other cause.
 
@@ -96,25 +118,33 @@ The dialog opens over «Avisos» when its first lists hold an unread card or a f
 
 ## Refinements of the Figma, with their reasons
 
-The table covers the frames 51:2836, 368:43782, 368:43793, 128:13338 and the cases V1, V2, V3, V4 and E2 of 398:88275. Case V3 is the frame «UC-50 V3 · PACHA arranca tras un corte de luz» [942:153877], and the warning of an unlocked disk also follows the frame of UC-44 V7 [960:184207]. The table also covers the coordinator's frames 959:168482, 754:103866, 959:169292, 959:170507, 959:173342 and 959:175746. The cases V5 and E1 of 398:88275 arrive with a later task. The following points depart from these frames, for the Figma to be reconciled at the end ([D-1117](../decisions.md#how-the-coding-runs)):
+The table covers the frames 51:2836, 368:43782, 368:43793, 128:13338 and the cases V1 to V5, E1 and E2 of 398:88275. Case V3 is the frame «UC-50 V3 · PACHA arranca tras un corte de luz» [942:153877], and the warning of an unlocked disk also follows the frame of UC-44 V7 [960:184207]. The table also covers the coordinator's frames 959:168482, 754:103866, 959:169292, 959:170507, 959:173342 and 959:175746. The following points depart from these frames, for the Figma to be reconciled at the end ([D-1117](../decisions.md#how-the-coding-runs)):
 
 | Point | Figma | Code | Reason |
 |---|---|---|---|
 | Task title | Names the card or the run: «Importación de la tarjeta MPC…», the pill's «Importando MPC… · 62 %» (368:43782), «Ejecución 19», «Evaluación 14» (case V1) and «Exportación de «Monitoreo 2024»» (case V2). | Names the kind, as «Importación de una tarjeta», «Importando · 62 %», «Ejecución de entrenamiento» and «Evaluación». | The contract's task carries no subject; frame 942:154810 already names the kind alone. |
-| Units of a count | «4 de 6 fotos» (51:2836) and «6 de 10 ejecuciones terminadas» (case V1). | «4 de 6» and «6 de 10». | The task's counts carry no unit. |
+| Units of a count | «4 de 6 fotos» (51:2836), «6 de 10 ejecuciones terminadas» (case V1), «sigue con el archivo 212» (case V3), «2 de 6 fotos completas» (case V5) and «recibiste 40 fotos» (case E1). | «4 de 6», «sigue con los otros 189», «2 de 6 completas» and «recibiste 40 de 120». | The task's counts carry no unit. |
 | Daily limit of an upload | «menos de un día al límite diario de 750 GB de Drive», and the footnote's «al límite diario de Drive, como 5,3 días para 4 TB» (51:2836). | «menos de un día al límite diario», and the footnote's «al límite diario del almacenamiento». | The task names no storage and no limit. |
 | Speed of a copy | «55 MB a 0,5 Mbit/s» (51:2836). | Not shown; the count stands in its place, as «1 de 6». | The contract's `speed` has no unit yet; the row shows it once the design names one. |
 | End of a finished task | «terminada a las 10:52» for a task of today (51:2836), and «terminada» with no time (case V2). | «terminada a las 10:52»; a task of an earlier day adds «ayer» or its date, as «terminada el 10 de noviembre a las 9:30». | One form says when a task finished. The contract's task carries no end time, so the window counts seven days back from `listed_until`. |
 | Restarted export that continues | «sigue con la versión 7 de la regla de consenso y los 1 282 archivos de registro con que empezó» (case V2). | The count and the time left alone. | The task names no rule version and no record files. |
 | Dismissed import | «se descartaron los 211 archivos; para importarla, empieza otra vez desde el archivo 1 · queda siete días en la lista» (case V4). | «se descartó entera · queda siete días más en la lista». | The counts carry no unit, and the task names no point to start from. Case V1 writes «se descartó entera» and «más» for the same state. |
-| Dismissed upload | The line starts with «descartada:» and shows no count (case V4). | The line starts with «sigue detenida» and ends with the count, as «2 de 6». | The core lists a dismissed task as cancelled (UC-50 V4.2), and the task does not say which act ended it. The count tells how many photos the restart skips (V5). |
+| Dismissed upload | The line starts with «descartada:» and shows no count (case V4). | The line of a cancelled upload, as case V5 writes it. | The core lists a dismissed task as cancelled (UC-50 V4.2), and the task does not say which act ended it. |
 | Cancelled archive import | Not drawn. | «se descartó la tarjeta en curso · conserva 30 tarjetas terminadas». | UC-50 V1.2 keeps the finished cards; a cancelled task that keeps nothing reads «se descartó entera». |
 | Line of a cancelled training run | «se canceló en la época 10; conserva el punto de control de la época 9 siete días» (case V1). | «9 de 24 · conserva el punto de control de la época 9 siete días · queda cinco días más en la lista». | The task carries the epochs done and the checkpoint kept, not the epoch under way at the cancel. The days count down from `listed_until`, as on every cancelled task. |
 | Warning before cancelling an evaluation | «Si la cancelas, se pierden las horas de las 6 ejecuciones ya terminadas (de 10).» (case V1). | «Si la cancelas, se pierden 14 horas de ejecuciones ya terminadas.» | `get_cancel_warning` returns the hours thrown away and no count of runs (UC-50 V1.1). |
-| Note under the list | Each case ends on a note of its own, such as «La sincronización y los borrados, como vaciar la «Papelera», no ofrecen «Cancelar».» (cases V1, V2 and V4). | The footnote of 51:2836 at every opening. | The dialog lists every task at once and cannot tell which note applies. |
+| Note under the list | Each case ends on a note of its own, such as «La sincronización y los borrados, como vaciar la «Papelera», no ofrecen «Cancelar».» (case V1). | The footnote of 51:2836 at every opening. | The dialog lists every task at once and cannot tell which note applies. |
 | «Cerrar» on a finished task | A text button per row. | None. | No operation removes a finished task; it stays seven days. The dialog's own «Cerrar» closes it. |
 | Notices of the check of the cloud store | The bell on a photo that fails its check and on a foreign file, frames «Pantalla · UC-10 E20» [959:170910] and «Pantalla · UC-10 E24» [959:172536]. | The row's title is a Spanish sentence worded from the notice's JSON text, with the plain row's tile and no act. A notice of another cause under the same kind keeps its text. | The Figma key had expired, so the frames were not read. The window task #496 gives each kind the tile, title and act of its frame. |
-| «Empezar otra vez» | On a cancelled upload (case V4). | None. | UC-50 V5 has no operation in this task. |
+| Day of a cancelled upload | «cancelada el lunes» (case V5). | No day; a cancelled download shows one. | An upload stays listed until its photos are up, so its task carries no day to count from. |
+| Reason of an interruption | «interrumpida porque se apagó la computadora» (case V3). | «interrumpida porque PACHA se cerró o la computadora se apagó». A run of a model with `CrashOrShutdown` also names a failure of the graphics card or of the model's execution. | The core cannot tell a quit from a shutdown or a power cut (UC-50 V3). One code of a run covers all these causes. |
+| «continúa sola» | On the tasks that outlived a restart (case V3); 51:2836 draws a running upload without it. | On every running network task. | The task does not say whether it outlived a restart. |
+| Accepted restart | Not drawn. | «sigue con la próxima sincronización» in the row, and no button. | The restart counts once its record arrives, so the list keeps the task cancelled until then ([D-370](../decisions.md#records-and-trust); MA17 of [the Media design](../design/media.md)). A row that stayed as before would invite a second press ([D-1117](../decisions.md#how-the-coding-runs)). |
+| The words of the core | Each case frame words its reason in Spanish. | A reason that is a sentence of the core shows in English, as «falló: the cloud store does not answer, so the media wait for it». | The core writes these reasons as free text, so the window has no code to word them by. |
+| Count of a task that continues | A bar with no count (case V3). | The bar and its count. | Every task under way shows its count, as in 51:2836. |
+| PACHA's own retries | «reintentó a 1, 2 y 4 minutos» (case E1). | None. | The task carries no count of retries, and PACHA's transfers do not yet retry after those waits, as MA20 of [the Media design](../design/media.md) records. |
+| Where a retry continues | What the task kept, then where it goes on (cases V3 and E1). | Said on every task that offers «Reintentar». | The core names a reason to start again only once she retries (UC-50 V2.2), so the line cannot foresee it. |
+| Pill of a waiting list | The frame draws only a running task (368:43782). | «En cola» beside a dashed ring. | A turning ring would say that PACHA works while it waits (QA-1). |
 | «Retomar desde el punto de control» | On the cancelled training run (case V1). | None. | A new run from the checkpoint belongs to UC-29 V4, which has no operation in this task. |
 | Grey lines, counts, footnote | «Neutros/tinta 3». | «Neutros/tinta 2». | Tinta 3 reaches 3.0:1 on white and never carries text ([D-1106](../decisions.md#rules-of-the-code)). |
 | Pill and bell lines | «Neutros/línea». | «Neutros/tinta 2». | Línea stands 1.25:1 from white, under the 3:1 of a control. |
@@ -135,9 +165,6 @@ The table covers the frames 51:2836, 368:43782, 368:43793, 128:13338 and the cas
 | Second filter of «Avisos» | «Sin leer · 5», «Todos», «Escalaciones», «Sistema». | Left out. | `list_notices` filters by Unread or All only, and no design files kinds under the other two. |
 | Empty and waiting lists | None. | A plain line or an info band. | The frames lack these states. |
 | A failed act or warning read | None. | An error band above the list. | The frames lack these states; without the warning, the dialog cancels nothing (UC-50 V1.1). |
-| Cause of an interruption | «interrumpida porque se apagó la computadora», under the import and the backup copy (case V3). | No cause beside the chip «Interrumpida». | The recovery gives the task no cause, and it marks a task interrupted after a quit as after a power cut (UC-50 V3.1). |
-| Next file of an interrupted import | «211 de 400 archivos terminados; al reintentar sigue con el archivo 212» (case V3). | «211 de 400». | The counts carry no unit, and the task names no point to continue from. |
-| A task that continues by itself | «continúa sola», under the upload and the Epicollect fetch (case V3). | No such words. | The task does not say that the recovery continued it, and its chip already reads «En curso». |
 | Band of the start after a power cut | «PACHA reconstruyó el archivo de registro que quedó a medias y sincronizó lo que faltaba.» (case V3). | Not shown. | No operation says that PACHA rebuilt a record file, and PACHA does not yet run the missed synchronisation first ([Desktop shell](../design/desktop-shell.md)). |
 | Warning of an unlocked disk at a later opening | Drawn inside the sign-up (UC-44 V7). | A band of the same colours above the wait and every screen, in the notice's «Con acción» [395:703], with «Entendido». | UC-50 V3.1 warns at each opening, and no frame gives that warning a place. Without the button, the band would take room on every screen until she locks the disk. |
 | Lock that the warning names | BitLocker, «Cifrado de dispositivo» and FileVault (UC-44 V7). | The one lock of this computer's system. | `get_disk_lock_advice` answers that lock alone, as on the sign-up. |
@@ -158,7 +185,7 @@ The founding, the sign-up and the screen that replaces the client run no check, 
 
 ## What keeps the computer awake with the window closed
 
-Closing the window keeps PACHA in the system tray ([D-1060](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)), and no page then reports heavy work. The main process then asks the core every 30 seconds who uses PACHA and lists that person's tasks. The main process holds the blocker while a model runs and releases it when the work ends (S8 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The clock stands in for the socket, on which the core sends no message yet.
+Closing the window keeps PACHA in the system tray ([D-1060](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)), and no page then reports heavy work. The main process then asks the core every 30 seconds who uses PACHA and lists that person's tasks. The main process holds the blocker while a model runs and releases it when the work ends (S8 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The watch asks on a clock and does not listen to the socket `/changes`, on which the core names each changed list.
 
 A read that fails keeps the last state, so a slow core does not let the computer sleep during a run. A core that ended, or a computer with no person, releases the blocker. The watch stops when a window opens, and the pill reports again. The code lives in `window/src/main/closed-window-watch.ts`.
 
@@ -169,12 +196,13 @@ The following tests cover the part:
 - `notice-kinds.test.ts` and `refused-acts.test.ts`: each reason and cause with its sentence, the variants of an access and of its grant, and one and many. A property keeps each refused record in exactly one entry, and tests keep the window's copies of the core's strings true.
 - `CoordinatorNotices.test.tsx`: each card and row with its sentence, the calls of each act, when the dialog opens and closes, and what a member who is no coordinator never asks.
 - Stories in `CoordinatorNotices.stories.tsx`, and Playwright in `e2e/coordinator-notices.spec.ts`: axe on each state in both modes, two keyboard-only paths and baselines at 1440, 1024 and 640 px for a reviewer to approve.
-- Unit and property tests in `task-view.test.ts` and `notice-view.test.ts`: the chips split every list whole, durations read back, and one unit of time reads in the singular. A stopped task shows no time left, a task discarded whole shows no count, a cancelled download keeps its count, only a failed or interrupted task turns its bar red, and heavy work holds exactly while a model runs.
-- Component tests in `BackgroundWork.test.tsx` against `FakeLocalApi`: each act calls its operation, a socket message rereads the list, the warning asks twice and leaves with the second word, a failed warning read cancels nothing, a task discarded whole draws no bar, and focus returns to the pill.
+- Unit and property tests in `task-view.test.ts` and `notice-view.test.ts`: the chips split every list whole, durations read back, and one unit of time reads in the singular. A stopped task shows no time left, a task discarded whole shows no count, a cancelled download keeps its count, only a failed or interrupted task turns its bar red, and heavy work holds exactly while a model runs. Further tests cover the rows of the cases V3, V5 and E1, each stop code of the core in Spanish and the three states of the pill.
+- Component tests in `BackgroundWork.test.tsx` against `FakeLocalApi`: each act calls its operation, a socket message rereads the list, one read runs at a time, an accepted restart shows while the list still says cancelled, the next person sees none of the earlier one's tasks, the warning asks twice and leaves with the second word, a failed warning read cancels nothing, a task discarded whole draws no bar, and focus returns to the pill.
 - `window/src/main/keep-awake.test.ts`: one blocker while heavy work runs, and none for a foreign page.
 - `Opening.test.tsx`: the order of the two calls, the warning before the recovery ends, each advice, a refusal, a silent core and its two-second wait, the closing of the band and the screens that run no check.
 - `window/src/main/closed-window-watch.test.ts`: with a fake core, the blocker holds while a model runs with the window closed, stays as it was when a read fails and releases after the run ends.
 - Stories in `BackgroundWork.stories.tsx`, one per state, with the accessibility add-on: the cases of UC-50, the warning, both bands, an empty filter, the top bar before a person enters, and the notices listed, empty, unanswered, before a person enters and after a failed mark.
-- Playwright in `e2e/background-work.spec.ts`: axe on each state's story in both modes, one keyboard-only path from the pill to the notices, and baselines at 1440, 1024 and 640 px for a reviewer to approve.
+- Playwright in `e2e/background-work.spec.ts`: axe on each state's story in both modes, keyboard-only paths to the notices and through «Empezar otra vez», and baselines at 1440, 1024 and 640 px for a reviewer to approve.
 - Stories in `Opening.stories.tsx` and Playwright in `e2e/opening.spec.ts`: the wait and the warnings with axe, the band closed with the keyboard alone, and its baselines at 1440, 1024 and 640 px in both modes.
 - Playwright in `e2e/interrupted-work.spec.ts`: a real core restarts over an import left under way, and the dialog shows it interrupted, with the keyboard alone and axe.
+- The core's side in `test_list_announcements.py` and in one test of the running core, which hears of a new task on `/changes` within a second ([the Desktop shell design](../design/desktop-shell.md)). The first also reads the list twice while a download moves and hears no list, and `test_core_new_version.py` hears the download's progress with no call of the window.

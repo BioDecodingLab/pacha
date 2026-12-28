@@ -6,7 +6,10 @@ every exchange for minutes, so the copy runs on a thread of its own and the call
 returns at once (UC-10 V5.2, UC-10 E6.1; D-592, D-1059). Python's sqlite3 lets a connection serve
 only the thread that opened it (D-1057), so the copy never writes the shell's file. It keeps its
 count of bytes and its end in memory, and the core's thread delivers them to the task's progress
-report whenever it reads the list of tasks, as the kernel's work asks (pacha.shared_kernel.work).
+report, as the kernel's work asks (pacha.shared_kernel.work). A beat of the core's clock delivers
+the bytes about once a second. A read of the list delivers only the copies that ended, because a
+write during a read would name the list and ask the window to read it again without end (QA-9,
+D-1059).
 """
 
 import logging
@@ -88,6 +91,12 @@ class Copy:
     def task(self) -> TaskId:
         """The identifier of the task that this copy serves."""
         return self._progress.task
+
+    @property
+    def ended(self) -> bool:
+        """Whether the thread has said how the copy ended, which a delivery then writes."""
+        with self._lock:
+            return self._reached.ended is not None
 
     def deliver(self) -> bool:
         """Report the bytes copied so far to the task, and its end once the copy ended.
@@ -184,6 +193,14 @@ class Downloads:
     def deliver(self) -> None:
         """Deliver what each copy reached, and drop the copies whose end is delivered."""
         self._copies = [copy for copy in self._copies if not copy.deliver()]
+
+    def deliver_ends(self) -> None:
+        """Deliver each copy that ended and drop it, and leave the running ones to the next beat.
+
+        A read of the list calls it, so the person sees an end at once while the read writes
+        nothing for a copy that still runs (D-1059).
+        """
+        self._copies = [copy for copy in self._copies if not (copy.ended and copy.deliver())]
 
     def wait(self, seconds: float) -> bool:
         """Wait for every copy's thread to end its work, without delivering.

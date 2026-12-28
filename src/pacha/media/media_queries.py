@@ -107,29 +107,32 @@ def sequence_problem(state: FileState) -> MediaProblem | None:
 
 
 def time_bounds(media: Sequence[CardMedium], card_labels: Mapping[CardId, str]) -> MediaTimeBounds:
-    """Give the first time of a deployment's media and the last time that a person confirmed.
+    """Give the first and the last confirmed time of a deployment's media.
 
-    A later photo whose time is unconfirmed sets nothing, since its clock may be wrong (UC-13 E6.1;
-    D-664). Several media may share the last confirmed time, and the one with the smallest path
-    names the card, so the answer stays the same on every computer.
+    A card's first photos are right, so their times are confirmed. A later photo whose time is
+    unconfirmed sets nothing, since its clock may be wrong: a clock that fell back to its factory
+    date puts the photo years before the first one (UC-13 E6.1; D-664). The kernel's
+    ``MediaView.first_medium_time`` follows the same rule, so the refusal of a new start and the
+    time that the screen states agree. Several media may share the last confirmed time, and the
+    one with the smallest path names the card, so the answer stays the same on every computer.
 
     Args:
         media: The media of one deployment.
         card_labels: The label of each card that the media name.
 
     Returns:
-        The bounds; each field is None when the deployment holds no medium, or no confirmed one.
+        The bounds; each field is None when no medium of the deployment has a confirmed time.
     """
-    first = min((medium.timestamp for medium in media), default=None)
-    last = max((medium.timestamp for medium in media if medium.time_confirmed), default=None)
-    if last is None:
-        return MediaTimeBounds(first_medium_time=first, last_confirmed_medium_time=None, card=None)
+    confirmed = [medium.timestamp for medium in media if medium.time_confirmed]
+    if not confirmed:
+        return MediaTimeBounds(first_medium_time=None, last_confirmed_medium_time=None, card=None)
+    last = max(confirmed)
     holder = min(
         (medium for medium in media if medium.timestamp == last),
         key=lambda medium: str(medium.store_path),
     )
     return MediaTimeBounds(
-        first_medium_time=first,
+        first_medium_time=min(confirmed),
         last_confirmed_medium_time=last,
         card=card_labels[holder.card],
     )

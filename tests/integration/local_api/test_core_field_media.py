@@ -3,9 +3,13 @@
 A coordinator registers a survey, a camera, a deployment and its retrieval by hand, previews the
 card that the retrieval took out, and imports it alone or in an archive. She then reads the
 import's result and follows the import and the run over the card in the list of background work
-(D-1071, UC-13, UC-14, UC-33, UC-50). The core gives the Field register and Media the views of each
-other's files and of Synchronisation's file, so every read goes to a real file opened read-only
-(D-1038, D-1057), and each record reaches the other module through the bus (D-1056).
+(D-1071, UC-13, UC-14, UC-33, UC-50). After the import she deletes, restores and corrects the
+deployment, whose photos decide what the register refuses (UC-13 E3, E6 and E12), and opens a
+survey that names its members (UC-35).
+
+The core gives the Field register and Media the views of each other's files and of
+Synchronisation's file, so every read goes to a real file opened read-only (D-1038, D-1057), and
+each record reaches the other module through the bus (D-1056).
 """
 
 import datetime as dt
@@ -20,6 +24,7 @@ from uuid import UUID, uuid4
 import keyring
 import pytest
 from fastapi.testclient import TestClient
+from httpx2 import Response
 
 from pacha.local_api.app import create_app
 from pacha.local_api.changes import ChangeFeed
@@ -33,6 +38,7 @@ from pacha.shared_kernel.dtos import (
     ArchiveConfirmation,
     ArchiveSource,
     ClassificationTask,
+    ContributorEntry,
     Period,
     SurveyData,
 )
@@ -57,6 +63,7 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.records import card_named
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
+from tests.contract_bindings.field_register.scenes import change
 from tests.support.annotation import KEY, SHARED_FOLDER
 from tests.support.card_queries import plain_request
 from tests.support.classification import CATEGORIES, DETECTOR, add_current_detector
@@ -81,6 +88,7 @@ CARD_LABEL: Final = "ST22_R1"
 WORKER_WAIT: Final = 60.0
 # The camera wrote its own clock time, in UTC-5, into three photos ten seconds apart.
 PHOTO_TIMES: Final = ("2029:12:20 06:00:00", "2029:12:20 06:00:10", "2029:12:20 06:00:20")
+FIRST_PHOTO: Final = dt.datetime(2029, 12, 20, 11, 0, tzinfo=dt.UTC)
 
 
 @dataclass(frozen=True)
@@ -99,10 +107,13 @@ class Journey:
 
     def act(self, address: str, **body: object) -> int:
         """Send one command as the coordinator and give its status."""
-        response = self.client.post(
+        return self.ask(address, **body).status_code
+
+    def ask(self, address: str, **body: object) -> Response:
+        """Call one operation as the coordinator and give the whole response."""
+        return self.client.post(
             address, json={"coordinator": str(COORDINATOR), **body}, headers=HEADERS
         )
-        return response.status_code
 
     def register(self, query: str, *parameters: str) -> list[tuple[object, ...]]:
         """Read the Field register's file, as its owner wrote it."""
@@ -245,6 +256,166 @@ def test_a_survey_shows_the_species_that_a_final_field_of_its_card_names(
     # Media's and the species from Annotation's (UC-35 main-retrieve.2, D-1057).
     assert (imported, response.status_code) == (204, 200)
     assert response.json()["species"] == ["Tapirus pinchaque"]
+
+
+def _import_three_photos(journey: Journey) -> DeploymentId:
+    """Import the card that the retrieval took out, and give the deployment that holds it."""
+    deployment, visit = _register_the_retrieval(journey)
+    card = _card_of_three_photos(journey)
+    imported = journey.act("/media/import_card", confirmation=_confirmation(card, visit))
+    assert imported == 204
+    return deployment
+
+
+def _delete(journey: Journey, deployment: DeploymentId, *, confirmed: bool) -> Response:
+    return journey.ask(
+        "/field_register/delete_deployment",
+        deployment=str(deployment),
+        reopen_replaced_deployment=False,
+        warning_confirmed=confirmed,
+    )
+
+
+def _is_deleted(journey: Journey, deployment: DeploymentId) -> bool:
+    ((deleted_at,),) = journey.register(
+        "SELECT deleted_at FROM deployment WHERE id = ?", str(deployment)
+    )
+    return deleted_at is not None
+
+
+def test_a_deployment_that_holds_photos_is_deleted_only_once_she_confirms_the_warning(
+    journey: Journey,
+) -> None:
+    deployment = _import_three_photos(journey)
+
+    refused = _delete(journey, deployment, confirmed=False)
+    deleted_unconfirmed = _is_deleted(journey, deployment)
+    confirmed = _delete(journey, deployment, confirmed=True)
+
+    # The register read the count of the photos from Media's file (UC-13 E3.1).
+    assert (refused.status_code, refused.json()) == (409, {"exception": "WarningNotConfirmed"})
+    assert not deleted_unconfirmed
+    assert (confirmed.status_code, _is_deleted(journey, deployment)) == (204, True)
+
+
+def test_a_deployment_that_holds_no_medium_is_deleted_without_a_warning(journey: Journey) -> None:
+    deployment, _ = _register_the_retrieval(journey)
+
+    deleted = _delete(journey, deployment, confirmed=False)
+
+    assert (deleted.status_code, _is_deleted(journey, deployment)) == (204, True)
+
+
+def test_a_deleted_deployment_with_photos_comes_back_and_its_restore_is_undone(
+    journey: Journey,
+) -> None:
+    deployment = _import_three_photos(journey)
+    _delete(journey, deployment, confirmed=True)
+
+    restored = journey.act(
+        "/field_register/restore_deployment", deployment=str(deployment), fixes=None
+    )
+    deleted_once_restored = _is_deleted(journey, deployment)
+    undone = journey.act("/field_register/undo_deployment_restore", deployment=str(deployment))
+
+    # The restore keeps the count of the deployment's photos and the undo compares it, so both
+    # acts read Media's file (UC-13 V10, D-711).
+    assert (restored, deleted_once_restored) == (204, False)
+    assert (undone, _is_deleted(journey, deployment)) == (204, True)
+
+
+def test_a_start_moves_up_to_the_first_photo_although_a_later_one_lost_its_date(
+    journey: Journey,
+) -> None:
+    deployment = _import_three_photos(journey)
+    # The clock fell back to 2019 before the third photo, and nothing could rebuild its time.
+    with closing(open_file(journey.files.path(Module.MEDIA))) as media:
+        media.execute(
+            "UPDATE card_medium SET timestamp = ?, time_confirmed = 0, time_unrecoverable = 1"
+            " WHERE file_name = 'IMG_0003.JPG'",
+            (to_column(dt.datetime(2019, 1, 1, tzinfo=dt.UTC)),),
+        )
+        media.commit()
+
+    def move_start(start: dt.datetime) -> Response:
+        return journey.ask(
+            "/field_register/update_deployment",
+            deployment=str(deployment),
+            change=change(start=start).model_dump(mode="json"),
+        )
+
+    refused = move_start(FIRST_PHOTO + dt.timedelta(seconds=1))
+    bounds = journey.ask("/media/get_media_time_bounds", deployment=str(deployment)).json()
+    moved = move_start(FIRST_PHOTO)
+
+    ((period,),) = journey.register("SELECT period FROM deployment")
+    assert refused.json() == {"exception": "DatesExcludeImportedMedia"}
+    # Media states the time that decided the refusal, so she knows how far the start may move
+    # (UC-13 E6.1, D-664).
+    assert dt.datetime.fromisoformat(bounds["first_medium_time"]) == FIRST_PHOTO
+    assert moved.status_code == 204
+    assert str(to_column(FIRST_PHOTO)) in str(period)
+
+
+def test_a_period_without_work_that_covers_photos_waits_for_her_confirmation(
+    journey: Journey,
+) -> None:
+    deployment = _import_three_photos(journey)
+
+    def record(first: dt.date, last: dt.date, *, confirmed: bool) -> int:
+        return journey.act(
+            "/field_register/record_period_without_work",
+            deployment=str(deployment),
+            period=Period(start=first, end=last).model_dump(mode="json"),
+            reason="La cámara se cayó",
+            warning_confirmed=confirmed,
+        )
+
+    # The three photos date from 20 December, so the first period covers none (UC-13 E12).
+    statuses = (
+        record(dt.date(2029, 12, 5), dt.date(2029, 12, 8), confirmed=False),
+        record(dt.date(2029, 12, 18), dt.date(2029, 12, 22), confirmed=False),
+        record(dt.date(2029, 12, 18), dt.date(2029, 12, 22), confirmed=True),
+    )
+
+    assert statuses == (204, 409, 204)
+    assert journey.register("SELECT COUNT(*) FROM period_without_work") == [(2,)]
+
+
+def test_a_survey_names_its_members_and_still_opens_once_one_of_them_is_deleted(
+    journey: Journey,
+) -> None:
+    here, gone = str(uuid4()), str(uuid4())
+    people = [{"id": here, "display_name": "Freya"}, {"id": gone, "display_name": "Runa"}]
+    journey.files.arrange(Module.SYNCHRONISATION, "person", *people)
+    survey = SurveyData(
+        name="Invented ridge survey",
+        period=Period(start=dt.date(2029, 1, 1), end=dt.date(2029, 12, 31)),
+        design=SamplingDesign.SYSTEMATIC_RANDOM,
+        contributors=tuple(
+            ContributorEntry(
+                member=PersonId(UUID(member)), typed_name=None, typed_kind=None, role="Field"
+            )
+            for member in (here, gone)
+        ),
+    )
+    created = journey.act("/field_register/create_survey", survey=survey.model_dump(mode="json"))
+    # Runa signed nothing beyond her sign-up, so delete_person takes her (X1 of its contract).
+    journey.files.remove(Module.SYNCHRONISATION, "person", gone)
+    journey.files.arrange(Module.SYNCHRONISATION, "person_removal", {"id": gone})
+    ((survey_id,),) = journey.register("SELECT id FROM survey")
+
+    by_name = journey.ask("/field_register/get_survey_by_name", name="Invented ridge survey")
+    opened = journey.client.post(
+        "/field_register/get_survey",
+        json={"member": str(COORDINATOR), "survey": survey_id},
+        headers=HEADERS,
+    )
+
+    assert (created, by_name.status_code, opened.status_code) == (204, 200, 200)
+    shown = [(item["name"], item["member"]) for item in opened.json()["contributors"]]
+    assert shown == [("", gone), ("Freya", here)]
+    assert by_name.json() == opened.json()
 
 
 def test_the_register_proposes_the_make_and_model_that_the_imported_card_s_photos_name(

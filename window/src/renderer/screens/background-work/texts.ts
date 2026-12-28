@@ -7,11 +7,12 @@
  */
 
 import type { components } from '../../../shared/api/schema.ts';
-import type { CalendarDay } from '../../text/calendar-day.ts';
+import { type CalendarDay, calendarDayOf } from '../../text/calendar-day.ts';
 
 type TaskKind = components['schemas']['TaskKind'];
 type TaskState = components['schemas']['TaskState'];
 type RestartReason = components['schemas']['RestartReason'];
+type StopReason = components['schemas']['StopReason'];
 
 /** The name of each kind of task, as the title of its row. */
 export const TASK_TITLE: Readonly<Record<TaskKind, string>> = {
@@ -92,18 +93,26 @@ export const WORK = {
   cancel: 'Cancelar',
   retry: 'Reintentar',
   dismiss: 'Descartar',
+  startAgain: 'Empezar otra vez',
   cancelledRun: 'Fallida · cancelada',
   waitsForOther: 'Espera una tarea de otra persona en esta computadora',
   queued: 'espera su turno y empieza sola',
   waitingForLimit:
     'el almacenamiento no acepta más por hoy; sigue sola cuando el límite se renueve',
   stopping: 'se detiene en el próximo punto seguro',
+  // Only the core's restart leaves an interrupted task with no reason. PACHA cannot tell a quit
+  // from a shutdown or a power cut, so the line names them all, where case 3 of the Figma names
+  // the shutdown (UC-50 V3.1; D-1117).
+  interruptedByRestart: 'interrumpida porque PACHA se cerró o la computadora se apagó',
   discarded: 'se descartó entera',
   // An archive import keeps the cards it finished and discards only the card in progress
   // (UC-50 V1.2); the Figma draws no cancelled archive import (D-1117).
   discardedCard: 'se descartó la tarjeta en curso',
-  reminder:
-    'sigue detenida y en la lista, con su recordatorio diario, hasta que sus fotos estén en la nube',
+  reminder: 'recordatorio de hoy: sus fotos aún no están en la nube',
+  // The core accepts a restart at once, yet the transfer moves only after its record arrives, so
+  // the row says when it goes on (RP11 and MA17 of the Media design; D-370, D-1117).
+  restartAccepted: 'sigue con la próxima sincronización',
+  continuesAlone: 'continúa sola',
   notCancellable: 'no se puede cancelar',
   // The Figma lacks the empty list and the list before the core answers (D-1117).
   emptyList: 'No hay tareas en esta lista.',
@@ -130,6 +139,90 @@ export const WORK = {
  */
 export function unitsText(done: number, total: number): string {
   return `${done.toLocaleString('es')} de ${total.toLocaleString('es')}`;
+}
+
+// The units of these kinds are photos, cards, an evaluation's runs or a training's epochs, which
+// Spanish names in the feminine; the task carries no unit, so the row names none (D-1117).
+const FEMININE_UNITS: ReadonlySet<TaskKind> = new Set([
+  'Upload',
+  'Download',
+  'ArchiveImport',
+  'Evaluation',
+  'Training',
+]);
+
+// How each kind words the units that a stopped task finished (UC-50 E1, V3).
+function finishedUnitsText(kind: TaskKind, done: number, total: number): string {
+  const units = unitsText(done, total);
+  if (kind === 'Download') {
+    return `recibiste ${units}`;
+  }
+  if (kind === 'Upload') {
+    return `${units} ya en la nube`;
+  }
+  return FEMININE_UNITS.has(kind) ? `${units} terminadas` : `${units} terminados`;
+}
+
+// What a retry does with the units left (UC-50 V2.1). A training run continues from its last
+// checkpoint, so its epochs left say nothing about where the retry starts.
+function retryFromText(kind: TaskKind, left: number): string {
+  if (kind === 'Training') {
+    return 'al reintentar sigue desde el último punto de control';
+  }
+  const feminine = FEMININE_UNITS.has(kind);
+  if (left === 1) {
+    return `al reintentar sigue con ${feminine ? 'la otra' : 'el otro'}`;
+  }
+  return `al reintentar sigue con ${feminine ? 'las otras' : 'los otros'} ${left.toLocaleString('es')}`;
+}
+
+/**
+ * Says what a failed or interrupted task kept and where its retry continues (UC-50 E1, V3).
+ *
+ * @param kind - The kind of the task, which words its units.
+ * @param done - The units finished, at least one.
+ * @param total - The units to do.
+ * @returns The phrase, such as «recibiste 40 de 120; al reintentar sigue con las otras 80»; a
+ *   task with no unit left only says what it finished.
+ */
+export function keptForRetryText(kind: TaskKind, done: number, total: number): string {
+  const finished = finishedUnitsText(kind, done, total);
+  return done < total ? `${finished}; ${retryFromText(kind, total - done)}` : finished;
+}
+
+/**
+ * Says how many photos a cancelled transfer had completed (UC-50 V5).
+ *
+ * @param done - The photos complete.
+ * @param total - The photos to move.
+ * @returns The count, such as «2 de 6 completas».
+ */
+export function completePhotosText(done: number, total: number): string {
+  return `${unitsText(done, total)} completas`;
+}
+
+const WEEKDAY = new Intl.DateTimeFormat('es', { weekday: 'long' });
+
+/**
+ * Says the day on which a photo transfer was cancelled, within the week that it stays listed
+ * (UC-50 V5).
+ *
+ * @param moment - The instant of the cancel, in the person's own time.
+ * @param now - The present.
+ * @returns The phrase, such as «cancelada el lunes» or «cancelada ayer».
+ */
+export function cancelledOnText(moment: Date, now: Date): string {
+  switch (calendarDayOf(moment, now)) {
+    case 'today':
+      return 'cancelada hoy';
+    case 'yesterday':
+      return 'cancelada ayer';
+    case 'earlier': {
+      // The same weekday as today names a day of last week, which the word «pasado» tells apart.
+      const past = moment.getDay() === now.getDay() ? ' pasado' : '';
+      return `cancelada el ${WEEKDAY.format(moment)}${past}`;
+    }
+  }
 }
 
 /**
@@ -226,14 +319,55 @@ export function hoursWords(hours: number): string {
   return hours === 1 ? 'una hora' : `${hours.toLocaleString('es')} horas`;
 }
 
+// Why a run of a model stopped, as a clause that reads after «falló:» and after «interrumpida
+// porque». The type makes the compiler ask for the words of each new reason of the core.
+const STOP_REASON_WORDS: Readonly<Record<StopReason, string>> = {
+  Cancelled: 'se canceló',
+  // The core records one code for a graphics card that fails, for a models worker that stops
+  // early and for a restart that finds the run under way, so the clause names every cause (W13
+  // of the Models and datasets design; UC-29 E3; D-1117).
+  CrashOrShutdown:
+    'hubo un fallo de la tarjeta gráfica o al ejecutar el modelo, PACHA se cerró o la computadora se apagó',
+  CheckpointDamaged: 'el punto de control está dañado',
+  OutOfGraphicsMemory: 'la memoria gráfica no alcanzó',
+  MediaNotOnThisComputer: 'faltan fotos en esta computadora',
+  MediaMissingOrChanged: 'faltan fotos o cambiaron',
+  MediaErased: 'se borraron fotos',
+  HpcJobFailed: 'el trabajo en el HPC no terminó',
+  ContinuedByNewRun: 'una ejecución nueva la continúa',
+  WeightsDeleted: 'se borraron los pesos del modelo',
+  ResultsFailChecksums: 'los resultados no pasan la comprobación',
+  NoRoomInLocalStore: 'no hay espacio en el almacén local',
+  CannotContinue: 'no se puede continuar donde quedó',
+  TrainingPackNotDownloaded: 'no se descargó el paquete de entrenamiento',
+};
+
+// The codes of a failed download, of a version or of the training pack (D-592, D-1096), and of a
+// synchronisation that did not complete (UC-10 E1 to E3). The contract types them as free text.
+const FAILURE_CODE_WORDS = {
+  NotDownloaded: 'la descarga no se completó',
+  SignatureInvalid: 'la firma de lo descargado no es válida',
+  unreachable: 'el almacenamiento no responde',
+  refused: 'el almacenamiento rechazó el acceso',
+  full: 'el almacenamiento está lleno',
+  stopped: 'la sincronización se detuvo a medias',
+} as const;
+
+const REASON_WORDS: ReadonlyMap<string, string> = new Map(
+  Object.entries({ ...STOP_REASON_WORDS, ...FAILURE_CODE_WORDS }),
+);
+
 /**
- * Says why a task failed, with the reason that the core gives.
+ * Says why a task stopped that nobody stopped. A code of the core reads in Spanish; any other
+ * reason is a sentence of the core, which shows as it comes.
  *
- * @param reason - The core's reason, such as «se cortó la conexión».
- * @returns The phrase, such as «falló: se cortó la conexión».
+ * @param reason - The task's failure, such as «CrashOrShutdown».
+ * @param interrupted - Whether the task shows interrupted, which did not fail (UC-50 V3.1).
+ * @returns The phrase, such as «falló: la memoria gráfica no alcanzó».
  */
-export function failedText(reason: string): string {
-  return `falló: ${reason}`;
+export function stoppedText(reason: string, interrupted: boolean): string {
+  const why = REASON_WORDS.get(reason) ?? reason;
+  return interrupted ? `interrumpida porque ${why}` : `falló: ${why}`;
 }
 
 const CLOCK = new Intl.DateTimeFormat('es', { hour: 'numeric', minute: '2-digit' });

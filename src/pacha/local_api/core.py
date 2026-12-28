@@ -26,6 +26,7 @@ from pacha.annotation.calibration_records import (
 from pacha.annotation.local_work import LocalWorkTables
 from pacha.annotation.subscriber import AnnotationSubscriber
 from pacha.annotation.tables import open_own_file as open_annotation_file
+from pacha.desktop_shell.announcements import announce_written_lists
 from pacha.desktop_shell.changes import ListChanges
 from pacha.desktop_shell.domain import Version
 from pacha.desktop_shell.ports import ReleaseFilesPort
@@ -616,6 +617,9 @@ class Core:  # pylint: disable=too-many-instance-attributes  # One per part that
                 module: closing.enter_context(wiring.open_file(folder))
                 for module, wiring in WIRING.items()
             }
+            # The window reads a list again only when the core names it, so the shell's file
+            # names its lists from its first write on (D-1059).
+            announce_written_lists(files[Module.DESKTOP_SHELL], changes)
             # The clock and the kept folder live in Synchronisation's file, so its parts come
             # after the files open, and the outbox, whose rule reads the folder, after them.
             signed = parts_of(files[Module.SYNCHRONISATION])
@@ -782,6 +786,15 @@ class Core:  # pylint: disable=too-many-instance-attributes  # One per part that
             member = self._this_member()
             if member is not None:
                 self._updates.tick(functools.partial(self._download_new_version, member))
+
+    def deliver_downloads(self) -> None:
+        """Write what each running download of a version reached into the shell's file.
+
+        The core's thread calls it at each beat of ``DOWNLOAD_BEAT``. The write names the list of
+        background work, so the open window shows the progress within the second of QA-9. No read
+        of the list writes that progress, so no read asks the window for another one (D-1059).
+        """
+        self._shared.releases.downloads.deliver()
 
     def _this_member(self) -> "PersonId | None":
         return FoundedMember(
