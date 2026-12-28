@@ -224,7 +224,9 @@ TABLES: Final = Tables(
         (
             'CREATE TABLE "known_species" (\n'
             "  -- FieldValueId: the species, a value of its field\n"
-            '  "species" TEXT NOT NULL PRIMARY KEY\n'
+            '  "species" TEXT NOT NULL PRIMARY KEY,\n'
+            '  "field" TEXT NOT NULL, -- ObservationFieldId: the species field\n'
+            '  "arrived_at" TEXT -- Optional[DateTime]: when its own record arrived\n'
             ") STRICT"
         ),
         (
@@ -349,7 +351,7 @@ TABLES: Final = Tables(
         ),
         (
             'CREATE TABLE "species_mark" (\n'
-            '  "record" TEXT NOT NULL, -- RecordId: the version or the setting that marks it\n'
+            '  "record" TEXT NOT NULL, -- RecordId: the record that marks it\n'
             '  "species" TEXT NOT NULL, -- FieldValueId\n'
             '  "starts" TEXT NOT NULL, -- DateTime: that record\'s arrival\n'
             '  "ends" TEXT, -- Optional[DateTime]: the next version\'s arrival\n'
@@ -416,6 +418,11 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "survey_beyond_design" (\n'
+            '  "record" TEXT NOT NULL PRIMARY KEY -- RecordId: the survey\'s record that waits\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "survey_deployments" (\n'
             '  "survey" TEXT NOT NULL, -- A2: Survey\n'
             '  "deployment" TEXT NOT NULL, -- A2: Deployment\n'
@@ -470,6 +477,7 @@ TABLES: Final = Tables(
         ('CREATE INDEX "epicollect_entry_by_visit"\n  ON "epicollect_entry" ("visit")'),
         ('CREATE INDEX "habitat_by_name"\n  ON "habitat" ("name")'),
         ('CREATE INDEX "kept_answer_by_visit"\n  ON "kept_answer" ("visit")'),
+        ('CREATE INDEX "known_species_by_field"\n  ON "known_species" ("field")'),
         ('CREATE INDEX "medium_copy_by_backup_place"\n  ON "medium_copy" ("backup_place")'),
         ('CREATE INDEX "medium_copy_by_medium"\n  ON "medium_copy" ("medium")'),
         ('CREATE INDEX "medium_placement_by_deployment"\n  ON "medium_placement" ("deployment")'),
@@ -800,6 +808,8 @@ class KnownSpeciesRow(peewee.Model):
     """One row of the table known_species, which keeps one species of the list (D-949)."""
 
     species = peewee.TextField(primary_key=True)
+    field = peewee.TextField()
+    arrived_at = peewee.TextField(null=True)
 
     class Meta:
         """The table that the model maps."""
@@ -1102,6 +1112,17 @@ class SurveyRow(peewee.Model):
         table_name = "survey"
 
 
+class SurveyBeyondDesignRow(peewee.Model):
+    """One row of the table survey_beyond_design, which keeps one change beyond a design (D-606)."""
+
+    record = peewee.TextField(primary_key=True)
+
+    class Meta:
+        """The table that the model maps."""
+
+        table_name = "survey_beyond_design"
+
+
 class SurveyDeploymentsRow(peewee.Model):
     """One row of the table survey_deployments, which keeps one link of association A2."""
 
@@ -1177,6 +1198,7 @@ ROWS: Final[tuple[type[peewee.Model], ...]] = (
     SpeciesVersionRow,
     StationRow,
     SurveyRow,
+    SurveyBeyondDesignRow,
     SurveyDeploymentsRow,
     VisitRow,
 )

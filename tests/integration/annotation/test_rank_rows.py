@@ -75,13 +75,14 @@ def _value_of(record: Record) -> object:
 
 def _land_rival_first(organisation: AnsweredFields, value: str) -> str:
     # Another computer added the same name too, and its record arrives first (UC-43 E1.1, D-370).
+    # A species and its first record share one identifier, as in every record that PACHA writes.
     world = organisation.world
     (own,) = (each for act in world.outbox.appended for each in act if _value_of(each) == value)
     rival = str(uuid.UUID(int=2**128 - 1))
     world.arrive(
         own.model_copy(
             update={
-                "identifier": RecordId(uuid.UUID(int=own.identifier.int ^ 1)),
+                "identifier": RecordId(uuid.UUID(rival)),
                 "body": {**own.body, "value": rival},
             }
         )

@@ -5,22 +5,27 @@ shared kernel hands each record of a type in ``HANDLERS`` to its handler, first 
 joins the outbox and again when it arrives (pacha.shared_kernel.bus).
 """
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from functools import partial
 from types import MappingProxyType
-from typing import Final
+from typing import Final, Self
 
 from pacha.field_register.bodies import NotesAnswerHandler
 from pacha.field_register.reactions import REACTION_TABLES, REACTIONS
 from pacha.field_register.records import (
     COORDINATOR_RECORD_TYPES,
+    FOR_COORDINATORS,
     NOTES_ANSWER,
     REMOVAL_RECORD_TYPES,
     ROW_OF,
     RowHandler,
 )
+from pacha.field_register.survey_records import SURVEY, SURVEY_BEYOND_DESIGN, SurveyHandler
 from pacha.shared_kernel.bus import EVERY_ROW, DerivedRows, HandlerFactory, Subscriber
+from pacha.shared_kernel.coordinators import CoordinatorsInForce, CoordinatorsInForceView
 from pacha.shared_kernel.files import Module, OwnRows
 from pacha.shared_kernel.values import ArrivalKey
+from pacha.shared_kernel.views import PeopleView
 
 # The map from record type to the maker of its handler. A new reaction is one handler class,
 # one line here and its rows in REBUILT (C13 of D-1066). A version that changes what a handler
@@ -64,6 +69,7 @@ REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
         **dict.fromkeys(_RECORD_TABLES, EVERY_ROW),
         "survey_deployments": EVERY_ROW,
         "purpose_visits": EVERY_ROW,
+        SURVEY_BEYOND_DESIGN: EVERY_ROW,
         **dict.fromkeys(REACTION_TABLES, EVERY_ROW),
     }
 )
@@ -81,13 +87,37 @@ class FieldRegisterSubscriber:
         subscriber: The shared kernel's subscriber, which the bus calls.
     """
 
-    def __init__(self, own: OwnRows) -> None:
+    def __init__(self, own: OwnRows, coordinators: CoordinatorsInForce | None = None) -> None:
         """Read the checkpoint and make the handlers of ``HANDLERS`` over the module's file.
 
         Args:
             own: The module's own file, open for writing.
+            coordinators: Tells whether the author of a survey's record was a coordinator at its
+                arrival. None when no reader is wired, and then every author's record writes the
+                whole survey.
         """
-        self.subscriber: Final = Subscriber.over(Module.FIELD_REGISTER, own, HANDLERS, REBUILT)
+        surveys = partial(SurveyHandler, coordinators=coordinators)
+        factories: dict[str, HandlerFactory[OwnRows]] = {
+            **HANDLERS,
+            SURVEY: surveys,
+            SURVEY + FOR_COORDINATORS: surveys,
+        }
+        self.subscriber: Final = Subscriber.over(Module.FIELD_REGISTER, own, factories, REBUILT)
+
+    @classmethod
+    def reading_people(cls, people: PeopleView) -> Callable[[OwnRows], Self]:
+        """Give the maker of the subscriber whose handler of surveys reads the people view.
+
+        The start holds the people view, so it wires the reader of the coordinators here and
+        makes the subscriber once the module's file is open (D-190).
+
+        Args:
+            people: The read-only view of Synchronisation and membership's people.
+
+        Returns:
+            The maker of the subscriber over the module's own file.
+        """
+        return partial(cls, coordinators=CoordinatorsInForceView(people))
 
     @property
     def checkpoint(self) -> ArrivalKey | None:

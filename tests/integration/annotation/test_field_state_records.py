@@ -182,6 +182,7 @@ def _another_computer(folder: Path, first: PartitionWorld) -> Iterator[Partition
     """Open the file of a computer where every record that reached the first one arrived too."""
     with PartitionWorld.open(folder) as computer:
         copy_seeded_rows(first.own, computer.own)
+        computer.people.readings = first.people.readings  # One organisation's people and roles.
         computer.history.land(*first.history.arrivals.values())
         computer.bus.catch_up()
         yield computer

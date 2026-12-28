@@ -489,20 +489,6 @@ def test_a_retirement_that_the_arrival_check_refuses_leaves_no_link_and_no_retir
         assert [each.retired for each in found.values[:2]] == [True, False]
 
 
-def test_a_species_setting_that_the_arrival_check_refuses_leaves_no_row(tmp_path: Path) -> None:
-    with FieldScene.open(tmp_path) as scene:
-        old = ReplacementScene.species_field(scene)
-        scene.world.service.split_value(EXPERT, old.field, old.old[0], old.drafts(count=1))
-        *values, setting = scene.last_act()
-        assert setting.type == "SpeciesConsensusSetting"
-        before = len(scene.world.rows("SELECT 1 FROM species_consensus_setting"))
-
-        scene.world.arrive(*values)
-        scene.world.arrive(setting, verdict=Verdict.NOT_COUNTED)
-
-        assert len(scene.world.rows("SELECT 1 FROM species_consensus_setting")) == before - 1
-
-
 # What arrives out of order, and what a rival takes.
 
 

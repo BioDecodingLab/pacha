@@ -120,6 +120,31 @@ _MARK_SPECIES: Final = (
 )
 
 
+def species_threats_of(connection: sqlite3.Connection, rule: str) -> tuple[SpeciesThreat, ...]:
+    """Give the threat setting of each species that a version of the rule holds, by species.
+
+    Args:
+        connection: The module's own file.
+        rule: The version's identifier, as its row keeps it.
+
+    Returns:
+        The two categories and the sensitive mark of each species.
+    """
+    return tuple(
+        SpeciesThreat(
+            species=SpeciesId(uuid.UUID(str(species))),
+            iucn=None if iucn is None else ThreatCategory(str(iucn)),
+            national=None if national is None else ThreatCategory(str(national)),
+            sensitive=bool(sensitive),
+        )
+        for species, iucn, national, sensitive in connection.execute(
+            "SELECT species, iucn_category, national_category, sensitive"
+            " FROM species_consensus_setting WHERE consensus_rule = ? ORDER BY species",
+            (rule,),
+        ).fetchall()
+    )
+
+
 class _NumberFieldBody(BaseModel):
     """A number field's setting as the body writes it; None marks an open upper end."""
 
@@ -454,6 +479,8 @@ class _SettingRows:
 
 # The settings that pass from one version to the next when the new version leaves their item
 # out: the kind that derives the row's identifier, the rows left out and the copy's statement.
+# The setting of a new or a restricted field that waits shows on its author's computer alone
+# (D-577), so a version that carried it would hold there a row that no other computer has.
 _CARRIED: Final = (
     (
         "number field setting",
@@ -461,6 +488,7 @@ _CARRIED: Final = (
             "SELECT number_field, range, tolerance FROM number_field_setting"
             " WHERE consensus_rule = ? AND number_field NOT IN"
             " (SELECT number_field FROM number_field_setting WHERE consensus_rule = ?)"
+            " AND id NOT IN (SELECT id FROM field_version WHERE arrived_stamp IS NULL)"
         ),
         (
             "INSERT OR REPLACE INTO number_field_setting"
@@ -473,6 +501,7 @@ _CARRIED: Final = (
             "SELECT observation_field, agreeing_answers FROM field_consensus_setting"
             " WHERE consensus_rule = ? AND observation_field NOT IN"
             " (SELECT observation_field FROM field_consensus_setting WHERE consensus_rule = ?)"
+            " AND id NOT IN (SELECT id FROM field_version WHERE arrived_stamp IS NULL)"
         ),
         (
             "INSERT OR REPLACE INTO field_consensus_setting"
@@ -599,19 +628,7 @@ class RuleReads:
                     )
                 ),
                 groups=self._groups(rule, organisation),
-                species=tuple(
-                    SpeciesThreat(
-                        species=SpeciesId(uuid.UUID(str(species))),
-                        iucn=None if iucn is None else ThreatCategory(str(iucn)),
-                        national=None if national is None else ThreatCategory(str(national)),
-                        sensitive=bool(sensitive),
-                    )
-                    for species, iucn, national, sensitive in self._rows(
-                        "SELECT species, iucn_category, national_category, sensitive"
-                        " FROM species_consensus_setting WHERE consensus_rule = ? ORDER BY species",
-                        rule,
-                    )
-                ),
+                species=species_threats_of(self._connection, rule),
                 accepted_proposals=frozenset(
                     ThreatCategoryProposalId(uuid.UUID(str(proposal)))
                     for (proposal,) in self._rows(

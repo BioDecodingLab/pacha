@@ -42,7 +42,9 @@ her role at 10:00 sets a person inactive at 10:03, and only her computer shows t
 inactive. The module's file therefore keeps the line of each waiting record that a handler
 applied, until the record arrives. When such a line arrives not counted, the subscriber hands the
 record to its handler, clears the derived rows and replays, so the author's computer shows what
-every other computer shows. A record that arrives counted only takes its line out.
+every other computer shows. It does the same for a record that counts when the handler takes less
+from the arrival than it took from the wait (``NarrowingHandler``). Any other record that arrives
+counted only takes its line out.
 
 Beside the checkpoint, the module's file keeps the declaration of the subscriber's reactions:
 the handler of each record type and the derived rows of each table. A later version of PACHA
@@ -431,6 +433,9 @@ class RecordHandler(Protocol):
     only lists work of this computer may stay, such as a sequence that Models and datasets still
     has to classify, because the row says nothing about the organisation's data.
 
+    A handler that may take less from an arrived record than it took while the record waited is a
+    ``NarrowingHandler`` too, since only a replay takes the difference back.
+
     A handler never hands records to the bus.
     """
 
@@ -462,6 +467,33 @@ class LineHandler(Protocol):
             record: The record; its verdict is None while it waits.
             arrival: The record's arrival key, or None while the record waits.
             fingerprint: The SHA-256 of the record's line as written (D-1092).
+        """
+
+
+@runtime_checkable
+class NarrowingHandler(Protocol):
+    """A ``RecordHandler`` that may take less from an arrived record than it took from its wait.
+
+    The arrival check counts a whole record or none of it, but a module may let its author change
+    only a part of the rows. For example, the Field register takes the design alone from a survey's
+    record whose author was no coordinator at its arrival (D-606). Her own computer showed the
+    whole record while it waited, so the subscriber replays there, as it does for a record that
+    arrives not counted (D-370, D-1091).
+    """
+
+    def narrows(self, record: Record, arrival: ArrivalKey) -> bool:
+        """Tell whether the wait of a record gave rows that its arrival does not give.
+
+        The subscriber asks before it hands the arrival, and only about a record that this
+        computer applied while it waited.
+
+        Args:
+            record: The arrived record, with its verdict.
+            arrival: The record's arrival key.
+
+        Returns:
+            True when the rows from the wait must go. A replay reads every record again, so a
+            handler answers False when the two handings give the same rows.
         """
 
 
@@ -631,6 +663,28 @@ type _Delivery = Callable[[Record, ArrivalKey | None, Fingerprint], None]
 """Hands one record, its arrival key or None, and its line's fingerprint to one handler."""
 
 
+@dataclass(frozen=True, slots=True)
+class _Reaction:
+    """What the subscriber calls for one record type.
+
+    Attributes:
+        deliver: Hands a record to the handler.
+        narrows: Asks the handler whether an arrival gives less than the wait gave, or None for a
+            handler that never takes less (``NarrowingHandler``).
+    """
+
+    deliver: _Delivery
+    narrows: Callable[[Record, ArrivalKey], bool] | None
+
+    @classmethod
+    def of(cls, handler: Handler) -> Self:
+        """Pick the calls of a handler."""
+        return cls(
+            deliver=_delivery(handler),
+            narrows=handler.narrows if isinstance(handler, NarrowingHandler) else None,
+        )
+
+
 def _delivery(handler: Handler) -> _Delivery:
     # The subscriber picks each handler's call once, at its start, so a replay of many records
     # asks no protocol per record. A RecordHandler derives its rows from the record alone, so
@@ -659,8 +713,8 @@ class Subscriber:
     does not handle, so a restart reads none of them again.
 
     The module's file also keeps the line of each waiting record that a handler applied. The line
-    leaves when its record arrives and counts, or with the next replay. The line of a record that
-    the outbox took back never arrives, so it stays until that replay and changes nothing.
+    leaves when its record arrives, or with the next replay. The line of a record that the outbox
+    took back never arrives, so it stays until that replay and changes nothing.
 
     The module's file also keeps the declaration of the subscriber's reactions. When a start
     finds another declaration kept, the subscriber clears the derived rows and the checkpoint,
@@ -705,7 +759,7 @@ class Subscriber:
         self.module: Final = module
         self._file = file
         self._handlers = MappingProxyType(
-            {kind: _delivery(handler) for kind, handler in handlers.items()}
+            {kind: _Reaction.of(handler) for kind, handler in handlers.items()}
         )
         self._rebuilt = MappingProxyType(dict(rebuilt))
         self._refusals = refusals
@@ -794,7 +848,8 @@ class Subscriber:
 
         - A record landed before the checkpoint, or left the history, since the subscriber saved
           the checkpoint (C52 of D-1079).
-        - A record that a handler applied while it waited has arrived not counted (D-370).
+        - A record that a handler applied while it waited has arrived not counted, or the handler
+          takes less from its arrival (D-370, ``NarrowingHandler``).
 
         A start that found another declaration kept has cleared them already, so the first
         catch-up after it replays every arrived record too. The waiting records follow, since
@@ -845,42 +900,60 @@ class Subscriber:
 
     def _start_over(self, in_vain: Iterable[Arrival]) -> None:
         # The clearing leaves the rows that no record gives. A handler may have written one from
-        # a record that waited, such as the progress of a run that the Desktop shell lists, and
-        # it finds that row through its derived rows. It therefore hears that the record does
-        # not count while those rows still stand, and hears it again in the replay.
+        # a record that waited, such as the progress of a run that the Desktop shell lists, and it
+        # finds that row through its derived rows. It therefore hears the arrival while those rows
+        # still stand, and hears it again in the replay.
         with self._file.transaction() as connection:
             for arrival in in_vain:
                 self._hand(arrival)
             self._clear(connection, {})
 
     def _applied_in_vain(self, arrivals: Iterable[Arrival]) -> list[Arrival]:
-        # An exchange that brings no refused record reads no line, so it takes no longer than
-        # before. A copy that reused a counted record's identifier never counts either, so the
-        # line that waited here goes even when the other copy counts (UC-10 E17). A vacated place
-        # carries the refused record too, and no handler hears it: the record's own place stands
-        # in the same list, since a place before the checkpoint makes the catch-up late.
+        # An exchange that brings no refused record, and none of a type that a handler may narrow,
+        # reads no line, so it takes no longer than before. A copy that reused a counted record's
+        # identifier never counts either, so the line that waited here goes even when the other
+        # copy counts (UC-10 E17). A vacated place carries the refused record too, and no handler
+        # hears it: the record's own place stands in the same list, since a place before the
+        # checkpoint makes the catch-up late.
         # A version of a field that waits for the version it replaces is an unheard place as well.
         # Nobody refused it, so what it gave here stays until the check judges it. That judgement
         # vacates a place before the checkpoint, so the catch-up is late (UC-10 E5).
-        refused = [
+        suspects = [
             arrival
             for arrival in arrivals
-            if arrival.record.verdict is Verdict.NOT_COUNTED and not arrival.vacated
+            if not arrival.vacated
+            and (
+                arrival.record.verdict is Verdict.NOT_COUNTED
+                or self._narrowing_of(arrival) is not None
+            )
         ]
-        if not refused:
+        if not suspects:
             return []
         with self._file.transaction() as connection:
             applied = {str(line) for (line,) in connection.execute(_APPLIED_LINES)}
-        return [arrival for arrival in refused if arrival.fingerprint in applied]
+            return [
+                arrival
+                for arrival in suspects
+                if arrival.fingerprint in applied
+                and (arrival.record.verdict is Verdict.NOT_COUNTED or self._gives_less(arrival))
+            ]
+
+    def _narrowing_of(self, arrival: Arrival) -> Callable[[Record, ArrivalKey], bool] | None:
+        reaction = self._handlers.get(arrival.record.type)
+        return None if reaction is None else reaction.narrows
+
+    def _gives_less(self, arrival: Arrival) -> bool:
+        narrows = self._narrowing_of(arrival)
+        return narrows is not None and narrows(arrival.record, arrival.key)
 
     def _take(self, waiting: Iterable[WaitingRecord]) -> None:
         for item in waiting:
-            deliver = self._handlers.get(item.record.type)
-            if deliver is not None:
+            reaction = self._handlers.get(item.record.type)
+            if reaction is not None:
                 # One transaction holds the handler's rows and the line, so no cut leaves rows
                 # whose record could arrive not counted without a replay.
                 with self._file.transaction() as connection:
-                    deliver(item.record, None, item.fingerprint)
+                    reaction.deliver(item.record, None, item.fingerprint)
                     connection.execute(_KEEP_LINE, (item.fingerprint,))
 
     def _drop_rows_no_record_gives(self, waiting: WaitingRecords) -> None:
@@ -919,9 +992,9 @@ class Subscriber:
     def _hand(self, arrival: Arrival) -> None:
         # A reused copy shares its identifier with the counted record, so only the handler of
         # refusals hears it (D-583).
-        deliver = None if arrival.reused is not None else self._handlers.get(arrival.record.type)
-        if deliver is not None:
-            deliver(arrival.record, arrival.key, arrival.fingerprint)
+        reaction = None if arrival.reused is not None else self._handlers.get(arrival.record.type)
+        if reaction is not None:
+            reaction.deliver(arrival.record, arrival.key, arrival.fingerprint)
         elif self._refusals is not None:
             self._refusals.refused(arrival)
 
