@@ -80,7 +80,7 @@ export const PROPOSAL_TEXTS = {
   blindTitle: 'Lote a ciegas',
   blindSubtitle: 'Sin propuestas del modelo',
   blindText:
-    'En este lote el modelo no propone nada: ni cajas, ni pistas, ni especies. Dibujas cada animal y eliges su especie. No se ofrece recalcular las propuestas.',
+    'En este lote el modelo no propone nada: ni cajas, ni pistas, ni especies. Dibujas cada animal y eliges su especie. PACHA sigue a cada animal desde tu caja y rellena entre tus cajas. No se ofrece recalcular las propuestas.',
 } as const;
 
 export const PREVIEW_TEXTS = {

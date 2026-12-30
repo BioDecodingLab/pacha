@@ -36,7 +36,7 @@ The card «Tu respuesta, campo por campo» stands first in the panel. The card l
 | «espera tu especie» | The field depends on the species, she has not answered it, and the species models name two values or none. No acceptance takes the field, and no button counts it. | E6 |
 | «Otra» or «Elegir» | Selects the animal and moves the focus to the card of that field, where her choice replaces the value. | V5 |
 | «Ver» | Opens the frames on which the detector found that animal, with its boxes (`get_animal_preview`). The frames play once, unless motion is reduced, and she steps through them or plays them again; closing returns the focus to «Ver». | V5 |
-| The bin beside an animal | Removes the animal with every box (`delete_boxes`, the whole animal) and reads the tracks again (`list_tracks`). | V5, V8 |
+| The bin beside an animal | Removes the animal with every box (`delete_boxes`, the whole animal) and reads the tracks again (`list_tracks`). The removal enters [undo and redo](annotate-boxes-and-tracks.md#undo-and-redo), waits while an act on boxes runs and is refused while PACHA prepares the sequence. | V5, V8 |
 | While the core records an acceptance or a removal | «Listo, siguiente», «Duda», «No hay animal» and «Luego» wait, so no save leaves it out and no press is lost. A value that she chooses meanwhile stays hers. | V5 |
 | A blind batch | The card says that no program proposes anything. | V17 |
 

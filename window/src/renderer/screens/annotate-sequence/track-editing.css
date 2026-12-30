@@ -1,0 +1,805 @@
+/*
+ * The boxes over the medium, the timeline, the band of the latest act, the tab «Pistas y cajas»
+ * and the panel's tabs, from frames 47:157 to 47:3368 and 292:39204 to 292:40690 (D-1117).
+ * Every ink is a token of the dark canvas or of the panel, and no text is under 12 px (D-1106).
+ */
+
+.annotate-stage__boxes--editable {
+  pointer-events: auto;
+}
+
+.annotate-layer {
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+}
+
+.annotate-layer--drawing {
+  cursor: crosshair;
+}
+
+.annotate-stage--pan,
+.annotate-stage--pan .annotate-layer {
+  cursor: grab;
+}
+
+.annotate-box {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid var(--color-marca-ambar);
+  border-radius: 8px;
+  cursor: move;
+}
+
+.annotate-box--chosen {
+  background: var(--color-lienzo-de-anotacion-relleno-de-caja);
+}
+
+.annotate-box--suggestion,
+.annotate-box--draft {
+  border-style: dashed;
+}
+
+.annotate-box__label {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 0;
+  padding: 2px 8px;
+  border-radius: 6px;
+  color: var(--color-marca-tinta-sobre-ambar);
+  background: var(--color-marca-ambar);
+  font: 700 12px/16px var(--font-family-base);
+  white-space: nowrap;
+}
+
+/*
+ * A handle takes a target of 24 px, the smallest of WCAG 2.2 criterion 2.5.8, and draws the
+ * square of 12 px that frame 47:696 shows.
+ */
+.annotate-box__handle {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  transform: translate(-50%, -50%);
+}
+
+.annotate-box__handle::after {
+  box-sizing: border-box;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--color-marca-ambar);
+  border-radius: 3px;
+  background: var(--color-lienzo-de-anotacion-tinta-fuerte);
+  content: '';
+}
+
+.annotate-box__handle--nw,
+.annotate-box__handle--n,
+.annotate-box__handle--ne {
+  top: 0;
+}
+
+.annotate-box__handle--w,
+.annotate-box__handle--e {
+  top: 50%;
+}
+
+.annotate-box__handle--sw,
+.annotate-box__handle--s,
+.annotate-box__handle--se {
+  top: 100%;
+}
+
+.annotate-box__handle--nw,
+.annotate-box__handle--w,
+.annotate-box__handle--sw {
+  left: 0;
+}
+
+.annotate-box__handle--n,
+.annotate-box__handle--s {
+  left: 50%;
+}
+
+.annotate-box__handle--ne,
+.annotate-box__handle--e,
+.annotate-box__handle--se {
+  left: 100%;
+}
+
+.annotate-box__handle--nw,
+.annotate-box__handle--se {
+  cursor: nwse-resize;
+}
+
+.annotate-box__handle--ne,
+.annotate-box__handle--sw {
+  cursor: nesw-resize;
+}
+
+.annotate-box__handle--n,
+.annotate-box__handle--s {
+  cursor: ns-resize;
+}
+
+.annotate-box__handle--e,
+.annotate-box__handle--w {
+  cursor: ew-resize;
+}
+
+/* The bar of the chosen box (frame 47:696), across the photo so that it never leaves it. */
+.annotate-boxbar {
+  position: absolute;
+  z-index: 1;
+  right: 0;
+  left: 0;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.annotate-boxbar__acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  justify-content: center;
+  padding: 6px;
+  border-radius: 12px;
+  color: var(--color-lienzo-de-anotacion-tinta);
+  background: var(--color-lienzo-de-anotacion-linea-de-tiempo);
+  font: 600 12px/16px var(--font-family-base);
+  pointer-events: auto;
+}
+
+.annotate-tools__tool--plain {
+  justify-content: center;
+  height: 36px;
+}
+
+.annotate-following {
+  margin: 0;
+}
+
+.annotate-band {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  align-items: center;
+  margin: 0 36px 8px;
+  padding: 8px 16px;
+  border-radius: 12px;
+  color: var(--color-lienzo-de-anotacion-tinta);
+  background: var(--color-lienzo-de-anotacion-control-oscuro);
+  font: 600 13px/18px var(--font-family-base);
+}
+
+.annotate-band p {
+  margin: 0;
+}
+
+.annotate-band--problem {
+  border: 1px solid var(--color-marca-ambar);
+}
+
+.annotate-band__undo {
+  min-height: 24px;
+  border: 0;
+  color: var(--color-marca-ambar);
+  background: none;
+  font: 700 13px/18px var(--font-family-base);
+}
+
+.annotate-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  /* Two animals and the legend show whole at 960 px of height, as frame 47:1930 draws them. */
+  max-height: clamp(224px, 36vh, 344px);
+  overflow-y: auto;
+  padding: 8px 16px;
+  background: var(--color-lienzo-de-anotacion-linea-de-tiempo);
+  font: 600 12px/16px var(--font-family-base);
+}
+
+.annotate-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.annotate-acts__act {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 8px;
+  color: var(--color-lienzo-de-anotacion-tinta);
+  background: var(--color-lienzo-de-anotacion-control-oscuro);
+  font: 600 12px/16px var(--font-family-base);
+}
+
+.annotate-acts__act svg {
+  width: 14px;
+  height: 14px;
+}
+
+.annotate-acts__act:disabled {
+  color: var(--color-lienzo-de-anotacion-tinta-2);
+}
+
+.annotate-acts__key {
+  color: var(--color-lienzo-de-anotacion-tinta-3);
+}
+
+.annotate-position {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.annotate-timeline__position {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+}
+
+.annotate-timeline__position > .annotate-position {
+  flex: 1 1 240px;
+}
+
+.annotate-timezoom {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.annotate-timezoom .annotate-acts__act {
+  justify-content: center;
+  min-width: 28px;
+}
+
+.annotate-timezoom__slider {
+  width: 80px;
+  min-height: 24px;
+  accent-color: var(--color-marca-ambar);
+}
+
+/* The rows scroll sideways once she widens them, with the names held at the left. */
+.annotate-scroll {
+  --head-width: 212px;
+
+  flex-shrink: 0;
+  overflow-x: auto;
+}
+
+.annotate-scroll__content {
+  position: relative;
+  padding-top: 20px;
+}
+
+.annotate-ruler {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: 0 12px;
+  margin-bottom: 4px;
+}
+
+.annotate-ruler__marks {
+  position: relative;
+  grid-column: 2;
+  height: 18px;
+  color: var(--color-lienzo-de-anotacion-tinta-3);
+}
+
+.annotate-ruler__mark {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  padding-left: 3px;
+  border-left: 1px solid var(--color-lienzo-de-anotacion-tinta-3);
+  white-space: nowrap;
+}
+
+/* The playhead crosses the ruler and every row, over the column of the bars. */
+.annotate-playhead {
+  position: absolute;
+  z-index: 1;
+  top: 20px;
+  bottom: 0;
+  left: calc(var(--head-width) + (100% - var(--head-width)) * var(--at));
+  width: 2px;
+  margin-left: -1px;
+  background: var(--color-lienzo-de-anotacion-tinta-fuerte);
+  pointer-events: none;
+}
+
+.annotate-playhead__bubble {
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: var(--color-lienzo-de-anotacion-tinta-fuerte);
+  color: var(--color-lienzo-de-anotacion-linea-de-tiempo);
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+.annotate-position__slider {
+  flex: 1;
+  min-height: 24px;
+  accent-color: var(--color-marca-ambar);
+}
+
+.annotate-position__value {
+  min-width: 56px;
+}
+
+.annotate-stretch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.annotate-stretch__text,
+.annotate-timeline__empty {
+  margin: 0;
+}
+
+.annotate-tracks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.annotate-track {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: 4px 12px;
+  align-items: center;
+}
+
+.annotate-track__head {
+  position: sticky;
+  z-index: 2;
+  left: 0;
+  display: flex;
+  background: var(--color-lienzo-de-anotacion-linea-de-tiempo);
+  gap: 8px;
+  align-items: center;
+  padding: 4px 8px;
+  border-radius: 10px;
+}
+
+.annotate-track--chosen .annotate-track__head {
+  background: var(--color-lienzo-de-anotacion-control-oscuro);
+}
+
+.annotate-track__check {
+  width: 24px;
+  height: 24px;
+  accent-color: var(--color-marca-ambar);
+}
+
+.annotate-track__name {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+
+.annotate-track__sub {
+  color: var(--color-lienzo-de-anotacion-tinta-3);
+}
+
+.annotate-track__eye {
+  width: 28px;
+  height: 28px;
+  padding: 6px;
+  border: 0;
+  color: var(--color-lienzo-de-anotacion-tinta);
+  background: none;
+}
+
+.annotate-track__bar {
+  position: relative;
+  height: 24px;
+  border-radius: 6px;
+  background: var(--color-lienzo-de-anotacion-hueco);
+  cursor: pointer;
+  touch-action: none;
+}
+
+.annotate-track__run,
+.annotate-track__stretch,
+.annotate-track__gone,
+.annotate-track__placed {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  pointer-events: none;
+}
+
+.annotate-track__run {
+  border-radius: 6px;
+  background: var(--color-lienzo-de-anotacion-tramo-rellenado);
+}
+
+/* The amber of frame 47:1930, which reaches the 3:1 of a graphic on the dark bar (D-1106). */
+.annotate-track__run--ProposedByDetector {
+  top: 10px;
+  bottom: 10px;
+  background: var(--color-marca-ambar);
+}
+
+.annotate-track__detected {
+  position: absolute;
+  top: 8px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-marca-ambar);
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+.annotate-track__run--suggestion {
+  border: 1px dashed var(--color-lienzo-de-anotacion-tinta-2);
+  background: none;
+}
+
+.annotate-track__placed {
+  top: 7px;
+  bottom: auto;
+  width: 10px;
+  height: 10px;
+  background: var(--color-lienzo-de-anotacion-tinta-fuerte);
+  transform: translateX(-50%) rotate(45deg);
+}
+
+.annotate-track__stretch {
+  border: 2px solid var(--color-lienzo-de-anotacion-tinta-fuerte);
+  border-radius: 6px;
+}
+
+.annotate-track__gone {
+  overflow: hidden;
+  border: 1px dashed var(--color-lienzo-de-anotacion-tinta-2);
+  color: var(--color-lienzo-de-anotacion-tinta);
+  background: var(--color-lienzo-de-anotacion-linea-de-tiempo);
+  white-space: nowrap;
+}
+
+.annotate-behaviour-row {
+  position: relative;
+  grid-column: 2;
+}
+
+.annotate-behaviour {
+  position: relative;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* An edge of a stretch that she drags: 24 px of target around a line of 4 px (WCAG 2.5.8). */
+.annotate-behaviour__edge {
+  position: absolute;
+  top: -2px;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  background: linear-gradient(
+    to right,
+    transparent 10px,
+    var(--color-lienzo-de-anotacion-tinta-fuerte) 10px 14px,
+    transparent 14px
+  );
+  cursor: ew-resize;
+  touch-action: none;
+  transform: translateX(-50%);
+}
+
+.annotate-behaviour__segment {
+  position: absolute;
+  overflow: hidden;
+  height: 20px;
+  padding: 2px 6px;
+  box-sizing: border-box;
+  border: 1px solid var(--color-lienzo-de-anotacion-linea-de-tiempo);
+  border-radius: 6px;
+  background: var(--color-lienzo-de-anotacion-control-2);
+  white-space: nowrap;
+}
+
+.annotate-behaviour__name {
+  grid-column: 1;
+  align-self: center;
+}
+
+/* The greens and the amber of frame 47:1930, each dark or light enough for its words. */
+.annotate-behaviour__segment[data-tone='0'] {
+  background: color-mix(in srgb, var(--color-marca-hoja) 70%, var(--color-marca-bosque-claro));
+  color: var(--color-lienzo-de-anotacion-tinta-fuerte);
+}
+
+.annotate-behaviour__segment[data-tone='1'] {
+  background: var(--color-marca-ambar);
+  color: var(--color-marca-tinta-sobre-ambar);
+}
+
+.annotate-behaviour__segment[data-tone='2'] {
+  background: var(--color-estados-informacion);
+  color: var(--color-lienzo-de-anotacion-tinta-fuerte);
+}
+
+.annotate-behaviour__edge:focus-visible {
+  outline: 2px solid var(--color-marca-ambar);
+  outline-offset: 2px;
+}
+
+.annotate-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+  padding: 0;
+  color: var(--color-lienzo-de-anotacion-tinta-3);
+  list-style: none;
+}
+
+.annotate-legend__item::before {
+  display: inline-block;
+  width: 12px;
+  height: 8px;
+  margin-right: 6px;
+  content: '';
+}
+
+.annotate-legend__item--placed::before {
+  width: 8px;
+  background: var(--color-lienzo-de-anotacion-tinta-fuerte);
+  transform: rotate(45deg);
+}
+
+.annotate-legend__item--detector::before {
+  width: 8px;
+  border-radius: 50%;
+  background: var(--color-marca-ambar);
+}
+
+.annotate-legend__item--filled::before {
+  background: var(--color-lienzo-de-anotacion-tramo-rellenado);
+}
+
+.annotate-legend__item--suggestion::before {
+  border: 1px dashed var(--color-lienzo-de-anotacion-tinta-2);
+}
+
+/* A struck line tells the hole apart from the dashed box of a suggestion. */
+.annotate-legend__item--gone::before {
+  height: 2px;
+  margin-bottom: 3px;
+  border-top: 2px dotted var(--color-lienzo-de-anotacion-tinta-2);
+}
+
+.annotate-tabs {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.annotate-tabs__list {
+  display: flex;
+  gap: 4px;
+  margin: 12px 16px 0;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--color-neutros-segmentado);
+}
+
+.annotate-tabs__tab {
+  flex: 1;
+  min-height: 32px;
+  border: 0;
+  border-radius: 9px;
+  color: var(--color-neutros-tinta-2);
+  background: none;
+  font: 600 13px/16px var(--font-family-base);
+}
+
+.annotate-tabs__tab[data-state='active'] {
+  color: var(--color-neutros-tinta);
+  background: var(--color-neutros-superficie);
+}
+
+.annotate-tabs__content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.annotate-tabs__content[data-state='inactive'] {
+  display: none;
+}
+
+.tracks-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+}
+
+.tracks-panel__card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: 16px;
+  color: var(--color-neutros-tinta);
+  background: var(--color-neutros-superficie);
+}
+
+.tracks-panel__head {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.tracks-panel__title {
+  margin: 0;
+  font: 700 15px/20px var(--font-family-base);
+}
+
+.tracks-panel__hint {
+  display: block;
+  margin: 0;
+  color: var(--color-neutros-tinta-2);
+  font: 400 12px/16px var(--font-family-base);
+}
+
+.tracks-panel__list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tracks-panel__animal {
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  color: var(--color-neutros-tinta);
+  background: none;
+  font: 700 13px/18px var(--font-family-base);
+  text-align: left;
+}
+
+.tracks-panel__animal[aria-pressed='true'] {
+  border-color: var(--color-estados-aviso-linea);
+  background: var(--color-estados-aviso);
+}
+
+.tracks-panel__animal[aria-pressed='true'] .tracks-panel__hint,
+.tracks-panel__animal[aria-pressed='true'] {
+  color: var(--color-estados-aviso-tinta);
+}
+
+/* A column of `1fr` takes the width that a number input asks for, which overflows the card. */
+.tracks-panel__fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+}
+
+.tracks-panel__field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font: 700 12px/16px var(--font-family-base);
+}
+
+.tracks-panel__field input {
+  min-width: 0;
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: 10px;
+  color: var(--color-neutros-tinta);
+  background: var(--color-neutros-superficie);
+  font: 600 13px/18px var(--font-family-base);
+}
+
+@media (width < 1024px) {
+  .annotate-track {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .annotate-behaviour-row {
+    grid-column: 1;
+  }
+
+  .annotate-ruler {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .annotate-ruler__marks {
+    grid-column: 1;
+  }
+
+  .annotate-scroll {
+    --head-width: 0px;
+  }
+}
+
+/* The size of a new box and the two lines that cross at the pointer (frame 47:157). */
+.annotate-box__size {
+  position: absolute;
+  margin-top: 4px;
+  transform: translateX(-100%);
+  pointer-events: none;
+  padding: 2px 8px;
+  border-radius: 6px;
+  color: var(--color-marca-tinta-sobre-ambar);
+  background: var(--color-marca-ambar);
+  font: 700 12px/16px var(--font-family-base);
+  white-space: nowrap;
+}
+
+.annotate-cross {
+  position: absolute;
+  background: var(--color-marca-ambar);
+  pointer-events: none;
+}
+
+.annotate-cross--down {
+  top: 0;
+  bottom: 0;
+  width: 1px;
+}
+
+.annotate-cross--across {
+  right: 0;
+  left: 0;
+  height: 1px;
+}
+
+.tracks-panel__remove {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 6px;
+  min-height: 24px;
+  padding: 6px 12px;
+  border: 1px solid var(--color-neutros-tinta-2);
+  border-radius: 10px;
+  color: var(--color-neutros-tinta);
+  background: none;
+  font: 700 13px/18px var(--font-family-base);
+}
+
+.tracks-panel__remove:disabled {
+  opacity: 0.5;
+}
+
+/* The glyph fills its parent by default, so the button gives it the size of an act's icon. */
+.tracks-panel__remove svg {
+  width: 14px;
+  height: 14px;
+}

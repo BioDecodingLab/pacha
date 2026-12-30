@@ -20,6 +20,7 @@ import { useListChanges, useLocalApi } from '../../api/LocalApiContext.tsx';
 import { failure } from './failure.ts';
 import { PROPOSAL_TEXTS } from './proposal-texts.ts';
 import type { SequenceToAnswer } from './sequence-view.ts';
+import type { TrackView } from './track-shapes.ts';
 
 /** How far this computer has got in preparing the media of a sequence. */
 export type PreparationProgress = components['schemas']['PreparationProgress'];
@@ -73,12 +74,16 @@ export interface ShownSequence {
    * @returns Why the core refused, or undefined once the animal is gone.
    */
   readonly removeAnimal: (track: string) => Promise<string | undefined>;
+  /** Shows again an animal that she removed, once her undo brings it back (UC-02 V14.3). */
+  readonly restoreAnimal: (track: string) => void;
   /**
    * Reads the sequence's tracks again, since a recompute can find new animals (UC-02 V16).
    *
    * @returns Whether the core gave the tracks.
    */
   readonly readTracks: () => Promise<boolean>;
+  /** Shows the tracks that an act on the boxes left, and drops the proposals of the gone. */
+  readonly keepTracks: (tracks: readonly TrackView[]) => void;
 }
 
 /**
@@ -215,10 +220,12 @@ export function useShownSequence(
       return null;
     }
     const base = kept.updated ?? sequence;
+    const tracks = base.tracks.filter((track) => !kept.removed.includes(track.track));
+    const present = new Set(tracks.map((track) => track.track));
     return {
       ...base,
-      tracks: base.tracks.filter((track) => !kept.removed.includes(track.track)),
-      proposals: base.proposals.filter((proposal) => !kept.removed.includes(proposal.track)),
+      tracks,
+      proposals: base.proposals.filter((proposal) => present.has(proposal.track)),
     };
   }, [sequence, kept.updated, kept.removed]);
 
@@ -241,6 +248,19 @@ export function useShownSequence(
     return true;
   }, [api, annotator, id, sequence]);
 
+  const keepTracks = useCallback(
+    (tracks: readonly TrackView[]): void => {
+      if (id === undefined || sequence === null || onCanvas.current !== id) {
+        return;
+      }
+      setState((earlier) => {
+        const mine: Kept = earlier.id === id ? earlier : { id, removed: NONE_REMOVED };
+        return { ...mine, updated: { ...(mine.updated ?? sequence), tracks: [...tracks] } };
+      });
+    },
+    [id, sequence],
+  );
+
   const removeAnimal = async (track: string): Promise<string | undefined> => {
     if (id === undefined) {
       return undefined;
@@ -254,6 +274,10 @@ export function useShownSequence(
       return `${PROPOSAL_TEXTS.removeFailed} ${failure(result)}`;
     }
     const tracks = await api.call('/annotation/list_tracks', { annotator, sequence: id });
+    // As above, an answer about a sequence that she left changes nothing of the next one.
+    if (onCanvas.current !== id) {
+      return undefined;
+    }
     setState((earlier) => {
       const mine: Kept = earlier.id === id ? earlier : { id, removed: NONE_REMOVED };
       const base = mine.updated ?? sequence;
@@ -267,6 +291,13 @@ export function useShownSequence(
     });
     return undefined;
   };
+
+  const restoreAnimal = useCallback((track: string): void => {
+    setState((earlier) => ({
+      ...earlier,
+      removed: earlier.removed.filter((one) => one !== track),
+    }));
+  }, []);
 
   const preparing = (kept.progress?.stages_left ?? 0) > 0;
   // The first answer takes a moment, and a sequence with tracks can be answered without waiting
@@ -290,6 +321,8 @@ export function useShownSequence(
     // Until the core has said how far the stages are, it may hold proposals that nobody read.
     behind: preparing || kept.progress === undefined || kept.tracksOnly === true,
     removeAnimal,
+    restoreAnimal,
     readTracks,
+    keepTracks,
   };
 }
