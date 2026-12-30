@@ -1,10 +1,10 @@
 """The accounts of Google Drive and OneDrive on this computer: sign-in, places and connection.
 
 ``RcloneStorageProvider`` hands ``WebAccounts`` each method of the port that needs a web storage's
-account: the sign-in, its removal, the places, the access and the connection. A sign-in runs on a
-trial remote, and an account that the storage confirms then receives a remote of its own in rclone's
-configuration file, in the data folder. The token lives in that file alone: no answer, log line or
-error here holds it (QA-0).
+account: the sign-in, its removal, the places, the shared folders, the access and the connection. A
+sign-in runs on a trial remote, and an account that the storage confirms then receives a remote of
+its own in rclone's configuration file, in the data folder. The token lives in that file alone: no
+answer, log line or error here holds it (QA-0).
 """
 
 import time
@@ -15,12 +15,15 @@ from json import dumps
 from typing import Final
 
 import requests
+from pydantic import ValidationError
 
 from pacha.shared_kernel.dtos import AccessReach, ConnectionState, StorageClient, StoragePlace
 from pacha.shared_kernel.enumerations import StorageKind
 from pacha.shared_kernel.identifiers import StorageAccountId
 from pacha.synchronisation.adapters.browser import Browser, SystemBrowser
 from pacha.synchronisation.adapters.clock import MonotonicStopwatch
+from pacha.synchronisation.adapters.folder_lookup import ListedFolder
+from pacha.synchronisation.adapters.rclone_replies import RemoteNames
 from pacha.synchronisation.adapters.rclone_sign_in import (
     AccessBlockedError,
     RcloneSignIn,
@@ -33,12 +36,20 @@ from pacha.synchronisation.adapters.store_changes import (
     RequestsApi,
 )
 from pacha.synchronisation.adapters.web_storages import WEB_STORAGES, SignedInRemote, WebStorage
-from pacha.synchronisation.ports import CloudStoreError, CloudStoreUnreachableError, Stopwatch
+from pacha.synchronisation.ports import (
+    CloudStoreError,
+    CloudStoreUnreachableError,
+    ListingOccasion,
+    Stopwatch,
+)
 
 ANSWER_SECONDS: Final = 10.0
 """How long an address may stay silent before it counts as one that does not answer.
 
 The core runs one call at a time, so each second of this wait holds the window's other calls."""
+
+SECONDS_BETWEEN_LOOKS: Final = 5.0
+"""How long a sign-in waits before it asks a storage again for a folder that it lists late."""
 
 type ApiOf = Callable[[RcloneCalls, str], ProviderApi]
 """Gives the storage's API with the token that rclone keeps for a remote of that name."""
@@ -57,7 +68,7 @@ def api_of(control: RcloneCalls, remote: str) -> ProviderApi:
     Returns:
         The API.
     """
-    return RequestsApi(RcloneToken(control, f"{remote}:"))
+    return RequestsApi(RcloneToken(control, f"{remote}:"), seconds=ANSWER_SECONDS)
 
 
 def status_of(address: str, seconds: float = ANSWER_SECONDS) -> int | None:
@@ -189,6 +200,62 @@ class WebAccounts:
             raise CloudStoreError(message)
         remote = web.remote_of(account)
         return web.places(SignedInRemote(remote, control, self._outside.api(control, remote)))
+
+    def storages_of(self, account: StorageAccountId) -> list[StorageKind]:
+        """Name the web storages to which a person signed in with an account on this computer.
+
+        One address may name an account of Google and one of Microsoft, so there may be two.
+
+        Args:
+            account: The account, as the storage reported it.
+
+        Returns:
+            The storages, in the order of ``WEB_STORAGES``; at least one.
+
+        Raises:
+            CloudStoreError: When nobody signed in with the account, or rclone did not answer.
+        """
+        reply = self._running().call("config/listremotes", {})
+        try:
+            kept = RemoteNames.model_validate(reply).remotes or ()
+        except ValidationError as error:
+            message = f"rclone listed its remotes in a form PACHA does not read: {error}"
+            raise CloudStoreError(message) from error
+        found = [
+            kind for kind, web in self._outside.storages.items() if web.remote_of(account) in kept
+        ]
+        if not found:
+            message = "nobody signed in with this account on this computer"
+            raise CloudStoreError(message)
+        return found
+
+    def shared_folders(
+        self, storage: StorageKind, account: StorageAccountId, occasion: ListingOccasion
+    ) -> list[ListedFolder]:
+        """List the folders that others share with an account and that may hold an organisation.
+
+        Args:
+            storage: The web storage.
+            account: The account, which signed in on this computer.
+            occasion: At a sign-in, a storage that lists none is asked again as often as its row
+                says, and the person waits through each pause. A start asks once.
+
+        Returns:
+            The folders; none when the storage shares none.
+
+        Raises:
+            CloudStoreError: When rclone or the storage did not answer.
+        """
+        control, web = self._running(), self._web(storage)
+        remote = web.remote_of(account)
+        api = self._outside.api(control, remote)
+        listed = web.shared_folders(api, remote)
+        looks_left = web.looks_at_sign_in - 1 if occasion is ListingOccasion.SIGN_IN else 0
+        while not listed and looks_left > 0:
+            self._outside.pause(SECONDS_BETWEEN_LOOKS)
+            listed = web.shared_folders(api, remote)
+            looks_left -= 1
+        return listed
 
     def access_reach(self, storage: StorageKind) -> AccessReach:
         """Give the storage's words for the access, and whether the last sign-in met a block.

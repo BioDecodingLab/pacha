@@ -15,8 +15,10 @@ The storage gives one of the following answers:
   renamed the folder, and each computer that holds its files then uploads them again (UC-10 E14,
   UC-15 V5.4, D-267).
 
-A web storage hides a withdrawn folder and does not deny it, so the task that opens its folders to
-the exchange decides which of its replies the store reports as the refusal.
+A web storage may hide a withdrawn folder and not deny it. The folder then reads as missing, and her
+access stays, because a deleted folder gives the same answer. The exchange makes no new folder in
+its place: the path of a shared folder starts with the storage's identifier, which the storage no
+longer finds.
 """
 
 from typing import Final

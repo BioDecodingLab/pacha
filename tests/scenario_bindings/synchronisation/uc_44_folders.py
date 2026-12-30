@@ -32,9 +32,11 @@ from tests.support.sign_up_queries import (
     FORGED_FOLDER,
     LOOK_ALIKE,
     LOOK_ALIKE_FOLDER,
+    shown,
     write_forged_folder,
     write_look_alike_folder,
 )
+from tests.support.storage_console import listed_folder
 
 FOLDERS: Final = Steps(frozenset({"E5", "E12"}))
 """The handlers of UC-44 E5 and E12."""
@@ -51,10 +53,7 @@ def _darios_code(world: SignUpWorld) -> str:
     that needs it builds it again.
     """
     folder = shared_folder_reading(
-        world.office.cloud,
-        FORGED_FOLDER.folder,
-        StorageKind.GOOGLE_DRIVE,
-        FORGED_FOLDER.shared_by,
+        world.office.cloud, listed_folder(FORGED_FOLDER), StorageKind.GOOGLE_DRIVE
     )
     assert folder.founding_record is not None, "Darío's folder holds his founding record"
     content = JoinCodeContent(
@@ -119,7 +118,7 @@ def _the_record_fails_its_check(world: SignUpWorld, found: re.Match[str]) -> Non
     account = laptop.console.accounts[CLIENT.client_id]
     failing = laptop.service.list_folders_failing_check(account, {_darios_code(world)})
     # Celia's folder, shared with him too, matches no code that he pasted, so it is not listed.
-    assert failing == [FORGED_FOLDER]
+    assert failing == [shown(FORGED_FOLDER)]
     assert failing[0].shared_by == found[1]
 
 
@@ -229,7 +228,7 @@ def _the_look_alike_is_named(world: SignUpWorld, found: re.Match[str]) -> None:
     laptop = world.computer("Irene")
     account = laptop.console.accounts[CLIENT.client_id]
     # The screen names each folder that holds a founding record and opened for no code.
-    assert laptop.service.list_folders_with_founding_record(account) == [LOOK_ALIKE_FOLDER]
+    assert laptop.service.list_folders_with_founding_record(account) == [shown(LOOK_ALIKE_FOLDER)]
     # The look-alike's own founder signed its record, so PACHA never says that it fails its
     # check, as it says of Darío's forged record in E5.
     assert laptop.service.list_folders_failing_check(account, {world.join_code}) == []

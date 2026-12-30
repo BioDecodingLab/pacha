@@ -22,6 +22,24 @@ export type DiskLockAdvice = Schemas['DiskLockAdvice'];
 /** A storage that has accounts, so that a join code names a client for it. */
 export type AccountStorage = Extract<Schemas['StorageKind'], 'GoogleDrive' | 'OneDrive'>;
 
+// The core names an organisation's folder «PACHA · name» (D-779).
+const FOLDER_PREFIX = 'PACHA · ';
+
+/**
+ * Gives the name whose initials the avatar of a shared folder shows.
+ *
+ * @param sharer - Who shared the folder; empty where the storage names nobody, such as for a
+ *     folder of her own drive.
+ * @param name - The organisation's name, or the name of its folder.
+ * @returns The sharer, or else the organisation, as the card of a network drive shows it.
+ */
+export function sharerOrOrganisation(sharer: string, name: string): string {
+  if (sharer !== '') {
+    return sharer;
+  }
+  return name.startsWith(FOLDER_PREFIX) ? name.slice(FOLDER_PREFIX.length) : name;
+}
+
 // The core writes a join code as this prefix and the content's JSON in URL-safe base64. The
 // sign-up form reads the code itself, because the storage sign-in needs the client before any
 // operation can open a folder (UC-44 E11.1, D-772).

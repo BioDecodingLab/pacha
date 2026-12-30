@@ -28,15 +28,17 @@ from pacha.shared_kernel.dtos import (
 from pacha.shared_kernel.enumerations import PlaceKind, StorageKind
 from pacha.shared_kernel.identifiers import OrganisationId, StoragePlaceId
 from pacha.synchronisation.adapters.folder_lookup import drive_folder_reading
-from pacha.synchronisation.adapters.network_drives import DrivePlaces, DriveRoot, drive_root_of
+from pacha.synchronisation.adapters.network_drives import DrivePlaces, drive_root_of
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneStorageProvider
 from pacha.synchronisation.adapters.signed_in_store import SignedInStore
+from pacha.synchronisation.adapters.store_root import StoreRoot
 from pacha.synchronisation.domain import (
     COORDINATORS_FOLDER,
     SHARED_FOLDER,
     DriveFolder,
     folder_name_of,
 )
+from pacha.synchronisation.folder_paths import WholeFolder
 from pacha.synchronisation.ports import (
     HashKind,
     SharingLock,
@@ -136,8 +138,9 @@ def _provider(
     control: RcloneControl, *, organisation_root: str | None = None
 ) -> RcloneStorageProvider:
     drives = FakeNetworkDrives([_Y, _Z])
+    kept = None if organisation_root is None else WholeFolder(organisation_root)
     return RcloneStorageProvider(
-        SignedInStore(control, drives), (), organisation_root=organisation_root, drives=drives
+        SignedInStore(control, drives), (), organisation=kept, drives=drives
     )
 
 
@@ -250,14 +253,14 @@ def test_a_listing_gives_each_file_by_its_path_in_the_store_with_its_drive() -> 
 @pytest.mark.parametrize(
     ("drives", "path", "root"),
     [
-        ([PurePosixPath("/mnt/office")], "mnt/office/Proyectos", DriveRoot("/", "")),
-        ([PurePosixPath("/")], "srv/Proyectos", DriveRoot("/", "")),
-        ([_Y, _Z], "Z:", DriveRoot("Z:/", "Z:")),
-        ([_Y, _Z], "Z:/Proyectos", DriveRoot("Z:/", "Z:")),
+        ([PurePosixPath("/mnt/office")], "mnt/office/Proyectos", StoreRoot("/", "")),
+        ([PurePosixPath("/")], "srv/Proyectos", StoreRoot("/", "")),
+        ([_Y, _Z], "Z:", StoreRoot("Z:/", "Z:")),
+        ([_Y, _Z], "Z:/Proyectos", StoreRoot("Z:/", "Z:")),
         (
             [PureWindowsPath("\\\\office\\share\\")],
             "office/share/Proyectos",
-            DriveRoot("//office/share/", "office/share"),
+            StoreRoot("//office/share/", "office/share"),
         ),
     ],
     ids=[
@@ -269,7 +272,7 @@ def test_a_listing_gives_each_file_by_its_path_in_the_store_with_its_drive() -> 
     ],
 )
 def test_the_root_of_a_path_is_the_root_of_the_drive_that_holds_it(
-    drives: list[PurePath], path: str, root: DriveRoot
+    drives: list[PurePath], path: str, root: StoreRoot
 ) -> None:
     assert drive_root_of(path, drives) == root
 

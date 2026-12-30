@@ -18,8 +18,8 @@ gives the identifier of the folder at a path, which ``listings`` compares with t
 Pydantic reads every answer of rclone and of each API in strict mode (D-1047).
 
 Graph's delta of the account's own drive never names the files of a folder that another person
-shared, since that folder lies in the other person's drive. Such a folder keeps no mark, so each
-look lists it whole until issue #1024 asks that drive's own delta.
+shared, since that folder lies in the other person's drive, and Graph documents a delta of a drive's
+root alone. Such a folder keeps no mark, so each look lists it whole.
 """
 
 from collections.abc import Mapping
@@ -63,7 +63,7 @@ from pacha.synchronisation.ports import (
 
 DRIVE_API: Final = "https://www.googleapis.com/drive/v3/"
 GRAPH_API: Final = "https://graph.microsoft.com/v1.0/"
-_DRIVE_FOLDER: Final = "application/vnd.google-apps.folder"
+DRIVE_FOLDER: Final = "application/vnd.google-apps.folder"
 _DRIVE_CHANGE_FIELDS: Final = (
     "nextPageToken,newStartPageToken,"
     "changes(fileId,removed,file(name,parents,size,modifiedTime,trashed,mimeType))"
@@ -75,6 +75,8 @@ _UNAUTHORISED: Final = 401
 _OK: Final = 200
 _TIMEOUT_SECONDS: Final = 60.0
 _NETWORK_DRIVE_ROOT: Final = StoreItemId("")
+# rclone writes an item of OneDrive as «drive#item», while Graph names it by the second part.
+_DRIVE_OF_ITEM: Final = "#"
 _DRIVE_CHANGE_PARAMS: Final = {
     "pageSize": "1000",
     "includeRemoved": "true",
@@ -178,15 +180,23 @@ class RcloneToken(TokenSource):
 class RequestsApi(ProviderApi):
     """Calls a provider's API through ``requests``, renewing the token once when it expired."""
 
-    def __init__(self, token: TokenSource, session: requests.Session | None = None) -> None:
+    def __init__(
+        self,
+        token: TokenSource,
+        session: requests.Session | None = None,
+        seconds: float = _TIMEOUT_SECONDS,
+    ) -> None:
         """Call with the account's token.
 
         Args:
             token: The account's token, which rclone keeps.
             session: The HTTP session to reuse; a new one by default.
+            seconds: How long to wait for the connection, and then for the answer. An exchange
+                waits for a page of a thousand changes; a person who signs in waits less.
         """
         self._token = token
         self._session = requests.Session() if session is None else session
+        self._seconds = seconds
 
     def get(self, url: str, params: Mapping[str, str]) -> ApiReply:
         """Ask the API, and once more with a renewed token when it answers 401.
@@ -211,7 +221,7 @@ class RequestsApi(ProviderApi):
         headers = {"Authorization": f"Bearer {self._token.access_token()}"}
         try:
             answer = self._session.get(
-                url, params=dict(params), headers=headers, timeout=_TIMEOUT_SECONDS
+                url, params=dict(params), headers=headers, timeout=self._seconds
             )
         except requests.RequestException as error:
             raise CloudStoreUnreachableError(str(error)) from error
@@ -302,17 +312,26 @@ class RcloneChanges(StoreChanges):
 class GoogleDriveChanges(StoreChanges):
     """Google Drive's listing: a page token, then its changes page by page."""
 
-    def __init__(self, control: RcloneCalls, remote: str, api: ProviderApi) -> None:
+    def __init__(
+        self,
+        control: RcloneCalls,
+        remote: str,
+        api: ProviderApi,
+        root: StoreItemId | None = None,
+    ) -> None:
         """List through rclone and the Drive API.
 
         Args:
             control: The running rclone's remote control.
             remote: rclone's name of the store's root.
             api: The Drive API, with the account's token.
+            root: The storage's identifier of the store's root. rclone gives an identifier to
+                everything under a root and none to the root itself.
         """
         self._control = control
         self._remote = remote
         self._api = api
+        self._root = root
 
     def list_whole(self, folder: str) -> WholeList:
         """Take the page token of now, then list the folder through rclone.
@@ -342,7 +361,7 @@ class GoogleDriveChanges(StoreChanges):
         Raises:
             CloudStoreError: When rclone did not answer as documented.
         """
-        return identified_items(self._control, self._remote, folder)
+        return identified_items(self._control, self._remote, folder, self._root)
 
     def identifier_of(self, folder: str) -> StoreItemId | None:
         """Give Drive's identifier of the folder at the path, through rclone.
@@ -356,7 +375,7 @@ class GoogleDriveChanges(StoreChanges):
         Raises:
             CloudStoreError: When rclone did not answer as documented.
         """
-        return folder_identifier(self._control, self._remote, folder)
+        return folder_identifier(self._control, self._remote, folder, self._root)
 
     def changes_since(self, folder: str, mark: ListingMark) -> ChangeList:
         """List every change since the page token, page by page.
@@ -396,17 +415,26 @@ class GoogleDriveChanges(StoreChanges):
 class OneDriveChanges(StoreChanges):
     """OneDrive's listing: a delta link, then its changes page by page."""
 
-    def __init__(self, control: RcloneCalls, remote: str, api: ProviderApi) -> None:
+    def __init__(
+        self,
+        control: RcloneCalls,
+        remote: str,
+        api: ProviderApi,
+        root: StoreItemId | None = None,
+    ) -> None:
         """List through rclone and Microsoft Graph.
 
         Args:
             control: The running rclone's remote control.
             remote: rclone's name of the store's root.
             api: Microsoft Graph, with the account's token.
+            root: The storage's identifier of the store's root. rclone gives an identifier to
+                everything under a root and none to the root itself.
         """
         self._control = control
         self._remote = remote
         self._api = api
+        self._root = root
 
     def list_whole(self, folder: str) -> WholeList:
         """Take the delta link of now, then list the folder through rclone.
@@ -424,7 +452,7 @@ class OneDriveChanges(StoreChanges):
         # Graph's «token» names where the delta starts, here now; it is no secret.
         latest = {"token": "latest"}  # nosec B105  # A starting point of the delta, no password.
         reply = self._api.get(f"{GRAPH_API}me/drive/root/delta", latest)
-        mark = ListingMark(_graph_link(read_reply(GraphDeltaStart, reply).delta_link))
+        mark = ListingMark(graph_link(read_reply(GraphDeltaStart, reply).delta_link))
         listed = self.list_folder(folder)
         return WholeList(listed=listed, mark=mark if self._in_own_drive(listed.root) else None)
 
@@ -440,7 +468,7 @@ class OneDriveChanges(StoreChanges):
         Raises:
             CloudStoreError: When rclone did not answer as documented.
         """
-        return identified_items(self._control, self._remote, folder)
+        return identified_items(self._control, self._remote, folder, self._root)
 
     def identifier_of(self, folder: str) -> StoreItemId | None:
         """Give Graph's identifier of the folder at the path, through rclone.
@@ -454,7 +482,7 @@ class OneDriveChanges(StoreChanges):
         Raises:
             CloudStoreError: When rclone did not answer as documented.
         """
-        return folder_identifier(self._control, self._remote, folder)
+        return folder_identifier(self._control, self._remote, folder, self._root)
 
     def changes_since(self, folder: str, mark: ListingMark) -> ChangeList:
         """Follow the delta link and every next link until Graph gives a new delta link.
@@ -472,7 +500,7 @@ class OneDriveChanges(StoreChanges):
         """
         del folder  # Graph lists the changes of the whole drive; ``listings`` keeps its own.
         changes: list[ItemChange] = []
-        link = _graph_link(str(mark))
+        link = graph_link(str(mark))
         while True:
             reply = self._api.get(link, {})
             if reply.status in _MARK_REFUSED:
@@ -482,9 +510,9 @@ class OneDriveChanges(StoreChanges):
             changes.extend(_graph_change(item) for item in page.items)
             if page.delta_link is not None:
                 return ChangeList(
-                    changes=tuple(changes), mark=ListingMark(_graph_link(page.delta_link))
+                    changes=tuple(changes), mark=ListingMark(graph_link(page.delta_link))
                 )
-            link = _graph_link(str(page.next_link))
+            link = graph_link(str(page.next_link))
 
     def _in_own_drive(self, root: StoreItemId | None) -> bool:
         """Tell whether the folder lies in the account's own drive, whose delta names its changes.
@@ -532,7 +560,9 @@ def rclone_items(
     return [item.model_copy(update={"path": item.path.removeprefix(prefix)}) for item in listed]
 
 
-def identified_items(control: RcloneCalls, remote: str, folder: str) -> FolderItems:
+def identified_items(
+    control: RcloneCalls, remote: str, folder: str, root: StoreItemId | None = None
+) -> FolderItems:
     """List a web storage's folder through rclone, each item by the storage's identifier.
 
     rclone gives each item its path inside the folder, so an item's parent is the item whose
@@ -541,7 +571,8 @@ def identified_items(control: RcloneCalls, remote: str, folder: str) -> FolderIt
     Args:
         control: The running rclone's remote control.
         remote: rclone's name of the store's root.
-        folder: The folder's path from the store's root.
+        folder: The folder's path from the store's root; empty for the root itself.
+        root: The storage's identifier of the store's root, where the caller knows it.
 
     Returns:
         The folder's identifier and its items; no identifier and no item when it is missing.
@@ -549,17 +580,17 @@ def identified_items(control: RcloneCalls, remote: str, folder: str) -> FolderIt
     Raises:
         CloudStoreError: When rclone gives an item without an identifier.
     """
-    root = folder_identifier(control, remote, folder)
-    if root is None:
+    listed_folder = folder_identifier(control, remote, folder, root)
+    if listed_folder is None:
         return FolderItems(root=None, items=())
     listed = rclone_items(control, remote, folder, files_only=False)
     ids = {item.path: _identifier(item) for item in listed}
     return FolderItems(
-        root=root,
+        root=listed_folder,
         items=tuple(
             ListedItem(
                 item=ids[item.path],
-                parent=ids.get(item.path.rpartition("/")[0], root),
+                parent=ids.get(item.path.rpartition("/")[0], listed_folder),
                 name=item.path.rpartition("/")[2],
                 folder=item.is_dir,
                 size=max(item.size, 0),
@@ -570,13 +601,16 @@ def identified_items(control: RcloneCalls, remote: str, folder: str) -> FolderIt
     )
 
 
-def folder_identifier(control: RcloneCalls, remote: str, folder: str) -> StoreItemId | None:
+def folder_identifier(
+    control: RcloneCalls, remote: str, folder: str, root: StoreItemId | None = None
+) -> StoreItemId | None:
     """Give a web storage's identifier of the folder at a path, from rclone's «operations/stat».
 
     Args:
         control: The running rclone's remote control.
         remote: rclone's name of the store's root.
-        folder: The folder's path from the store's root.
+        folder: The folder's path from the store's root; empty for the root itself.
+        root: The storage's identifier of the store's root, where the caller knows it.
 
     Returns:
         The identifier; None when nothing lies at the path.
@@ -585,6 +619,8 @@ def folder_identifier(control: RcloneCalls, remote: str, folder: str) -> StoreIt
         CloudStoreError: When rclone answers in a form that PACHA does not read, or gives the
             folder no identifier.
     """
+    if not folder and root is not None:
+        return root
     try:
         stat = TimedStat.model_validate(
             control.call("operations/stat", {"fs": remote, "remote": folder})
@@ -601,7 +637,7 @@ def _identifier(item: TimedItem) -> StoreItemId:
     if item.item_id is None:
         message = f"rclone gave {item.path!r} no identifier, which a web storage keeps"
         raise CloudStoreError(message)
-    return StoreItemId(item.item_id)
+    return StoreItemId(item.item_id.rpartition(_DRIVE_OF_ITEM)[2])
 
 
 def read_reply[Reply: BaseModel](form: type[Reply], reply: ApiReply) -> Reply:
@@ -627,8 +663,18 @@ def read_reply[Reply: BaseModel](form: type[Reply], reply: ApiReply) -> Reply:
         raise CloudStoreError(message) from error
 
 
-def _graph_link(link: str) -> str:
-    """Keep the account's token on Microsoft's host: follow only a link of Graph's own address."""
+def graph_link(link: str) -> str:
+    """Keep the account's token on Microsoft's host: follow only a link of Graph's own address.
+
+    Args:
+        link: The address of a next page or of a delta, as Graph gave it.
+
+    Returns:
+        The same address.
+
+    Raises:
+        CloudStoreError: When the address leaves Graph.
+    """
     if not link.startswith(GRAPH_API):
         message = f"Microsoft Graph gave a link outside its address: {link!r}"
         raise CloudStoreError(message)
@@ -649,7 +695,7 @@ def _drive_change(change: DriveChange) -> ItemChange | None:
             item=item,
             parent=StoreItemId(file.parents[0]) if file.parents else None,
             name=file.name,
-            folder=file.mime_type == _DRIVE_FOLDER,
+            folder=file.mime_type == DRIVE_FOLDER,
             size=int(file.size),
             modified=file.modified_time,
         ),

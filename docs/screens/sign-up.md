@@ -77,6 +77,7 @@ Each state has a story in `SignUp.stories.tsx`. The following table lists them:
 | Ready unlocked, coordinator, returning, awaiting | V7, V8, V4, E2 | The warning of the disk, the three folders, the added computer or the wait for a role. |
 | Network, Network found | E3 | The folder with PACHA's own user name and password, then the organisation that the folder holds. |
 | No organisation, Unsigned, Mismatch, Login in use | E4, E5, E12, E7 | Why nothing was recorded, and the way on. |
+| Confirm, Unsigned and Mismatch without a sharer | main.2, E5, E12 | The same cards for a folder whose sharer the storage does not name, such as one in her own drive. |
 | Unread | main.4 | «Tu registro se guardó», «Leer el resumen otra vez» and «Ir al inicio». |
 | Offered | V6 | «¿Quieres unirte?», the code and «No unirme». |
 | Not joined, Not joined unconfirmed | V5, V2 | The organisation that she left after she joined another, and the way on. After an unconfirmed act, the card claims nothing of what was saved. |
@@ -95,7 +96,7 @@ Each departure keeps the design system ([D-1117](../decisions.md#how-the-coding-
 | Departure | Reason |
 | --- | --- |
 | The tagline names no organisation, and the panel has no photo. | [D-1082](../decisions.md#repository-release-and-documents) and [D-1113](../decisions.md#repository-release-and-documents). |
-| No «Español / English» switch. | PACHA's screens have Spanish texts only, so a switch would change nothing (point 6 below). |
+| No «Español / English» switch. | PACHA's screens have Spanish texts only, so a switch would change nothing (point 5 below). |
 | «Añadir el código de otra organización» on the first card. | The frame has one field, and V5 needs two codes. |
 | «La carpeta de mi organización está en una unidad de red» on the first card. | No frame leads to the card of the network drive (E3). |
 | The sign-in names Microsoft for an Azure client, carries no brand icon and warns only for Google. | Version 1.0 works with Google Drive and OneDrive, and the icon set holds no brand. |
@@ -115,6 +116,7 @@ Each departure keeps the design system ([D-1117](../decisions.md#how-the-coding-
 | The cards of a refused next organisation and of a summary that does not come offer «Ir al inicio». | No frame shows either case, and the card's other act may fail again. |
 | Under a missing code or a refused access, the first card keeps parts that frames V3 and E10 omit, such as its links and its note. | She goes on from the same card. |
 | A row of a folder that matches no code shows the folder's name and the initials of who shared it. | The core gives the folder, and no organisation's name. |
+| A row without a sharer takes the organisation's initials and leaves out «Te compartió la carpeta». The card of E12 says «No coincide con tu código» instead, and the card of E5 places the folder «En tu Google Drive». | Frame 959:174336 always names a sharer. The storage names nobody for a folder in her own drive or in a shared drive, and it may leave out who shared another. |
 | The card of the refused access adds a line about a full client. | The window cannot tell E14 from E10. |
 | The quiet texts take «Neutros/tinta 2». | «Neutros/tinta 3» reaches about 2.8:1 on white ([D-1106](../decisions.md#rules-of-the-code)). |
 
@@ -128,11 +130,11 @@ The following points need the planner or a later task:
 2. The core gives no signal for a full client (E14) and alerts no coordinator from this screen.
 3. No operation says whether a member signed up before. `register_computer_key` also accepts a person whom a coordinator recorded and who never signed up, so the button of V4 relies on her answer and could skip the commitment.
 4. Nothing in the window leads a person without an organisation to `#/registrarse`, as nothing leads to `#/fundar`.
-5. After a sign-in to Google Drive or OneDrive, the first step still ends in a refusal of the core, since PACHA lists the folders that the storage shares with her only from issue #1024 on.
-6. [UC-44](../use-cases/UC-44.md) asks for English and a language switch on the first screen ([D-775](../decisions.md#phase-2-requirements-september-to-november-2026)). PACHA has no English screen texts yet.
-7. On a network drive the core's `register_computer_key` refuses every person, since no record keeps her PACHA user name. The button of V4 therefore ends in a refusal there, as the [design of the module](../design/synchronisation-and-membership.md) records.
-8. Each local store holds one organisation until issue #545. The second organisation of V5 and the offer of V6 therefore end in a refusal.
-9. A dialog is drawn outside the part of the window that a start-up question hides. A dialog that she opened before a late question therefore stays over the card.
+5. [UC-44](../use-cases/UC-44.md) asks for English and a language switch on the first screen ([D-775](../decisions.md#phase-2-requirements-september-to-november-2026)). PACHA has no English screen texts yet.
+6. On a network drive the core's `register_computer_key` refuses every person, since no record keeps her PACHA user name. The button of V4 therefore ends in a refusal there, as the [design of the module](../design/synchronisation-and-membership.md) records.
+7. Each local store holds one organisation until issue #545. The second organisation of V5 and the offer of V6 therefore end in a refusal.
+8. A dialog is drawn outside the part of the window that a start-up question hides. A dialog that she opened before a late question therefore stays over the card.
+9. When two people share folders of one founding record, the confirmation shows both rows, and the core refuses «Unirme» with the answer 404 ([RF-7](../security/threat-model.md#computers-meet-in-the-cloud-store-through-the-record-files)). The window then says that PACHA failed, since no text of its own tells her of the two sharers yet.
 
 ## Tests
 

@@ -6,7 +6,7 @@
  * state alone and `SignUp` keeps the flow (C11 of D-1066).
  */
 
-import { type ReactNode, type Ref, useId } from 'react';
+import { type ComponentProps, type ReactNode, type Ref, useId } from 'react';
 
 import type { components } from '../../../shared/api/schema.ts';
 import { Avatar, AvatarTone } from '../../components/Avatar.tsx';
@@ -26,6 +26,7 @@ import {
   type Role,
   rolesText,
   type SharedFolder,
+  sharerOrOrganisation,
   type SignUpForm,
 } from './sign-up.ts';
 import { DISK_LOCK_NAMES, SIGN_UP_TEXTS } from './texts.ts';
@@ -226,13 +227,19 @@ function WarningBand({ children }: { readonly children: ReactNode }): ReactNode 
 
 /**
  * One organisation in a list. The avatar shows `by`: who shared its folder, the member herself
- * on the cards that speak of her, or the organisation on a network drive (frame 237:76050).
+ * on the cards that speak of her, or the organisation where the storage names no sharer, as on a
+ * network drive (frame 237:76050).
  */
 function OrganisationRow({
   organisation,
   children,
 }: {
-  readonly organisation: { readonly name: string; readonly detail: string; readonly by: string };
+  readonly organisation: {
+    readonly name: string;
+    /** The line under the name; none for a folder without a sharer. */
+    readonly detail?: string | undefined;
+    readonly by: string;
+  };
   readonly children?: ReactNode;
 }): ReactNode {
   return (
@@ -241,10 +248,23 @@ function OrganisationRow({
       <Avatar name={organisation.by} tone={AvatarTone.Amber} decorative />
       <span className="sign-up__organisation-words">
         <span className="sign-up__organisation-name">{organisation.name}</span>
-        <span className="founding__quiet">{organisation.detail}</span>
+        {organisation.detail === undefined ? null : (
+          <span className="founding__quiet">{organisation.detail}</span>
+        )}
       </span>
     </div>
   );
+}
+
+/** The row of an organisation that she joins, whose storage may name nobody as its sharer. */
+function joinedRow(
+  found: OrganisationFound,
+): ComponentProps<typeof OrganisationRow>['organisation'] {
+  return {
+    name: found.name,
+    detail: found.shared_by === '' ? undefined : SIGN_UP_TEXTS.confirm.sharedBy(found.shared_by),
+    by: sharerOrOrganisation(found.shared_by, found.name),
+  };
 }
 
 /** What the confirmation card shows and reports. */
@@ -290,17 +310,13 @@ export function ConfirmCard(props: ConfirmCardProps): ReactNode {
       }
     >
       <p className="founding__intro">{texts.intro(STORAGE_COMPANY[props.storage], count)}</p>
-      {props.organisations.map((found) => (
+      {props.organisations.map((found, place) => (
+        // Two folders may name one organisation, the original and a copy of its founding record,
+        // so the place in the core's list tells the rows apart, and the list never changes here.
         // The label's text is the organisation's row inside it, which the rule cannot see.
         // eslint-disable-next-line jsx-a11y-x/label-has-associated-control -- the row names it
-        <label key={found.organisation} className="sign-up__choice">
-          <OrganisationRow
-            organisation={{
-              name: found.name,
-              detail: texts.sharedBy(found.shared_by),
-              by: found.shared_by,
-            }}
-          >
+        <label key={place} className="sign-up__choice">
+          <OrganisationRow organisation={joinedRow(found)}>
             <input
               type="checkbox"
               className="sign-up__check"
@@ -460,15 +476,7 @@ export function DetailsCard(props: DetailsCardProps): ReactNode {
       title={texts.title}
       headingRef={props.headingRef}
       failure={failureOf(props.failure)}
-      lead={
-        <OrganisationRow
-          organisation={{
-            name: organisation.name,
-            detail: SIGN_UP_TEXTS.confirm.sharedBy(organisation.shared_by),
-            by: organisation.shared_by,
-          }}
-        />
-      }
+      lead={<OrganisationRow organisation={joinedRow(organisation)} />}
     >
       <p className="founding__quiet">
         {texts.organisation(organisation.name)}
@@ -800,14 +808,25 @@ export function StopCard(props: StopCardProps): ReactNode {
           }
         >
           <WarningBand>{texts.message}</WarningBand>
-          {props.folders.map((folder) => (
-            <dl key={folder.folder} className="sign-up__facts">
+          {props.folders.map((folder, place) => (
+            // Two folders may have one name, so the place in the core's list tells them apart.
+            <dl key={place} className="sign-up__facts">
               <dt>{texts.folder}</dt>
               <dd>{folder.folder}</dd>
-              <dt>{texts.sharedBy}</dt>
-              <dd>{folder.shared_by}</dd>
+              {folder.shared_by === '' ? null : (
+                <>
+                  <dt>{texts.sharedBy}</dt>
+                  <dd>{folder.shared_by}</dd>
+                </>
+              )}
               <dt>{texts.where}</dt>
-              <dd>{texts.place(STORAGE_LABELS[props.storage])}</dd>
+              <dd>
+                {/* A folder without a sharer may lie in her own drive, outside the list of the
+                    folders shared with her. */}
+                {(folder.shared_by === '' ? texts.ownPlace : texts.place)(
+                  STORAGE_LABELS[props.storage],
+                )}
+              </dd>
             </dl>
           ))}
         </Card>
@@ -819,13 +838,15 @@ export function StopCard(props: StopCardProps): ReactNode {
         <Card {...common} title={texts.title} actions={understood(props.onBack)}>
           <WarningBand>{texts.message}</WarningBand>
           <p className="founding__label">{texts.listLabel}</p>
-          {props.folders.map((folder) => (
+          {props.folders.map((folder, place) => (
             <OrganisationRow
-              key={folder.folder}
+              // Two folders may have one name, so the place in the core's list tells them apart.
+              key={place}
               organisation={{
                 name: folder.folder,
-                detail: texts.sharedBy(folder.shared_by),
-                by: folder.shared_by,
+                detail:
+                  folder.shared_by === '' ? texts.notShared : texts.sharedBy(folder.shared_by),
+                by: sharerOrOrganisation(folder.shared_by, folder.folder),
               }}
             />
           ))}

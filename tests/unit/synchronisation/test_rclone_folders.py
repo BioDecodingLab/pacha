@@ -6,7 +6,7 @@ tests (D-263, D-357, D-1119).
 """
 
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import pytest
@@ -25,16 +25,17 @@ DRIVE_METADATA: dict[str, object] = {
 
 
 class _RecordingControl(RcloneControl):
-    """A control that answers «operations/fsinfo» as given and records every call.
+    """A control that answers «operations/fsinfo» and a listing as given, and records every call.
 
     Attributes:
         calls: Each command with its parameters, in order.
         copied_folders: The folders that the source of each «sync/copy» held when it was called.
     """
 
-    def __init__(self, fsinfo: Mapping[str, object]) -> None:
+    def __init__(self, fsinfo: Mapping[str, object], listed: Sequence[object] = ()) -> None:
         super().__init__("http://127.0.0.1:1/", "password")
         self._fsinfo = dict(fsinfo)
+        self._listed = list(listed)
         self.calls: list[Call] = []
         self.copied_folders: list[list[str]] = []
 
@@ -45,7 +46,7 @@ class _RecordingControl(RcloneControl):
             self.copied_folders.append(sorted(path.name for path in source.iterdir()))
         if command == "operations/fsinfo":
             return dict(self._fsinfo)
-        return {}
+        return {"list": self._listed} if command == "operations/list" else {}
 
 
 def test_a_storage_that_lists_writers_can_share_gets_the_folders_through_a_copy_that_sets_it() -> (
@@ -119,6 +120,21 @@ def test_a_description_in_a_form_rclone_does_not_document_raises() -> None:
         RcloneStore(control, "/store").make_folders("Mi unidad/G", ["a"])
 
     assert [command for command, _ in control.calls] == ["operations/fsinfo"]
+
+
+@pytest.mark.parametrize(
+    "folder",
+    ["Análisis de sangre", {"Name": ["Análisis de sangre"]}],
+    ids=["no folder", "a name in another form"],
+)
+def test_a_listing_in_another_form_fails_without_naming_a_folder_of_hers(folder: object) -> None:
+    # PACHA lists the top of a person's own drive to find «PACHA · name» there (UC-44 main.2).
+    store = RcloneStore(_RecordingControl({}, [folder]), "pacha-drive:")
+
+    with pytest.raises(CloudStoreError, match="form PACHA does not read") as caught:
+        store.list_folders("")
+
+    assert "sangre" not in f"{caught.value} {caught.value.__cause__}"
 
 
 # -- The check before a removal that waited ------------------------------------------------

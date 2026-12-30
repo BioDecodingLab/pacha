@@ -50,11 +50,12 @@ from pacha.synchronisation.adapters.named_folder_store import NamedFolderStore
 from pacha.synchronisation.adapters.notaries import NotaryList, Rfc3161StampChecker
 from pacha.synchronisation.adapters.organisation_folder import (
     KeptOrganisationFolder,
-    kept_folder_in,
+    kept_paths_in,
 )
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneStorageProvider
+from pacha.synchronisation.adapters.shared_folder_search import SharedFolderSearch
 from pacha.synchronisation.adapters.signed_in_store import SignedInStore
-from pacha.synchronisation.adapters.web_accounts import WebAccounts
+from pacha.synchronisation.adapters.web_accounts import ANSWER_SECONDS, WebAccounts
 from pacha.synchronisation.clock_rule import CheckedClockError, ClockEpisodes
 from pacha.synchronisation.exchange_sources import (
     ORGANISATION_FOLDERS,
@@ -62,7 +63,7 @@ from pacha.synchronisation.exchange_sources import (
     NoExtraKeys,
     ThisComputersKey,
 )
-from pacha.synchronisation.ports import OrganisationFolderStore
+from pacha.synchronisation.ports import NetworkDrives, OrganisationFolderStore
 from pacha.synchronisation.restricted_fields import AnswerFolderRule, FieldReadersSource
 from pacha.synchronisation.role_folders import RoleFolders
 
@@ -78,8 +79,8 @@ class KeptFolderRule:
         """Read the organisation's folder from the module's file.
 
         Args:
-            kept: The kept path of «PACHA · name», which tells whether this computer founded or
-                joined.
+            kept: The kept paths of the organisation's folders, which tell whether this computer
+                founded or joined.
             fields: The readers of each field, which Annotation's ``FieldView`` gives.
         """
         self._kept = kept
@@ -118,6 +119,20 @@ class KeptFolderRule:
         return AnswerFolderRule(folders, self._fields, folder_rule_of(folders)).folder_of(record)
 
 
+def _shared_folder_search(
+    control: RcloneControl | None, drives: NetworkDrives
+) -> SharedFolderSearch:
+    """Give the search for the folders that a web storage shares with a person.
+
+    She waits before her screen while PACHA looks, so the search gives up on a silent storage long
+    before an exchange would (UC-44 E4).
+    """
+    short_wait_control = None if control is None else control.giving_up_after(ANSWER_SECONDS)
+    return SharedFolderSearch(
+        SignedInStore(short_wait_control, drives), WebAccounts(short_wait_control)
+    )
+
+
 def running_parts(outside: OutsideServices, control: RcloneControl | None, folder: Path) -> PartsOf:
     """Give the maker of the running core's parts over Synchronisation and membership's file.
 
@@ -146,22 +161,23 @@ def running_parts(outside: OutsideServices, control: RcloneControl | None, folde
         storage = RcloneStorageProvider(
             store,
             (),
-            organisation_root=kept.last(),
+            organisation=kept.last(),
             drives=outside.drives,
             kept=kept,
             web=WebAccounts(control),
+            search=_shared_folder_search(control, outside.drives),
         )
         # The folder rule reads each field's readers from Annotation's file, opened read-only,
         # since only Annotation writes its fields (D-1038, D-1057).
         fields = FieldView(OwnerFile.of(folder, Module.ANNOTATION))
         keys = ThisComputersKey(own, secrets)
         own_file = OwnerFile.of(folder, Module.SYNCHRONISATION)
-        # The upload of media and the copy of an installer run on threads apart, so the kept path
-        # comes through a read-only connection of its own (D-1057, D-1074).
-        kept_path = functools.partial(kept_folder_in, own_file)
+        # The upload of media and the copy of an installer run on threads apart, so the kept paths
+        # come through a read-only connection of their own (D-1057, D-1074).
+        kept_paths = functools.partial(kept_paths_in, own_file)
         # The exchange and Media name a folder alike on every computer, and this one store joins
         # this computer's path to each name (D-581, UC-10 E22).
-        named = NamedFolderStore(store, storage, kept_path)
+        named = NamedFolderStore(store, storage, kept_paths)
         exchange = ExchangeServices(
             cloud=named,
             # The folders follow the roles in force of this computer's person, which the people
@@ -183,10 +199,9 @@ def running_parts(outside: OutsideServices, control: RcloneControl | None, folde
             # upload, and the media go into the kept organisation's folder (D-584, D-227).
             hashes=named,
             kept=kept,
-            # The one store also reads the room of the drive that holds the organisation's folder,
-            # from that drive's root as it reads the files, so the reserve works on drive Z: of
-            # Windows too (D-891). Task S2-STORE-ITEMS gives a web storage its remote and a shared
-            # drive its item limit.
+            # The one store also reads the room of the storage that holds the organisation's folder,
+            # from the root it reads the files from, so the reserve works on drive Z: of Windows
+            # too (D-891). Task S2-STORE-ITEMS gives a shared drive its item limit.
             room=None if control is None else named,
             # The one store also asks the storage adapter who can open each folder, so the access
             # check runs at every exchange of a coordinator's computer (UC-10 E10, D-595).
@@ -210,9 +225,9 @@ def running_parts(outside: OutsideServices, control: RcloneControl | None, folde
             # the names also gives rclone's name of each folder, by the sign-in of the call
             # (D-1050, D-263).
             rclone=named,
-            # The reader of the folder of releases joins the kept path itself, so it takes the
+            # The reader of the folder of releases joins the kept paths itself, so it takes the
             # store of the sign-in (D-1074).
-            release_files=StoreReleaseFiles(store, kept_path),
+            release_files=StoreReleaseFiles(store, kept_paths),
         )
 
     return parts_of

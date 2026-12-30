@@ -52,7 +52,8 @@ class RcloneNames(Protocol):
         """Give the running rclone and rclone's own name of a folder of the organisation.
 
         Args:
-            path: The folder's name in «PACHA · name», such as «shared»; empty for that folder.
+            path: The folder's name in «PACHA · name», such as «shared»; empty for that folder,
+                in whose place a computer that reaches lone folders gives the shared one.
 
         Returns:
             The control of the rclone that runs with the core, and rclone's name of the path.
@@ -79,7 +80,8 @@ class _Reached:
 
     Attributes:
         control: The control of the rclone that runs with the core.
-        organisation: rclone's name of the folder «PACHA · name» (D-779).
+        organisation: rclone's name of the folder «PACHA · name» (D-779), or of the shared folder
+            on a computer that reaches the organisation through lone folders.
         folders: rclone's name of each folder of the organisation that this computer may read.
     """
 
@@ -274,7 +276,8 @@ class SignedInBackupPlaces:
     """Serves Media's BackupDestination through ``RcloneBackupDestination`` after a sign-in.
 
     The destination refuses a place on the local store's disk or in the cloud store's account
-    (UC-15 E4), so it receives the local store's folder and rclone's name of «PACHA · name».
+    (UC-15 E4), so it receives the local store's folder and rclone's name of «PACHA · name», or
+    of the shared folder where the storage shares that one alone.
     """
 
     def __init__(self, names: RcloneNames | None, folders: FolderPlan, data: Path) -> None:

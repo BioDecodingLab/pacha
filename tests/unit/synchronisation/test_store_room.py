@@ -9,6 +9,7 @@ enforcement point, in tests/unit/local_api/test_enforcement.py.
 import datetime as dt
 import importlib
 from pathlib import Path
+from typing import Final
 from uuid import uuid4
 
 import pytest
@@ -39,7 +40,7 @@ from pacha.synchronisation.store_room import (
     refuses_while,
     refuses_while_silent,
 )
-from pacha.synchronisation.store_silence import ActWhileStoreSilent
+from pacha.synchronisation.store_silence import ActWhileStoreSilent, is_silence
 from tests.support.clock import FakeClock
 from tests.support.exchange_world import PERSON
 from tests.support.people import grant_of, no_changes
@@ -291,6 +292,37 @@ def test_each_reply_of_rclone_becomes_its_case(row: StoreReply) -> None:
     reply = f"failed to upload: googleapi: Error 403: {words.upper()}, reason"
 
     assert error_of(reply) is row.error
+
+
+# rclone v1.76.0 writes this reply when it cannot renew the token of a web storage.
+_EXPIRED_CLIENT: Final = (
+    "couldn't fetch token: invalid_client: if you're using your own client id/secret, make"
+    " sure they're properly set up following the docs"
+)
+_TOO_LITTLE_ACCESS_ALLOWED: Final = (
+    "googleapi: Error 403: Request had insufficient authentication scopes., insufficientPermissions"
+)
+
+
+@pytest.mark.parametrize("reply", [_EXPIRED_CLIENT, _TOO_LITTLE_ACCESS_ALLOWED])
+def test_a_refused_sign_in_is_no_silence_and_takes_nobody_s_access(reply: str) -> None:
+    error = error_of(reply)(reply)
+
+    # A silence would refuse the act that renews the secret (UC-46 V3.3), and a refusal of the
+    # person would tell her that she lost the organisation's folder (D-769).
+    assert not is_silence(error)
+    assert not isinstance(error, CloudStoreRefusedError)
+
+
+def test_a_token_that_no_network_renews_is_a_silence() -> None:
+    # rclone v1.76.0 starts this reply with the same words as the one of a refused client.
+    reply = (
+        'couldn\'t fetch token: Post "https://login.microsoftonline.com/common/oauth2/v2.0/token":'
+        " dial tcp: lookup login.microsoftonline.com: no such host"
+    )
+
+    # An act that needs the store then says that it does not answer, and saves nothing (D-370).
+    assert is_silence(error_of(reply)(reply))
 
 
 def test_a_reply_that_no_row_names_stays_a_plain_failure_of_the_store() -> None:

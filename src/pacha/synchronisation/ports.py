@@ -50,7 +50,9 @@ from pacha.synchronisation.domain import (
     RecordFile,
     SpareKey,
     StampAnswer,
+    folder_name_of,
 )
+from pacha.synchronisation.folder_paths import FolderPaths
 from pacha.synchronisation.records import Audience
 
 
@@ -71,6 +73,16 @@ class CloudStoreRefusedError(CloudStoreError):
 
     UC-10 E3 and D-591 describe a refused write. A refused reading of the shared folder shows that
     this computer's person lost her access (D-769).
+    """
+
+
+class CloudStoreTokenRefusedError(CloudStoreError):
+    """The storage refuses this computer's sign-in, and says nothing about the person's folders.
+
+    The secret of the organisation's client may have expired, or the person may have allowed less
+    access than PACHA asked for. Neither ends her access to the shared folder, so this error is no
+    CloudStoreRefusedError (D-769). The storage did answer, so it counts as no silence either: a
+    silence would refuse the act that renews the secret (UC-46 V3.3).
     """
 
 
@@ -187,7 +199,11 @@ class SharedFolderReading:
     """A folder that the storage shares with a person, with the reading of its founding record.
 
     Attributes:
-        folder: The folder and the person who shared it, as the storage reports them.
+        folder: The path of the shared folder from the store's root, and the person who shared it,
+            as the storage reports her. The sharer is empty when the storage names nobody.
+        name: The folder's name in the storage: «PACHA · name», or «shared» for a lone folder.
+        held_by: The owner or the drive that holds the folder, as the storage identifies them. Two
+            folders of one founding record under two holders are the original and a copy.
         storage: The storage that holds the folder. A sign-up hands it on with the folder, since
             no record carries it.
         founding_record: The reading of the folder's founding record; None when the folder holds
@@ -195,8 +211,37 @@ class SharedFolderReading:
     """
 
     folder: SharedFolder
+    name: str
+    held_by: str
     storage: StorageKind
     founding_record: FoundingRecordReading | None
+
+    def shown(self) -> SharedFolder:
+        """Name the folder for a screen, which must not show a path of the store.
+
+        The storage calls every lone folder «shared», so the name comes from the founding record,
+        as «PACHA · name». A record that names no organisation leaves the storage's own name.
+
+        Returns:
+            The folder's name, with the person who shared it.
+        """
+        founding = self.founding_record
+        organisation = None if founding is None else founding.organisation_name
+        name = self.name if organisation is None else folder_name_of(organisation)
+        return SharedFolder(folder=name, shared_by=self.folder.shared_by)
+
+
+class ListingOccasion(StrEnum):
+    """When PACHA asks a storage for the folders that it shares with a person.
+
+    The value names the moment and reaches no record.
+    """
+
+    SIGN_IN = "SignIn"
+    """She signs in to join, so a storage that lists a new folder late is asked again."""
+    START = "Start"
+    """PACHA opens and offers her another organisation (UC-44 V6), so it asks once and leaves out
+    the folder that this computer keeps."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -648,31 +693,33 @@ class ClockErrorStore(Protocol):
 
 
 class OrganisationFolderStore(Protocol):
-    """Keeps where the organisation's folder lies in the store, across restarts (D-1057).
+    """Keeps where the organisation's folders lie in the store, across restarts (D-1057).
 
-    The folder «PACHA · name» lies where this computer's person found it at a founding or a
-    sign-up. Each computer may reach it by another path, as two computers mount one network
-    drive at different folders, so no record carries the place and the module's file keeps it.
-    A record file names its folder inside «PACHA · name», and ``NamedFolderStore`` joins the kept
-    path to that name.
+    The folder «PACHA · name», or each lone folder that a storage shares without it, lies where this
+    computer's person found it at a founding or a sign-up. Each computer may reach it by another
+    path, as two computers mount one network drive at different folders, so no record carries the
+    place and the module's file keeps it. A record file names its folder inside «PACHA · name», and
+    ``NamedFolderStore`` turns that name into a path.
     No record names the storage either, so the file keeps it beside the place.
     """
 
-    def keep(self, root: str, storage: StorageKind, founder_key: bytes | None = None) -> None:
-        """Keep the folder's path and its storage, in place of the ones kept before.
+    def keep(
+        self, paths: FolderPaths, storage: StorageKind, founder_key: bytes | None = None
+    ) -> None:
+        """Keep the paths of the folders and their storage, in place of the ones kept before.
 
         Args:
-            root: The path of «PACHA · name» from the store's root.
+            paths: Where this computer reaches the organisation's folders.
             storage: The storage that holds the folder, which ``get_storage_client`` gives.
             founder_key: The public part of the founder's first key, which a computer that joined
                 keeps with the folder; None after a founding on this computer (D-954).
         """
 
     def forget(self) -> None:
-        """Forget the kept path, as a founding that failed and removed its folder requires."""
+        """Forget the kept paths, as a founding that failed and removed its folder requires."""
 
-    def last(self) -> str | None:
-        """Give the kept path, or None before this computer founded or joined an organisation."""
+    def last(self) -> FolderPaths | None:
+        """Give the kept paths, or None before this computer founded or joined an organisation."""
 
 
 class TimeCheck(Protocol):
@@ -708,7 +755,7 @@ class StorageProviderPort(Protocol):
 
         Args:
             shared: The organisation's shared folder, as ``folders_shared_with`` or ``folder_at``
-                gave it.
+                gave it: one inside «PACHA · name», or a lone one.
             storage: The storage that holds the folder, as the same reading names it.
             founder_key: The public part of the first trusted key that the folder's founding
                 record carries. The computer checks the founder's files with it (D-954).
@@ -861,7 +908,9 @@ class StorageProviderPort(Protocol):
         Steps that call it: pack_bundles 5.
         """
 
-    def folders_shared_with(self, storage_account: StorageAccountId) -> list[SharedFolderReading]:
+    def folders_shared_with(
+        self, storage_account: StorageAccountId, occasion: ListingOccasion
+    ) -> list[SharedFolderReading]:
         """List the folders that the storage shares with the account, each with its founding record.
 
         Steps that call it: list_organisations_found 2, list_organisations_offered 3,
@@ -871,8 +920,20 @@ class StorageProviderPort(Protocol):
         lies in a file of the cloud store, which only the storage side reads, so the port returns
         each folder with that reading, as ``folder_named`` does.
 
+        A founder and a coordinator hold «PACHA · name» in a drive of their own or a shared drive,
+        so the list also holds the folders of that name there. A folder that the storage gives in
+        two ways counts once.
+
+        Args:
+            storage_account: The account that the storage confirmed.
+            occasion: Whether she signs in now or PACHA opens.
+
+        Returns:
+            Each folder that may hold an organisation; none when the storage shares none.
+
         Raises:
-            CloudStoreError: When the storage did not answer.
+            CloudStoreError: When the storage did not answer, or nobody signed in with the
+                account on this computer.
         """
 
     def folder_at(self, drive_folder: DriveFolder) -> SharedFolderReading | None:

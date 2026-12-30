@@ -142,6 +142,7 @@ from pacha.synchronisation.key_trust import (
 from pacha.synchronisation.ports import (
     CloudStoreError,
     DiskLockPort,
+    ListingOccasion,
     PersonFileMatch,
     PersonFiles,
     SecretStore,
@@ -2086,8 +2087,8 @@ class Synchronisation:
             shared_by: the person who shared it, as the storage reports it.
         """
         return [
-            folder.folder
-            for folder in self._collaborators.storage.folders_shared_with(storage_account)
+            folder.shown()
+            for folder in self._folders_to_join.listed_for(storage_account)
             if self._founding_record_matches(folder, join_codes)
             and not self._founding_record_is_valid(folder)
         ]
@@ -2112,8 +2113,8 @@ class Synchronisation:
             shared_by: the person who shared it, as the storage reports it.
         """
         return [
-            folder.folder
-            for folder in self._collaborators.storage.folders_shared_with(storage_account)
+            folder.shown()
+            for folder in self._folders_to_join.listed_for(storage_account)
             if folder.founding_record is not None
         ]
 
@@ -2174,7 +2175,7 @@ class Synchronisation:
         """
         return [
             found
-            for folder in self._collaborators.storage.folders_shared_with(storage_account)
+            for folder in self._folders_to_join.list_again(storage_account)
             if self._founding_record_matches(folder, join_codes)
             and (found := self._folders_to_join.show(storage_account, folder)) is not None
         ]
@@ -2209,7 +2210,8 @@ class Synchronisation:
         # (UC-44 V6.1, E12). A folder that the storage lists twice is still one folder, so its
         # path keeps one entry.
         offered: dict[str, OrganisationFound] = {}
-        for folder in self._collaborators.storage.folders_shared_with(account):
+        shared = self._collaborators.storage.folders_shared_with(account, ListingOccasion.START)
+        for folder in shared:
             found = _organisation_found(folder)
             if found is not None and found.organisation != joined:
                 offered.setdefault(folder.folder.folder, found)

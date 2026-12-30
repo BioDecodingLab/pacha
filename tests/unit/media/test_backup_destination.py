@@ -27,6 +27,7 @@ from pacha.shared_kernel.identifiers import BackupPlaceId, MediaId, Organisation
 CONTENT = b"an invented photo of a forest trail"
 MEDIUM = MediaId(uuid.UUID(int=11))
 ROOT = "backup-account:pacha"
+ACCOUNT_REMOTE = "pacha-drive-0123456789abcdef"
 OLDER = ProtectedPassword("an older invented obscured form")
 NEWER = ProtectedPassword("a newer invented obscured form")
 
@@ -285,6 +286,34 @@ def test_a_location_is_refused_for_its_disk_its_account_or_no_record(
     found = destination.problem(location)
 
     assert found is problem
+
+
+@pytest.mark.parametrize(
+    ("location", "problem"),
+    [
+        (f"{ACCOUNT_REMOTE}:Respaldos", BackupPlaceProblemReason.IN_CLOUD_STORE_ACCOUNT),
+        (
+            f"{ACCOUNT_REMOTE},root_folder_id=2Xyz:",
+            BackupPlaceProblemReason.IN_CLOUD_STORE_ACCOUNT,
+        ),
+        (
+            "pacha-drive-fedcba9876543210:Respaldos",
+            BackupPlaceProblemReason.NOT_RECORDED_AS_ORGANISATION_PLACE,
+        ),
+    ],
+    ids=["the account's drive", "another folder of the account", "another account"],
+)
+def test_a_cloud_store_in_a_folder_of_an_account_holds_the_whole_account(
+    tmp_path: Path, location: str, problem: BackupPlaceProblemReason
+) -> None:
+    destination = RcloneBackupDestination(
+        FakeControl(hashes=[]),
+        tmp_path / "backup_places.json",
+        local_store=tmp_path,
+        cloud_store=f"{ACCOUNT_REMOTE},root_folder_id=1AbC:shared",
+    )
+
+    assert destination.problem(location) is problem
 
 
 def test_a_new_folder_reads_as_the_disk_of_the_folder_above_it(tmp_path: Path) -> None:

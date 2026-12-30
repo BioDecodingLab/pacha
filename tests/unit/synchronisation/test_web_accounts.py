@@ -7,6 +7,7 @@ test here reaches a real storage (choice 6 of the test strategy).
 import json
 import logging
 from collections.abc import Callable
+from io import BytesIO
 from typing import Final
 
 import pytest
@@ -23,6 +24,7 @@ from pacha.synchronisation.adapters.web_storages import WEB_STORAGES
 from pacha.synchronisation.ports import (
     CloudStoreError,
     CloudStoreUnreachableError,
+    ListingOccasion,
     SignInRefusedError,
 )
 from tests.support.synchronisation import FakeCloudStore
@@ -49,6 +51,13 @@ _NOTHING: Final = ConnectionState(network_answers=False, storage_answers=False)
 _ABOUT: Final = f"{DRIVE_API}about"
 _ME: Final = f"{GRAPH_API}me"
 _MY_DRIVE: Final = f"{GRAPH_API}me/drive"
+
+
+# A folder without an identifier, which PACHA cannot read, so it reaches the error path.
+_STRANGER_S_FOLDER: Final = {
+    "name": "Fotos de la boda",
+    "remoteItem": {"name": "Fotos de la boda"},
+}
 
 
 def _accounts(world: SignInWorld) -> WebAccounts:
@@ -600,6 +609,60 @@ def test_the_core_reads_the_places_with_the_account_s_token_and_renews_it(
     places = accounts.places_for(storage, StorageAccountId(ACCOUNTS[storage]))
 
     assert [place.kind for place in places] == [PlaceKind.OWN_DRIVE]
+
+
+@pytest.mark.parametrize("storage", _WEB)
+@pytest.mark.parametrize(
+    "answer",
+    [
+        ApiReply(403, {"error": {"code": 403, "message": "Insufficient permissions"}}),
+        ApiReply(200, {"files": [_STRANGER_S_FOLDER], "value": [_STRANGER_S_FOLDER]}),
+    ],
+    ids=["refused", "another form"],
+)
+def test_a_listing_of_shared_folders_that_fails_tells_neither_token_nor_folder(
+    storage: StorageKind,
+    answer: ApiReply,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def answered(_session: object, _request: object, **_options: object) -> requests.Response:
+        response = requests.Response()
+        response.status_code = answer.status
+        response.raw = BytesIO(json.dumps(answer.body).encode())
+        return response
+
+    caplog.set_level(logging.DEBUG)
+    monkeypatch.setattr(requests.Session, "send", answered)
+    accounts = WebAccounts(_rclone_with_two_accounts(storage))
+    account = StorageAccountId(ACCOUNTS[storage])
+
+    error = _failure_of(lambda: accounts.shared_folders(storage, account, ListingOccasion.SIGN_IN))
+
+    for told in (_chain(error), caplog.text):
+        assert TOKEN not in told
+        assert "boda" not in told
+
+
+@pytest.mark.parametrize("storage", _WEB)
+def test_the_core_gives_up_on_a_silent_listing_after_ten_seconds(
+    storage: StorageKind, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    waited: list[object] = []
+
+    def silent(_session: object, _request: object, **options: object) -> requests.Response:
+        waited.append(options["timeout"])
+        message = "no answer"
+        raise requests.Timeout(message)
+
+    monkeypatch.setattr(requests.Session, "send", silent)
+    accounts = WebAccounts(_rclone_with_two_accounts(storage))
+    account = StorageAccountId(ACCOUNTS[storage])
+
+    _failure_of(lambda: accounts.shared_folders(storage, account, ListingOccasion.SIGN_IN))
+
+    # A person waits before the screen, so one silence ends the look (UC-44 E4).
+    assert waited == [10]
 
 
 @pytest.mark.parametrize("storage", _WEB)

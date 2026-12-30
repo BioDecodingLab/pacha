@@ -37,11 +37,13 @@ class _Session:
 
     answer: _Answer
     streamed: list[object] = field(default_factory=list)
+    waited: list[object] = field(default_factory=list)
     auth: object = None
 
     def request(self, method: str, url: str, **options: object) -> _Answer:
         del method, url  # The test reads only the options.
         self.streamed.append(options["stream"])
+        self.waited.append(options["timeout"])
         return self.answer
 
 
@@ -70,3 +72,18 @@ def test_a_connection_that_breaks_between_two_chunks_is_the_store_not_answering(
         list(chunks)
 
     assert session.answer.closed
+
+
+def test_a_control_for_a_person_who_waits_gives_up_after_the_seconds_asked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The impatient control opens a session of its own, so one session answers both controls.
+    session = _Session(_Answer())
+    monkeypatch.setattr(requests, "Session", lambda: session)
+    patient = RcloneControl("http://127.0.0.1:9/", "invented")
+
+    for control in (patient, patient.giving_up_after(10)):
+        with control.downloading("/", "a file") as chunks:
+            next(chunks)
+
+    assert session.waited == [300, 10]

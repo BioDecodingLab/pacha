@@ -11,6 +11,7 @@ from tests.support.people import IRIS_ACCOUNT
 from tests.support.sign_up_queries import (
     account_is_confirmed,
     binding,
+    shown,
 )
 
 open_world = binding(
@@ -19,5 +20,5 @@ open_world = binding(
         "join_codes": {scene.code, scene.forged_code},
     },
     preconditions={"P1": account_is_confirmed},
-    result=lambda _world, scene, found: found == [scene.forged],
+    result=lambda _world, scene, found: found == [shown(scene.forged)],
 )

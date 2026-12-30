@@ -122,6 +122,11 @@ export const Confirm: Story = { render: () => <>{confirm([PARAMO])}</> };
 /** Two codes, two organisations (V5). */
 export const ConfirmTwo: Story = { render: () => <>{confirm([PARAMO, NUBE])}</> };
 
+/** A folder whose sharer the storage does not name, such as one of a shared drive. */
+export const ConfirmNoSharer: Story = {
+  render: () => <>{confirm([{ ...PARAMO, shared_by: '' }])}</>,
+};
+
 const FILLED: SignUpForm = {
   fullName: 'Sara Ortiz',
   displayName: 'Sara O.',
@@ -258,6 +263,25 @@ export const Unsigned: Story = {
 /** Folders that match no code (E12). */
 export const Mismatch: Story = {
   render: () => <>{framed(0, <StopCard kind="mismatch" folders={FOLDERS} onBack={nothing} />)}</>,
+};
+
+const NO_SHARER = [{ folder: 'PACHA · Fundación Páramo Vivo', shared_by: '' }];
+
+/** The same refusal for a folder whose sharer the storage does not name (E5). */
+export const UnsignedNoSharer: Story = {
+  render: () => (
+    <>
+      {framed(
+        0,
+        <StopCard kind="unsigned" folders={NO_SHARER} storage="GoogleDrive" onBack={nothing} />,
+      )}
+    </>
+  ),
+};
+
+/** A folder without a sharer that matches no code (E12). */
+export const MismatchNoSharer: Story = {
+  render: () => <>{framed(0, <StopCard kind="mismatch" folders={NO_SHARER} onBack={nothing} />)}</>,
 };
 
 /** Another person uses this computer login (E7). */

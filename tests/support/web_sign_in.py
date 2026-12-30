@@ -160,8 +160,9 @@ class SignInRclone(RcloneCalls):  # pylint: disable=too-many-instance-attributes
                 return {"status": "running", "authUrl": PAGE} if waits else {"status": "stopped"}
             case "job/status":
                 return self._job()
-            case "config/get":
-                return dict(self.remotes.get(name, {}))
+            case "config/get" | "config/listremotes":
+                kept: dict[str, object] = {"remotes": sorted(self.remotes) or None}
+                return kept if command == "config/listremotes" else dict(self.remotes.get(name, {}))
             case "config/delete":
                 self.remotes.pop(name, None)
             case "backend/command":
