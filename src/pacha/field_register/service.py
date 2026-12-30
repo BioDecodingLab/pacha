@@ -114,6 +114,7 @@ from pacha.field_register.import_doubts import (
     WalkPlaces,
     entry_doubt_id,
     held_only,
+    stretch_doubt_id,
     walk_import,
 )
 from pacha.field_register.import_views import (
@@ -7261,15 +7262,14 @@ class FieldRegister:
                     running = None
             else:
                 running = None
-            deployments.append(
-                _built_view(
-                    one,
-                    utc_offset,
-                    camera=camera,
-                    running=running,
-                    station_doubt=_far_station_doubt(planned, places[planned.id]),
-                )
+            view = _built_view(
+                one,
+                utc_offset,
+                camera=camera,
+                running=running,
+                station_doubt=_far_station_doubt(planned, places[planned.id]),
             )
+            deployments.append(self._with_unrecoverable_times(view, one.recorded))
         return ImportPreview(
             deployments=tuple(deployments),
             cameras=_camera_groupings(cameras),
@@ -7277,6 +7277,23 @@ class FieldRegister:
             # Entry carries no answer on the cards, so the preview groups none (QFR4-3).
             cards=(),
         )
+
+    def _with_unrecoverable_times(
+        self, view: BuiltDeployment, recorded: RecordedRun | None
+    ) -> BuiltDeployment:
+        """Add one doubt for each stretch of a recorded deployment that has no times to trust.
+
+        Only a recorded deployment holds media, so one that the import builds anew carries no
+        such doubt. The register records nothing for this doubt, whatever she answers, since
+        Media keeps the mark on the files (UC-13 E14.1, D-981).
+        """
+        if recorded is None:
+            return view
+        stretches = self._ports.confirmed_times.unrecoverable_spans(recorded.deployment, None)
+        doubts = tuple(
+            _unrecoverable_times(view.built_deployment, stretch) for stretch in stretches
+        )
+        return view.model_copy(update={"doubts": view.doubts + doubts})
 
     def _snapshot(
         self, deployment: Deployment, changes: "_VisitChangeAct", *, after: bool
@@ -9295,6 +9312,29 @@ def _built_view(
     )
 
 
+def _unrecoverable_times(deployment: DeploymentId, stretch: Period) -> ImportDoubt:
+    """Give the doubt of one stretch, with its days, its nights and the proposed fix."""
+    nights = (stretch.end - stretch.start).days
+    counted = "1 noche" if nights == 1 else f"{nights} noches"
+    left_out = "esa noche" if nights == 1 else f"esas {nights} noches"
+    return ImportDoubt(
+        doubt=stretch_doubt_id(deployment, stretch),
+        kind=DoubtKind.UNRECOVERABLE_TIMES,
+        reason=(
+            f"No se pudieron reconstruir las horas entre el {_day_label(stretch.start)} "
+            f"y el {_day_label(stretch.end)}: {counted}."
+        ),
+        proposed_fix=(f"Dejar {left_out} fuera del esfuerzo, con la marca «hora no recuperable»."),
+        built_deployment=deployment,
+        visit=None,
+    )
+
+
+def _day_label(day: dt.date) -> str:
+    """Word a day as the screens do, such as «9 oct 2025» (D-1117)."""
+    return f"{day.day} {_MONTHS[day.month - 1]} {day.year}"
+
+
 def _missing_retrieval(doubt: ImportDoubtId, deployment: DeploymentId) -> ImportDoubt:
     """Give the doubt of a deployment that its camera's next placement leaves without an end.
 
@@ -9326,6 +9366,21 @@ def _entry_doubt(doubt: EntryDoubt, deployment: DeploymentId) -> ImportDoubt:
         visit=None if doubt.entry is None else planned_visit_id(doubt.entry),
     )
 
+
+_MONTHS: Final = (
+    "ene",
+    "feb",
+    "mar",
+    "abr",
+    "may",
+    "jun",
+    "jul",
+    "ago",
+    "sep",
+    "oct",
+    "nov",
+    "dic",
+)
 
 # The reason and the proposed fix of each case that the walk finds, as UC-13 E14.1 words the
 # fix; a new case is one line here (C13 of D-1066). PACHA never applies a fix itself (D-652).

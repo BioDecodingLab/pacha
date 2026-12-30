@@ -13,6 +13,7 @@ from pacha.shared_kernel.dtos import (
     FormQuestion,
     ImportRequest,
     OpenBatchHold,
+    Period,
     Position,
     SequenceStateCount,
 )
@@ -296,7 +297,7 @@ class ImportedCards(Protocol):
 
 
 class ConfirmedTimes(Protocol):
-    """The times of a deployment's media that Media has confirmed (D-664)."""
+    """What Media knows of the times of a deployment's media (D-664, D-981)."""
 
     def last_confirmed_time(self, deployment: DeploymentId) -> dt.datetime | None:
         """Give the time of the deployment's last medium with a confirmed time.
@@ -306,6 +307,20 @@ class ConfirmedTimes(Protocol):
 
         Returns:
             That time, or None while no medium of the deployment has one.
+        """
+
+    def unrecoverable_spans(
+        self, deployment: DeploymentId, period: Interval[dt.datetime] | None
+    ) -> list[Period]:
+        """Give the days of each stretch whose times the import could not rebuild (D-981).
+
+        Args:
+            deployment: The deployment.
+            period: The period that cuts the stretches, or None for the whole deployment.
+
+        Returns:
+            The first and last day of each stretch at the deployment's place, in the order of
+            time; each holds at least one night.
         """
 
 

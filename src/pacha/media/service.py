@@ -149,13 +149,11 @@ from pacha.media.rules import (
     ReadingKind,
     StationVisits,
     TimePlan,
-    camera_numbering,
     clock_jumps,
     find_arrival_photo,
     first_visit_of_archive_card,
     group_firings,
     in_camera_numbering,
-    natural_key,
     plan_times,
     suggest_interval,
 )
@@ -291,6 +289,7 @@ from pacha.shared_kernel.identifiers import (
     TrackId,
     VisitId,
 )
+from pacha.shared_kernel.numbering import camera_numbering, natural_key
 from pacha.shared_kernel.records import Record, archive_named, folder_label
 from pacha.shared_kernel.values import Fingerprint, Interval
 from pacha.shared_kernel.views import Visit
