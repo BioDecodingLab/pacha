@@ -76,6 +76,7 @@ from pacha.shared_kernel.dtos import (
     StationPositionChange,
 )
 from pacha.shared_kernel.enumerations import (
+    AssignmentKind,
     AssignmentState,
     CameraState,
     ClassificationMethod,
@@ -1115,6 +1116,54 @@ _ESCALATING_EXPERT: Final = (
 )
 
 
+# A field may leave several review batches in turn. A doubt returns to the review queue when an
+# expert passes it to nobody or its holder gives it back, and the next batch takes it (UC-19 V1,
+# E8). Three keys find the batch that the escalated row left:
+#
+# 1. A holding that ended at or before the issue comes first, because a later batch may take a
+#    field that the holder gave back (UC-19 E8). The holding ended at the issue when the escalation
+#    took the field out of the batch. It ended earlier when an expert passed on a field that was
+#    escalated to her (UC-19 main.2), or when a coordinator replaced the holder (UC-19 E10).
+# 2. A holding that an escalation of the same row ended comes next. A holding covers every animal
+#    of its field, so while one animal is escalated, a later batch may hold the field for another
+#    animal and lose it too (UC-16 V13). The act that escalates a row out of a batch ends the
+#    holding at the instant of the issue, so the equal instants tell which animal left the batch.
+# 3. The holding that ended last comes next. The start cannot order the holdings, because the
+#    batches of one experts' check hold a field from one instant (UC-47 V6).
+#
+# A batch that still holds the field ranks last, because SQLite sorts NULL below every end. Every
+# instant is UTC text in the one form of to_column, so the instants compare as text.
+ESCALATED_BATCH: Final = (
+    "SELECT h.review_batch FROM escalation_escalated_fields e"
+    " JOIN field_of_a_sequence f ON f.id = e.field_of_a_sequence"
+    " JOIN field_of_a_sequence named ON named.sequence = f.sequence AND named.field = f.field"
+    " JOIN held_field h ON h.field_of_a_sequence = named.id"
+    " JOIN batch review ON review.id = h.review_batch"
+    " WHERE e.escalation = a.id"
+    " ORDER BY json_extract(h.period, '$.end') <= a.issued_at DESC,"
+    " EXISTS (SELECT 1 FROM escalation_escalated_fields x JOIN assignment i ON i.id = x.escalation"
+    " WHERE x.field_of_a_sequence = f.id"
+    " AND i.issued_at = json_extract(h.period, '$.end')) DESC,"
+    " json_extract(h.period, '$.end') DESC, review.code LIMIT 1"
+)
+"""The statement that finds the review batch that the fields of the escalation «a» left.
+
+An escalation has no batch of its own, so a screen names it by that review batch (UC-42 main.2).
+The batch may have held the escalated field through the row of another animal (UC-16 V4). When the
+fields left two batches at one instant, the lower code names the escalation. The statement stands
+inside another one, which names the assignment «a». ``AssignmentView.open_of`` and Annotation's
+report both use it, so the two name the same batch.
+"""
+
+_OPEN_ASSIGNMENTS: Final = (
+    "SELECT a.id, b.id, b.code, a.kind, a.state,"  # noqa: S608  # nosec B608  # Joins a constant only.
+    " json_array_length(t.covered_sequences, '$.sequences')"
+    " FROM assignment a LEFT JOIN batch_assignment t ON t.id = a.id"
+    f" JOIN batch b ON b.id = COALESCE(t.batch, ({ESCALATED_BATCH}))"
+    " WHERE a.holder = ? AND a.state IN (?, ?) ORDER BY a.issued_at, a.id"
+)
+
+
 class AssignmentView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
@@ -1124,11 +1173,48 @@ class AssignmentView(ReadOnlyView):
     """
 
     def open_of(self, person: PersonId) -> list[AssignmentSummary]:
-        """Reads data that another module offers through this read-only view.
+        """List the assignments that a person holds open, of a batch or of escalated fields.
+
+        An assignment is open from its issue until its end, so one whose record still waits for
+        its arrival counts too. When a coordinator's assignment arrives, no computer checks its
+        holder's status again. A coordinator who could set the holder inactive before the arrival
+        would leave an inactive person with an open assignment (UC-36 E3).
 
         Steps that call it: update_person 3 and get_person 3.2.
+
+        Args:
+            person: The holder.
+
+        Returns:
+            One summary for each Issued or Being worked assignment, oldest issue first. An
+            escalation names the review batch that its fields left, and it has no sequence count.
+            An escalation whose fields no review batch ever held is left out, since an expert
+            escalates only a field that she holds (UC-19 pre). Two values are None in every
+            summary: ``sequences_left``, which a rule of Annotation's domain computes, and
+            ``media_size``, which only Media's file holds.
         """
-        raise NotImplementedError
+        rows = self._owner_file.rows(
+            _OPEN_ASSIGNMENTS,
+            (
+                to_column(person),
+                AssignmentState.ISSUED.value,
+                AssignmentState.BEING_WORKED.value,
+            ),
+        )
+        return [
+            AssignmentSummary(
+                assignment=AssignmentId(UUID(str(assignment))),
+                batch=BatchId(UUID(str(batch))),
+                code=BatchCode(str(code)),
+                kind=AssignmentKind(str(kind)),
+                state=AssignmentState(str(state)),
+                sequences_left=None,
+                media_size=None,
+                holder=person,
+                sequence_count=None if covered is None else int(str(covered)),
+            )
+            for assignment, batch, code, kind, state, covered in rows
+        ]
 
     def open_load(self, person: PersonId) -> int:
         """Reads data that another module offers through this read-only view.
