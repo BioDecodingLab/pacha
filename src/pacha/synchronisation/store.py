@@ -3,8 +3,9 @@
 The module's file holds the read model of the organisation: its settings, its people, their grants
 and keys, and the founding record with its client (D-1050, D-1057). The module's handlers write
 these rows from the records, on this computer and on every other. The service reads them to
-decide, and writes only what no record carries: a person's full name and contact, which live in
-her person files (D-770).
+decide. It writes only what no record carries, a person's full name and contact, which live in
+her person files (D-770). Each exchange writes the two as well, from the files that changed
+(``person_files``).
 
 Every method runs on the connection that its caller opened, inside the caller's transaction.
 """
@@ -205,8 +206,10 @@ class MembershipRows:
         her person files, so a repeat leaves them as they are (D-770).
 
         An anonymised person keeps no full name, contact or display name, whichever record comes
-        later, since anonymising cannot be undone (UC-36 main-update.2). A deleted person gets no
-        row again: a record of hers that arrives after her removal changes nothing (D-228).
+        later, since anonymising cannot be undone (UC-36 main-update.2). Her row also forgets which
+        versions of her person files this computer read. When the arrival check refuses the act, the
+        next exchange therefore reads the files again and gives both back (D-370). A deleted person
+        gets no row again: a record of hers that arrives after her removal changes nothing (D-228).
 
         Args:
             body: The body of a Person record.
@@ -228,6 +231,8 @@ class MembershipRows:
             ' ELSE COALESCE(:display_name, "display_name") END,'
             ' "full_name" = CASE WHEN :anonymised = 1 THEN NULL ELSE "full_name" END,'
             ' "contact" = CASE WHEN :anonymised = 1 THEN NULL ELSE "contact" END,'
+            ' "names_version" = CASE WHEN :anonymised = 1 THEN NULL ELSE "names_version" END,'
+            ' "contact_version" = CASE WHEN :anonymised = 1 THEN NULL ELSE "contact_version" END,'
             ' "anonymised" = MAX("anonymised", :anonymised),'
             ' "language" = COALESCE(:language, "language"),'
             ' "specialties" = COALESCE(:specialties, "specialties"),'
@@ -459,12 +464,14 @@ class MembershipRows:
 
     # -- The one row that no record gives ---------------------------------------------------
 
-    def put_person_names(self, person: PersonId, full_name: str, contact: str | None) -> None:
+    def put_person_names(
+        self, person: PersonId, full_name: str | None, contact: str | None
+    ) -> None:
         """Keep the person's full name and contact, which no record carries (D-770).
 
         Args:
             person: The person's identifier.
-            full_name: Her full name.
+            full_name: Her full name; None while no file has given it.
             contact: How to reach her.
 
         Raises:
@@ -481,8 +488,9 @@ class MembershipRows:
     def keep_full_name(self, person: PersonId, full_name: str) -> None:
         """Keep the person's full name and leave her contact as it is.
 
-        A member who signs up reads her full name from her person file and keeps it here; the
-        contact stays in the coordinators' folder, which her computer cannot open (D-770).
+        The full name comes from her person file in the shared folder, at her own sign-up or at an
+        exchange. Her contact stays in the coordinators' folder, which only a coordinator's computer
+        opens (D-770).
 
         Args:
             person: The person's identifier.

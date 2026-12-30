@@ -86,8 +86,9 @@ export async function read<P extends OperationPath>(
 /**
  * Adds the display name to each person whom a list gives no full name.
  *
- * No record carries a full name (D-770), so a list of the core gives none for a person whom
- * another computer typed, and only her own record gives the name that she chose.
+ * No record carries a full name (D-770). A list of the core therefore gives none for a person
+ * whom another computer recorded until an exchange reads her person file. Until then, only her
+ * own record gives the name that she chose.
  *
  * @param api - The client of the local API.
  * @param coordinator - Who reads each record.

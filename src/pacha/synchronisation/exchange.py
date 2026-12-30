@@ -33,17 +33,20 @@ only the files that hold an act of the reserve, and the other files stay local, 
 wait in the outbox (D-891). An exchange that ends while only the reserve is left logs the outcome
 ``full`` (UC-10 E3.1).
 
-Once the records apply, a coordinator's computer removes each misplaced copy that the arrival
-check found and sends the removal at once, as an urgent act (UC-10 E22.1, D-970). At its end,
-``FileFindings`` tells a coordinator of each record file that failed the arrival check (UC-10 E13
-to E16, E21, E22), and ``WaitingKeyNotices`` of each new computer key that waits for a
-countersignature (UC-10 E12.3, UC-44 V4.1). On a coordinator's computer, ``AccessCheck`` then reads
-who can open each folder, removes what the rule removes and alerts every coordinator (UC-10 E10). A
-coordinator's computer also witnesses each received file that waits for its stamps while no notary
-answers, and tells its coordinator of the files still without their two stamps a day after it first
-saw them (``witnesses``, UC-10 E11, D-908). Last, a coordinator's computer hears of each weekly
-bundle that no longer matches its record (``bundles``, UC-10 E25). The service then packs every past
-week not yet bundled, once ``packs_for`` allows it (UC-10 V4, D-596).
+Once the records apply, a coordinator's computer removes each misplaced copy that the arrival check
+found and sends the removal at once, as an urgent act (UC-10 E22.1, D-970). At its end,
+``FileFindings`` tells a coordinator of each record file that failed the arrival check (UC-10 E13 to
+E16, E21, E22), and ``WaitingKeyNotices`` of each new computer key that waits for a countersignature
+(UC-10 E12.3, UC-44 V4.1). ``PersonFileReading`` then reads the person files that changed, since no
+record carries a full name or a contact (D-770). On a coordinator's computer, ``AccessCheck``
+follows: it reads who can open each folder, removes what the rule removes and alerts every
+coordinator (UC-10 E10). While this computer may lack a contact, the check removes no account that
+it cannot name, because that account may be a coordinator's. A coordinator's computer also witnesses
+each received file that waits for its stamps while no notary answers, and tells its coordinator of
+the files still without their two stamps a day after it first saw them (``witnesses``, UC-10 E11,
+D-908). Last, a coordinator's computer hears of each weekly bundle that no longer matches its record
+(``bundles``, UC-10 E25). The service then packs every past week not yet bundled, once ``packs_for``
+allows it (UC-10 V4, D-596).
 """
 
 import datetime as dt
@@ -87,6 +90,7 @@ from pacha.synchronisation.incoming import Incoming, Received
 from pacha.synchronisation.listings import RecordListing, WholeListings
 from pacha.synchronisation.misplaced_copies import CopyRemoval
 from pacha.synchronisation.outgoing import Outgoing
+from pacha.synchronisation.person_files import PersonFileReading
 from pacha.synchronisation.ports import (
     CloudStore,
     CloudStoreError,
@@ -159,6 +163,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         shared: SharedFolderWatch | None = None,
         days: CoordinatorDays | None = None,
         erased: ErasedPersonFiles | None = None,
+        people: PersonFileReading | None = None,
     ) -> None:
         """Set the exchange over its two halves and the services it shares with them.
 
@@ -203,6 +208,8 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             days: The daily sign of life of the coordinators' computers; None signs no day and
                 tells of no silence (UC-10 E28).
             erased: The removal of erased person files; None removes none (UC-36 E7).
+            people: The reading of the person files, which gives each member's full name and
+                contact; None reads none (D-770).
         """
         self._computer = computer
         self._store = store
@@ -236,6 +243,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         self._shared = shared
         self._days = days
         self._erased = erased
+        self._people = people
 
     def run(
         self, member: PersonId, trigger: SynchronisationTrigger, scope: SynchronisationScope
@@ -339,11 +347,29 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             outcome, reason = self._room.ended(outcome, reason)
         self._tell_what_it_found(member, outcome)
         # The check follows the records too, for the same reason, and it runs after a failed
-        # exchange as well, since an extra access must leave at once (D-877).
+        # exchange as well, since an extra access must leave at once (D-877). It follows the
+        # person files, which name the member behind each storage account (D-933).
+        knows_every_contact = self._read_person_files(outcome)
         if self._access is not None:
-            self._access.run(member)
+            self._access.run(member, knows_every_contact=knows_every_contact)
         outcome, reason = self._watch_bundles(member, tally, (outcome, reason))
         self._tell(member, progress, begun, tally, (outcome, reason))
+
+    def _read_person_files(self, outcome: ExchangeOutcome) -> bool:
+        """Read the person files that changed, and say whether this computer knows every contact.
+
+        Returns:
+            What ``PersonFileReading.read`` says; False after an exchange that found no connection,
+            since the files that it left unread may hold a contact. True for an exchange that reads
+            no person files, whose rows are all that it ever knows.
+        """
+        if self._people is None:
+            return True
+        # rclone may try an unreachable store for minutes while the window waits, so an exchange
+        # that found no connection leaves the files to the next one (UC-10 V1.2, D-379).
+        if outcome is ExchangeOutcome.UNREACHABLE:
+            return False
+        return self._people.read()
 
     def _tell_what_it_found(self, member: PersonId, outcome: ExchangeOutcome) -> None:
         # The findings follow the records of this exchange, since a role granted or removed in

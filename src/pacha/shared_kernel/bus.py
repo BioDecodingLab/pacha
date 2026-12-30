@@ -132,10 +132,10 @@ class DerivedRows:
       (D-1059). ``DerivedRows.where("kind", "Training")`` clears the run and keeps the download.
     - ``resetting``, for a table whose rows also hold columns that no record gives. The subscriber
       keeps each row and sets the named columns to their defaults. For example, a person's row
-      holds her full name, which only her computer or a coordinator's typed, beside the status
-      that records give (D-770). Every record that gives a row fills the column ``always_given``.
-      A row that still holds the default there once every record was handed is one that no record
-      gives, and the subscriber deletes it.
+      holds her full name, which her person file gives, beside the status that records give
+      (D-770). Every record that gives a row fills the column ``always_given``. A row that still
+      holds the default there once every record was handed is one that no record gives, and the
+      subscriber deletes it.
 
     The replay rebuilds a derived row from the records alone, so it undoes any change that no
     record gives inside that row. The shell's own operations make such changes: ``cancel_task``,

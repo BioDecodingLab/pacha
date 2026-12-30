@@ -129,4 +129,4 @@ def check_access(world: SignUpWorld) -> None:
         alert=alert,
         waiting=ThisComputersWaiting(office.own, office.outbox, FolderList((SHARED,))),
     )
-    check.run(world.people[CELIA])
+    check.run(world.people[CELIA], knows_every_contact=True)

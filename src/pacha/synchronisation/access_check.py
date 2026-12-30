@@ -15,6 +15,13 @@ stays in the alert of every exchange until a coordinator removes it in the stora
 check also turns off «editors can share» on each folder (D-933) and reports each member awaiting
 a role whom no coordinator invited (UC-44 E2).
 
+The check knows a member by her contact, which another coordinator's computer may have written
+where this computer could not read it yet (``person_files``). While a contact may be missing, an
+account that no contact here names may be a coordinator's. The check then leaves its access in
+place, and the alert says that nobody here knows the account, without its address. No record and
+no notice may hold a member's contact (D-770). The rest of the check needs no contact, so it goes
+on: a link open to anyone still leaves at once.
+
 The notices reach this computer's coordinator through the port ``StoreNotices`` and the Desktop
 shell, as the arrival check's do (D-1059). Another coordinator's computer finds a removed access
 already gone, so a ``FolderAccessRemoval`` record in the coordinators' folder tells every other
@@ -113,6 +120,24 @@ class _Contact:
 
 
 @dataclass(frozen=True, slots=True)
+class _Contacts:
+    """The contacts that this computer holds, and whether a member's may be missing among them.
+
+    Attributes:
+        by_account: Each person whose contact this computer holds, by the contact in lower case.
+        complete: Whether no contact is missing, so an account outside ``by_account`` is no
+            member's.
+    """
+
+    by_account: Mapping[str, _Contact]
+    complete: bool
+
+    def person_of(self, account: str | None) -> _Contact | None:
+        """Give the person whose contact is the account, compared without case, if any."""
+        return None if account is None else self.by_account.get(account.casefold())
+
+
+@dataclass(frozen=True, slots=True)
 class _Found:
     """One extra access that the check found, with what became of it.
 
@@ -197,7 +222,7 @@ class AccessCheck:
         self._alert = alert
         self._waiting = waiting
 
-    def run(self, member: PersonId) -> None:
+    def run(self, member: PersonId, *, knows_every_contact: bool) -> None:
         """Run the check, once at each exchange, on a computer whose person is a coordinator.
 
         Each check that finds an extra access, a setting turned off or a member awaiting a role
@@ -210,12 +235,16 @@ class AccessCheck:
         Args:
             member: The person of this computer; only a coordinator in force runs the check
                 (D-357, D-595).
+            knows_every_contact: Whether this computer holds the contact of every member who has
+                one. If not, the check leaves in place the access of each account that no contact
+                here names, and the alert lists that access without the account.
         """
         now = self._clock.now()
         rows = MembershipRows(self._own.connection)
         if Role.COORDINATOR not in rows.roles_in_force(member, now):
             return
-        found, turned_off = self._scan(_contacts(rows, now))
+        contacts = _Contacts(_contacts(rows, now), complete=knows_every_contact)
+        found, turned_off = self._scan(contacts)
         occasion = now.isoformat()
         if found or turned_off:
             self._alert.tell(
@@ -234,7 +263,7 @@ class AccessCheck:
             members = [str(person) for person in awaiting]
             self._alert.tell(member, NoticeKind.MEMBER_AWAITING_ROLE, occasion, members=members)
 
-    def _scan(self, contacts: Mapping[str, _Contact]) -> tuple[list[_Found], list[FolderKind]]:
+    def _scan(self, contacts: _Contacts) -> tuple[list[_Found], list[FolderKind]]:
         """Check each folder in turn, and give the extra accesses and the settings turned off."""
         found: list[_Found] = []
         turned_off: list[FolderKind] = []
@@ -254,21 +283,28 @@ class AccessCheck:
         folder: str,
         kind: FolderKind,
         accesses: Sequence[FolderAccess],
-        contacts: Mapping[str, _Contact],
+        contacts: _Contacts,
     ) -> list[_Found]:
         """Remove what the rule removes in one folder, and list every extra access found."""
         found: list[_Found] = []
         for access in accesses:
-            holder = _person_of(access.account, contacts)
+            holder = contacts.person_of(access.account)
             roles = None if holder is None else holder.roles
             verdict = access_verdict(kind, access.audience, roles)
             if verdict is AccessVerdict.KEEP:
                 continue
+            # An account that no contact names may be a coordinator's whose contact this computer
+            # could not read yet, and removing her access would shut her out. A group or a link
+            # is no member, so neither waits for a contact (D-357).
+            may_be_a_member = (
+                access.audience is Audience.ACCOUNT and holder is None and not contacts.complete
+            )
             # No storage removes the owner's access, so it stays in the alert until a
             # coordinator removes it in the storage itself (UC-10 E10.2, D-877).
             removed = (
                 verdict is AccessVerdict.REMOVE
                 and not access.owner
+                and not may_be_a_member
                 and self._remove(folder, access)
             )
             found.append(_Found(named=_named(kind, access, contacts), removed=removed))
@@ -297,10 +333,10 @@ def _contacts(rows: MembershipRows, now: dt.datetime) -> dict[str, _Contact]:
     """Give each person whose contact this computer holds, by her contact in lower case.
 
     A member's contact is the storage account that her folders are shared with (D-933). This
-    computer holds only the contacts of the people recorded on it, by ``create_person`` and
-    ``found_organisation``. The contacts of people recorded elsewhere stay missing until a task
-    reads their person files, so each such person counts as no member here. Storages compare an
-    address without its case, so the check does too.
+    computer holds the contacts typed on it and those that its exchanges read in the coordinators'
+    folder (``person_files``). Nobody writes a contact there for a member who signed up without
+    being recorded first, so she counts as no member here. Storages compare an address without its
+    case, so the check does too.
 
     An active member holds the folders of her roles in force. One whom no grant names yet holds
     the shared folder alone: a coordinator may record her without a role and grant a specialist's
@@ -345,29 +381,24 @@ def first_waiting_authors(waiting: Iterable[WaitingRecord]) -> dict[PersonId, Pe
     return authors
 
 
-def _person_of(account: str | None, contacts: Mapping[str, _Contact]) -> _Contact | None:
-    """Give the person whose contact is the account, compared without case, if any."""
-    return None if account is None else contacts.get(account.casefold())
-
-
-def _named(
-    folder: FolderKind, access: FolderAccess, contacts: Mapping[str, _Contact]
-) -> RemovedAccess:
+def _named(folder: FolderKind, access: FolderAccess, contacts: _Contacts) -> RemovedAccess:
     """Name an access as the alert and the record write it.
 
     An uploaded record never changes, and anonymising a person erases her contact, so the
     record names a person of PACHA by her identifier and an account only when no person holds
-    it as her contact (D-770, D-933, TC-15).
+    it as her contact (D-770, D-933, TC-15). While a contact may be missing, both leave out an
+    account that no contact here names. A group is no person, so its address stays.
     """
-    holder = _person_of(access.account, contacts)
-    granter = _person_of(access.granted_by, contacts)
+    holder = contacts.person_of(access.account)
+    granter = contacts.person_of(access.granted_by)
+    may_be_named = contacts.complete or access.audience is Audience.GROUP
     return RemovedAccess(
         folder=folder,
         audience=access.audience,
         holder=None if holder is None else holder.person,
-        account=access.account if holder is None else None,
+        account=access.account if holder is None and may_be_named else None,
         granter=None if granter is None else granter.person,
-        granted_by=access.granted_by if granter is None else None,
+        granted_by=access.granted_by if granter is None and contacts.complete else None,
         granted_at=access.granted_at,
     )
 

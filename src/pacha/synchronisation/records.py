@@ -398,10 +398,11 @@ class RemovedAccess(FrozenModel):
         audience: Who the access opened the folder to.
         holder: The person of PACHA whose contact the access named; None for anyone else.
         account: The account or the group's address when no person holds it as her contact; None
-            for a person of PACHA and for a link open to anyone.
+            for a person of PACHA, for a link open to anyone and, in the check's own notice, for an
+            account that may be a member's while this computer may lack a contact.
         granter: The person of PACHA whose contact gave the access; None for anyone else.
         granted_by: The account that gave the access, where the storage reported it and no
-            person holds it as her contact.
+            person holds it as her contact; None too while this computer may lack a contact.
         granted_at: When the access was given, where the storage reported it.
     """
 
@@ -433,7 +434,8 @@ def is_blank(text: str) -> bool:
     """Say whether a text holds nothing but white space, such as spaces, tabs and line ends.
 
     A member must accept something at sign-up, so the command refuses a blank commitment and
-    every reader of a ConfidentialityCommitment record refuses one too (UC-46 main.4, D-959).
+    every reader of a ConfidentialityCommitment record refuses one too (UC-46 main.4, D-959). A
+    full name and a contact that a person file gives follow the same rule (D-811).
 
     Args:
         text: The text.

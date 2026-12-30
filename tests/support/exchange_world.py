@@ -81,6 +81,7 @@ from pacha.synchronisation.key_trust import ChainHolders
 from pacha.synchronisation.listings import KeptListings
 from pacha.synchronisation.misplaced_copies import CopyRemoval
 from pacha.synchronisation.outgoing import Outgoing
+from pacha.synchronisation.person_files import PersonFileReading
 from pacha.synchronisation.ports import (
     CloudStore,
     CloudStoreUnreachableError,
@@ -704,7 +705,8 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
             named_holders: Keys that the test adds to the chain of trust with their holders, as
                 a coordinator's countersignature would; None adds none (D-954).
             changes: The store's whole listings and lists of changes, which the computer's
-                kept listing asks (UC-10 main.2); None lists each folder whole.
+                kept listing and its reading of the person files ask (UC-10 main.2); None lists
+                each folder whole and reads no person file.
             moves: Who may read each field, so that the computer files the answers by their
                 field's readers and copies the earlier ones; None files every answer in the
                 plan's first folder (UC-43 V7.4).
@@ -904,6 +906,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
             erased=None
             if kinds is None
             else ErasedPersonFiles(own, cloud, {kind: text for text, kind in kinds.items()}, clock),
+            people=None if changes is None else PersonFileReading(own, cloud, changes, plan),
         )
         made = Computer(
             name=name,

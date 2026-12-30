@@ -227,8 +227,9 @@ function Listing({
   const [page, setPage] = useState(1);
   const listed = listing.kind === 'ready' ? listing.value.people : [];
 
-  // A person whom another computer typed has no full name here (D-770), so her own record is
-  // read for her display name, which the search and each row then use.
+  // A person whom another computer recorded has no full name here until an exchange reads her
+  // person file (D-770). Until then, her own record is read for her display name, which the
+  // search and each row use.
   const nameless = listed.filter((one) => one.full_name === '');
   const named = useLoaded(
     async () => ({

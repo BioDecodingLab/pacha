@@ -8,6 +8,7 @@ coordinators (D-595, D-877). Its report of members awaiting a role reads her rec
 wait (UC-44 E2). Once her act admits experts and specialists to a field, her exchange makes the
 third folder before it sends, and the check reads that folder too (D-955). While her computer keeps
 no folder, as after an update that rebuilt its file, none of these parts acts (S2 of D-1061). The
+exchange also reads the person files of both folders, once the store lists its changes (D-770). The
 organisation, every person and every account are invented.
 """
 
@@ -16,6 +17,7 @@ organisation, every person and every account are invented.
 # pylint: disable=no-member  # World.store narrows the store's type by an isinstance check that Pylint does not follow.
 
 import datetime as dt
+import json
 import logging
 import uuid
 from collections.abc import Iterator, Sequence
@@ -82,6 +84,7 @@ from pacha.synchronisation.restricted_fields import (
     note_admitting_act,
 )
 from pacha.synchronisation.service import Collaborators, Synchronisation
+from pacha.synchronisation.store import MembershipRows
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
 from pacha.synchronisation.tables import open_own_file
 from tests.support.exchange_world import FakeStampChecker, RecordingWork, World, world_in
@@ -92,6 +95,7 @@ from tests.support.people import IRIS
 from tests.support.records import sample_record
 from tests.support.secret_stores import FakeComputerKeyStore
 from tests.support.storage_console import ConsoleScript, ScriptedStorage
+from tests.support.store_changes import NetworkListing
 from tests.support.store_room import KeptNotices
 from tests.support.synchronisation import (
     FakeCloudStore,
@@ -155,7 +159,9 @@ class _Founder:  # pylint: disable=too-many-instance-attributes  # A test reache
 
 
 @contextmanager
-def _founder(folder: Path, fields: MovedFields | None = None) -> Iterator[_Founder]:
+def _founder(
+    folder: Path, fields: MovedFields | None = None, *, lists_changes: bool = False
+) -> Iterator[_Founder]:
     secrets = FakeComputerKeyStore()
     kept = FakeOrganisationFolders(WholeFolder(_ROOT))
     folders = _FoldersWhileKept(kept)
@@ -177,6 +183,7 @@ def _founder(folder: Path, fields: MovedFields | None = None) -> Iterator[_Found
             time=world.clock,
             kept=kept,
             sharing=ScriptedStorage(FakeCloudStore(), script),
+            changes=NetworkListing(world.store) if lists_changes else None,
         )
         parts = ExchangeParts(
             own=own,
@@ -253,6 +260,21 @@ def test_a_person_whom_the_founder_recorded_awaits_no_role_while_her_record_wait
         )
 
         assert {kind for _, kind, _ in founder.notices.told} == {NoticeKind.FOLDER_ACCESS}
+
+
+def test_the_founder_s_exchange_reads_her_person_files_from_both_folders(tmp_path: Path) -> None:
+    with _founder(tmp_path, lists_changes=True) as founder:
+        person = founder.person()
+        written = {_SHARED.folder: "full_name", _FOLDERS[FolderKind.COORDINATORS_FOLDER]: "contact"}
+        for folder, given in written.items():
+            content = json.dumps({"person": str(person), given: f"new {given}"})
+            founder.world.store.files[f"{folder}/people/{person}.json"] = content.encode()
+
+        _synchronise(founder)
+
+        shown = MembershipRows(founder.own.connection).person(person)
+        assert shown is not None
+        assert (shown.full_name, shown.contact) == ("new full_name", "new contact")
 
 
 def _key_of(founder: _Founder) -> ComputerKeyId:
