@@ -24,7 +24,7 @@ import {
 
 type PendingItem = components['schemas']['PendingItem'];
 
-const EMPTY_DRAFT: ReplaceDraft = { publishConfirmed: false, clientId: '' };
+const EMPTY_DRAFT: ReplaceDraft = { publishConfirmed: false, clientId: '', secret: '' };
 
 describe('utcDayOf', () => {
   it.each([
@@ -198,6 +198,7 @@ describe('missingFacts', () => {
       storage: 'GoogleDrive',
       accountKind: 'Organisation',
       clientId: 'app',
+      secret: 'secreto',
     };
     expect(missingFacts(workspace, GOOGLE_GUIDE)).toEqual([
       ReplaceFact.Audience,
@@ -217,6 +218,7 @@ describe('missingFacts', () => {
       storage: 'GoogleDrive',
       accountKind: 'Personal',
       clientId: 'app',
+      secret: 'secreto',
     };
     expect(missingFacts(google, GOOGLE_GUIDE)).toEqual([ReplaceFact.Publishing]);
     expect(missingFacts({ ...google, publishConfirmed: true }, GOOGLE_GUIDE)).toEqual([]);
@@ -236,6 +238,23 @@ describe('missingFacts', () => {
     expect(missingFacts(onedrive, MICROSOFT_GUIDE)).toEqual([ReplaceFact.ClientId]);
   });
 
+  it.each([
+    ['nothing', ''],
+    ['spaces only', '   '],
+  ])('lists the secret of a Google client after its identifier when she pasted %s', (_, secret) => {
+    const google: ReplaceDraft = {
+      ...EMPTY_DRAFT,
+      storage: 'GoogleDrive',
+      accountKind: 'Personal',
+      publishConfirmed: true,
+      secret,
+    };
+    expect(missingFacts(google, GOOGLE_GUIDE)).toEqual([
+      ReplaceFact.ClientId,
+      ReplaceFact.ClientSecret,
+    ]);
+  });
+
   it('lists nothing for a complete draft, whatever the choice', () => {
     fc.assert(
       fc.property(
@@ -251,6 +270,9 @@ describe('missingFacts', () => {
             ...(needsAudience(storage, accountKind) ? { audience } : {}),
             publishConfirmed: true,
             clientId,
+            // Nobody verified whether Microsoft needs the secret, so a draft may lack it
+            // (D-899).
+            secret: storage === 'GoogleDrive' ? 'secreto' : '',
           };
           expect(missingFacts(draft, steps)).toEqual([]);
         },

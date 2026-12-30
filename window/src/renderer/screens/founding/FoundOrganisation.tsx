@@ -37,6 +37,8 @@ import {
   missingDetails,
   needsAudience,
   publishedConfirmed,
+  requiresSecret,
+  secretParts,
   type RequiredDetail,
   stageOf,
   type StorageAccess,
@@ -106,6 +108,7 @@ function FoundingFlow({ onDone, onFounded }: FoundOrganisationProps): ReactNode 
   const [secret, setSecret] = useState('');
   const [secretExpiry, setSecretExpiry] = useState('');
   const [clientIdMissing, setClientIdMissing] = useState(false);
+  const [secretMissing, setSecretMissing] = useState(false);
   const [publishMissing, setPublishMissing] = useState(false);
   const [audiences, setAudiences] = useState<readonly AudienceOption[]>([]);
   const [audience, setAudience] = useState<ClientAudience>();
@@ -154,8 +157,7 @@ function FoundingFlow({ onDone, onFounded }: FoundOrganisationProps): ReactNode 
 
   const client: StorageClient = {
     client_id: clientId.trim(),
-    secret: storage === 'OneDrive' && secret !== '' ? secret : null,
-    secret_expiry: storage === 'OneDrive' && secretExpiry !== '' ? secretExpiry : null,
+    ...secretParts(storage, secret, secretExpiry),
     // The guide and the client carry the audience she picked, and only a Workspace account
     // picks one (P1 of list_client_guide_steps, UC-46 V4.2).
     audience: needsAudience(storage, accountKind) ? (audience ?? null) : null,
@@ -287,13 +289,15 @@ function FoundingFlow({ onDone, onFounded }: FoundOrganisationProps): ReactNode 
 
   const checkClient = (): void => {
     // The check takes only a client with its identifier and, when the guide publishes it, her
-    // confirmation of the publishing (P1 of get_client_check, UC-46 main.1), so the card marks
-    // whichever is missing and calls nothing.
+    // confirmation of the publishing (P1 of get_client_check, UC-46 main.1). A Google client
+    // also needs its secret (D-1114). The card marks whichever is missing and calls nothing.
     const idMissing = client.client_id === '';
+    const secretLacking = requiresSecret(storage) && client.secret === null;
     const confirmationMissing = !client.published_confirmed;
     setClientIdMissing(idMissing);
+    setSecretMissing(secretLacking);
     setPublishMissing(confirmationMissing);
-    if (idMissing || confirmationMissing) {
+    if (idMissing || secretLacking || confirmationMissing) {
       return;
     }
     void busyWhile(async () => {
@@ -520,10 +524,14 @@ function FoundingFlow({ onDone, onFounded }: FoundOrganisationProps): ReactNode 
     };
 
   const changeStorage = (next: StorageKind): void => {
-    // A client belongs to one storage, so a new storage starts the guide again.
+    // A client belongs to one storage, so a new storage starts the guide again. The secret and
+    // its day are emptied, so that a secret of Azure never travels to Google.
     setStorage(next);
+    setSecret('');
+    setSecretExpiry('');
     forgetCheck();
     setClientIdMissing(false);
+    setSecretMissing(false);
     setPublishMissing(false);
     setAudienceMissing(false);
     setFailure(undefined);
@@ -594,6 +602,7 @@ function FoundingFlow({ onDone, onFounded }: FoundOrganisationProps): ReactNode 
             secret={secret}
             secretExpiry={secretExpiry}
             clientIdMissing={clientIdMissing}
+            secretMissing={secretMissing}
             publishMissing={publishMissing}
             busy={busy}
             failure={failure}

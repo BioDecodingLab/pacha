@@ -96,7 +96,6 @@ export interface ReplaceClientCardProps {
  * @returns The card.
  */
 export function ReplaceClientCard(props: ReplaceClientCardProps): ReactNode {
-  const microsoft = props.storage === 'OneDrive';
   const signed = props.signed !== undefined;
   const marked = (fact: ReplaceFact): boolean => props.missing.includes(fact);
   const notice = REPLACE_TEXTS.notice;
@@ -168,8 +167,9 @@ export function ReplaceClientCard(props: ReplaceClientCardProps): ReactNode {
         <ClientFields
           clientId={props.clientId}
           clientIdMissing={marked(ReplaceFact.ClientId)}
-          withSecret={microsoft}
+          storage={props.storage}
           secret={props.secret}
+          secretMissing={marked(ReplaceFact.ClientSecret)}
           secretExpiry={props.secretExpiry}
           secretLabel={REPLACE_TEXTS.secret}
           secretExpiryLabel={REPLACE_TEXTS.secretExpiry}
@@ -189,6 +189,7 @@ export function ReplaceClientCard(props: ReplaceClientCardProps): ReactNode {
       {props.signed === undefined ? null : (
         <SignedBlock
           signed={props.signed}
+          storage={props.storage}
           busy={props.busy}
           blockRef={props.signedRef}
           onCopyCode={props.onCopyCode}
@@ -201,6 +202,8 @@ export function ReplaceClientCard(props: ReplaceClientCardProps): ReactNode {
 
 interface SignedBlockProps {
   readonly signed: SignedClient;
+  /** The storage of the signed client, which words what a kept identifier asks of people. */
+  readonly storage: StorageKind | undefined;
   readonly busy: boolean;
   readonly blockRef: Ref<HTMLDivElement> | undefined;
   readonly onCopyCode: () => void;
@@ -211,6 +214,7 @@ interface SignedBlockProps {
 // signed whether or not the code could be read, so no text here says that nothing was recorded.
 function SignedBlock({
   signed,
+  storage,
   busy,
   blockRef,
   onCopyCode,
@@ -251,7 +255,11 @@ function SignedBlock({
               {`${texts.lead} ${texts.codeIs}`}
             </p>
           </JoinCodeBlock>
-          <p className="founding__hint">{texts.afterwards}</p>
+          <p className="founding__hint">
+            {texts.afterwards(
+              storage === 'GoogleDrive' ? texts.keptGoogleClient : texts.keptClient,
+            )}
+          </p>
         </>
       )}
     </div>

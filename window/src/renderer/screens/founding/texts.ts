@@ -98,6 +98,9 @@ export const FOUNDING_TEXTS = {
     clientId: 'ID del cliente',
     clientIdPlaceholder: 'Por ejemplo, 1234-abcd.apps.googleusercontent.com',
     secret: 'Secreto del cliente',
+    // Google shows a secret only when it creates it, so the hint says how to get another one.
+    secretHint: 'Si ya no tienes el secreto, abre el cliente en la consola y agrega uno nuevo.',
+    secretMissing: 'Falta. Pega el secreto que da la consola.',
     secretExpiry: 'Vence el secreto',
     check: 'Comprobar el cliente',
     clientIdMissing: 'Falta. Pega el ID que da la consola.',
@@ -334,8 +337,14 @@ export const REPLACE_TEXTS = {
     codeNotRead: 'PACHA no pudo leer el código nuevo para unirse.',
     readAgain: 'Leer el código otra vez',
     alreadySigned: 'El registro ya está firmado: leer el código otra vez no firma nada más.',
-    afterwards:
-      'Las computadoras toman el cambio en su próxima sincronización. Si el cliente conserva su identificador, nadie vuelve a entrar. Si tiene otro identificador, cada persona entra de nuevo en su próximo inicio. Si la computadora de alguien ya fue rechazada, pega el código nuevo.',
+    // What a client that keeps its identifier asks of each person. No record carries a new
+    // secret, so on Google Drive each computer goes on with the old one while the console keeps
+    // it active (D-1114).
+    keptClient: 'Si el cliente conserva su identificador, nadie vuelve a entrar.',
+    keptGoogleClient:
+      'Si el cliente conserva su identificador, nadie vuelve a entrar mientras el secreto anterior siga activo en la consola. Cuando lo desactives, cada persona entra otra vez con el código nuevo.',
+    afterwards: (kept: string): string =>
+      `Las computadoras toman el cambio en su próxima sincronización. ${kept} Si tiene otro identificador, cada persona entra de nuevo en su próximo inicio. Si la computadora de alguien ya fue rechazada, pega el código nuevo.`,
   },
   noPersonTitle: 'Falta saber quién eres',
   noPerson:
@@ -348,7 +357,8 @@ export const GUIDE_INSTRUCTIONS: Readonly<Record<string, string>> = {
   GoogleSwitchOnDriveInterface: 'Activa la interfaz de Drive para programas.',
   GoogleSetUpExternalConsentScreen: 'Configura la pantalla de consentimiento como Externa.',
   GoogleSetUpInternalConsentScreen: 'Configura la pantalla de consentimiento como Interna.',
-  GoogleCreateDesktopClient: 'Crea un cliente «App de escritorio» y copia su ID.',
+  GoogleCreateDesktopClient:
+    'Crea un cliente «App de escritorio» y copia su ID y su secreto. Google muestra el secreto una sola vez, al crearlo.',
   GooglePublishClient:
     'Publica el cliente: en modo de prueba, Google corta el acceso de cada persona a los siete días.',
   MicrosoftSignInToAzure: 'Entra al portal de Azure con tu cuenta de Microsoft.',

@@ -31,6 +31,8 @@ const CASE_CARDS = [
   'google-workspace',
   'fact-missing',
   'confirmation-missing',
+  'secret-missing',
+  'replaced-google',
   'client-problems',
   'code-not-read',
   'unreachable',

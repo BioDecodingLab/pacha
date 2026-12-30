@@ -189,6 +189,8 @@ export interface GuideCardProps {
   readonly secretExpiry: string;
   /** Whether the founder pressed the check with no client identifier. */
   readonly clientIdMissing: boolean;
+  /** Whether the founder pressed the check without a secret that her storage requires. */
+  readonly secretMissing: boolean;
   /** Whether the founder pressed the check without confirming that she published the client. */
   readonly publishMissing: boolean;
   readonly busy: boolean;
@@ -239,8 +241,9 @@ export function GuideCard(props: GuideCardProps): ReactNode {
       <ClientFields
         clientId={props.clientId}
         clientIdMissing={props.clientIdMissing}
-        withSecret={props.storage === 'OneDrive'}
+        storage={props.storage}
         secret={props.secret}
+        secretMissing={props.secretMissing}
         secretExpiry={props.secretExpiry}
         secretLabel={texts.secret}
         secretExpiryLabel={texts.secretExpiry}

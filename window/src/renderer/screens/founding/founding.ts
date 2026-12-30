@@ -302,6 +302,44 @@ export function audienceDetail(option: AudienceOption, options: readonly Audienc
 }
 
 /**
+ * Says whether the founder or coordinator must give the secret of the storage's client.
+ *
+ * Google's token service refuses a client without its secret, so the founding and the
+ * replacement send nothing for Google until she gives it (UC-46 main.1, ruled under D-1114).
+ * Nobody has verified whether Microsoft needs the secret (D-899), so it stays optional on
+ * OneDrive. A network drive has no client (UC-46 E2).
+ *
+ * @param storage - The storage picked.
+ * @returns True for Google Drive alone.
+ */
+export function requiresSecret(storage: StorageKind): boolean {
+  return storage === 'GoogleDrive';
+}
+
+/**
+ * Gives the secret and its day of expiry as the client of a storage carries them.
+ *
+ * A paste can bring spaces around the secret, which the storage would refuse. Only the Azure
+ * portal gives a day of expiry (D-899), so no client of another storage carries one.
+ *
+ * @param storage - The storage picked.
+ * @param secret - What she pasted in the field of the secret.
+ * @param expiry - The day in the field of the expiry, as `2027-05-31`, or empty.
+ * @returns The two parts of the client; null stands for a part she did not give.
+ */
+export function secretParts(
+  storage: StorageKind,
+  secret: string,
+  expiry: string,
+): Pick<StorageClient, 'secret' | 'secret_expiry'> {
+  const pasted = secret.trim();
+  return {
+    secret: pasted === '' ? null : pasted,
+    secret_expiry: storage === 'OneDrive' && expiry !== '' ? expiry : null,
+  };
+}
+
+/**
  * Says whether a refusal of get_storage_account is the declined access of UC-46 E9.
  *
  * The storage gives no account when the founder declines the access or an administrator blocks

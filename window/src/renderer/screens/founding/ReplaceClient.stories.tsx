@@ -83,6 +83,7 @@ const GOOGLE: Partial<ReplaceClientCardProps> = {
   steps: GOOGLE_GUIDE,
   publishConfirmed: true,
   clientId: '1234-abcd.apps.googleusercontent.com',
+  secret: 'secreto-de-google-inventado',
 };
 
 function Card(props: Partial<ReplaceClientCardProps>): ReactNode {
@@ -155,6 +156,11 @@ export const ConfirmationMissing: Story = {
   ),
 };
 
+/** A Google client without its secret, which the card requires before it checks anything. */
+export const SecretMissing: Story = {
+  render: () => <Card {...GOOGLE} secret="" missing={[ReplaceFact.ClientSecret]} />,
+};
+
 /** The check found the client unpublished, with the console page that fixes it (E11). */
 export const ClientProblems: Story = {
   render: () => (
@@ -169,6 +175,11 @@ export const ClientProblems: Story = {
 /** PACHA signed the client record and shows the new join code, as the Figma draws it. */
 export const Replaced: Story = {
   render: () => <Card {...ONEDRIVE} signed={{ code: NEW_JOIN_CODE }} />,
+};
+
+/** PACHA signed a Google client, so the text says how long the old secret keeps working. */
+export const ReplacedGoogle: Story = {
+  render: () => <Card {...GOOGLE} signed={{ code: NEW_JOIN_CODE }} />,
 };
 
 /** The block after the replacement in the dark mode. */

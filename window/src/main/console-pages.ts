@@ -7,9 +7,13 @@
  * process hands the browser exactly these pages and nothing else.
  */
 
-/** The hosts of the two storage consoles: Google Cloud Console and Microsoft's Azure portal. */
+/**
+ * The hosts of the two storage consoles: Google Cloud Console and Microsoft's Azure portal.
+ * Google's help opens its page of clients on a second host, `console.developers.google.com`.
+ */
 export const CONSOLE_HOSTS: ReadonlySet<string> = new Set([
   'console.cloud.google.com',
+  'console.developers.google.com',
   'portal.azure.com',
 ]);
 

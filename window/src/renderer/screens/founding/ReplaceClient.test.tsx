@@ -70,6 +70,8 @@ const MICROSOFT_ORGANISATION = 'De tu organización, como Microsoft 365';
 const WORKSPACE = 'De tu organización, como Google Workspace';
 const PUBLISHED = 'Confirmo que publiqué el cliente en la consola.';
 const REPLACE_BUTTON = 'Reemplazar';
+const GOOGLE_SECRET = 'secreto-de-google';
+const SECRET_MISSING = 'Falta. Pega el secreto que da la consola.';
 
 const heading = (name: string): HTMLElement => screen.getByRole('heading', { level: 1, name });
 
@@ -235,7 +237,7 @@ describe('the start of the card', () => {
     expect(screen.getByRole('radio', { name: 'De tu organización' })).toBeVisible();
   });
 
-  it('shows no secret field before OneDrive is chosen', () => {
+  it('shows no secret field before a storage is chosen', () => {
     arrange();
 
     expect(screen.queryByLabelText('Secreto nuevo del cliente')).toBeNull();
@@ -338,7 +340,7 @@ describe('the choice of storage and the guide', () => {
     expect(screen.queryByRole('checkbox', { name: PUBLISHED })).toBeNull();
   });
 
-  it('asks Google’s client for its confirmation of the publishing and shows no secret', async () => {
+  it('asks Google’s client for its publishing and its secret, and for no day', async () => {
     const api = replaceClientApi().answer(GUIDE, {
       outcome: CallOutcome.Done,
       answer: [...GOOGLE_GUIDE],
@@ -351,7 +353,8 @@ describe('the choice of storage and the guide', () => {
       { storage: 'GoogleDrive', account_kind: 'Personal', audience: null },
     ]);
     expect(screen.getByRole('checkbox', { name: PUBLISHED })).not.toBeChecked();
-    expect(screen.queryByLabelText('Secreto nuevo del cliente')).toBeNull();
+    expect(screen.getByLabelText('Secreto nuevo del cliente')).toHaveAttribute('type', 'password');
+    expect(screen.queryByLabelText('Vence el secreto nuevo')).toBeNull();
   });
 
   it('asks a Workspace account which client the guide creates, and reads the guide after it (V4)', async () => {
@@ -538,6 +541,64 @@ describe('«Reemplazar» with a fact missing', () => {
     expect(callsTo(api, CHECK)).toHaveLength(0);
   });
 
+  it.each([
+    { pasted: 'nothing', secret: '' },
+    { pasted: 'spaces only', secret: '   ' },
+  ])(
+    'marks the secret of a Google client, focuses it and checks nothing when she pasted $pasted',
+    WALK,
+    async (row) => {
+      const api = replaceClientApi().answer(GUIDE, {
+        outcome: CallOutcome.Done,
+        answer: [...GOOGLE_GUIDE],
+      });
+      const { user } = arrange(api);
+      await chooseGooglePersonal(user);
+      await user.click(screen.getByRole('checkbox', { name: PUBLISHED }));
+      await user.type(screen.getByRole('textbox', { name: 'ID del cliente' }), CLIENT_ID);
+      const secret = screen.getByLabelText('Secreto nuevo del cliente');
+      if (row.secret !== '') {
+        await user.type(secret, row.secret);
+      }
+
+      await user.click(screen.getByRole('button', { name: REPLACE_BUTTON }));
+
+      expect(screen.getByText(SECRET_MISSING)).toBeVisible();
+      expect(secret).toHaveFocus();
+      expect(callsTo(api, CHECK)).toHaveLength(0);
+    },
+  );
+
+  it('drops the mark of the secret as soon as she types one', WALK, async () => {
+    const api = replaceClientApi().answer(GUIDE, {
+      outcome: CallOutcome.Done,
+      answer: [...GOOGLE_GUIDE],
+    });
+    const { user } = arrange(api);
+    await chooseGooglePersonal(user);
+    await user.click(screen.getByRole('button', { name: REPLACE_BUTTON }));
+    expect(screen.getByText(SECRET_MISSING)).toBeVisible();
+
+    await user.type(screen.getByLabelText('Secreto nuevo del cliente'), 'a');
+
+    expect(screen.queryByText(SECRET_MISSING)).toBeNull();
+  });
+
+  it('drops the mark of the secret when she picks another storage', WALK, async () => {
+    const api = replaceClientApi().answer(GUIDE, {
+      outcome: CallOutcome.Done,
+      answer: [...GOOGLE_GUIDE],
+    });
+    const { user } = arrange(api);
+    await chooseGooglePersonal(user);
+    await user.click(screen.getByRole('button', { name: REPLACE_BUTTON }));
+    expect(screen.getByText(SECRET_MISSING)).toBeVisible();
+
+    await user.click(screen.getByRole('radio', { name: 'OneDrive' }));
+
+    expect(screen.queryByText(SECRET_MISSING)).toBeNull();
+  });
+
   it('marks the audience of a Workspace account that chose no client', async () => {
     const { api, user } = arrange();
     await user.click(screen.getByRole('radio', { name: 'Google Drive' }));
@@ -561,6 +622,7 @@ describe('«Reemplazar» with a fact missing', () => {
       const { user } = arrange(api);
       await chooseGooglePersonal(user);
       await user.type(screen.getByRole('textbox', { name: 'ID del cliente' }), 'abcd.apps.example');
+      await user.type(screen.getByLabelText('Secreto nuevo del cliente'), GOOGLE_SECRET);
 
       await user.click(screen.getByRole('button', { name: REPLACE_BUTTON }));
 
@@ -631,6 +693,7 @@ describe('«Reemplazar» with a fact missing', () => {
       await user.click(screen.getByRole('radio', { name: 'Personal' }));
       expect(await screen.findByRole('alert')).toHaveTextContent('PACHA todavía no responde');
       await user.type(screen.getByRole('textbox', { name: 'ID del cliente' }), 'abcd.apps.example');
+      await user.type(screen.getByLabelText('Secreto nuevo del cliente'), GOOGLE_SECRET);
 
       await user.click(screen.getByRole('button', { name: REPLACE_BUTTON }));
 
@@ -674,7 +737,7 @@ describe('the line on the new expiry', () => {
     expect(screen.queryByText(/El secreto nuevo vence/u)).toBeNull();
   });
 
-  it('shows no line for Google, whose client has no secret', async () => {
+  it('shows no day and no line for Google, which gives its secret none', async () => {
     const api = replaceClientApi().answer(GUIDE, {
       outcome: CallOutcome.Done,
       answer: [...GOOGLE_GUIDE],
@@ -712,7 +775,7 @@ describe('the replacement', () => {
   );
 
   it(
-    'sends a secret and a day only for OneDrive, and the Google client’s audience for Google',
+    'sends the secret of a Google client without its spaces and with no day, with its audience',
     WALK,
     async () => {
       const api = replaceClientApi().answer(GUIDE, {
@@ -729,20 +792,20 @@ describe('the replacement', () => {
         screen.getByRole('textbox', { name: 'ID del cliente' }),
         '  abcd.apps.example  ',
       );
+      await user.type(screen.getByLabelText('Secreto nuevo del cliente'), `  ${GOOGLE_SECRET} `);
 
       await user.click(screen.getByRole('button', { name: REPLACE_BUTTON }));
       await screen.findByText(NEW_JOIN_CODE);
 
-      expect(callsTo(api, CHECK)[0]?.input).toEqual({
-        storage: 'GoogleDrive',
-        client: {
-          client_id: 'abcd.apps.example',
-          secret: null,
-          secret_expiry: null,
-          audience: 'External',
-          published_confirmed: true,
-        },
-      });
+      const client = {
+        client_id: 'abcd.apps.example',
+        secret: GOOGLE_SECRET,
+        secret_expiry: null,
+        audience: 'External',
+        published_confirmed: true,
+      };
+      expect(callsTo(api, CHECK)[0]?.input).toEqual({ storage: 'GoogleDrive', client });
+      expect(callsTo(api, REPLACE)[0]?.input).toEqual({ coordinator: COORDINATOR, client });
     },
   );
 
@@ -759,29 +822,29 @@ describe('the replacement', () => {
     });
   });
 
-  it(
-    'leaves a secret and a day typed for OneDrive out of the client of another storage',
-    WALK,
-    async () => {
-      const api = replaceClientApi().answer(GUIDE, {
-        outcome: CallOutcome.Done,
-        answer: [...GOOGLE_GUIDE],
-      });
-      const { user } = arrange(api);
-      await chooseOneDrive(user, 'Personal');
-      await pasteTheSecret(user);
-      await user.click(screen.getByRole('radio', { name: 'Google Drive' }));
-      await user.click(await screen.findByRole('checkbox', { name: PUBLISHED }));
+  it('empties the secret and its day when she picks another storage', WALK, async () => {
+    const { user } = arrange();
+    await chooseOneDrive(user, 'Personal');
+    await pasteTheSecret(user);
 
-      await user.click(screen.getByRole('button', { name: REPLACE_BUTTON }));
-      await screen.findByText(NEW_JOIN_CODE);
+    await user.click(screen.getByRole('radio', { name: 'Google Drive' }));
+    expect(screen.getByLabelText('Secreto nuevo del cliente')).toHaveValue('');
+    await user.click(screen.getByRole('radio', { name: 'OneDrive' }));
 
-      expect(callsTo(api, CHECK)[0]?.input).toMatchObject({
-        storage: 'GoogleDrive',
-        client: { client_id: CLIENT_ID, secret: null, secret_expiry: null },
-      });
-    },
-  );
+    expect(screen.getByLabelText('Secreto nuevo del cliente')).toHaveValue('');
+    expect(screen.getByLabelText('Vence el secreto nuevo')).toHaveValue('');
+  });
+
+  it('keeps the secret when she picks another kind of account', WALK, async () => {
+    const { user } = arrange();
+    await chooseOneDrive(user, 'Personal');
+    await pasteTheSecret(user);
+
+    await user.click(screen.getByRole('radio', { name: MICROSOFT_ORGANISATION }));
+
+    expect(screen.getByLabelText('Secreto nuevo del cliente')).toHaveValue('secreto-nuevo');
+    expect(screen.getByLabelText('Vence el secreto nuevo')).toHaveValue('2030-10-02');
+  });
 
   it(
     'shows the block that the frame draws, with the code, «Copiar el código» and the closing text',
@@ -811,8 +874,31 @@ describe('the replacement', () => {
           /Si la computadora de alguien ya fue rechazada, pega el código nuevo\./u,
         ),
       ).toBeVisible();
+      expect(within(block).queryByText(/secreto anterior/u)).toBeNull();
     },
   );
+
+  it('says on Google Drive that the old secret works until she disables it', WALK, async () => {
+    const api = replaceClientApi().answer(GUIDE, {
+      outcome: CallOutcome.Done,
+      answer: [...GOOGLE_GUIDE],
+    });
+    const { user } = arrange(api);
+    await chooseGooglePersonal(user);
+    await user.click(screen.getByRole('checkbox', { name: PUBLISHED }));
+    await user.type(screen.getByRole('textbox', { name: 'ID del cliente' }), CLIENT_ID);
+    await user.type(screen.getByLabelText('Secreto nuevo del cliente'), GOOGLE_SECRET);
+
+    await user.click(screen.getByRole('button', { name: REPLACE_BUTTON }));
+    const block = await screen.findByRole('group', { name: /^PACHA firmó el registro/u });
+
+    expect(
+      within(block).getByText(
+        /Si el cliente conserva su identificador, nadie vuelve a entrar mientras el secreto anterior siga activo en la consola\. Cuando lo desactives, cada persona entra otra vez con el código nuevo\./u,
+      ),
+    ).toBeVisible();
+    expect(within(block).queryByText(/nadie vuelve a entrar\./u)).toBeNull();
+  });
 
   it(
     'puts the focus on the block, offers no second «Reemplazar» and locks the form',

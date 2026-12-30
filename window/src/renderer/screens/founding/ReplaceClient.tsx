@@ -30,6 +30,7 @@ import {
   type ClientProblem,
   needsAudience,
   publishedConfirmed,
+  secretParts,
   type StorageClient,
   type StorageKind,
 } from './founding.ts';
@@ -147,7 +148,14 @@ function ReplaceFlow({
   // The storage and kind of account for which the audiences were last read.
   const audiencesFor = useRef('');
 
-  const draft: ReplaceDraft = { storage, accountKind, audience, publishConfirmed, clientId };
+  const draft: ReplaceDraft = {
+    storage,
+    accountKind,
+    audience,
+    publishConfirmed,
+    clientId,
+    secret,
+  };
   const choice = guideChoiceOf(draft);
   const steps = choice !== undefined && guide?.key === keyOf(choice) ? guide.steps : undefined;
   const workspace =
@@ -262,6 +270,13 @@ function ReplaceFlow({
     readonly accountKind: AccountKind | undefined;
     readonly audience: ClientAudience | undefined;
   }): void => {
+    // A secret belongs to one storage, so a new storage empties it, its day and its mark, and
+    // a secret of Azure never travels to Google.
+    if (next.storage !== storage) {
+      setSecret('');
+      setSecretExpiry('');
+      unmark(ReplaceFact.ClientSecret);
+    }
     setStorage(next.storage);
     setAccountKind(next.accountKind);
     setAudience(next.audience);
@@ -318,8 +333,7 @@ function ReplaceFlow({
     }
     const client: StorageClient = {
       client_id: clientId.trim(),
-      secret: choice.storage === 'OneDrive' && secret !== '' ? secret : null,
-      secret_expiry: choice.storage === 'OneDrive' && secretExpiry !== '' ? secretExpiry : null,
+      ...secretParts(choice.storage, secret, secretExpiry),
       audience: choice.audience,
       published_confirmed: publishedConfirmed(steps, publishConfirmed),
     };
@@ -382,7 +396,7 @@ function ReplaceFlow({
         }}
         onPublishConfirmedChange={editClient(setPublishConfirmed, ReplaceFact.Publishing)}
         onClientIdChange={editClient(setClientId, ReplaceFact.ClientId)}
-        onSecretChange={editClient(setSecret)}
+        onSecretChange={editClient(setSecret, ReplaceFact.ClientSecret)}
         onSecretExpiryChange={editClient(setSecretExpiry)}
         onBack={onLeave}
         onReplace={replace}

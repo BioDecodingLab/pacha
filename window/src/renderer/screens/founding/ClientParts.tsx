@@ -21,6 +21,7 @@ import {
   type ClientAudience,
   type ClientGuideStep,
   type ClientProblem,
+  requiresSecret,
   type StorageKind,
 } from './founding.ts';
 import { RadioChips } from './RadioChips.tsx';
@@ -239,9 +240,11 @@ export interface ClientFieldsProps {
   readonly clientId: string;
   /** Whether she asked to go on without the client's identifier. */
   readonly clientIdMissing: boolean;
-  /** Whether the storage's client has a secret, as a Microsoft client does (D-781). */
-  readonly withSecret: boolean;
+  /** Her storage, which decides whether the client has a secret and a day of expiry. */
+  readonly storage: StorageKind | undefined;
   readonly secret: string;
+  /** Whether she asked to go on without a secret that her storage requires. */
+  readonly secretMissing: boolean;
   readonly secretExpiry: string;
   /** The label of the secret's field; the replacing card says «Secreto nuevo del cliente». */
   readonly secretLabel: string;
@@ -255,10 +258,10 @@ export interface ClientFieldsProps {
 }
 
 /**
- * Draws the fields that take what the console gives: the client's identifier and, for a
- * Microsoft client, its secret and the day the secret expires.
+ * Draws the fields that take what the console gives: the client's identifier, the secret of a
+ * Google or a Microsoft client and, for a Microsoft client, the day the secret expires.
  *
- * @param props - The values, what is missing, the labels and the acts.
+ * @param props - The storage, the values, what is missing, the labels and the acts.
  * @returns The fields.
  */
 export function ClientFields(props: ClientFieldsProps): ReactNode {
@@ -266,6 +269,14 @@ export function ClientFields(props: ClientFieldsProps): ReactNode {
   const clientIdCheck: FieldCheck | undefined = props.clientIdMissing
     ? { kind: 'error', message: texts.clientIdMissing }
     : undefined;
+  const secretCheck: FieldCheck | undefined = props.secretMissing
+    ? { kind: 'error', message: texts.secretMissing }
+    : undefined;
+  const secretHintId = useId();
+  // Before she picks a storage there is no client to fill, and a network drive has none.
+  const withSecret = props.storage === 'GoogleDrive' || props.storage === 'OneDrive';
+  // The hint serves the storage that requires the secret, since its console shows it once.
+  const hinted = props.storage !== undefined && requiresSecret(props.storage);
   return (
     <>
       <TextField
@@ -279,17 +290,28 @@ export function ClientFields(props: ClientFieldsProps): ReactNode {
           props.onClientIdChange(event.target.value);
         }}
       />
-      {props.withSecret ? (
-        <>
+      {withSecret ? (
+        <div className="founding__hinted">
           <TextField
             label={props.secretLabel}
             type="password"
             value={props.secret}
+            check={secretCheck}
+            aria-describedby={hinted ? secretHintId : undefined}
             autoComplete="off"
             onChange={(event) => {
               props.onSecretChange(event.target.value);
             }}
           />
+          {hinted ? (
+            <p id={secretHintId} className="founding__hint">
+              {texts.secretHint}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+      {props.storage === 'OneDrive' ? (
+        <>
           <TextField
             label={props.secretExpiryLabel}
             type="date"
