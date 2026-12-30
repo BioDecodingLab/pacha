@@ -11,6 +11,7 @@ import {
   type LocalApi,
   type OperationInput,
   type OperationPath,
+  type OperationRefusal,
   type OperationResult,
 } from '../../api/local-api.ts';
 import {
@@ -641,19 +642,28 @@ describe('ImportCardScreen, step 3 (UC-14 main.3, main.4 and E3)', () => {
     });
   });
 
-  it('returns to step 2 with the reason when the core refuses for lack of room (E8)', async () => {
+  it.each<{ why: string; refusal: OperationRefusal<'/media/import_card'>; text: string }>([
+    {
+      why: 'for lack of room (E8)',
+      refusal: { status: 409, body: { exception: 'NoRoomForCard' } },
+      text: 'No hay espacio en esta computadora para la tarjeta: deben quedar 2 GB libres.',
+    },
+    {
+      why: 'because the cloud store has not confirmed the visit',
+      refusal: { status: 503, body: { exception: 'CloudStoreUnavailable' } },
+      text: 'La nube no responde o todavía no confirma tu último cambio, así que PACHA no guardó nada. Vuelve a intentarlo en unos minutos.',
+    },
+  ])('returns to step 2 with the reason when the core refuses $why', async ({ refusal, text }) => {
     const api = mainFlowApi().answer('/media/import_card', {
       outcome: CallOutcome.Refused,
-      refusal: { status: 409, body: { exception: 'NoRoomForCard' } },
+      refusal,
     });
     const user = show(api);
     await readTheCard(user);
 
     await user.click(screen.getByRole('button', { name: 'Importar y verificar' }));
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'No hay espacio en esta computadora para la tarjeta: deben quedar 2 GB libres.',
-    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(text);
     expect(inputsOf(api, '/media/get_card_import_result')).toEqual([]);
   });
 });

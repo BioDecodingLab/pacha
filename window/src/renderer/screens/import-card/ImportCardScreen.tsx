@@ -170,6 +170,11 @@ export function problemOf<P extends OperationPath>(result: OperationResult<P>): 
       if (exception === 'DeploymentChangedMeanwhile') {
         return PROBLEMS.deploymentChanged;
       }
+      // The core also refuses a card while the cloud store has not confirmed the record of its
+      // visit, which PACHA may still take back (UC-01 E9).
+      if (exception === 'CloudStoreUnavailable') {
+        return PROBLEMS.cloud;
+      }
       const byStatus: Readonly<Record<number, string>> = {
         403: PROBLEMS.role,
         404: PROBLEMS.unknown,

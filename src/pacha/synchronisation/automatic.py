@@ -1,8 +1,9 @@
-"""The exchanges that nobody asks for: by the clock, after an urgent act and when PACHA quits.
+"""The exchanges that nobody asks for: by the clock, after an urgent act, at opening and at closing.
 
 PACHA synchronises by itself, with no interval to set (D-565, D-583). The core's thread calls
 ``AutomaticExchanges`` about once a minute, right after each call that saved an urgent act, and
-once more before the core closes. Each exchange runs ``synchronise`` for the person whose key
+once more before the core closes. It also calls when PACHA opens after a power cut that left an act
+undecided (UC-01 E9). Each exchange runs ``synchronise`` for the person whose key
 this computer holds, so it appears in her list of background work (UC-10 V1). The timing lives
 in ``schedule``, and the thread that calls this class lives in the local API, so the rules here
 know nothing of threads (C15 of D-1066).
@@ -105,11 +106,11 @@ class FoundedMember(ThisComputersMember):
 
 
 class AutomaticExchanges:
-    """Starts the clock exchanges, the exchange after an urgent act and the closing exchange.
+    """Starts the clock exchanges and those after an urgent act, at opening and at closing.
 
-    A clock exchange carries the media too, as the main flow of UC-10 does. The exchanges after
-    an urgent act and at closing carry the records only: the act's records must reach the store
-    at once, and quitting should not wait for photos that the next start uploads.
+    A clock exchange carries the media too, as the main flow of UC-10 does. The others carry the
+    records only: the act's records must reach the store at once, her first call waits behind the
+    exchange at opening, and quitting should not wait for photos that the next start uploads.
     """
 
     def __init__(
@@ -186,6 +187,33 @@ class AutomaticExchanges:
         if not self._urgent.take():
             return False
         return self._run(SynchronisationTrigger.URGENT_ACT, SynchronisationScope.RECORDS_ONLY)
+
+    def send_now(self) -> bool:
+        """Run the exchange of an act that needs the cloud store, which no table must name urgent.
+
+        The exchange sends everything that waits, so an urgent act owes none after it (D-583).
+
+        Returns:
+            True when an exchange ran.
+
+        Raises:
+            KeyFilesNotRemembered: As ``tick`` does.
+        """
+        self._urgent.take()
+        return self._run(SynchronisationTrigger.URGENT_ACT, SynchronisationScope.RECORDS_ONLY)
+
+    def at_opening(self) -> bool:
+        """Run the exchange that decides, before her first call, what a power cut left open.
+
+        Returns:
+            True when an exchange ran.
+
+        Raises:
+            KeyFilesNotRemembered: As ``tick`` does.
+        """
+        # The cut also stopped the last exchange, so this one sends what waits as well (UC-10 V1).
+        trigger = clock_trigger(self._member.last_outcome())
+        return self._run(trigger, SynchronisationScope.RECORDS_ONLY)
 
     def closing(self) -> bool:
         """Run the last exchange before the core stops (D-565).

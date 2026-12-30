@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from pacha.shared_kernel.bus import NeverReached
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.enumerations import (
     StoreWrites,
@@ -23,6 +24,7 @@ from pacha.shared_kernel.enumerations import (
 )
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import ComputerKeyId
+from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.views import ComputerView, OwnerFile
 from pacha.synchronisation.adapters.network_drives import store_path
 from pacha.synchronisation.adapters.rclone import RcloneControl
@@ -38,11 +40,13 @@ from pacha.synchronisation.ports import (
 )
 from pacha.synchronisation.shared_folder_watch import SharedFolderWatch
 from pacha.synchronisation.tables import open_own_file
+from pacha.synchronisation.unsent_acts import ActSends
 from tests.support.clock import FakeClock
 from tests.support.exchange_world import SHARED
 from tests.support.founded_upload import FoundedUploader, founded_uploader
 from tests.support.media_upload import FakeMediaFiles, InlineApart
 from tests.support.network_drive import FakeNetworkDrives
+from tests.support.records import sample_record
 from tests.support.store_room import ROOMY, FakeRoom, answers_of, keep_silence, writes_of
 from tests.support.synchronisation import FakeCloudStore
 
@@ -75,10 +79,10 @@ def computer(tmp_path: Path) -> Iterator[_Computer]:
         yield opened
 
 
-def _exchange(computer: _Computer) -> ExchangeOutcome:
-    computer.service.synchronise(
-        computer.person(), SynchronisationTrigger.REQUEST, SynchronisationScope.RECORDS_ONLY
-    )
+def _exchange(
+    computer: _Computer, trigger: SynchronisationTrigger = SynchronisationTrigger.REQUEST
+) -> ExchangeOutcome:
+    computer.service.synchronise(computer.person(), trigger, SynchronisationScope.RECORDS_ONLY)
     (outcome,) = computer.own.connection.execute(
         "SELECT outcome FROM exchange_log ORDER BY rowid DESC LIMIT 1"
     ).fetchone()
@@ -129,6 +133,83 @@ def test_a_refused_folder_ends_the_exchange_before_it_sends_and_takes_her_access
     assert computer.outbox.every_line() == waiting
     assert computer.store.files == {}
     assert computer.store.folders == folders
+
+
+@dataclass
+class _Acts:
+    """The founder's acts that need the store, as the core marks and sends them."""
+
+    computer: _Computer
+    told: list[NeverReached | None] = field(default_factory=list)
+
+    def send(self, operation: str) -> Record:
+        """Save an act of one record, run the send that it waits for, and give the record."""
+        record = sample_record(number=len(self.told))
+        urgent = SynchronisationTrigger.URGENT_ACT
+        sends = ActSends(self.computer.outbox, lambda: bool(_exchange(self.computer, urgent)))
+        self.computer.bus.listen_to_sends(sends)
+        with sends.act_of(operation, {}):
+            self.computer.outbox.append(record)
+        sends.send(self.told.append)
+        return record
+
+
+@pytest.mark.parametrize(
+    ("operation", "why"),
+    [("take_batch", NeverReached(StoreWrites.REFUSED)), ("revoke_computer_key", None)],
+)
+def test_a_refused_folder_gives_an_act_back_unless_it_uses_the_reserve(
+    computer: _Computer, operation: str, why: NeverReached | None
+) -> None:
+    acts = _Acts(computer)
+    _withdraw(computer)
+
+    record = acts.send(operation)
+
+    # Every other act saves nothing while the store refuses her (UC-10 E3.1, D-891).
+    assert acts.told == [why]
+    assert (record in computer.outbox.records_for(SHARED)) is (why is None)
+
+
+def test_a_refused_folder_lets_an_act_of_the_reserve_wait_after_a_power_cut(
+    computer: _Computer,
+) -> None:
+    with computer.outbox.act_needing_store(uses_reserve=True):
+        computer.outbox.append(sample_record(number=1))
+    _withdraw(computer)
+
+    # PACHA stopped before the send, so a later exchange meets the refusal.
+    _exchange(computer)
+
+    assert computer.outbox.undecided_acts() == []
+
+
+def test_an_act_whose_file_may_lie_in_a_refused_folder_stays_until_the_folder_opens_again(
+    computer: _Computer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _exchange(computer)
+    write = computer.store.write_file
+
+    def write_then_lose_the_answer(path: str, content: bytes) -> None:
+        write(path, content)
+        raise CloudStoreUnreachableError(path)
+
+    acts = _Acts(computer)
+    with monkeypatch.context() as patched:
+        patched.setattr(computer.store, "write_file", write_then_lose_the_answer)
+        record = acts.send("take_batch")
+    _withdraw(computer)
+    _exchange(computer)
+    while_refused = computer.outbox.records_for(SHARED)
+    sent = dict(computer.store.files)
+    computer.store.failures.clear()
+    _exchange(computer)
+
+    # rclone lists a denied folder as empty, so its listing would show the file as missing.
+    assert acts.told == [None]
+    assert record in while_refused
+    assert record not in computer.outbox.records_for(SHARED)
+    assert sent.items() <= computer.store.files.items()
 
 
 def test_a_deleted_folder_takes_no_access_and_the_next_exchange_uploads_its_files_again(

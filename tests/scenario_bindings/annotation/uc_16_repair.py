@@ -24,6 +24,7 @@ from pacha.shared_kernel.enumerations import (
     TrackKind,
 )
 from tests.acceptance.steps.scenario import Step
+from tests.support.consensus import land_waiting
 from tests.support.desktop_shell import person_named
 from tests.support.media_beside import FIRST, SECOND, MediaBeside
 from tests.support.review_queries import ReviewQueue
@@ -154,6 +155,7 @@ class RepairSteps:
         self._beside.restore()
         self.next_expert = scene.another_expert()
         self._world.world.service.take_batch(self.next_expert, scene.offer.batch)
+        land_waiting(self._world.world)
 
     # --- Then
 

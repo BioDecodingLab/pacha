@@ -78,6 +78,7 @@ from pacha.shared_kernel.records import (
     encode_record,
     make_record,
 )
+from pacha.shared_kernel.seen_versions import SeenVersions
 from pacha.shared_kernel.values import CameraNames, Fingerprint, Interval
 from pacha.shared_kernel.views import OwnerFile
 from tests.support.bus import History, Waiting, arrival
@@ -599,6 +600,7 @@ class RegisterWorld:
                     epicollect=epicollect,
                     secrets=secrets,
                     coordinators_folder=folder_secrets,
+                    reads=SeenVersions.following(bus),
                 ),
             )
             yield cls(

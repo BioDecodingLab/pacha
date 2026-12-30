@@ -20,6 +20,7 @@ from pacha.shared_kernel.identifiers import MediaId, TrackId
 from pacha.shared_kernel.records import Record
 from tests.support.annotation import PartitionWorld
 from tests.support.catalogue import RIVAL_EXPERT
+from tests.support.consensus import land_waiting
 from tests.support.identification import IdentificationScene, left_and_right, marked_in_turn
 
 _CATALOGUE = IndividualAnswerKind.CATALOGUE_INDIVIDUAL
@@ -287,6 +288,7 @@ def test_only_her_own_current_answers_keep_an_individual_off_a_second_track(
     bear = scene.individual("Bear 1")
     rival = scene.review.another_expert()
     scene.world.service.take_batch(rival, scene.review.offer.batch)
+    land_waiting(scene.world)
     scene.world.service.record_individual_answer(rival, scene.track, scene.name(_CATALOGUE, bear))
     scene.answer(bear, track=scene.second_track)
     with scene.world.own.transaction() as connection:

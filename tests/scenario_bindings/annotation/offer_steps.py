@@ -32,6 +32,7 @@ from pacha.shared_kernel.views import AssignmentView, OwnerFile
 from tests.acceptance.steps.scenario import PENDING, Step
 from tests.scenario_bindings.annotation.offer_review import ReviewOfferSteps
 from tests.support.annotation import PartitionWorld
+from tests.support.dropped_send import send_without_connection
 from tests.support.offer_scene import OfferScene
 from tests.support.store_connection import StoreConnection
 from tests.support.take import Offer
@@ -44,13 +45,8 @@ _MEDIA_WAIT: Final = (
     " (UC-01 main.4)"
 )
 _LOST_TAKE_WAIT: Final = (
-    f"{PENDING} no merged task reads the cloud store again to find a take absent:"
-    " VerdictView.get_verdict is still a skeleton, and no reaction drops the rows of a take that"
-    " never reached the store, so the take keeps refusing her list (UC-01 E9.3, E9.4)"
-)
-_UNSENT_WAIT: Final = (
-    f"{PENDING} the refusal of a take whose connection drops before her record leaves her computer"
-    " waits for task S-UNSENT (#557) (UC-01 E6)"
+    f"{PENDING} the words that tell her that her take never reached the cloud store wait for task"
+    " S-VERDICT (#558), since VerdictView.get_verdict is still a skeleton (UC-01 E9.3, E9.4)"
 )
 _FILTERS: Final = {
     "the day batches only": BatchFilter.DAY,
@@ -89,8 +85,8 @@ class OfferSteps:  # pylint: disable=too-many-instance-attributes  # One scenari
         asked_review: Whether the last list asked for was the list of review batches.
         review: The steps of V1, which arrange the review batches, once a step needs them.
         dropped: Nadia's connection, once a step drops it (E6).
-        needs_store: Whether the enforcement point refused her last request for the batches,
-            because the cloud store does not answer.
+        needs_store: Whether PACHA refused her last request or take, because the cloud store does
+            not answer.
     """
 
     offers: OfferScene
@@ -186,7 +182,7 @@ class OfferSteps:  # pylint: disable=too-many-instance-attributes  # One scenari
             (rf"the media of batch {_CODE} need (?P<gb>[\d.]+) GB", self._media_size),
             (r"Nadia's computer has (?P<gb>[\d.]+) GB free", self._free),
             (r"Nadia's internet connection is down", self._connection_down),
-            (r"Nadia's connection is back", _unsent),
+            (r"Nadia's connection is back", self._connection_back),
             (rf"batch {_CODE} has (?:one|a) place left", self._one_place),
         ]
         return _dispatch(table, step)
@@ -329,6 +325,10 @@ class OfferSteps:  # pylint: disable=too-many-instance-attributes  # One scenari
         self.dropped = StoreConnection(self._world.folder, self._world.people)
         self.dropped.drop()
 
+    def _connection_back(self, _: re.Match[str]) -> None:
+        assert self.dropped is not None, "her connection was down"
+        self.dropped.restore()
+
     def _one_place(self, found: re.Match[str]) -> None:
         offer = self.batches[found["code"]] = self.offers.batch()
         self._world.limits.allowed[offer.batch] = 1
@@ -364,6 +364,13 @@ class OfferSteps:  # pylint: disable=too-many-instance-attributes  # One scenari
             (rf"Nadia and Kurt, annotators, take {_CODE} .*", self._same_second),
             (r"Nadia's take reaches the cloud store first", self._nadia_first),
             (rf"Kurt asks again for the batches he can take and takes {_CODE}", self._kurt_again),
+            (
+                (
+                    rf"Nadia's connection drops just as she takes {_CODE},"
+                    r" before her take leaves her computer"
+                ),
+                self._take_that_never_left,
+            ),
             (r"Nadia's connection drops two seconds later, .*", _nothing),
             (r"the connection returns ten minutes later and PACHA reads the cloud store", _nothing),
             (r"the cloud store shows that (?P<state>.+)", self._store_shows),
@@ -411,6 +418,19 @@ class OfferSteps:  # pylint: disable=too-many-instance-attributes  # One scenari
             # Her record reaches the cloud store at once, except in E9, where her connection drops
             # before PACHA reads the store again (UC-01 main.4, E9).
             world.arrive(self.taken)
+
+    def _take_that_never_left(self, found: re.Match[str]) -> None:
+        nadia, batch = self.person("Nadia"), self.batches[found["code"]].batch
+        assert self.dropped is not None, "her connection was down before"
+        # PACHA does not know yet that the connection dropped, so her take passes the check that
+        # refused her list, and only its send finds that the store does not answer.
+        assert not self.dropped.refuses("take_batch", nadia)
+        self.frozen = self.snapshot()
+        self.needs_store = send_without_connection(
+            self._world, "take_batch", lambda: self._world.service.take_batch(nadia, batch)
+        )
+        # A take that left a row behind would refuse her the list of batches (UC-01 E1).
+        self._list(nadia, BatchFilter.ALL)
 
     def _landed(self) -> set[object]:
         return {item.record.identifier for item in self._world.history.arrivals.values()}
@@ -733,7 +753,7 @@ class OfferSteps:  # pylint: disable=too-many-instance-attributes  # One scenari
         digest = hashlib.sha256()
         for statement in _DIGESTED:
             digest.update(repr(sorted(world.rows(statement))).encode())
-        digest.update(f"{len(world.outbox.appended)}:{len(world.history.arrivals)}".encode())
+        digest.update(f"{world.outbox.real.size()}:{len(world.history.arrivals)}".encode())
         return digest.digest()
 
     def _mine_digest(self) -> bytes:
@@ -769,7 +789,3 @@ def _dispatch(table: list[tuple[str, Handler]], step: Step) -> bool:
 
 def _nothing(_: re.Match[str]) -> None:
     """Arrange nothing: the rows already show what the step says."""
-
-
-def _unsent(_: re.Match[str]) -> None:
-    pytest.skip(_UNSENT_WAIT)

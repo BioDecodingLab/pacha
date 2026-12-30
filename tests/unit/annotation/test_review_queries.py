@@ -77,6 +77,20 @@ def test_the_next_field_is_the_least_certain_with_its_reason_and_who_flagged_it(
     assert shown.fields[0].animal == scene.track
 
 
+def test_a_review_batch_shows_no_field_before_the_take_arrives(queue: ReviewQueue) -> None:
+    # The assignment shows only once the take counts (UC-01 main.4, E9.1).
+    service, taker = queue.world.service, queue.scene.another_expert()
+    service.take_batch(taker, queue.scene.offer.batch)
+
+    while_the_take_waits = service.get_next_doubtful_field(taker, None, local_media_only=False)
+    queue.land()
+    once_it_arrived = service.get_next_doubtful_field(taker, None, local_media_only=False)
+
+    assert while_the_take_waits is None
+    assert once_it_arrived is not None
+    assert once_it_arrived.batch == queue.scene.offer.batch
+
+
 def test_a_field_whose_only_answer_of_hers_was_discarded_is_left_for_her_again(
     queue: ReviewQueue,
 ) -> None:

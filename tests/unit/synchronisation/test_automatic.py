@@ -137,6 +137,19 @@ def test_an_urgent_act_runs_one_exchange_of_its_records(parts: _Parts) -> None:
     ]
 
 
+def test_the_send_of_an_act_that_needs_the_store_covers_an_urgent_act(parts: _Parts) -> None:
+    # An act may be urgent and need the store too, and one exchange sends all that waits (D-583).
+    parts.urgent.saved([sample_record(record_type="Cancellation")])
+
+    ran = parts.exchanges.send_now()
+
+    assert ran is True
+    assert parts.exchanges.urgent_owed is False
+    assert parts.service.runs == [
+        (PERSON, SynchronisationTrigger.URGENT_ACT, SynchronisationScope.RECORDS_ONLY)
+    ]
+
+
 def test_no_urgent_act_runs_no_exchange(parts: _Parts) -> None:
     parts.urgent.saved([sample_record(record_type="Answer")])
 
@@ -163,6 +176,18 @@ def test_the_closing_exchange_carries_the_records_only(parts: _Parts) -> None:
     assert ran is True
     assert parts.service.runs == [
         (PERSON, SynchronisationTrigger.CLOSING, SynchronisationScope.RECORDS_ONLY)
+    ]
+
+
+def test_the_exchange_at_opening_sends_what_waits_and_no_media(parts: _Parts) -> None:
+    # A power cut stopped the last exchange, so the connection counts as returned (UC-10 V1).
+    parts.member.last = ExchangeOutcome.STOPPED
+
+    ran = parts.exchanges.at_opening()
+
+    assert ran is True
+    assert parts.service.runs == [
+        (PERSON, SynchronisationTrigger.CONNECTION_RETURNED, SynchronisationScope.RECORDS_ONLY)
     ]
 
 
