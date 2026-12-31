@@ -10,11 +10,12 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 from pacha.annotation.calibration_records import CalibrationReads
+from pacha.annotation.defaults import FieldRole
 from pacha.annotation.domain import CalibrationValues
 from pacha.annotation.rule_records import RuleReads
 from pacha.shared_kernel.dtos import CalibrationPreview
 from pacha.shared_kernel.files import to_column
-from pacha.shared_kernel.identifiers import CalibrationId
+from pacha.shared_kernel.identifiers import CalibrationId, SequenceId
 from pacha.shared_kernel.records import Record
 from tests.contracts.operations.contract import Call, Clause
 from tests.support.calibration_contract import (
@@ -151,6 +152,11 @@ class AcceptCalibrationBinding(_Binding):
         preview = scene.preview()
         if clause.identifier == "X1":
             scene.rules.change(1)
+            # The new version leaves the scene's species Open, so its sex is Open too (D-865).
+            # P3 asks for a confirmed field, which a sequence of its own gives.
+            scene.confirm(
+                SequenceId(uuid.uuid4()), scene.rules.field(FieldRole.SEX), scene.other_sex
+            )
         elif clause.identifier == "X2":
             scene.answer_after(preview)
         elif clause.identifier == "X3":

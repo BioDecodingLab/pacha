@@ -35,6 +35,8 @@ from typing import Final
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from pacha.annotation.consensus.corrections import holds_expert_role
+from pacha.annotation.consensus.experts import ExpertsInForce
 from pacha.annotation.domain import BoundingBox, FieldOfASequence, Track
 from pacha.annotation.escalation_records import settle_escalations_of_field
 from pacha.annotation.ports import RolesOnArrival
@@ -118,7 +120,7 @@ class _TrackBody(_Keys):
 class _BoxBody(_Keys):
     track: TrackId
     observation: ObservationId
-    assignment: AssignmentId
+    assignment: AssignmentId | None
     medium: MediaId
     box: tuple[float, float, float, float]
     kind: BoxKind
@@ -276,13 +278,16 @@ class FieldOfASequenceHandler:
 class BoundingBoxHandler:
     """Derives a placed or moved box, and judges it once its record arrives (D-370)."""
 
-    def __init__(self, own: OwnFile) -> None:
+    def __init__(self, own: OwnFile, experts: ExpertsInForce | None = None) -> None:
         """Keep the module's own file, which the subscriber's transaction has open.
 
         Args:
             own: The module's own file.
+            experts: Tells whether the author of a correction's box was an active expert at its
+                arrival (UC-18 E6), or None where no reader is wired.
         """
         self._own = own
+        self._experts = experts
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
         """Keep the box's version, and undo it at an arrival that does not count.
@@ -325,12 +330,22 @@ class BoundingBoxHandler:
         # The arrival ends the hiding on the author's computer, so every computer keeps the
         # same rows, and the move's own verdict decides which version stays.
         connection.execute("DELETE FROM removal_record WHERE id = ?", (version,))
-        if _counts(self._own, record, str(body.assignment)):
+        if self._box_counts(record, body.assignment, arrival):
             if superseded is not None:
                 connection.execute("DELETE FROM bounding_box WHERE id = ?", (superseded,))
             return
         # The record stays in the history, and its own version leaves the module's file.
         connection.execute("DELETE FROM bounding_box WHERE id = ?", (version,))
+
+    def _box_counts(
+        self, record: Record, assignment: AssignmentId | None, arrival: ArrivalKey
+    ) -> bool:
+        # A correction's box names no assignment, so its author's role decides (UC-18 E6).
+        if assignment is None:
+            return record.verdict is not Verdict.NOT_COUNTED and holds_expert_role(
+                self._experts, record.author, arrival
+            )
+        return _counts(self._own, record, str(assignment))
 
 
 def handle_work_removal(own: OwnFile, record: Record, arrival: ArrivalKey | None) -> bool:

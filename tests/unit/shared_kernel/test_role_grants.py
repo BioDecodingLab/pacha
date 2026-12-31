@@ -1,4 +1,4 @@
-"""Unit and property tests of ``role_grant_at``, the rule of a role grant (D-278, D-370).
+"""Unit and property tests of the two rules of a role grant (D-278, D-370, CE-7).
 
 A grant holds from its first instant to its last, both included, and no longer from the instant
 of its removal. The boundary tests step one microsecond, the smallest step of an instant.
@@ -7,11 +7,12 @@ of its removal. The boundary tests step one microsecond, the smallest step of an
 import datetime as dt
 from typing import Final
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
 from pacha.shared_kernel.enumerations import RoleGrantState
-from pacha.shared_kernel.role_grants import RoleGrantAt, role_grant_at
+from pacha.shared_kernel.role_grants import RoleGrantAt, role_grant_at, role_was_given
 from pacha.shared_kernel.values import Interval
 
 ONE_MICROSECOND: Final = dt.timedelta(microseconds=1)
@@ -131,3 +132,19 @@ def test_a_grant_s_state_follows_its_removal_first_and_its_end_date_second(
         withdrawn,
         expired,
     )
+
+
+@pytest.mark.parametrize(
+    ("removed", "by", "expected"),
+    [
+        pytest.param(None, FIRST - ONE_MICROSECOND, False, id="before its first instant"),
+        pytest.param(None, FIRST, True, id="at its first instant"),
+        pytest.param(REMOVAL, LAST, True, id="after its removal"),
+        pytest.param(FIRST, LAST, True, id="removed at its first instant"),
+        pytest.param(FIRST - ONE_MICROSECOND, LAST, False, id="removed before its first instant"),
+    ],
+)
+def test_a_grant_gave_its_role_once_it_began_before_any_removal(
+    removed: dt.datetime | None, by: dt.datetime, *, expected: bool
+) -> None:
+    assert role_was_given(FIRST, removed, by) is expected

@@ -12,10 +12,9 @@ from dataclasses import dataclass
 from typing import Self
 
 from pacha.annotation.domain import Escalation
-from pacha.shared_kernel.dtos import Answer, BoxSummary, TrackEdit
+from pacha.shared_kernel.dtos import Answer, TrackEdit
 from pacha.shared_kernel.enumerations import (
     AnswerKind,
-    BoxOrigin,
     FieldReaders,
     Role,
     TaxonRank,
@@ -37,6 +36,7 @@ from pacha.shared_kernel.records import Record, new_record_id
 from tests.support.annotation import KEY, PartitionWorld
 from tests.support.answers import insert_row, write_value_list
 from tests.support.consensus import land_waiting
+from tests.support.drawn_boxes import placed_box
 from tests.support.take import Offer, Scene
 
 
@@ -334,17 +334,7 @@ class ReviewScene:  # pylint: disable=too-many-instance-attributes  # One scene 
         return TrackEdit(
             track=track or self.track,
             kind=kind,
-            boxes=tuple(
-                BoxSummary(
-                    media=medium,
-                    bbox_x=0.2,
-                    bbox_y=0.3,
-                    bbox_width=0.4,
-                    bbox_height=0.5,
-                    origin=BoxOrigin.PLACED_BY_PERSON,
-                )
-                for medium in media or self.media
-            ),
+            boxes=tuple(placed_box(medium) for medium in media or self.media),
         )
 
     def rows_of_answers(self) -> list[tuple[object, ...]]:

@@ -14,8 +14,9 @@ from dataclasses import dataclass
 from typing import Final
 
 from pacha.annotation import domain
+from pacha.annotation.consensus.named_species import NAMES_ANOTHER_SPECIES
 from pacha.annotation.individual_reads import HELD_BY_MERGES
-from pacha.shared_kernel.enumerations import FieldKind, FieldState, Flank, IndividualState
+from pacha.shared_kernel.enumerations import Flank, IndividualState
 from pacha.shared_kernel.identifiers import (
     CharacteristicId,
     IndividualId,
@@ -25,18 +26,12 @@ from pacha.shared_kernel.identifiers import (
     SpeciesId,
 )
 
-# Whether an animal whose answers named the individual is now Final on another species, which is
-# what an expert's correction of the species leaves behind (UC-49 main-delete.1, D-286).
+# Whether an answer named the individual on an animal that then left its species, which is what an
+# expert's correction of the species leaves behind (UC-49 main-delete.1, D-286, D-865).
 _SPECIES_CORRECTED: Final = (
     HELD_BY_MERGES  # noqa: S608  # nosec B608  # The joined parts are module constants.
     + " SELECT EXISTS (SELECT 1 FROM observation o"
-    " JOIN field_of_a_sequence f ON f.id = o.field_of_a_sequence"
-    " JOIN field_of_a_sequence s ON s.track = f.track"
-    " JOIN observation_field k ON k.id = s.field AND k.kind = ?"
-    " WHERE o.named_individual IN (SELECT id FROM held) AND s.state = ?"
-    " AND NOT EXISTS (SELECT 1 FROM field_of_a_sequence_final_values v"
-    " JOIN individual i ON i.species = v.field_value"
-    " WHERE v.field_of_a_sequence = s.id AND i.id = ?))"
+    " WHERE o.named_individual IN (SELECT id FROM held) AND " + NAMES_ANOTHER_SPECIES + ")"
 )
 _LISTED: Final = (
     "SELECT id FROM individual WHERE species = ? AND state = ? AND code IS NOT NULL"
@@ -240,7 +235,10 @@ class CatalogueReads:
         ]
 
     def species_corrected(self, individual: IndividualId) -> bool:
-        """Tell whether an animal that answers named it on is now Final on another species.
+        """Tell whether an animal that answers named it on has left its species.
+
+        The animal left it once it is Final on another species, or once an expert corrected the
+        species, even while the species stays Open (UC-18 V4, D-865).
 
         Args:
             individual: The individual.
@@ -248,10 +246,7 @@ class CatalogueReads:
         Returns:
             True when a correction of the species left such an animal.
         """
-        (found,) = self._connection.execute(
-            _SPECIES_CORRECTED,
-            (str(individual), FieldKind.SPECIES.value, FieldState.FINAL.value, str(individual)),
-        ).fetchone()
+        (found,) = self._connection.execute(_SPECIES_CORRECTED, (str(individual),)).fetchone()
         return bool(found)
 
     def merges_in_force(self, individual: IndividualId) -> list[MergeInForce]:

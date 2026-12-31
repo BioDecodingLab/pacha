@@ -179,7 +179,7 @@ from pacha.shared_kernel.records import (
     card_named,
     decode_record,
 )
-from pacha.shared_kernel.role_grants import role_grant_at
+from pacha.shared_kernel.role_grants import role_grant_at, role_was_given
 from pacha.shared_kernel.sequence_states import sequence_state
 from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.setting_chains import Change, SettingKind, standing_changes
@@ -5251,13 +5251,13 @@ class RefusedActView(ReadOnlyView):
 
 
 # The grants of one role in an organisation whose records arrived and count before a key, each
-# with whether a removal's record did too. The exchange keeps every arrived record in the module's
-# file, with its arrival, before any module handles it (D-1091). A removal names the grant's record
-# as the one it supersedes and carries its instant (D-265). A deletion takes the person's row away
-# and leaves her records and grants (D-228), so the records alone say who belongs to the
-# organisation: a deleted person counts until the record of her removal arrived.
-_ROLE_ON_ARRIVAL: Final = (
-    'SELECT g."person", g."validity", g."removed_at", EXISTS (SELECT 1 FROM "record" x'
+# with the arrival of its removal's record when that came before the key too. The exchange keeps
+# every arrived record in the module's file, with its arrival, before any module handles it
+# (D-1091). A removal names the grant's record as the one it supersedes and carries its instant
+# (D-265). A deletion takes the person's row away and leaves her records and grants (D-228), so the
+# records alone say who belonged to the organisation.
+_GRANTS_BY_ARRIVAL: Final = (
+    'SELECT g."person", g."validity", g."removed_at", (SELECT min(x."arrived_at") FROM "record" x'
     ' WHERE x."superseded_record" = g."id" AND x."verdict" = ?'
     """ AND json_extract(x."body", '$.removed_at') IS NOT NULL"""
     ' AND (x."arrived_at", x."id") <= (?, ?)) FROM "role_grant" g'
@@ -5266,10 +5266,14 @@ _ROLE_ON_ARRIVAL: Final = (
     """ AND g."person" IN (SELECT json_extract(p."body", '$.person') FROM "record" p"""
     """ WHERE p."type" = 'Person' AND json_extract(p."body", '$.organisation') = ?"""
     ' AND p."verdict" = ? AND (p."arrived_at", p."id") <= (?, ?))'
+)
+# A deleted person holds her roles until the record of her removal arrived.
+_NOT_REMOVED_BY_THEN: Final = (
     """ AND g."person" NOT IN (SELECT json_extract(d."body", '$.person') FROM "record" d"""
     """ WHERE d."type" = 'PersonRemoval' AND d."verdict" = ?"""
     ' AND (d."arrived_at", d."id") <= (?, ?))'
 )
+_ROLE_ON_ARRIVAL: Final = _GRANTS_BY_ARRIVAL + _NOT_REMOVED_BY_THEN
 # Every counted record of a person names the one organisation that she belongs to (D-776).
 _ORGANISATION_ON_RECORD: Final = (
     """SELECT json_extract("body", '$.organisation') FROM "record" WHERE "type" = 'Person'"""
@@ -5568,6 +5572,46 @@ class PeopleView(ReadOnlyView):
                 _instant_of(removed_at) if removal_arrived and removed_at is not None else None,
                 arrival.stamp,
             ).in_force
+        )
+
+    def with_role_on_arrival_or_before(
+        self, organisation: OrganisationId, role: Role, arrival: ArrivalKey
+    ) -> frozenset[PersonId]:
+        """Read the people of an organisation who held a role when a record arrived, or earlier.
+
+        A coordinator may count an act that arrived after its author's role or access had ended,
+        and never the act of a person whose roles never allowed it (CE-7, UC-10 E23). This reading
+        tells the two authors apart. The end of a grant, its removal and the deletion of the
+        person therefore take nobody away. A grant whose removal arrived before its first instant
+        never gave the role.
+
+        Args:
+            organisation: The organisation.
+            role: The role, such as expert.
+            arrival: The record's arrival key, such as a correction's (D-1091).
+
+        Returns:
+            The people whose grant of the role counted at the arrival or at some instant before.
+        """
+        counted_before = (to_column(Verdict.COUNTS), to_column(arrival.stamp), str(arrival.record))
+        rows = self._owner_file.rows(
+            _GRANTS_BY_ARRIVAL,
+            (
+                *counted_before,
+                role.value,
+                *counted_before,
+                to_column(organisation),
+                *counted_before,
+            ),
+        )
+        return frozenset(
+            PersonId(UUID(str(person)))
+            for person, validity, _, removal_arrived in rows
+            if role_was_given(
+                _instants_of(str(validity)).start,
+                None if removal_arrived is None else _instant_of(removal_arrived),
+                arrival.stamp,
+            )
         )
 
     def inactive_on_arrival(self, arrival: ArrivalKey) -> frozenset[PersonId]:

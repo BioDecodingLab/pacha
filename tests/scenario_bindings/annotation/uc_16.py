@@ -1,8 +1,7 @@
 """The scenario binding of UC-16, Review sequence, for the flows whose steps it can perform.
 
-The flows main, V1 to V9, V11 to V14 and E1 to E9 run now; E8 runs up to its last step, which waits
-for Media. V10 runs up to a step that uc_16_counts.py does not perform yet and reports pending
-there. E10 reports pending with its reason from ``_WAITING``.
+The flows main, V1 to V14 and E1 to E9 run now; E8 runs up to its last step, which waits for Media.
+E10 reports pending with its reason from ``_WAITING``.
 Each flow builds an expert's review batch with the queue entries of
 tests/support/review_queries.py and performs its steps through the service.
 Every other flow reports pending with its reason from ``_WAITING``, and the task that binds a

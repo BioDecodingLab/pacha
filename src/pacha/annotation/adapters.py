@@ -597,6 +597,35 @@ class ExpertsInForceView:
             experts=on_hand.experts - inactive, specialists=on_hand.specialists - inactive
         )
 
+    def was_expert_at_or_before(self, person: PersonId, arrival: ArrivalKey) -> bool:
+        """Tell whether a person held the expert role when a record arrived, or at any time before.
+
+        Args:
+            person: The person, whose organisation her records name even after her deletion.
+            arrival: The record's arrival key (D-1091).
+
+        Returns:
+            True when a grant of the expert role had counted by then, even if it ended since.
+        """
+        organisation = self._people.organisation_on_record(person)
+        return organisation is not None and person in self._people.with_role_on_arrival_or_before(
+            organisation, Role.EXPERT, arrival
+        )
+
+    def coordinators_at(
+        self, organisation: OrganisationId, arrival: ArrivalKey
+    ) -> frozenset[PersonId]:
+        """Give the organisation's coordinators when a record arrived.
+
+        Args:
+            organisation: The organisation.
+            arrival: The record's arrival key (D-1091).
+
+        Returns:
+            The people whose coordinator grants the view counts then.
+        """
+        return self._people.with_role_on_arrival(organisation, Role.COORDINATOR, arrival)
+
 
 class ConsultViews:
     """Serves ``ConsultReads``: what Consult sequences reads of the data that other modules own.

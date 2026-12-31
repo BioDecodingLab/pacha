@@ -25,7 +25,7 @@ from pacha.shared_kernel.errors import InvalidInputError, UnknownIdentifierError
 from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import MediaId, TrackId
 from tests.support.annotation import PartitionWorld
-from tests.support.consensus import land_waiting
+from tests.support.consensus import land_waiting, queue_as_disagreeing
 from tests.support.review_answers import ReviewScene
 
 
@@ -145,6 +145,16 @@ def test_an_answer_of_hers_that_is_not_locked_does_not_lock_her(scene: ReviewSce
     assert len(scene.rows_of_answers()) == 2
 
 
+def test_the_lock_leaves_a_field_open_to_her_while_her_review_batch_asks_it(
+    scene: ReviewScene,
+) -> None:
+    scene.scene.seed_answer(scene.expert, scene.sequence, scene.observation_field)
+
+    lock = scene.world.service.get_answer_lock(scene.expert, scene.field)
+
+    assert not lock.locked
+
+
 def test_an_answer_that_a_coordinator_discarded_locks_nobody(scene: ReviewScene) -> None:
     earlier = scene.scene.seed_answer(scene.expert, scene.sequence, scene.observation_field)
     with scene.world.own.transaction() as connection:
@@ -199,14 +209,15 @@ def test_her_answer_goes_through_the_assignment_that_was_issued_first_whatever_t
     assert row[3] == str(escalation)
 
 
-def test_a_field_that_no_assignment_holds_waits_for_the_task_of_the_correction(
+def test_an_unheld_field_that_is_neither_final_nor_waiting_takes_no_answer(
     scene: ReviewScene,
 ) -> None:
     other_batch_field = scene.fields[1]
     with scene.world.own.transaction() as connection:
         connection.execute("UPDATE held_field SET held = 0")
+        connection.execute("UPDATE review_queue_entry SET waiting = 0")
 
-    with pytest.raises(NotImplementedError):
+    with pytest.raises(InvalidInputError):
         scene.world.service.record_answer(scene.expert, other_batch_field, scene.value_answer())
 
     assert not scene.rows_of_answers()
@@ -214,11 +225,13 @@ def test_a_field_that_no_assignment_holds_waits_for_the_task_of_the_correction(
 
 def test_a_review_batch_takes_no_answer_before_the_take_arrives(scene: ReviewScene) -> None:
     # PACHA may take back a take that waits, and her answer would then never count (UC-01 E9).
+    # The field waits in the review queue, so an expert with no take of it could correct it (I-19).
+    queue_as_disagreeing(scene.world, [scene.field])
     taker = scene.another_expert()
     scene.world.service.take_batch(taker, scene.offer.batch)
     before = _acts(scene)
 
-    with pytest.raises(NotImplementedError):
+    with pytest.raises(InvalidInputError):
         scene.world.service.record_answer(taker, scene.field, scene.value_answer())
     saved_while_the_take_waits = _acts(scene) - before
     land_waiting(scene.world)

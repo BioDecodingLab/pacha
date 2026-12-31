@@ -396,6 +396,8 @@ class FieldShape:  # pylint: disable=too-many-instance-attributes  # One per fac
         species: The species list, by which a species field of one value per answer votes at
             every rank (D-293), or None for a field that votes on its values alone.
         accepted_ranks: The accepted rank of each species group in the rule in force (D-294).
+        names_sensitive_animal: Whether an answer on the species of the field's animal names a
+            sensitive species, which the count, the sex and the life stage read (D-727, D-948).
     """
 
     kind: FieldKind
@@ -407,11 +409,14 @@ class FieldShape:  # pylint: disable=too-many-instance-attributes  # One per fac
     animal_species: frozenset[FieldValueId] = frozenset()
     species: SpeciesList | None = None
     accepted_ranks: AcceptedRanks = NO_ACCEPTED_RANKS
+    names_sensitive_animal: bool = False
 
     @property
     def animal_is_sensitive(self) -> bool:
-        """Whether the field names the individual of an animal of a sensitive species."""
-        return not self.animal_species.isdisjoint(self.sensitive_values)
+        """Whether the field describes an animal of a sensitive species (D-727)."""
+        return self.names_sensitive_animal or not self.animal_species.isdisjoint(
+            self.sensitive_values
+        )
 
 
 @dataclass(frozen=True)

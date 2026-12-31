@@ -31,6 +31,8 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
 
 from pacha.annotation.arrival_roles import RolesHeld
 from pacha.annotation.batch_records import mark_completed
+from pacha.annotation.consensus.corrections import holds_expert_role
+from pacha.annotation.consensus.experts import ExpertsInForce
 from pacha.annotation.domain import Answer, BehaviourSpan, Message, NotPublicMark
 from pacha.annotation.escalation_records import settle_escalation_of_answer
 from pacha.annotation.ports import RolesOnArrival
@@ -125,7 +127,7 @@ class _AnswerBody(_Body):
 
     sequence: SequenceId
     field_of_a_sequence: FieldOfASequenceId
-    assignment: AssignmentId
+    assignment: AssignmentId | None
     classified_by: PersonId
     classification_timestamp: AwareDatetime
     answer_kind: AnswerKind
@@ -220,7 +222,10 @@ class _Judgement:
     """Whether an answer counts at its arrival, and the reason that its row keeps when it does not.
 
     An answer that its author had no right to give at all keeps no reason, as one that the arrival
-    check refused, so it never joins the late acts that a coordinator may still count (CE-7).
+    check refused, so it never joins the late acts that a coordinator may still count (CE-7). A
+    correction by an expert whose role or access had ended at its arrival keeps one, whatever the
+    arrival check said, since a coordinator may count it (UC-18 E6). A correction by a person who
+    had never been an expert by then keeps none, so nobody can count it (UC-10 E23).
     """
 
     counts: bool
@@ -235,8 +240,11 @@ class AnswerHandler:
     neither handed back, reassigned nor cancelled and its batch is not cancelled, and when she
     held a role that the assignment needs (UC-02 E4.1, UC-10 E9, D-370). An answer weighs by the
     kind of its assignment, so an annotator's answer in a review assignment would otherwise weigh
-    as an expert's (D-914, D-1114). A record that the arrival check refuses stays in the history,
-    not counted (D-370). The judgement happens once, at the first handing with an arrival, so a
+    as an expert's (D-914, D-1114). An expert's correction names no assignment. It counts when she
+    was an active expert at its arrival and had not answered the field before (UC-18 E5, E6). A
+    record that the arrival check refuses stays in the history, not counted (D-370). An answer in
+    another person's name writes no row at all, so it neither counts nor locks the person whom it
+    names (UC-10 E23). The judgement happens once, at the first handing with an arrival, so a
     later closing of the assignment or a later loss of the role changes no earlier verdict. A
     later version of an answer writes no row of the answer and only marks it, and only the
     answer's author may mark it: its time as estimated (UC-02 E12.2) or the moment she opened the
@@ -249,22 +257,27 @@ class AnswerHandler:
         self,
         own: OwnFile,
         coordinators: CoordinatorsInForce | None = None,
+        experts: ExpertsInForce | None = None,
         *,
         people: RolesOnArrival | None = None,
     ) -> None:
-        """Keep the module's own file and the two readers of the roles.
+        """Keep the module's own file and the three readers of the roles.
 
         Args:
             own: The module's own file, which the subscriber's transaction has open.
             coordinators: Tells whether the author of a blanking was a coordinator at its arrival.
                 None says that no reader is wired, and then no blanking counts, since nothing
                 shows its author's right (UC-43 E8, QA-5).
+            experts: Tells whether the author of a correction was an active expert at its
+                arrival, and whether she ever was an expert before it (UC-18 E6). None says that
+                no reader is wired, and then the record's own verdict decides.
             people: Reads who held a role when a record arrived, which tells whether the author held
                 the role that her assignment needs (UC-10 E9) and whether she may still answer a
                 restricted field (UC-02 E15). None judges neither.
         """
         self._connection = own.connection
         self._coordinators = coordinators
+        self._experts = experts
         self._people = people
         self._roles = RolesHeld(people)
 
@@ -288,7 +301,11 @@ class AnswerHandler:
             self._keep_blanking(record, arrival)
             return
         body = _read(_AnswerBody, record)
-        if body is None:
+        # Nobody answers in another person's name, in a first record or in a later version (D-241).
+        # The arrival check refuses such a record first, and this second guard keeps no row of it,
+        # since the row would lock the person whom it names out of a field that she never answered
+        # (UC-10 E23, UC-18 E5, D-1114).
+        if body is None or body.classified_by != record.author:
             return
         if record.superseded_record is not None:
             self._apply_version(record, body, arrival)
@@ -327,7 +344,43 @@ class AnswerHandler:
         # Her counted answer to the last field that her escalation holds closes the escalation as
         # Complete (UC-19 E8.2). The escalation derives its state from the answers that count, and
         # the rows of this one are written by now, so an answer that does not count moves nothing.
-        settle_escalation_of_answer(self._connection, str(to_column(body.assignment)))
+        if body.assignment is not None:
+            settle_escalation_of_answer(self._connection, str(to_column(body.assignment)))
+
+    def _judge_correction(
+        self, record: Record, body: _AnswerBody, arrival: ArrivalKey
+    ) -> _Judgement:
+        # A correction comes through no assignment, so its author's role decides instead of an
+        # assignment's state. The role comes before the verdict, because a coordinator may count
+        # the correction of an expert whose role or access ended first (I-19, UC-18 E6, D-370).
+        if self._experts is not None and not holds_expert_role(
+            self._experts, record.author, arrival
+        ):
+            # A person who had never been an expert had no right to correct the field. Nobody may
+            # ever count such an act, so the row keeps no reason (CE-7, UC-10 E23, D-1114).
+            if not self._experts.was_expert_at_or_before(record.author, arrival):
+                return _Judgement(counts=False)
+            return _Judgement(counts=False, reason=NotCountedReason.ROLE_OR_ACCESS_ENDED)
+        # The arrival check also refuses a record signed with an active expert's revoked key,
+        # which nobody may ever count (UC-10 E18.1). The verdict does not say why, so the row
+        # keeps no reason (D-1114).
+        if record.verdict is Verdict.NOT_COUNTED:
+            return _Judgement(counts=False)
+        # A person answers a field once, so her earlier answer on it bars a correction (UC-18 E5,
+        # D-338). The opening of a reply closes the answers that she gave on the sequence, and it
+        # bars no correction of a field that she never answered (D-717).
+        if self._answered_before(body):
+            return _Judgement(counts=False, reason=NotCountedReason.GIVEN_AFTER_HER_ANSWERS_CLOSED)
+        return _Judgement(counts=True)
+
+    def _answered_before(self, body: _AnswerBody) -> bool:
+        # An answer counts only from its arrival, so the correction's own row never bars it.
+        row = self._connection.execute(
+            "SELECT 1 FROM observation o JOIN answer a ON a.id = o.id"
+            " WHERE o.field_of_a_sequence = ? AND a.classified_by = ? AND a.counted = 1 LIMIT 1",
+            (to_column(body.field_of_a_sequence), to_column(body.classified_by)),
+        ).fetchone()
+        return row is not None
 
     def _has_row(self, field: FieldOfASequenceId) -> bool:
         row = self._connection.execute(
@@ -390,10 +443,7 @@ class AnswerHandler:
         # decide who wrote the answer, and a version from another person changes none of the
         # rows in any arrival order (D-1091, C52 of D-1079). What a version adds is a mark on the
         # answer, which waits beside its author and its verdict until the first record shows
-        # whose answer it is. A version that names another person than its own author
-        # contradicts itself and counts for nothing.
-        if body.classified_by != record.author:
-            return
+        # whose answer it is.
         if body.time_estimated:
             self._mark_time(record)
         if body.reply_opened_at is not None:
@@ -563,6 +613,8 @@ class AnswerHandler:
         )
 
     def _judge(self, record: Record, body: _AnswerBody, arrival: ArrivalKey) -> _Judgement:
+        if body.assignment is None:
+            return self._judge_correction(record, body, arrival)
         if record.verdict is Verdict.NOT_COUNTED:
             # The verdict carries no reason, so the row keeps none (NotCountedReason).
             return _Judgement(counts=False)
@@ -576,7 +628,7 @@ class AnswerHandler:
             # A take that lost on arrival has no rows, so its answers count for no assignment.
             return _Judgement(counts=False, reason=NotCountedReason.ASSIGNMENT_CLOSED)
         holder, kind, state, batch_state = row
-        if {str(record.author), str(body.classified_by)} != {str(holder)}:
+        if str(record.author) != str(holder):
             return _Judgement(counts=False)
         reason = None
         # An escalation has no batch, so only its own state decides (UC-16 V13, UC-19 E5).

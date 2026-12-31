@@ -68,6 +68,7 @@ def _holders(
         flaggers=her if final_flagger else none,
         final_flaggers=her if final_flagger else none,
         locked_by=her if named == "lock" else none,
+        closed_answerers=none,
         readers=readers,
         review_holds=() if held is None else (held,),
     )

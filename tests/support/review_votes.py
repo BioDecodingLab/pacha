@@ -315,17 +315,17 @@ def seed_vote(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One ans
     """
     field = str(row)
     answer = str(uuid.uuid4() if identifier is None else identifier)
-    with world.own.transaction() as connection:
-        found = connection.execute(
-            "SELECT sequence FROM field_of_a_sequence WHERE id = ?", (field,)
-        ).fetchone()
-        connection.execute(
+    ((sequence,),) = world.rows("SELECT sequence FROM field_of_a_sequence WHERE id = ?", field)
+    # A record that arrives not counted makes the module replay its file, which writes these rows
+    # again.
+    with world.by_hand() as rows:
+        rows.execute(
             "INSERT INTO observation (id, classification_method, classification_timestamp,"
             " arrived_at, number_value, sequence, field_of_a_sequence, named_individual)"
             " VALUES (?, 'human', ?, ?, NULL, ?, ?, NULL)",
-            (answer, START.isoformat(), to_column(stamp_at(0)), str(found[0]), field),
+            (answer, START.isoformat(), to_column(stamp_at(0)), str(sequence), field),
         )
-        connection.execute(
+        rows.execute(
             "INSERT INTO answer (id, answer_kind, flagged, comment, time_taken, time_estimated,"
             " author_role, not_counted_reason, counted_later_at, counted, accepted_proposal,"
             " reply_opened_at, locked, not_blind, blanked, state, classified_by, picked_views,"
@@ -334,12 +334,12 @@ def seed_vote(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One ans
             (answer, kind.value, int(flagged), comment, role.value, str(person)),
         )
         if value is not None:
-            connection.execute(
+            rows.execute(
                 "INSERT INTO observation_values (observation, field_value) VALUES (?, ?)",
                 (answer, str(value)),
             )
         if doubt is not None:
-            connection.execute(
+            rows.execute(
                 "INSERT INTO message (id, text, written_at, author_role, instant, erased,"
                 " sequence, author, addressed_to, points_to, replies_to, flagged_answer,"
                 " escalation, field_of_a_sequence, counted) VALUES (?, ?, ?, ?, NULL, 0, ?, ?,"
@@ -349,10 +349,25 @@ def seed_vote(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One ans
                     doubt,
                     START.isoformat(),
                     role.value,
-                    str(found[0]),
+                    str(sequence),
                     str(person),
                     answer,
                     field,
                 ),
             )
     return answer
+
+
+def keep_from_annotators(world: PartitionWorld, row: FieldOfASequenceId) -> None:
+    """Restrict a field to the coordinators, the experts and the specialists, by hand.
+
+    Args:
+        world: The world whose file holds the field.
+        row: A row of the field to restrict.
+    """
+    with world.own.transaction() as connection:
+        connection.execute(
+            "UPDATE observation_field SET readers = ? WHERE id ="
+            " (SELECT field FROM field_of_a_sequence WHERE id = ?)",
+            (FieldReaders.COORDINATORS_EXPERTS_AND_SPECIALISTS.value, str(row)),
+        )

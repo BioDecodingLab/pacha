@@ -98,7 +98,8 @@ class Case:
             Final (UC-06 V5).
         hold: The field waits for an expert's answer before it may become Final.
         strict: A species field where a current answer names a sensitive species (D-948).
-        sensitive_animal: The individual field of an animal whose species is sensitive (D-727).
+        sensitive_animal: A field that describes an animal of a sensitive species: its
+            individual, its count, its sex or its life stage (D-727, D-948).
     """
 
     blank_leads: bool
@@ -151,7 +152,7 @@ class Case:
         # An answer coarser than PACHA asks sends the finer ranks to the experts as a flag does,
         # and its own rank stays free to become Final (UC-02 V3).
         flagged = any(
-            _flags(given)
+            raises_doubt(given)
             or (leaves_finer_rank_open(given, shape) and not speaks_at(given, rank, shape))
             for given in kept
         )
@@ -190,7 +191,8 @@ class Case:
             return replace(ordinary, target=rule.sensitive.target, experts=experts)
         if self.strict or self.sensitive_animal or (self.flag and waiver.flag):
             # A waived expert leaves the stricter lead alone to make the field Final (D-273). A
-            # sensitive animal's individual asks it too (D-727), without D-286's expert yet.
+            # field that describes a sensitive animal asks it too: its individual, its count, its
+            # sex and its life stage (D-727, D-948). D-286's expert on the individual waits.
             return replace(ordinary, target=rule.sensitive.target)
         return ordinary
 
@@ -240,6 +242,15 @@ def annotators_answering(kept: Sequence[CountedAnswer]) -> int:
     return len({each.author for each in kept if each.role is Role.ANNOTATOR})
 
 
-def _flags(given: CountedAnswer) -> bool:
-    # An annotator's unknown is a flag that sends the field to an expert (D-564).
+def raises_doubt(given: CountedAnswer) -> bool:
+    """Tell whether an answer sends its field to an expert.
+
+    An annotator's unknown is a flag too (D-564).
+
+    Args:
+        given: A current answer.
+
+    Returns:
+        True for a flagged answer and for an annotator's unknown.
+    """
     return given.flagged or (given.kind is AnswerKind.UNKNOWN and given.role is Role.ANNOTATOR)
