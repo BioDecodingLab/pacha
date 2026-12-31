@@ -3090,7 +3090,8 @@ class Synchronisation:
 
         Only the rows answer, never the storage: a storage sign-in that lapses leaves her record
         and this computer's key as they are, so PACHA still knows her (D-933). The rows hold the
-        founder's contact, which she typed on this computer (D-770).
+        contacts typed on this computer and, on a coordinator's computer, those that its exchanges
+        read in the coordinators' folder (D-770).
 
         Args:
             account: The storage account of this login; None on a storage with no accounts.
@@ -3110,11 +3111,11 @@ class Synchronisation:
         Steps that call it: create_person 2, get_person_by_contact 2, get_person_invitation 2 and
         sign_up 2 (through ``_find_person_by_account``).
 
-        The rows hold a contact only where this computer typed it. No record carries a contact
-        (D-770), so a member who signed up herself, or whom another coordinator's computer
-        recorded, has none here. Her file in the shared folder still holds the fingerprint of her
-        account, so ``_match_contact`` falls back to it. The lookup finds nobody for a person
-        whose records have not reached this computer yet.
+        The rows hold a contact once this computer typed it or read it in the coordinators' folder.
+        No record carries a contact (D-770), so a member who signed up herself has none here, nor
+        has any other member on an annotator's computer. Her file in the shared folder still holds
+        the fingerprint of her account, so ``_match_contact`` falls back to it. The lookup finds
+        nobody for a person whose records have not reached this computer yet.
 
         Raises:
             CloudStoreError: When the rows hold no match and the store does not answer.

@@ -9,7 +9,7 @@ people are invented.
 
 The last tests play the replay that a late file starts while the record of a new person stands
 neither in the history nor among the waiting records. No record carries her full name and contact,
-so they must stay on the computer where a coordinator typed them (D-770, D-577).
+so the replay must leave both on the computer where a coordinator typed them (D-770, D-577).
 """
 
 import dataclasses
@@ -213,8 +213,8 @@ def test_a_person_set_inactive_by_a_former_coordinator_is_active_everywhere_and_
         org.exchange(org.nadia, org.olga, org.alba)
 
         assert shown == (PersonStatus.INACTIVE.value, *_ALBA_NAMES)
-        # Nadia typed the names here and no record carries them, so only her computer holds them
-        # and the replay leaves them (D-770).
+        # Nadia typed the names here. No record carries them, and these exchanges read no person
+        # file, so only her computer holds them and the replay leaves them (D-770).
         assert _status_and_names(org.nadia, alba) == (PersonStatus.ACTIVE.value, *_ALBA_NAMES)
         for other in (org.olga, org.alba):
             assert _status_and_names(other, alba) == (PersonStatus.ACTIVE.value, None, None)

@@ -306,6 +306,26 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             ),
         ),
     ),
+    # The version stands in her row beside what the file gave, so whatever empties or deletes the
+    # row also makes the next exchange read the file again. An anonymisation or a deletion that the
+    # arrival check refuses thus takes no name for good (D-370, D-770).
+    Addition(
+        "person",
+        "the arbiter's ruling of 28 December 2026 under D-1114: each exchange reads a person file "
+        "only when the store's listing shows a version that this computer has not read",
+        (
+            optional(
+                "names_version",
+                "TEXT",
+                "Optional[str]: the version read of her file in the shared folder",
+            ),
+            optional(
+                "contact_version",
+                "TEXT",
+                "Optional[str]: the version read of her file in the coordinators' folder",
+            ),
+        ),
+    ),
     Addition(
         "received_file",
         _EXCHANGE,

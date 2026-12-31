@@ -1771,8 +1771,9 @@ describe('the rules that follow one another on a page', () => {
   });
 });
 
-// A second coordinator reads no full name of a person whom the first one invited (D-770).
-describe('a person whose full name another computer typed', () => {
+// A second coordinator reads no full name of a person whom the first one invited until an exchange
+// of her computer reads the person file (D-770).
+describe('a person whose person file no exchange has read yet', () => {
   function elsewhere(person: string, display_name: string): PeopleApi {
     const api = peopleApi();
     const detail = api.details.get(person) ?? MATEO_DETAIL;

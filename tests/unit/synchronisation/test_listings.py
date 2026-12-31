@@ -95,6 +95,13 @@ def test_another_item_at_the_same_path_counts_as_changed() -> None:
     assert changed_paths(before, after) == {"x.jsonl"}
 
 
+def test_a_file_of_another_size_counts_as_changed_when_its_time_of_change_stayed() -> None:
+    before = {"x.jsonl": _file("x", "x.jsonl", size=10)}
+    after = {"x.jsonl": _file("x", "x.jsonl", size=11)}
+
+    assert changed_paths(before, after) == {"x.jsonl"}
+
+
 def test_a_file_moved_into_another_day_takes_its_new_path_and_leaves_the_old_one() -> None:
     storage = LoggedStorage.with_records()
     monday = _day(storage)

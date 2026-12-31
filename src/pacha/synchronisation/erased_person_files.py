@@ -12,6 +12,7 @@ who returns signs up as a new person with an identifier of her own (UC-10 E26, U
 """
 
 import logging
+import sqlite3
 from collections import defaultdict
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
@@ -30,6 +31,32 @@ from pacha.synchronisation.store import MembershipRows
 _LOG: Final = logging.getLogger(__name__)
 
 _COUNTED_NOTES: Final = "SELECT id, body FROM record WHERE type = ? AND verdict = ?"
+
+
+def erased_people(connection: sqlite3.Connection) -> Mapping[FolderKind, Collection[PersonId]]:
+    """Give the people whose person file in each folder a counted note erased.
+
+    Args:
+        connection: The connection to the module's own file, which holds the notes.
+
+    Returns:
+        The people by the folder that their note names; a folder that no note names is missing.
+    """
+    rows = connection.execute(
+        _COUNTED_NOTES, (PERSON_FILE_ERASURE, Verdict.COUNTS.value)
+    ).fetchall()
+    erased: defaultdict[FolderKind, set[PersonId]] = defaultdict(set)
+    for identifier, text in rows:
+        try:
+            body = PersonFileErasureBody.model_validate_json(str(text))
+        except ValueError:
+            # The arrival check reads no body of this type. A note that names no person and
+            # folder erases nothing, since an error here would stop every later exchange. The
+            # warning names the record, so whoever looks for a file that stayed finds why.
+            _LOG.warning("the note %s of an erasure does not read", identifier)
+            continue
+        erased[body.folder].add(body.person)
+    return erased
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,28 +89,10 @@ class ErasedPersonFiles:
         roles = MembershipRows(self.own.connection).roles_in_force(member, self.clock.now())
         if Role.COORDINATOR not in roles:
             return
-        for kind, erased in self._erased_people().items():
+        for kind, erased in erased_people(self.own.connection).items():
             folder = self.folders.get(kind)
             if folder is not None:
                 self._remove_files(f"{folder}/{PEOPLE_FOLDER}", erased)
-
-    def _erased_people(self) -> Mapping[FolderKind, Collection[PersonId]]:
-        """Give the people whose counted notes name each folder."""
-        rows = self.own.connection.execute(
-            _COUNTED_NOTES, (PERSON_FILE_ERASURE, Verdict.COUNTS.value)
-        ).fetchall()
-        erased: defaultdict[FolderKind, set[PersonId]] = defaultdict(set)
-        for identifier, text in rows:
-            try:
-                body = PersonFileErasureBody.model_validate_json(str(text))
-            except ValueError:
-                # The arrival check reads no body of this type. A note that names no person and
-                # folder erases nothing, since an error here would stop every later exchange. The
-                # warning names the record, so whoever looks for a file that stayed finds why.
-                _LOG.warning("the note %s of an erasure does not read", identifier)
-                continue
-            erased[body.folder].add(body.person)
-        return erased
 
     def _remove_files(self, folder: str, erased: Collection[PersonId]) -> None:
         # One listing serves every note of the folder, so an organisation that erased many people

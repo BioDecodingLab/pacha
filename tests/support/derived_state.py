@@ -94,8 +94,9 @@ OWN_PARTS: Final = (
     OwnPart(
         Module.SYNCHRONISATION,
         "person",
-        ("full_name", "contact"),
-        "no record carries them; they stay where they were typed (D-770)",
+        ("full_name", "contact", "names_version", "contact_version"),
+        "no record carries them; the person files give each computer what its person may read"
+        " (D-770)",
     ),
     OwnPart(
         Module.FIELD_REGISTER,

@@ -212,8 +212,17 @@ function accessWords(access: unknown, context: WordsContext): AccessWords | unde
   }
   const holder = textOf(keys['holder']);
   const name = holder === null ? null : nameOrSomeone(context, holder);
-  const phrase = accessPhrase(folder, audience, name, textOf(keys['account']));
-  return { phrase, removed: keys['removed'] === true, grant: grantOf(phrase, keys, context) };
+  const account = textOf(keys['account']);
+  const phrase = accessPhrase(folder, audience, name, account);
+  // The core leaves out an account that may be a member's whose contact it could not read, so
+  // that no notice holds her address (D-770). An access of one account then names nobody.
+  const isUnknown = audience === 'Account' && holder === null && account === null;
+  return {
+    phrase,
+    removed: keys['removed'] === true,
+    unknownIn: isUnknown ? (folderName(folder) ?? 'una carpeta') : null,
+    grant: grantOf(phrase, keys, context),
+  };
 }
 
 // The core names a granter who is a member by her identifier, and any other by the account; the

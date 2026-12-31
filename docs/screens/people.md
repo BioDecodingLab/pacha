@@ -37,7 +37,7 @@ The following table gives each page or dialog, the flow of UC-36 it serves and t
 
 A refused act shows the reason in words, and E6 names the coordinator who must act. A full cloud stops every act except the security acts, which the core saves into its reserve (E12). A person whose name the core leaves empty never shows blank.
 
-No record carries a full name ([D-770](../decisions.md#phase-2-requirements-september-to-november-2026)), so a computer lacks each full name that another computer typed. The screen then names her by her display name, which it reads with `get_person`. A person with neither name reads «Persona sin nombre», or «Persona anonimizada» once she is inactive.
+No record carries a full name ([D-770](../decisions.md#phase-2-requirements-september-to-november-2026)), so a computer learns the full name that another computer typed from the person's file, at its next exchange. Until then, the screen names her by her display name, which it reads with `get_person`. A person with neither name reads «Persona sin nombre», or «Persona anonimizada» once she is inactive.
 
 ## States
 
@@ -86,7 +86,7 @@ The screen leaves the following points open:
 
 - No operation lists the taxonomic groups, so the screen neither sets nor shows the specialty of an expert or specialist ([D-768](../decisions.md#phase-2-requirements-september-to-november-2026)).
 - The exclusion preview of V12 gives two counts and lists no field. `list_fields_leaving_final` carries identifiers only, and no operation of the screen names a field or a sequence.
-- The core marks no person as anonymised. An inactive person who has neither name therefore reads as anonymised, also when another computer typed her full name and she chose no display name.
+- The core marks no person as anonymised. An inactive person who has neither name therefore reads as anonymised. She also reads so while she has no display name and this computer has not read her person file.
 - `change_language` records the choice, and every screen is still in Spanish (V8).
 - On the running core, a person's page says that PACHA could not read the data, because the core's views of a person's work are not built ([#996](https://github.com/BioDecodingLab/pacha/issues/996)). The listing takes each person's address and last synchronisation from the same query, `get_person`, so it shows neither.
 - The dialog of E3 lists what `list_open_assignments` gives, which leaves out an escalation and an assignment whose record has not arrived. The core counts both as open, so for a person who holds nothing else, the core refuses the change and the dialog names no batch.

@@ -190,6 +190,27 @@ def test_a_later_record_of_a_person_updates_her_display_name_and_keeps_her_names
     assert tuple(row) == ("Ana Q. Q.", "Ana Quispe", "a@b.c")
 
 
+def test_an_anonymised_row_forgets_which_person_files_this_computer_read(tmp_path: Path) -> None:
+    # Once the arrival check refuses the act, the next exchange must read both files again.
+    with _founded_records(tmp_path) as (_, made), _another_computer(tmp_path) as own:
+        for kind in ORDER:
+            _handle(own, made[kind])
+        with own.transaction() as connection:
+            connection.execute(
+                'UPDATE "person" SET "names_version" = ?, "contact_version" = ?', "ab"
+            )
+        anonymised = made[records.PERSON].model_copy(
+            update={"body": {**made[records.PERSON].body, "anonymised": True}}
+        )
+
+        _handle(own, anonymised)
+
+        row = own.connection.execute(
+            'SELECT "names_version", "contact_version" FROM "person"'
+        ).fetchone()
+    assert tuple(row) == (None, None)
+
+
 def test_a_late_record_clears_and_replays_the_derived_rows_and_keeps_the_names(
     tmp_path: Path,
 ) -> None:
