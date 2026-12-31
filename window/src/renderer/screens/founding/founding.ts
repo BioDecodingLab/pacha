@@ -271,6 +271,24 @@ export function needsAudience(storage: StorageKind, accountKind: AccountKind): b
   return storage === 'GoogleDrive' && accountKind === 'Organisation';
 }
 
+/** The choice that the guide and the check take: the storage, the account and the audience. */
+export interface GuideChoice {
+  readonly storage: StorageKind;
+  readonly account_kind: AccountKind;
+  readonly audience: ClientAudience | null;
+}
+
+/**
+ * Gives a choice as one text, so that two choices compare by value. A card keeps it to tell
+ * whether an answer of the core still belongs to what she has chosen.
+ *
+ * @param choice - The storage, the account and the audience.
+ * @returns A text that is equal for two choices only when all three parts are equal.
+ */
+export function guideKeyOf(choice: GuideChoice): string {
+  return `${choice.storage}|${choice.account_kind}|${choice.audience ?? ''}`;
+}
+
 /**
  * Words what Google shows and whom it admits for one client the guide may create (UC-46 V4.1).
  *

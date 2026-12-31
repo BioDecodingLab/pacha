@@ -28,6 +28,8 @@ import {
   type ClientAudience,
   type ClientGuideStep,
   type ClientProblem,
+  type GuideChoice,
+  guideKeyOf,
   needsAudience,
   publishedConfirmed,
   secretParts,
@@ -36,7 +38,6 @@ import {
 } from './founding.ts';
 import { FoundingLayout } from './FoundingLayout.tsx';
 import {
-  type GuideChoice,
   guideChoiceOf,
   localDayOf,
   missingFacts,
@@ -107,10 +108,6 @@ function audienceKey(storage: StorageKind | undefined, kind: AccountKind | undef
     : '';
 }
 
-function keyOf(choice: GuideChoice): string {
-  return `${choice.storage}|${choice.account_kind}|${choice.audience ?? ''}`;
-}
-
 function ReplaceFlow({
   person,
   onLeave,
@@ -157,7 +154,7 @@ function ReplaceFlow({
     secret,
   };
   const choice = guideChoiceOf(draft);
-  const steps = choice !== undefined && guide?.key === keyOf(choice) ? guide.steps : undefined;
+  const steps = choice !== undefined && guide?.key === guideKeyOf(choice) ? guide.steps : undefined;
   const workspace =
     storage !== undefined && accountKind !== undefined && needsAudience(storage, accountKind);
 
@@ -221,7 +218,7 @@ function ReplaceFlow({
   }
 
   const readGuide = async (wanted: GuideChoice): Promise<void> => {
-    const key = keyOf(wanted);
+    const key = guideKeyOf(wanted);
     waitedKey.current = key;
     const answer = await attempt(
       '/synchronisation/list_client_guide_steps',
@@ -294,7 +291,7 @@ function ReplaceFlow({
       void readAudiences(next.storage, next.accountKind);
     }
     const wanted = guideChoiceOf(next);
-    waitedKey.current = wanted === undefined ? '' : keyOf(wanted);
+    waitedKey.current = wanted === undefined ? '' : guideKeyOf(wanted);
     if (wanted !== undefined) {
       void readGuide(wanted);
     }
