@@ -991,6 +991,26 @@ species and ``AnswerView.species_at_final`` both run it, so the two never disagr
 """
 
 
+BLANKED_ANSWERS: Final = 'SELECT "id" FROM "answer" WHERE "blanked" = 1 ORDER BY "id"'
+"""The read of the answers that an act blanked, which each export and each retry makes.
+
+A retry compares what it gives (UC-11 E6.2). It runs on the core's thread, so a partial index
+holds the blanked answers alone and the read stays short however many answers a season holds
+(QA-6, D-1059).
+"""
+
+TAKEN_OUT_MEDIA: Final = (
+    'SELECT "id", "file_state" FROM "media"'
+    " WHERE \"file_state\" IN ('erased', 'in the recycle bin', 'retained') ORDER BY \"id\""
+)
+"""The read of the media whose file a person took out of use, which each export and retry makes.
+
+A partial index holds these media alone, so the read stays short on the core's thread (QA-6,
+D-956, D-1059). SQLite reads that index only when the statement names the states as the index does,
+so they stand in its text.
+"""
+
+
 UNCOUNTED_ANSWERS: Final = (
     'SELECT a."id" AS "answer", a."classified_by" AS "author", b."code" AS "batch",'
     ' a."not_counted_reason" AS "reason", o."arrived_at", r."id" AS "replaced_by"'
@@ -1012,9 +1032,9 @@ statement each time a coordinator opens her home, so it reads no answer that cou
 class AnswerView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
-    The following modules read AnswerView: Field register; Models and datasets; Synchronisation
-    and membership. Each method reads the owner's SQLite file, opened read-only, and never writes
-    it (D-1038, D-1057).
+    The following modules read AnswerView: Field register; Models and datasets; Publication and
+    analysis; Synchronisation and membership. Each method reads the owner's SQLite file, opened
+    read-only, and never writes it (D-1038, D-1057).
     """
 
     def find_answers(
@@ -1098,6 +1118,18 @@ class AnswerView(ReadOnlyView):
         """
         rows = self._owner_file.named_rows(UNCOUNTED_ANSWERS)
         return [copy_of(UncountedAnswer, row) for row in rows]
+
+    def blanked_answers(self) -> tuple[ObservationId, ...]:
+        """List the answers that an act blanked.
+
+        Publication and analysis reads it when an export starts and before a retry compares
+        (UC-11 E6.2).
+
+        Returns:
+            The answers, in the order of their identifiers.
+        """
+        rows = self._owner_file.rows(BLANKED_ANSWERS)
+        return tuple(ObservationId(UUID(str(answer))) for (answer,) in rows)
 
 
 # The expert who escalated the fields of the assignment «a», for the statements of AssignmentView;
@@ -1625,8 +1657,8 @@ class CardView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read CardView: Annotation; Field register; Models and datasets;
-    Synchronisation and membership. Each method reads the owner's SQLite file, opened read-only, and
-    never writes it (D-1038, D-1057).
+    Publication and analysis; Synchronisation and membership. Each method reads the owner's SQLite
+    file, opened read-only, and never writes it (D-1038, D-1057).
     """
 
     def name_of(self, card: CardId) -> str:
@@ -1688,6 +1720,19 @@ class CardView(ReadOnlyView):
             True once one card holds a medium.
         """
         return bool(self._owner_file.rows('SELECT 1 FROM "card_medium" LIMIT 1'))
+
+    def binned_erased_or_retained(self) -> tuple[tuple[MediaId, FileState], ...]:
+        """List the media whose file a person took out of use, so no package carries it.
+
+        Publication and analysis reads it when an export starts and before a retry compares
+        (D-956, D-968).
+
+        Returns:
+            Each medium in the recycle bin, erased or retained with its state, in the order of
+            the identifiers.
+        """
+        rows = self._owner_file.rows(TAKEN_OUT_MEDIA)
+        return tuple((MediaId(UUID(str(medium))), FileState(str(state))) for medium, state in rows)
 
 
 class CloudFileView(ReadOnlyView):
@@ -2724,6 +2769,20 @@ class FieldView(ReadOnlyView):
         Steps that call it: get_behaviour_and_structure 2.
         """
         raise NotImplementedError
+
+    def restricted_fields(self) -> tuple[ObservationFieldId, ...]:
+        """List the fields whose values not every member reads.
+
+        Publication and analysis reads it before a retry of a stopped export (UC-11 E6.2).
+
+        Returns:
+            The fields, in the order of their identifiers.
+        """
+        rows = self._owner_file.rows(
+            'SELECT "id" FROM "observation_field" WHERE "readers" <> ? ORDER BY "id"',
+            (FieldReaders.EVERY_MEMBER.value,),
+        )
+        return tuple(ObservationFieldId(UUID(str(field))) for (field,) in rows)
 
 
 class IndividualView(ReadOnlyView):
@@ -4353,8 +4412,8 @@ class ModelsView(ReadOnlyView):
 class ObservationView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
-    The following modules read ObservationView: Media. Each method reads the owner's SQLite file,
-    opened read-only, and never writes it (D-1038, D-1057).
+    The following modules read ObservationView: Media; Publication and analysis. Each method reads
+    the owner's SQLite file, opened read-only, and never writes it (D-1038, D-1057).
     """
 
     def answers_of(self, sequence: SequenceId) -> set[Observation]:
@@ -4364,6 +4423,19 @@ class ObservationView(ReadOnlyView):
         list_changed_sequences 4 and list_sequences_blocking_regroup 4.
         """
         raise NotImplementedError
+
+    def media_marked_not_public(self) -> tuple[MediaId, ...]:
+        """List the media that carry the mark not public now.
+
+        Publication and analysis reads it before a retry of a stopped export (UC-11 E6.2).
+
+        Returns:
+            The media, in the order of their identifiers.
+        """
+        rows = self._owner_file.rows(
+            'SELECT "medium" FROM "not_public_mark" WHERE "lifted" = 0 ORDER BY "medium"'
+        )
+        return tuple(MediaId(UUID(str(medium))) for (medium,) in rows)
 
 
 COMMITMENT_TEXT: Final = (
@@ -4583,10 +4655,11 @@ class OrganisationView(ReadOnlyView):
 class OutboxView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
-    The following modules read OutboxView: Desktop shell. Each method reads the owner's SQLite file,
-    opened read-only, and never writes it (D-1038, D-1057). The owner is Synchronisation and
-    membership, and its outbox keeps a SQLite file of its own, ``OUTBOX_FILE``, which an update
-    never rebuilds (S2 of D-1061), so the view's file is that one and no module's own file.
+    The following modules read OutboxView: Desktop shell; Publication and analysis. Each method
+    reads the owner's SQLite file, opened read-only, and never writes it (D-1038, D-1057). The
+    owner is Synchronisation and membership, and its outbox keeps a SQLite file of its own,
+    ``OUTBOX_FILE``, which an update never rebuilds (S2 of D-1061), so the view's file is that one
+    and no module's own file.
     """
 
     def size(self) -> int:
@@ -4603,6 +4676,35 @@ class OutboxView(ReadOnlyView):
         """
         ((waiting,),) = self._owner_file.rows('SELECT COUNT(*) FROM "outbox_records"')
         return int(str(waiting))
+
+
+# The value that Synchronisation writes for an exchange that ended without a failure. The kernel
+# imports no module (D-1057), so the core's export tests write that module's own value and read it
+# here. The kernel's ExchangeOutcome names what a screen shows, with other values.
+_COMPLETED_EXCHANGE: Final = "completed"
+
+
+class ExchangeLogView(ReadOnlyView):
+    """A read-only view of the data that another module owns.
+
+    Publication and analysis reads it before a package for publication (UC-11 E7). The owner is
+    Synchronisation and membership.
+    """
+
+    def last_exchange_completed(self) -> bool:
+        """Tell whether the last exchange that this computer logged completed.
+
+        Steps that call it: export_package, when the package is for publication (B2).
+
+        Returns:
+            True for an exchange that ended without a failure; False after any failure, and
+            before the first exchange.
+        """
+        rows = self._owner_file.rows(
+            'SELECT "outcome" FROM "exchange_log" ORDER BY "started_at" DESC, "finished_at" DESC'
+            " LIMIT 1"
+        )
+        return bool(rows) and rows[0][0] == _COMPLETED_EXCHANGE
 
 
 class PackageView(ReadOnlyView):
@@ -4802,6 +4904,7 @@ _STATUS_ON_ARRIVAL: Final = (
 )
 
 
+# pylint: disable-next=too-many-public-methods  # Each method is one reading of the same people.
 class PeopleView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
@@ -5240,6 +5343,39 @@ class PeopleView(ReadOnlyView):
         Steps that call it: get_backup_password_reason 3.
         """
         raise NotImplementedError
+
+    def anonymised_people(self) -> tuple[PersonId, ...]:
+        """List the people who were anonymised.
+
+        Publication and analysis reads it before a retry of a stopped export (UC-11 E6.2).
+
+        Returns:
+            The people, in the order of their identifiers.
+        """
+        rows = self._owner_file.rows(
+            'SELECT "id" FROM "person" WHERE "anonymised" = 1 ORDER BY "id"'
+        )
+        return tuple(PersonId(UUID(str(person))) for (person,) in rows)
+
+    def stored_access(self) -> tuple[tuple[object, ...], ...]:
+        """Give every role grant, computer key and standing of a person, as the file holds them.
+
+        Publication and analysis compares them before a retry of a stopped export, since each of
+        them changes who may do what (UC-11 E6.2). The rows serve a comparison only.
+
+        Returns:
+            The rows of the grants, then of the keys, then of the standings, each in a fixed order.
+        """
+        return (
+            *self._owner_file.rows(
+                'SELECT "id", "role", "person", "state", "validity", "removed_at"'
+                ' FROM "role_grant" ORDER BY "id"'
+            ),
+            *self._owner_file.rows(
+                'SELECT "computer_key", "revoked" FROM "computer_key" ORDER BY "computer_key"'
+            ),
+            *self._owner_file.rows('SELECT "id", "status" FROM "person" ORDER BY "id"'),
+        )
 
 
 class ProposalView(ReadOnlyView):
@@ -5734,9 +5870,9 @@ ORDER BY station.code
 class StationView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
-    The following modules read StationView: Annotation; Media; Models and datasets;
-    Synchronisation and membership. Each method reads the owner's SQLite file, opened read-only,
-    and never writes it (D-1038, D-1057).
+    The following modules read StationView: Annotation; Media; Models and datasets; Publication and
+    analysis; Synchronisation and membership. Each method reads the owner's SQLite file, opened
+    read-only, and never writes it (D-1038, D-1057).
     """
 
     def protected(self) -> frozenset[StationId]:
@@ -5815,6 +5951,20 @@ class StationView(ReadOnlyView):
             'SELECT "id" FROM "station" WHERE "code" = ? ORDER BY "id" LIMIT 1', (code,)
         )
         return None if not rows else StationId(UUID(str(rows[0][0])))
+
+    def protected_codes(self) -> tuple[tuple[StationId, str], ...]:
+        """List the protected stations, each with the random code that replaces its position.
+
+        Publication and analysis reads it before a retry of a stopped export (UC-11 E6.2).
+
+        Returns:
+            The stations with their codes, in the order of the stations' identifiers.
+        """
+        rows = self._owner_file.rows(
+            'SELECT "id", "random_code" FROM "station" WHERE "protected_since" IS NOT NULL'
+            ' ORDER BY "id"'
+        )
+        return tuple((StationId(UUID(str(station))), str(code)) for station, code in rows)
 
 
 class StorageAccountView(ReadOnlyView):

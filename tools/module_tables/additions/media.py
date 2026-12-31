@@ -6,7 +6,7 @@ follows the first, since its columns follow the first's.
 
 from typing import Final
 
-from tools.module_tables.additions.shared import Addition, flag, optional, required
+from tools.module_tables.additions.shared import Addition, PartialIndex, flag, optional, required
 
 ADDITIONS: Final[tuple[Addition, ...]] = (
     Addition(
@@ -123,6 +123,20 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             ),
         ),
         key=("record",),
+    ),
+    # Each export and each retry reads on the core's thread the few media whose file a person
+    # took out of use, among hundreds of thousands (QA-6, D-956, D-1059).
+    Addition(
+        "media",
+        "D-956 and D-968: a file in the recycle bin, erased or retained leaves no package, so a "
+        "retry of a stopped export compares those media",
+        (),
+        partial_indexes=(
+            PartialIndex(
+                ("id", "file_state"),
+                "\"file_state\" IN ('erased', 'in the recycle bin', 'retained')",
+            ),
+        ),
     ),
     # A computer that refuses the media of an assignment tells the coordinators with the
     # person, the batch and the figures (UC-07 E8.1). The design names no record for the

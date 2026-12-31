@@ -28,10 +28,10 @@ import json
 import os
 import shutil
 import struct
-from collections.abc import Iterator
-from dataclasses import dataclass
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Final
+from typing import Final, Self
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -100,6 +100,37 @@ class ScryptCost:
 DEFAULT_COST: Final = ScryptCost(n=2**15, r=8, p=1)
 """The cost of scrypt that every new package takes: a password guess takes about a tenth of a
 second on a laptop, so a stolen locked package resists a search of common passwords (D-951)."""
+
+
+@dataclass(frozen=True, slots=True)
+class PackageLock:
+    """What locks the files of one package: the salt, the key that scrypt made, and its cost.
+
+    A stopped export keeps this under the data folder's lock, so its retry locks the package
+    without the password, which no file of PACHA holds (QA-0, D-951).
+
+    Attributes:
+        salt: The random salt that the locked files name in their headers.
+        key: The AES-256 key that the salt, the cost and the password give.
+        cost: The settings of scrypt.
+    """
+
+    salt: bytes = field(repr=False)
+    key: bytes = field(repr=False)
+    cost: ScryptCost
+
+    @classmethod
+    def of_password(cls, password: str) -> Self:
+        """Make the lock of a password, with a new salt and the default cost.
+
+        Args:
+            password: The password the coordinator gave.
+
+        Returns:
+            The lock.
+        """
+        salt = os.urandom(_SALT_SIZE)
+        return cls(salt, derive_key(password, salt, DEFAULT_COST), DEFAULT_COST)
 
 
 def _folder_mark(marks: tuple[Mark, ...]) -> str:
@@ -298,15 +329,13 @@ def _size(folder: Path, *, locked: bool) -> int:
     return sum(size + _HEADER_SIZE + max(1, -(-size // CHUNK_SIZE)) * _TAG_SIZE for size in sizes)
 
 
-def _copy_locked(source: Path, target: Path, password: str) -> None:
-    """Copy every file of a folder into another, each encrypted under one key of the password."""
-    salt = os.urandom(_SALT_SIZE)
-    key = derive_key(password, salt, DEFAULT_COST)
+def _copy_locked(source: Path, target: Path, lock: PackageLock) -> None:
+    """Copy every file of a folder into another, each encrypted under the package's lock."""
     for path in sorted(item for item in source.rglob("*") if item.is_file()):
         locked = target / path.relative_to(source)
         locked = locked.with_name(locked.name + LOCKED_SUFFIX)
         locked.parent.mkdir(parents=True, exist_ok=True)
-        lock_file(path, locked, key, salt, cost=DEFAULT_COST)
+        lock_file(path, locked, lock.key, lock.salt, cost=lock.cost)
 
 
 # A coordinator reads the free room as a drive shows it, in gigabytes of 1024^3 bytes, the unit that
@@ -357,26 +386,49 @@ class _Hidden:
 def _leaving_nothing(items: list[_Hidden]) -> Iterator[list[Path]]:
     """Remove every hidden folder and every finished package of an act that fails.
 
-    A drive that fills while the files are locked or renamed must keep no hidden folder, whose
-    files are half plain and half locked, and no package that already took its final name
-    (UC-11 E6).
+    A drive that fills while the files are copied, locked or renamed must keep no hidden folder,
+    whose files are part of a package, and no package that already took its final name. Whatever
+    stops the act, an error of the drive or of PACHA, passes on after the removal (UC-11 E6.1).
 
     Args:
         items: The hidden folders that the act works on.
 
     Yields:
         The list where the act records each package that took its final name.
-
-    Raises:
-        OSError: The error that stopped the act, after the removal.
     """
     finished: list[Path] = []
+    whole = False
     try:
         yield finished
-    except OSError:
-        for folder in (*(item.folder for item in items), *finished):
-            shutil.rmtree(folder, ignore_errors=True)
-        raise
+        whole = True
+    finally:
+        if not whole:
+            for folder in (*(item.folder for item in items), *finished):
+                shutil.rmtree(folder, ignore_errors=True)
+
+
+def _locks_for(
+    request: ExportRequest, locks: Sequence[PackageLock] | None, packages: int
+) -> Sequence[PackageLock] | None:
+    """Give what locks each package, or None for packages that need no lock.
+
+    The count is checked before the first copy, so a shortage writes nothing (UC-11 E6.1).
+
+    Raises:
+        ValueError: When the packages need a lock and neither locks nor a password came, or the
+            locks are fewer than the packages.
+    """
+    if not marks_of(request):
+        return None
+    if locks is None:
+        if not request.password:
+            message = "a package that carries exact places or people's files needs a password"
+            raise ValueError(message)
+        return tuple(PackageLock.of_password(request.password) for _ in range(packages))
+    if len(locks) < packages:
+        message = f"{packages} packages need a lock each, and {len(locks)} came"
+        raise ValueError(message)
+    return locks
 
 
 class FolderDestination:
@@ -391,7 +443,9 @@ class FolderDestination:
         self._staging = staging
         self._waiting: dict[ExportRequest, list[_Hidden]] = {}
 
-    def write_package(self, request: ExportRequest) -> None:
+    def write_package(
+        self, request: ExportRequest, locks: Sequence[PackageLock] | None = None
+    ) -> None:
         """Copy each staged package into a hidden folder beside its place, whole.
 
         A package that needs no lock takes its final name now. A package that needs one is
@@ -401,19 +455,21 @@ class FolderDestination:
         Args:
             request: The request, whose destination is a folder and whose password locks the
                 package that carries exact places or the files of media showing people.
+            locks: What locks each package, in the order of its build, or None to make them from
+                the request's password. A retry passes the locks of the export that stopped,
+                since it holds no password.
 
         Raises:
             OSError: When the destination lacks room or cannot be written; the call leaves nothing
                 at the destination then (UC-11 E6).
-            ValueError: When the package needs a lock and the request carries no password, which
-                the form always asks for.
+            ValueError: When the packages need locks and neither the locks nor a password come,
+                though the form always asks for the password, or when the locks are fewer than
+                the packages.
             LookupError: When no export of the request is open in the staging folder.
         """
         packages = self._staging.staged(request).packages
-        locked = bool(marks_of(request))
-        if locked and not request.password:
-            message = "a package that carries exact places or people's files needs a password"
-            raise ValueError(message)
+        locks = _locks_for(request, locks, len(packages))
+        locked = locks is not None
         parent = Path(request.destination)
         parent.mkdir(parents=True, exist_ok=True)
         needed = sum(_size(package.folder, locked=locked) for package in packages)
@@ -421,21 +477,17 @@ class FolderDestination:
         if free < needed:
             raise no_room_error(parent, free, needed)
         made: list[_Hidden] = []
-        try:
-            for package in packages:
+        with _leaving_nothing(made):
+            for index, package in enumerate(packages):
                 hidden = parent / f".{package.name}.partial"
                 # A hidden folder is listed before its copy starts, so a copy that stops halfway
                 # is removed with the others and leaves no package that is not whole (UC-11 E6).
                 made.append(_Hidden(package, hidden))
                 shutil.rmtree(hidden, ignore_errors=True)
-                if locked:
-                    _copy_locked(package.folder, hidden, str(request.password))
+                if locks is not None:
+                    _copy_locked(package.folder, hidden, locks[index])
                 else:
                     shutil.copytree(package.folder, hidden)
-        except OSError:
-            for item in made:
-                shutil.rmtree(item.folder, ignore_errors=True)
-            raise
         if locked:
             self._waiting[request] = made
             return

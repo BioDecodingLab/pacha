@@ -362,6 +362,30 @@ class RecordingWork(BackgroundWork):
         del kind
         return []
 
+    def holds(self, task: TaskId) -> bool:
+        """Answer yes, since no test of this list drops a task from it.
+
+        Args:
+            task: The task.
+
+        Returns:
+            True.
+        """
+        del task
+        return True
+
+    def is_stopping(self, task: TaskId) -> bool:
+        """Answer no, since no test of this list cancels a task.
+
+        Args:
+            task: The task.
+
+        Returns:
+            False.
+        """
+        del task
+        return False
+
     def is_cancelled(self, task: TaskId) -> bool:
         """Answer no, since no test of this list cancels a task.
 

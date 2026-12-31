@@ -24,6 +24,7 @@ from pacha.desktop_shell.work import ShellWork
 from pacha.local_api.publication_parts import STAGING_FOLDER
 from pacha.media.adapters import MEDIA_STORE_FOLDER
 from pacha.publication.destination import FolderDestination
+from pacha.publication.facts import DataFolderFacts
 from pacha.publication.levels import NO_AUTOMATION
 from pacha.publication.ports import ExportDestinationPort, PublicationPorts
 from pacha.publication.rows import PackageSources
@@ -33,7 +34,13 @@ from pacha.publication.staging import Staging
 from pacha.publication.subscriber import PublicationSubscriber
 from pacha.publication.tables import open_own_file as open_publication_file
 from pacha.shared_kernel.dtos import DefaultLicences, ExportRequest, ExportScope
-from pacha.shared_kernel.enumerations import EvidenceLevel, Role, SamplingDesign
+from pacha.shared_kernel.enumerations import (
+    EvidenceLevel,
+    Role,
+    SamplingDesign,
+    SynchronisationScope,
+    SynchronisationTrigger,
+)
 from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.files import Module, OwnFile, database_digest, to_column
 from pacha.shared_kernel.identifiers import PersonId, SurveyId
@@ -49,9 +56,10 @@ from pacha.shared_kernel.views import (
 )
 from pacha.shared_kernel.work import BackgroundWork, WorkApart
 from pacha.synchronisation import records
+from pacha.synchronisation.exchange_store import ExchangeOutcome
 from tests.support.bus import arrival
 from tests.support.clock import START
-from tests.support.export_fakes import export_ports, plain_request
+from tests.support.export_fakes import FakeCloud, export_ports, plain_request
 from tests.support.founding import SHARED, FoundingWorld, waiting_records
 from tests.support.module_files import ModuleFiles
 from tests.support.people import founded_world
@@ -172,12 +180,31 @@ def arrange_season_folder(folder: Path) -> ModuleFiles:
 
 
 def arrange_export_reads(files: ModuleFiles, *, record_files: int = 3) -> None:
-    """Give Annotation a consensus rule in force and Synchronisation some accepted files.
+    """Give Annotation a consensus rule in force and Synchronisation an exchange that completed.
 
     Args:
         files: The test's files.
         record_files: How many record files this computer has read and accepted.
     """
+    # A package for publication needs the last exchange to have completed (UC-11 E7).
+    exchanged = dt.datetime(2025, 4, 1, tzinfo=dt.UTC)
+    files.arrange(
+        Module.SYNCHRONISATION,
+        "exchange_log",
+        {
+            "id": uuid.UUID(int=900),
+            "computer_key": "an invented key",
+            "started_at": exchanged,
+            "finished_at": exchanged,
+            "trigger": SynchronisationTrigger.REQUEST,
+            "scope": SynchronisationScope.RECORDS_AND_MEDIA,
+            "sent_files": 0,
+            "sent_records": 0,
+            "received_files": record_files,
+            "received_records": 0,
+            "outcome": ExchangeOutcome.COMPLETED,
+        },
+    )
     files.arrange(
         Module.ANNOTATION,
         "consensus_rule",
@@ -219,6 +246,8 @@ class PublicationWorld:  # pylint: disable=too-many-instance-attributes  # One p
         destination: The destination that the export writes to.
         shell: The Desktop shell's own file, which lists the background work.
         out: The folder that a request of the world names as its destination.
+        cloud: How the computer stands with the cloud store; synchronised until a test says
+            otherwise.
     """
 
     founding: FoundingWorld
@@ -233,6 +262,7 @@ class PublicationWorld:  # pylint: disable=too-many-instance-attributes  # One p
     destination: ExportDestinationPort
     shell: OwnFile
     out: Path
+    cloud: FakeCloud
 
     @classmethod
     @contextlib.contextmanager
@@ -282,6 +312,8 @@ class PublicationWorld:  # pylint: disable=too-many-instance-attributes  # One p
             written = destination(staging)
             shell_work = ShellWork(shell, founding.clock)
             out = folder / "destination"
+            cloud = FakeCloud()
+            people = PeopleView(synchronisation, founding.clock)
             ports = PublicationPorts(
                 outbox=outbox,
                 clock=founding.clock,
@@ -298,6 +330,9 @@ class PublicationWorld:  # pylint: disable=too-many-instance-attributes  # One p
                     work=shell_work if work is None else work(shell_work),
                     apart=apart,
                     media_store=folder / MEDIA_STORE_FOLDER,
+                    cloud=cloud,
+                    facts=DataFolderFacts(folder, people, organisations),
+                    roles=people,
                 ),
             )
             yield cls(
@@ -306,13 +341,14 @@ class PublicationWorld:  # pylint: disable=too-many-instance-attributes  # One p
                 Publication(ports),
                 outbox,
                 organisations,
-                PeopleView(synchronisation, founding.clock),
+                people,
                 ModuleFiles(folder),
                 own,
                 staging,
                 written,
                 shell,
                 out,
+                cloud,
             )
 
     def arrive(self, verdict: Verdict = Verdict.COUNTS) -> None:

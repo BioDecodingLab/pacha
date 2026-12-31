@@ -230,6 +230,34 @@ class BackgroundWork(Protocol):
             The tasks, in the order of the retries.
         """
 
+    def holds(self, task: TaskId) -> bool:
+        """Tell whether the list still holds a task.
+
+        An update of PACHA that changes the shell's tables empties the list (S2 of D-1061). A
+        module that keeps something for a task drops it then, since nobody can retry or dismiss
+        that task any more.
+
+        Args:
+            task: The task.
+
+        Returns:
+            True while the list holds the task, whatever its state.
+        """
+
+    def is_stopping(self, task: TaskId) -> bool:
+        """Tell whether a cancelled task still waits for its module to end it (UC-50 E2.1).
+
+        A module ends such a task through ``resume``, then ``stopped``. A dismissed task has
+        ended already, and ending it again would clear the reason of its failure.
+
+        Args:
+            task: The task.
+
+        Returns:
+            True while the list shows the task stopping; False otherwise, also for a task that
+            the list no longer holds.
+        """
+
     def is_cancelled(self, task: TaskId) -> bool:
         """Tell whether the person cancelled a listed task, or dismissed it after a failure.
 

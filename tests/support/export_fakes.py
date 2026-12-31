@@ -5,14 +5,17 @@ when the drive is full or when the coordinator cancels (C12 of D-1066).
 """
 
 import dataclasses
+import datetime as dt
 import errno
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from pacha.publication.destination import no_room_error
+from pacha.publication.destination import FolderDestination, PackageLock, no_room_error
 from pacha.publication.domain import ExportDestination
-from pacha.publication.ports import ExportDestinationPort, ExportPorts
+from pacha.publication.export_run import EXPORT_WORK
+from pacha.publication.facts import FactsReading, RestartFacts
+from pacha.publication.ports import CloudStanding, ExportDestinationPort, ExportPorts, Roles
 from pacha.publication.staging import Staging
 from pacha.shared_kernel.dtos import (
     AnalysisInputFile,
@@ -21,7 +24,7 @@ from pacha.shared_kernel.dtos import (
     ExportScope,
     ReleaseRecord,
 )
-from pacha.shared_kernel.enumerations import MediaContent, TaskKind
+from pacha.shared_kernel.enumerations import MediaContent, Role, TaskKind
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import PersonId, SurveyId, TaskId
 from pacha.shared_kernel.views import (
@@ -70,15 +73,19 @@ class FakeDestination:  # pylint: disable=too-many-instance-attributes  # One pe
     analysis: list[AnalysisInputFile] = dataclasses.field(default_factory=list)
     release: ReleaseRecord | None = None
 
-    def write_package(self, request: ExportRequest) -> None:
+    def write_package(
+        self, request: ExportRequest, locks: Sequence[PackageLock] | None = None
+    ) -> None:
         """Keep the names of the staged packages, or refuse for lack of room.
 
         Args:
             request: The export's request.
+            locks: What would lock each package of a locked export.
 
         Raises:
             OSError: When ``full`` is set; it gives the room in gigabytes when ``room`` is set.
         """
+        del locks  # The fake locks nothing.
         if self.full:
             if self.room is None:
                 raise OSError(errno.ENOSPC, "the destination has no room")
@@ -156,8 +163,8 @@ class ScriptedProgress(TaskProgress):
 
     @property
     def progress(self) -> Progress:
-        """Nothing: the export starts fresh and reads no earlier progress."""
-        raise NotImplementedError
+        """The units done and to do, which an export reads so that its count never falls."""
+        return Progress(units_done=self.done, units_total=self.total, elapsed=dt.timedelta(0))
 
     def set_total(self, units_total: int) -> None:
         """Keep the units to do, and refuse a total below the units done, as the shell does."""
@@ -268,6 +275,17 @@ class ScriptedWork(BackgroundWork):
         del kind
         return []
 
+    def holds(self, task: TaskId) -> bool:
+        """Refuse, since a test of the export never takes up a retry with this list.
+
+        Args:
+            task: The task.
+
+        Raises:
+            AssertionError: Always.
+        """
+        raise AssertionError(task)
+
     def is_failed(self, task: TaskId) -> bool:
         """Refuse, since only the upload of a card looks for the retry of a task.
 
@@ -278,6 +296,18 @@ class ScriptedWork(BackgroundWork):
             AssertionError: Always, so a test fails if an export starts to ask.
         """
         raise AssertionError(task)
+
+    def is_stopping(self, task: TaskId) -> bool:
+        """Answer no, as ``is_cancelled`` does.
+
+        Args:
+            task: The task.
+
+        Returns:
+            False.
+        """
+        del task
+        return False
 
     def is_cancelled(self, task: TaskId) -> bool:
         """Answer no.
@@ -345,6 +375,154 @@ class ParkedApart(WorkApart, ThreadApart):
             work(self)
 
 
+class FailingApart(InlineApart):
+    """An export's runner that fails at one report, as a drive or a disk that stops halfway.
+
+    Attributes:
+        reports_left: The reports that still pass before the failure, or None for no failure.
+        busy: Whether an export still runs, as the runner answers ``runs`` for its name.
+        holding: Whether each new work waits until ``run_held``, as a thread of the running core.
+        held: The name of each work that waits, with its function.
+        closing: Whether the core is closing, as the work apart reads ``stopping``.
+    """
+
+    def __init__(self) -> None:
+        """Start with no failure."""
+        super().__init__()
+        self.reports_left: int | None = None
+        self.busy = False
+        self.holding = False
+        self.held: list[tuple[str, Callable[[ThreadApart], None]]] = []
+        self.closing = False
+
+    @property
+    def stopping(self) -> bool:
+        """Give ``closing``."""
+        return self.closing
+
+    def runs(self, name: str) -> bool:
+        """Tell whether an export runs while ``busy``, or a work of the name waits."""
+        exporting = self.busy and name == EXPORT_WORK
+        return exporting or any(held == name for held, _ in self.held)
+
+    def run_apart(self, name: str, work: Callable[[ThreadApart], None]) -> bool:
+        """Run the work at once, or keep it while ``holding``.
+
+        Like the core's runner, the fake refuses a second work while one of the name waits.
+        """
+        if not self.holding:
+            return super().run_apart(name, work)
+        if self.runs(name):
+            return False
+        self.held.append((name, work))
+        return True
+
+    def run_held(self) -> None:
+        """Run the work that waits, on the calling thread, which then stands for the thread."""
+        self.holding = False
+        _, work = self.held.pop(0)
+        work(self)
+
+    def hand_back(self, step: Callable[[], None]) -> None:
+        """Run the step, or fail once when no report is left.
+
+        Args:
+            step: The report.
+
+        Raises:
+            OSError: At the report that ``reports_left`` chose.
+        """
+        if self.reports_left == 0:
+            self.reports_left = None
+            message = "the export stops"
+            raise OSError(message)
+        if self.reports_left is not None:
+            self.reports_left -= 1
+        super().hand_back(step)
+
+
+class FillingDrive(FolderDestination):
+    """A drive that writes as a folder does, and refuses every write once a test fills it.
+
+    Attributes:
+        room: The bytes that the full drive says it has free, and the bytes that the package
+            needs; None while the drive has room.
+    """
+
+    room: tuple[int, int] | None = None
+
+    def write_package(
+        self, request: ExportRequest, locks: Sequence[PackageLock] | None = None
+    ) -> None:
+        """Write the package, or refuse for lack of room.
+
+        Args:
+            request: The export's request.
+            locks: What locks each package of a locked export.
+
+        Raises:
+            OSError: When ``room`` is set; it gives the room in gigabytes.
+        """
+        if self.room is not None:
+            free, needed = self.room
+            raise no_room_error(Path(request.destination), free, needed)
+        super().write_package(request, locks)
+
+
+@dataclasses.dataclass
+class FakeCloud:
+    """How this computer stands with the cloud store, as a test arranges it.
+
+    Attributes:
+        completed: Whether the last exchange ended without a failure.
+        waiting: The records that wait in the outbox.
+        behind: A real reading that answers in the fake's place, or None.
+    """
+
+    completed: bool = True
+    waiting: int = 0
+    behind: CloudStanding | None = None
+
+    def last_exchange_completed(self) -> bool:
+        """Give ``completed``, or what the real reading says."""
+        return self.completed if self.behind is None else self.behind.last_exchange_completed()
+
+    def records_waiting(self) -> int:
+        """Give ``waiting``, or what the real reading says."""
+        return self.waiting if self.behind is None else self.behind.records_waiting()
+
+
+UNCHANGED_FACTS = RestartFacts(
+    anonymised="",
+    access="",
+    protected="",
+    not_public="",
+    restricted="",
+    blanked="",
+    withheld="",
+    people_media=False,
+    clip_sound=False,
+)
+"""What a retry compares, in a test that changes none of it."""
+
+
+class FixedFacts:
+    """What a retry compares, where a test changes none of it."""
+
+    def read(self) -> RestartFacts:
+        """Give ``UNCHANGED_FACTS``."""
+        return UNCHANGED_FACTS
+
+
+class CoordinatorRoles:
+    """Every person holds the coordinator's role."""
+
+    def roles_in_force(self, person: PersonId) -> frozenset[Role]:
+        """Give the coordinator's role, whoever the person."""
+        del person
+        return frozenset({Role.COORDINATOR})
+
+
 def export_ports(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One keyword for each part that a test may swap.
     folder: Path,
     *,
@@ -354,6 +532,9 @@ def export_ports(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One 
     work: BackgroundWork | None = None,
     apart: WorkApart | None = None,
     media_store: Path | None = None,
+    cloud: CloudStanding | None = None,
+    facts: FactsReading | None = None,
+    roles: Roles | None = None,
 ) -> ExportPorts:
     """Make the export's ports, each view over the module's file in the folder.
 
@@ -370,6 +551,9 @@ def export_ports(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One 
         apart: The runner of long work; one that runs the work at once, on the calling thread, by
             default.
         media_store: Media's local store; a folder of the test by default.
+        cloud: The standing with the cloud store; synchronised by default.
+        facts: The reading of what a retry compares; one that never changes by default.
+        roles: Who holds which role; every person coordinates by default.
 
     Returns:
         The ports.
@@ -387,6 +571,9 @@ def export_ports(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One 
         destination=FakeDestination(staged) if destination is None else destination,
         work=ScriptedWork() if work is None else work,
         apart=InlineApart() if apart is None else apart,
+        cloud=FakeCloud() if cloud is None else cloud,
+        facts=FixedFacts() if facts is None else facts,
+        roles=CoordinatorRoles() if roles is None else roles,
     )
 
 
