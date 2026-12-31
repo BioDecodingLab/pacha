@@ -1,11 +1,11 @@
-"""The fields that an open annotation batch asks, and when a sequence of it is complete.
+"""The fields that an open annotation batch asks.
 
 An annotation batch asks the fields that its record names, and a field leaves the batch when a
 retirement or a deletion of it arrives (UC-43 Update step 4 and Delete step 2, D-904). When the
 fields that a field depends on change, the batch asks the new ones too, wherever they are not
 Final, and stops asking an old one that it asked only because that field depended on it (UC-43
-Update step 4, D-805). A sequence whose asked fields are all Final is complete, and its batch
-frees it (D-269, D-904).
+Update step 4, D-805). ``pacha.shared_kernel.sequence_states`` tells whether a sequence whose
+batch asks these fields is complete.
 
 The rules here read no file and no clock, so a test checks them on any history of fields. They
 take the fields that the batch's record names and what the arrived versions of each field say,
@@ -13,10 +13,9 @@ and never the order in which the versions arrived, so every computer that holds 
 asks the same fields (D-370, C52 of D-1079).
 """
 
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 
-from pacha.shared_kernel.enumerations import FieldState
 from pacha.shared_kernel.identifiers import ObservationFieldId
 
 
@@ -92,28 +91,6 @@ def asked_fields(
     asked = live - leaving
     new = frozenset(field for each in asked for field in history_of(each).added)
     return asked | _reached(new, history_of)
-
-
-def is_complete(
-    asked: Collection[ObservationFieldId],
-    states: Mapping[ObservationFieldId, Collection[FieldState]],
-) -> bool:
-    """Tell whether a sequence is complete, that is, whether every field its batch asks is Final.
-
-    A field answered per animal has one state for each track, and it is Final only when every
-    one is. A field with no state has no answer yet, so it is not Final (D-269).
-
-    Args:
-        asked: The fields that the batch asks.
-        states: The states of each field's rows on the sequence.
-
-    Returns:
-        True when every asked field has a state and all of them are Final; True for no field.
-    """
-    return all(
-        bool(states.get(field)) and all(state is FieldState.FINAL for state in states[field])
-        for field in asked
-    )
 
 
 def _reached(

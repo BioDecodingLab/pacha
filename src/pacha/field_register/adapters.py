@@ -39,7 +39,13 @@ from pacha.shared_kernel.dtos import ExportScope, OpenBatchHold, SequenceStateCo
 from pacha.shared_kernel.enumerations import EpicollectConnectionState
 from pacha.shared_kernel.files import OwnRows
 from pacha.shared_kernel.identifiers import CameraId, DeploymentId, SurveyId
-from pacha.shared_kernel.views import AnswerView, BatchView, MediaView, SequenceView
+from pacha.shared_kernel.views import (
+    AnswerView,
+    BatchView,
+    FieldOfASequenceView,
+    MediaView,
+    SequenceView,
+)
 
 
 class OwnFileReads:
@@ -107,36 +113,45 @@ class OwnFileReads:
 
 
 class AnnotationWork:
-    """Gives the register Annotation's counts for a deployment, through Annotation's views.
+    """Gives the register Annotation's counts for a deployment, which two modules' files tell.
 
-    The register never opens Annotation's file: each count comes from a read-only view of the
-    module that owns the data (D-1038, D-1057). Until the kernel builds the three views, a call
-    reaches their skeleton body (FRQ3-1 of docs/design/field-register.md).
+    Media's view gives the sequences whose photos and videos lie in the deployment, and
+    Annotation's views count what they hold. No view can join the two, since each one reads its
+    own module's file (D-1038, D-1057).
     """
 
-    def __init__(self, sequences: SequenceView, answers: AnswerView, batches: BatchView) -> None:
-        """Keep the three views.
+    def __init__(
+        self,
+        *,
+        sequences: SequenceView,
+        fields: FieldOfASequenceView,
+        answers: AnswerView,
+        batches: BatchView,
+    ) -> None:
+        """Keep the four views.
 
         Args:
-            sequences: The view of the sequences and their annotation state.
+            sequences: The view of the sequences and of the deployment where their media lie.
+            fields: The view of the fields of each sequence and their states.
             answers: The view of the answers.
             batches: The view of the batches and the sequences they hold.
         """
         self._sequences = sequences
+        self._fields = fields
         self._answers = answers
         self._batches = batches
 
     def sequence_counts(self, deployment: DeploymentId) -> list[SequenceStateCount]:
         """Count the deployment's sequences by annotation state."""
-        return self._sequences.state_counts(deployment)
+        return self._fields.state_counts(self._sequences.of_deployments({deployment}))
 
     def answer_count(self, deployment: DeploymentId) -> int:
-        """Count the answers on the deployment's sequences."""
-        return self._answers.answer_count(deployment)
+        """Count the answers in force on the deployment's sequences."""
+        return self._answers.answer_count(self._sequences.of_deployments({deployment}))
 
     def open_batch_holds(self, deployment: DeploymentId) -> list[OpenBatchHold]:
         """Count, for each open batch, the deployment's sequences that it holds."""
-        return self._batches.open_batch_holds(deployment)
+        return self._batches.open_batch_holds(self._sequences.of_deployments({deployment}))
 
 
 class SurveySpecies:

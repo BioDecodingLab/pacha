@@ -483,13 +483,13 @@ class DeploymentWork(Protocol):
         """
 
     def answer_count(self, deployment: DeploymentId) -> int:
-        """Count the answers on the deployment's sequences (UC-13 E3.1).
+        """Count the answers in force on the deployment's sequences (UC-13 E3.1).
 
         Args:
             deployment: The deployment.
 
         Returns:
-            The number of answers, zero before any is given.
+            The number of answers that count now, zero before any is given.
         """
 
     def open_batch_holds(self, deployment: DeploymentId) -> list[OpenBatchHold]:

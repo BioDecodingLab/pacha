@@ -82,8 +82,10 @@ from pacha.shared_kernel.dtos import (
     StationPositionChange,
 )
 from pacha.shared_kernel.enumerations import (
+    AnswerState,
     AssignmentKind,
     AssignmentState,
+    BatchState,
     CameraState,
     ClassificationMethod,
     ControlPhotoSource,
@@ -103,12 +105,14 @@ from pacha.shared_kernel.enumerations import (
     InterfaceLanguage,
     MediaFileStatus,
     MediaKind,
+    MembershipEnd,
     ModelState,
     PersonStatus,
     RankingExclusionReason,
     Role,
     RoleGrantState,
     SamplingDesign,
+    SequenceState,
     StopReason,
     StoreWrites,
     TaskKind,
@@ -176,6 +180,7 @@ from pacha.shared_kernel.records import (
     decode_record,
 )
 from pacha.shared_kernel.role_grants import role_grant_at
+from pacha.shared_kernel.sequence_states import sequence_state
 from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.setting_chains import Change, SettingKind, standing_changes
 from pacha.shared_kernel.values import (
@@ -1036,6 +1041,28 @@ statement each time a coordinator opens her home, so it reads no answer that cou
 """
 
 
+FIELD_IN_FORCE: Final = (
+    "f.arrived_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM removal_record r"
+    " WHERE r.removed = f.track AND r.arrived_at IS NOT NULL)"
+)
+"""The condition for a row ``f`` of ``field_of_a_sequence`` to count on every computer.
+
+A row counts once its record arrived, since one that waits is on its author's computer alone
+(D-370), and until a removal that arrived ends its track. Annotation joins the condition when it
+counts the places of a batch and when it reads the fields that a discard reopens. ``AnswerView``
+and ``FieldOfASequenceView`` join it when they count a deployment's work, so a change of what
+counts reaches the figures of a deployment too.
+"""
+
+
+_ANSWERS_IN_FORCE: Final = (
+    "SELECT COUNT(*) FROM field_of_a_sequence f"  # noqa: S608  # nosec B608  # Joins a constant only.
+    " JOIN observation o ON o.field_of_a_sequence = f.id JOIN answer a ON a.id = o.id"
+    " WHERE f.sequence IN (SELECT value FROM json_each(?)) AND a.state = ? AND a.counted = 1"
+    f" AND o.arrived_at IS NOT NULL AND {FIELD_IN_FORCE}"
+)
+
+
 class AnswerView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
@@ -1081,12 +1108,27 @@ class AnswerView(ReadOnlyView):
         """
         raise NotImplementedError
 
-    def answer_count(self, deployment: DeploymentId) -> int:
-        """Reads data that another module offers through this read-only view.
+    def answer_count(self, sequences: collections.abc.Collection[SequenceId]) -> int:
+        """Count the answers in force on some sequences, which a deletion stops counting (UC-13 E3).
+
+        The class diagram passes the deployment. Media's file alone tells which sequences lie in
+        it, so the Field register's adapter finds them and passes them, as it does for
+        ``species_at_final`` (D-1057, D-1114).
 
         Steps that call it: get_deployment_deletion_warning 5.
+
+        Args:
+            sequences: The sequences of the deployment.
+
+        Returns:
+            One for each person's answer to each field. An answer that counts nowhere is left
+            out: one that waits, that its author replaced, that lost its count or whose track
+            was removed.
         """
-        raise NotImplementedError
+        ((count,),) = self._owner_file.rows(
+            _ANSWERS_IN_FORCE, (identifier_list(sequences), AnswerState.CURRENT.value)
+        )
+        return int(str(count))
 
     def species_at_final(self, sequences: collections.abc.Collection[SequenceId]) -> list[str]:
         """List the species that the Final fields of some sequences name.
@@ -1479,6 +1521,21 @@ doubtful fields. A sequence or field that left the batch keeps its row with ``he
 """
 
 
+# The batches of some sequences, by the two ways that HELD_SEQUENCES gives for a batch to hold one.
+# UNION drops the repeated pairs, so a review batch counts a sequence once, however many of its
+# fields it holds.
+_OPEN_BATCH_HOLDS: Final = (
+    "SELECT b.code, COUNT(*) FROM ("
+    "SELECT m.batch, m.sequence FROM batch_membership m"
+    " WHERE m.held = 1 AND m.sequence IN (SELECT value FROM json_each(?))"
+    " UNION"
+    " SELECT h.review_batch, f.sequence FROM field_of_a_sequence f"
+    " JOIN held_field h ON h.field_of_a_sequence = f.id"
+    " WHERE h.held = 1 AND f.sequence IN (SELECT value FROM json_each(?))"
+    ") held JOIN batch b ON b.id = held.batch WHERE b.state = ? GROUP BY b.id ORDER BY b.code"
+)
+
+
 class BatchView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
@@ -1500,12 +1557,29 @@ class BatchView(ReadOnlyView):
         """
         raise NotImplementedError
 
-    def open_batch_holds(self, deployment: DeploymentId) -> list[OpenBatchHold]:
-        """Reads data that another module offers through this read-only view.
+    def open_batch_holds(
+        self, sequences: collections.abc.Collection[SequenceId]
+    ) -> list[OpenBatchHold]:
+        """Count, for each open batch, how many of some sequences it holds (UC-13 E3, D-671).
+
+        The class diagram passes the deployment, whose sequences only Media's file tells, so the
+        Field register's adapter finds them and passes them (D-1057, D-1114).
 
         Steps that call it: get_deployment_deletion_warning 6.
+
+        Args:
+            sequences: The sequences of the deployment.
+
+        Returns:
+            One item for each open batch, of either kind, that holds one of the sequences, in
+            the order of the batches' codes.
         """
-        raise NotImplementedError
+        listed = identifier_list(sequences)
+        rows = self._owner_file.rows(_OPEN_BATCH_HOLDS, (listed, listed, BatchState.OPEN.value))
+        return [
+            OpenBatchHold(batch=BatchCode(str(code)), sequence_count=int(str(count)))
+            for code, count in rows
+        ]
 
     def open_batches_holding(self, sequence: SequenceId) -> set[BatchCode]:
         """Reads data that another module offers through this read-only view.
@@ -2567,12 +2641,81 @@ class EpicollectEntryView(ReadOnlyView):
         return bool(self._owner_file.rows('SELECT 1 FROM "epicollect_connection" LIMIT 1'))
 
 
+# What a sequence's state follows from, one row for each state of a field and one, without a state,
+# for each field that a batch asks. One statement reads both, so they show the same moment. A batch
+# asks its fields of the sequences that it holds and of those that it freed as complete, and it
+# stops asking once it is cancelled or deleted. A stay or a batch that waits asks nothing yet, since
+# it is on its author's computer alone (D-370), as pacha.annotation.batch_recount judges it.
+_STATES_AND_ASKED_FIELDS: Final = (
+    "SELECT f.sequence, f.field, f.state"  # noqa: S608  # nosec B608  # Joins a constant only.
+    " FROM field_of_a_sequence f"
+    f" WHERE f.sequence IN (SELECT value FROM json_each(?)) AND {FIELD_IN_FORCE}"
+    " UNION ALL"
+    " SELECT m.sequence, q.observation_field, NULL FROM batch_membership m"
+    " JOIN annotation_batch a ON a.id = m.batch AND a.arrived = 1"
+    " JOIN batch b ON b.id = m.batch AND b.state IN (?, ?)"
+    " JOIN annotation_batch_asked_fields q ON q.annotation_batch = m.batch"
+    " WHERE m.sequence IN (SELECT value FROM json_each(?)) AND m.arrived = 1"
+    " AND (m.held = 1 OR m.freed_because = ?)"
+)
+
+
 class FieldOfASequenceView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
-    The following modules read FieldOfASequenceView: Media. Each method reads the owner's SQLite
-    file, opened read-only, and never writes it (D-1038, D-1057).
+    The following modules read FieldOfASequenceView: Field register; Media. Each method reads the
+    owner's SQLite file, opened read-only, and never writes it (D-1038, D-1057).
     """
+
+    def state_counts(
+        self, sequences: collections.abc.Collection[SequenceId]
+    ) -> list[SequenceStateCount]:
+        """Count some sequences by annotation state (UC-13 Retrieve, step 1).
+
+        The class diagram gives the method to SequenceView and passes the deployment.
+        SequenceView reads Media's file, and Annotation's file keeps the states, so the method
+        lies here. The Field register's adapter finds the deployment's sequences (D-1057, D-1114).
+
+        Steps that call it: get_deployment 4.2, get_restore_outcome 4.2 and get_active_deployment
+        4.2.
+
+        Args:
+            sequences: The sequences of the deployment, each once.
+
+        Returns:
+            One count for each state that a sequence has, in the order Unannotated, Open and
+            Complete. The counts add up to the number of sequences, since a sequence that
+            Annotation's file lacks is Unannotated.
+        """
+        listed = identifier_list(sequences)
+        rows = self._owner_file.rows(
+            _STATES_AND_ASKED_FIELDS,
+            (
+                listed,
+                BatchState.OPEN.value,
+                BatchState.COMPLETE.value,
+                listed,
+                MembershipEnd.COMPLETE.value,
+            ),
+        )
+        states: dict[str, dict[ObservationFieldId, list[FieldState]]] = {}
+        asked: dict[str, set[ObservationFieldId]] = {}
+        for sequence, named, state in rows:
+            field = ObservationFieldId(UUID(str(named)))
+            if state is None:
+                asked.setdefault(str(sequence), set()).add(field)
+            else:
+                rows_of_field = states.setdefault(str(sequence), {}).setdefault(field, [])
+                rows_of_field.append(FieldState(str(state)))
+        counts = Counter(
+            sequence_state(asked.get(sequence, set()), states.get(sequence, {}))
+            for sequence in map(str, sequences)
+        )
+        return [
+            SequenceStateCount(state=state, count=counts[state])
+            for state in SequenceState
+            if counts[state]
+        ]
 
     def get_sequence(self, field: FieldOfASequenceId) -> SequenceId:
         """Give the sequence that a field of a sequence belongs to.
@@ -5874,14 +6017,6 @@ class SequenceView(ReadOnlyView):
         """
         raise NotImplementedError
 
-    def state_counts(self, deployment: DeploymentId) -> list[SequenceStateCount]:
-        """Reads data that another module offers through this read-only view.
-
-        Steps that call it: get_deployment 4.2, get_restore_outcome 4.2 and get_active_deployment
-        4.2.
-        """
-        raise NotImplementedError
-
     def sequences_in(self, scope: AnalysisFilters) -> list[Sequence]:
         """Reads data that another module offers through this read-only view.
 
@@ -5915,7 +6050,9 @@ class SequenceView(ReadOnlyView):
         planner added it on 18 November 2026 (D-1114).
 
         Steps that call it: the partition's commands and queries, through Annotation's
-        PartitionReads.sequences_of.
+        PartitionReads.sequences_of. The Field register calls it too, for the annotation work on a
+        deployment (get_deployment, get_active_deployment, get_restore_outcome,
+        get_deployment_deletion_warning).
 
         Args:
             deployments: The deployments of the level.
