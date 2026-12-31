@@ -12,11 +12,8 @@ The following steps report pending, each at the step that names work this world 
   Media's AssignmentMedia that the take counted, and the core runs AssignmentMedia after each
   exchange, which tests/integration/local_api/test_core_assignment_media.py checks. This world
   holds Annotation alone, so it has no local store for the media to reach.
-- E9's case of a take that never reached the cloud store, which needs the second read of the
-  store (VerdictView.get_verdict, still a skeleton) and a reaction that drops the take's rows.
-- E6's take whose connection drops before the record leaves her computer, which task S-UNSENT
-  (#557) refuses. The first half of E6 runs: the enforcement point refuses her list of batches
-  while the cloud store does not answer (UC-01 E6, D-370).
+- E9's case of a take that never reached the cloud store. PACHA takes such a take back, and the
+  words that tell her so wait for task S-VERDICT (#558) and its VerdictView.get_verdict.
 - V1's step that states the lead of 4.04 points. The scenario gives each person a reliability of
   her own, and the rule counts each answer at its role's starting reliability until a calibration
   learns the person's (D-695, D-940), so the steps before it arrange the four review batches

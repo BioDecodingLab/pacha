@@ -7,7 +7,7 @@ staging folder, the records and the list of background work (UC-11 main.3, main.
 import datetime as dt
 import json
 import uuid
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import closing
 from pathlib import Path
 
@@ -249,16 +249,19 @@ def test_the_contributors_of_every_package_are_read_before_the_first_file_is_cop
         steps.append("read")
         return credited(files, surveys)
 
-    def building(
+    def building(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # The signature of add.
         staged: StagedExport,
         sources: PackageSources,
         metadata: PackageMetadata,
         *,
         copy: FileCopy | None = None,
         exact_places: Iterable[Position] = (),
+        restore: Callable[[Path], None] | None = None,
     ) -> StagedPackage:
         steps.append("build")
-        return built(staged, sources, metadata, copy=copy, exact_places=exact_places)
+        return built(
+            staged, sources, metadata, copy=copy, exact_places=exact_places, restore=restore
+        )
 
     # The service calls the name that it imported, so the patch replaces that name.
     monkeypatch.setattr("pacha.publication.service.contributors_of", reading)
@@ -524,7 +527,7 @@ def test_a_cancelled_export_leaves_no_file_at_the_destination_or_in_staging(
         assert (report.state, report.failure) == ("stopped", None)
 
 
-def test_a_destination_without_room_keeps_the_finished_files_here_and_writes_no_record(
+def test_a_destination_without_room_keeps_what_a_retry_needs_here_and_writes_no_record(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     with PublicationWorld.open(
@@ -541,7 +544,7 @@ def test_a_destination_without_room_keeps_the_finished_files_here_and_writes_no_
 
         (kept,) = list((world.files.folder / "export-staging" / "kept").iterdir())
         assert not caplog.records
-        assert (kept / "highland-survey-2025-simple-random" / "datapackage.json").is_file()
+        assert (kept / "export.locked").is_file()
         assert len(world.outbox.made) == before
         ((_, state, failure),) = _tasks(world)
         assert state is TaskState.FAILED

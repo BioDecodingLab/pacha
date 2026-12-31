@@ -59,6 +59,7 @@ from pacha.shared_kernel.bus import RecordBus
 from pacha.shared_kernel.dtos import RecordFileRef
 from pacha.shared_kernel.enumerations import (
     FolderKind,
+    StoreWrites,
     SynchronisationScope,
     SynchronisationTrigger,
     TaskKind,
@@ -89,7 +90,7 @@ from pacha.synchronisation.file_parts import HalfSentFileError, sent_file_of
 from pacha.synchronisation.incoming import Incoming, Received
 from pacha.synchronisation.listings import RecordListing, WholeListings
 from pacha.synchronisation.misplaced_copies import CopyRemoval
-from pacha.synchronisation.outgoing import Outgoing
+from pacha.synchronisation.outgoing import Outgoing, Sent
 from pacha.synchronisation.person_files import PersonFileReading
 from pacha.synchronisation.ports import (
     CloudStore,
@@ -104,6 +105,7 @@ from pacha.synchronisation.room_watch import RoomWatch
 from pacha.synchronisation.schedule import ExchangePolicy
 from pacha.synchronisation.shared_folder_watch import SharedFolderWatch
 from pacha.synchronisation.store_silence import StoreSilence, is_silence
+from pacha.synchronisation.unsent_acts import UnsentActs
 from pacha.synchronisation.waiting_keys import WaitingKeyNotices
 from pacha.synchronisation.witnesses import Witnessing
 
@@ -126,6 +128,11 @@ class _Tally:
     held_back: frozenset[RecordId] = frozenset()
     blanked: int = 0
     silent: bool = False
+
+    def add(self, sent: Sent) -> None:
+        """Count the record files that reached the store, with their records."""
+        self.sent_files += sent.files
+        self.sent_records += sent.records
 
 
 class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange shares each service with its two halves.
@@ -232,6 +239,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         self._repair = StoreRepair(
             store=store, cloud=cloud, folders=folders, clock=clock, blankings=blankings
         )
+        self._unsent = UnsentActs(outbox=outbox, outgoing=outgoing, bus=bus)
         self._copies = copies
         self._bundles = bundles
         self._access = access
@@ -296,8 +304,15 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             # (``_holds_every_file``, QA-0). The row therefore comes before the first download.
             self._store.log(begun)
             self._drop_stored_records(tally)
+            # The store answers now, so a file that lost its confirmation is looked for before this
+            # send, which would otherwise carry its acts (UC-01 E9).
+            tally.add(self._unsent.resolve_uploads())
             if self._room is not None:
                 self._room.measure()
+                if self._room.only_reserve_left():
+                    # The reserve is for the security and privacy acts, so any other act goes back
+                    # whole before a file could carry it (UC-10 E3, D-891).
+                    self._unsent.turn_away(StoreWrites.RESERVE_ONLY)
             # The third folder comes before the sending, so no answer reaches the store before
             # the folder that holds it (UC-43 V5.2, D-955).
             if self._third is not None:
@@ -307,6 +322,9 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             # What the drop received reaches the modules only after this send, so no act may trust
             # yet that this computer knows every restriction (QA-0).
             self._send(begun.trigger, started, tally, None if tally.received.files else before)
+            # An act waits only for its own confirmation, so the local API answers here, before
+            # the files of the others arrive (UC-10).
+            self._unsent.decide()
             received = self._incoming.receive()
             tally.received = _sum(tally.received, received)
             self._outgoing.carry_stamps(member)
@@ -322,6 +340,8 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             self._listing.settle(received.changed - still_altered)
         except CloudStoreError as error:
             outcome, reason = _ended_by(error, tally, reached=reached)
+            # A later step may send again, so the acts that never left go before it (UC-01 E6).
+            tally.add(self._unsent.decide(error))
         # A file judged here may change the arrival order without a new record: a copy that
         # reuses an identifier joins it, and an earlier copy vacates the place of a later one.
         # Every subscriber must hear of both (UC-10 E17.2, C52 of D-1079).
@@ -347,13 +367,17 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             outcome, reason = self._room.ended(outcome, reason)
         self._tell_what_it_found(member, outcome)
         # The check follows the records too, for the same reason, and it runs after a failed
-        # exchange as well, since an extra access must leave at once (D-877). It follows the
-        # person files, which name the member behind each storage account (D-933).
+        # exchange as well, since an extra access must leave at once (D-877).
+        self._read_people_then_check_access(member, outcome)
+        outcome, reason = self._watch_bundles(member, tally, (outcome, reason))
+        self._tell(member, progress, begun, tally, (outcome, reason))
+
+    def _read_people_then_check_access(self, member: PersonId, outcome: ExchangeOutcome) -> None:
+        """Read the changed person files, and on a coordinator's computer check who has access."""
+        # The files come first, since they name the member behind each storage account (D-933).
         knows_every_contact = self._read_person_files(outcome)
         if self._access is not None:
             self._access.run(member, knows_every_contact=knows_every_contact)
-        outcome, reason = self._watch_bundles(member, tally, (outcome, reason))
-        self._tell(member, progress, begun, tally, (outcome, reason))
 
     def _read_person_files(self, outcome: ExchangeOutcome) -> bool:
         """Read the person files that changed, and say whether this computer knows every contact.
@@ -462,6 +486,10 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         folders above a file that it writes. The outbox would then drop her answers as sent, and
         the next exchange would take her access as given back (D-769, D-929).
         """
+        # The listing would also show a file of hers as missing that the store holds, so PACHA takes
+        # back only the acts that no upload carried (UC-10 E3).
+        self._unsent.turn_away(StoreWrites.REFUSED)
+        self._unsent.decide()
         if self._room is not None:
             self._room.settle(ExchangeOutcome.REFUSED, member)
         self._tell(member, None, begun, _Tally(), (ExchangeOutcome.REFUSED, reason))
@@ -500,9 +528,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         for path in self._outgoing.files_to_send():
             if self._room is not None and not self._room.sends(self._outgoing.records_in(path)):
                 continue
-            sent = self._outgoing.send(path)
-            tally.sent_files += sent.files
-            tally.sent_records += sent.records
+            tally.add(self._outgoing.send(path))
 
     def _holds_every_file(self, last_ended: ExchangeOutcome | None) -> bool:
         """Tell whether this computer applied every file that its last exchange found in the store.

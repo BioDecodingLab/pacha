@@ -8,11 +8,13 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from pacha.field_register.domain import Entry
+from pacha.field_register.reads import EditedObject
 from pacha.field_register.rules import FAR_FROM_OTHER_DEPLOYMENTS_KM
 from pacha.shared_kernel.dtos import (
     FormQuestion,
     ImportRequest,
     OpenBatchHold,
+    Period,
     Position,
     SequenceStateCount,
 )
@@ -25,10 +27,12 @@ from pacha.shared_kernel.identifiers import (
     EpicollectEntryId,
     OrganisationId,
     PersonId,
+    RecordId,
     StationId,
     SurveyId,
 )
 from pacha.shared_kernel.records import Record
+from pacha.shared_kernel.seen_versions import SeenVersions
 from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.values import CameraNames, Interval
 
@@ -296,7 +300,7 @@ class ImportedCards(Protocol):
 
 
 class ConfirmedTimes(Protocol):
-    """The times of a deployment's media that Media has confirmed (D-664)."""
+    """What Media knows of the times of a deployment's media (D-664, D-981)."""
 
     def last_confirmed_time(self, deployment: DeploymentId) -> dt.datetime | None:
         """Give the time of the deployment's last medium with a confirmed time.
@@ -306,6 +310,20 @@ class ConfirmedTimes(Protocol):
 
         Returns:
             That time, or None while no medium of the deployment has one.
+        """
+
+    def unrecoverable_spans(
+        self, deployment: DeploymentId, period: Interval[dt.datetime] | None
+    ) -> list[Period]:
+        """Give the days of each stretch whose times the import could not rebuild (D-981).
+
+        Args:
+            deployment: The deployment.
+            period: The period that cuts the stretches, or None for the whole deployment.
+
+        Returns:
+            The first and last day of each stretch at the deployment's place, in the order of
+            time; each holds at least one night.
         """
 
 
@@ -507,6 +525,8 @@ class RegisterPorts:
         secrets: This computer's secure store, which keeps the client secret (D-677).
         coordinators_folder: The coordinators' folder, which keeps the client secret and the
             values of an import that only coordinators read (D-354, D-874).
+        reads: The record of each object that each person last read or changed, which the
+            refusals of UC-12 E5, UC-13 E7 and UC-35 E5 compare with the object's current one.
         far_from_others_km: The distance past which a new station's coordinates need the
             coordinator's confirmation (UC-13 E4).
     """
@@ -525,4 +545,5 @@ class RegisterPorts:
     epicollect: EpicollectPort
     secrets: SecretStore
     coordinators_folder: CoordinatorsFolder
+    reads: SeenVersions[EditedObject, RecordId | None]
     far_from_others_km: float = FAR_FROM_OTHER_DEPLOYMENTS_KM

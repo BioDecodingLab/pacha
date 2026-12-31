@@ -114,6 +114,7 @@ from pacha.field_register.import_doubts import (
     WalkPlaces,
     entry_doubt_id,
     held_only,
+    stretch_doubt_id,
     walk_import,
 )
 from pacha.field_register.import_views import (
@@ -138,7 +139,7 @@ from pacha.field_register.imports import (
 )
 from pacha.field_register.ports import RegisterPorts
 from pacha.field_register.reactions import worked_without_data
-from pacha.field_register.reads import ReadRecords, TableRegistrations
+from pacha.field_register.reads import EditedObject, TableRegistrations
 from pacha.field_register.records import (
     NOTES_ANSWER,
     REFERENCE_DISTANCE,
@@ -372,7 +373,7 @@ from pacha.shared_kernel.identifiers import (
     SurveyId,
     VisitId,
 )
-from pacha.shared_kernel.records import card_named
+from pacha.shared_kernel.records import Record, card_named
 from pacha.shared_kernel.values import Interval
 from pacha.shared_kernel.views import GENERALISED_KM, PROTECTED_KM
 
@@ -422,9 +423,7 @@ class FieldRegister:
         self._own = own
         self._ports = ports
         self._writer = RecordWriter(ports.outbox, ports.clock, ports.key, own)
-        # What each person last read or changed, which the guards of UC-12 E5, UC-13 E7 and
-        # UC-35 E5 compare with the object's current record (pacha.field_register.reads).
-        self._reads = ReadRecords()
+        self._reads = ports.reads
         # The identifiers that each coordinator's last table registered, which
         # list_registration_outcomes reads (pacha.field_register.reads, UC-12 V3.2).
         self._tables = TableRegistrations()
@@ -1722,7 +1721,7 @@ class FieldRegister:
             profile = self._profile(a_camera, roles)
         # Her next change of the camera compares with the version she reads here, so a change
         # that another coordinator saved meanwhile is shown first (UC-12 E5).
-        self._reads.note(member, camera, a_camera.record)
+        self._reads.note_read(member, camera, a_camera.record)
         return profile
 
     def get_camera_holding_identifier(
@@ -1923,7 +1922,7 @@ class FieldRegister:
             detail = self._detail_of(current, roles)
         # Her next change of the deployment compares with the version she reads here, so a change
         # that another coordinator saved meanwhile is shown first (UC-13 E7).
-        self._reads.note(member, deployment, current.record)
+        self._reads.note_read(member, deployment, current.record)
         return detail
 
     def get_deployment_deletion_warning(
@@ -2730,7 +2729,7 @@ class FieldRegister:
             a_survey = self._find_survey(survey)
             detail = self._describe(a_survey, self._ports.people.roles_in_force(member))
         # The version she reads is the one that her next change must find (UC-35 E5).
-        self._reads.note(member, survey, a_survey.current_record())
+        self._reads.note_read(member, survey, a_survey.current_record())
         return detail
 
     def get_survey_by_name(self, coordinator: PersonId, name: str) -> SurveyDetail:
@@ -2769,7 +2768,7 @@ class FieldRegister:
                 raise UnknownIdentifierError(message)
             # Only a coordinator asks by name, so the area is exact (UC-35 main-create.2).
             detail = self._describe(a_survey, {Role.COORDINATOR})
-        self._reads.note(coordinator, a_survey.id, a_survey.current_record())
+        self._reads.note_read(coordinator, a_survey.id, a_survey.current_record())
         return detail
 
     def get_survey_deletion_warning(
@@ -5108,7 +5107,7 @@ class FieldRegister:
         for record in self._writer.append(coordinator, *entities):
             if record.type == "Camera":
                 camera = CameraId(uuid.UUID(str(record.body["id"])))
-                self._reads.note(coordinator, camera, RecordId(record.identifier))
+                self._note_written(coordinator, camera, record)
 
     def _named(
         self, lists: _NamedLists, make: str | None, model: str | None, owner: str | None
@@ -6316,7 +6315,7 @@ class FieldRegister:
         for record in self._writer.append(person, *entities):
             if record.type == "Survey":
                 survey = SurveyId(uuid.UUID(str(record.body["id"])))
-                self._reads.note(person, survey, RecordId(record.identifier))
+                self._note_written(person, survey, record)
 
     def _grouped_by(self, survey: SurveyId) -> set[DeploymentId]:
         """Give the deployments that a survey groups, deleted ones included (A2, D-228)."""
@@ -7261,15 +7260,14 @@ class FieldRegister:
                     running = None
             else:
                 running = None
-            deployments.append(
-                _built_view(
-                    one,
-                    utc_offset,
-                    camera=camera,
-                    running=running,
-                    station_doubt=_far_station_doubt(planned, places[planned.id]),
-                )
+            view = _built_view(
+                one,
+                utc_offset,
+                camera=camera,
+                running=running,
+                station_doubt=_far_station_doubt(planned, places[planned.id]),
             )
+            deployments.append(self._with_unrecoverable_times(view, one.recorded))
         return ImportPreview(
             deployments=tuple(deployments),
             cameras=_camera_groupings(cameras),
@@ -7277,6 +7275,23 @@ class FieldRegister:
             # Entry carries no answer on the cards, so the preview groups none (QFR4-3).
             cards=(),
         )
+
+    def _with_unrecoverable_times(
+        self, view: BuiltDeployment, recorded: RecordedRun | None
+    ) -> BuiltDeployment:
+        """Add one doubt for each stretch of a recorded deployment that has no times to trust.
+
+        Only a recorded deployment holds media, so one that the import builds anew carries no
+        such doubt. The register records nothing for this doubt, whatever she answers, since
+        Media keeps the mark on the files (UC-13 E14.1, D-981).
+        """
+        if recorded is None:
+            return view
+        stretches = self._ports.confirmed_times.unrecoverable_spans(recorded.deployment, None)
+        doubts = tuple(
+            _unrecoverable_times(view.built_deployment, stretch) for stretch in stretches
+        )
+        return view.model_copy(update={"doubts": view.doubts + doubts})
 
     def _snapshot(
         self, deployment: Deployment, changes: "_VisitChangeAct", *, after: bool
@@ -7667,7 +7682,21 @@ class FieldRegister:
         for record in self._writer.append(coordinator, *entities, confirmed=confirmed):
             if record.type == "Deployment":
                 deployment = DeploymentId(uuid.UUID(str(record.body["id"])))
-                self._reads.note(coordinator, deployment, RecordId(record.identifier))
+                self._note_written(coordinator, deployment, record)
+
+    def _note_written(self, person: PersonId, edited: EditedObject, record: Record) -> None:
+        """Note the shared record that a person's own act wrote for an object.
+
+        PACHA may take the act back, since it never reached the cloud store (UC-01 E6). The note
+        then returns to the record that this one supersedes, or to an earlier one that she read.
+        """
+        self._reads.note_change(
+            person,
+            edited,
+            over=record.superseded_record,
+            version=record.identifier,
+            by=record.identifier,
+        )
 
     def _refuse_edited_meanwhile(self, coordinator: PersonId, current: Deployment) -> None:
         """Raise DeploymentEditedMeanwhile when another record wrote the deployment after hers.
@@ -9295,6 +9324,29 @@ def _built_view(
     )
 
 
+def _unrecoverable_times(deployment: DeploymentId, stretch: Period) -> ImportDoubt:
+    """Give the doubt of one stretch, with its days, its nights and the proposed fix."""
+    nights = (stretch.end - stretch.start).days
+    counted = "1 noche" if nights == 1 else f"{nights} noches"
+    left_out = "esa noche" if nights == 1 else f"esas {nights} noches"
+    return ImportDoubt(
+        doubt=stretch_doubt_id(deployment, stretch),
+        kind=DoubtKind.UNRECOVERABLE_TIMES,
+        reason=(
+            f"No se pudieron reconstruir las horas entre el {_day_label(stretch.start)} "
+            f"y el {_day_label(stretch.end)}: {counted}."
+        ),
+        proposed_fix=(f"Dejar {left_out} fuera del esfuerzo, con la marca «hora no recuperable»."),
+        built_deployment=deployment,
+        visit=None,
+    )
+
+
+def _day_label(day: dt.date) -> str:
+    """Word a day as the screens do, such as «9 oct 2025» (D-1117)."""
+    return f"{day.day} {_MONTHS[day.month - 1]} {day.year}"
+
+
 def _missing_retrieval(doubt: ImportDoubtId, deployment: DeploymentId) -> ImportDoubt:
     """Give the doubt of a deployment that its camera's next placement leaves without an end.
 
@@ -9326,6 +9378,21 @@ def _entry_doubt(doubt: EntryDoubt, deployment: DeploymentId) -> ImportDoubt:
         visit=None if doubt.entry is None else planned_visit_id(doubt.entry),
     )
 
+
+_MONTHS: Final = (
+    "ene",
+    "feb",
+    "mar",
+    "abr",
+    "may",
+    "jun",
+    "jul",
+    "ago",
+    "sep",
+    "oct",
+    "nov",
+    "dic",
+)
 
 # The reason and the proposed fix of each case that the walk finds, as UC-13 E14.1 words the
 # fix; a new case is one line here (C13 of D-1066). PACHA never applies a fix itself (D-652).

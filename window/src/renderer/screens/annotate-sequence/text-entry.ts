@@ -3,9 +3,18 @@
  * the screen works on the second kind and leaves the first kind alone (WCAG 2.2 criterion 2.1.4).
  */
 
-// A checkbox, a radio button and a button take no text, so a key pressed on one of them still
-// reaches the screen's shortcuts.
-const PRESSED_ONLY = new Set(['checkbox', 'radio', 'button', 'submit', 'reset', 'image', 'file']);
+// A checkbox, a radio button, a button and a slider take no text, so a key pressed on one of
+// them still reaches the screen's shortcuts, such as «I» on the slider of the position.
+const PRESSED_ONLY = new Set([
+  'checkbox',
+  'radio',
+  'button',
+  'submit',
+  'reset',
+  'image',
+  'file',
+  'range',
+]);
 
 /**
  * Says whether a key event came from a control in which she types.

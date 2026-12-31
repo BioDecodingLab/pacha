@@ -93,7 +93,8 @@ _ROW_COLUMNS: Final = (
 
 # Both statements join only the fixed text above, never a value, so no input reaches their text.
 # A row starts with the time the holder's assignment was issued, which tells whether a return from
-# repair came during it (UC-16 E1.2).
+# repair came during it (UC-16 E1.2). A take whose record has not arrived gives no row: PACHA issues
+# its assignment only once the take counts, and may still take it back (UC-01 main.4, E9.1).
 _REVIEW_ROWS: Final = (
     f"SELECT a.id, b.batch, a.issued_at, {_ROW_COLUMNS}"  # noqa: S608  # nosec B608  # Fixed columns, no value.
     " FROM assignment a JOIN batch_assignment b ON b.id = a.id"
@@ -101,6 +102,7 @@ _REVIEW_ROWS: Final = (
     " JOIN field_of_a_sequence held ON held.id = h.field_of_a_sequence"
     " JOIN field_of_a_sequence s ON s.sequence = held.sequence AND s.field = held.field"
     " WHERE a.holder = :member AND a.kind = :kind AND a.state IN (:issued, :worked)"
+    " AND json_extract(b.covered_sequences, '$.arrival') IS NOT NULL"
     " AND (:only IS NULL OR a.id = :only) GROUP BY a.id, s.id"
 )
 
@@ -171,10 +173,11 @@ class ReviewReads:
     ) -> list[HeldRow]:
         """Read every row of a field that her open assignments hold, answered or not.
 
-        A review batch holds a field until its holder escalates the field on, and an escalation
-        holds it until its holder does the same (UC-19 main.2). A row whose queue entry ended, as
-        a flag's does once an expert answers, stays held and keeps its place in the batch. An
-        escalated field whose row this computer does not hold yet is left out.
+        A review batch holds a field from the arrival of its holder's take until she escalates the
+        field on, and an escalation holds it until its holder does the same (UC-19 main.2). A row
+        whose queue entry ended, as a flag's does once an expert answers, stays held and keeps its
+        place in the batch. An escalated field whose row this computer does not hold yet is left
+        out.
 
         Args:
             member: The expert or specialist.

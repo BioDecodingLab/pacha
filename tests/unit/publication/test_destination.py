@@ -6,6 +6,7 @@ places or the files of media showing people is locked with AES-256-GCM under the
 password, in chunks that a person cannot cut or reorder unseen (UC-11 E2.2; D-951, D-1005).
 """
 
+import dataclasses
 import errno
 import json
 import shutil
@@ -27,6 +28,7 @@ from pacha.publication.destination import (
     LOCKED_SUFFIX,
     SIDECAR,
     FolderDestination,
+    PackageLock,
     ScryptCost,
     derive_key,
     key_for,
@@ -551,3 +553,29 @@ def test_a_header_that_asks_for_more_work_than_the_limit_is_refused_before_scryp
 def test_a_cost_that_pacha_never_wrote_is_refused(n: int, r: int, p: int) -> None:
     with pytest.raises(ValueError, match="never wrote"):
         ScryptCost(n, r, p)
+
+
+@pytest.mark.parametrize(
+    ("locks", "failure"),
+    # One lock for two packages, and a lock whose key the cipher refuses at the first file.
+    [(1, "need a lock each"), (2, "AESGCM key")],
+    ids=["too few locks", "a copy that fails with no OSError"],
+)
+def test_a_locked_write_that_cannot_lock_every_package_leaves_nothing(
+    tmp_path: Path, locks: int, failure: str
+) -> None:
+    out = tmp_path / "out"
+    password = "an invented password"  # noqa: S105  # Invented for the locked package.
+    asked = request(destination=str(out), exact_places=True, password=password)
+    good = PackageLock.of_password(password)
+    broken = dataclasses.replace(good, key=b"short")
+    passed = (good,) if locks == 1 else (good, broken)
+    designs = (SamplingDesign.SIMPLE_RANDOM, SamplingDesign.OPPORTUNISTIC)
+
+    with (
+        _staged(tmp_path, asked, designs) as (written, _),
+        pytest.raises(ValueError, match=failure),
+    ):
+        written.write_package(asked, passed)
+
+    assert _entries(out) == []

@@ -28,6 +28,7 @@ describe('a control in which she types text', () => {
     '<input type="checkbox">',
     '<input type="radio">',
     '<input type="button">',
+    '<input type="range">',
     '<button type="button">A</button>',
     '<div></div>',
   ])('takes no text: %s', (html) => {

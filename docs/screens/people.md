@@ -88,4 +88,5 @@ The screen leaves the following points open:
 - The exclusion preview of V12 gives two counts and lists no field. `list_fields_leaving_final` carries identifiers only, and no operation of the screen names a field or a sequence.
 - The core marks no person as anonymised. An inactive person who has neither name therefore reads as anonymised. She also reads so while she has no display name and this computer has not read her person file.
 - `change_language` records the choice, and every screen is still in Spanish (V8).
-- On the running core, the listing and a person's page say that PACHA could not read the data. The core's view of open assignments is not built ([#436](https://github.com/BioDecodingLab/pacha/issues/436)), and neither are its views of a person's work.
+- On the running core, a person's page says that PACHA could not read the data, because the core's views of a person's work are not built ([#996](https://github.com/BioDecodingLab/pacha/issues/996)). The listing takes each person's address and last synchronisation from the same query, `get_person`, so it shows neither.
+- The dialog of E3 lists what `list_open_assignments` gives, which leaves out an escalation and an assignment whose record has not arrived. The core counts both as open, so for a person who holds nothing else, the core refuses the change and the dialog names no batch.

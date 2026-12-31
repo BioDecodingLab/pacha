@@ -136,8 +136,12 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         "the answer's first record names",
         (required("accepted_from", "TEXT", "frozenset[ModelId]: the models she accepted"),),
         # A coordinator's home reads the few answers that do not count each time it opens, and the
-        # reminder of reopened fields reads the discarded ones (QA-6, UC-06 V11).
-        partial_indexes=(PartialIndex(("not_counted_reason",), '"counted" = 0'),),
+        # reminder of reopened fields reads the discarded ones (QA-6, UC-06 V11). Each export and
+        # each retry reads the few blanked answers on the core's thread (D-1059).
+        partial_indexes=(
+            PartialIndex(("not_counted_reason",), '"counted" = 0'),
+            PartialIndex(("id",), '"blanked" = 1'),
+        ),
     ),
     Addition(
         "answer_blanking",

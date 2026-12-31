@@ -78,6 +78,7 @@ from pacha.shared_kernel.records import (
     encode_record,
     make_record,
 )
+from pacha.shared_kernel.seen_versions import SeenVersions
 from pacha.shared_kernel.values import CameraNames, Fingerprint, Interval
 from pacha.shared_kernel.views import OwnerFile
 from tests.support.bus import History, Waiting, arrival
@@ -162,9 +163,10 @@ class FakeCards:
 
 @dataclasses.dataclass
 class FakeConfirmedTimes:
-    """The last confirmed media time of each deployment, as a test sets it."""
+    """The last confirmed media time and the unrecoverable stretches, as a test sets them."""
 
     times: dict[DeploymentId, dt.datetime] = dataclasses.field(default_factory=dict)
+    spans: dict[DeploymentId, list[Period]] = dataclasses.field(default_factory=dict)
 
     def last_confirmed_time(self, deployment: DeploymentId) -> dt.datetime | None:
         """Give the time the test set, or None.
@@ -176,6 +178,21 @@ class FakeConfirmedTimes:
             The time.
         """
         return self.times.get(deployment)
+
+    def unrecoverable_spans(
+        self, deployment: DeploymentId, period: Interval[dt.datetime] | None
+    ) -> list[Period]:
+        """Give the stretches the test set; a period cuts none, since the view does that.
+
+        Args:
+            deployment: The deployment.
+            period: Ignored.
+
+        Returns:
+            The stretches.
+        """
+        del period
+        return self.spans.get(deployment, [])
 
 
 @dataclasses.dataclass
@@ -599,6 +616,7 @@ class RegisterWorld:
                     epicollect=epicollect,
                     secrets=secrets,
                     coordinators_folder=folder_secrets,
+                    reads=SeenVersions.following(bus),
                 ),
             )
             yield cls(

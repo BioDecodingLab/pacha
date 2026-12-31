@@ -40,7 +40,7 @@ The following table names each operation and when the screen calls it:
 | `get_next_sequence` | Last in that check, without changing the canvas | No sequence means that the open one is no longer hers. Another sequence means the same only while no sequence of her batch waits for its media, since the core gives first a sequence whose photos are here. |
 | `list_fields_to_answer` | Again at each change of the notices list | A field that left the list became restricted, and its name goes into the notice (UC-02 E15). |
 | `get_medium` | Twice for a medium that does not open | Fetches it once more. A file that is not here waits, and is not broken, when the last exchange did not connect or the core refuses the repair with `CloudStoreUnavailable` (UC-02 E3). |
-| `send_sequence_to_repair` | When the second fetch or the second decoding shows a broken medium | Sends the sequence with her unsaved answers, raised counts and accepted values, then shows the next one. Her comment and her camera setup mark do not travel, since `UnsavedWork` has no place for them. |
+| `send_sequence_to_repair` | When the second fetch or the second decoding shows a broken medium | Sends the sequence with her unsaved answers, stretches of behaviour, raised counts and accepted values, then shows the next one. Her comment and her camera setup mark do not travel, since `UnsavedWork` has no place for them. |
 | `clear_proposals` | Before a blank over proposals | Removes the tracks that she drew, then saves the blank; the proposals stay recorded. A refused removal saves nothing. |
 | `get_comment_preview` | At «Revisar el comentario» | Names who will read the comment. |
 | `get_people_in_sequence` | Once for each sequence | Offers the camera setup mark when a person is counted. |

@@ -60,5 +60,6 @@ def field_register_wiring(parts: ComposedModule) -> FieldRegister:
         epicollect=adapters.epicollect(EpicollectParts(parts.own, store, folder), adapters.address),
         secrets=store,
         coordinators_folder=folder,
+        reads=parts.seen.register,
     )
     return FieldRegister(parts.own, ports)

@@ -201,7 +201,8 @@ def _escalation_on(
 ) -> Record:
     # Her own escalation of the field to another expert (UC-19 E3). Her computer hands it on while
     # the record waits for the cloud store, and no other computer has it before it arrives.
-    given.world.clock.advance(dt.timedelta(minutes=5))
+    # She escalates it after every record that arrived so far, each a minute after the one before.
+    given.world.clock.advance(dt.timedelta(minutes=given.world.minutes + 1))
     record = given.scene.escalation_record(
         given.scene.another_expert(), field, sender=given.specialist
     )

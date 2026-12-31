@@ -259,7 +259,7 @@ class RoomWatch:  # pylint: disable=too-many-instance-attributes  # One field pe
             outbox (UC-10 E3.1). Every file goes up otherwise, also while a refusal that a write
             found lasts, so a write tells when the refusal ends.
         """
-        return not self._only_reserve_left() or any(self._uses_reserve(each) for each in records)
+        return not self.only_reserve_left() or any(self._uses_reserve(each) for each in records)
 
     def _uses_reserve(self, record: Record) -> bool:
         """Tell whether a record is an act of the reserve, or the stamps that such an act needs.
@@ -275,7 +275,13 @@ class RoomWatch:  # pylint: disable=too-many-instance-attributes  # One field pe
         stamped = Fingerprint(str(record.body.get("file")))
         return any(map(self._uses_reserve, ExchangeStore(self._own).records_of_file(stamped)))
 
-    def _only_reserve_left(self) -> bool:
+    def only_reserve_left(self) -> bool:
+        """Tell whether the store counts as full for every act outside the reserve (D-891).
+
+        Returns:
+            True when this exchange's reading shows only the reserve left. After a failed reading,
+            what the last exchange kept.
+        """
         if self._by_room is not None:
             return self._by_room is StoreWrites.RESERVE_ONLY
         # A failed reading leaves the state that the last exchange kept. Only ReserveOnly says that

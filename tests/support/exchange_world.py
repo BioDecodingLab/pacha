@@ -36,6 +36,7 @@ from pacha.shared_kernel.identifiers import ComputerKeyId, OrganisationId, Perso
 from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.record_files import Ed25519Signer, RecordSigner
 from pacha.shared_kernel.records import Record, encode_record, make_record
+from pacha.shared_kernel.seen_versions import SeenVersions
 from pacha.shared_kernel.services import (
     OUTBOX_FILE,
     FolderRule,
@@ -363,6 +364,30 @@ class RecordingWork(BackgroundWork):
         del kind
         return []
 
+    def holds(self, task: TaskId) -> bool:
+        """Answer yes, since no test of this list drops a task from it.
+
+        Args:
+            task: The task.
+
+        Returns:
+            True.
+        """
+        del task
+        return True
+
+    def is_stopping(self, task: TaskId) -> bool:
+        """Answer no, since no test of this list cancels a task.
+
+        Args:
+            task: The task.
+
+        Returns:
+            False.
+        """
+        del task
+        return False
+
     def is_cancelled(self, task: TaskId) -> bool:
         """Answer no, since no test of this list cancels a task.
 
@@ -409,6 +434,8 @@ class HalfWritingStore(FakeCloudStore):
 
     Attributes:
         cut_next_write: True to write half of the next file's bytes and then fail.
+        lose_next_answer: True to write the next file whole and then fail, as a connection does
+            that drops between the last byte and the store's answer (UC-01 E9).
         refuse: The error to raise on every write, or None.
     """
 
@@ -416,10 +443,11 @@ class HalfWritingStore(FakeCloudStore):
         """Start with no fault."""
         super().__init__()
         self.cut_next_write = False
+        self.lose_next_answer = False
         self.refuse: Callable[[], Exception] | None = None
 
     def write_file(self, path: str, content: bytes) -> None:
-        """Write a file, or stop halfway when a test cut the connection.
+        """Write a file, or stop halfway or right after it when a test cut the connection.
 
         Args:
             path: The file's path.
@@ -436,6 +464,10 @@ class HalfWritingStore(FakeCloudStore):
             message = "the connection stopped halfway through the file"
             raise CloudStoreUnreachableError(message)
         super().write_file(path, content)
+        if self.lose_next_answer:
+            self.lose_next_answer = False
+            message = "the connection stopped before the store's answer"
+            raise CloudStoreUnreachableError(message)
 
 
 @dataclass(frozen=True)
@@ -934,6 +966,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
                     exchange=exchange,
                     activity=FakeActivity(),
                     waiting=waiting,
+                    people_read=SeenVersions.following(bus),
                 ),
             ),
             collector=collector,

@@ -9,9 +9,12 @@
  */
 
 import { Select } from 'radix-ui';
-import { type ReactNode, type RefObject, useId, useRef, useState } from 'react';
+import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react';
 
 import { Glyph } from '../../components/icons.tsx';
+import type { AnswerDraft, FieldToAnswer } from './answer-draft.ts';
+import type { BehaviourSpans } from './behaviour-spans.ts';
+import { BoxLayer, CENTRED_DRAFT } from './BoxLayer.tsx';
 import { MediaStage, type StageBox } from './MediaStage.tsx';
 import {
   type CanvasSequence,
@@ -23,7 +26,12 @@ import {
   type Zoom,
 } from './sequence-view.ts';
 import { TEXTS } from './texts.ts';
+import { TRACK_TEXTS } from './track-texts.ts';
+import { type Box, frameIndex, JUMP_MS } from './track-shapes.ts';
+import { TrackTimeline, type TrackTimelineProps } from './TrackTimeline.tsx';
+import type { LabelledBox } from './proposals.ts';
 import { useKeys } from './use-keys.ts';
+import { Tool, type TrackEditing } from './use-track-editing.ts';
 import {
   BRIGHTNESS_KEY,
   MAGNIFIER_KEY,
@@ -34,9 +42,13 @@ import {
 
 import '../../components/menu.css';
 import './annotate-sequence.css';
+import './track-editing.css';
 
 /** The speeds of a clip, as the select of frame 462:939 offers them. */
 export const SPEEDS = [0.25, 0.5, 1, 2, 4] as const;
+
+/** The jumps back and forward in a clip, in milliseconds (UC-02 V9.1, D-446). */
+export const JUMPS_MS = [500, 1000, 2000] as const;
 
 /** What the canvas needs. */
 export interface SequenceCanvasProps {
@@ -60,12 +72,26 @@ export interface SequenceCanvasProps {
   readonly beforeZoom?: ReactNode;
   /** The animals whose boxes the stage draws on each photo, with their labels. */
   readonly boxes?: readonly StageBox[];
+  /** Her work on the boxes and tracks, where she may change them. */
+  readonly editing?: CanvasEditing | undefined;
   /** The tool that asks for the proposals again (UC-02 V16), where the screen offers it. */
   readonly recompute?: RecomputeTool | undefined;
   /** Called once when a medium did not open twice (UC-02 E1 step 2). */
   readonly onBroken?: ((medium: string, held: boolean) => void) | undefined;
   /** The medium whose file waits for the connection, if one does (UC-02 E3). */
   readonly awaited?: string | undefined;
+}
+
+/** What the canvas needs to change the boxes and to show the timeline. */
+export interface CanvasEditing {
+  readonly work: TrackEditing;
+  readonly labels: readonly LabelledBox[];
+  readonly blind: boolean;
+  readonly ranged: readonly FieldToAnswer[];
+  readonly draft: AnswerDraft;
+  readonly spans: BehaviourSpans;
+  readonly onBehaviour: (value: string) => void;
+  readonly onBehaviourMove: TrackTimelineProps['onBehaviourMove'];
 }
 
 /**
@@ -83,17 +109,41 @@ export function SequenceCanvas({
   beforeZoom,
   boxes = [],
   recompute,
+  editing,
   onBroken,
   awaited,
 }: SequenceCanvasProps): ReactNode {
-  const [index, setIndex] = useState(0);
+  const [ownIndex, setIndex] = useState(0);
+  const work = editing?.work;
+  // Where she can change the boxes, the frame of the timeline says which medium shows.
+  const index =
+    work?.frame === undefined
+      ? ownIndex
+      : sequence.media.findIndex((one) => one.medium === work.frame?.medium);
+  const [newBox, setNewBox] = useState<Box>();
+  const [behaviourOpen, setBehaviourOpen] = useState(false);
+  const canvasRef = useRef<HTMLDivElement | null>(null);
   const [zoom, setZoom] = useState<Zoom>(100);
   const [view, setView] = useState<ViewSettings>(PLAIN_VIEW);
   const [magnifier, setMagnifier] = useState(false);
   const [lightOpen, setLightOpen] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState<number>(1);
+  const [jumpLength, setJumpLength] = useState<number>(JUMP_MS);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  // An act or a dropped draft may take away the box or the button that held the focus, which
+  // would leave the keys of the screen dead. The stage then takes the focus (WCAG 2.4.3).
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const actNotice = editing?.work.notice;
+  const before = useRef({ actNotice, newBox });
+  useEffect(() => {
+    const was = before.current;
+    before.current = { actNotice, newBox };
+    const dropped = was.newBox !== undefined && newBox === undefined;
+    if ((was.actNotice !== actNotice || dropped) && document.activeElement === document.body) {
+      stageRef.current?.focus();
+    }
+  }, [actNotice, newBox]);
   const medium = sequence.media[index];
   const line = headerLine(sequence, index);
   const isClip = medium?.kind === 'clip';
@@ -124,12 +174,131 @@ export function SequenceCanvas({
   const show = (next: number): void => {
     setIndex(next);
     setPlaying(false);
+    const shownMedium = sequence.media[next];
+    if (work !== undefined && shownMedium !== undefined) {
+      work.seek(work.frames.findIndex((one) => one.medium === shownMedium.medium));
+    }
   };
+  const act = (run: (held: TrackEditing) => unknown): (() => void) | undefined =>
+    work === undefined
+      ? undefined
+      : () => {
+          run(work);
+        };
+  useKeys(scope, {
+    v: act((held) => {
+      held.setTool(Tool.Select);
+    }),
+    n: act((held) => {
+      held.setTool(Tool.Draw);
+    }),
+    h: act((held) => {
+      held.setTool(Tool.Pan);
+    }),
+    '0': () => {
+      setZoom(100);
+    },
+    // A box that holds the focus takes «Escape» to drop its own change.
+    escape:
+      work === undefined
+        ? undefined
+        : (event) => {
+            if (event.target instanceof Element && event.target.closest('[data-own-keys]')) {
+              return;
+            }
+            setNewBox(undefined);
+            work.clearStretch();
+            // With no animal marked, her next box starts a new one (UC-02 V7.1).
+            work.select([]);
+            work.setTool(Tool.Select);
+          },
+    i: act((held) => {
+      held.markStart();
+    }),
+    f: act((held) => {
+      held.markEnd();
+    }),
+    k: act((held) => held.confirm()),
+    o: act((held) => held.goneFromHere()),
+    l: act((held) => held.fill()),
+    s: act((held) => held.splitHere()),
+    u: act((held) => held.join()),
+    t:
+      (editing?.ranged.length ?? 0) === 0 || work?.can.mark !== true
+        ? undefined
+        : () => {
+            setBehaviourOpen(true);
+          },
+    delete:
+      work === undefined
+        ? undefined
+        : (event) => {
+            void (event.shiftKey ? work.removeAnimal() : work.removeBox());
+          },
+    'ctrl+z': act((held) => held.undo()),
+    'ctrl+y': act((held) => held.redo()),
+  });
+  // The arrows step through the frames while the whole photo shows; on a zoomed photo they
+  // scroll the stage, and the slider of the timeline still steps (WCAG 2.1.1).
+  const steps = (side: 1 | -1) =>
+    work === undefined || zoom !== 100
+      ? undefined
+      : (event: KeyboardEvent): void => {
+          if (event.target instanceof Element && event.target.closest('[data-own-keys]') === null) {
+            if (event.shiftKey) {
+              work.jump(side, jumpLength);
+            } else {
+              work.seek(work.at + side);
+            }
+          }
+        };
+  const toKnownBox = (side: 1 | -1) =>
+    act((held) => {
+      held.toKnownBox(side);
+    });
+  useKeys(canvasRef, {
+    arrowleft: steps(-1),
+    arrowright: steps(1),
+    'alt+arrowleft': toKnownBox(-1),
+    'alt+arrowright': toKnownBox(1),
+    home: act((held) => {
+      held.seek(0);
+    }),
+    end: act((held) => {
+      held.seek(held.frames.length - 1);
+    }),
+    enter:
+      work?.tool === Tool.Draw && newBox === undefined
+        ? () => {
+            if (work.held) {
+              work.notify({ text: TRACK_TEXTS.stillPreparing, problem: true });
+            } else {
+              setNewBox(CENTRED_DRAFT);
+            }
+          }
+        : undefined,
+  });
+  // With the hand tool, a drag moves a zoomed photo under the stage (frame 51:2644, «H»).
+  const panFrom = useRef<{ readonly x: number; readonly y: number } | undefined>(undefined);
+  const following = work?.following;
+  const resting =
+    work?.notice ??
+    (editing?.blind === true ? { text: TRACK_TEXTS.blindNotice, problem: false } : undefined);
+  // While a new box is drawn the band says how to draw it (frame 47:157).
+  const notice = newBox === undefined ? resting : { text: TRACK_TEXTS.drawHint, problem: false };
   return (
-    <div className="annotate-canvas">
+    <div ref={canvasRef} className="annotate-canvas">
       <div className="annotate-canvas__header">
         <p className="annotate-canvas__line">{line}</p>
         {beforeZoom}
+        {following === undefined || work === undefined ? null : (
+          <p className="annotate-chip annotate-following" role="status">
+            {TRACK_TEXTS.following(
+              work.nameOf(following.track),
+              Math.round((following.following_progress ?? 0) * 100),
+            )}
+          </p>
+        )}
         <div className="annotate-canvas__zoom" role="group" aria-label={TEXTS.zoomLabel(zoom)}>
           <button
             type="button"
@@ -162,6 +331,7 @@ export function SequenceCanvas({
             type="button"
             className="annotate-chip"
             aria-label={TEXTS.fitLabel}
+            aria-keyshortcuts="0"
             onClick={() => {
               setZoom(100);
             }}
@@ -184,9 +354,26 @@ export function SequenceCanvas({
           view={view}
           onViewChange={setView}
           recompute={recompute}
+          editing={work}
         />
         <div
-          className="annotate-stage"
+          className={`annotate-stage${work?.tool === Tool.Pan ? ' annotate-stage--pan' : ''}`}
+          onPointerDown={(event) => {
+            if (work?.tool === Tool.Pan) {
+              panFrom.current = { x: event.clientX, y: event.clientY };
+            }
+          }}
+          onPointerMove={(event) => {
+            if (panFrom.current !== undefined) {
+              event.currentTarget.scrollLeft -= event.clientX - panFrom.current.x;
+              event.currentTarget.scrollTop -= event.clientY - panFrom.current.y;
+              panFrom.current = { x: event.clientX, y: event.clientY };
+            }
+          }}
+          onPointerUp={() => {
+            panFrom.current = undefined;
+          }}
+          ref={stageRef}
           data-guide="media"
           // eslint-disable-next-line jsx-a11y-x/no-noninteractive-tabindex -- the stage scrolls when she zooms in, and WCAG 2.1.1 asks that the keyboard reach a region that scrolls.
           tabIndex={0}
@@ -205,6 +392,28 @@ export function SequenceCanvas({
               videoRef={videoRef}
               onPlayingChange={setPlaying}
               boxes={boxes.filter((box) => box.medium === medium.medium)}
+              {...(editing === undefined || work === undefined
+                ? {}
+                : {
+                    overlay: (
+                      <BoxLayer
+                        editing={work}
+                        labels={editing.labels}
+                        draft={newBox}
+                        onDraft={setNewBox}
+                      />
+                    ),
+                    onSize: work.setSize,
+                    onClipLength: work.setClipLength,
+                    clipTime: work.frame?.instant ?? undefined,
+                    onClipTime: (milliseconds: number) => {
+                      const ref = {
+                        medium: medium.medium,
+                        instant: `PT${String(milliseconds / 1000)}S`,
+                      };
+                      work.seek(frameIndex(work.frames, ref));
+                    },
+                  })}
               onBroken={onBroken}
               waits={awaited === medium.medium}
               place={position}
@@ -214,6 +423,19 @@ export function SequenceCanvas({
       </div>
       {/* The band of a missing field stands at the foot of the stage, above the controls, in a
           place of its own. The place is empty, and so takes no height, until the band comes. */}
+      {notice === undefined ? null : (
+        <div
+          className={`annotate-band${notice.problem === true ? ' annotate-band--problem' : ''}`}
+          role="status"
+        >
+          <p>{notice.text}</p>
+          {work?.reversible === true && newBox === undefined ? (
+            <button type="button" className="annotate-band__undo" onClick={() => void work.undo()}>
+              {TRACK_TEXTS.undo}
+            </button>
+          ) : null}
+        </div>
+      )}
       <div ref={noticeRef} className="annotate-canvas__notice" />
       <div
         className="annotate-controls"
@@ -258,8 +480,40 @@ export function SequenceCanvas({
         <p className="annotate-controls__place">
           {TEXTS.placeLabel(mediumName, TEXTS.speedValue(speed))}
         </p>
-        <SpeedChip speed={speed} disabled={!isClip} onSpeedChange={setSpeed} />
+        {/* The jumps belong to the timeline, which a canvas without her boxes has not. */}
+        {work === undefined ? null : (
+          <ChoiceChip
+            label={TEXTS.jump}
+            value={jumpLength}
+            choices={JUMPS_MS}
+            wording={TEXTS.jumpValue}
+            disabled={!isClip}
+            onChange={setJumpLength}
+          />
+        )}
+        <ChoiceChip
+          label={TEXTS.speed}
+          value={speed}
+          choices={SPEEDS}
+          wording={TEXTS.speedValue}
+          disabled={!isClip}
+          onChange={setSpeed}
+        />
       </div>
+      {editing === undefined || work === undefined ? null : (
+        <TrackTimeline
+          editing={work}
+          blind={editing.blind}
+          ranged={editing.ranged}
+          draft={editing.draft}
+          spans={editing.spans}
+          onBehaviour={editing.onBehaviour}
+          onBehaviourMove={editing.onBehaviourMove}
+          jumpLength={jumpLength}
+          behaviourOpen={behaviourOpen}
+          onBehaviourOpenChange={setBehaviourOpen}
+        />
+      )}
     </div>
   );
 }
@@ -276,32 +530,38 @@ function playOrPause(video: HTMLVideoElement | null): void {
 }
 
 /**
- * Draws the clip's speed as the chip «Velocidad 1×» of frame 462:939, a Radix Primitives select
- * whose list opens under it (D-1106).
+ * Draws a choice of the clip player as a chip, such as «Velocidad 1×» or «Salto 1 s» of frame
+ * 462:939: a Radix Primitives select whose list opens above it (D-1106).
  *
  * @returns The chip.
  */
-function SpeedChip({
-  speed,
+function ChoiceChip({
+  label,
+  value,
+  choices,
+  wording,
   disabled,
-  onSpeedChange,
+  onChange,
 }: {
-  readonly speed: number;
+  readonly label: string;
+  readonly value: number;
+  readonly choices: readonly number[];
+  readonly wording: (choice: number) => string;
   readonly disabled: boolean;
-  readonly onSpeedChange: (speed: number) => void;
+  readonly onChange: (choice: number) => void;
 }): ReactNode {
   const labelId = useId();
   return (
     <Select.Root
-      value={String(speed)}
+      value={String(value)}
       disabled={disabled}
       onValueChange={(chosen) => {
-        onSpeedChange(Number(chosen));
+        onChange(Number(chosen));
       }}
     >
       <Select.Trigger className="annotate-speed" aria-labelledby={labelId}>
         <span id={labelId} className="annotate-speed__label">
-          {TEXTS.speed}
+          {label}
         </span>
         <span className="annotate-speed__value">
           <Select.Value />
@@ -313,9 +573,9 @@ function SpeedChip({
       <Select.Portal>
         <Select.Content className="menu" position="popper" side="top" sideOffset={6}>
           <Select.Viewport>
-            {SPEEDS.map((rate) => (
-              <Select.Item key={rate} value={String(rate)} className="menu__item">
-                <Select.ItemText>{TEXTS.speedValue(rate)}</Select.ItemText>
+            {choices.map((choice) => (
+              <Select.Item key={choice} value={String(choice)} className="menu__item">
+                <Select.ItemText>{wording(choice)}</Select.ItemText>
                 <Select.ItemIndicator className="menu__check">
                   <Glyph name="check" />
                 </Select.ItemIndicator>

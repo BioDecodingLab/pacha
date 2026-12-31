@@ -292,6 +292,15 @@ class UploadWork(BackgroundWork):
         del kind
         return []
 
+    def holds(self, task: TaskId) -> bool:
+        """Tell whether a test's list holds a task."""
+        return any(kept.task == task for kept in self.tasks)
+
+    def is_stopping(self, task: TaskId) -> bool:
+        """Answer no, since this list ends each cancel at once."""
+        del task
+        return False
+
     def is_cancelled(self, task: TaskId) -> bool:
         """Tell whether a task stopped after a cancel or was dismissed, as the shell lists it."""
         found = next((kept for kept in self.tasks if kept.task == task), None)

@@ -72,6 +72,7 @@ from pacha.shared_kernel.identifiers import (
     SurveyId,
 )
 from pacha.shared_kernel.records import Record, Verdict, encode_record, make_record
+from pacha.shared_kernel.seen_versions import SeenVersions
 from pacha.shared_kernel.views import OwnerFile
 from tests.support.bus import History, Waiting, arrival
 from tests.support.by_hand import RowsByHand
@@ -623,6 +624,7 @@ class ModelsWorld:
                 option_views=fakes.option_views,
                 job_kits=fakes.run_views,
                 timings=ModelTimings(own, _timing_ports(line_ports, timing_files)),
+                shown=SeenVersions.following(outbox.bus),
             )
             yield cls(
                 folder,
@@ -665,7 +667,9 @@ class ModelsWorld:
         self.shell.launch_again()
         self.line_ports = dataclasses.replace(self.line_ports, work=self.shell.work)
         self.runs = CardClassifications(self.own, self.line_ports)
-        self.ports = dataclasses.replace(self.ports, runs=self.runs)
+        self.ports = dataclasses.replace(
+            self.ports, runs=self.runs, shown=SeenVersions.following(self.outbox.bus)
+        )
         self.service = Models(self.own, self.ports)
 
     def record(

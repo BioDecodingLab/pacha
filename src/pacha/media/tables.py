@@ -356,6 +356,11 @@ TABLES: Final = Tables(
         ('CREATE INDEX "card_medium_by_card"\n  ON "card_medium" ("card")'),
         ('CREATE INDEX "card_medium_by_deployment"\n  ON "card_medium" ("deployment")'),
         ('CREATE INDEX "card_medium_by_sequence"\n  ON "card_medium" ("sequence")'),
+        (
+            'CREATE INDEX "media_by_id_file_state"\n'
+            '  ON "media" ("id", "file_state")\n'
+            "  WHERE \"file_state\" IN ('erased', 'in the recycle bin', 'retained')"
+        ),
         ('CREATE INDEX "row_record_by_row"\n  ON "row_record" ("row")'),
         ('CREATE INDEX "verified_copy_by_backup_place"\n  ON "verified_copy" ("backup_place")'),
         ('CREATE INDEX "verified_copy_by_media"\n  ON "verified_copy" ("media")'),

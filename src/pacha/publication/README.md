@@ -31,6 +31,10 @@ Camtrap DP package from those rows. `standard.py` reads the copy of Camtrap DP
 1.0.2 in `camtrap_dp_1_0_2/`, `checks.py` validates a package against it without
 the network, and `staging.py` builds each package in a folder of the data folder
 before anything reaches the destination.
+A stopped export is retried through `resume.py`. `jobs.py` holds what an export
+read before it built, `kept.py` keeps that and the finished files under the data
+folder's lock, and `facts.py` tells whether something changed so that the retry
+starts again.
 `places.py` rounds each station's place and hides a protected station,
 `package.py` decides which media files leave and copies them. `gps.py` cuts the
 tags, the GPS block among them, out of a still, and `clips.py` copies a clip

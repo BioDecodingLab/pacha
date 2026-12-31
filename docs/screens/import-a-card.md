@@ -78,6 +78,10 @@ Each change of state moves the focus to the page's heading, so a screen reader a
 
 A cancel that the core refuses keeps the copy at step 3 under the band «PACHA no pudo cancelar la tarea. Vuelve a intentarlo.», and the copy then ends as any other. The core refuses when it cannot save the task's change (B1 of `cancel_task`) or when the copy ended just before the cancel arrived (P3).
 
+## What she reads when the cloud store has not confirmed the visit
+
+The core refuses `import_card` with 503 `CloudStoreUnavailable` while the cloud store has [not confirmed the act that made or changed the visit](../design/synchronisation-and-membership.md#pacha-takes-back-an-act-that-never-reached-the-store). The screen returns to step 2 with the text «La nube no responde o todavía no confirma tu último cambio, así que PACHA no guardó nada. Vuelve a intentarlo en unos minutos.» Restoring a deleted deployment (E17) gives the same text while the store does not answer. No frame draws this state, so the text takes the band of the other refusals ([D-1117](../decisions.md#how-the-coding-runs)).
+
 ## The cards of E16 follow the last answer
 
 The copy asks `list_files_recorded_by_other_import` at each change of the background work, and the result asks once more. Each answer replaces the cards, and an empty answer hides them, so an ordinary import reads as main.4 describes. When the other import is cancelled (V15), its files leave the answer, and the count drops with them. A failed call keeps the last cards, and an answer that arrives after a newer one is dropped. A status message says «La misma tarjeta se importó desde otra computadora.» once when the cards first show, while the band's count changes in silence ([D-1106](../decisions.md#rules-of-the-code)).

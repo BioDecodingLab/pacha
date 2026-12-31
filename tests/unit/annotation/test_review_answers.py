@@ -25,6 +25,7 @@ from pacha.shared_kernel.errors import InvalidInputError, UnknownIdentifierError
 from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import MediaId, TrackId
 from tests.support.annotation import PartitionWorld
+from tests.support.consensus import land_waiting
 from tests.support.review_answers import ReviewScene
 
 
@@ -209,6 +210,22 @@ def test_a_field_that_no_assignment_holds_waits_for_the_task_of_the_correction(
         scene.world.service.record_answer(scene.expert, other_batch_field, scene.value_answer())
 
     assert not scene.rows_of_answers()
+
+
+def test_a_review_batch_takes_no_answer_before_the_take_arrives(scene: ReviewScene) -> None:
+    # PACHA may take back a take that waits, and her answer would then never count (UC-01 E9).
+    taker = scene.another_expert()
+    scene.world.service.take_batch(taker, scene.offer.batch)
+    before = _acts(scene)
+
+    with pytest.raises(NotImplementedError):
+        scene.world.service.record_answer(taker, scene.field, scene.value_answer())
+    saved_while_the_take_waits = _acts(scene) - before
+    land_waiting(scene.world)
+    scene.world.service.record_answer(taker, scene.field, scene.value_answer())
+
+    assert saved_while_the_take_waits == 0
+    assert [row[1] for row in scene.rows_of_answers()] == [str(taker)]
 
 
 def test_the_first_answer_opens_the_assignment_and_the_second_does_not_open_it_again(

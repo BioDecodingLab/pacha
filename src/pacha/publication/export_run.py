@@ -46,7 +46,12 @@ class ExportRun:
         Args:
             units_total: A unit is a file that leaves or a package built.
         """
-        self._apart.hand_back(partial(self._progress.set_total, units_total))
+        self._apart.hand_back(partial(self._set_total, units_total))
+
+    @property
+    def cancelled(self) -> bool:
+        """Whether the coordinator cancelled the export, as an earlier report learned."""
+        return self._cancelled.is_set()
 
     def one_more(self) -> None:
         """Report one more finished unit, and stop at this safe point when told to.
@@ -80,7 +85,13 @@ class ExportRun:
         """
         self._apart.hand_back(partial(self._progress.fail, reason))
 
+    def _set_total(self, units_total: int) -> None:
+        """Run on the core's thread: give the units, never fewer than a resumed task has done."""
+        self._progress.set_total(max(units_total, self._progress.progress.units_done))
+
     def _advance(self, done: int) -> None:
         """Run on the core's thread: report the units and keep the answer to the thread apart."""
-        if not self._progress.advance(done):
+        # A resumed task keeps its count, which no report may lower, while this run counts again
+        # from its first file (UC-50 V2.2).
+        if not self._progress.advance(max(done, self._progress.progress.units_done)):
             self._cancelled.set()
