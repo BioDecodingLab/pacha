@@ -2,28 +2,37 @@ import { describe, expect, it } from 'vitest';
 
 import { type ExchangeFacts, contentOf, pillOf, TileTone } from './dialog-content.ts';
 import {
+  AFTER_NEW_KEY,
+  anAssignment,
   aReport,
-  COMPUTER_KEY,
+  aStampNotice,
   aStatus,
-  type Scenario,
+  BATCH,
+  COMPUTER_KEY,
+  FILE_MISSING,
   FULL,
   FULL_NOTHING_WAITING,
   MIXED,
   NEVER,
   NEVER_UNPLANNED,
   NEW_KEY,
+  NOT_FITTED,
   NOTHING_NEW,
   NOW,
   OFFLINE,
   OFFLINE_AN_HOUR,
   OFFLINE_COORDINATOR,
+  OTHER_KEY,
   PHOTOS_WAITING,
   REFUSED,
+  type Scenario,
   STOPPED,
   SYNCHRONISED,
+  UNSTAMPED,
   WAITING,
 } from './fixtures.ts';
-import { PillTone, secondsOf, standingOf } from './sync-view.ts';
+import { batchCodesOf, type DataRow, PillTone, secondsOf, standingOf } from './sync-view.ts';
+import { unstampedFilesOf } from './unstamped-files.ts';
 
 function factsOf(scenario: Scenario): ExchangeFacts {
   return {
@@ -33,6 +42,11 @@ function factsOf(scenario: Scenario): ExchangeFacts {
     offlineSeconds: scenario.offline === undefined ? undefined : secondsOf(scenario.offline),
     report: scenario.report,
     plan: scenario.plan,
+    answersWaiting:
+      scenario.offline === undefined ? undefined : (scenario.status?.records_waiting ?? 0),
+    unstamped: unstampedFilesOf(scenario.notices ?? []),
+    batchCodes: batchCodesOf(scenario.assignments ?? []),
+    keyMade: false,
   };
 }
 
@@ -68,6 +82,17 @@ describe('pillOf', () => {
     expect(pillOf(unknown, false)).toEqual({
       text: 'Sincronización',
       tone: PillTone.Neutral,
+      glyph: 'cloud-arrow-up',
+      working: false,
+    });
+  });
+
+  it('says only what waits once the window made the new key (E12)', () => {
+    const facts = { ...factsOf(NEW_KEY), keyMade: true };
+
+    expect(pillOf(facts, false)).toEqual({
+      text: 'Por enviar: 3',
+      tone: PillTone.Warning,
       glyph: 'cloud-arrow-up',
       working: false,
     });
@@ -144,7 +169,7 @@ describe('contentOf', () => {
     ['a full store', FULL, TileTone.Danger, 'cloud-slash'],
     ['a refused store', REFUSED, TileTone.Danger, 'cloud-slash'],
     ['a stop halfway', STOPPED, TileTone.Warning, 'cloud-arrow-up'],
-    ['a wait for a new key', NEW_KEY, TileTone.Warning, 'cloud-slash'],
+    ['a wait for a new key', NEW_KEY, TileTone.Danger, 'warning-circle'],
   ] as const)(
     'colours and draws the tile of %s by its standing',
     (_case, scenario, tone, glyph) => {
@@ -251,7 +276,6 @@ describe('contentOf', () => {
   it.each([
     ['the full store, with its seconds', FULL, 'ayer a las 10:35:22'],
     ['a stop halfway', STOPPED, 'ayer a las 10:35'],
-    ['a new key', NEW_KEY, 'ayer a las 10:35'],
   ])(
     'names the day of the last success on the dialog of %s as well (E3.1)',
     (_case, scenario, value) => {
@@ -310,19 +334,158 @@ describe('contentOf', () => {
     });
   });
 
-  it('says that nothing incomplete was applied after a stop halfway (E2)', () => {
+  it('says where the exchange stopped and what still waits in the outbox (E2)', () => {
     const content = contentOf(factsOf(STOPPED), NOW);
 
-    expect(content.title).toBe('El último intercambio no terminó');
+    expect(content.title).toBe('El intercambio se cortó a la mitad');
     expect(content.description).toMatch(/^Nada incompleto se aplicó\./u);
-    expect(content.rows.map(({ label }) => label)).toEqual(['Último que funcionó', 'Por enviar']);
+    expect(content.rows).toEqual([
+      { label: 'Último que funcionó', value: 'a las 10:42' },
+      { label: 'Por enviar', value: '3 registros' },
+    ]);
   });
 
-  it('says that nothing is sent until a new key exists (E12)', () => {
+  it('takes the outbox of a stop halfway from the outbox summary when the core gave it (E2)', () => {
+    const facts = { ...factsOf(STOPPED), answersWaiting: 5 };
+
+    expect(contentOf(facts, NOW).rows.at(-1)).toEqual({
+      label: 'Por enviar',
+      value: '5 registros',
+    });
+  });
+
+  it('keeps the outbox of a stop halfway from the status for a coordinator (E2)', () => {
+    const facts = { ...factsOf(STOPPED), answersWaiting: undefined };
+
+    expect(contentOf(facts, NOW).rows.at(-1)).toEqual({
+      label: 'Por enviar',
+      value: '3 registros',
+    });
+  });
+
+  it('says why nothing is sent and what to do about it until a new key exists (E12)', () => {
     const content = contentOf(factsOf(NEW_KEY), NOW);
 
-    expect(content.title).toBe('Esta computadora necesita una llave nueva');
-    expect(content.description).toBe('PACHA no envía nada hasta tener una llave nueva.');
+    expect(content.title).toBe('Esta computadora parece restaurada o clonada');
+    expect(content.glyph).toBe('warning-circle');
+    expect(content.description).toMatch(/^Antes de enviar, PACHA comprueba/u);
+    expect(content.rows.map(({ label }) => label)).toEqual([
+      'Qué vio',
+      'Por qué se detiene',
+      'Qué hacer',
+      'Por enviar',
+    ]);
+    expect(content.rows.at(-1)?.value).toBe('3 registros');
+  });
+
+  it('says only what waits once the window made the key (E12)', () => {
+    const content = contentOf({ ...factsOf(NEW_KEY), keyMade: true }, NOW);
+
+    expect(content.description).toMatch(/^La llave nueva ya está creada\./u);
+    expect(content.rows).toEqual([{ label: 'Por enviar', value: '3 registros' }]);
+  });
+
+  it('says after a new key that what the store held is not sent again, only in that opening (E12)', () => {
+    const row = (afterNewKey: boolean): DataRow | undefined =>
+      contentOf(factsOf(AFTER_NEW_KEY), NOW, afterNewKey).rows.find(
+        ({ label }) => label === 'Quitado de la bandeja',
+      );
+
+    expect(row(true)).toMatchObject({
+      value: 'Lo que la nube ya tenía no se envía otra vez.',
+      note: 'Con la llave nueva, PACHA recibió todo, quitó de la bandeja lo que la nube ya tenía y envió el resto.',
+    });
+    expect(row(false)).toBeUndefined();
+  });
+
+  it.each([
+    ['a plain success', SYNCHRONISED, false, false],
+    ['photos that wait (V3)', PHOTOS_WAITING, false, false],
+    ['a new key (E12)', AFTER_NEW_KEY, true, true],
+    ['a missing file (E14)', FILE_MISSING, false, true],
+    ['photos that did not fit (E7)', NOT_FITTED, false, true],
+    ['a file without stamps (E11)', UNSTAMPED, false, true],
+    ['a file without stamps before any report', { ...UNSTAMPED, report: undefined }, false, true],
+  ] as const)(
+    'tells the button whether %s is an exception',
+    (_case, scenario, afterNewKey, reported) => {
+      expect(contentOf(factsOf(scenario), NOW, afterNewKey).reportsException).toBe(reported);
+    },
+  );
+
+  it('names each missing file by its computer, number and folder (E14)', () => {
+    const missing = [
+      { computer_key: OTHER_KEY, folder: 'shared', number: 3 },
+      { computer_key: OTHER_KEY, folder: 'coordinators', number: 12 },
+      { computer_key: OTHER_KEY, folder: 'third', number: 1 },
+      { computer_key: OTHER_KEY, folder: 'elsewhere', number: 1234 },
+    ];
+    const facts = factsOf({ ...FILE_MISSING, report: aReport({ files_missing: missing }) });
+    const row = contentOf(facts, NOW).rows.find(({ label }) => label === 'Falta');
+
+    expect([row?.value, ...(row?.also ?? [])]).toEqual([
+      'El archivo 0003 de la computadora 9c41ab07, en la carpeta compartida',
+      'El archivo 0012 de la computadora 9c41ab07, en la carpeta de la coordinación',
+      'El archivo 0001 de la computadora 9c41ab07, en la tercera carpeta',
+      'El archivo 1234 de la computadora 9c41ab07',
+    ]);
+    expect(row?.note).toBe(
+      'Lo demás se aplicó igual. Una computadora que tenga ese archivo lo vuelve a subir.',
+    );
+  });
+
+  it('names each batch by its code, with the room needed and free above the reserve (E7)', () => {
+    const batch = NOT_FITTED.report?.media_not_fitted[0];
+    if (batch === undefined) {
+      throw new Error('The fixture holds a batch that did not fit.');
+    }
+    const uncoded = '00000000-0000-4000-8000-0000000000e2';
+    const small = {
+      batch: uncoded,
+      room_needed: { amount: 512, unit: 'Megabyte' },
+      room_free: { amount: 1.5, unit: 'Gigabyte' },
+    } as const;
+    const facts = factsOf({
+      ...NOT_FITTED,
+      report: aReport({ media_not_fitted: [batch, small] }),
+      assignments: [anAssignment(BATCH, 'RIV25-1002-7f3a'), anAssignment(uncoded, null)],
+    });
+    const row = contentOf(facts, NOW).rows.find(({ label }) => label === 'No cupieron');
+
+    expect([row?.value, ...(row?.also ?? [])]).toEqual([
+      'Las fotos del lote RIV25-1002-7f3a piden 2,3 GB; quedan 0 GB libres además de los 2 GB que PACHA reserva.',
+      'Las fotos de un lote piden 512 MB; quedan 1,5 GB libres además de los 2 GB que PACHA reserva.',
+    ]);
+  });
+
+  it('adds no row for a success that found nothing missing and nothing left out', () => {
+    const labels = contentOf(factsOf(SYNCHRONISED), NOW).rows.map(({ label }) => label);
+
+    expect(labels).toEqual(['Enviado', 'Recibido', 'Cambió de estado', 'Por enviar']);
+  });
+
+  it('says which file went a day without its stamps and when it reached this computer (E11)', () => {
+    const row = contentOf(factsOf(UNSTAMPED), NOW).rows.find(({ label }) => label === 'Sin sellos');
+
+    expect(row?.value).toBe(
+      'El archivo 0003 de la computadora 9c41ab07, que llegó ayer a las 10:41, estuvo un día sin sus dos sellos de tiempo.',
+    );
+  });
+
+  it('lists every file without stamps (E11)', () => {
+    const facts = factsOf({ ...UNSTAMPED, notices: [aStampNotice(3), aStampNotice(4)] });
+    const row = contentOf(facts, NOW).rows.find(({ label }) => label === 'Sin sellos');
+
+    expect(row?.also).toEqual([expect.stringContaining('El archivo 0004')]);
+  });
+
+  it('keeps the files without stamps when no exchange has completed (E11)', () => {
+    const facts = { ...factsOf(UNSTAMPED), report: undefined };
+
+    expect(contentOf(facts, NOW).rows.map(({ label }) => label)).toEqual([
+      'Sin sellos',
+      'Por enviar',
+    ]);
   });
 
   it('shows no rows before the core answers', () => {

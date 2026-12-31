@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { aReport, aStatus } from './fixtures.ts';
+import { anAssignment, aReport, aStatus } from './fixtures.ts';
 import {
+  batchCodesOf,
   canRequest,
   fieldChangesOf,
   isFailure,
+  mayListAssignments,
   mayReadOutbox,
+  offersNewKey,
   offersRecordsOnly,
   requestIsPrimary,
   secondsOf,
@@ -54,7 +57,7 @@ describe('what each standing offers the dialog', () => {
   });
 
   it('offers a request except while the core is unknown or waits for a new key', () => {
-    expect(ALL.filter((standing) => !canRequest(standing))).toEqual([
+    expect(ALL.filter((standing) => !canRequest(standing, false))).toEqual([
       Standing.Unknown,
       Standing.NewKeyNeeded,
     ]);
@@ -68,11 +71,26 @@ describe('what each standing offers the dialog', () => {
     ]);
   });
 
-  it('draws the request amber after a success and soft in a failure', () => {
-    expect(requestIsPrimary(Standing.Synchronised)).toBe(true);
-    expect(requestIsPrimary(Standing.Never)).toBe(true);
-    expect(requestIsPrimary(Standing.Offline)).toBe(false);
-    expect(requestIsPrimary(Standing.StoreFull)).toBe(false);
+  it('offers the request, and no second key, once the window made the new key (E12)', () => {
+    expect(canRequest(Standing.NewKeyNeeded, true)).toBe(true);
+    expect(canRequest(Standing.Unknown, true)).toBe(false);
+    expect(offersNewKey(Standing.NewKeyNeeded, true)).toBe(false);
+  });
+
+  it('offers a new key only while the core waits for one (E12)', () => {
+    expect(ALL.filter((standing) => offersNewKey(standing, false))).toEqual([
+      Standing.NewKeyNeeded,
+    ]);
+  });
+
+  it('draws the request amber after a plain success and soft in a failure or an exception', () => {
+    expect(requestIsPrimary(Standing.Synchronised, false)).toBe(true);
+    expect(requestIsPrimary(Standing.Never, false)).toBe(true);
+    expect(requestIsPrimary(Standing.Offline, false)).toBe(false);
+    expect(requestIsPrimary(Standing.StoreFull, false)).toBe(false);
+    expect(requestIsPrimary(Standing.Synchronised, true)).toBe(false);
+    expect(requestIsPrimary(Standing.Waiting, true)).toBe(false);
+    expect(requestIsPrimary(Standing.NewKeyNeeded, false)).toBe(true);
   });
 });
 
@@ -98,6 +116,29 @@ describe('mayReadOutbox', () => {
   it('admits a person who holds one admitted role among others', () => {
     expect(mayReadOutbox(['coordinator', 'expert'])).toBe(true);
     expect(mayReadOutbox(['ML practitioner', 'coordinator', 'specialist'])).toBe(true);
+  });
+});
+
+describe('mayListAssignments', () => {
+  it.each([['annotator'], ['expert'], ['specialist'], ['coordinator']] as const)(
+    'admits the role «%s», which the role matrix admits to the open assignments',
+    (role) => {
+      expect(mayListAssignments(['ML practitioner', role])).toBe(true);
+    },
+  );
+
+  it('refuses a person with no role that the role matrix admits', () => {
+    expect(mayListAssignments(['ML practitioner'])).toBe(false);
+  });
+});
+
+describe('batchCodesOf', () => {
+  it('maps each batch to its code and leaves out one without a code', () => {
+    const coded = anAssignment('one', 'RIV25-1002-7f3a');
+
+    expect([...batchCodesOf([coded, anAssignment('two', null)])]).toEqual([
+      ['one', 'RIV25-1002-7f3a'],
+    ]);
   });
 });
 

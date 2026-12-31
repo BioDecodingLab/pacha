@@ -1,8 +1,9 @@
 /**
- * The journeys of the synchronisation (UC-10 main, V1 to V3, E1, E3): Playwright opens their
- * stories in the built Storybook, checks each state with axe, walks one path with the keyboard
- * alone and compares the screens with their baselines at 1440, 1024 and 640 px wide (D-402,
- * D-403, D-1119). A reviewer approves each baseline against its Figma frame (D-1117).
+ * The journeys of the synchronisation (UC-10 main, V1 to V3, E1 to E3, E7, E11, E12, E14):
+ * Playwright opens their stories in the built Storybook, checks each state with axe, walks two
+ * paths with the keyboard alone and compares the screens with their baselines at 1440, 1024
+ * and 640 px wide (D-402, D-403, D-1119). A reviewer approves each baseline against its Figma
+ * frame (D-1117).
  */
 
 import AxeBuilder from '@axe-core/playwright';
@@ -14,6 +15,14 @@ const TOP_BAR = 'screens-synchronisation--top-bar';
 const MAIN_FLOW = 'screens-synchronisation--synchronised';
 const OFFLINE_TOP_BAR = 'screens-synchronisation--top-bar-offline';
 const STORE_FULL = 'screens-synchronisation--store-full';
+const STOPPED = 'screens-synchronisation--stopped-halfway';
+const NEW_KEY = 'screens-synchronisation--new-key-needed';
+const NEW_KEY_MADE = 'screens-synchronisation--new-key-made';
+const NEW_KEY_UNANSWERED = 'screens-synchronisation--new-key-unanswered';
+const NEW_KEY_NOT_MADE = 'screens-synchronisation--new-key-not-made';
+const FILE_MISSING = 'screens-synchronisation--file-missing';
+const NOT_FITTED = 'screens-synchronisation--not-fitted';
+const UNSTAMPED = 'screens-synchronisation--unstamped';
 
 // Each state's story, with the text that shows once its play function has ended, since under
 // load a story's first text shows before its play ends and axe would check a state in between.
@@ -45,13 +54,22 @@ const STATES: readonly { readonly id: string; readonly ready: (page: Page) => Lo
     ready: (page) => page.getByText('La nube no acepta los archivos de esta computadora.'),
   },
   {
-    id: 'screens-synchronisation--stopped-halfway',
+    id: STOPPED,
     ready: (page) => page.getByText(/Nada incompleto se aplicó/u),
   },
+  { id: NEW_KEY, ready: (page) => page.getByText(/^Si enviara, habría dos archivos/u) },
+  { id: NEW_KEY_MADE, ready: (page) => page.getByText(/^Lo que la nube ya tenía/u) },
   {
-    id: 'screens-synchronisation--new-key-needed',
-    ready: (page) => page.getByText('PACHA no envía nada hasta tener una llave nueva.'),
+    id: NEW_KEY_UNANSWERED,
+    ready: (page) => page.getByRole('alert').filter({ hasText: 'No llegó respuesta' }),
   },
+  {
+    id: NEW_KEY_NOT_MADE,
+    ready: (page) => page.getByRole('alert').filter({ hasText: 'necesita la nube' }),
+  },
+  { id: FILE_MISSING, ready: (page) => page.getByText(/^El archivo 0003 de la computadora/u) },
+  { id: NOT_FITTED, ready: (page) => page.getByText(/^Las fotos del lote/u) },
+  { id: UNSTAMPED, ready: (page) => page.getByText(/^El archivo 0003 de la computadora/u) },
   { id: 'screens-synchronisation--six-steps', ready: (page) => page.getByText('Informar.') },
   {
     id: 'screens-synchronisation--working',
@@ -165,12 +183,52 @@ test('the keyboard alone opens the dialog, sets the switch, reads the six steps 
   await expect(pill).toBeFocused();
 });
 
+// UC-10 E12: the dialog of a restored computer, from the keyboard alone.
+test('the keyboard alone makes a new key and reads what PACHA removed', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openStory(page, origin, storyIds, NEW_KEY);
+  const dialog = page.getByRole('dialog', { name: /restaurada o clonada/u });
+  const makeKey = dialog.getByRole('button', { name: 'Crear una llave nueva' });
+  await makeKey.waitFor();
+
+  // The steps, «Cerrar» and the act come in this order (the focus stays in the dialog).
+  for (
+    let step = 0;
+    step < 8 && !(await makeKey.evaluate((el) => el === document.activeElement));
+    step += 1
+  ) {
+    await page.keyboard.press('Tab');
+  }
+  await expect(makeKey).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByText(/^Llave nueva creada y registrada a tu nombre/u)).toBeVisible();
+  // The exchange changes the dialog's title, so the rows are read from the one open dialog.
+  const after = page.getByRole('dialog', { name: /^Sincronizado/u });
+  await expect(after.getByText('Lo que la nube ya tenía no se envía otra vez.')).toBeVisible();
+  await expect(after.getByRole('alert')).toHaveCount(0);
+  await noViolations(page);
+});
+
 test.describe('visual baselines', () => {
   test.skip(process.platform !== 'linux', 'The baselines hold the text as Linux draws it.');
 
   const SCREENS: readonly { readonly id: string; readonly ready: (page: Page) => Locator }[] = [
     { id: MAIN_FLOW, ready: (page) => page.getByText('vacía') },
     { id: STORE_FULL, ready: (page) => page.getByText('a las 10:35:22') },
+    { id: STOPPED, ready: (page) => page.getByText(/Nada incompleto se aplicó/u) },
+    { id: NEW_KEY, ready: (page) => page.getByText(/^Si enviara, habría dos archivos/u) },
+    { id: NEW_KEY_MADE, ready: (page) => page.getByText(/^Lo que la nube ya tenía/u) },
+    {
+      id: NEW_KEY_UNANSWERED,
+      ready: (page) => page.getByRole('alert').filter({ hasText: 'No llegó respuesta' }),
+    },
+    { id: FILE_MISSING, ready: (page) => page.getByText(/^El archivo 0003 de la computadora/u) },
+    { id: NOT_FITTED, ready: (page) => page.getByText(/^Las fotos del lote/u) },
+    { id: UNSTAMPED, ready: (page) => page.getByText(/^El archivo 0003 de la computadora/u) },
     {
       id: OFFLINE_TOP_BAR,
       ready: (page) =>
@@ -200,7 +258,9 @@ test.describe('visual baselines', () => {
 
   // The dark mode keeps one baseline for the dialog of the main flow and one for the pill of an
   // offline computer, at 1440 px, since the mode changes colours and not layout.
-  for (const { id, ready } of SCREENS.filter((screen) => screen.id !== STORE_FULL)) {
+  for (const { id, ready } of SCREENS.filter(
+    (screen) => screen.id === MAIN_FLOW || screen.id === OFFLINE_TOP_BAR,
+  )) {
     test(`${id} in the dark mode at 1440 px wide matches its baseline`, async ({
       page,
       origin,

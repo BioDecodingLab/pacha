@@ -65,6 +65,17 @@ export const DIALOG = {
   unavailable: 'PACHA todavía no responde. La sincronización aparece en cuanto el núcleo conteste.',
   recordsOnly: 'Solo registros ahora; fotos cuando haya mejor conexión',
   showSteps: 'Ver los seis pasos',
+  makeKey: 'Crear una llave nueva',
+  keyMade:
+    'Llave nueva creada y registrada a tu nombre. Las demás computadoras aceptarán sus archivos cuando una computadora de coordinación confirme la llave.',
+  keyRefused: 'El núcleo no creó la llave nueva. La bandeja de salida sigue igual.',
+  keyUnanswered: 'No llegó respuesta del núcleo. PACHA no sabe si la llave nueva quedó creada.',
+  /** The cloud store did not answer, so the core made no key (UC-10 E3.1, D-594). */
+  keyNeedsConnection:
+    'Crear la llave nueva necesita la nube. No se guardó nada; vuelve a intentarlo cuando haya conexión.',
+  /** The cloud store refuses this computer's writes or is full (UC-10 E3.1, D-594). */
+  keyCloudRefuses:
+    'Crear la llave nueva necesita la nube, y la nube no recibe ahora lo que escribe esta computadora. No se guardó nada.',
   hideSteps: 'Ocultar los seis pasos',
   stepsTitle: 'Los seis pasos de un intercambio',
   /**
@@ -93,6 +104,13 @@ export const ROW = {
   key: 'Llave de esta computadora',
   toReceive: 'Va a recibir',
   takes: 'Tardará',
+  whatItSaw: 'Qué vio',
+  whyItStops: 'Por qué se detiene',
+  whatToDo: 'Qué hacer',
+  removed: 'Quitado de la bandeja',
+  missingFile: 'Falta',
+  notFitted: 'No cupieron',
+  stamps: 'Sin sellos',
 } as const;
 
 /**
@@ -102,7 +120,7 @@ export const ROW = {
 export const SIX_STEPS: readonly { readonly name: string; readonly says: string }[] = [
   {
     name: 'Empaquetar',
-    says: 'PACHA junta en un archivo por carpeta lo que esperaba en la bandeja de salida, lo firma y pide sus dos sellos de tiempo.',
+    says: 'PACHA junta en un archivo por carpeta lo que esperaba en la bandeja de salida, lo firma y pide sus dos sellos de tiempo. Si falta la respuesta de un notario, o de los dos, el archivo sale con el sello pendiente: una computadora de coordinación da constancia de cuándo lo recibió, y las decisiones quedan provisionales hasta entonces.',
   },
   {
     name: 'Enviar',
@@ -145,11 +163,23 @@ export const CONTENT = {
   refusedRemedy: 'Una coordinadora revisa su acceso. Nada se pierde.',
   meanwhile:
     'Las respuestas, dudas y mensajes esperan en la bandeja de salida; todo lo demás necesita la nube y no se guarda; leer sigue igual.',
-  stoppedTitle: 'El último intercambio no terminó',
+  stoppedTitle: 'El intercambio se cortó a la mitad',
   stoppedDescription:
-    'Nada incompleto se aplicó. Lo que espera en la bandeja de salida sigue allí y sale entero en el próximo intercambio.',
-  newKeyTitle: 'Esta computadora necesita una llave nueva',
-  newKeyDescription: 'PACHA no envía nada hasta tener una llave nueva.',
+    'Nada incompleto se aplicó. El siguiente intercambio sigue donde quedó: lo que espera en la bandeja de salida sale entero.',
+  newKeyTitle: 'Esta computadora parece restaurada o clonada',
+  newKeyDescription:
+    'Antes de enviar, PACHA comprueba que su último archivo en la nube es el que recuerda.',
+  newKeyMadeDescription:
+    'La llave nueva ya está creada. PACHA envía lo que espera en el próximo intercambio.',
+  newKeySaw:
+    'En la nube hay un archivo firmado con la llave de esta computadora que ella no recuerda haber enviado. Parece restaurada desde una copia, o clonada: PACHA no envía nada y pide una llave nueva.',
+  newKeyWhy: 'Si enviara, habría dos archivos distintos con la misma llave y el mismo número.',
+  newKeyToDo:
+    'Crear una llave nueva: queda registrada a tu nombre, y lo que espera en la bandeja de salida sale firmado con ella.',
+  removed: 'Lo que la nube ya tenía no se envía otra vez.',
+  removedNote:
+    'Con la llave nueva, PACHA recibió todo, quitó de la bandeja lo que la nube ya tenía y envió el resto.',
+  missingNote: 'Lo demás se aplicó igual. Una computadora que tenga ese archivo lo vuelve a subir.',
   neverTimeUnread: 'PACHA aún no sabe cuánto va a tardar.',
   neverSynchronised: 'ninguno todavía',
 } as const;
@@ -174,6 +204,60 @@ export function agree(count: number, one: string, many: string): string {
  */
 export function groupThousands(count: number): string {
   return String(count).replace(/\B(?=(\d{3})+(?!\d))/gu, ' ');
+}
+
+/** The words for each folder of the cloud store that a record file's place names. */
+const FOLDER_WORDS: Readonly<Record<string, string>> = {
+  shared: 'la carpeta compartida',
+  coordinators: 'la carpeta de la coordinación',
+  third: 'la tercera carpeta',
+};
+
+// The number of a record file has four digits in its name (D-582), as the Figma's «0003».
+function fileNumberText(number: number): string {
+  return String(number).padStart(4, '0');
+}
+
+/**
+ * Names a record file that the series of a computer lacks (UC-10 E14). No operation names the
+ * person of a computer's key, so the sentence names the computer by the start of its key, as the
+ * notices do.
+ *
+ * @param number - The file's number in the computer's series.
+ * @param computer - The start of the computer's key.
+ * @param folder - The folder of the series; an unknown folder is left out.
+ * @returns The sentence.
+ */
+export function missingFileText(number: number, computer: string, folder: string): string {
+  const place = FOLDER_WORDS[folder];
+  const where = place === undefined ? '' : `, en ${place}`;
+  return `El archivo ${fileNumberText(number)} de la computadora ${computer}${where}`;
+}
+
+/**
+ * Says what a batch's photos need and what room the computer has for them (UC-10 E7.1).
+ *
+ * @param code - The readable code of the batch (D-348), or undefined when the window does not
+ *     know it.
+ * @param needed - The room that the photos need, such as «2,3 GB».
+ * @param free - The room free above the 2 GB that PACHA keeps free, such as «0 GB».
+ * @returns The sentence.
+ */
+export function shortfallText(code: string | undefined, needed: string, free: string): string {
+  const batch = code === undefined ? 'de un lote' : `del lote ${code}`;
+  return `Las fotos ${batch} piden ${needed}; quedan ${free} libres además de los 2 GB que PACHA reserva.`;
+}
+
+/**
+ * Says that a record file went a day without its two time stamps (UC-10 E11).
+ *
+ * @param number - The file's number in the computer's series.
+ * @param computer - The start of the computer's key.
+ * @param seen - When the file first reached this computer, such as «a las 10:40».
+ * @returns The sentence.
+ */
+export function unstampedText(number: number, computer: string, seen: string): string {
+  return `El archivo ${fileNumberText(number)} de la computadora ${computer}, que llegó ${seen}, estuvo un día sin sus dos sellos de tiempo.`;
 }
 
 /**

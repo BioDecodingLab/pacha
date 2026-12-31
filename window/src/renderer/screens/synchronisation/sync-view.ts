@@ -1,7 +1,7 @@
 /**
  * The rules that turn what the core says of the exchanges into what the pill and the dialog
  * show: where the computer stands, what the pill says, and the rows of the report (UC-10 main,
- * V1 to V3, E1, E3).
+ * V1 to V3, E1 to E3, E12).
  *
  * The rules are pure functions of the core's answers, so a test checks each one without a
  * window. The words themselves live in `texts.ts`.
@@ -21,6 +21,9 @@ export type FirstSynchronisationPlan = components['schemas']['FirstSynchronisati
 
 /** The scope of a request: records and media, or records only (UC-10 V3). */
 export type SynchronisationScope = components['schemas']['SynchronisationScope'];
+
+/** One open assignment as `list_open_assignments` gives it, with its batch and code. */
+export type AssignmentSummary = components['schemas']['AssignmentSummary'];
 
 /** Where the computer stands with the cloud store, which the pill and the dialog repeat. */
 export const Standing = {
@@ -96,6 +99,32 @@ export function mayReadOutbox(roles: readonly Role[]): boolean {
   return roles.some((role) => OUTBOX_READERS.has(role));
 }
 
+// The roles that the role matrix admits to `list_open_assignments` (D-190), for the same reason
+// as the outbox readers: the window never asks a person whom the core would refuse.
+const ASSIGNMENT_HOLDERS: ReadonlySet<Role> = new Set<Role>([...OUTBOX_READERS, 'coordinator']);
+
+/**
+ * Whether the person may list her open assignments, which give the codes of her batches.
+ *
+ * @param roles - The roles of the person's grants in force now.
+ * @returns True when one role is annotator, expert, specialist or coordinator.
+ */
+export function mayListAssignments(roles: readonly Role[]): boolean {
+  return roles.some((role) => ASSIGNMENT_HOLDERS.has(role));
+}
+
+/**
+ * Maps each batch of the assignments to its readable code (D-348), so the dialog can name it.
+ *
+ * @param assignments - Her open assignments.
+ * @returns The codes by batch identifier; a batch without a code is left out.
+ */
+export function batchCodesOf(
+  assignments: readonly AssignmentSummary[],
+): ReadonlyMap<string, string> {
+  return new Map(assignments.flatMap(({ batch, code }) => (code === null ? [] : [[batch, code]])));
+}
+
 /** The colouring of the pill, which its icon and text repeat so that colour never speaks alone. */
 export const PillTone = {
   /** Green: everything went up and came down. */
@@ -122,13 +151,30 @@ export function isFailure(standing: Standing): boolean {
 
 /**
  * Whether the dialog offers «Sincronizar ahora». A computer that waits for a new key sends
- * nothing until the person makes one, so a request would only be refused (UC-10 E12).
+ * nothing until the person makes one, so a request would only be refused (UC-10 E12). Once the
+ * window made the key, a request is how the exchange that uses it starts.
  *
  * @param standing - Where the computer stands.
+ * @param keyMade - Whether this window already made the new key that the computer asked for.
  * @returns True when a request can go.
  */
-export function canRequest(standing: Standing): boolean {
-  return standing !== Standing.Unknown && standing !== Standing.NewKeyNeeded;
+export function canRequest(standing: Standing, keyMade: boolean): boolean {
+  if (standing === Standing.NewKeyNeeded) {
+    return keyMade;
+  }
+  return standing !== Standing.Unknown;
+}
+
+/**
+ * Whether the dialog offers «Crear una llave nueva» (UC-10 E12). The status keeps asking for a
+ * key until the next exchange ends, so the dialog offers no second one once this window made it.
+ *
+ * @param standing - Where the computer stands.
+ * @param keyMade - Whether this window already made the new key.
+ * @returns True when the act shows.
+ */
+export function offersNewKey(standing: Standing, keyMade: boolean): boolean {
+  return standing === Standing.NewKeyNeeded && !keyMade;
 }
 
 /**
@@ -148,15 +194,21 @@ export function offersRecordsOnly(standing: Standing): boolean {
 }
 
 /**
- * Whether the primary button of the dialog is amber. The Figma draws «Sincronizar ahora» amber
- * after a success and soft when the store is full (frames 51:2790 and 755:103675). Every
- * failure takes the soft button, since a retry is then no decision.
+ * Whether «Sincronizar ahora» is amber. The Figma draws it amber after a plain success (frame
+ * 51:2790) and soft when the store is full (755:103675) or when the report tells of an exception:
+ * a file without stamps, a new key or a missing file (756:104529, 754:103150, 754:104260). A
+ * retry is then no decision. While the computer still asks for a key that this window made, the
+ * request is the one step left, so it is amber, as the act of frame 754:102443 is.
  *
  * @param standing - Where the computer stands.
+ * @param reportsException - Whether the dialog's rows tell of an exception.
  * @returns True when the button is the amber one.
  */
-export function requestIsPrimary(standing: Standing): boolean {
-  return !isFailure(standing);
+export function requestIsPrimary(standing: Standing, reportsException: boolean): boolean {
+  if (standing === Standing.NewKeyNeeded) {
+    return true;
+  }
+  return !isFailure(standing) && !reportsException;
 }
 
 /**
@@ -183,6 +235,8 @@ export interface DataRow {
   readonly label: string;
   /** The value, in one line or two. */
   readonly value: string;
+  /** Further lines of the value, in the same type, such as a second missing file. */
+  readonly also?: readonly string[] | undefined;
   /** A grey line under the value, such as the remedy of a full store. */
   readonly note?: string | undefined;
 }

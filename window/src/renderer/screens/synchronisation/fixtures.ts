@@ -16,11 +16,13 @@ import {
 } from '../../api/local-api.ts';
 import type { ShellList } from '../../../shared/api/shell-lists.ts';
 import type {
+  AssignmentSummary,
   ExchangeReport,
   ExchangeStatus,
   FirstSynchronisationPlan,
   SynchronisationScope,
 } from './sync-view.ts';
+import type { Notice } from './unstamped-files.ts';
 
 /** The person of every fixture. */
 export const MEMBER = personId('0190f2a4-7c3e-7d1a-9b2c-3d4e5f607182');
@@ -74,6 +76,12 @@ export interface Scenario {
   readonly report: ExchangeReport | undefined;
   /** The plan of a first exchange. */
   readonly plan: FirstSynchronisationPlan | undefined;
+  /** The unread notices that the core gives a coordinator; none unless the case sets them. */
+  readonly notices?: readonly Notice[];
+  /** Her open assignments; none unless the case sets them. */
+  readonly assignments?: readonly AssignmentSummary[];
+  /** The outbox summary's count, when it differs from the status's. */
+  readonly summaryWaiting?: number;
 }
 
 /**
@@ -229,6 +237,100 @@ export const STOPPED: Scenario = { ...BASE, status: aStatus('StoppedHalfway', 3)
 /** UC-10 E12: the core asks for a new key. */
 export const NEW_KEY: Scenario = { ...BASE, status: aStatus('NewKeyNeeded', 3) };
 
+/** UC-10 E12 once the exchange with the new key has sent what the store lacked. */
+export const AFTER_NEW_KEY: Scenario = {
+  ...BASE,
+  report: aReport({ records_sent: 1, records_received: 0, media_received: 0, fields_changed: [] }),
+};
+
+/** An invented start of the fingerprint of a computer's key, which names no computer. */
+export const OTHER_KEY = '9c41ab07d2e85f16'; // gitleaks:allow, invented, opens no computer
+
+/** When the file of `aStampNotice` first reached the coordinator's computer: 10:41 yesterday. */
+export const SEEN_AT = new Date(2026, 10, 15, 10, 41);
+
+/**
+ * Makes the notice that the core writes for a record file that went a day without its stamps.
+ *
+ * @param number - The file's number in the series of the computer of `OTHER_KEY`.
+ * @param fields - The fields that the case sets.
+ * @returns The notice as `list_notices` gives it.
+ */
+export function aStampNotice(number: number, fields: Partial<Notice> = {}): Notice {
+  const file = `shared/records/20261115-104100-${OTHER_KEY}-${String(number).padStart(4, '0')}.jsonl`;
+  return {
+    kind: 'StampPending',
+    text: JSON.stringify({ file, since: SEEN_AT.toISOString() }),
+    read: false,
+    raised_at: SEEN_AT.toISOString(),
+    notice: `00000000-0000-4000-8000-0000000000d${String(number)}`,
+    assignment: null,
+    field: null,
+    reason: null,
+    ...fields,
+  };
+}
+
+/** UC-10 E14: a success that found a file of another computer missing from its series. */
+export const FILE_MISSING: Scenario = {
+  ...BASE,
+  report: aReport({
+    records_sent: 0,
+    records_received: 1,
+    media_received: 0,
+    fields_changed: [],
+    files_missing: [{ computer_key: OTHER_KEY, folder: 'shared', number: 3 }],
+  }),
+};
+
+/** The batch whose photos `NOT_FITTED` could not fit. */
+export const BATCH = '00000000-0000-4000-8000-0000000000e1';
+
+/**
+ * Makes an open annotation assignment of her.
+ *
+ * @param batch - The identifier of the batch.
+ * @param code - The readable code of the batch, or null when it has none.
+ * @returns The assignment as `list_open_assignments` gives it.
+ */
+export function anAssignment(batch: string, code: string | null): AssignmentSummary {
+  return {
+    assignment: '00000000-0000-4000-8000-0000000000f1',
+    batch,
+    code,
+    holder: MEMBER,
+    kind: 'annotation',
+    media_size: null,
+    sequence_count: null,
+    sequences_left: null,
+    state: 'Being worked',
+  };
+}
+
+/** UC-10 E7: a success whose batch of 2.3 GB of photos did not fit above the 2 GB kept free. */
+export const NOT_FITTED: Scenario = {
+  ...BASE,
+  report: aReport({
+    media_received: 0,
+    media_not_fitted: [
+      {
+        batch: BATCH,
+        room_needed: { amount: 2.3, unit: 'Gigabyte' },
+        room_free: { amount: 0, unit: 'Gigabyte' },
+      },
+    ],
+  }),
+  assignments: [anAssignment(BATCH, 'RIV25-1002-7f3a')],
+};
+
+/** UC-10 E11 on a coordinator's computer: one file went a day without its stamps. */
+export const UNSTAMPED: Scenario = {
+  ...BASE,
+  offline: undefined,
+  report: aReport({ records_sent: 0, records_received: 0, media_received: 0, fields_changed: [] }),
+  notices: [aStampNotice(3)],
+};
+
 const UNKNOWN_IDENTIFIER = {
   outcome: CallOutcome.Refused,
   refusal: { status: 404, body: { exception: 'UnknownIdentifier' } },
@@ -259,7 +361,7 @@ export function refusedWith(
 }
 
 /**
- * A fake core that answers the five queries from a scenario and moves to the next scenario when
+ * A fake core that answers the queries from a scenario and moves to the next scenario when
  * the window asks for a synchronisation. A test holds the request open with `hold` to see the
  * dialog while the exchange runs.
  */
@@ -267,6 +369,10 @@ export class ExchangeCore implements LocalApi {
   readonly #fake = new FakeLocalApi();
   #step: RequestStep | undefined;
   #silent = false;
+  #keyResult: OperationResult<'/synchronisation/make_computer_key'> = {
+    outcome: CallOutcome.Done,
+    answer: undefined,
+  };
   #release: (() => void) | undefined;
   #held: Promise<void> | undefined;
 
@@ -285,7 +391,7 @@ export class ExchangeCore implements LocalApi {
     }
   }
 
-  /** Makes the next requests wait for `release`, even after an earlier request ended. */
+  /** Makes the next requests and acts of a new key wait for `release`. */
   holdRequests(): void {
     this.#held = new Promise((resolve) => {
       this.#release = resolve;
@@ -327,6 +433,31 @@ export class ExchangeCore implements LocalApi {
       outcome: CallOutcome.Refused,
       refusal,
     });
+  }
+
+  /** Makes the core refuse the list of notices from now on, as when her role lapses. */
+  refuseNotices(): void {
+    this.#fake.answer('/desktop_shell/list_notices', {
+      outcome: CallOutcome.Refused,
+      refusal: { status: 403, body: { exception: 'ActOutsideRole' } },
+    });
+  }
+
+  /** Makes the core refuse the list of open assignments from now on, as when her role lapses. */
+  refuseAssignments(): void {
+    this.#fake.answer('/annotation/list_open_assignments', {
+      outcome: CallOutcome.Refused,
+      refusal: { status: 403, body: { exception: 'ActOutsideRole' } },
+    });
+  }
+
+  /**
+   * Makes the core end the next act of a new key in this way; it makes the key by default.
+   *
+   * @param result - How `make_computer_key` ends.
+   */
+  answerNewKeyWith(result: OperationResult<'/synchronisation/make_computer_key'>): void {
+    this.#keyResult = result;
   }
 
   /** Lets a held request end. */
@@ -371,7 +502,7 @@ export class ExchangeCore implements LocalApi {
           : {
               outcome: done,
               answer: {
-                answers_waiting: scenario.status?.records_waiting ?? 0,
+                answers_waiting: scenario.summaryWaiting ?? scenario.status?.records_waiting ?? 0,
                 offline_for: scenario.offline,
                 reminder_due: false,
               },
@@ -386,7 +517,15 @@ export class ExchangeCore implements LocalApi {
       .answer(
         '/synchronisation/get_first_synchronisation_plan',
         scenario.plan === undefined ? UNKNOWN_IDENTIFIER : { outcome: done, answer: scenario.plan },
-      );
+      )
+      .answer('/desktop_shell/list_notices', {
+        outcome: done,
+        answer: [...(scenario.notices ?? [])],
+      })
+      .answer('/annotation/list_open_assignments', {
+        outcome: done,
+        answer: [...(scenario.assignments ?? [])],
+      });
   }
 
   /** The scopes of the requests received, oldest first. */
@@ -402,6 +541,11 @@ export class ExchangeCore implements LocalApi {
   ): Promise<OperationResult<P>> {
     if (this.#silent) {
       return { outcome: CallOutcome.CoreUnavailable };
+    }
+    if (path === '/synchronisation/make_computer_key') {
+      await this.#fake.call(path, input);
+      await this.#held;
+      return this.#keyResult as OperationResult<P>;
     }
     if (path !== '/synchronisation/synchronise') {
       return this.#fake.call(path, input);

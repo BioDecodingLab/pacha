@@ -3,6 +3,7 @@ import { type ReactNode, useState } from 'react';
 import { expect, userEvent, within } from 'storybook/test';
 
 import { LocalApiProvider } from '../../api/LocalApiContext.tsx';
+import { CallOutcome, type OperationResult } from '../../api/local-api.ts';
 import { CurrentPersonProvider } from '../../api/current-person.tsx';
 import { AvatarTone } from '../../components/Avatar.tsx';
 import { Glyph } from '../../components/icons.tsx';
@@ -11,15 +12,18 @@ import { screenId } from '../../shell/navigation.ts';
 import { RouteTable, ScreenGroup } from '../../shell/routes.tsx';
 import type { Role } from '../../api/sign-in.tsx';
 import {
+  AFTER_NEW_KEY,
   ANNOTATOR_ROLES,
   COORDINATOR_ROLES,
   ExchangeCore,
+  FILE_MISSING,
   FULL,
   MEMBER,
   MIXED,
   NEVER,
   NEVER_UNPLANNED,
   NEW_KEY,
+  NOT_FITTED,
   NOTHING_NEW,
   NOW,
   OFFLINE,
@@ -33,6 +37,7 @@ import {
   STOPPED,
   succeedsInto,
   SYNCHRONISED,
+  UNSTAMPED,
   WAITING,
 } from './fixtures.ts';
 import { SynchronisationDialog } from './SynchronisationDialog.tsx';
@@ -45,6 +50,8 @@ interface CaseProps {
   readonly scenario?: Scenario | undefined;
   /** What a request does; none for a core that answers no request. */
   readonly step?: RequestStep | undefined;
+  /** How the act of a new key ends; the core makes the key by default. */
+  readonly keyResult?: OperationResult<'/synchronisation/make_computer_key'> | undefined;
   /** Whether a request waits for ever, so the dialog shows an exchange that runs. */
   readonly holds?: boolean | undefined;
   /** Whether nobody has entered with her account yet. */
@@ -55,10 +62,17 @@ interface CaseProps {
 
 // The core stays the same while a story's state changes, so the pill and the dialog read the
 // same fake over the whole story.
-function useCore({ scenario, step, holds }: CaseProps): ExchangeCore | undefined {
-  const [core] = useState(() =>
-    scenario === undefined ? undefined : new ExchangeCore(scenario, step, holds),
-  );
+function useCore({ scenario, step, holds, keyResult }: CaseProps): ExchangeCore | undefined {
+  const [core] = useState(() => {
+    if (scenario === undefined) {
+      return undefined;
+    }
+    const made = new ExchangeCore(scenario, step, holds);
+    if (keyResult !== undefined) {
+      made.answerNewKeyWith(keyResult);
+    }
+    return made;
+  });
   return core;
 }
 
@@ -211,14 +225,77 @@ export const StoppedHalfway: Story = {
   },
 };
 
-/** UC-10 E12: the core asks for a new key, so the dialog offers no request. */
+/** UC-10 E12: a restored computer asks for a new key; frame 754:102443. */
 export const NewKeyNeeded: Story = {
+  args: { scenario: NEW_KEY, step: succeedsInto(AFTER_NEW_KEY) },
+  play: async () => {
+    const dialog = within(await within(document.body).findByRole('dialog'));
+    await expect(await dialog.findByText(/^Si enviara, habría dos archivos/u)).toBeVisible();
+  },
+};
+
+/** UC-10 E12 once the person made the key and the exchange ran; frame 754:103150. */
+export const NewKeyMade: Story = {
+  args: { scenario: NEW_KEY, step: succeedsInto(AFTER_NEW_KEY) },
+  play: async () => {
+    const dialog = within(await within(document.body).findByRole('dialog'));
+    await userEvent.click(await dialog.findByRole('button', { name: 'Crear una llave nueva' }));
+    await expect(await dialog.findByText(/^Lo que la nube ya tenía/u)).toBeVisible();
+  },
+};
+
+/** UC-10 E12 when the exchange that follows the new key gets no answer. */
+export const NewKeyUnanswered: Story = {
   args: { scenario: NEW_KEY },
   play: async () => {
     const dialog = within(await within(document.body).findByRole('dialog'));
+    await userEvent.click(await dialog.findByRole('button', { name: 'Crear una llave nueva' }));
+    await expect(await dialog.findByRole('alert')).toHaveTextContent(/No llegó respuesta/u);
+  },
+};
+
+/** UC-10 E12 and E3.1: the cloud store does not answer, so the core makes no key. */
+export const NewKeyNotMade: Story = {
+  args: {
+    scenario: NEW_KEY,
+    keyResult: {
+      outcome: CallOutcome.Refused,
+      refusal: { status: 503, body: { exception: 'CloudStoreUnavailable' } },
+    },
+  },
+  play: async () => {
+    const dialog = within(await within(document.body).findByRole('dialog'));
+    await userEvent.click(await dialog.findByRole('button', { name: 'Crear una llave nueva' }));
+    await expect(await dialog.findByRole('alert')).toHaveTextContent(/necesita la nube/u);
+  },
+};
+
+/** UC-10 E14: the report names a file missing from a computer's series; frame 754:104260. */
+export const FileMissing: Story = {
+  args: { scenario: FILE_MISSING },
+  play: async () => {
+    const dialog = within(await within(document.body).findByRole('dialog'));
+    await expect(await dialog.findByText(/^El archivo 0003 de la computadora/u)).toBeVisible();
+  },
+};
+
+/** UC-10 E7: the photos of a batch did not fit; frame 237:29488. */
+export const NotFitted: Story = {
+  args: { scenario: NOT_FITTED },
+  play: async () => {
+    const dialog = within(await within(document.body).findByRole('dialog'));
     await expect(
-      await dialog.findByText('PACHA no envía nada hasta tener una llave nueva.'),
+      await dialog.findByText(/^Las fotos del lote RIV25-1002-7f3a piden/u),
     ).toBeVisible();
+  },
+};
+
+/** UC-10 E11 on a coordinator's computer: a file a day without its stamps; frame 756:104529. */
+export const Unstamped: Story = {
+  args: { scenario: UNSTAMPED, roles: COORDINATOR_ROLES },
+  play: async () => {
+    const dialog = within(await within(document.body).findByRole('dialog'));
+    await expect(await dialog.findByText(/^El archivo 0003 de la computadora/u)).toBeVisible();
   },
 };
 
