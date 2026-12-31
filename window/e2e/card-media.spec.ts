@@ -38,6 +38,31 @@ const DIALOG_STATES = [
   ['move-answered', 'Qué pasa al mover'],
 ] as const;
 
+type State = (typeof PAGE_STATES)[number][0] | (typeof DIALOG_STATES)[number][0];
+
+interface NamedControl {
+  readonly role: 'button' | 'combobox' | 'heading' | 'tab';
+  readonly name: string;
+}
+
+const MOVE_BUTTON: NamedControl = { role: 'button', name: 'Mover medios' };
+const TARGET_CHOOSER: NamedControl = { role: 'combobox', name: 'A qué despliegue pertenecen' };
+
+// The states whose text shows before the screen makes its last move of the focus, by the control
+// that takes the focus. A closed dialog or list gives the focus back a moment later, and React
+// draws a tab or a heading before it runs the effect that moves the focus there.
+const LAST_FOCUS: Readonly<Partial<Record<State, NamedControl>>> = {
+  moved: MOVE_BUTTON,
+  'move-result-unread': MOVE_BUTTON,
+  archive: { role: 'tab', name: 'Un archivo de muchas tarjetas' },
+  'archive-cancelled': {
+    role: 'heading',
+    name: 'Importación del archivo «Monitoreo» cancelada',
+  },
+  'move-unanswered': TARGET_CHOOSER,
+  'move-answered': TARGET_CHOOSER,
+};
+
 test.skip(
   process.env['PACHA_STORYBOOK_DIR'] === undefined,
   'PACHA_STORYBOOK_DIR names no built Storybook.',
@@ -230,8 +255,14 @@ async function showWholeContent(page: Page, width: number): Promise<void> {
     .toBe(true);
 }
 
-// The focus moved for screen readers; a baseline shows the page at rest.
-async function rest(page: Page): Promise<void> {
+// The focus moved for screen readers; a baseline shows the page at rest. A blur sent before the
+// screen's last move of the focus leaves the focus ring in the screenshot, so the blur waits for
+// that move (D-1119).
+async function rest(page: Page, story: State): Promise<void> {
+  const last = LAST_FOCUS[story];
+  if (last !== undefined) {
+    await expect(page.getByRole(last.role, { name: last.name, exact: true })).toBeFocused();
+  }
   await page.evaluate(() => {
     (document.activeElement as HTMLElement | null)?.blur();
   });
@@ -246,7 +277,7 @@ for (const width of WIDTHS) {
     }) => {
       await page.setViewportSize({ width, height: 900 });
       await openState(page, origin, storyIds, story, proof);
-      await rest(page);
+      await rest(page, story);
       await showWholeContent(page, width);
 
       await expect(page).toHaveScreenshot(`${STORY}${story}-${String(width)}.png`, {
@@ -262,13 +293,7 @@ for (const width of WIDTHS) {
     }) => {
       await page.setViewportSize({ width, height: 900 });
       await openState(page, origin, storyIds, story, proof);
-      // The chooser takes the focus back a moment after its list closes, and the proof can show
-      // before that. A blur sent too early leaves the chooser's focus ring in the screenshot, so
-      // the test first waits for the focus (D-1119).
-      await expect(
-        page.getByRole('combobox', { name: 'A qué despliegue pertenecen' }),
-      ).toBeFocused();
-      await rest(page);
+      await rest(page, story);
 
       await expect(page).toHaveScreenshot(`${STORY}${story}-${String(width)}.png`, {
         maxDiffPixelRatio: 0.001,
