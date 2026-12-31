@@ -16,7 +16,8 @@ import { Glyph } from '../../components/icons.tsx';
 import { TileTone } from '../../components/IconTile.tsx';
 import { ProgressBar } from '../../components/ProgressBar.tsx';
 import { countLabel } from './format.ts';
-import { COPY, RESULT, STOPPED, TIMESTAMP_ISSUES, UNREADABLE_REASONS } from './texts.ts';
+import { isRepeatedImport } from './import-flow.ts';
+import { CANCELLED, COPY, RESULT, STOPPED, TIMESTAMP_ISSUES, UNREADABLE_REASONS } from './texts.ts';
 
 type Schemas = components['schemas'];
 
@@ -132,11 +133,13 @@ export interface ResultCardsProps {
  * subtitle says, so the card offers no button of its own (Figma 56:3974).
  *
  * @param props - The result.
- * @returns The two cards.
+ * @returns The card of the import, and the card of the models where the result names one.
  */
 export function ResultCards({ result, card, carriesGps }: ResultCardsProps): ReactNode {
   const ingested = result.deployment_state === 'Ingested';
   const { classification } = result;
+  const repeated = isRepeatedImport(result);
+  const modelsTitle = repeated ? RESULT.modelsAgain : RESULT.models;
   return (
     <div className="import-result">
       <section className="import-card" aria-label={RESULT.card}>
@@ -188,25 +191,32 @@ export function ResultCards({ result, card, carriesGps }: ResultCardsProps): Rea
           files={result.files_left_out.map(({ file_name }) => file_name)}
         />
       </section>
-      <section className="import-card" aria-label={RESULT.models}>
-        <CardHeader
-          title={RESULT.models}
-          subtitle={RESULT.modelsSubtitle(classification.sequence_count)}
-          icon={<Glyph name="film" />}
-          iconTone={TileTone.Warning}
-        />
-        <ul className="import-models">
-          {classification.models.map((model) => (
-            <li key={model.job} className="import-models__model">
-              <span className="import-models__name">{model.name}</span>
-              {model.untested ? <Badge tone={BadgeTone.Error}>{RESULT.untested}</Badge> : null}
-            </li>
-          ))}
-        </ul>
-        {classification.models.some((model) => model.untested) ? (
-          <p className="import-card__note">{RESULT.untestedNote}</p>
-        ) : null}
-      </section>
+      {/* With no model in use no run exists, so no card names one (UC-14 step 4). */}
+      {classification.models.length === 0 ? null : (
+        <section className="import-card" aria-label={modelsTitle}>
+          <CardHeader
+            title={modelsTitle}
+            subtitle={
+              repeated
+                ? RESULT.modelsAgainSubtitle
+                : RESULT.modelsSubtitle(classification.sequence_count)
+            }
+            icon={<Glyph name="film" />}
+            iconTone={TileTone.Warning}
+          />
+          <ul className="import-models">
+            {classification.models.map((model) => (
+              <li key={model.job} className="import-models__model">
+                <span className="import-models__name">{model.name}</span>
+                {model.untested ? <Badge tone={BadgeTone.Error}>{RESULT.untested}</Badge> : null}
+              </li>
+            ))}
+          </ul>
+          {classification.models.some((model) => model.untested) ? (
+            <p className="import-card__note">{RESULT.untestedNote}</p>
+          ) : null}
+        </section>
+      )}
     </div>
   );
 }
@@ -252,6 +262,96 @@ export function StoppedCard({ result, card }: StoppedCardProps): ReactNode {
       <Banner tone={BannerTone.Info} icon={<Glyph name="arrows-clockwise" />}>
         {STOPPED.resume(unchecked, missing)}
       </Banner>
+    </section>
+  );
+}
+
+/** What a cancel removed and what it kept (UC-14 V15.2). */
+export type Cancellation =
+  /** Only this computer recorded the card, so PACHA discarded it whole. */
+  | { readonly kind: 'whole'; readonly copied: number | undefined }
+  /** Another computer may have recorded files of the card, which stay (UC-14 E16.1). */
+  | { readonly kind: 'shared' }
+  /**
+   * An earlier import recorded part of the card, which stays (UC-14 V1.2). `added` counts the
+   * new files that the card still holds, or is undefined when PACHA could not read it.
+   */
+  | { readonly kind: 'repeated'; readonly added: number | undefined };
+
+/** A cancelled copy, as its card tells it. */
+export interface CancelledCopy {
+  /** The card's name. */
+  readonly card: string;
+  /** The files the card holds, as the preview counted them. */
+  readonly fileCount: number;
+  /** The station of the deployment that took the card. */
+  readonly station: string;
+  /** What the cancel removed and kept. */
+  readonly left: Cancellation;
+}
+
+// The words that a cancel's card gives each case.
+function cancelledWords(
+  left: Cancellation,
+  station: string,
+): { readonly title: string; readonly removed: string; readonly next: string } {
+  switch (left.kind) {
+    case 'whole':
+      return {
+        title: CANCELLED.card,
+        removed: CANCELLED.removed(left.copied),
+        next: CANCELLED.next(station),
+      };
+    case 'shared':
+      return {
+        title: CANCELLED.sharedCard,
+        removed: CANCELLED.sharedRemoved,
+        next: CANCELLED.keptNext,
+      };
+    case 'repeated':
+      return {
+        title: CANCELLED.keptCard,
+        removed: CANCELLED.keptRemoved(left.added),
+        next: CANCELLED.keptNext,
+      };
+  }
+}
+
+/**
+ * Draws what the cancel of a copy did, as frame 886:115989 draws it.
+ *
+ * A first import that no other computer shares discards the card whole. A repeated import keeps
+ * the files of the earlier imports, and a cancel while it copies the failed files again keeps its
+ * new files too (UC-14 V1.2, V15.2, D-574).
+ *
+ * @param props - The cancelled copy.
+ * @returns The card.
+ */
+export function CancelledCard({ cancelled }: { readonly cancelled: CancelledCopy }): ReactNode {
+  const { card, fileCount, station, left } = cancelled;
+  const words = cancelledWords(left, station);
+  // Only a card discarded whole has a count of its own: the reading of the copy also counts the
+  // files of earlier imports and of other computers.
+  const copied = left.kind === 'whole' ? left.copied : undefined;
+  return (
+    <section className="import-card" aria-label={words.title}>
+      <CardHeader
+        title={words.title}
+        subtitle={CANCELLED.cardSubtitle(card, fileCount)}
+        icon={<Glyph name="x-circle" />}
+        iconTone={TileTone.Warning}
+      />
+      {copied === undefined ? null : (
+        <div className="import-stage import-stage--cancelled">
+          <p className="import-stage__head">
+            <span className="import-stage__label">{CANCELLED.stage}</span>
+            <span className="import-stage__state">{CANCELLED.stageState(copied)}</span>
+          </p>
+          <ProgressBar label={CANCELLED.stage} done={copied} total={Math.max(fileCount, 1)} />
+        </div>
+      )}
+      <p className="import-card__text">{words.removed}</p>
+      <p className="import-card__text">{words.next}</p>
     </section>
   );
 }

@@ -69,7 +69,8 @@ Each state below has a story in `Screens/Card media` or a component test. The fo
 | Copy under way | The cards done, as the archive's task counts them, and «Cancelar la importación». After a lost answer or a fault of the core, the view follows the task until it ends. |
 | Result or task unread | The reason and «Volver a leer el resultado», and never «Archivo importado». «Volver al origen» shows too, except while `import_archive` is unanswered. |
 | Fault of the core | The view goes back to the proposal with the reason when no card entered. If a card entered, «La importación se detuvo» shows with its result. |
-| Archive ended | The figures with their method, the result of each card, the models and the waiting cards. A cancel names the card that PACHA discarded. |
+| Archive ended | The figures with their method, the result of each card, the models and the waiting cards. |
+| Archive cancelled (V10) | The focus moves to the title, above the finished cards and the discarded one with the files that PACHA removed ([886:115741]). With a finished card, a note says that the next proposal leaves out its folder. |
 | Waiting card | «Decidir sobre los archivos» opens its card view with the files to decide on and their times ([D-684](../decisions.md#phase-2-requirements-september-to-november-2026)). A failed clock shows a line and no button. |
 | Waiting card, folder being read | A line says that PACHA reads, until the files show. |
 | Blank | The sequence on the annotation canvas, the detector's proposals, «Está vacía», the species search and «No sé» ([D-735](../decisions.md#phase-2-requirements-september-to-november-2026)). |
@@ -104,6 +105,12 @@ The following table records each departure and its reason ([D-1117](../decisions
 | The waiting cards have no «Estado» column, and a failed clock shows a line in place of «Corregir la hora». | Every row waits, and no screen corrects a clock. |
 | While PACHA reads, the proposal and a waiting card show a line, and «Buscar visitas» shows busy. | The frames draw no such state, and each read can take long. |
 | The sweep of blanks is a tab with the annotation canvas, the species search and the cards of the review screen. | The Figma draws no screen for it, only the panel [398:88292]. |
+| A cancelled archive shows its title under the tabs, where 886:115741 draws it as the page's title. | The import of an archive is one tab of «Tarjetas y medios». |
+| The card of the removed files draws the `x-circle` glyph, where 886:115741 draws a crossed-out cloud. | The icon set has no crossed-out cloud. |
+| The screen names the discarded card, where the frame writes «la tarjeta 31 de 40». | The result also lists the cards of earlier runs, so it gives no position. |
+| The screen names no storage, such as Drive, in what PACHA removed. | The screen reads an archive of a local folder alone. |
+| «puedes mostrarlas de nuevo» is left out. | The proposal lists no hidden folder. |
+| The result of each card and the waiting cards stay below the frame's cards. | A waiting card still needs her answer. |
 
 ## What the design left open
 

@@ -517,6 +517,16 @@
   color: var(--color-estados-exito-tinta);
 }
 
+/* A cancelled stage reads grey, as frame 886:115989 draws it, since its green would say that
+   the copy passed. */
+.import-stage--cancelled .import-stage__state {
+  color: var(--color-neutros-tinta-2);
+}
+
+.import-stage--cancelled .progress {
+  --progress-fill: var(--color-neutros-tinta-2);
+}
+
 .import-result {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
@@ -674,4 +684,35 @@
   margin: 4px 0 0;
   font: var(--text-etiqueta-13-regular);
   color: var(--color-neutros-tinta);
+}
+
+/* The sentences of the cards of a card given again, cancelled or read by the models alone, in the
+   ink of frames 237:34873, 886:115989 and 886:116242. */
+.import-card__text {
+  margin: 0;
+  font: var(--text-cuerpo-14-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+/* A discarded card reads red, as frame 886:115741 draws it. */
+.import-stage--discarded .import-stage__state {
+  color: var(--color-estados-error-tinta);
+}
+
+/* The sequences of a repeated import and of a card read with the models alone. */
+.import-screen .import-sequences {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.import-screen .import-link {
+  display: inline-block;
+  min-height: 24px;
+  color: var(--color-estados-exito-tinta);
+  font: var(--text-etiqueta-13-negrita-subrayada);
+  text-decoration: underline;
 }

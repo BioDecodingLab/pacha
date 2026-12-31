@@ -7,8 +7,15 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import type { ReactNode } from 'react';
 import { expect, userEvent, within } from 'storybook/test';
 
+import { ShellList } from '../../../shared/api/shell-lists.ts';
 import { CurrentPersonProvider } from '../../api/current-person.tsx';
-import type { LocalApi } from '../../api/local-api.ts';
+import type { FakeLocalApi } from '../../api/fake-local-api.ts';
+import type {
+  LocalApi,
+  OperationInput,
+  OperationPath,
+  OperationResult,
+} from '../../api/local-api.ts';
 import { AvatarTone } from '../../components/Avatar.tsx';
 import { ApplicationFrame } from '../../shell/ApplicationFrame.tsx';
 import { screenId } from '../../shell/navigation.ts';
@@ -219,15 +226,38 @@ export const ArchiveEntries: Story = {
   },
 };
 
+// A core whose archive task ends as cancelled once she cancels it, with one card discarded, so the
+// keyboard journey walks from the copy to the cancelled archive (UC-14 V10).
+function endingOnCancel(fake: FakeLocalApi): LocalApi {
+  return {
+    call<P extends OperationPath>(path: P, input: OperationInput<P>): Promise<OperationResult<P>> {
+      const answer = fake.call(path, input);
+      if (path === '/desktop_shell/cancel_task') {
+        fake
+          .answer(
+            '/media/get_archive_import_result',
+            done({ ...ARCHIVE_RESULT, discarded_card: 'ST06_R2', removed_files: 1100 }),
+          )
+          .answer('/desktop_shell/get_background_task', done({ state: 'Cancelled' } as never));
+        fake.announce(ShellList.BackgroundTasks);
+      }
+      return answer;
+    },
+    onListChanged: (listener) => fake.onListChanged(listener),
+  };
+}
+
 /** The copy under way, with its progress and the cancel (frame 791:106368, step 4). */
 export const ArchiveCopying: Story = {
   args: {
-    api: cardsApi()
-      .answer('/media/import_archive', { outcome: 'core-unavailable' })
-      .answer(
-        '/desktop_shell/get_background_task',
-        done({ state: 'Running', units_done: 1, units_total: 2 } as never),
-      ),
+    api: endingOnCancel(
+      cardsApi()
+        .answer('/media/import_archive', { outcome: 'core-unavailable' })
+        .answer(
+          '/desktop_shell/get_background_task',
+          done({ state: 'Running', units_done: 1, units_total: 2 } as never),
+        ),
+    ),
   },
   play: async ({ canvasElement }) => {
     await startImport(canvasElement);
@@ -249,7 +279,7 @@ export const ArchiveCancelled: Story = {
   play: async ({ canvasElement }) => {
     await startImport(canvasElement);
     const canvas = within(canvasElement);
-    await expect(await canvas.findByText(/^Importación cancelada/)).toBeVisible();
+    await expect(await canvas.findByRole('heading', { name: /cancelada$/ })).toBeVisible();
   },
 };
 

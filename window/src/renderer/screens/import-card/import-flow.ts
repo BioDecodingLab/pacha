@@ -64,6 +64,8 @@ export interface CardLists {
   readonly otherDeployment: readonly Schemas['FileInOtherDeployment'][];
   /** The arrival photo that PACHA asks about, if one lies beyond the tolerance (UC-14 E19.1). */
   readonly arrival: Schemas['ArrivalPhotoQuestion'] | undefined;
+  /** The files whose earlier copy failed or is missing, on a card given again (UC-14 V1.1). */
+  readonly toCopyAgain: readonly Schemas['FileToCopy'][];
 }
 
 /** A card that PACHA set nothing apart from and asks nothing about. */
@@ -73,7 +75,39 @@ export const NO_LISTS: CardLists = {
   sameName: [],
   otherDeployment: [],
   arrival: undefined,
+  toCopyAgain: [],
 };
+
+/**
+ * Says whether an earlier import recorded part of this card under the deployment that takes it
+ * (UC-14 V1).
+ *
+ * The preview counts a file as already imported also when another deployment holds it, which is
+ * no earlier import of this card (E11), so the screen reads the deployment of each file.
+ *
+ * @param recorded - The card's files that PACHA already holds, each with its deployment.
+ * @param deployment - The deployment that takes the card.
+ * @returns Whether the card is given again.
+ */
+export function givenAgain(
+  recorded: readonly Schemas['FileInOtherDeployment'][],
+  deployment: string,
+): boolean {
+  return recorded.some((file) => file.deployment === deployment);
+}
+
+/**
+ * Says whether the import that just ended was a repeated one (UC-14 V1.3).
+ *
+ * The core counts replaced and added files only when an earlier import recorded a file of the
+ * card, so both stay 0 for a first import.
+ *
+ * @param result - What get_card_import_result gave.
+ * @returns Whether the import replaced or added a file of an earlier import.
+ */
+export function isRepeatedImport(result: Schemas['CardImportResult']): boolean {
+  return result.replaced_files + result.added_files > 0;
+}
 
 /**
  * Gives the choices of a card just given at step 1.

@@ -249,10 +249,24 @@ export const ARCHIVE_TEXTS = {
   cancel: 'Cancelar la importación',
   doneTitle: 'Archivo importado',
   stoppedTitle: 'La importación se detuvo',
-  cancelled: (card: string | null, removed: number): string =>
-    card === null
-      ? 'Importación cancelada: las tarjetas terminadas se quedan.'
-      : `Importación cancelada: las tarjetas terminadas se quedan. PACHA descartó la tarjeta ${card} y borró ${countLabel(removed)} ${removed === 1 ? 'archivo copiado' : 'archivos copiados'}.`,
+  cancelledTitle: (archive: string): string => `Importación del archivo «${archive}» cancelada`,
+  cancelledAt: (card: string | null): string =>
+    card === null ? 'Ninguna tarjeta quedó a medias.' : `Cancelada en la tarjeta ${card}.`,
+  archiveCards: 'Tarjetas del archivo',
+  archiveSize: (archive: string, cards: number): string =>
+    `${archive} · ${cards === 1 ? '1 tarjeta' : `${countLabel(cards)} tarjetas`}`,
+  finishedCards: (count: number): string =>
+    count === 1 ? '1 tarjeta terminada' : `${countLabel(count)} tarjetas terminadas`,
+  stay: (count: number): string => (count === 1 ? 'se queda importada' : 'se quedan importadas'),
+  discardedName: (card: string): string => `Tarjeta ${card}`,
+  discarded: 'descartada entera',
+  removedTitle: (card: string): string => `De la tarjeta ${card} no queda nada en la nube`,
+  removedFiles: (card: string, removed: number): string =>
+    `PACHA quitó ${removed === 1 ? 'el archivo' : `los ${countLabel(removed)} archivos`} de la tarjeta ${card} que ya había copiado.`,
+  hidden: (count: number): string =>
+    count === 1
+      ? 'Si importas el archivo otra vez, PACHA no propone la carpeta ya importada.'
+      : `Si importas el archivo otra vez, PACHA no propone las ${countLabel(count)} carpetas ya importadas.`,
   media: 'Medios registrados',
   mediaDetail: (cards: number, waiting: number): string =>
     `${countLabel(cards)} ${cards === 1 ? 'tarjeta' : 'tarjetas'}, ${countLabel(waiting)} por resolver`,

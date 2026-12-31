@@ -5,7 +5,13 @@ import { expect, userEvent, within } from 'storybook/test';
 import { ShellList } from '../../../shared/api/shell-lists.ts';
 import { CurrentPersonProvider } from '../../api/current-person.tsx';
 import type { FakeLocalApi } from '../../api/fake-local-api.ts';
-import { CallOutcome, type LocalApi } from '../../api/local-api.ts';
+import {
+  CallOutcome,
+  type LocalApi,
+  type OperationInput,
+  type OperationPath,
+  type OperationResult,
+} from '../../api/local-api.ts';
 import { AvatarTone } from '../../components/Avatar.tsx';
 import { ApplicationFrame } from '../../shell/ApplicationFrame.tsx';
 import { screenId } from '../../shell/navigation.ts';
@@ -28,6 +34,8 @@ import {
   OTHER_CAMERA_FILES,
   previewOf,
   RECORDED_ELSEWHERE,
+  RECORDED_HERE,
+  REPEATED_RESULT,
   resultOf,
   SAME_NAME_FILES,
   SECOND_CAMERA_REVISION,
@@ -145,7 +153,29 @@ export const ClockFailed: Story = {
   },
 };
 
-const copying = new CopyingLocalApi(mainFlowApi());
+// Makes the fake end the import's task as cancelled, as the core does before import_card answers
+// a cancelled copy (UC-14 V15).
+function endTheTaskCancelled(fake: FakeLocalApi): void {
+  fake.answer('/desktop_shell/get_background_task', done(importTaskOf('Cancelled')));
+}
+
+// A core whose copy ends once she cancels it, since import_card answers after a cancel (UC-14
+// V15), so the keyboard journey walks from the copy to its cancelled card.
+class CancellableCopy extends CopyingLocalApi {
+  override call<P extends OperationPath>(
+    path: P,
+    input: OperationInput<P>,
+  ): Promise<OperationResult<P>> {
+    const answer = super.call(path, input);
+    if (path === '/desktop_shell/cancel_task') {
+      endTheTaskCancelled(this.fake);
+      this.release();
+    }
+    return answer;
+  }
+}
+
+const copying = new CancellableCopy(mainFlowApi());
 
 /** Step 3 while the card copies: half the files copied, fewer checked (UC-14 main.4). */
 export const Copying: Story = {
@@ -167,7 +197,7 @@ export const Copying: Story = {
 
 const cancelling = new CopyingLocalApi(mainFlowApi());
 
-/** Step 1 again after she cancelled the copy, which discards the card whole (UC-14 V15). */
+/** The cancelled copy, which discards the card whole (UC-14 V15). */
 export const Cancelled: Story = {
   args: { api: cancelling },
   play: async ({ canvasElement }) => {
@@ -181,8 +211,11 @@ export const Cancelled: Story = {
     cancelling.fake.announce(ShellList.BackgroundTasks);
     await canvas.findByText('1 206 / 2 412');
     await userEvent.click(canvas.getByRole('button', { name: 'Cancelar la importación' }));
+    endTheTaskCancelled(cancelling.fake);
     cancelling.release();
-    await expect(await canvas.findByText(/^Importación de ST03_R4 cancelada/u)).toBeVisible();
+    await expect(
+      await canvas.findByRole('heading', { level: 1, name: 'Importación de ST03_R4 cancelada' }),
+    ).toBeVisible();
   },
 };
 
@@ -387,3 +420,64 @@ export const ArrivalPhoto: Story = {
 
 /** The screen before anybody signs in, when PACHA cannot tell who imports. */
 export const NoPerson: Story = { args: { signedIn: false } };
+
+// A card that PACHA holds in part, so step 2 names the files that it copies again.
+const known = (): FakeLocalApi =>
+  mainFlowApi(previewOf({ files_already_imported: 2363 })).answer(
+    '/media/list_files_in_other_deployment',
+    done(RECORDED_HERE),
+  );
+
+/** Step 2 of a card given again, with the files that PACHA copies again (UC-14 V1.1). */
+export const ReviewAgain: Story = {
+  args: { api: known().answer('/media/get_card_import_result', done(REPEATED_RESULT)) },
+  play: async ({ canvasElement }) => {
+    await readTheCard(canvasElement);
+    await expect(within(canvasElement).getByText('y 2 más')).toBeVisible();
+  },
+};
+
+/** The result of a second import, with the sequences that it changed (UC-14 V1.4). */
+export const ImportedAgain: Story = {
+  args: { api: known().answer('/media/get_card_import_result', done(REPEATED_RESULT)) },
+  play: async ({ canvasElement }) => {
+    await readTheCard(canvasElement);
+    await importTheCard(canvasElement, 'Tarjeta ST03_R4 importada otra vez');
+    await expect(
+      await within(canvasElement).findByText(/quien respondió \(Nadia\)/u),
+    ).toBeVisible();
+  },
+};
+
+// Opens the card as the models alone read it, from the result of the import.
+async function readWithModels(canvasElement: HTMLElement): Promise<void> {
+  await readTheCard(canvasElement);
+  await importTheCard(canvasElement, 'Tarjeta ST03_R4 importada');
+  await userEvent.click(
+    within(canvasElement).getByRole('button', { name: 'Analizar solo con los modelos' }),
+  );
+}
+
+/** A card that nobody will annotate, while the models still classify it (UC-14 V13). */
+export const ModelsRunning: Story = {
+  args: { api: mainFlowApi() },
+  play: async ({ canvasElement }) => {
+    await readWithModels(canvasElement);
+    await expect(
+      await within(canvasElement).findByRole('button', { name: 'Cancelar la ejecución' }),
+    ).toBeEnabled();
+  },
+};
+
+/** A card that nobody will annotate, once the run ended: the models' proposals (UC-14 V13). */
+export const ModelsRead: Story = {
+  args: {
+    api: mainFlowApi().answer('/desktop_shell/get_background_task', done(importTaskOf('Finished'))),
+  },
+  play: async ({ canvasElement }) => {
+    await readWithModels(canvasElement);
+    await expect(
+      await within(canvasElement).findByText('1 secuencia sin resultado del modelo.'),
+    ).toBeVisible();
+  },
+};

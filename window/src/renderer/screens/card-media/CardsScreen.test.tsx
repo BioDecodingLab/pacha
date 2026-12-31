@@ -40,6 +40,7 @@ import {
   TARGET,
   UNREGISTERED_ENTRIES,
 } from './fixtures.ts';
+import { ARCHIVE_TEXTS } from './texts.ts';
 
 type User = ReturnType<typeof userEvent.setup>;
 
@@ -1051,7 +1052,78 @@ describe('importing an archive', () => {
       api.announce(ShellList.BackgroundTasks);
     });
 
-    expect(await screen.findByText(/descartó la tarjeta ST03_R2 y borró 7 archivos/)).toBeDefined();
+    const cards = await screen.findByRole('region', { name: 'Tarjetas del archivo' });
+    expect(cards.textContent).toContain('1 tarjeta terminadase queda importada');
+    expect(cards.textContent).toContain('Tarjeta ST03_R2descartada entera');
+    expect(screen.getByText('Cancelada en la tarjeta ST03_R2.')).toBeDefined();
+    expect(
+      screen.getByText('PACHA quitó los 7 archivos de la tarjeta ST03_R2 que ya había copiado.'),
+    ).toBeDefined();
+    expect(screen.getByText(/no propone la carpeta ya importada/)).toBeDefined();
+    // The title names the folder of the archive, not its whole path.
+    expect(
+      screen.getByRole('heading', { name: 'Importación del archivo «M» cancelada' }),
+    ).toBeDefined();
+  });
+
+  // Cancels the import of the archive in the folder given, whose task then ends as cancelled.
+  async function cancelArchive(
+    folder: string,
+    result: Partial<typeof ARCHIVE_RESULT>,
+  ): Promise<void> {
+    const api = cardsApi()
+      .answer('/media/import_archive', { outcome: 'core-unavailable' })
+      .answer('/desktop_shell/get_background_task', RUNNING)
+      .answer('/desktop_shell/cancel_task', done(undefined));
+    const user = show(api);
+    await openTab(user, 'Un archivo de muchas tarjetas');
+    await user.type(screen.getByRole('textbox', { name: 'Carpeta de arriba' }), folder);
+    await user.click(screen.getByRole('button', { name: 'Leer el árbol de carpetas' }));
+    await user.click(await screen.findByRole('button', { name: 'Importar 2 tarjetas' }));
+    await screen.findByText('1 de 2 tarjetas listas');
+    await user.click(screen.getByRole('button', { name: 'Cancelar la importación' }));
+    api
+      .answer('/media/get_archive_import_result', done({ ...ARCHIVE_RESULT, ...result }))
+      .answer('/desktop_shell/get_background_task', done({ state: 'Cancelled' } as never));
+    act(() => {
+      api.announce(ShellList.BackgroundTasks);
+    });
+    await screen.findByRole('region', { name: 'Tarjetas del archivo' });
+  }
+
+  it('shows no finished row and no note when the cancel came before any card finished', async () => {
+    await cancelArchive('D:\\M', { imported_cards: [], discarded_card: 'ST03_R1' });
+
+    const cards = screen.getByRole('region', { name: 'Tarjetas del archivo' });
+    expect(cards.textContent).not.toMatch(/terminada/u);
+    // The head counts the cards that she confirmed, finished or not.
+    expect(cards.textContent).toContain('M · 2 tarjetas');
+    expect(ARCHIVE_TEXTS.archiveSize('M', 1)).toBe('M · 1 tarjeta');
+    expect(screen.queryByText(/no propone/u)).toBeNull();
+  });
+
+  it('counts several finished cards and one removed file, under the folder’s name', async () => {
+    const card = firstOf(ARCHIVE_RESULT.imported_cards);
+
+    await cancelArchive('/home/nora/Archivo de prueba', {
+      imported_cards: [card, { ...card, card: 'another card' }],
+      discarded_card: 'ST03_R2',
+      removed_files: 1,
+    });
+
+    const cards = screen.getByRole('region', { name: 'Tarjetas del archivo' });
+    expect(cards.textContent).toContain('Archivo de prueba · 2 tarjetas');
+    expect(cards.textContent).toContain('2 tarjetas terminadasse quedan importadas');
+    expect(screen.getByText(/no propone las 2 carpetas ya importadas/u)).toBeDefined();
+    expect(
+      screen.getByText('PACHA quitó el archivo de la tarjeta ST03_R2 que ya había copiado.'),
+    ).toBeDefined();
+    // The focus was on the button that cancelled, which the ended import no longer draws.
+    expect(document.activeElement).toBe(
+      screen.getByRole('heading', {
+        name: 'Importación del archivo «Archivo de prueba» cancelada',
+      }),
+    );
   });
 
   it.each(['Failed', 'Interrupted'])('says that a %s task stopped the import', async (state) => {
@@ -2048,7 +2120,9 @@ describe('the progress and the faults of a copy', () => {
     expect(screen.getByRole('button', { name: 'Volver al origen' })).toBeDefined();
     api.answer('/desktop_shell/get_background_task', done({ state: 'Cancelled' } as never));
     await user.click(screen.getByRole('button', { name: 'Volver a leer el resultado' }));
-    expect(await screen.findByText(/^Importación cancelada/)).toBeDefined();
+    expect(await screen.findByText('Ninguna tarjeta quedó a medias.')).toBeDefined();
+    expect(screen.queryByText(/no queda nada en la nube/)).toBeNull();
+    expect(screen.queryByText('descartada entera')).toBeNull();
   });
 
   it.each([409, 422])(

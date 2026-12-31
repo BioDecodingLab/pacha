@@ -4,7 +4,9 @@
 
 ## Overview
 
-The screen «Tarjetas y medios» imports one card of a camera, as UC-14 describes. The screen covers the main flow, time-lapse photos (V4), files outside the deployment's period (E2), a copy cut halfway (E3), a failed camera clock (E4) and a cancelled copy (V15). The screen also shows the files that the import sets apart: those without a readable time (E5), unreadable files (E6), files of another camera (E7), two files with one name (E10) and files already under another deployment (E11). At step 3 it shows a deployment that changed meanwhile (E17), and at step 2 it asks about an arrival photo beyond the tolerance (E19, [D-1094](../decisions.md#design-points-fixed-before-the-code)). During the copy and in its result, it shows the files that another computer's import of the same card recorded meanwhile (E16). The coordinator gives the card's folder, reads what PACHA found before anything is copied, confirms the visit or chooses another, answers the questions that stop the import, and follows the copy to its result. The chart of sequences shows how PACHA groups the media at each grouping interval, so the screen names its method in plain words ([D-260](../decisions.md#phase-2-requirements-september-to-november-2026)). The screen follows its Figma frames ([D-1117](../decisions.md#how-the-coding-runs)) and meets WCAG 2.2 level AA ([D-1106](../decisions.md#rules-of-the-code)); twenty-six refinements below record where it departs.
+The screen «Tarjetas y medios» imports one card of a camera, as UC-14 describes. The screen covers the main flow, time-lapse photos (V4), files outside the deployment's period (E2), a copy cut halfway (E3) and a failed camera clock (E4). The screen also covers a card given again (V1), a cancel before the copy (V6), a card that nobody will annotate (V13) and a cancelled copy (V15). The files that the import sets apart appear too: those without a readable time (E5), unreadable files (E6), files of another camera (E7), two files with one name (E10) and files already under another deployment (E11).
+
+The coordinator gives the card's folder, reads what PACHA found before anything is copied, confirms the visit or chooses another, answers the questions that stop the import, and follows the copy to its result. At step 3 the screen shows a deployment that changed meanwhile (E17), and at step 2 it asks about an arrival photo beyond the tolerance (E19, [D-1094](../decisions.md#design-points-fixed-before-the-code)). During the copy and in its result, it shows the files that another computer's import of the same card recorded meanwhile (E16). The chart of sequences shows how PACHA groups the media at each grouping interval, so the screen names its method in plain words ([D-260](../decisions.md#phase-2-requirements-september-to-november-2026)). The screen follows its Figma frames ([D-1117](../decisions.md#how-the-coding-runs)) and meets WCAG 2.2 level AA ([D-1106](../decisions.md#rules-of-the-code)). The refinements below record where it departs from the frames.
 
 ## Background
 
@@ -22,9 +24,11 @@ The following table defines each term that this page relies on, with one example
 | set-apart file | A file of the card that step 2 lists apart, because the import needs her answer on it or tells her about it. | Six files without a readable time, which she leaves on the card. |
 | arrival photo | The last file a camera recorded before a visit's control photo, which often shows the team arriving ([D-1036](../decisions.md#the-model-and-how-it-is-reviewed)). | A photo the camera stamped 06:40 at a visit typed at 11:40. |
 | fingerprint | The SHA-256 digest of a file's bytes, which names its medium, so no file is recorded twice. | Two files named 06120001.JPG have two fingerprints and become two media. |
+| repeated import | An import of a card that PACHA already recorded in part, which copies only what failed or is missing. | 37 files replaced and 12 added. |
+| model-only card | A card that nobody annotates, read with the models' proposals alone ([D-851](../decisions.md#phase-2-requirements-september-to-november-2026)). | 200 sequences, none of whose labels counts by itself. |
 | status message | A text that a screen reader reads out without moving the focus (WCAG 2.2, criterion 4.1.3). | «La misma tarjeta se importó desde otra computadora.» when the cards of E16 first show. |
 
-## The screen opens at `#/tarjetas` and calls fifteen operations
+## The screen opens at `#/tarjetas` and calls nineteen operations
 
 The route table holds one row for the screen, in the group «Coordinar», at `#/tarjetas`. This screen is the first of the four tabs that [the card media page](card-media.md) describes. The code lives in `window/src/renderer/screens/import-card/`, with its Spanish texts in `texts.ts`. The following table lists the operations that the screen calls:
 
@@ -34,17 +38,21 @@ The route table holds one row for the screen, in the group «Coordinar», at `#/
 | `get_clock_check` | With each preview, to find where the times jump | E4.1 |
 | `list_files_outside_period` | With a preview that counts files outside the period | E2.1 |
 | `import_card` | When she confirms, with the visit she confirmed or chose; the call lasts the whole copy | main.3 |
-| `get_card_import_result` | At each change of the background work, then once the copy ends or stops, for the visit that takes the card | main.4, E3.1 |
-| `get_background_task` | After the answer of `import_card` was lost, at each change of the background work | main.4, E3.1, V15 |
-| `cancel_task` | To cancel the copy | V15 |
+| `get_card_import_result` | At each change of the background work, once the copy ends or stops, and after a cancel of a repeated import, for the visit that takes the card | main.4, E3.1, V15 |
+| `get_background_task` | After the answer of `import_card` was lost, and in the model-only view, at each change of the background work | main.4, E3.1, V13, V15 |
+| `cancel_task` | To cancel the copy or the run of the models | V13, V15 |
 | `list_files_without_time`, `list_same_name_files`, `list_files_in_other_deployment` | With the first preview of a card; later readings of the same card keep them | E5.1, E10.1, E11.1 |
 | `list_files_of_other_camera` | With the first preview, and again when the deployment changes | E7.1 |
 | `get_arrival_photo_question` | With a preview whose error on arrival, read from an arrival photo, is still empty | E19.1 |
 | `get_deployment_status` | When `import_card` refuses with `DeploymentChangedMeanwhile` | E17.1 |
 | `restore_deployment` | When she restores the deleted deployment, with no fixes | E17.2 (UC-13 V10) |
-| `list_files_recorded_by_other_import` | At each change of the background work during the copy, and once more with the result, for the card in hand | E16.1, V15 |
+| `list_files_recorded_by_other_import` | At each change of the background work during the copy, with the result, and after a cancel of a first import, for the card in hand | E16.1, V15 |
+| `list_files_to_copy_again` | With a preview of a card that holds files recorded under the deployment that takes it | V1.1 |
+| `list_changed_sequences` | With the result of a repeated import | V1.4 |
+| `get_person` | With the changed sequences, for the names of their authors | V1.4 |
+| `get_card_model_result` | Once the run of the models ends, in the model-only view | V13.1 |
 
-## Twenty-one stories show the screen's states
+## Twenty-five stories show the screen's states
 
 Each state is a Storybook story of `Screens/Import a card`, checked by axe in both colour modes. The following table lists them:
 
@@ -59,7 +67,11 @@ Each state is a Storybook story of `Screens/Import a card`, checked by axe in bo
 | Copying | One bar per stage, rereading the figures at each change of the background work | [56:3974] |
 | Imported | The result, the deployment's state, the share of night media and the models | [56:3974], dark [249:41660] |
 | Copy cut | The files that passed, those unchecked and the missing ones | [886:116844] |
-| Cancelled | Step 1 again, under the band «Importación de ST03_R4 cancelada…» (V15) | None; see the refinements |
+| Cancelled | How far the copy got, what PACHA removed or kept, and «Importar otra tarjeta» (V15) | [886:115989] |
+| Given again | Step 2 with «Archivos que fallaron o faltan»: how each earlier copy ended and the first five names (V1) | None; see the refinements |
+| Imported again | «importada otra vez», the files replaced and added, and «Secuencias que cambiaron» with a link to each | [237:34873] |
+| Models running | The run of the models, «Cancelar la ejecución» and what PACHA will show when it ends (V13) | [886:116242] |
+| Models alone | «Solo modelos», the models' names, the labels that count or wait, and the sequences with nothing or no result (V13) | None; see the refinements |
 | No person | «Falta saber quién eres» in place of the steps, before anybody signs in | None; see the refinements |
 | Without time | The six files and the answers «Importar con la fecha del archivo» or «Dejar fuera» | [237:36392] |
 | Unreadable | The result lists the file with its reason and says that PACHA keeps it as a medium | [237:36609] |
@@ -76,7 +88,19 @@ Each answer on a set-apart file is a blocker of the confirmation until she gives
 
 Each change of state moves the focus to the page's heading, so a screen reader announces the new step.
 
-A cancel that the core refuses keeps the copy at step 3 under the band «PACHA no pudo cancelar la tarea. Vuelve a intentarlo.», and the copy then ends as any other. The core refuses when it cannot save the task's change (B1 of `cancel_task`) or when the copy ended just before the cancel arrived (P3).
+A cancel that the core refuses keeps the copy at step 3 under the band «PACHA no pudo cancelar la tarea. Vuelve a intentarlo.», and the copy then ends as any other. The core refuses when it cannot save the task's change (B1 of `cancel_task`) or when the copy ended just before the cancel arrived (P3). A cancel that the core accepts after the last file discards nothing. The screen therefore reads the task's state once `import_card` answers, and only a cancelled task shows a cancelled card, whether she cancelled here or in the background work.
+
+## What a cancelled copy says depends on what the core removed
+
+The screen reads what the cancel left once the copy stopped, because the core removes files only then. The following table lists the three cards of V15 ([D-574](../decisions.md#phase-2-requirements-september-to-november-2026)):
+
+| Card | When | What it says |
+| --- | --- | --- |
+| «PACHA descartó la tarjeta entera» | A first import, and no other computer recorded files of the card. | The files copied at the last reading, their removal, and that the next import starts again. |
+| «PACHA quitó lo que copió esta computadora» | A first import, and another computer recorded files of the card (E16), or PACHA could not ask. | This computer's files go and any other computer's files stay, with no count. |
+| «PACHA conserva lo importado antes» | A repeated import. | The new files that the card still holds, from `added_files`; the earlier files stay. |
+
+A repeated import copies the new files first and then copies again the files that failed. A cancel during the first pass removes the new files, and a cancel during the second keeps everything. The card names the files copied again only when new files stayed. Without new files, PACHA may have copied nothing again, and the sentence on the earlier files covers any that it did.
 
 ## What she reads when the cloud store has not confirmed the visit
 
@@ -88,7 +112,7 @@ The copy asks `list_files_recorded_by_other_import` at each change of the backgr
 
 ## Why the screen reads the import's task after a lost answer
 
-`import_card` answers only when the copy ends, and the window's connection to the core gives up after 300 seconds. A card of 14 GB on a slow reader copies longer than that, so the screen treats a lost answer as a copy still under way. At each change of the background work it reads the figures and the import's task, and the task's state decides the next step: running stays at step 3, finished shows the result, and cancelled says so. A failed task shows the copy cut when a file arrived unchecked or never arrived; otherwise the screen returns to step 2 with the fault text. A fault answer (500) means the copy stopped, and the screen shows the cut whenever a file arrived unchecked or never arrived, which covers a cut on the card's last file (E3.1).
+`import_card` answers only when the copy ends, and the window's connection to the core gives up after 300 seconds. A card of 14 GB on a slow reader copies longer than that, so the screen treats a lost answer as a copy still under way. At each change of the background work it reads the figures and the import's task, and the task's state decides the next step: running stays at step 3, finished shows the result, and cancelled says so. A card that the core discarded answers no figures, so the screen asks about the task that an earlier reading named. A failed task shows the copy cut when a file arrived unchecked or never arrived; otherwise the screen returns to step 2 with the fault text. A fault answer (500) means the copy stopped, and the screen shows the cut whenever a file arrived unchecked or never arrived, which covers a cut on the card's last file (E3.1).
 
 ## Refinements of the Figma, each with its reason
 
@@ -109,7 +133,6 @@ The following table records where the screen departs from its frames ([D-1117](.
 | The top bar's trail ends at «Tarjetas y medios», where 56:3974 adds the card's name. | The import screen does not yet hand the frame the card's name through `useScreenBar` (row «Screen's bar» of [application-frame.md](application-frame.md)). |
 | The done steps keep their pills at step 3, where 56:3974 joins them with lines. | 791:107161 draws the steps as pills, and one look keeps the three steps alike through the flow. |
 | The copy cut offers «Volver a dar la tarjeta» in its header, with the frame's arrows-clockwise glyph; 886:116844 draws no button there. | E3 lets her give the card again, and the frame shows no way to start it. |
-| A cancelled copy returns to step 1 with a green band that names the card. | No frame draws V15; the band of the design system says the outcome, and the folder field is ready for the next card. |
 | On a computer with no person, the screen shows the design system's empty state «Falta saber quién eres». | No frame draws a screen without its person. `get_signed_in_person` names none until a founding or a sign-up has happened ([D-1114](../decisions.md#how-the-coding-runs)). |
 | E5, E6, E7, E10 and E11 show cards at step 2 or in the result, where 237:36609 to 237:37694 draw a dialog over the result. | The dialogs belong to the prototype's review layer; the use case shows these files before she confirms (E7.1, E10.1, E11.1). |
 | The E5 card lists the files and holds both answers as pressed buttons, grey; 237:36392 draws «Dejar fuera» amber. | E5.1 lists the files, and amber stays for the one primary action. |
@@ -121,12 +144,33 @@ The following table records where the screen departs from its frames ([D-1117](.
 | E16 writes one time, such as «a las 10:02», when every file falls within one minute. | The screen shows hours and minutes alone, and no frame draws a single minute; a range would read «entre las 10:02 y las 10:02». |
 | E17 offers «Corregir sus fechas» as «Volver a leer la tarjeta», shown only when the dates changed; a deleted deployment shows «Restaurar el despliegue». | Dates change in the deployments screen, which no task has built in the window yet; a deleted deployment cannot take dates before its restore. |
 | E17's card names the deployment's code, where 886:117331 writes «Gestionar despliegues (UC-13)». | The product shows no use-case codes. |
+| A cancelled copy shows no card «También se cancela en el trabajo en segundo plano», which 886:115989 draws. | That card offers «Cancelar» on a task that is already cancelled. |
+| A cancelled copy offers «Importar otra tarjeta», which 886:115989 does not draw. | Without it the screen offers no way back to the cards. |
+| The count of a cancelled copy is that of the last reading of the copy. | The core discards the card, so no later reading gives the file where the copy stopped. |
+| A cancelled copy of a repeated import, or of a card that another computer shares, shows no count and no bar. | The count of copied files includes files that the cancel keeps. |
+| A cancel before the copy returns to the cards, where 237:35524 draws a result under its note. | V6 copies nothing, so no result exists. |
+| The note «Importa la misma tarjeta otra vez» and its «Entendido» (237:34873) are left out. | The note belongs to the prototype's review layer. |
+| «Secuencias que cambiaron» links to each sequence where 237:34873 draws «Primeras secuencias» with thumbnails. | No operation of this screen gives a thumbnail, and V1 asks PACHA to name the sequences. |
+| The card counts the sequences that changed and the new ones, where the frame counts 11 of 12 added files that joined existing sequences. | A changed sequence carries no count of files. |
+| The result of a repeated import shows «Los modelos vuelven a clasificar las secuencias que cambiaron», which 237:34873 does not draw, with no count. | The card carries the models' names and the «sin probar» mark, and the card of the changed sequences gives the count. |
+| The card writes «personas expertas» and adds the list for an organisation with no expert, where the frame writes «las expertas». | PACHA serves any organisation, and V1 names that list ([D-941](../decisions.md#phase-2-requirements-september-to-november-2026), [D-943](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Step 2 of a repeated import shows the files to copy again. | No frame draws that step, and V1 lists those files before she confirms. |
+| With no model in use, the result shows no card of the models and no «Analizar solo con los modelos», where 56:3974 draws the card. | No run exists then, and step 4 of UC-14 speaks of the models in use. |
+| The result offers «Analizar solo con los modelos», which opens the model-only view. | No frame draws how she says that nobody will annotate the card, and no operation records it. |
+| The run's card leaves out the time estimate and the detection threshold of 886:116242. | No operation of this screen gives them. |
+| The run's card writes «702 secuencias», where 886:116242 writes «las 200 secuencias». | A run after a repeated import covers only the new sequences of the card. |
+| «Seguir la ejecución» is left out. | The work pill of the top bar follows the run. |
+| The view lists the proposals in tables once the run ends. | 886:116242 ends at «Cuando termine», and no frame draws the proposals. |
+| «Ejecutar el modelo ahora» is left out of the sequences with no result. | No screen runs a model yet. |
+| A proposed species shows its scientific name alone, with no common name or rank. | `get_card_model_result` gives the scientific name alone. |
 | E19 takes the parts of the preview's cards: a header with the clock glyph, the facts and two grey buttons. The card names the arrival photo by its file name and shows no image. | No frame draws E19, and no operation that the screen may call gives the image of a card file before the import. |
 
 ## Open points for the next tasks
 
 The following points wait for other tasks:
 
+- **What follows a repeated import.** The card says, as V1 and frame 237:34873 do, that answered sequences pass to the experts, that PACHA tells their authors and the coordinators, and that the models run again ([D-833](../decisions.md#phase-2-requirements-september-to-november-2026)). Annotation's reaction and the authors' notices are not built. Models and datasets already runs over the sequences that a repeated import opens, but not over those that gained photos, so the acceptance scenario of V1 is pending.
+- **The models' proposals.** `get_card_model_result` answers 501 today, because the views of the card's sequences and of the runs' proposals are stand-ins (`local_api/models_stand_ins.py`). The model-only view shows that PACHA could not read the proposals until Media and Annotation serve those views.
 - **Folder mapping.** The screen sends no station for the folder and never asks for one, so the preview looks for the card's visit among those of every deployment that no coordinator deleted. The core has what the mapping needs: `get_folder_station` gives the folder's station, or none, and the name to map ([MQ21](../design/media.md#what-the-import-screens-queries-decide-beyond-the-design)), and `list_deployments` gives the stations to pick from. The window still has to call both before `save_folder_mapping`.
 - **Files that no answer can leave out.** `import_card` leaves out the files whose fingerprints `excluded_files` names, while `FileView` carries no fingerprint. E11 works, because the core never records a fingerprint twice. A file of another camera with no deployment to go to blocks the import (E7.2); the fix is a fingerprint in `FileView`.
 - **The arrival photo's image (E19).** No operation that the screen may call gives the image of a card file before the import. Until one does, she opens the file from the card by the name that the question gives.
