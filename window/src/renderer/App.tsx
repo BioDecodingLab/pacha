@@ -4,11 +4,12 @@
  * the card that replaces the client outside the frame.
  *
  * The window asks the core who uses PACHA when it opens, and every screen acts for her. A
- * founding makes the window ask again when the core wrote the organisation, so the founder can
- * save the confidentiality commitment from the ready card, and once more when it ends, so she
- * finds her screens at once (UC-46, UC-50 V3.1). Before any screen of hers asks the core
- * anything, the window checks the lock of her disk and recovers her background work (UC-50
- * V3.1).
+ * computer that knows nobody opens the sign-up (UC-44), and the sidebar shows a known person her
+ * card and the groups of her roles. A founding makes the window ask again when the core wrote
+ * the organisation, so the founder can save the confidentiality commitment from the ready card,
+ * and once more when it ends, so she finds her screens at once (UC-46, UC-50 V3.1). Before any
+ * screen of hers asks the core anything, the window checks the lock of her disk and recovers her
+ * background work (UC-50 V3.1).
  */
 
 import { type ReactNode, useEffect, useState } from 'react';
@@ -19,6 +20,7 @@ import { bridgeLocalApi, type LocalApi } from './api/local-api.ts';
 import {
   type Role,
   SignInProvider,
+  SignInKind,
   useRefreshSignIn,
   useSignedInPerson,
   useSignInState,
@@ -37,13 +39,15 @@ import { useOpeningChecks } from './shell/opening-checks.ts';
 import { OpeningNotice } from './shell/OpeningNotice.tsx';
 import { ROUTES, RouteTable } from './shell/routes.tsx';
 import { useScreenAddress } from './shell/screen-route.ts';
+import { personCardOf } from './shell/sidebar-roles.ts';
 import { holdFor, holdForOpening } from './shell/SignInHold.tsx';
 
 // The table checks its rows once, when the window loads, so a duplicate identifier stops the
 // window at its start, where every test sees it.
 const ALL_SCREENS = new RouteTable(ROUTES);
 
-// While nobody has signed in, the synchronisation pill hides, so it needs no roles.
+// A person whom the window does not know holds no role: the sidebar shows her «Inicio» alone, and
+// the synchronisation pill, which hides then, asks for nothing.
 const NO_ROLES: readonly Role[] = [];
 
 /**
@@ -134,6 +138,14 @@ function Screens({ api, onHeavyWorkChange, routes }: ScreensProps): ReactNode {
   const replacing = addressed === REPLACE_CLIENT_SCREEN;
   // The checks wait for the frame, so a sign-up or a founding ends before PACHA acts for her.
   const framed = !signingUp && !founding && !replacing;
+  // UC-44 main step 1 makes the sign-up the first screen of a computer that knows nobody, and V3
+  // offers the founding there (D-1114).
+  const nobodyInTheFrame = framed && signIn.kind === SignInKind.NoPerson;
+  useEffect(() => {
+    if (nobodyInTheFrame) {
+      window.location.hash = `#/${SIGN_UP_SCREEN}`;
+    }
+  }, [nobodyInTheFrame]);
   const checks = useOpeningChecks(api, framed ? person : undefined);
   const checked = checks.opening.kind === 'done';
   useEffect(() => {
@@ -189,6 +201,8 @@ function Screens({ api, onHeavyWorkChange, routes }: ScreensProps): ReactNode {
     <ApplicationFrame
       routes={routes}
       api={api}
+      person={person === undefined ? undefined : personCardOf(person)}
+      roles={roles}
       holding={holdFor(signIn) ?? holdForOpening(person, checks.opening)}
       notice={<OpeningNotice {...checks} />}
       // Without a person there is nobody whose roles bound the search (UC-51 V3).

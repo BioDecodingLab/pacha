@@ -16,6 +16,12 @@ import { Sidebar, SidebarForm } from './Sidebar.tsx';
 /** The identifier of the content region, which the skip link targets. */
 export const CONTENT_ID = 'contenido';
 
+/**
+ * What a sidebar shows at its foot. It takes the navigation of the sidebar's entries, so a
+ * control at the foot opens a screen and closes the narrow menu as an entry does.
+ */
+export type SidebarFooter = (onNavigate: (id: ScreenId) => void) => ReactNode;
+
 /** What the shell frames and how it lays it out. */
 export interface AppShellProps {
   /** The layout of the window's width. */
@@ -28,8 +34,10 @@ export interface AppShellProps {
   readonly onNavigate: (id: ScreenId) => void;
   /** The screen's top bar, such as its breadcrumbs and the state of synchronisation. */
   readonly topBar?: ReactNode;
-  /** What the full sidebar shows at its foot. */
-  readonly sidebarFooter?: ReactNode;
+  /** What the full sidebar and the narrow menu show at their foot. */
+  readonly sidebarFooter?: SidebarFooter | undefined;
+  /** What the icon rail shows at its foot. */
+  readonly railFooter?: SidebarFooter | undefined;
   /** The screen. */
   readonly children?: ReactNode;
 }
@@ -39,7 +47,7 @@ interface NarrowNavigationProps {
   readonly groups: readonly NavigationGroup[];
   readonly activeId?: ScreenId | undefined;
   readonly onNavigate: (id: ScreenId) => void;
-  readonly footer?: ReactNode;
+  readonly footer?: SidebarFooter | undefined;
 }
 
 /**
@@ -73,7 +81,7 @@ function NarrowNavigation({
         groups={groups}
         activeId={activeId}
         onNavigate={navigateAndClose}
-        footer={footer}
+        footer={footer?.(navigateAndClose)}
       />
     </NarrowMenu>
   );
@@ -92,6 +100,7 @@ export function AppShell({
   onNavigate,
   topBar,
   sidebarFooter,
+  railFooter,
   children,
 }: AppShellProps): ReactNode {
   const narrow = layout === WindowLayout.Narrow;
@@ -116,7 +125,7 @@ export function AppShell({
           groups={groups}
           activeId={activeId}
           onNavigate={onNavigate}
-          footer={sidebarFooter}
+          footer={(layout === WindowLayout.Wide ? sidebarFooter : railFooter)?.(onNavigate)}
         />
       )}
       <div className="shell__body">

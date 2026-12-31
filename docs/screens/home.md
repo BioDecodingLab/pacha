@@ -68,12 +68,12 @@ The search lists actions by role above the matches. After a name the first match
 
 ## The states the screen shows
 
-Each state has a Storybook story in `screens/home/Home.stories.tsx`, except «Falta saber quién eres», whose story is in `shell/SignIn.stories.tsx`. The journey checks each story of the home with axe and compares the drawn ones with their baselines. The following table gives the states beyond the frames of the roles:
+Each state has a Storybook story in `screens/home/Home.stories.tsx`, except «Falta saber quién eres». The window opens the [sign-up](sign-up.md) for a computer with no person, so the home shows that state only until the address changes. The journey checks each story of the home with axe and compares the drawn ones with their baselines. The following table gives the states beyond the frames of the roles:
 
 | State | What shows |
 |---|---|
 | The core shows no pending work | A band says so. The greeting keeps a button to the person's screen, and the notices stay. |
-| No person has entered | «Falta saber quién eres», and no search. |
+| No person has entered | «Falta saber quién eres» and no search, until the window opens the [sign-up](sign-up.md). |
 | A refused yearly answer | A red band says why, and the question stays. |
 
 ## Refinements of the Figma, with their reasons
@@ -129,7 +129,6 @@ The following parts need work outside this screen:
 - Late acts ([#1038](https://github.com/BioDecodingLab/pacha/issues/1038)), refused acts ([#495](https://github.com/BioDecodingLab/pacha/issues/495)), the sequences to prioritise ([#284](https://github.com/BioDecodingLab/pacha/issues/284)) and Consult sequences ([#311](https://github.com/BioDecodingLab/pacha/issues/311)) have no screen yet, so their items and matches open nothing.
 - A survey opens for a coordinator only, because the surveys screen has no view for an annotator yet.
 - The week's figures and the recent activity wait for a view that the design does not name, and their cards stay hidden until then.
-- The sidebar lists every screen for every role until [#543](https://github.com/BioDecodingLab/pacha/issues/543), while the frames draw a sidebar per role.
 
 ## Where each match opens
 

@@ -302,6 +302,12 @@
   padding-top: 13px;
 }
 
+/* The rail's avatar follows its entries with the rail's own gap, so the sixteen entries and the
+   avatar fit a window 900 px high (D-1117). */
+.sidebar--rail .sidebar__footer {
+  padding-top: 0;
+}
+
 .tooltip {
   padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-chip);

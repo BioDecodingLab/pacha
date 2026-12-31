@@ -14,6 +14,9 @@ import { expect, type Page } from '@playwright/test';
 import { MODES, openStory, test, WCAG_TAGS, WIDTHS } from './storybook.ts';
 
 const FRAME = 'shell-applicationframe--coordinator';
+const ANNOTATOR = 'shell-applicationframe--annotator';
+// The states of the sidebar that a role changes, whose pictures bear their names.
+const ROLE_FRAMES = [ANNOTATOR, 'shell-applicationframe--awaits-a-role'] as const;
 
 test.skip(
   process.env['PACHA_STORYBOOK_DIR'] === undefined,
@@ -164,13 +167,43 @@ test('the keyboard reaches the search after the sidebar, and the search names it
   await startAtTheTop(page);
   const search = page.getByRole('button', { name: 'Buscar en PACHA' });
 
-  // The skip link, the sixteen entries, then the search.
-  for (let stop = 0; stop < 18; stop += 1) {
+  // The skip link, the sixteen entries, the person's card, then the search.
+  for (let stop = 0; stop < 19; stop += 1) {
     await page.keyboard.press('Tab');
   }
 
   await expect(search).toBeFocused();
   await expect(search).toHaveAttribute('aria-keyshortcuts', 'Control+K');
+});
+
+test('the keyboard walks an annotator’s sidebar, which holds «Mi trabajo» alone', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openStory(page, origin, storyIds, ANNOTATOR);
+  await startAtTheTop(page);
+  const navigation = page.getByRole('navigation', { name: 'Navegación principal' });
+  await expect(navigation.getByRole('list')).toHaveCount(1);
+  await expect(navigation.getByText('Anotadora')).toBeVisible();
+
+  await page.keyboard.press('Tab');
+  for (const label of ['Inicio', 'Anotar', 'Revisar', 'Conversaciones']) {
+    await page.keyboard.press('Tab');
+    await expect(navigation.getByRole('button', { name: label })).toBeFocused();
+  }
+  // No entry of another group follows, so the next stops are her card and then the search.
+  await page.keyboard.press('Tab');
+  await expect(navigation.getByRole('button', { name: /Tu registro/u })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'Buscar en PACHA' })).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Enter');
+
+  await expect(page).toHaveTitle('Conversaciones · PACHA');
+  expect((await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()).violations).toEqual([]);
 });
 
 test.describe('visual baselines', () => {
@@ -190,6 +223,31 @@ test.describe('visual baselines', () => {
         maxDiffPixelRatio: 0.001,
       });
     });
+  }
+
+  // The card and the groups show in the sidebar, in the rail and in the narrow menu.
+  for (const frame of ROLE_FRAMES) {
+    for (const width of WIDTHS) {
+      test(`${frame} at ${String(width)} px wide matches its baseline`, async ({
+        page,
+        origin,
+        storyIds,
+      }) => {
+        await page.setViewportSize({ width, height: 900 });
+        await openStory(page, origin, storyIds, frame);
+        // Below 1024 px the sidebar stands in the menu, so the picture holds the menu open.
+        if (width < 1024) {
+          await page.getByRole('button', { name: 'Abrir el menú' }).click();
+          await expect(page.getByRole('dialog', { name: 'Menú' })).toBeVisible();
+          await page.waitForFunction(() => document.getAnimations().length === 0);
+        }
+
+        await expect(page).toHaveScreenshot(`${frame}-${String(width)}.png`, {
+          animations: 'disabled',
+          maxDiffPixelRatio: 0.001,
+        });
+      });
+    }
   }
 
   test('the open narrow menu at 640 px wide matches its baseline', async ({

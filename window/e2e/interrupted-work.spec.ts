@@ -77,7 +77,13 @@ test('an import that a restart cut shows as interrupted, with the keyboard alone
   const key = randomBytes(32).toString('base64url');
 
   const person = await openPacha(world, key, async (page, core) => {
-    await expect(page.getByText('Falta saber quién eres')).toBeVisible({ timeout: CORE_READY_MS });
+    // A computer that knows nobody opens the sign-up first.
+    await expect(
+      page.getByRole('heading', {
+        level: 1,
+        name: 'Entra con la cuenta a la que llegó la invitación',
+      }),
+    ).toBeVisible({ timeout: CORE_READY_MS });
     await foundWithTheKeyboard(page);
     await expect(page.getByRole('heading', { level: 1, name: 'Hola, Marta' })).toBeVisible({
       timeout: CORE_READY_MS,

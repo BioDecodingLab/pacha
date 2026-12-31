@@ -20,7 +20,7 @@ The following table defines each term that this page relies on, with one example
 
 ## The address names the sequence
 
-The sidebar entry «Conversaciones» opens `#/conversaciones`, and `#/conversaciones/<sequence>` opens one sequence's conversation. The tab «Conversación» of [the review screen](review-a-doubtful-field.md) links to that address. Every person signed in sees the entry, and the core decides what each one reads ([D-275](../decisions.md#phase-2-requirements-september-to-november-2026)).
+The sidebar entry «Conversaciones» opens `#/conversaciones`, and `#/conversaciones/<sequence>` opens one sequence's conversation. The tab «Conversación» of [the review screen](review-a-doubtful-field.md) links to that address. Every person with a role sees the entry, and the core decides what each one reads ([D-275](../decisions.md#phase-2-requirements-september-to-november-2026)).
 
 ## What each person sees
 
@@ -103,7 +103,7 @@ The following table lists each difference from the frames and its reason ([D-111
 | The roles read «anotadora o anotador», «experta o experto» and «coordinación», and the warning of V8 says «persona experta». | The frames name women, and PACHA does not know a person's gender. |
 | The warning of V8 reads «de conteo» and names no other expert. | A field's name is the organisation's, so no article fits every name, and PACHA chooses no reviewer here. |
 | The warning of V8 adds a sentence for the only active expert. | Frame 961:183766 lacks that case of V8 ([D-744](../decisions.md#phase-2-requirements-september-to-november-2026)). |
-| The sidebar says «Conversaciones» to an annotator too. | The sidebar does not filter its entries by role. |
+| The sidebar says «Conversaciones» to an annotator too. | Every role sees the whole group «Mi trabajo», a [refinement of the frame](application-frame.md#refinements-depart-from-the-figma-where-it-lacks-a-state-or-conflicts-with-a-decision). |
 
 ## What stays open
 

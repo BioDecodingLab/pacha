@@ -89,6 +89,30 @@ export function People({ now }: PeopleProps): ReactNode {
   );
 }
 
+/**
+ * Draws «Tu registro» on its own address, which the person's card opens whatever her roles
+ * (UC-36 V6, V8). A coordinator meets the listing at `#/personas`, so the card needs an address
+ * of its own.
+ *
+ * @param props - The present.
+ * @returns Her own record, with no way back to a listing.
+ */
+export function OwnRecordScreen({ now }: PeopleProps): ReactNode {
+  const [opened] = useState(() => now ?? new Date());
+  const member = useSignedInPerson();
+  return (
+    <BriefNoticeProvider>
+      <div className="people">
+        {member === undefined ? (
+          <p role="status">{TEXTS.reading}</p>
+        ) : (
+          <OwnRecord person={member.person} thisComputer={member.thisComputer} now={opened} />
+        )}
+      </div>
+    </BriefNoticeProvider>
+  );
+}
+
 function PeopleContent({
   now,
   onPageChange,

@@ -206,7 +206,6 @@ The story `JourneyReplace` runs the replacement against a fake core, two more jo
 
 The following points wait for other tasks or for the planner:
 
-- No operation of the catalog tells the window whether this computer holds an organisation, so the window opens the founding screens only at `#/fundar`. The task that reads this computer's organisations opens them by itself at the first start, beside the sign-up of UC-44.
 - The local API names no refusal for a declined access: `SignInRefusedError` is outside its refusals, so the core's server answers 500 with its own plain text. The screen reads that 500 of `get_storage_account` as E9, and keeps a 500 that names `CoreFault` apart. A named refusal in the core would let the window tell E9 from any other fault.
 - The local API answers a refused write and a lost connection during step 4 alike, with 503 `CloudStoreUnavailable`, so the card of E4 names both cases. A refusal per case would let it say which one happened.
 - The card does not read the organisation's client in force yet, so it asks the coordinator for the storage, the kind of account, the audience and the identifier. The query `get_storage_client` returns the storage, the audience, the identifier and the day the secret expires. The arbiter decided that query on 15 December 2026 under [D-1114](../decisions.md#how-the-coding-runs), and the decision stays reopenable. Issue #790 makes the card open on the client that it replaces.

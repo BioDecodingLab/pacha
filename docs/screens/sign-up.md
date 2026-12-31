@@ -4,7 +4,7 @@
 
 ## Overview
 
-The sign-up screens let an invited person record herself in PACHA (UC-44). She pastes her join code, signs in, confirms the organisation, writes her names, accepts the commitment and reads what PACHA did. The screens cover the main flow, the variants V2 to V8 and the exceptions E2 to E7 and E10 to E13 of [UC-44](../use-cases/UC-44.md), and E14 only as a hint. They follow the Figma frames of «Registrarse» ([D-1117](../decisions.md#how-the-coding-runs)), keep their Spanish texts in one file ([D-1063](../decisions.md#rules-of-the-code)) and keep the brand panel plain until the organisation grants the tapir photo in writing ([D-1082](../decisions.md#repository-release-and-documents), [D-1113](../decisions.md#repository-release-and-documents)). The page ends with nine points left open.
+The sign-up screens let an invited person record herself in PACHA (UC-44). She pastes her join code, signs in, confirms the organisation, writes her names, accepts the commitment and reads what PACHA did. The screens cover the main flow, the variants V2 to V8 and the exceptions E2 to E7 and E10 to E13 of [UC-44](../use-cases/UC-44.md), and E14 only as a hint. They follow the Figma frames of «Registrarse» ([D-1117](../decisions.md#how-the-coding-runs)), keep their Spanish texts in one file ([D-1063](../decisions.md#rules-of-the-code)) and keep the brand panel plain until the organisation grants the tapir photo in writing ([D-1082](../decisions.md#repository-release-and-documents), [D-1113](../decisions.md#repository-release-and-documents)). The page ends with eight points left open.
 
 ## Background
 
@@ -20,7 +20,7 @@ The following table defines each term that this page relies on, with one example
 
 ## The screens open at `#/registrarse`, outside the frame
 
-The window shows the flow at the address `#/registrarse`, without the sidebar, under the title «Registrarse · PACHA». The window asks the core who she is when the core writes her record, and again on «Ir al inicio». «Fundar una organización» opens `#/fundar`, the [founding screens](found-the-organisation.md). The following table lists the parts under `window/src/renderer/screens/sign-up/`:
+The window shows the flow at the address `#/registrarse`, without the sidebar, under the title «Registrarse · PACHA». On a computer that knows nobody, PACHA opens this address as its first screen ([UC-44](../use-cases/UC-44.md) main.1, [D-1114](../decisions.md#how-the-coding-runs)). The window asks the core who she is when the core writes her record, and again on «Ir al inicio». «Fundar una organización» opens `#/fundar`, the [founding screens](found-the-organisation.md). The following table lists the parts under `window/src/renderer/screens/sign-up/`:
 
 | Part | Files | What it does |
 | --- | --- | --- |
@@ -96,7 +96,7 @@ Each departure keeps the design system ([D-1117](../decisions.md#how-the-coding-
 | Departure | Reason |
 | --- | --- |
 | The tagline names no organisation, and the panel has no photo. | [D-1082](../decisions.md#repository-release-and-documents) and [D-1113](../decisions.md#repository-release-and-documents). |
-| No «Español / English» switch. | PACHA's screens have Spanish texts only, so a switch would change nothing (point 5 below). |
+| No «Español / English» switch. | PACHA's screens have Spanish texts only, so a switch would change nothing (point 4 below). |
 | «Añadir el código de otra organización» on the first card. | The frame has one field, and V5 needs two codes. |
 | «La carpeta de mi organización está en una unidad de red» on the first card. | No frame leads to the card of the network drive (E3). |
 | The sign-in names Microsoft for an Azure client, carries no brand icon and warns only for Google. | Version 1.0 works with Google Drive and OneDrive, and the icon set holds no brand. |
@@ -122,19 +122,18 @@ Each departure keeps the design system ([D-1117](../decisions.md#how-the-coding-
 
 Below 1440 px the panel narrows, and below 1024 px it becomes a band above the card, as in the founding.
 
-## Nine points are left open
+## Eight points are left open
 
 The following points need the planner or a later task:
 
 1. No operation reads a join code, so the window reads it as the core writes it and takes the storage from the form of the client's identifier.
 2. The core gives no signal for a full client (E14) and alerts no coordinator from this screen.
 3. No operation says whether a member signed up before. `register_computer_key` also accepts a person whom a coordinator recorded and who never signed up, so the button of V4 relies on her answer and could skip the commitment.
-4. Nothing in the window leads a person without an organisation to `#/registrarse`, as nothing leads to `#/fundar`.
-5. [UC-44](../use-cases/UC-44.md) asks for English and a language switch on the first screen ([D-775](../decisions.md#phase-2-requirements-september-to-november-2026)). PACHA has no English screen texts yet.
-6. On a network drive the core's `register_computer_key` refuses every person, since no record keeps her PACHA user name. The button of V4 therefore ends in a refusal there, as the [design of the module](../design/synchronisation-and-membership.md) records.
-7. Each local store holds one organisation until issue #545. The second organisation of V5 and the offer of V6 therefore end in a refusal.
-8. A dialog is drawn outside the part of the window that a start-up question hides. A dialog that she opened before a late question therefore stays over the card.
-9. When two people share folders of one founding record, the confirmation shows both rows, and the core refuses «Unirme» with the answer 404 ([RF-7](../security/threat-model.md#computers-meet-in-the-cloud-store-through-the-record-files)). The window then says that PACHA failed, since no text of its own tells her of the two sharers yet.
+4. [UC-44](../use-cases/UC-44.md) asks for English and a language switch on the first screen ([D-775](../decisions.md#phase-2-requirements-september-to-november-2026)). PACHA has no English screen texts yet.
+5. On a network drive the core's `register_computer_key` refuses every person, since no record keeps her PACHA user name. The button of V4 therefore ends in a refusal there, as the [design of the module](../design/synchronisation-and-membership.md) records.
+6. Each local store holds one organisation until issue #545. The second organisation of V5 and the offer of V6 therefore end in a refusal.
+7. A dialog is drawn outside the part of the window that a start-up question hides. A dialog that she opened before a late question therefore stays over the card.
+8. When two people share folders of one founding record, the confirmation shows both rows, and the core refuses «Unirme» with the answer 404 ([RF-7](../security/threat-model.md#computers-meet-in-the-cloud-store-through-the-record-files)). The window then says that PACHA failed, since no text of its own tells her of the two sharers yet.
 
 ## Tests
 

@@ -50,13 +50,18 @@ export const Loading: Story = {
 /** The wait in the dark mode. */
 export const LoadingDark: Story = { ...Loading, globals: { mode: 'oscuro' } };
 
-/** A computer with no founding and no sign-up: the start screen asks who the person is. */
+/** A computer with no founding and no sign-up: the sign-up opens as the first screen. */
 export const NoPerson: Story = {
   args: { api: new FakeLocalApi().answer(SIGNED_IN_PATH, done(null)) },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(await canvas.findByText('Falta saber quién eres')).toBeVisible();
-    await expect(canvas.queryByRole('button', { name: /Lo que PACHA está haciendo/u })).toBeNull();
+    await expect(
+      await canvas.findByRole('heading', {
+        level: 1,
+        name: 'Entra con la cuenta a la que llegó la invitación',
+      }),
+    ).toBeVisible();
+    await expect(canvas.queryByRole('navigation', { name: 'Navegación principal' })).toBeNull();
   },
 };
 

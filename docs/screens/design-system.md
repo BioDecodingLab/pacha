@@ -58,7 +58,7 @@ The following table lists the components. A screen gives each one its icon as a 
 | Brief notices | `BriefNotices.tsx`, `notice.css` | «Aviso breve · guardado» [178:15231] | `useBriefNotices().show` with a text, an icon and an optional action. Radix toasts. |
 | Breadcrumbs | `Breadcrumbs.tsx`, `breadcrumbs.css` | «Navegación/Migas» [395:690] | The crumbs; a crumb with a level of its own opens it. The frame's page lists the refinements: [application-frame.md](application-frame.md). |
 | Search box | `SearchBox.tsx`, `search-box.css` | «Navegación/Buscar» [368:43778] | What the search opens, and the box or the glass alone. |
-| Person's card | `PersonCard.tsx`, `person-card.css` | «Navegación/Persona» [379:78676] | The name, the roles in words and the avatar's tone. |
+| Person's card | `PersonCard.tsx`, `person-card.css` | «Navegación/Persona» [379:78676] | The name, the roles in words and the avatar's tone. The icon rail draws the avatar alone, as a button. |
 
 The reference stories in `window/src/renderer/design-system/` show the colours, the text styles, the spacing, radii and shadows, and the glyphs, as the Figma frames «Sistema de diseño · Color», «· Tipografía», «· Espacio, radios, sombras y retícula» and «· Iconos» do.
 
