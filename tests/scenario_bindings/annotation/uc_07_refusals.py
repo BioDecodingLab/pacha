@@ -34,7 +34,7 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import new_record_id
 from tests.acceptance.steps.scenario import Step
-from tests.scenario_bindings.annotation.assign_flows import AssignFlows
+from tests.scenario_bindings.annotation.assign_flows import THREE_SPECIES, AssignFlows
 from tests.support.annotation import PartitionWorld, station_scope
 from tests.support.offer_scene import OfferScene
 from tests.support.partition_data import request_of
@@ -318,10 +318,6 @@ class RefusalFlows:  # pylint: disable=too-many-instance-attributes  # One scene
 
     def _names_three(self, found: re.Match[str], step: Step) -> None:
         del step
-        # A batch that no sequence has an answer on takes three people, as the default rule asks
-        # for an ordinary species (D-901). The count comes through the port BatchLimits, whose
-        # adapter task #732 builds, so this scene gives its figure.
-        self.flows.world.limits.allowed[self.offers["batch"].batch] = 3
         # A naming is a set of people, so PACHA meets them in the order of their identifiers.
         # Each of the three gets an identifier in the order that the step names them.
         people = [PersonId(uuid.UUID(int=order)) for order in (1, 2, 3)]
@@ -363,12 +359,20 @@ class RefusalFlows:  # pylint: disable=too-many-instance-attributes  # One scene
         return self.flows.world.service.get_what_to_start(newcomer).batches_on_offer == 0
 
     def _three_species(self, found: re.Match[str], step: Step) -> None:
-        del found
-        self.flows.pend(
-            step,
-            "the count of people that a batch takes from the needs of its fields, the adapter of"
-            " BatchLimits that task #732 builds and task #733 gives to the core",
-        )
+        del step
+        batch = self.offers["batch"].batch
+        code = next(key for key, offer in self.flows.batches.items() if offer.batch == batch)
+        issued = self.flows.world.service.list_issued_assignments(self._alma(), {batch})
+        held = {each.holder: each.assignment for each in issued}
+        for name, species in zip(found.groups(), THREE_SPECIES, strict=True):
+            self.flows.assignments[(name, code)] = held[self.flows.scene.people[name]]
+            self.flows.answer(name, code, 0, species, land=False, checked=True)
+        self.flows.answering.land_all()
+
+    def _on_offer_again(self, found: re.Match[str], step: Step) -> bool:
+        del found, step
+        newcomer = self._person("Tobias", Role.ANNOTATOR)
+        return self.flows.world.service.get_what_to_start(newcomer).batches_on_offer == 1
 
     # --- E4, E5: the batch leaves the distribution
 
@@ -516,6 +520,7 @@ _THEN: Final = _table(
     (r"PACHA refuses (\w+) and says why: .*", "_third_refused"),
     ("PACHA issues the two assignments, Issued", "_two_issued"),
     ("the batch leaves the annotators' offer", "_off_offer"),
+    ("the batch returns to the annotators' offer", "_on_offer_again"),
     ("PACHA says that the batch holds nothing left to review", "_nothing_to_review"),
     ("Alma is back at the selection of a review batch", "_back_at_selection"),
     ("PACHA leaves the batch out of the distribution", "_left_out"),

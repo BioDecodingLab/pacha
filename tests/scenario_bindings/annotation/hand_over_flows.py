@@ -48,6 +48,7 @@ from tests.support.answering import chose
 from tests.support.answers import given_value
 from tests.support.offer_scene import MEDIA_BYTES, OfferScene
 from tests.support.scenario_worlds import ShellBeside
+from tests.support.take import Offer
 
 _REASON: Final = "does not answer"
 """The reason that Alma gives when she replaces the assignment of a silent person."""
@@ -174,38 +175,50 @@ class HandOverFlows:  # pylint: disable=too-many-public-methods  # One method fo
         # count, and Cleo the first 40. Cleo parts from Ana and Bruno on 10 of them, so the
         # others match each other in 92% of their comparisons. Iker gives another species on 5
         # sequences and another count on 21, which gives his 90% and 58%. On the 10 sequences
-        # that Cleo has not answered, only Iker's answer makes three that agree.
+        # that Cleo has not answered, only Iker's answer makes three that agree. A fresh batch
+        # has three places, so Cleo takes the batch once the first sequence, where Iker parts
+        # from the two others, needs a fourth person (D-901).
         del step
         scene = self.flows.scene
         offer = scene.annotation_batch(sequences=_SEQUENCES_OF_V5, fields=2)
         self.flows.batches[found[2]] = offer
         self.flows.world.media.sizes[offer.batch] = MEDIA_BYTES
         OfferScene(scene).describe(offer.sequences)
-        species, count = offer.fields
+        _, count = offer.fields
         with self.flows.world.own.transaction() as connection:
             connection.execute(
                 "UPDATE observation_field SET kind = 'number' WHERE id = ?", (str(count),)
             )
-        for name in (found[1], *_OTHERS_OF_V5):
+        *first_three, cleo = (found[1], *_OTHERS_OF_V5)
+        for name in first_three:
             self.flows.hold(name, found[2])
         for index in range(_SEQUENCES_OF_V5):
-            for name in (found[1], *_OTHERS_OF_V5):
-                if name == _OTHERS_OF_V5[-1] and index >= _CLEO_ANSWERED:
-                    continue
-                kind, number = self._answer_of(name, index, found[1])
-                self.flows.answering.answer(
-                    self._person(name),
-                    self.flows.assignments[(name, found[2])],
-                    offer.sequences[index],
-                    chose(species, self.flows.value(offer, kind)),
-                    given_value(count, number),
-                    land=False,
-                )
+            for name in first_three:
+                self._answer_both_fields(name, offer, index, found)
+            if index == 0:
+                self.flows.answering.land_all()
+                self.flows.hold(cleo, found[2])
+            if index < _CLEO_ANSWERED:
+                self._answer_both_fields(cleo, offer, index, found)
         self.flows.answering.land_all()
         self._service.end_batch(
             self._person(found[1]), self.flows.assignments[(found[1], found[2])]
         )
         self.flows.answering.land_all()
+
+    def _answer_both_fields(
+        self, name: str, offer: Offer, index: int, found: re.Match[str]
+    ) -> None:
+        species, count = offer.fields
+        kind, number = self._answer_of(name, index, found[1])
+        self.flows.answering.answer(
+            self._person(name),
+            self.flows.assignments[(name, found[2])],
+            offer.sequences[index],
+            chose(species, self.flows.value(offer, kind)),
+            given_value(count, number),
+            land=False,
+        )
 
     @staticmethod
     def _answer_of(name: str, index: int, person: str) -> tuple[str, str]:
