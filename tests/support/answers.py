@@ -324,14 +324,7 @@ class AnswerScene:  # pylint: disable=too-many-instance-attributes  # One scene 
         Returns:
             The field answer.
         """
-        return FieldAnswer(
-            field=self.listed,
-            kind=AnswerKind.UNKNOWN,
-            value=None,
-            doubt=doubt,
-            origin=AnswerOrigin.CHOSEN_BY_ANNOTATOR,
-            model=None,
-        )
+        return flagged(self.listed, doubt)
 
     def record(
         self, answer: SequenceAnswer | None = None, *, sequence: SequenceId | None = None
@@ -458,6 +451,26 @@ def unseen(observation_field: ObservationFieldId) -> FieldAnswer:
         kind=AnswerKind.NOT_VISIBLE,
         value=None,
         doubt=None,
+        origin=AnswerOrigin.CHOSEN_BY_ANNOTATOR,
+        model=None,
+    )
+
+
+def flagged(observation_field: ObservationFieldId, doubt: str | None) -> FieldAnswer:
+    """Give her flag on a field, which sends it to the experts with her doubt (UC-02 V3).
+
+    Args:
+        observation_field: The field.
+        doubt: Her words, or None for the ready text.
+
+    Returns:
+        The field answer.
+    """
+    return FieldAnswer(
+        field=observation_field,
+        kind=AnswerKind.UNKNOWN,
+        value=None,
+        doubt=doubt,
         origin=AnswerOrigin.CHOSEN_BY_ANNOTATOR,
         model=None,
     )

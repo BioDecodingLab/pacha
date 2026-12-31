@@ -47,7 +47,8 @@ _OF_THE_MODELS: Final = (
 # author gave it, since it has no arrival yet (D-1091).
 _ANSWER_MOMENTS: Final = (
     "SELECT COALESCE(o.arrived_at, o.classification_timestamp) FROM answer a"
-    " JOIN observation o ON o.id = a.id WHERE o.sequence = ?"
+    " JOIN observation o ON o.id = a.id WHERE o.sequence = ?1"
+    " AND (o.arrived_at IS NOT NULL OR NOT ?2)"
     " AND (a.counted = 1 OR a.not_counted_reason IS NULL)"
     " AND a.id NOT IN (SELECT answer FROM discard_discarded_answers)"
 )
@@ -94,6 +95,8 @@ def hidden_boxes(
     models: ModelReads | None,
     sequence: SequenceId,
     viewer: PersonId,
+    *,
+    at: dt.datetime | None = None,
 ) -> HiddenBoxes:
     """Pick the models' boxes of a sequence that a person's screen leaves out.
 
@@ -102,6 +105,9 @@ def hidden_boxes(
         models: The view of Models and datasets, which a sequence with no model's box never reads.
         sequence: The sequence.
         viewer: Who looks.
+        at: The arrival of an answer of hers, for the screen on which she gave it. The answers
+            that still wait tell no threshold then, so every computer picks the same boxes
+            (D-1091). None gives her screen of now.
 
     Returns:
         The boxes that stay hidden and the tracks that lose every box.
@@ -116,14 +122,14 @@ def hidden_boxes(
         message = "the models view is missing"
         raise RuntimeError(message)
     runs = models.run_settings({each.run for each in boxes})
-    first = _first_answered_at(connection, sequence)
+    first = _first_answered_at(connection, sequence, arrived_only=at is not None)
     # Each read opens the file of Models and datasets, and a long clip holds many boxes of one
     # detector, so each threshold is read once.
     threshold_at = functools.cache(models.detection_threshold_at)
     hidden = frozenset(
         each.box
         for each in boxes
-        if not _shows(each, runs.get(each.run), viewer, first, threshold_at)
+        if not _shows(each, runs.get(each.run), viewer, _moment_of(each, first, at), threshold_at)
     )
     listed = identifier_list(hidden)
     return HiddenBoxes(
@@ -133,6 +139,14 @@ def hidden_boxes(
             for (track,) in connection.execute(_EMPTIED, (str(sequence), listed))
         ),
     )
+
+
+def _moment_of(
+    box: _ModelBox, first_answered_at: dt.datetime | None, at: dt.datetime | None
+) -> dt.datetime | None:
+    """Give the moment whose threshold judges a box, or None for the threshold of now."""
+    held_then = first_answered_at is not None and box.proposed_at <= first_answered_at
+    return first_answered_at if held_then else at
 
 
 def _model_boxes_on(connection: sqlite3.Connection, sequence: SequenceId) -> list[_ModelBox]:
@@ -150,10 +164,12 @@ def _model_boxes_on(connection: sqlite3.Connection, sequence: SequenceId) -> lis
     ]
 
 
-def _first_answered_at(connection: sqlite3.Connection, sequence: SequenceId) -> dt.datetime | None:
+def _first_answered_at(
+    connection: sqlite3.Connection, sequence: SequenceId, *, arrived_only: bool
+) -> dt.datetime | None:
     moments = [
         dt.datetime.fromisoformat(str(moment))
-        for (moment,) in connection.execute(_ANSWER_MOMENTS, (str(sequence),))
+        for (moment,) in connection.execute(_ANSWER_MOMENTS, (str(sequence), arrived_only))
     ]
     return min(moments, default=None)
 
@@ -162,7 +178,7 @@ def _shows(
     box: _ModelBox,
     run: RunSettings | None,
     viewer: PersonId,
-    first_answered_at: dt.datetime | None,
+    moment: dt.datetime | None,
     threshold_at: Callable[[ModelId, dt.datetime | None], float | None],
 ) -> bool:
     """Tell whether the viewer's screen shows a model's box."""
@@ -175,6 +191,5 @@ def _shows(
     if run is not None and not run.usual_settings:
         threshold = run.detection_threshold
     else:
-        held_then = first_answered_at is not None and box.proposed_at <= first_answered_at
-        threshold = threshold_at(box.detector, first_answered_at if held_then else None)
+        threshold = threshold_at(box.detector, moment)
     return box.score >= (DEFAULT_DETECTION_THRESHOLD if threshold is None else threshold)

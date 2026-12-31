@@ -24,6 +24,7 @@ from pacha.shared_kernel.identifiers import (
     PersonId,
     SequenceId,
 )
+from pacha.shared_kernel.views import field_of_the_animal
 
 # Each kept answer or field work takes the place after the highest place of its table, so the
 # places give the order in which a person kept her work, and a sequence or field that she sets
@@ -41,8 +42,10 @@ _KEEP_FIELD_WORK: Final = (
     " (member, field_of_a_sequence, work, left_open_in, left_open_at, place)"
     " VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(place), 0) + 1 FROM unsaved_field_work))"
 )
+# Her answer covers the animal, so the work that she kept on another track of it goes too (UC-37).
 _DROP_FIELD_WORK: Final = (
-    "DELETE FROM unsaved_field_work WHERE member = ? AND field_of_a_sequence = ?"
+    "DELETE FROM unsaved_field_work WHERE member = ?"  # noqa: S608  # nosec B608  # Fixed text, no value.
+    f" AND {field_of_the_animal('field_of_a_sequence')} = ?"
 )
 _KEPT_ANSWER: Final = "SELECT answer FROM unsaved_answer WHERE annotator = ? AND sequence = ?"
 _DROP_ANSWER: Final = "DELETE FROM unsaved_answer WHERE annotator = ? AND sequence = ?"
@@ -78,8 +81,13 @@ _ANSWERS_OF: Final = (
 # (UC-16 E8). While that assignment is open, another one of hers that holds the same field claims
 # the work too, because a field of her review batch may also be escalated to her by name, and she
 # must find her work whichever of the two the screen asks for (UC-16 E3.1, UC-19).
+# A match may let the field that she worked on count on another track's field. The assignment then
+# holds that field, so the statement gives her work there. The row keeps its own field, and her
+# work goes back by itself when the tracks part (UC-37).
 _FIELD_WORK_OF: Final = (
-    "SELECT w.field_of_a_sequence, w.work, w.left_open_at FROM unsaved_field_work AS w"
+    "SELECT w.on_the_animal, w.work, w.left_open_at FROM"  # noqa: S608  # nosec B608  # Fixed text, no value.
+    f" (SELECT *, {field_of_the_animal('field_of_a_sequence')} AS on_the_animal"
+    "  FROM unsaved_field_work) AS w"
     " JOIN assignment AS a ON a.holder = w.member"
     " LEFT JOIN batch_assignment AS b ON b.id = a.id"
     " WHERE a.id = :assignment"
@@ -88,9 +96,9 @@ _FIELD_WORK_OF: Final = (
     " AND (EXISTS (SELECT 1 FROM held_field AS h"
     " JOIN field_of_a_sequence AS named ON named.id = h.field_of_a_sequence"
     " JOIN field_of_a_sequence AS f ON f.sequence = named.sequence AND f.field = named.field"
-    " WHERE h.review_batch = b.batch AND h.held = 1 AND f.id = w.field_of_a_sequence)"
+    " WHERE h.review_batch = b.batch AND h.held = 1 AND f.id = w.on_the_animal)"
     " OR EXISTS (SELECT 1 FROM escalation_escalated_fields AS e"
-    " WHERE e.escalation = a.id AND e.field_of_a_sequence = w.field_of_a_sequence))"
+    " WHERE e.escalation = a.id AND e.field_of_a_sequence = w.on_the_animal))"
     " ORDER BY w.place"
 )
 
@@ -107,7 +115,8 @@ def read_open_work(connection: sqlite3.Connection, assignment: AssignmentId) -> 
         assignment: The assignment.
 
     Returns:
-        Her kept work, in the order this computer kept it; empty when she kept none.
+        Her kept work, in the order this computer kept it; empty when she kept none. Of the work
+        on two tracks that a match made one animal, she gets the work that she changed last.
     """
     answers: dict[SequenceId, SequenceAnswer] = {}
     changes: list[tuple[SequenceId, dt.datetime]] = []
@@ -117,21 +126,25 @@ def read_open_work(connection: sqlite3.Connection, assignment: AssignmentId) -> 
         if left_open_at is not None:
             changes.append((sequence, dt.datetime.fromisoformat(str(left_open_at))))
     fields: dict[FieldOfASequenceId, UnsavedWork] = {}
-    field_changes: list[tuple[FieldOfASequenceId, dt.datetime]] = []
+    field_changes: dict[FieldOfASequenceId, dt.datetime] = {}
     for held, text, left_open_at in connection.execute(
         _FIELD_WORK_OF, {"assignment": str(assignment), "closed": to_column(CLOSED_STATES)}
     ):
         field = FieldOfASequenceId(UUID(str(held)))
+        # A later row on the same animal takes the place of the earlier one, as it would on one
+        # track, so a field that she set aside last is no longer left open (UC-16 E3, V5).
+        fields.pop(field, None)
+        field_changes.pop(field, None)
         fields[field] = UnsavedWork.model_validate_json(str(text))
         if left_open_at is not None:
-            field_changes.append((field, dt.datetime.fromisoformat(str(left_open_at))))
+            field_changes[field] = dt.datetime.fromisoformat(str(left_open_at))
     return LocalWork(
         answers=MappingProxyType(answers),
         fields=MappingProxyType(fields),
         # The rows come in the order she changed them, and the sequence or field she changed last
         # is the one that was on her screen when the session ended (UC-02 E2, UC-16 E3).
         left_open=MappingProxyType(dict(reversed(changes))),
-        fields_left_open=MappingProxyType(dict(reversed(field_changes))),
+        fields_left_open=MappingProxyType(dict(reversed(field_changes.items()))),
     )
 
 
@@ -295,7 +308,8 @@ class LocalWorkTables:
         """Drop the work that a member kept on a field, set aside or left open.
 
         ``record_answer`` and ``record_individual_answer`` saved her answer, so no unsaved work is
-        left on the field (UC-16 E3). A field with no kept work changes nothing.
+        left on the animal, whichever of its tracks she worked on (UC-16 E3, UC-37). A field with
+        no kept work changes nothing.
 
         Args:
             member: The member.

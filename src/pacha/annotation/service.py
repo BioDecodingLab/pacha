@@ -77,6 +77,7 @@ from pacha.annotation.consensus.experts import ExpertsInForce
 from pacha.annotation.consensus.field_states import FieldReading, FieldStates
 from pacha.annotation.consensus.finality import finality_requirements
 from pacha.annotation.consensus.limits import ConsensusLimits
+from pacha.annotation.consensus.matching import Rectangle
 from pacha.annotation.consensus.named_species import NAMES_ANOTHER_SPECIES
 from pacha.annotation.consensus.ranges import describe, dropped_sensitive, range_violations
 from pacha.annotation.consensus.taxa import shared_group
@@ -265,7 +266,7 @@ from pacha.annotation.escalating import (
     reaches,
 )
 from pacha.annotation.escalation_reads import EscalationReads
-from pacha.annotation.escalation_records import fields_handed_on, held_fields
+from pacha.annotation.escalation_records import escalated_fields, fields_handed_on, held_fields
 from pacha.annotation.field_changes import FieldChange
 from pacha.annotation.field_deletions import refuse_deleting_field, refuse_deleting_value
 from pacha.annotation.field_queries import FieldQueryReads
@@ -291,6 +292,7 @@ from pacha.annotation.identifying_reads import IdentifyingReads, IndividualAnswe
 from pacha.annotation.individual_reads import HELD_BY_MERGES, IndividualReads, KnownIndividual
 from pacha.annotation.job_values import job_values
 from pacha.annotation.kind_reads import read_answers_on_final_fields
+from pacha.annotation.matched_tracks import name_her_tracks, track_counted_on, track_named_by
 from pacha.annotation.merges import individual_kept
 from pacha.annotation.notice_changes import last_change
 from pacha.annotation.offers import (
@@ -336,6 +338,7 @@ from pacha.annotation.reviewing import AnswerRow, HeldRow, MessageRow, ProposalR
 from pacha.annotation.rule_effect import RuleEffects
 from pacha.annotation.rule_reading import values_of
 from pacha.annotation.rule_records import RuleReads
+from pacha.annotation.sequence_fields import field_counted_on, joined_no_other
 from pacha.annotation.shown_boxes import HiddenBoxes, hidden_boxes
 from pacha.annotation.standing_reads import StandingReads
 from pacha.annotation.subscriber import find_field_of_a_sequence
@@ -919,7 +922,7 @@ def _period_of(facts: list[SequenceFacts]) -> Period:
     )
 
 
-def _rectangle_of(stored: str) -> box_agreement.Rectangle:
+def _rectangle_of(stored: str) -> Rectangle:
     """Read a box from the column that keeps it as a JSON list of four numbers."""
     left, top, width, height = json.loads(stored)
     return (float(left), float(top), float(width), float(height))
@@ -1949,6 +1952,10 @@ class Annotation:
             message = f"the assignment of {annotator} on sequence {sequence} is closed"
             raise AssignmentNoLongerOpen(message)
         fields = self._find_fields(sequence)
+        if acceptance.track is not None:
+            # A screen loaded before the match may still name a track that joined another (UC-37).
+            shown = track_counted_on(self._own.connection, acceptance.track)
+            acceptance = acceptance.model_copy(update={"track": shown})
         self._refuse_acceptance_naming_nothing(acceptance, fields)
         fields = self._on_her_screen(a_assignment, annotator, sequence, fields)
         made_at = self._clock.now()
@@ -1969,7 +1976,7 @@ class Annotation:
                 records.append(self._own_record(new_answer, annotator, made_at))
         self._refuse_one_value_naming_nothing(acceptance, taken=taken)
         if records:
-            self._outbox.append(*records)
+            self._append_on_her_tracks(annotator, records)
 
     def add_field_values(
         self, member: PersonId, field: ObservationFieldId, table: ValueTable
@@ -3397,7 +3404,11 @@ class Annotation:
         # The reads follow messages 2 to 4 of the sequence diagram, and each refusal writes
         # nothing. A field that the person named cannot receive stays where it is, and the
         # act hands on only the fields she holds and the person named can receive (UC-19 V2).
-        receivable = self._fields_to_hand_on(member, fields_of_a_sequence, holder)
+        named = {self._field_on_the_animal(each) for each in fields_of_a_sequence}
+        receivable = [
+            self._as_her_escalation_names_it(member, a_field)
+            for a_field in self._fields_to_hand_on(member, named, holder)
+        ]
         made_at = self._clock.now()
         records: list[Record] = []
         new_escalation: Escalation | None = None
@@ -3470,6 +3481,16 @@ class Annotation:
             message = f"person {holder} cannot receive any of the fields that {member} holds"
             raise RecipientCannotReceive(message)
         return receivable
+
+    def _as_her_escalation_names_it(
+        self, member: PersonId, a_field: FieldOfASequence
+    ) -> FieldOfASequence:
+        # What she hands on goes back with the track that was escalated to her when the tracks part
+        # (UC-37 main.1). A field that she holds in a review batch alone keeps its own name.
+        hers = self._find_escalation_holding(member, a_field.id)
+        if hers is None:
+            return a_field
+        return replace(a_field, id=self._field_named_by_escalation(hers.id, a_field.id))
 
     def _new_escalation(
         self,
@@ -3724,6 +3745,7 @@ class Annotation:
             recovered: true when her last session ended before she saved that work or set the field
                 aside (UC-16 E3.1).
         """
+        field_of_a_sequence = self._field_on_the_animal(field_of_a_sequence)
         reads = ReviewReads(self._own.connection)
         reads.field_facts(field_of_a_sequence)
         every = reads.held_rows(member)
@@ -3990,6 +4012,7 @@ class Annotation:
             may_escalate: the field is not Final and she holds the expert role; a specialist never
                 escalates (C51.state; UC-16 V13.1).
         """
+        field_of_a_sequence = self._field_on_the_animal(field_of_a_sequence)
         a_field = self._find_field(field_of_a_sequence)
         roles = self._need(self._people, "the people view").get_person(member).roles_in_force
         holding = self._find_assignments_holding_field(member, field_of_a_sequence)
@@ -4024,6 +4047,7 @@ class Annotation:
                 otherwise Annotate sequence (UC-18 E1.1; D-343, D-941).
         """
         del expert  # The local API's enforcement point checks that she is an expert (D-190).
+        field_of_a_sequence = self._field_on_the_animal(field_of_a_sequence)
         facts = ReviewReads(self._own.connection).field_facts(field_of_a_sequence)
         return answer_place(waiting=facts.waiting, needs_another_expert=facts.needs_another_expert)
 
@@ -4082,6 +4106,7 @@ class Annotation:
             conversation: the messages of the field that she may read (C55, A95).
             sequences_left: the sequences left under review after this one (A93, A94).
         """
+        field_of_a_sequence = self._field_on_the_animal(field_of_a_sequence)
         reads = ReviewReads(self._own.connection)
         outcome = self._outcome(member, field_of_a_sequence)
         people = self._need(self._people, "the people view")
@@ -4896,17 +4921,19 @@ class Annotation:
         """
         reads = ReviewReads(self._own.connection)
         people = self._need(self._people, "the people view")
-        the_fields = {
-            each: self._find_field(each) for each in sorted(fields_of_a_sequence, key=str)
+        # The screen finds the name of each field by the identifier that it sent, so the outcome
+        # keeps that identifier, once for each animal.
+        sent = {
+            self._field_on_the_animal(each): each for each in sorted(fields_of_a_sequence, key=str)
         }
-        latest = reads.latest_escalation(member, the_fields)
+        the_fields = {sent[each]: self._find_field(each) for each in sent}
+        latest = reads.latest_escalation(member, sent)
         holder = None if latest is None else latest[1]
         reading = None if holder is None else people.get_person(holder)
         escalated: list[EscalatedField] = []
         refused: list[RefusedField] = []
         for each, a_field in the_fields.items():
-            still_hers = a_field.held_by(member)
-            if not still_hers:
+            if not a_field.held_by(member):
                 escalated.append(
                     EscalatedField(
                         field=each,
@@ -5082,6 +5109,7 @@ class Annotation:
             holder: the display name of the person who holds the field now, through the people view;
                 empty when nobody does (A8, A94).
         """
+        field_of_a_sequence = self._field_on_the_animal(field_of_a_sequence)
         a_field = self._find_field(field_of_a_sequence)
         people = self._need(self._people, "the people view")
         end = EscalationReads(self._own.connection).holding_end(member, field_of_a_sequence)
@@ -5137,7 +5165,7 @@ class Annotation:
             shared_kernel.errors.InvalidInputError: The field is restricted, and its mark does not
                 admit her (UC-18 V5.2, D-955).
         """
-        return self._outcome(member, field_of_a_sequence)
+        return self._outcome(member, self._field_on_the_animal(field_of_a_sequence))
 
     def get_field_standing(self, member: PersonId, track: TrackId) -> FieldStanding:
         """Returns the state of the track's individual field.
@@ -7337,13 +7365,15 @@ class Annotation:
         """
         # The reads follow messages 2 and 3 of the sequence diagram. A field that her escalation no
         # longer holds writes nothing (UC-19 E4, X1).
+        field_of_a_sequence = self._field_on_the_animal(field_of_a_sequence)
         her_escalation = self._find_escalation_holding(specialist, field_of_a_sequence)
         if her_escalation is None:
             message = f"person {specialist} holds no escalation of field {field_of_a_sequence}"
             raise FieldNoLongerHeld(message)
         made_at = self._clock.now()
         given_back = her_escalation.give_back(field_of_a_sequence, reason, given_back_at=made_at)
-        self._outbox.append(self._own_record(given_back, specialist, made_at))
+        named = self._field_named_by_escalation(her_escalation.id, field_of_a_sequence)
+        self._outbox.append(self._own_record(replace(given_back, field=named), specialist, made_at))
 
     def give_stretch(
         self,
@@ -7440,7 +7470,8 @@ class Annotation:
                 )
             )
         else:
-            _refuse_same_track(stretch.track, receiving_track)
+            receiving_track = track_counted_on(self._own.connection, receiving_track)
+            _refuse_same_track(a_track.id, receiving_track)
             a_field = self._need_type_field_on(sequence, receiving_track, type_field)
             receiving = self._need_track(sequence, receiving_track)
         her_answer = self._find_her_answer(annotator, a_field.id)
@@ -7462,7 +7493,7 @@ class Annotation:
                     made_at,
                 )
             )
-        self._outbox.append(*records)
+        self._append_on_her_tracks(annotator, records)
 
     def hand_back_assignment(
         self, holder: PersonId, assignment: AssignmentId, reason: HandBackReason, note: str | None
@@ -7611,6 +7642,8 @@ class Annotation:
         """
         a_assignment = self._working_assignment(annotator, sequence)
         type_field = self._find_type_field()
+        first_track = track_counted_on(self._own.connection, first_track)
+        second_track = track_counted_on(self._own.connection, second_track)
         _refuse_same_track(first_track, second_track)
         a_first_field = self._need_type_field_on(sequence, first_track, type_field)
         a_first = self._need_track(sequence, first_track)
@@ -7635,7 +7668,7 @@ class Annotation:
                 made_at,
             )
         )
-        self._outbox.append(*records)
+        self._append_on_her_tracks(annotator, records)
 
     def keep_partial_answer(
         self,
@@ -7874,6 +7907,7 @@ class Annotation:
             not_blind: a.notBlind (C112.notBlind, derived).
         """
         del expert  # The screen asks only after she saved her own answer, which P3 leaves to it.
+        field_of_a_sequence = self._field_on_the_animal(field_of_a_sequence)
         reads = ReviewReads(self._own.connection)
         people = self._need(self._people, "the people view")
         reading = FieldStates(self._own.connection).reading(field_of_a_sequence)
@@ -8520,6 +8554,7 @@ class Annotation:
             escalated_from: the person who escalated, for a doubt of an escalation (A103, A25).
             holder: the person who holds that escalation (A103, A8).
         """
+        field_of_a_sequence = self._field_on_the_animal(field_of_a_sequence)
         roles = self._need(self._people, "the people view").get_person(coordinator).roles_in_force
         reads = DistributionReads(self._own.connection)
         found = reads.field_rows([field_of_a_sequence])
@@ -8669,7 +8704,8 @@ class Annotation:
             role: the expert or specialist role in force that makes her a candidate (C21.role, BC2
                 view); one row for each such role.
         """
-        fields = sorted(self._find_fields_by_id(fields_of_a_sequence), key=lambda f: str(f.id))
+        named = {self._field_on_the_animal(each) for each in fields_of_a_sequence}
+        fields = sorted(self._find_fields_by_id(named), key=lambda f: str(f.id))
         people = self._need(self._people, "the people view")
         readings: dict[PersonId, PersonReading] = {}
         candidates: list[EscalationCandidate] = []
@@ -8834,8 +8870,9 @@ class Annotation:
         del annotator  # Every member sees what a field needs, never how others answered (D-943).
         rows: dict[ObservationFieldId, list[tuple[FieldState, int]]] = {}
         for field, state, needed in self._own.connection.execute(
-            "SELECT field, state, answers_still_needed FROM field_of_a_sequence"
-            " WHERE sequence = ? ORDER BY rowid",
+            "SELECT f.field, f.state, f.answers_still_needed"  # noqa: S608  # nosec B608  # Fixed text, no value.
+            " FROM field_of_a_sequence f WHERE f.sequence = ?"
+            f" AND {joined_no_other('f')} ORDER BY f.rowid",
             (str(sequence),),
         ):
             found = rows.setdefault(ObservationFieldId(UUID(str(field))), [])
@@ -9679,12 +9716,17 @@ class Annotation:
                 people, already answered or already flagged (UC-19 E1, E6).
         """
         del member  # The local API's enforcement point checks that she is an expert (D-190).
-        fields = sorted(self._find_fields_by_id(fields_of_a_sequence), key=lambda f: str(f.id))
+        # The window finds a field's name by the identifier that it sent, and takes a field that the
+        # list leaves out as one that she can receive. Each identifier therefore gets a refusal of
+        # its own, also when two of them name tracks that a match made one animal (UC-19 E6.1).
         reading = self._need(self._people, "the people view").get_person(holder)
-        refusals = [(a_field.id, a_field.refusal_for(holder, reading)) for a_field in fields]
+        refusals = {
+            sent: self._find_field(self._field_on_the_animal(sent)).refusal_for(holder, reading)
+            for sent in sorted(fields_of_a_sequence, key=str)
+        }
         return [
-            RefusedField(field=identifier, reason=reason)
-            for identifier, reason in refusals
+            RefusedField(field=sent, reason=reason)
+            for sent, reason in refusals.items()
             if reason is not None
         ]
 
@@ -10818,7 +10860,7 @@ class Annotation:
         if opened is not None:
             records.append(self._own_record(opened, annotator, made_at))
         records.append(self._box_record(new_box, annotator, made_at))
-        self._outbox.append(*records)
+        self._append_on_her_tracks(annotator, records)
 
     def prepare_calibration(self, organisation: OrganisationId) -> None:
         """Tells every coordinator, at the scheduled time, that a calibration awaits.
@@ -11002,7 +11044,9 @@ class Annotation:
             new_holder,
             coordinator,
             reason,
-            fields=receivable,
+            fields=frozenset(
+                self._field_named_by_escalation(escalation.id, field) for field in receivable
+            ),
             time_limit=self._time_limit_of(new_holder),
             reassigned_at=now,
         )
@@ -11099,6 +11143,7 @@ class Annotation:
         # UnknownIdentifierError for a part of the answer that names nothing; the local API answers
         # both as refusals. P5 stays with the screen, which asks list_broken_consistency_rules
         # before it saves, as the screen of an annotator asks list_rule_violations.
+        field_of_a_sequence = self._field_on_the_animal(field_of_a_sequence)
         reading = self._need(self._people, "the people view").get_person(member)
         a_field = self._find_field(field_of_a_sequence)
         if not a_field.can_be_answered_by(reading):
@@ -11149,7 +11194,7 @@ class Annotation:
         if her_open is not None and her_open.opened_at is None:
             her_open.open(made_at)
             records.append(self._change_record(her_open, member, made_at))
-        self._outbox.append(*records)
+        self._append_on_her_tracks(member, records, creates_fields=False)
         # Her saved answer takes the place of the work kept before it. The work goes only once
         # the records are on disk, so an interruption between the two loses nothing (UC-16 E3).
         self._work.drop_work(member, field_of_a_sequence)
@@ -11260,7 +11305,7 @@ class Annotation:
             records.append(self._version_record(proposed, member, now))
         new_answer = individual_field.add_answer(member, answer, her_assignment, named, made_at=now)
         records.append(self._own_record(new_answer, member, now))
-        self._outbox.append(*records)
+        self._append_on_her_tracks(member, records, creates_fields=False)
         # The animal's work that she kept goes only once the answer is on disk, as record_answer
         # drops it (UC-48 V5.2).
         self._work.drop_work(member, individual_field.id)
@@ -11415,7 +11460,7 @@ class Annotation:
         if a_assignment.opened_at is None:
             a_assignment.open(made_at)
             records.append(self._change_record(a_assignment, annotator, made_at))
-        self._outbox.append(*records)
+        self._append_on_her_tracks(annotator, records)
         # Her saved answer takes the place of the work kept before it. The work goes only once
         # the records are on disk, so an interruption between the two loses nothing (UC-02 E2).
         self._work.drop_answers(annotator, sequence)
@@ -12495,6 +12540,11 @@ class Annotation:
         if refusal is not None:
             raise MessageCarriesPrivateData(refusal)
         written = a_field.write(author, draft, reading, self._clock.now())
+        if draft.reply_to is not None:
+            # The reply names the field that the message it answers names, so the two stay together
+            # when the tracks of one animal part (UC-37, UC-52 V7).
+            named = self._field_named_by(draft.reply_to)
+            written = replace(written, field_of_a_sequence=named)
         self._outbox.append(self._own_record(written, author, written.written_at))
 
     def _need[T](self, part: T | None, name: str) -> T:
@@ -12746,10 +12796,11 @@ class Annotation:
         # A field has work left when no row of it exists yet, or when a row of it, one per animal
         # for a field answered per animal, is not Final (D-269). A sequence in repair has none, as
         # in a review batch. A species that went to the experts as «Especie sensible» needs no more
-        # annotators, so it leaves an annotation batch's work (D-944).
+        # annotators, so it leaves an annotation batch's work (D-944). Only the comparison of the
+        # states leaves out a track that joined another, since its rows never become Final.
         pairs = self._own.connection.execute(
-            "SELECT m.sequence, f.observation_field, COALESCE(o.readers, ?)"
-            " FROM batch_membership m"
+            "SELECT m.sequence, f.observation_field,"  # noqa: S608  # nosec B608  # Fixed text, no value.
+            " COALESCE(o.readers, ?) FROM batch_membership m"
             " JOIN annotation_batch_asked_fields f ON f.annotation_batch = m.batch"
             " LEFT JOIN observation_field o ON o.id = f.observation_field"
             " WHERE m.batch = ? AND m.held = 1"
@@ -12759,7 +12810,7 @@ class Annotation:
             "   WHERE s.sequence = m.sequence AND s.field = f.observation_field)"
             "  OR EXISTS (SELECT 1 FROM field_of_a_sequence s"
             "   WHERE s.sequence = m.sequence AND s.field = f.observation_field"
-            "   AND s.state != ?))"
+            f"   AND s.state != ? AND {joined_no_other('s')}))"
             " AND NOT EXISTS (SELECT 1 FROM field_of_a_sequence s"
             "  JOIN review_queue_entry q ON q.field_of_a_sequence = s.id"
             "  WHERE s.sequence = m.sequence AND s.field = f.observation_field"
@@ -13629,7 +13680,11 @@ class Annotation:
         Current answers otherwise.
         """
         answer = work.answers.get(sequence) or self.get_current_answer(annotator, sequence)
-        return {} if answer is None else {t.track: t for t in answer.track_answers}
+        if answer is None:
+            return {}
+        # Work that she kept before a match may name a track that counts on another now.
+        connection = self._own.connection
+        return {track_counted_on(connection, t.track): t for t in answer.track_answers}
 
     def _track_views(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # Each argument chooses what a track shows.
         self,
@@ -14258,6 +14313,9 @@ class Annotation:
         the track creates that field, so the records of new fields come before her answers
         (D-1114).
         """
+        track_answer = track_answer.model_copy(
+            update={"track": track_counted_on(self._own.connection, track_answer.track)}
+        )
         given_by_field: dict[ObservationFieldId, list[FieldAnswer]] = {}
         for given in track_answer.field_answers:
             given_by_field.setdefault(given.field, []).append(given)
@@ -14427,9 +14485,12 @@ class Annotation:
         # is read when the answer is made, which refuses a value that the field does not list.
         self._refuse_unknown_parts(a_field.sequence, answer.tracks)
         for edit in answer.tracks:
-            if edit.track not in (None, a_field.track):
+            if edit.track is not None and (
+                track_counted_on(self._own.connection, edit.track) != a_field.track
+            ):
                 # A box of her answer lies on her answer's track, so another animal's box belongs
-                # to her answer on that animal (UC-16 V1.1).
+                # to her answer on that animal (UC-16 V1.1). A screen that opened before a match
+                # names the joined track, which shows the same animal (UC-37 main.1).
                 message = f"a box of track {edit.track} cannot belong to an answer on another track"
                 raise InvalidInputError(_ANSWER_INPUT, message)
             for placed in edit.boxes:
@@ -14741,17 +14802,29 @@ class Annotation:
             Her drawn tracks with their boxes, answers and spans, in the order of their numbers.
             A list, since a track holds mappings and no hash.
         """
+        # A track of hers may count on the track of another person, and it ends all the same: the
+        # boxes that lie on it by their own records decide whose it is (UC-37).
         rows = self._own.connection.execute(
-            "SELECT id FROM track WHERE sequence = ? AND origin = ?"
-            " AND id NOT IN (SELECT removed FROM removal_record) ORDER BY number",
+            "SELECT id FROM track WHERE sequence = ? AND origin = ? AND id NOT IN"
+            " (SELECT removed FROM removal_record WHERE counts_on IS NULL) ORDER BY number",
             (str(sequence), TrackOrigin.DRAWN.value),
         ).fetchall()
         found: list[Track] = []
         for (identifier,) in rows:
-            a_track = self._find_track_of(sequence, TrackId(UUID(str(identifier))))
-            hers = () if a_track is None else a_track.boxes_of(annotator)
-            if a_track is not None and hers and len(hers) == len(a_track.boxes):
-                found.append(a_track)
+            drawn = TrackId(UUID(str(identifier)))
+            a_track = self._find_track_of(sequence, drawn)
+            on_it = {
+                BoundingBoxId(UUID(str(box)))
+                for (box,) in self._own.connection.execute(
+                    "SELECT id FROM bounding_box WHERE COALESCE(drawn_track, track) = ?",
+                    (str(drawn),),
+                )
+            }
+            if a_track is None:
+                continue
+            authors = {box.author for box in a_track.boxes if box.id in on_it}
+            if authors == {annotator}:
+                found.append(replace(a_track, id=drawn))
         return found
 
     def _read_her_answers(
@@ -15110,12 +15183,16 @@ class Annotation:
         return {SequenceId(UUID(s)): BatchId(UUID(b)) for s, b in rows if s in wanted}
 
     def _field_rows(self, field: ObservationFieldId) -> dict[SequenceId, list[_FieldRow]]:
-        """Read every row of one field, by sequence; a sequence with no row was never answered."""
+        """Read the rows of one field, by sequence; a sequence with no row was never answered.
+
+        The rows of a track that joined another stay out, since its answers count on the rows of
+        the track that stays.
+        """
         rows = self._own.connection.execute(
-            "SELECT f.sequence, f.state, f.answers_still_needed, EXISTS ("
-            " SELECT 1 FROM review_queue_entry q"
+            "SELECT f.sequence, f.state,"  # noqa: S608  # nosec B608  # Fixed text, no value.
+            " f.answers_still_needed, EXISTS (SELECT 1 FROM review_queue_entry q"
             " WHERE q.field_of_a_sequence = f.id AND q.waiting = 1)"
-            " FROM field_of_a_sequence f WHERE f.field = ?",
+            f" FROM field_of_a_sequence f WHERE f.field = ? AND {joined_no_other('f')}",
             (str(field),),
         ).fetchall()
         found: dict[SequenceId, list[_FieldRow]] = {}
@@ -16192,6 +16269,23 @@ class Annotation:
             ),
         )
 
+    def _field_on_the_animal(self, shown: FieldOfASequenceId) -> FieldOfASequenceId:
+        """Give the field that holds the animal which a screen shows by another field.
+
+        A screen that a person loaded before a match may still name the field of a track that
+        joined another. The answers, the messages and the holdings of the animal lie on the field
+        of the track that stays. Each operation on one field therefore asks here first, and it
+        gives the same result from both screens (UC-37, UC-16 main.4).
+
+        Args:
+            shown: The field that the screen names.
+
+        Returns:
+            The field on which the animal counts, or the same field when its track joined no other.
+        """
+        counted_on, _ = field_counted_on(self._own.connection, shown)
+        return counted_on
+
     def _find_assignments_holding_field(
         self, member: PersonId, field_of_a_sequence: FieldOfASequenceId
     ) -> set[BatchAssignment | Escalation]:
@@ -16268,12 +16362,8 @@ class Annotation:
             PersonId(UUID(str(row[1]))),
             dt.datetime.fromisoformat(str(row[2])),
             escalated_fields=frozenset(
-                FieldOfASequenceId(UUID(str(each[0])))
-                for each in connection.execute(
-                    "SELECT field_of_a_sequence FROM escalation_escalated_fields"
-                    " WHERE escalation = ?",
-                    (str(assignment),),
-                )
+                FieldOfASequenceId(UUID(each))
+                for each in escalated_fields(connection, str(assignment))
             ),
             handed_on=frozenset(
                 FieldOfASequenceId(UUID(each))
@@ -16369,6 +16459,29 @@ class Annotation:
                 return found
         return None
 
+    def _field_named_by_escalation(
+        self, escalation: AssignmentId, held: FieldOfASequenceId
+    ) -> FieldOfASequenceId:
+        """Give the field that the record of an escalation names for one that it holds.
+
+        After a match, an escalation holds the field of the track that stays, while its record may
+        name the field of the joined track. An act that follows from the escalation names the same
+        field as its record, so both go back together when the tracks part (UC-37 main.1).
+
+        Args:
+            escalation: The escalation.
+            held: A field that it holds.
+
+        Returns:
+            The field that its record names, which is the same field when no match moved it.
+        """
+        (named,) = self._own.connection.execute(
+            "SELECT COALESCE(named_field, field_of_a_sequence) FROM escalation_escalated_fields"
+            " WHERE escalation = ? AND field_of_a_sequence = ?",
+            (str(escalation), str(held)),
+        ).fetchone()
+        return FieldOfASequenceId(UUID(str(named)))
+
     def _message_counts(self, message: MessageId) -> bool:
         """Tell whether the arrival check lets a message count, as far as this computer knows.
 
@@ -16421,6 +16534,21 @@ class Annotation:
             escalation=None if row[12] is None else AssignmentId(UUID(str(row[12]))),
         )
 
+    def _field_named_by(self, message: MessageId) -> FieldOfASequenceId:
+        """Read the field that the record of a message names, whichever field it counts on now.
+
+        Args:
+            message: The message, which ``_find_message`` found before.
+
+        Returns:
+            The field.
+        """
+        ((named,),) = self._own.connection.execute(
+            "SELECT COALESCE(named_field, field_of_a_sequence) FROM message WHERE id = ?",
+            (str(message),),
+        ).fetchall()
+        return FieldOfASequenceId(UUID(str(named)))
+
     def _find_field_of_the_conversation(
         self, sequence: SequenceId, field: ObservationFieldId, reply_to: MessageId | None = None
     ) -> FieldOfASequence:
@@ -16431,7 +16559,8 @@ class Annotation:
         message it answers (I-33). Any other message takes the row that arrived first, so the
         messages and the choices about one field meet at one row: a row with a later stamp never
         takes its place (UC-52 V7). Of the rows with one stamp, the row of the whole sequence comes
-        first, then the lowest identifier. A row that waits serves only while none arrived. The
+        first, then the lowest identifier. A row that waits serves only while none arrived. The row
+        of a track that joined another never serves, since its answers count elsewhere (D-1114). The
         field comes with the people who hold or answered it on every row, since the conversation
         is about the observation field and no one animal.
 
@@ -16462,8 +16591,9 @@ class Annotation:
                 raise InvalidInputError(_DRAFT_INPUT, text)
             return row
         found = self._own.connection.execute(
-            "SELECT id FROM field_of_a_sequence WHERE sequence = ? AND field = ?"
-            " ORDER BY arrived_at IS NULL, arrived_at, track IS NOT NULL, id LIMIT 1",
+            "SELECT f.id FROM field_of_a_sequence f"  # noqa: S608  # nosec B608  # Fixed text, no value.
+            f" WHERE f.sequence = ? AND f.field = ? AND {joined_no_other('f')}"
+            " ORDER BY f.arrived_at IS NULL, f.arrived_at, f.track IS NOT NULL, f.id LIMIT 1",
             (str(sequence), str(field)),
         ).fetchone()
         if found is None:
@@ -17841,6 +17971,9 @@ class Annotation:
                 was closed while she worked (UC-16 E8).
             UnknownIdentifierError: The field, or a part that the work names, does not exist.
         """
+        # The work itself keeps the field that her screen names, so it goes back with that field
+        # when the tracks part (pacha.annotation.local_work).
+        field_of_a_sequence = self._field_on_the_animal(field_of_a_sequence)
         self._refuse_unknown_parts(self._find_field(field_of_a_sequence).sequence, work.tracks)
         her_open = self._open_one_of(
             self._find_assignments_holding_field(member, field_of_a_sequence), field_of_a_sequence
@@ -17926,7 +18059,8 @@ class Annotation:
         Raises:
             UnknownIdentifierError: When the track has no such field, because the caller broke P2.
         """
-        found = IdentifyingReads(self._own.connection).field_of_track(track, kind)
+        shown = track_counted_on(self._own.connection, track)
+        found = IdentifyingReads(self._own.connection).field_of_track(shown, kind)
         if found is None:
             message = f"track {track} has no field of kind {kind.value}"
             raise UnknownIdentifierError(message)
@@ -18089,6 +18223,9 @@ class Annotation:
         give_stretch 7, join_tracks 6 and join_tracks 7.
         """
         connection = self._own.connection
+        # A screen loaded before the match may still name a track that joined another animal's
+        # track, whose boxes and answers count there (UC-37).
+        track = track_counted_on(connection, track)
         # A drawn track that she emptied ends through its removal's row, and its own row stays
         # to keep its number (I-11), so every read of a track leaves that row out.
         row = connection.execute(
@@ -18138,6 +18275,7 @@ class Annotation:
 
         Steps that call it: place_box 7, give_stretch 8 and join_tracks 8.
         """
+        track = track_counted_on(self._own.connection, track)
         row = self._own.connection.execute(
             "SELECT sequence FROM track WHERE id = ?"
             " AND id NOT IN (SELECT removed FROM removal_record)",
@@ -18309,6 +18447,40 @@ class Annotation:
             body=box.body(),
         )
 
+    def _append_on_her_tracks(
+        self, author: PersonId, records: Sequence[Record], *, creates_fields: bool = True
+    ) -> None:
+        """Append the records of an act, which name the tracks that her own records started.
+
+        Her screen shows one track for each animal, and that track may be another person's
+        (UC-37, pacha.annotation.matched_tracks).
+
+        Args:
+            author: The person who acts.
+            records: The records of her act, with the tracks that her screen shows.
+            creates_fields: Whether the contract lets the act write the record of a field.
+        """
+
+        def make_field_record(
+            sequence: SequenceId, field: ObservationFieldId, track: TrackId
+        ) -> Record:
+            body: dict[str, JsonValue] = {
+                "sequence": str(sequence),
+                "field": str(field),
+                "track": str(track),
+            }
+            made_at = records[0].time
+            return self._record_of(FieldOfASequence.record_type, body, author, made_at)
+
+        self._outbox.append(
+            *name_her_tracks(
+                self._own.connection,
+                author,
+                records,
+                make_field_record if creates_fields else None,
+            )
+        )
+
     def _removal_records(
         self, removals: list[RemovalRecord], author: PersonId, made_at: dt.datetime
     ) -> list[Record]:
@@ -18344,15 +18516,19 @@ class Annotation:
         if a_track.keeps_boxes_of(annotator, moved):
             return []
         removals = a_track.remove_answers(annotator)
-        if a_track.origin is TrackOrigin.DRAWN and self._count_boxes_on(a_track.id) == len(moved):
-            removals.append(a_track.remove(through=a_assignment.id))
+        # Other people's boxes may count on this animal from tracks of their own (UC-37). The act
+        # ends the track that she started, and theirs stays an animal.
+        named = track_named_by(self._own.connection, annotator, a_track.id)
+        track, origin = (a_track.id, a_track.origin) if named is None else named
+        if origin is TrackOrigin.DRAWN and self._count_boxes_drawn_on(track) == len(moved):
+            removals.append(replace(a_track, id=track).remove(through=a_assignment.id))
         return removals
 
-    def _count_boxes_on(self, track: TrackId) -> int:
+    def _count_boxes_drawn_on(self, track: TrackId) -> int:
         # Every box counts here, a proposal's or another person's too, since a track that still
         # holds any box stays (Q1 of clear_proposals).
         row = self._own.connection.execute(
-            "SELECT COUNT(*) FROM bounding_box WHERE track = ?"
+            "SELECT COUNT(*) FROM bounding_box WHERE COALESCE(drawn_track, track) = ?"
             " AND id NOT IN (SELECT removed FROM removal_record)",
             (str(track),),
         ).fetchone()

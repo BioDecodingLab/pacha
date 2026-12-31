@@ -14,6 +14,7 @@ from typing import Final
 from uuid import UUID
 
 from pacha.annotation.domain import PrioritisedSet
+from pacha.annotation.sequence_fields import joined_no_other
 from pacha.shared_kernel.dtos import HeldSequence
 from pacha.shared_kernel.enumerations import BatchState, FieldState
 from pacha.shared_kernel.errors import UnknownIdentifierError
@@ -71,6 +72,9 @@ def unannotated_among(
 ) -> set[SequenceId]:
     """Find the sequences of a scope that hold a field nobody has asked yet (A81).
 
+    A field of a track that joined another has no answer of its own, yet the people who drew the
+    track answered the animal, so the field makes no sequence unannotated.
+
     Args:
         connection: The connection to Annotation's own file.
         covered: The sequences that the scope covers.
@@ -79,8 +83,10 @@ def unannotated_among(
         Those with at least one field in the state Unannotated.
     """
     rows = connection.execute(
-        "SELECT DISTINCT sequence FROM field_of_a_sequence WHERE state = ?"
-        " AND sequence IN (SELECT value FROM json_each(?))",
+        "SELECT DISTINCT f.sequence"  # noqa: S608  # nosec B608  # Fixed text, no value.
+        " FROM field_of_a_sequence f WHERE f.state = ?"
+        " AND f.sequence IN (SELECT value FROM json_each(?))"
+        f" AND {joined_no_other('f')}",
         (FieldState.UNANNOTATED.value, identifier_list(covered)),
     )
     return {SequenceId(UUID(str(row[0]))) for row in rows}

@@ -54,8 +54,8 @@ _WAITING: Final = {
     "main": "the boxes that a change makes appear, which the effect's boxes_changing leaves"
     " empty until a task builds the box vote, and a list in the effect of the fields that go to"
     " the experts with their reason, which RuleEffect lacks",
-    "V2": "the coordinators' notice of the proposal, the authors' notice of the reopened fields,"
-    " and the reason «Especie sensible» in the effect, which FieldEffect lacks",
+    "V2": "the coordinators' notice of the proposal, and the reason «Especie sensible» in the"
+    " effect, which FieldEffect lacks",
     "V3": "the coordinators' notice of a proposal, which the Desktop shell's notices give",
     "E3": "two computers of one coordinator in one exchange world, and the shell's notice",
 }

@@ -24,6 +24,7 @@ import json
 import uuid
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from typing import Final, cast
 
 from pacha.publication.levels import (
@@ -175,11 +176,23 @@ WHERE list_contains($listed::VARCHAR[], cm.deployment) AND m.file_state IN ($bin
 """,
     (_CARD_MEDIA, _MEDIA_FILES),
 )
+# A track that a removal ended, or that counts on another track of the same animal, is no animal of
+# the package. Annotation names both in removal_record, so the reads leave out these tracks with
+# their fields, and one animal enters once (UC-02 V7.4, UC-37, UC-11).
+_TRACKS_OF: Final = ScopedQuery(
+    "SELECT id FROM annotation.track WHERE list_contains($listed::VARCHAR[], sequence)",
+    (ScopedTable(Module.ANNOTATION, "track", "sequence"),),
+)
+_ENDED_TRACKS: Final = ScopedQuery(
+    "SELECT removed FROM annotation.removal_record"
+    " WHERE list_contains($listed::VARCHAR[], removed)",
+    (ScopedTable(Module.ANNOTATION, "removal_record", "removed"),),
+)
 # One row for each field of a sequence, with who may read it, so the preview counts the fields that
 # gave no value and the restricted fields that stay out (D-360, D-955).
 _FIELD_ROWS: Final = ScopedQuery(
     """
-SELECT f.sequence, fld.id AS field, fld.readers
+SELECT f.sequence, f.track, fld.id AS field, fld.readers
 FROM annotation.field_of_a_sequence f
 JOIN annotation.observation_field fld ON fld.id = f.field
 WHERE list_contains($listed::VARCHAR[], f.sequence)
@@ -372,8 +385,9 @@ def _read(
     deployments = _deployments(connection, wanted, period)
     media = _media(connection, deployments, period)
     sequences = _sequences(media)
-    fields, unclassified = _fields_at(connection, sequences, level, automated)
-    readable, restricted = _field_counts(connection, sequences)
+    ended = _ended_tracks(connection, sequences)
+    fields, unclassified = _fields_at(connection, sequences, ended, level, automated)
+    readable, restricted = _field_counts(connection, sequences, ended)
     return _Reads(
         designs_of=other_designs(by_design),
         deployments=deployments,
@@ -439,12 +453,13 @@ def _trashed(
 
 
 def _field_counts(
-    connection: CopiedTables, sequences: Iterable[SequenceRow]
+    connection: CopiedTables, sequences: Iterable[SequenceRow], ended: AbstractSet[str]
 ) -> tuple[dict[SequenceId, int], dict[SequenceId, frozenset[ObservationFieldId]]]:
     """Count the readable fields of each sequence, and name its restricted fields."""
     readable: dict[SequenceId, int] = defaultdict(int)
     restricted: dict[SequenceId, set[ObservationFieldId]] = defaultdict(set)
-    for row in connection.scoped_rows(_FIELD_ROWS, _listed(item.id for item in sequences)):
+    rows = connection.scoped_rows(_FIELD_ROWS, _listed(item.id for item in sequences))
+    for row in _of_animals(rows, ended):
         sequence = SequenceId(_uuid(row["sequence"]))
         if str(row["readers"]) == FieldReaders.EVERY_MEMBER.value:
             readable[sequence] += 1
@@ -611,6 +626,22 @@ def _sequences(media: Iterable[MediumRow]) -> list[SequenceRow]:
     return sorted(sequences, key=lambda item: (item.start, str(item.id)))
 
 
+def _ended_tracks(connection: CopiedTables, sequences: Iterable[SequenceRow]) -> frozenset[str]:
+    """Name the tracks of the sequences that are no animal of the package, as the file writes them.
+
+    Returns:
+        The tracks that a removal ended, and those that count on another track of their animal.
+    """
+    drawn = connection.scoped_rows(_TRACKS_OF, _listed(item.id for item in sequences))
+    ended = connection.scoped_rows(_ENDED_TRACKS, _listed(row["id"] for row in drawn))
+    return frozenset(str(row["removed"]) for row in ended)
+
+
+def _of_animals(rows: Iterable[_Row], ended: AbstractSet[str]) -> list[_Row]:
+    """Keep the rows of the whole sequence, which name no track, and of the tracks that stand."""
+    return [row for row in rows if str(row["track"]) not in ended]
+
+
 def _tracks(connection: CopiedTables, sequences: Iterable[SequenceRow]) -> list[TrackRow]:
     rows = connection.scoped_rows(_TRACKS, _listed(item.id for item in sequences))
     return [
@@ -628,6 +659,7 @@ def _tracks(connection: CopiedTables, sequences: Iterable[SequenceRow]) -> list[
 def _fields_at(
     connection: CopiedTables,
     sequences: Iterable[SequenceRow],
+    ended: AbstractSet[str],
     level: EvidenceLevel,
     automated: AutomatedCategories,
 ) -> tuple[list[FieldValues], frozenset[SequenceId]]:
@@ -638,21 +670,24 @@ def _fields_at(
         only» names.
     """
     if level is EvidenceLevel.FINAL_FIELDS:
-        return _final_fields(connection, sequences), frozenset()
+        return _final_fields(connection, sequences, ended), frozenset()
     if level is EvidenceLevel.MODELS_ONLY:
-        labels = model_labels(_proposals(connection, sequences), automated)
+        labels = model_labels(_proposals(connection, sequences, ended), automated)
         return list(labels.fields), labels.unclassified
-    return people_fields(level, _people_readings(connection, sequences)), frozenset()
+    return people_fields(level, _people_readings(connection, sequences, ended)), frozenset()
 
 
-def _final_fields(connection: CopiedTables, sequences: Iterable[SequenceRow]) -> list[FieldValues]:
+def _final_fields(
+    connection: CopiedTables, sequences: Iterable[SequenceRow], ended: AbstractSet[str]
+) -> list[FieldValues]:
     """Read what each Final field of the sequences took, from the rows that Annotation keeps."""
-    rows = connection.scoped_rows(
+    found = connection.scoped_rows(
         _FINAL_FIELDS,
         _listed(item.id for item in sequences),
         final=FieldState.FINAL.value,
         every_member=FieldReaders.EVERY_MEMBER.value,
     )
+    rows = _of_animals(found, ended)
     values = _values_of(connection, _FINAL_VALUES, (_uuid(row["id"]) for row in rows))
     return [
         FieldValues(
@@ -668,10 +703,10 @@ def _final_fields(connection: CopiedTables, sequences: Iterable[SequenceRow]) ->
 
 
 def _people_readings(
-    connection: CopiedTables, sequences: Iterable[SequenceRow]
+    connection: CopiedTables, sequences: Iterable[SequenceRow], ended: AbstractSet[str]
 ) -> list[FieldReading]:
     """Read every readable field of the sequences with what Annotation kept on it."""
-    rows = connection.scoped_rows(
+    found = connection.scoped_rows(
         _READINGS,
         _listed(item.id for item in sequences),
         expert=Role.EXPERT.value,
@@ -679,6 +714,7 @@ def _people_readings(
         current=AnswerState.CURRENT.value,
         every_member=FieldReaders.EVERY_MEMBER.value,
     )
+    rows = _of_animals(found, ended)
     identifiers = [_uuid(row["id"]) for row in rows]
     final = _values_of(connection, _FINAL_VALUES, identifiers)
     ahead = _values_of(connection, _AHEAD_VALUES, identifiers)
@@ -717,14 +753,17 @@ def _reading(
     )
 
 
-def _proposals(connection: CopiedTables, sequences: Iterable[SequenceRow]) -> list[ProposedLabel]:
+def _proposals(
+    connection: CopiedTables, sequences: Iterable[SequenceRow], ended: AbstractSet[str]
+) -> list[ProposedLabel]:
     """Read the proposals that the usual runs made on the sequences' fields."""
-    rows = connection.scoped_rows(
+    found = connection.scoped_rows(
         _PROPOSALS,
         _listed(item.id for item in sequences),
         finished=InferenceRunState.FINISHED.value,
         every_member=FieldReaders.EVERY_MEMBER.value,
     )
+    rows = _of_animals(found, ended)
     values = _values_of(connection, _PROPOSED_VALUES, (_uuid(row["id"]) for row in rows))
     return [
         ProposedLabel(

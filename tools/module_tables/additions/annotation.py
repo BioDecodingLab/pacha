@@ -27,6 +27,26 @@ _FIELD_VERSIONS: Final = (
     "that supersedes the last one, and D-370: the version that arrives first counts"
 )
 
+_MATCHED_TRACKS: Final = (
+    "the arbiter's ruling of 25 December 2026 under D-1114: the answers and boxes of two tracks "
+    "that show one animal count on one of them, and each row keeps what its record names (UC-37)"
+)
+
+
+def _counts_on_its_animal(table: str) -> Addition:
+    """Keep the field that a row's record names while the row counts on another track's field.
+
+    ``count_rows_elsewhere`` of ``pacha.annotation.sequence_fields`` writes the column.
+    """
+    note = "Optional[FieldOfASequenceId]: its record's, once matched"
+    return Addition(
+        table,
+        _MATCHED_TRACKS,
+        (optional("named_field", "TEXT", note),),
+        indexes=(("named_field",),),
+    )
+
+
 _CATALOGUE_VERSIONS: Final = (
     "D-265 and D-580: a change of the catalogue is a new record that supersedes the last one, "
     "and D-370: the version that arrives first counts"
@@ -218,6 +238,7 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             ),
         ),
     ),
+    _counts_on_its_animal("audit_disagreement"),
     Addition(
         "batch",
         _BATCH_LOCK,
@@ -251,6 +272,16 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         (flag("arrived", "bool: its record arrived; false while it waits"),),
         # The experts' check reads the surveys of one sequence at each judged record (UC-47 V6).
         indexes=(("sequence",),),
+    ),
+    # The match reads the latest box that a person placed on a frame, and no box that still waits.
+    Addition(
+        "bounding_box",
+        _MATCHED_TRACKS,
+        (
+            optional("drawn_track", "TEXT", "Optional[TrackId]: its record's, once matched"),
+            optional("arrived_at", "TEXT", "Optional[DateTime] (D-371): none while it waits"),
+        ),
+        indexes=(("drawn_track",),),
     ),
     Addition(
         "calibration",
@@ -329,6 +360,7 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         ),
         indexes=(("settled_by",),),
     ),
+    _counts_on_its_animal("escalation_escalated_fields"),
     # An organisation starts one experts' check at most at each arrival stamp, which the records of
     # one file share. The file keeps what each check served, whom it asked and what it drew, so a
     # later record of the file can replace the check, and the same record handed again starts none
@@ -391,7 +423,19 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         "field_of_a_sequence",
         "D-370 and D-1114: a refused record creates no field, so the next answer to the field "
         "writes its record again",
-        (flag("refused", "bool: a record of it was refused"),),
+        (flag("refused", "bool: a record of it was refused, or a match made it or its arrival"),),
+    ),
+    # The match makes a field on the track that stays when no record made it there, and gives it
+    # an arrival. The first mark tells that arrival from one of the field's own record, so the field
+    # loses it when the tracks part. The second mark names a row that the match made for a record
+    # that waits. No other computer has that row, and it goes when the tracks part.
+    Addition(
+        "field_of_a_sequence",
+        _MATCHED_TRACKS,
+        (
+            optional("arrived_by_match", "INTEGER", "Optional[bool]: a match gave its arrival"),
+            optional("made_here", "INTEGER", "Optional[bool]: a match made it here alone"),
+        ),
     ),
     Addition(
         "field_of_a_sequence_final_ranks",
@@ -477,12 +521,14 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         "issued, and a freeing that completed it did so at this stamp (UC-02 E10)",
         (required("arrived_stamp", "TEXT", "DateTime (D-1091): its arrival"),),
     ),
+    _counts_on_its_animal("give_back"),
     Addition(
         "held_field",
         "D-941: a field that its holder passed to nobody is never offered to her again, and a "
         "holding's end does not otherwise say who ended it",
         (optional("passed_by", "TEXT", "Optional[PersonId]: who passed the field on"),),
     ),
+    _counts_on_its_animal("held_field"),
     Addition(
         "individual",
         _CATALOGUE_VERSIONS,
@@ -536,6 +582,8 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         "conversation says which messages still wait to be sent (UC-45 E2)",
         (optional("arrived", "INTEGER", "Optional[bool]: 1 once its record arrived"),),
     ),
+    _counts_on_its_animal("message"),
+    _counts_on_its_animal("observation"),
     # The draw of the experts' check hashes the arrival stamp of the record that set the check, and
     # each settings record carries the whole check, so the row keeps which record changed it last
     # (UC-47 V6, D-1114).
@@ -578,6 +626,15 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             ),
         ),
         indexes=(("removed",),),
+    ),
+    # A read of tracks leaves out the tracks that this table names, so the tracks that joined an
+    # animal stand here too. A read that keeps the fields of an ended track leaves out the joined
+    # ones with joined_no_other of pacha.annotation.sequence_fields.
+    Addition(
+        "removal_record",
+        _MATCHED_TRACKS,
+        (optional("counts_on", "TEXT", "Optional[TrackId]: where a matched track counts"),),
+        indexes=(("counts_on",),),
     ),
     Addition(
         "reopened_field",
@@ -623,6 +680,7 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         "D-943 and UC-21 V16.2: the doubt of a model's label never waits for an expert",
         (optional("model_label", "TEXT", "Optional[PredictionId]: the label an expert doubted"),),
     ),
+    _counts_on_its_animal("review_queue_entry"),
     Addition(
         "sequence_repair",
         _MEDIA_FACTS,
@@ -661,6 +719,7 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         ),
         indexes=(("field_of_a_sequence",), ("sequence", "person")),
     ),
+    _counts_on_its_animal("shown_field"),
     Addition(
         "species_in_group",
         "the arbiter's ruling of 22 December 2026 under D-1114: a version of the rule places the "
@@ -683,6 +742,11 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             required("taxonomic_group", "TEXT", "A196: TaxonomicGroup of that rank"),
         ),
         key=("species", "rank"),
+    ),
+    Addition(
+        "track",
+        _MATCHED_TRACKS,
+        (optional("arrived_at", "TEXT", "Optional[DateTime] (D-371): none while it waits"),),
     ),
     Addition(
         "uncounted_calibration",

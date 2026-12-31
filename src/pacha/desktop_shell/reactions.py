@@ -454,17 +454,19 @@ class _FieldsReopened:
 
 
 class LateAnswerNotice(_FieldsReopened):
-    """Tells of the fields that one more answer took out of Final (UC-19 E7.1, D-943).
+    """Tells of the fields that a late answer, a match or a new rule took out of Final (D-943).
 
-    The authors of the answers on such a field check them again, and the coordinators read how
-    many fields left Final.
+    One more answer may disagree with the final value (UC-19 E7.1). A track, a box, the record of
+    a field or a removal may change which tracks show one animal, whose answers count together. A
+    new version of the consensus rule judges every field again (UC-37 main.4). The authors of the
+    answers on such a field check them again, and the coordinators read how many fields left Final.
     """
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
         """List a notice for each author of an answer on a reopened field, and for each coordinator.
 
         Args:
-            record: An Answer record.
+            record: A record of one of the types that the class names, such as Answer or Track.
             arrival: The record's arrival key, or None while the record waits.
         """
         if arrival is None or not counted(record, arrival):
@@ -518,8 +520,8 @@ class CalibrationAcceptedNotice(_FieldsReopened):
 
     A coordinator who accepts a calibration, or returns to an earlier one, judges every field
     again with the new values. The authors of the answers on a field that stopped being Final
-    check their answers. The notice to every coordinator waits, as the rule change's does, since
-    NoticeKind holds no value for it.
+    check their answers. The notice to every coordinator waits, since NoticeKind holds no value
+    for it.
     """
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
@@ -922,13 +924,17 @@ REACTIONS: Final[Mapping[str, tuple[ReactionMaker, ...]]] = MappingProxyType(
         "Reassignment": (ReassignmentNotice, SettledEscalationNotice),
         "HandBack": (TimeLimitNotice,),
         "RoleGrant": (RoleRemovedNotice,),
-        # Each record that can change a field's state may complete an escalation (UC-19 E7.1).
+        # A new version of the rule, or a record that changes which tracks show one animal, may take
+        # a field out of Final (D-943) or complete an escalation (UC-19 E7.1).
+        "BoundingBox": (LateAnswerNotice, SettledEscalationNotice),
+        "ConsensusRule": (LateAnswerNotice, SettledEscalationNotice),
+        "FieldOfASequence": (LateAnswerNotice, SettledEscalationNotice),
+        "RemovalRecord": (LateAnswerNotice, SettledEscalationNotice),
+        "Track": (LateAnswerNotice, SettledEscalationNotice),
+        # Each other record that can change a field's state may complete an escalation (UC-19 E7.1).
         "Escalation": (SettledEscalationNotice,),
-        "ConsensusRule": (SettledEscalationNotice,),
-        "FieldOfASequence": (SettledEscalationNotice,),
         "FieldValue": (SettledEscalationNotice,),
         "Message": (SettledEscalationNotice,),
-        "RemovalRecord": (SettledEscalationNotice,),
         "Species": (SettledEscalationNotice,),
         "TaxonomicGroup": (SettledEscalationNotice,),
         "GiveBack": (GiveBackNotice, SettledEscalationNotice),

@@ -20,8 +20,6 @@ from pacha.annotation.defaults import FieldRole
 from pacha.annotation.sequence_fields import field_identifier
 from pacha.shared_kernel.dtos import FieldAnswer, SequenceAnswer
 from pacha.shared_kernel.enumerations import (
-    AnswerKind,
-    AnswerOrigin,
     AssignmentKind,
     ReviewReason,
     Role,
@@ -41,7 +39,7 @@ from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey
 from tests.support.annotation import PartitionWorld
 from tests.support.annotation_founding import founding_record
-from tests.support.answers import START, AnswerScene, answer_on, given_value
+from tests.support.answers import START, AnswerScene, answer_on, flagged, given_value
 from tests.support.take import Offer, Scene
 
 
@@ -413,6 +411,7 @@ class FoundedBatch:
         track: The track of the first sequence that the annotators answer.
         kinds: The observation type and the values of its list, by their Spanish names.
         behaviours: The behaviour and the values of its list, by their Spanish names.
+        further: The other fields that the batch asks, by their role, each with its values.
     """
 
     world: PartitionWorld
@@ -420,10 +419,18 @@ class FoundedBatch:
     track: TrackId
     kinds: tuple[ObservationFieldId, dict[str, FieldValueId]]
     behaviours: tuple[ObservationFieldId, dict[str, FieldValueId]]
+    further: dict[FieldRole, tuple[ObservationFieldId, dict[str, FieldValueId]]] = field(
+        default_factory=dict
+    )
 
     @classmethod
     def found(
-        cls, world: PartitionWorld, founding: Record | None = None, *, sequences: int = 1
+        cls,
+        world: PartitionWorld,
+        founding: Record | None = None,
+        *,
+        sequences: int = 1,
+        further: tuple[FieldRole, ...] = (),
     ) -> Self:
         """Found the organisation, cut the batch and seed its track, whose fields come by answers.
 
@@ -432,6 +439,7 @@ class FoundedBatch:
             founding: The founding record that arrives, such as one that another computer of a
                 test sent; None makes one at the clock's instant.
             sequences: How many sequences the batch holds; the first one has the track.
+            further: The roles of the other founding fields that the batch asks.
 
         Returns:
             The batch, on offer, with no take yet.
@@ -442,12 +450,14 @@ class FoundedBatch:
             founded_field(world, founding.identifier, role)
             for role in (FieldRole.OBSERVATION_TYPE, FieldRole.BEHAVIOUR)
         )
+        others = {role: founded_field(world, founding.identifier, role) for role in further}
         offer = Scene(world).annotation_batch(
-            sequences=sequences, founded=(kinds[0], behaviours[0])
+            sequences=sequences,
+            founded=(kinds[0], behaviours[0], *(asked for asked, _ in others.values())),
         )
         world.media.sizes[offer.batch] = 1_000
         track = open_track(world, offer.sequences[0])
-        return cls(world, offer, track, kinds, behaviours)
+        return cls(world, offer, track, kinds, behaviours, others)
 
     @property
     def sequence(self) -> SequenceId:
@@ -516,17 +526,9 @@ class FoundedBatch:
             *behaviours: The Spanish names of the behaviours she chooses, since the batch asks
                 the behaviour of every track she answers.
         """
-        doubt = FieldAnswer(
-            field=self.kinds[0],
-            kind=AnswerKind.UNKNOWN,
-            value=None,
-            doubt="una sombra",
-            origin=AnswerOrigin.CHOSEN_BY_ANNOTATOR,
-            model=None,
-        )
         self._record(
             voter,
-            doubt,
+            flagged(self.kinds[0], "una sombra"),
             *(given_value(self.behaviours[0], str(self.behaviours[1][b])) for b in behaviours),
         )
 

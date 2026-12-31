@@ -207,7 +207,7 @@ from pacha.annotation.media_records import (
     withdraw_from_batches,
 )
 from pacha.annotation.merges import merged_fields
-from pacha.annotation.ports import BatchLimits, RolesOnArrival
+from pacha.annotation.ports import BatchLimits, ModelReads, RolesOnArrival
 from pacha.annotation.queue_records import (
     PRIORITISED_SET,
     REVIEW_QUEUE_ENTRY,
@@ -215,6 +215,7 @@ from pacha.annotation.queue_records import (
     ReviewQueueEntryHandler,
 )
 from pacha.annotation.rule_records import RULE_SETTING_TABLES, ConsensusRuleHandler
+from pacha.annotation.sequence_fields import field_counted_on
 from pacha.annotation.shown_records import (
     SHOWN_FIELD,
     SHOWN_TABLES,
@@ -268,7 +269,10 @@ def find_field_of_a_sequence(
     the field only, so the row that arrived first stands for the field. Of the rows with one stamp,
     the row without a track comes first, then the lowest identifier. A row whose record waits is on
     its author's computer alone, so it never holds the doubt (D-370). Every computer that handled
-    the same records therefore picks the same row (C52 of D-1079).
+    the same records therefore picks the same row (C52 of D-1079). A match changes no pick: the row
+    of a joined track still stands for the field, and an arrival that a match lent to a row is not
+    that row's own. A batch split after the match therefore names the row that the first batch
+    named, also once the tracks part.
 
     Args:
         connection: The connection to Annotation's own file.
@@ -280,7 +284,7 @@ def find_field_of_a_sequence(
     """
     row = connection.execute(
         'SELECT id FROM field_of_a_sequence WHERE "sequence" = ? AND "field" = ?'
-        " AND arrived_at IS NOT NULL"
+        " AND arrived_at IS NOT NULL AND arrived_by_match IS NULL"
         " ORDER BY arrived_at, track IS NOT NULL, id LIMIT 1",
         (str(sequence), str(field)),
     ).fetchone()
@@ -769,18 +773,16 @@ class HeldFieldHandler:
             )
             refresh_coordinators_only(self._connection, batch)
             return
-        held = find_field_of_a_sequence(
-            self._connection,
-            SequenceId(_uuid(body, "sequence")),
-            ObservationFieldId(_uuid(body, "field")),
-        )
+        held = self._field_held(body)
         if held is None:
             return
         self._connection.execute(
-            "INSERT INTO held_field (id, period, held, review_batch, field_of_a_sequence)"
-            " VALUES (?, ?, 1, ?, ?)"
-            " ON CONFLICT (id) DO UPDATE SET field_of_a_sequence = excluded.field_of_a_sequence",
-            (str(record.identifier), _json(body["period"]), str(batch), str(held)),
+            "INSERT INTO held_field"
+            " (id, period, held, review_batch, field_of_a_sequence, named_field)"
+            " VALUES (?, ?, 1, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET"
+            " field_of_a_sequence = excluded.field_of_a_sequence,"
+            " named_field = excluded.named_field",
+            (str(record.identifier), _json(body["period"]), str(batch), *map(to_column, held)),
         )
         # A review batch never holds a field of a withdrawn sequence either (D-537).
         withdraw_from_batches(self._connection, SequenceId(_uuid(body, "sequence")))
@@ -810,11 +812,7 @@ class HeldFieldHandler:
                 )
                 refresh_coordinators_only(self._connection, batch)
             return
-        held = find_field_of_a_sequence(
-            self._connection,
-            SequenceId(_uuid(body, "sequence")),
-            ObservationFieldId(_uuid(body, "field")),
-        )
+        held = self._field_held(body)
         if held is None:
             return
         # The batch loses the doubt at once on the author's computer, and on every other computer
@@ -828,20 +826,32 @@ class HeldFieldHandler:
             period = {**period, "waiting": True}
         self._connection.execute(
             "INSERT INTO held_field"
-            " (id, period, held, review_batch, field_of_a_sequence, passed_by)"
-            " VALUES (?, ?, 0, ?, ?, ?) ON CONFLICT (id)"
+            " (id, period, held, review_batch, field_of_a_sequence, named_field, passed_by)"
+            " VALUES (?, ?, 0, ?, ?, ?, ?) ON CONFLICT (id)"
             " DO UPDATE SET period = excluded.period, held = 0, passed_by = excluded.passed_by"
             " WHERE ? OR held_field.held = 1",
             (
                 str(record.superseded_record),
                 _json(period),
                 str(batch),
-                str(held),
+                *map(to_column, held),
                 str(record.author),
                 arrival is not None,
             ),
         )
         refresh_coordinators_only(self._connection, batch)
+
+    def _field_held(
+        self, body: Mapping[str, object]
+    ) -> tuple[FieldOfASequenceId, FieldOfASequenceId | None] | None:
+        # The holding counts on the animal's field while the track of its row counts on another,
+        # as every row that names a field does, and goes back with it (UC-37, D-694).
+        picked = find_field_of_a_sequence(
+            self._connection,
+            SequenceId(_uuid(body, "sequence")),
+            ObservationFieldId(_uuid(body, "field")),
+        )
+        return None if picked is None else field_counted_on(self._connection, picked)
 
 
 # The type that Synchronisation and membership writes to found an organisation. Annotation reads
@@ -1768,6 +1778,10 @@ JUDGED: Final[Mapping[str, tuple[HandlerFactory[OwnFile], TouchedFields]]] = Map
         # the vote its name (UC-43 Delete, D-1091).
         FIELD_VALUE: (FieldValueHandler, fields_final_at_removed_value),
         TaxonomicGroup.record_type: (TaxonomicGroupHandler, fields_answered_in_group),
+        # A track or a box touches no field by itself. Its arrival may show that two tracks are
+        # one animal, and the judge then reads their answers together (UC-37, D-366).
+        TRACK: (TrackHandler, no_rows),
+        BOUNDING_BOX: (BoundingBoxHandler, no_rows),
     }
 )
 
@@ -1776,6 +1790,7 @@ def judged_handlers(
     experts: ExpertsInForce | None,
     coordinators: CoordinatorsInForce | None = None,
     people: RolesOnArrival | None = None,
+    models: ModelReads | None = None,
 ) -> dict[str, HandlerFactory[OwnFile]]:
     """Compose each handler of ``JUDGED`` with the consensus rule.
 
@@ -1787,6 +1802,9 @@ def judged_handlers(
         people: Reads who held a role when each record arrived, which tells whether the author of
             an answer may still answer a restricted field (UC-02 E15); None where no reader is
             wired, and then no restriction stops an answer.
+        models: Reads the detectors' thresholds, which tell the boxes that a person saw and left
+            as they were (UC-09 main.2, D-799); None where no reader is wired, and then nobody
+            holds a box of the detector.
 
     Returns:
         One factory per record type of ``JUDGED``.
@@ -1796,15 +1814,16 @@ def judged_handlers(
     # an author who was a coordinator at the arrival (UC-43 V5, V7, QA-5, D-190). The arrival check
     # refuses them from anyone else first, and the handlers are a second guard. A doubt that names
     # nobody passes its field on, and may arrive after the end of its author's holding, so a
-    # message's arrival marks the field again (UC-19 V4, D-941, D-1091). Every other entry comes
-    # from the table as it is.
+    # message's arrival marks the field again (UC-19 V4, D-941, D-1091). The box of a correction
+    # counts only from an active expert (UC-18 E6). Every other entry comes from the table as it is.
     factories = {kind: factory for kind, (factory, _) in JUDGED.items()}
     factories[ANSWER] = _answer_handler(coordinators, people, experts)
     factories[FIELD_OF_A_SEQUENCE] = partial(FieldOfASequenceHandler, people=people)
     factories[OBSERVATION_FIELD] = partial(ObservationFieldHandler, coordinators=coordinators)
     factories[MESSAGE] = partial(ExpertsLeft.over, MessageHandler, message_rows, experts=experts)
+    factories[BOUNDING_BOX] = partial(BoundingBoxHandler, experts=experts)
     return {
-        kind: partial(FieldJudge.over, factories[kind], touched, experts=experts)
+        kind: partial(FieldJudge.over, factories[kind], touched, experts=experts, models=models)
         for kind, (_, touched) in JUDGED.items()
     }
 
@@ -1912,8 +1931,6 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
         NUMBER_FIELD_SETTING: SettingHandler,
         SPECIES_CONSENSUS_SETTING: SettingHandler,
         ThreatCategoryProposal.record_type: ThreatCategoryProposalHandler,
-        TRACK: TrackHandler,
-        BOUNDING_BOX: BoundingBoxHandler,
         CARD_MEDIUM: MediumRepairHandler,
         SEQUENCE: SequenceWithdrawalHandler,
     }
@@ -2003,7 +2020,7 @@ class AnnotationSubscriber:
         subscriber: The shared kernel's subscriber, which the bus calls.
     """
 
-    def __init__(
+    def __init__(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One port per outside service.
         self,
         own: OwnFile,
         *,
@@ -2011,6 +2028,7 @@ class AnnotationSubscriber:
         experts: ExpertsInForce | None = None,
         people: RolesOnArrival | None = None,
         coordinators: CoordinatorsInForce | None = None,
+        models: ModelReads | None = None,
     ) -> None:
         """Read the checkpoint and make the handlers of ``HANDLERS`` over the module's file.
 
@@ -2033,6 +2051,9 @@ class AnnotationSubscriber:
                 coordinator of her own organisation at its arrival; None when no reader is wired,
                 and then no lift counts. A lift asks only about its author (UC-11 V5), so this
                 reader takes no organisation.
+            models: Reads the detectors' thresholds and runs, which tell the detector's boxes that
+                a person left as they were. None when no reader is wired, and then such a box
+                matches no box of another person.
         """
         # Some kinds of handler read outside services, so they get their ports here (C12 of
         # D-1066):
@@ -2048,7 +2069,7 @@ class AnnotationSubscriber:
         # Every other handler comes from the table as it is.
         factories: dict[str, HandlerFactory[OwnFile]] = {
             **HANDLERS,
-            **judged_handlers(experts, coordinators, people),
+            **judged_handlers(experts, coordinators, people, models),
             **expert_handlers(experts),
             **closing_handlers(experts),
             BatchAssignment.record_type: partial(assignment_handler, limits=limits, people=people),
@@ -2062,7 +2083,6 @@ class AnnotationSubscriber:
                 ThreatCategoryProposalHandler, people=people
             ),
             NOT_PUBLIC_MARK: partial(NotPublicMarkHandler, coordinators=coordinators),
-            BOUNDING_BOX: partial(BoundingBoxHandler, experts=experts),
         }
         factories |= {
             kind: partial(CheckFollower.over, factories[kind], follow_up, experts=experts)
@@ -2071,8 +2091,10 @@ class AnnotationSubscriber:
         self.subscriber: Final = Subscriber.over(Module.ANNOTATION, own, factories, REBUILT)
 
     @classmethod
-    def reading_people(cls, people: PeopleView) -> Callable[[OwnFile], Self]:
-        """Give the maker of the subscriber whose handlers read the people view.
+    def reading_people(
+        cls, people: PeopleView, models: ModelReads | None = None
+    ) -> Callable[[OwnFile], Self]:
+        """Give the maker of the subscriber whose handlers read the people and the models views.
 
         The start holds the people view, so it wires the reader of the experts and of the
         coordinators here and makes the subscriber once the module's file is open (D-273, D-947,
@@ -2081,6 +2103,7 @@ class AnnotationSubscriber:
 
         Args:
             people: The read-only view of Synchronisation and membership's people.
+            models: The read-only view of Models and datasets, or None where the start holds none.
 
         Returns:
             The maker of the subscriber over the module's own file.
@@ -2092,6 +2115,7 @@ class AnnotationSubscriber:
             experts=experts,
             people=people,
             coordinators=CoordinatorsInForceView(people),
+            models=models,
         )
 
     @property

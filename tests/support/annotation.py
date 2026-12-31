@@ -887,6 +887,7 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
             experts=self.experts,
             people=self.people,
             coordinators=self.coordinators,
+            models=self.models,
         )
         self.bus.subscribe(subscriber.subscriber)
         self.service = self.wired(self.media)

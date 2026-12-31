@@ -285,7 +285,7 @@ def test_pacha_tells_nobody_of_a_restricted_field_where_nothing_says_who_holds_a
 
         with scene.queue.world.own.transaction() as connection:
             arrival = ArrivalKey(stamp_at(1), RecordId(uuid.uuid4()))
-            Reopenings(connection, None).note(frozenset({str(row)}), arrival)
+            Reopenings(connection, None).note(frozenset({row}), arrival)
 
         assert scene.queue.world.rows("SELECT authors FROM reopened_field") == [("[]",)]
 

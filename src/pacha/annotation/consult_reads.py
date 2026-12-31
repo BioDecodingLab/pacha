@@ -17,6 +17,7 @@ from typing import Protocol
 
 from pacha.annotation.distribution_reads import DistributionReads
 from pacha.annotation.doubt_reads import ENTRY_WAITS_FOR_AN_EXPERT, DoubtRows
+from pacha.annotation.sequence_fields import joined_no_other
 from pacha.shared_kernel.dtos import ConversationMessage
 from pacha.shared_kernel.enumerations import (
     AnswerKind,
@@ -276,7 +277,7 @@ class ConsultRows:
             sequences: The sequences.
 
         Returns:
-            Their rows, in no fixed order.
+            Their rows, in no fixed order, without those of a track that joined another.
         """
         return [
             SequenceField(
@@ -288,8 +289,10 @@ class ConsultRows:
                 shown_by=frozenset(PersonId(_uuid(text)) for text in json.loads(str(shown))),
             )
             for row, sequence, field, state, needed, shown in self._connection.execute(
-                "SELECT id, sequence, field, state, answers_still_needed, shown_by"
-                " FROM field_of_a_sequence WHERE sequence IN (SELECT value FROM json_each(?))",
+                "SELECT f.id, f.sequence, f.field, f.state,"  # noqa: S608  # nosec B608  # Fixed text, no value.
+                " f.answers_still_needed, f.shown_by FROM field_of_a_sequence f"
+                " WHERE f.sequence IN (SELECT value FROM json_each(?))"
+                f" AND {joined_no_other('f')}",
                 (_listed(sequences),),
             )
         ]
@@ -572,11 +575,13 @@ class ConsultRows:
             ):
                 states[str(field[0])] = []
             rows = self._connection.execute(
-                "SELECT f.field, f.state FROM field_of_a_sequence f"
+                "SELECT f.field, f.state"  # noqa: S608  # nosec B608  # Fixed text, no value.
+                " FROM field_of_a_sequence f"
                 " WHERE f.field IN (SELECT observation_field FROM annotation_batch_asked_fields"
                 "   WHERE annotation_batch = ?)"
                 " AND f.sequence IN (SELECT sequence FROM batch_membership"
-                "   WHERE batch = ? AND (held = 1 OR freed_because = ?))",
+                "   WHERE batch = ? AND (held = 1 OR freed_because = ?))"
+                f" AND {joined_no_other('f')}",
                 (str(batch), str(batch), MembershipEnd.COMPLETE.value),
             )
             for field, state in rows:

@@ -19,6 +19,7 @@ from typing import Final
 from uuid import UUID
 
 from pacha.annotation.domain import WORKING_STATES, BatchAssignment
+from pacha.annotation.escalation_records import escalated_fields
 from pacha.shared_kernel.enumerations import AssignmentKind, AssignmentState, HandBackReason
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
@@ -477,11 +478,10 @@ class AssignmentReads:
         """
         review = line.kind is not AssignmentKind.ANNOTATION
         if line.kind is AssignmentKind.ESCALATION:
-            rows = self.connection.execute(
-                "SELECT field_of_a_sequence FROM escalation_escalated_fields WHERE escalation = ?",
-                (str(line.assignment),),
-            ).fetchall()
-            total = {FieldOfASequenceId(UUID(str(row[0]))) for row in rows}
+            total = {
+                FieldOfASequenceId(UUID(field))
+                for field in escalated_fields(self.connection, str(line.assignment))
+            }
             answered = {field for field in self._fields_she_answered(line.holder) if field in total}
             return len(answered), len(total)
         mine = self.answers_of(line.assignment)

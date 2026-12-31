@@ -7,7 +7,8 @@ and reads that file back through the Rust check of arriving files (D-581, D-1046
 """
 
 import uuid
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -47,8 +48,9 @@ from tests.support.record_check import FileVerdict, check_file
 _SEEDED_ROWS: Final = {
     "observation_field": "SELECT * FROM observation_field",
     "field_of_a_sequence": "SELECT * FROM field_of_a_sequence WHERE arrived_at = :seeded",
-    "track": "SELECT * FROM track",
-    "bounding_box": "SELECT * FROM bounding_box",
+    # A track or a box that a record brought keeps its arrival, and its record brings it again.
+    "track": "SELECT * FROM track WHERE arrived_at IS NULL",
+    "bounding_box": "SELECT * FROM bounding_box WHERE arrived_at IS NULL",
     "field_value": "SELECT * FROM field_value",
 }
 _ORGANISATION: Final = OrganisationId(uuid.UUID(int=3))
@@ -195,6 +197,7 @@ def _subscriber(rebuilt: OwnFile, live: PartitionWorld | None) -> Subscriber:
         experts=live.experts,
         people=live.people,
         coordinators=live.coordinators,
+        models=live.models,
     ).subscriber
 
 
@@ -227,6 +230,25 @@ def copy_seeded_rows(source: OwnFile, target: OwnFile) -> None:
             insert = f"INSERT INTO {table} VALUES ({marks})"  # noqa: S608  # Fixed table name.
             with target.transaction() as connection:
                 connection.executemany(insert, rows)
+
+
+@contextmanager
+def another_computer(folder: Path, first: PartitionWorld) -> Iterator[PartitionWorld]:
+    """Open the file of a computer where every record that reached the first one arrived too.
+
+    Args:
+        folder: A folder of the test's own, for the new computer's files.
+        first: The world of the first computer, whose seeded rows and people the new one takes.
+
+    Yields:
+        The world of the new computer.
+    """
+    with PartitionWorld.open(folder) as computer:
+        copy_seeded_rows(first.own, computer.own)
+        computer.people.readings = first.people.readings  # One organisation's people and roles.
+        computer.history.land(*first.history.arrivals.values())
+        computer.bus.catch_up()
+        yield computer
 
 
 def _copy_proposals(source: OwnFile, target: OwnFile) -> None:

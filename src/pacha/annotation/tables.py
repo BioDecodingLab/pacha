@@ -170,7 +170,8 @@ TABLES: Final = Tables(
             '  "confidence" REAL NOT NULL, -- float\n'
             '  "audit" TEXT NOT NULL, -- A129: Audit\n'
             '  "field_of_a_sequence" TEXT NOT NULL, -- A130: FieldOfASequence\n'
-            '  "preferred_value" TEXT NOT NULL -- A131: FieldValue\n'
+            '  "preferred_value" TEXT NOT NULL, -- A131: FieldValue\n'
+            '  "named_field" TEXT -- Optional[FieldOfASequenceId]: its record\'s, once matched\n'
             ") STRICT"
         ),
         (
@@ -245,7 +246,9 @@ TABLES: Final = Tables(
             '  "instant" INTEGER, -- Optional[Duration]\n'
             '  "medium" TEXT NOT NULL, -- MediaId\n'
             '  "observation" TEXT NOT NULL, -- A13: Observation\n'
-            '  "track" TEXT NOT NULL -- A59: Track\n'
+            '  "track" TEXT NOT NULL, -- A59: Track\n'
+            '  "drawn_track" TEXT, -- Optional[TrackId]: its record\'s, once matched\n'
+            '  "arrived_at" TEXT -- Optional[DateTime] (D-371): none while it waits\n'
             ") STRICT"
         ),
         (
@@ -373,6 +376,8 @@ TABLES: Final = Tables(
             'CREATE TABLE "escalation_escalated_fields" (\n'
             '  "escalation" TEXT NOT NULL, -- A94: Escalation\n'
             '  "field_of_a_sequence" TEXT NOT NULL, -- A94: FieldOfASequence\n'
+            "  -- Optional[FieldOfASequenceId]: its record's, once matched\n"
+            '  "named_field" TEXT,\n'
             '  PRIMARY KEY ("escalation", "field_of_a_sequence")\n'
             ") STRICT"
         ),
@@ -432,8 +437,11 @@ TABLES: Final = Tables(
             '    CHECK ("final_blank" IN (0, 1)), -- Optional[bool]: Final as blank\n'
             '  "number_ahead" REAL, -- Optional[float]: its number ahead, not Final\n'
             '  "arrived_at" TEXT, -- Optional[DateTime] (D-371): none while it waits\n'
+            "  -- bool: a record of it was refused, or a match made it or its arrival\n"
             '  "refused" INTEGER NOT NULL\n'
-            '    CHECK ("refused" IN (0, 1)) -- bool: a record of it was refused\n'
+            '    CHECK ("refused" IN (0, 1)),\n'
+            '  "arrived_by_match" INTEGER, -- Optional[bool]: a match gave its arrival\n'
+            '  "made_here" INTEGER -- Optional[bool]: a match made it here alone\n'
             ") STRICT"
         ),
         (
@@ -528,7 +536,8 @@ TABLES: Final = Tables(
             '  "given_back_at" TEXT NOT NULL, -- DateTime\n'
             '  "reason" TEXT NOT NULL, -- str\n'
             '  "escalation" TEXT NOT NULL, -- A234: Escalation\n'
-            '  "field" TEXT NOT NULL -- A235: FieldOfASequence\n'
+            '  "field" TEXT NOT NULL, -- A235: FieldOfASequence\n'
+            '  "named_field" TEXT -- Optional[FieldOfASequenceId]: its record\'s, once matched\n'
             ") STRICT"
         ),
         (
@@ -560,7 +569,8 @@ TABLES: Final = Tables(
             '    CHECK ("held" IN (0, 1)), -- bool\n'
             '  "review_batch" TEXT NOT NULL, -- A93: ReviewBatch\n'
             '  "field_of_a_sequence" TEXT NOT NULL, -- A93: FieldOfASequence\n'
-            '  "passed_by" TEXT -- Optional[PersonId]: who passed the field on\n'
+            '  "passed_by" TEXT, -- Optional[PersonId]: who passed the field on\n'
+            '  "named_field" TEXT -- Optional[FieldOfASequenceId]: its record\'s, once matched\n'
             ") STRICT"
         ),
         (
@@ -635,7 +645,8 @@ TABLES: Final = Tables(
             '  "field_of_a_sequence" TEXT NOT NULL, -- A95: FieldOfASequence\n'
             '  "counted" INTEGER NOT NULL\n'
             '    CHECK ("counted" IN (0, 1)), -- bool: 0 once the arrival check refused it\n'
-            '  "arrived" INTEGER -- Optional[bool]: 1 once its record arrived\n'
+            '  "arrived" INTEGER, -- Optional[bool]: 1 once its record arrived\n'
+            '  "named_field" TEXT -- Optional[FieldOfASequenceId]: its record\'s, once matched\n'
             ") STRICT"
         ),
         (
@@ -690,7 +701,8 @@ TABLES: Final = Tables(
             '  "number_value" REAL, -- Optional[float]\n'
             '  "sequence" TEXT NOT NULL, -- SequenceId\n'
             '  "field_of_a_sequence" TEXT NOT NULL, -- A80: FieldOfASequence\n'
-            '  "named_individual" TEXT -- A87: Individual\n'
+            '  "named_individual" TEXT, -- A87: Individual\n'
+            '  "named_field" TEXT -- Optional[FieldOfASequenceId]: its record\'s, once matched\n'
             ") STRICT"
         ),
         (
@@ -821,7 +833,8 @@ TABLES: Final = Tables(
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the RemovalRecord\n'
             '  "removed" TEXT NOT NULL, -- RecordId\n'
             "  -- Optional[DateTime]: when a counted removal of a track arrived\n"
-            '  "arrived_at" TEXT\n'
+            '  "arrived_at" TEXT,\n'
+            '  "counts_on" TEXT -- Optional[TrackId]: where a matched track counts\n'
             ") STRICT"
         ),
         (
@@ -855,7 +868,8 @@ TABLES: Final = Tables(
             '  "entered_queue_record" TEXT, -- Optional[RecordId]: that arrival\'s record\n'
             '  "first_drawn_at" TEXT, -- Optional[DateTime]: when a draw first took it\n'
             '  "first_drawn_record" TEXT, -- Optional[RecordId]: that arrival\'s record\n'
-            '  "model_label" TEXT -- Optional[PredictionId]: the label an expert doubted\n'
+            '  "model_label" TEXT, -- Optional[PredictionId]: the label an expert doubted\n'
+            '  "named_field" TEXT -- Optional[FieldOfASequenceId]: its record\'s, once matched\n'
             ") STRICT"
         ),
         (
@@ -898,7 +912,8 @@ TABLES: Final = Tables(
             "  -- bool: she showed the whole sequence, so her answers close\n"
             '  "closes_answers" INTEGER NOT NULL\n'
             '    CHECK ("closes_answers" IN (0, 1)),\n'
-            '  "arrived_at" TEXT -- Optional[DateTime] (D-371): none while it waits\n'
+            '  "arrived_at" TEXT, -- Optional[DateTime] (D-371): none while it waits\n'
+            '  "named_field" TEXT -- Optional[FieldOfASequenceId]: its record\'s, once matched\n'
             ") STRICT"
         ),
         (
@@ -978,7 +993,8 @@ TABLES: Final = Tables(
             '  "kind" TEXT NOT NULL, -- TrackKind\n'
             '  "origin" TEXT NOT NULL, -- TrackOrigin\n'
             '  "sequence" TEXT NOT NULL, -- SequenceId\n'
-            '  "individual" TEXT -- A79: Individual\n'
+            '  "individual" TEXT, -- A79: Individual\n'
+            '  "arrived_at" TEXT -- Optional[DateTime] (D-371): none while it waits\n'
             ") STRICT"
         ),
         (
@@ -1069,6 +1085,10 @@ TABLES: Final = Tables(
             '  ON "audit_disagreement" ("field_of_a_sequence")'
         ),
         (
+            'CREATE INDEX "audit_disagreement_by_named_field"\n'
+            '  ON "audit_disagreement" ("named_field")'
+        ),
+        (
             'CREATE INDEX "audit_disagreement_by_preferred_value"\n'
             '  ON "audit_disagreement" ("preferred_value")'
         ),
@@ -1078,6 +1098,7 @@ TABLES: Final = Tables(
         ('CREATE INDEX "batch_membership_by_sequence"\n  ON "batch_membership" ("sequence")'),
         ('CREATE INDEX "behaviour_span_by_observation"\n  ON "behaviour_span" ("observation")'),
         ('CREATE INDEX "behaviour_span_by_value"\n  ON "behaviour_span" ("value")'),
+        ('CREATE INDEX "bounding_box_by_drawn_track"\n  ON "bounding_box" ("drawn_track")'),
         ('CREATE INDEX "bounding_box_by_observation"\n  ON "bounding_box" ("observation")'),
         ('CREATE INDEX "bounding_box_by_track"\n  ON "bounding_box" ("track")'),
         ('CREATE INDEX "calibration_by_audit"\n  ON "calibration" ("audit")'),
@@ -1094,6 +1115,10 @@ TABLES: Final = Tables(
         (
             'CREATE INDEX "escalation_escalated_fields_by_field_of_a_sequence"\n'
             '  ON "escalation_escalated_fields" ("field_of_a_sequence")'
+        ),
+        (
+            'CREATE INDEX "escalation_escalated_fields_by_named_field"\n'
+            '  ON "escalation_escalated_fields" ("named_field")'
         ),
         ('CREATE INDEX "experts_check_by_organisation"\n  ON "experts_check" ("organisation")'),
         (
@@ -1121,6 +1146,7 @@ TABLES: Final = Tables(
         ),
         ('CREATE INDEX "give_back_by_escalation"\n  ON "give_back" ("escalation")'),
         ('CREATE INDEX "give_back_by_field"\n  ON "give_back" ("field")'),
+        ('CREATE INDEX "give_back_by_named_field"\n  ON "give_back" ("named_field")'),
         (
             'CREATE INDEX "group_consensus_setting_by_consensus_rule"\n'
             '  ON "group_consensus_setting" ("consensus_rule")'
@@ -1137,6 +1163,7 @@ TABLES: Final = Tables(
             'CREATE INDEX "held_field_by_field_of_a_sequence"\n'
             '  ON "held_field" ("field_of_a_sequence")'
         ),
+        ('CREATE INDEX "held_field_by_named_field"\n  ON "held_field" ("named_field")'),
         ('CREATE INDEX "held_field_by_review_batch"\n  ON "held_field" ("review_batch")'),
         ('CREATE INDEX "individual_by_species"\n  ON "individual" ("species")'),
         (
@@ -1150,6 +1177,7 @@ TABLES: Final = Tables(
         ('CREATE INDEX "message_by_escalation"\n  ON "message" ("escalation")'),
         ('CREATE INDEX "message_by_field_of_a_sequence"\n  ON "message" ("field_of_a_sequence")'),
         ('CREATE INDEX "message_by_flagged_answer"\n  ON "message" ("flagged_answer")'),
+        ('CREATE INDEX "message_by_named_field"\n  ON "message" ("named_field")'),
         ('CREATE INDEX "message_by_replies_to"\n  ON "message" ("replies_to")'),
         ('CREATE INDEX "message_erasure_by_message"\n  ON "message_erasure" ("message")'),
         ('CREATE INDEX "model_precision_by_calibration"\n  ON "model_precision" ("calibration")'),
@@ -1167,6 +1195,7 @@ TABLES: Final = Tables(
             'CREATE INDEX "observation_by_field_of_a_sequence"\n'
             '  ON "observation" ("field_of_a_sequence")'
         ),
+        ('CREATE INDEX "observation_by_named_field"\n  ON "observation" ("named_field")'),
         ('CREATE INDEX "observation_by_named_individual"\n  ON "observation" ("named_individual")'),
         (
             'CREATE INDEX "observation_field_dependents_by_dependents"\n'
@@ -1179,11 +1208,16 @@ TABLES: Final = Tables(
         ('CREATE INDEX "reassignment_by_replacement"\n  ON "reassignment" ("replacement")'),
         ('CREATE INDEX "reference_photo_by_individual"\n  ON "reference_photo" ("individual")'),
         ('CREATE INDEX "reliability_by_calibration"\n  ON "reliability" ("calibration")'),
+        ('CREATE INDEX "removal_record_by_counts_on"\n  ON "removal_record" ("counts_on")'),
         ('CREATE INDEX "removal_record_by_removed"\n  ON "removal_record" ("removed")'),
         ('CREATE INDEX "review_batch_by_cut_by"\n  ON "review_batch" ("cut_by")'),
         (
             'CREATE INDEX "review_queue_entry_by_field_of_a_sequence"\n'
             '  ON "review_queue_entry" ("field_of_a_sequence")'
+        ),
+        (
+            'CREATE INDEX "review_queue_entry_by_named_field"\n'
+            '  ON "review_queue_entry" ("named_field")'
         ),
         (
             'CREATE INDEX "role_average_by_calibration_role"\n'
@@ -1193,6 +1227,7 @@ TABLES: Final = Tables(
             'CREATE INDEX "shown_field_by_field_of_a_sequence"\n'
             '  ON "shown_field" ("field_of_a_sequence")'
         ),
+        ('CREATE INDEX "shown_field_by_named_field"\n  ON "shown_field" ("named_field")'),
         (
             'CREATE INDEX "shown_field_by_sequence_person"\n'
             '  ON "shown_field" ("sequence", "person")'

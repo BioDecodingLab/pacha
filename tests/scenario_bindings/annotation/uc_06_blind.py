@@ -242,13 +242,19 @@ class BlindSteps:
                 assert [box.box for box in hers.boxes] == [drawn]
 
     def _own_boxes(self, found: re.Match[str]) -> None:
-        # Both drew on the same sequences, and each sees the track that she started there.
+        # Each drew the animal on a track of her own, which the record of her box names. The two
+        # boxes lie on each other, so both people's answers count on one track (UC-37 main.1).
         del found
-        service = self._s.world.service
-        first = self._sequences[0]
-        (wandas,) = service.list_tracks(self._people["Wanda"], first)
-        (ikers,) = service.list_tracks(self._people["Iker"], first)
-        assert wandas.track != ikers.track
+        world, first = self._s.world, self._sequences[0]
+        drawn = world.rows(
+            "SELECT DISTINCT COALESCE(b.drawn_track, b.track) FROM bounding_box b"
+            " JOIN observation o ON o.id = b.observation JOIN answer a ON a.id = o.id"
+            " WHERE o.sequence = ?",
+            str(first),
+        )
+        assert len(drawn) == len(_ANNOTATORS)
+        shown = [world.service.list_tracks(self._people[name], first) for name in _ANNOTATORS]
+        assert len({track.track for tracks in shown for track in tracks}) == 1
 
     def _box_score(self, found: re.Match[str]) -> None:
         del found
