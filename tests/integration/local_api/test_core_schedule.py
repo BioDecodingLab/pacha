@@ -148,8 +148,9 @@ def test_an_act_whose_send_meets_a_full_store_answers_507_and_saves_nothing(
         # No exchange has met the full store yet, so the enforcement point lets the act run.
         founded.store.refuse = lambda: CloudStoreFullError("no room is left")
         answer = founded.rename("Ridge founder")
-        kept = founded.name()
+        # The count comes first, since the read of the name waits for the end of the exchange.
         waiting = founded.waiting()
+        kept = founded.name()
         second = founded.rename("Ridge founder")
 
     # Both answers are the one of UC-10 E3.1, before and after the exchange that found it out.
@@ -287,8 +288,8 @@ def test_the_next_start_drops_what_a_failing_module_kept_of_an_act_taken_back(
             store.unreachable = True
             answer = founded.rename("Ridge founder")
             kept = founded.name()
-        with core_over(world, store, data):
-            after = founded.name()
+        with core_over(world, store, data) as (core, client):
+            after = dataclasses.replace(founded, core=core, client=client).name()
 
     assert answer == (503, {"exception": "CloudStoreUnavailable"})
     assert founded.waiting() == 0
