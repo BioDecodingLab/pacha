@@ -65,6 +65,14 @@ class AccessBlockedError(SignInRefusedError):
     """An administrator of the organisation's storage account blocks PACHA's access (UC-46 E9)."""
 
 
+class SignInUnansweredError(SignInRefusedError):
+    """The storage's page sent no answer: the person left it open, or the sign-in was stopped.
+
+    Google also keeps the person on its page when the organisation's client is full, so PACHA
+    cannot tell which of these happened (UC-44 E14).
+    """
+
+
 class RcloneSignIn:
     """Signs a person in through rclone and her browser, on a remote that lasts one with block."""
 
@@ -104,8 +112,9 @@ class RcloneSignIn:
 
         Raises:
             AccessBlockedError: When an administrator blocks the access.
-            SignInRefusedError: When the person declines the access, or leaves the page open for
-                ``SIGN_IN_SECONDS``.
+            SignInUnansweredError: When the person leaves the page open for ``SIGN_IN_SECONDS``, or
+                the sign-in is stopped.
+            SignInRefusedError: When the person declines the access.
             CloudStoreError: When rclone or the storage did not answer, the storage refuses the
                 client, or this computer has no browser.
         """
@@ -159,7 +168,7 @@ class RcloneSignIn:
         while not (status := self._ask(JobStatus, "job/status", {"jobid": job})).finished:
             if self._stopwatch.seconds() >= deadline:
                 message = "the person left the storage's sign-in page open"
-                raise SignInRefusedError(message)
+                raise SignInUnansweredError(message)
             opened = opened or self._open_page()
             self._pause(_LOOK_SECONDS)
         return status
@@ -220,7 +229,7 @@ def _refusal_of(reply: str, blocks: frozenset[str]) -> Exception:
     if _DECLINED in reply:
         return SignInRefusedError("the person declined the access that PACHA asks for")
     if _STOPPED in reply:
-        return SignInRefusedError("the sign-in was stopped before the person finished it")
+        return SignInUnansweredError("the sign-in was stopped before the person finished it")
     named = next((code for code in _CLIENT_REFUSED if code in reply), None)
     reason = "for a reason that names no code" if named is None else f"with {named}"
     return CloudStoreError(f"the storage gave no token at the sign-in, {reason}")

@@ -212,20 +212,19 @@ def test_a_sharing_setting_without_a_known_folder_fails_as_the_store_does() -> N
 @pytest.mark.parametrize(
     ("root", "drives"),
     [
-        (f"Mi unidad/{folder_name_of(ORGANISATION_NAME)}", [_OFFICE]),
         (f"mnt/office2/{folder_name_of('X')}", [_OFFICE]),
         (f"Mi unidad/{folder_name_of(ORGANISATION_NAME)}", []),
     ],
-    ids=["web storage", "drive whose name starts like the drive", "computer without a drive"],
+    ids=["drive whose name starts like the drive", "computer without a drive"],
 )
-def test_a_folder_outside_every_network_drive_waits_for_the_web_storages(
+def test_a_folder_that_no_storage_of_the_computer_holds_has_no_sharing_setting_to_read(
     root: str, drives: list[PurePosixPath]
 ) -> None:
     provider = RcloneStorageProvider(
         FakeCloudStore(), (), organisation=WholeFolder(root), drives=FakeNetworkDrives([*drives])
     )
 
-    with pytest.raises(NotImplementedError, match="S20"):
+    with pytest.raises(CloudStoreError, match="no storage of this computer"):
         provider.sharing_lock_of(_ORGANISATION)
 
 

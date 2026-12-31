@@ -229,8 +229,14 @@ export const FOUNDING_TEXTS = {
     title: 'Tu organización está lista',
     folderNote:
       'Adentro están la carpeta compartida, para cada miembro, y la carpeta de la coordinación, solo para coordinadoras.',
-    sharingNotAllowed: (place: string): string =>
-      `Google no permite apagar «editores pueden compartir» en las carpetas de una unidad compartida: se aplican los ajustes de «${place}», y la comprobación de acceso avisa de cualquier acceso extra.`,
+    sharingNotAllowed: (storage: Schemas['StorageKind'], place: string): string =>
+      `${
+        storage === 'GoogleDrive'
+          ? 'Google no permite apagar «editores pueden compartir» en las carpetas de una unidad compartida'
+          : `PACHA no puede apagar «editores pueden compartir» en ${STORAGE_IN_SENTENCE[storage]}`
+      }: se aplican los ajustes de «${place}», y la comprobación de acceso avisa de cualquier acceso extra.`,
+    sharingOn:
+      '«Editores pueden compartir» está activado en las carpetas de la organización: quien puede editarlas puede compartirlas con cualquier persona. Desactívalo en los ajustes de compartir de cada carpeta.',
     joinCode: 'Código para unirse',
     joinCodeNote:
       'Envíalo a cada miembro: lo pega al registrarse. Lleva el cliente de la organización y la huella del registro de fundación.',
@@ -377,6 +383,8 @@ export const CLIENT_PROBLEMS: Readonly<Record<Schemas['ClientProblem'], string>>
   ClientNotPublished: 'El cliente no está publicado.',
   ProgramInterfaceNotSwitchedOn:
     'La interfaz de Drive para programas no está activada en tu proyecto. Drive rechaza las llamadas del cliente.',
+  ClientNotRecognised:
+    'El almacenamiento no reconoce el ID o el secreto del cliente. Cópialos otra vez de la consola; si ya no tienes el secreto, agrega uno nuevo.',
 };
 
 /** The storage's own short name, as a person says «tu Drive». */

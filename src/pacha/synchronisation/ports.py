@@ -981,13 +981,18 @@ class StorageProviderPort(Protocol):
         """
 
     def check_client(self, storage: StorageKind, client: StorageClient) -> ClientCheck:
-        """Asks the storage's console about the client and reports what is wrong or missing.
+        """Asks the storage about the client and reports what is wrong or missing.
 
-        Steps that call it: get_client_check 2.
+        Steps that call it: get_client_check 2. The storage answers before anybody signs in, so it
+        cannot show every problem (``client_check``).
 
         The design passes the client's own class, which keeps no secret and no mark of the
         founder's confirmation. The check needs both, so the step passes the client that the
         operation received, as the contract's body does.
+
+        Raises:
+            CloudStoreError: When the storage did not answer, or with something that PACHA does not
+                know (UC-46 E3).
         """
 
     def signed_in_account(self, storage: StorageKind, client: StorageClient) -> StorageAccountId:
@@ -1023,6 +1028,9 @@ class StorageProviderPort(Protocol):
 
     def access_reach(self, storage: StorageKind) -> AccessReach:
         """Gives what the access PACHA asks reaches, in the storage's words.
+
+        The answer also tells whether an administrator blocked the last sign-in, and whether a full
+        Google client may have ended it (UC-44 E14).
 
         Steps that call it: get_access_reach 2.
 

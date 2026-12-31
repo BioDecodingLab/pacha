@@ -13962,6 +13962,11 @@ export interface components {
         AccessReach: {
             /** Blocked By Administrator */
             blocked_by_administrator: boolean;
+            /**
+             * Client May Be Full
+             * @default false
+             */
+            client_may_be_full: boolean;
             /** Wording */
             wording: string;
         };
@@ -17441,7 +17446,7 @@ export interface components {
          * @description The values that ClientCheck.problems takes.
          * @enum {string}
          */
-        ClientProblem: "ClientNotPublished" | "ProgramInterfaceNotSwitchedOn";
+        ClientProblem: "ClientNotPublished" | "ProgramInterfaceNotSwitchedOn" | "ClientNotRecognised";
         /**
          * ClockCheck
          * @description Holds the clock check that get_clock_check returns.
@@ -26956,7 +26961,7 @@ export interface components {
          * @description The values that PendingItem.warning takes.
          * @enum {string}
          */
-        ItemWarning: "ClientPlacesNearLimit";
+        ItemWarning: "ClientPlacesNearLimit" | "ClientFull";
         /**
          * JobKit
          * @description Holds the job kit, a part of the job kit offer.

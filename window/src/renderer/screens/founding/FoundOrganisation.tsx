@@ -774,6 +774,7 @@ function FoundingFlow({ onDone, onFounded }: FoundOrganisationProps): ReactNode 
         return summary === undefined ? null : (
           <ReadyStep
             summary={summary}
+            storage={storage}
             placeName={place?.name ?? ''}
             headingRef={headingRef}
             onCopyCode={copyCode}

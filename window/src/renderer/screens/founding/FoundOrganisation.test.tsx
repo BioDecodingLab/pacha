@@ -685,6 +685,11 @@ describe('FoundOrganisation, main flow on OneDrive', WALK, () => {
     await fillTheForm(user);
     await user.click(screen.getByRole('button', { name: 'Fundar la organización' }));
     await screen.findByRole('heading', { name: 'Tu organización está lista' });
+    expect(
+      screen.getByText(
+        /^PACHA no puede apagar «editores pueden compartir» en OneDrive: se aplican los ajustes de «Mi unidad»/u,
+      ),
+    ).toBeVisible();
 
     const client = {
       client_id: 'app-5e1d-azure',

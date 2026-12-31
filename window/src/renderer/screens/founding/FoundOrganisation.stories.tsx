@@ -591,6 +591,7 @@ export const Ready: Story = {
     <Screen stage={3}>
       <ReadyCard
         summary={SUMMARY}
+        storage="GoogleDrive"
         placeName={SHARED_DRIVE.name}
         stepActions={STEP_ACTIONS}
         onCopyCode={act}
@@ -602,6 +603,22 @@ export const Ready: Story = {
 
 /** The last card in the dark mode. */
 export const ReadyDark: Story = { ...Ready, globals: { mode: 'oscuro' } };
+
+/** The last card in her own drive, where Drive kept «editores pueden compartir» on (UC-46 main.4). */
+export const ReadySharingOn: Story = {
+  render: () => (
+    <Screen stage={3}>
+      <ReadyCard
+        summary={{ ...SUMMARY, sharing_lock: 'On' }}
+        storage="GoogleDrive"
+        placeName="Mi unidad"
+        stepActions={STEP_ACTIONS}
+        onCopyCode={act}
+        onGoHome={act}
+      />
+    </Screen>
+  ),
+};
 
 /** The checklist once the founder saved the commitment: the first step shows marked. */
 export const ReadyCommitmentSaved: Story = {
@@ -615,6 +632,7 @@ export const ReadyCommitmentSaved: Story = {
             marked: item.step === COMMITMENT_STEP,
           })),
         }}
+        storage="GoogleDrive"
         placeName={SHARED_DRIVE.name}
         stepActions={STEP_ACTIONS}
         onCopyCode={act}
@@ -638,6 +656,7 @@ function CommitmentOverTheCard({ api }: { readonly api: LocalApi }): ReactNode {
       <Screen stage={3}>
         <ReadyCard
           summary={SUMMARY}
+          storage="GoogleDrive"
           placeName={SHARED_DRIVE.name}
           stepActions={STEP_ACTIONS}
           onCopyCode={act}

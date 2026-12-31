@@ -19,6 +19,7 @@ const CASE_CARDS = [
   'missing-code',
   'invalid-code',
   'declined',
+  'client-may-be-full',
   'confirm-two',
   'confirm-no-sharer',
   'details-missing',

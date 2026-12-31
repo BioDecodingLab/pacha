@@ -14,7 +14,7 @@ import pytest
 import requests
 
 from pacha.shared_kernel.dtos import ConnectionState, StorageAccess, StoragePlace
-from pacha.shared_kernel.enumerations import PlaceKind, StorageKind
+from pacha.shared_kernel.enumerations import ClientAudience, PlaceKind, StorageKind
 from pacha.shared_kernel.identifiers import StorageAccountId, StoragePlaceId
 from pacha.synchronisation.adapters.rclone import RcloneStorageProvider
 from pacha.synchronisation.adapters.rclone_sign_in import SIGN_IN_SECONDS, TRIAL_REMOTE
@@ -39,6 +39,7 @@ from tests.support.web_sign_in import (
     SignInRclone,
     SignInWorld,
     StorageServers,
+    chain_of,
     refused_with,
     token_text,
 )
@@ -73,15 +74,6 @@ def _failure_of(act: Callable[[], object]) -> Exception:
     with pytest.raises(CloudStoreError) as caught:
         act()
     return caught.value
-
-
-def _chain(error: BaseException | None) -> str:
-    """Write an error with every error behind it, as a log would."""
-    texts = []
-    while error is not None:
-        texts.append(f"{error!r} {error}")
-        error = error.__cause__ or error.__context__
-    return "\n".join(texts)
 
 
 # signed_in_account ------------------------------------------------------------------------------
@@ -260,6 +252,75 @@ def test_a_block_shows_in_the_reach_of_its_storage_until_the_next_sign_in(
     assert not accounts.access_reach(storage).blocked_by_administrator
 
 
+@pytest.mark.parametrize(
+    ("storage", "audience", "may_be_full"),
+    [
+        (_GOOGLE, ClientAudience.EXTERNAL, True),
+        (_GOOGLE, None, True),
+        (_GOOGLE, ClientAudience.INTERNAL, False),
+        (_ONE_DRIVE, None, False),
+    ],
+    ids=["external", "unnamed", "internal", "azure"],
+)
+def test_a_page_without_an_answer_may_mean_a_full_client_only_where_google_counts_people(
+    storage: StorageKind,
+    audience: ClientAudience | None,
+    may_be_full: bool,  # noqa: FBT001  # A parameter of the table above.
+) -> None:
+    world = SignInWorld()
+    world.person.away = True
+    accounts = _accounts(world)
+
+    with pytest.raises(SignInRefusedError):
+        accounts.signed_in_account(storage, WEB_CLIENT.model_copy(update={"audience": audience}))
+
+    assert accounts.access_reach(storage).client_may_be_full is may_be_full
+
+
+@pytest.mark.parametrize(
+    ("words", "may_be_full"),
+    [
+        (STOPPED, True),
+        (DECLINED, False),
+        (refused_with("admin_policy_enforced"), False),
+        ("config failed to refresh token: invalid_client", False),
+    ],
+    ids=["stopped", "declined", "blocked", "client refused"],
+)
+def test_a_reason_that_google_gave_rules_a_full_client_out(
+    words: str,
+    may_be_full: bool,  # noqa: FBT001  # A parameter of the table above.
+) -> None:
+    world = SignInWorld(SignInRclone(failure=words))
+    accounts = _accounts(world)
+
+    with pytest.raises((SignInRefusedError, CloudStoreError)):
+        accounts.signed_in_account(_GOOGLE, WEB_CLIENT)
+
+    assert accounts.access_reach(_GOOGLE).client_may_be_full is may_be_full
+
+
+def test_a_full_client_of_google_says_nothing_of_a_client_of_microsoft() -> None:
+    accounts = _accounts(SignInWorld(SignInRclone(failure=STOPPED)))
+
+    with pytest.raises(SignInRefusedError):
+        accounts.signed_in_account(_GOOGLE, WEB_CLIENT)
+
+    assert not accounts.access_reach(_ONE_DRIVE).client_may_be_full
+
+
+def test_the_next_sign_in_forgets_that_the_client_may_be_full() -> None:
+    world = SignInWorld(SignInRclone(failure=STOPPED))
+    accounts = _accounts(world)
+    with pytest.raises(SignInRefusedError):
+        accounts.signed_in_account(_GOOGLE, WEB_CLIENT)
+    world.rclone.failure = ""
+
+    accounts.signed_in_account(_GOOGLE, WEB_CLIENT)
+
+    assert not accounts.access_reach(_GOOGLE).client_may_be_full
+
+
 def test_an_organisation_that_closes_drive_s_api_blocks_the_access_and_leaves_no_token() -> None:
     world = SignInWorld()
     reasons = {"error": {"code": 403, "errors": [{"reason": "domainPolicy"}]}}
@@ -339,7 +400,7 @@ def test_an_answer_of_rclone_in_another_form_is_the_storage_s_failure(
 
     error = _failure_of(lambda: _accounts(world).signed_in_account(_GOOGLE, WEB_CLIENT))
 
-    assert TOKEN not in _chain(error)
+    assert TOKEN not in chain_of(error)
 
 
 @pytest.mark.parametrize(
@@ -383,7 +444,7 @@ def test_a_client_that_the_storage_refuses_is_named_by_its_code_alone(
     error = _failure_of(lambda: _accounts(world).signed_in_account(_GOOGLE, WEB_CLIENT))
 
     assert str(error).endswith(named)
-    assert TOKEN not in _chain(error)
+    assert TOKEN not in chain_of(error)
 
 
 @pytest.mark.parametrize(
@@ -404,7 +465,7 @@ def test_no_log_line_and_no_error_repeats_a_token_that_pacha_cannot_read(
 
     error = _failure_of(lambda: api_of(rclone, "pacha-drive-1").get(_ABOUT, {"fields": "user"}))
 
-    assert TOKEN not in _chain(error)
+    assert TOKEN not in chain_of(error)
     assert TOKEN not in caplog.text
 
 
@@ -640,7 +701,7 @@ def test_a_listing_of_shared_folders_that_fails_tells_neither_token_nor_folder(
 
     error = _failure_of(lambda: accounts.shared_folders(storage, account, ListingOccasion.SIGN_IN))
 
-    for told in (_chain(error), caplog.text):
+    for told in (chain_of(error), caplog.text):
         assert TOKEN not in told
         assert "boda" not in told
 

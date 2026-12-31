@@ -471,6 +471,7 @@ class ClientProblem(StrEnum):
 
     CLIENT_NOT_PUBLISHED = "ClientNotPublished"
     PROGRAM_INTERFACE_NOT_SWITCHED_ON = "ProgramInterfaceNotSwitchedOn"
+    CLIENT_NOT_RECOGNISED = "ClientNotRecognised"
 
 
 class ClosureReason(StrEnum):
@@ -1342,6 +1343,7 @@ class ItemWarning(StrEnum):
     """The values that PendingItem.warning takes."""
 
     CLIENT_PLACES_NEAR_LIMIT = "ClientPlacesNearLimit"
+    CLIENT_FULL = "ClientFull"
 
 
 class KeptReason(StrEnum):

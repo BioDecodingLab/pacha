@@ -84,22 +84,29 @@ export const InvalidCode: Story = {
   ),
 };
 
-/** A refused access, with what it reaches and the full client's hint (E10, E14). */
+/** Joins with a sign-in that gave no account, for the reason that the marks of its reach give. */
+function refusedSignIn(marks: { blocked: boolean; mayBeFull: boolean }): ReactNode {
+  return join({
+    codes: [joinCode()],
+    declined: {
+      storage: 'GoogleDrive',
+      reach: {
+        wording: 'Los archivos de Google Drive que usas con PACHA',
+        blocked_by_administrator: marks.blocked,
+        client_may_be_full: marks.mayBeFull,
+      },
+    },
+  });
+}
+
+/** A refused access, with what it reaches and the administrator who blocks it (E10). */
 export const Declined: Story = {
-  render: () => (
-    <>
-      {join({
-        codes: [joinCode()],
-        declined: {
-          storage: 'GoogleDrive',
-          reach: {
-            wording: 'Los archivos de Google Drive que usas con PACHA',
-            blocked_by_administrator: true,
-          },
-        },
-      })}
-    </>
-  ),
+  render: () => <>{refusedSignIn({ blocked: true, mayBeFull: false })}</>,
+};
+
+/** A sign-in that Google never answered, as when the organisation's client is full (E14). */
+export const ClientMayBeFull: Story = {
+  render: () => <>{refusedSignIn({ blocked: false, mayBeFull: true })}</>,
 };
 
 function confirm(organisations: (typeof PARAMO)[]): ReactNode {

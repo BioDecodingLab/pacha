@@ -649,6 +649,11 @@
             "title": "Blocked By Administrator",
             "type": "boolean"
           },
+          "client_may_be_full": {
+            "default": false,
+            "title": "Client May Be Full",
+            "type": "boolean"
+          },
           "wording": {
             "title": "Wording",
             "type": "string"
@@ -9045,7 +9050,8 @@
         "description": "The values that ClientCheck.problems takes.",
         "enum": [
           "ClientNotPublished",
-          "ProgramInterfaceNotSwitchedOn"
+          "ProgramInterfaceNotSwitchedOn",
+          "ClientNotRecognised"
         ],
         "title": "ClientProblem",
         "type": "string"
@@ -29512,7 +29518,8 @@
       "ItemWarning": {
         "description": "The values that PendingItem.warning takes.",
         "enum": [
-          "ClientPlacesNearLimit"
+          "ClientPlacesNearLimit",
+          "ClientFull"
         ],
         "title": "ItemWarning",
         "type": "string"

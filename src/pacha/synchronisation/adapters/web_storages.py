@@ -1,10 +1,11 @@
-"""What PACHA knows of each web storage at a sign-in: one row for Google Drive, one for OneDrive.
+"""What PACHA knows of each web storage: one row for Google Drive, one for OneDrive.
 
-Each row holds the settings of rclone's remote, the storage's question for the account, the drives
-and the shared folders where an organisation may lie, and the storage's own words. The storage's API
-answers with the token that rclone keeps, and ``requests`` makes the calls (D-1051). Google's shared
-drives come from rclone, whose Drive backend lists them page by page. A new web storage adds one
-row to ``WEB_STORAGES`` and changes no working code (C13 of D-1066).
+Each row holds the settings of rclone's remote, the questions about the client and the account, the
+drives and the shared folders where an organisation may lie, a folder's sharing setting and the
+storage's own words. The storage's API answers with the token that rclone keeps, and ``requests``
+makes the calls (D-1051). Google's shared drives come from rclone, whose Drive backend lists them
+page by page. A new web storage adds one row to ``WEB_STORAGES`` and changes no working code (C13 of
+D-1066).
 
 The words and the codes come from the storages' public documents, read on 24 December 2026:
 
@@ -15,6 +16,12 @@ The words and the codes come from the storages' public documents, read on 24 Dec
 - learn.microsoft.com/graph/permissions-reference describes «Files.ReadWrite.All», whose Spanish
   text Microsoft publishes in github.com/microsoftgraph/microsoft-graph-devx-content.
 - learn.microsoft.com/entra/identity-platform/reference-error-codes names each «AADSTS» code.
+
+Two documents, read on 31 December 2026, tell which storage has the setting «editors can share»:
+
+- developers.google.com/workspace/drive/api/reference/rest/v3/files describes «writersCanShare»,
+  which Drive leaves out for a folder of a shared drive.
+- learn.microsoft.com/graph/api/resources/driveitem names no such setting for a folder of OneDrive.
 """
 
 import hashlib
@@ -28,10 +35,17 @@ from pydantic import ValidationError
 from pacha.shared_kernel.dtos import StorageClient, StoragePlace
 from pacha.shared_kernel.enumerations import PlaceKind, StorageKind
 from pacha.shared_kernel.identifiers import StorageAccountId, StoragePlaceId
+from pacha.synchronisation.adapters.client_check import (
+    GOOGLE_QUESTION,
+    MICROSOFT_QUESTION,
+    MICROSOFT_SCOPES,
+    ClientQuestion,
+)
 from pacha.synchronisation.adapters.folder_lookup import ListedFolder
 from pacha.synchronisation.adapters.provider_replies import (
     DriveAbout,
     DriveRootFolder,
+    DriveSharing,
     GraphDrive,
     GraphPerson,
 )
@@ -50,7 +64,12 @@ from pacha.synchronisation.adapters.store_changes import (
     RcloneCalls,
     read_reply,
 )
-from pacha.synchronisation.ports import CloudStoreError, StoreChanges, StoreItemId
+from pacha.synchronisation.ports import (
+    CloudStoreError,
+    SharingLock,
+    StoreChanges,
+    StoreItemId,
+)
 
 FOLDER_OPTION: Final = "root_folder_id"
 """rclone's option that opens a remote at one folder, named by the storage's identifier.
@@ -82,12 +101,13 @@ class SignedInRemote:
 
 @dataclass(frozen=True, slots=True)
 class WebStorage:  # pylint: disable=too-many-instance-attributes  # One field per difference.
-    """What differs between one web storage and another at a sign-in.
+    """What differs between one web storage and another.
 
     Attributes:
         remote_type: rclone's name of the storage's kind.
         remote_prefix: How the names of the storage's remotes start.
         settings: The settings of rclone's remote beside the client, such as the access to ask.
+        client_question: Asks the storage about a client before anybody signs in.
         account_address: The address of the storage's API that names the account of a token. The
             storage also answers there without a token, with a refusal, so the connection's test
             asks the same address.
@@ -102,6 +122,8 @@ class WebStorage:  # pylint: disable=too-many-instance-attributes  # One field p
         root_options: rclone's options that open the remote at a drive or a folder, in the order
             in which a path of the store writes their values.
         changes: Gives the storage's listing of a folder, with its list of changes.
+        sharing_lock: Reads «editors can share» of a folder, named by the storage's identifier; None
+            for a storage whose interface names no such setting.
         access_wording: What the access reaches, in the storage's own Spanish words.
         blocks: The codes with which the storage says that an administrator blocks the access.
     """
@@ -109,6 +131,7 @@ class WebStorage:  # pylint: disable=too-many-instance-attributes  # One field p
     remote_type: str
     remote_prefix: str
     settings: Mapping[str, str]
+    client_question: ClientQuestion
     account_address: str
     account_fields: Mapping[str, str]
     account_in: Callable[[ApiReply], StorageAccountId]
@@ -118,6 +141,7 @@ class WebStorage:  # pylint: disable=too-many-instance-attributes  # One field p
     looks_at_sign_in: int
     root_options: tuple[str, ...]
     changes: ChangesOf
+    sharing_lock: Callable[[ProviderApi, StoreItemId], SharingLock] | None
     access_wording: str
     blocks: frozenset[str]
 
@@ -192,6 +216,16 @@ def _google_places(remote: SignedInRemote) -> list[StoragePlace]:
     ]
 
 
+def _google_sharing_lock(api: ProviderApi, folder: StoreItemId) -> SharingLock:
+    asked = {"fields": "writersCanShare", "supportsAllDrives": "true"}
+    setting = read_reply(DriveSharing, api.get(f"{DRIVE_API}files/{folder}", asked))
+    if setting.editors_can_share is None:
+        # Drive leaves the setting out for a folder of a shared drive, which has sharing rules of
+        # its own (D-357).
+        return SharingLock.NOT_ALLOWED
+    return SharingLock.ON if setting.editors_can_share else SharingLock.OFF
+
+
 def _microsoft_account(reply: ApiReply) -> StorageAccountId:
     person = read_reply(GraphPerson, reply)
     return StorageAccountId(person.mail or person.principal)
@@ -220,6 +254,7 @@ WEB_STORAGES: Final[Mapping[StorageKind, WebStorage]] = {
         # The narrower scope «drive.file» opens only the files that this client made, and a
         # person's folder came from another computer.
         settings={"scope": "drive"},
+        client_question=GOOGLE_QUESTION,
         account_address=f"{DRIVE_API}about",
         account_fields={"fields": "user(emailAddress)"},
         account_in=_google_account,
@@ -229,15 +264,16 @@ WEB_STORAGES: Final[Mapping[StorageKind, WebStorage]] = {
         looks_at_sign_in=1,
         root_options=(FOLDER_OPTION,),
         changes=GoogleDriveChanges,
+        sharing_lock=_google_sharing_lock,
         access_wording="Permite ver y administrar todos tus archivos de Drive",
         blocks=frozenset({"admin_policy_enforced", "org_internal", "domainPolicy"}),
     ),
     StorageKind.ONE_DRIVE: WebStorage(
         remote_type="onedrive",
         remote_prefix="pacha-onedrive",
-        # «User.Read» opens the account's address, and «offline_access» lets rclone renew the
-        # token. rclone's default also asks for the sites of SharePoint, which PACHA never reads.
-        settings={"access_scopes": "Files.ReadWrite.All User.Read offline_access"},
+        # rclone's default also asks for the sites of SharePoint, which PACHA never reads.
+        settings={"access_scopes": MICROSOFT_SCOPES},
+        client_question=MICROSOFT_QUESTION,
         account_address=f"{GRAPH_API}me",
         account_fields={"$select": "mail,userPrincipalName"},
         account_in=_microsoft_account,
@@ -249,6 +285,7 @@ WEB_STORAGES: Final[Mapping[StorageKind, WebStorage]] = {
         looks_at_sign_in=3,
         root_options=("drive_id", FOLDER_OPTION),
         changes=OneDriveChanges,
+        sharing_lock=None,
         access_wording=(
             "Permite que la aplicación lea, cree, actualice y elimine todos los archivos a los "
             "que puede tener acceso"

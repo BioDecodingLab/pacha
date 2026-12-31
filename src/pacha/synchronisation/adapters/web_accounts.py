@@ -1,14 +1,14 @@
 """The accounts of Google Drive and OneDrive on this computer: sign-in, places and connection.
 
-``RcloneStorageProvider`` hands ``WebAccounts`` each method of the port that needs a web storage's
-account: the sign-in, its removal, the places, the shared folders, the access and the connection. A
-sign-in runs on a trial remote, and an account that the storage confirms then receives a remote of
-its own in rclone's configuration file, in the data folder. The token lives in that file alone: no
-answer, log line or error here holds it (QA-0).
+``RcloneStorageProvider`` hands ``WebAccounts`` each method of the port that asks a web storage: the
+check of the client, the sign-in, its removal, the places, the shared folders, their sharing
+setting, the access and the connection. A sign-in runs on a trial remote, and an account that the
+storage confirms then receives a remote of its own in rclone's configuration file, in the data
+folder. The token lives in that file alone: no answer, log line or error here holds it (QA-0).
 """
 
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from http import HTTPStatus
 from json import dumps
@@ -17,30 +17,45 @@ from typing import Final
 import requests
 from pydantic import ValidationError
 
-from pacha.shared_kernel.dtos import AccessReach, ConnectionState, StorageClient, StoragePlace
+from pacha.shared_kernel.dtos import (
+    AccessReach,
+    ClientCheck,
+    ConnectionState,
+    StorageClient,
+    StoragePlace,
+)
 from pacha.shared_kernel.enumerations import StorageKind
 from pacha.shared_kernel.identifiers import StorageAccountId
 from pacha.synchronisation.adapters.browser import Browser, SystemBrowser
+from pacha.synchronisation.adapters.client_check import SendForm, check_of_client
 from pacha.synchronisation.adapters.clock import MonotonicStopwatch
 from pacha.synchronisation.adapters.folder_lookup import ListedFolder
 from pacha.synchronisation.adapters.rclone_replies import RemoteNames
 from pacha.synchronisation.adapters.rclone_sign_in import (
     AccessBlockedError,
     RcloneSignIn,
+    SignInUnansweredError,
     names_block,
 )
 from pacha.synchronisation.adapters.store_changes import (
+    ApiReply,
     ProviderApi,
     RcloneCalls,
     RcloneToken,
     RequestsApi,
+    api_reply_of,
+    folder_identifier,
 )
+from pacha.synchronisation.adapters.web_roots import WebRoot, web_root_of
 from pacha.synchronisation.adapters.web_storages import WEB_STORAGES, SignedInRemote, WebStorage
+from pacha.synchronisation.guide import is_external_google_client
 from pacha.synchronisation.ports import (
     CloudStoreError,
     CloudStoreUnreachableError,
     ListingOccasion,
+    SharingLock,
     Stopwatch,
+    StoredFileMissingError,
 )
 
 ANSWER_SECONDS: Final = 10.0
@@ -91,6 +106,29 @@ def status_of(address: str, seconds: float = ANSWER_SECONDS) -> int | None:
     return answer.status_code
 
 
+def send_form(address: str, fields: Mapping[str, str], seconds: float = ANSWER_SECONDS) -> ApiReply:
+    """Send a form to an address without a token.
+
+    Args:
+        address: The address.
+        fields: The form's fields.
+        seconds: How long to wait for the connection, and then for the answer.
+
+    Returns:
+        The answer, whatever its status.
+
+    Raises:
+        CloudStoreUnreachableError: When nothing answered in time.
+    """
+    try:
+        # A form about a client holds its secret, which a redirect would carry to another address
+        # (QA-0).
+        answer = requests.post(address, data=dict(fields), timeout=seconds, allow_redirects=False)
+    except requests.RequestException as error:
+        raise CloudStoreUnreachableError(str(error)) from error
+    return api_reply_of(answer)
+
+
 @dataclass(frozen=True, slots=True)
 class WebServices:
     """What a sign-in meets outside PACHA, each replaced by a fake in a test (C12 of D-1066).
@@ -101,6 +139,7 @@ class WebServices:
         pause: Waits for the seconds given between two looks at a sign-in.
         api: Gives the API of a remote's storage.
         status: Asks an address without a token.
+        send_form: Sends a form to an address without a token.
         storages: What PACHA knows of each web storage.
     """
 
@@ -109,6 +148,7 @@ class WebServices:
     pause: Callable[[float], None] = time.sleep
     api: ApiOf = api_of
     status: StatusOf = status_of
+    send_form: SendForm = send_form
     storages: Mapping[StorageKind, WebStorage] = field(default_factory=lambda: WEB_STORAGES)
 
 
@@ -126,6 +166,25 @@ class WebAccounts:
         self._control = control
         self._outside = WebServices() if outside is None else outside
         self._blocked: set[StorageKind] = set()
+        self._maybe_full: set[StorageKind] = set()
+
+    def client_check(self, storage: StorageKind, client: StorageClient) -> ClientCheck:
+        """Ask the storage about the client before anybody signs in (UC-46 main.1, E11).
+
+        Args:
+            storage: The web storage.
+            client: The client that the founder pasted.
+
+        Returns:
+            The problems found, and the console page that mends the first (``check_of_client``).
+
+        Raises:
+            CloudStoreUnreachableError: When the storage did not answer (UC-46 E3).
+            CloudStoreError: When the storage answers with something that PACHA does not know, or
+                is a network drive, which has no client.
+        """
+        question = self._web(storage).client_question
+        return check_of_client(storage, question, client, self._outside.send_form)
 
     def signed_in_account(self, storage: StorageKind, client: StorageClient) -> StorageAccountId:
         """Sign the person in through her browser and keep the sign-in under her account.
@@ -149,6 +208,7 @@ class WebAccounts:
         sign_in = RcloneSignIn(control, outside.browser, outside.stopwatch, outside.pause)
         # An administrator may have lifted the block since the last sign-in.
         self._blocked.discard(storage)
+        self._maybe_full.discard(storage)
         # Her browser could load no page of a silent storage, and the wait for her would end after
         # four minutes as a declined access, which hides the connection from her (UC-46 E3).
         if not _storage_answered(outside.status(web.account_address)):
@@ -161,6 +221,11 @@ class WebAccounts:
                 _keep(control, web, trial, web.remote_of(account), web.drive_settings(api))
         except AccessBlockedError:
             self._blocked.add(storage)
+            raise
+        except SignInUnansweredError:
+            # Google refuses the 101st person on its own page and tells PACHA nothing (UC-44 E14).
+            if is_external_google_client(storage, client.audience):
+                self._maybe_full.add(storage)
             raise
         return account
 
@@ -258,13 +323,14 @@ class WebAccounts:
         return listed
 
     def access_reach(self, storage: StorageKind) -> AccessReach:
-        """Give the storage's words for the access, and whether the last sign-in met a block.
+        """Give the storage's words for the access, and what the last sign-in to it met.
 
         Args:
             storage: The web storage.
 
         Returns:
-            The words and the block (UC-46 E9.1).
+            The words, whether an administrator blocked the last sign-in (UC-46 E9.1), and whether
+            it ended as one through a full Google client does (UC-44 E14).
 
         Raises:
             CloudStoreError: When the storage is a network drive, which asks for no access.
@@ -272,6 +338,7 @@ class WebAccounts:
         return AccessReach(
             wording=self._web(storage).access_wording,
             blocked_by_administrator=storage in self._blocked,
+            client_may_be_full=storage in self._maybe_full,
         )
 
     def connection_state(self, storage: StorageKind) -> ConnectionState:
@@ -296,6 +363,58 @@ class WebAccounts:
         others = (other for kind, other in self._outside.storages.items() if kind is not storage)
         network = any(self._outside.status(other.account_address) is not None for other in others)
         return ConnectionState(network_answers=network, storage_answers=False)
+
+    def holds(self, folder: str) -> bool:
+        """Tell whether a folder's path starts from an account of a web storage.
+
+        Args:
+            folder: The folder's path from the store's root.
+
+        Returns:
+            True for a folder of Google Drive or OneDrive.
+
+        Raises:
+            CloudStoreError: When the path names an account and then no drive or folder of it.
+        """
+        return self._root_of(folder) is not None
+
+    def sharing_lock_of(self, folders: Sequence[str]) -> SharingLock:
+        """Tell whether «editors can share» is off on every one of an organisation's folders.
+
+        Args:
+            folders: The path of each folder from the store's root; at least one.
+
+        Returns:
+            On when the editors of any folder can share it, since one open folder is enough for a
+            stranger. Otherwise NotAllowed when any folder lacks the setting, and else Off.
+
+        Raises:
+            CloudStoreError: When no web storage holds a folder, nothing lies at its path, or rclone
+                or the storage did not answer.
+        """
+        found = {self._sharing_lock_of(folder) for folder in folders}
+        return next(
+            lock
+            for lock in (SharingLock.ON, SharingLock.NOT_ALLOWED, SharingLock.OFF)
+            if lock in found
+        )
+
+    def _sharing_lock_of(self, folder: str) -> SharingLock:
+        root = self._root_of(folder)
+        if root is None:
+            message = f"no web storage holds {folder!r}, so PACHA reads no sharing setting of it"
+            raise CloudStoreError(message)
+        if root.web.sharing_lock is None:
+            return SharingLock.NOT_ALLOWED
+        control = self._running()
+        item = folder_identifier(control, root.root.remote, root.root.inside(folder), root.folder)
+        if item is None:
+            message = f"nothing lies at {folder!r}, so PACHA reads no sharing setting of it"
+            raise StoredFileMissingError(message)
+        return root.web.sharing_lock(self._outside.api(control, root.account_remote), item)
+
+    def _root_of(self, folder: str) -> WebRoot | None:
+        return web_root_of(folder, self._outside.storages)
 
     def _running(self) -> RcloneCalls:
         if self._control is None:

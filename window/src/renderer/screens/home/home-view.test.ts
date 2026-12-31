@@ -54,7 +54,7 @@ const SCREEN_OF: Readonly<Record<components['schemas']['PendingItemKind'], strin
   RefusedActs: null,
   MemberAwaitingRole: 'personas',
   FieldNeedingAnotherExpert: 'lotes',
-  ClientPlacesUsed: null,
+  ClientPlacesUsed: 'reemplazar-cliente',
   FoundingStepsLeft: null,
   RegisterNotesYearlyLine: null,
   ClientSecretRenewal: 'reemplazar-cliente',
@@ -157,10 +157,14 @@ describe('detailOf', () => {
     );
   });
 
-  it('says that the places of the client passed the warning (UC-44 E14)', () => {
-    const places = item('ClientPlacesUsed', { warning: 'ClientPlacesNearLimit' });
-
-    expect(detailOf(places)).toBe('Pasaste los 80.');
+  it.each([
+    ['ClientPlacesNearLimit', 'Pasaste los 80.'],
+    [
+      'ClientFull',
+      'El cliente está lleno: Google no admite a nadie más. Reemplázalo y envía el código nuevo a quien espera.',
+    ],
+  ] as const)('says what the places of the client call for at %s (UC-44 E14)', (warning, note) => {
+    expect(detailOf(item('ClientPlacesUsed', { warning }))).toBe(note);
   });
 
   it.each([

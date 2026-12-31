@@ -225,11 +225,7 @@ class RequestsApi(ProviderApi):
             )
         except requests.RequestException as error:
             raise CloudStoreUnreachableError(str(error)) from error
-        try:
-            body: object = answer.json()
-        except requests.JSONDecodeError:
-            body = {}
-        return ApiReply(answer.status_code, body if isinstance(body, dict) else {})
+        return api_reply_of(answer)
 
 
 class RcloneChanges(StoreChanges):
@@ -638,6 +634,22 @@ def _identifier(item: TimedItem) -> StoreItemId:
         message = f"rclone gave {item.path!r} no identifier, which a web storage keeps"
         raise CloudStoreError(message)
     return StoreItemId(item.item_id.rpartition(_DRIVE_OF_ITEM)[2])
+
+
+def api_reply_of(answer: requests.Response) -> ApiReply:
+    """Take the status and the JSON object of a provider's answer.
+
+    Args:
+        answer: The answer, as ``requests`` gives it.
+
+    Returns:
+        The same answer, with an empty body when it held no JSON object.
+    """
+    try:
+        body: object = answer.json()
+    except requests.JSONDecodeError:
+        body = {}
+    return ApiReply(answer.status_code, body if isinstance(body, dict) else {})
 
 
 def read_reply[Reply: BaseModel](form: type[Reply], reply: ApiReply) -> Reply:

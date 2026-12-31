@@ -86,6 +86,7 @@ export const AUDIENCES: readonly AudienceOption[] = [
 export const DRIVE_REACH: AccessReach = {
   wording: 'Ver, editar, crear y borrar los archivos de Drive que usas con esta aplicación',
   blocked_by_administrator: false,
+  client_may_be_full: false,
 };
 
 /** The guide of an External Google client, as the core lists it. */
@@ -191,10 +192,6 @@ export function oneDriveApi(): FakeLocalApi {
     .answer('/synchronisation/get_place_advice', {
       outcome: CallOutcome.Done,
       answer: { kind: 'OwnDrive', warnings: [...OWN_DRIVE_WARNINGS] },
-    })
-    .answer('/synchronisation/get_founding_summary', {
-      outcome: CallOutcome.Done,
-      answer: { ...SUMMARY, sharing_lock: 'Off' },
     });
 }
 

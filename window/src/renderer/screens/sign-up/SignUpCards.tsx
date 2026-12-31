@@ -108,7 +108,13 @@ export function JoinCard(props: JoinCardProps): ReactNode {
             // The fields never move or leave, so their place names each one.
             key={field}
             label={field === 0 ? texts.codeLabel : texts.otherCodeLabel(field + 1)}
-            placeholder={texts.codePlaceholder}
+            placeholder={
+              // The new code replaces the one in the first field, and an added field takes the code
+              // of another organisation (UC-44 V5).
+              field === 0 && props.declined?.reach?.client_may_be_full === true
+                ? SIGN_UP_TEXTS.mayBeFull.codePlaceholder
+                : texts.codePlaceholder
+            }
             value={code}
             autoComplete="off"
             spellCheck={false}
@@ -195,6 +201,9 @@ function Declined({
 }): ReactNode {
   const texts = SIGN_UP_TEXTS.declined;
   const { reach, storage } = declined;
+  if (reach?.client_may_be_full === true) {
+    return <ClientMayBeFull />;
+  }
   return (
     <div className="sign-up__declined" role="alert">
       <WarningBand>{texts.message(STORAGE_LABELS[storage])}</WarningBand>
@@ -209,9 +218,24 @@ function Declined({
           </dl>
         </>
       )}
-      {/* The window cannot tell a full client from a refusal of the access, since the storage
-          answers both with a refused sign-in (E14). */}
-      <p className="founding__quiet">{texts.full}</p>
+    </div>
+  );
+}
+
+/**
+ * Why Google may have kept her on its page, and what she then waits for (frame 960:186117). Google
+ * tells the person alone that the client is full, so the band states the cause as a condition
+ * (UC-44 E14, D-1114).
+ */
+function ClientMayBeFull(): ReactNode {
+  const texts = SIGN_UP_TEXTS.mayBeFull;
+  return (
+    <div className="sign-up__declined" role="alert">
+      <WarningBand>{texts.message}</WarningBand>
+      <p className="sign-up__note">
+        <Glyph name="clock" />
+        <span>{texts.wait}</span>
+      </p>
     </div>
   );
 }

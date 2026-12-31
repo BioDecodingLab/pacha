@@ -8,6 +8,7 @@ import type { components } from '../../../shared/api/schema.ts';
 
 type Role = components['schemas']['Role'];
 type ItemKind = components['schemas']['PendingItemKind'];
+type ItemWarning = components['schemas']['ItemWarning'];
 type MatchKind = components['schemas']['MatchKind'];
 
 /** The label of the screen in the sidebar, the breadcrumbs and the window's title. */
@@ -119,8 +120,12 @@ export const ITEM_NOTE_ONE: Partial<Readonly<Record<ItemKind, string>>> = {
   InterruptedRunOrEvaluation: 'Espera que la reintentes.',
 };
 
-/** The note of the client's places once they pass the warning (UC-44 E14). */
-export const PLACES_WARNING = 'Pasaste los 80.';
+/** The note of the client's places once they near the limit or reach it (UC-44 E14). */
+export const PLACES_NOTE: Readonly<Record<ItemWarning, string>> = {
+  ClientPlacesNearLimit: 'Pasaste los 80.',
+  ClientFull:
+    'El cliente está lleno: Google no admite a nadie más. Reemplázalo y envía el código nuevo a quien espera.',
+};
 
 /** The verb of the button of an item; a kind without its own says «Abrir». */
 export const ITEM_VERB: Partial<Readonly<Record<ItemKind, string>>> = {

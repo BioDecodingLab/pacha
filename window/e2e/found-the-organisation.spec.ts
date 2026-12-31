@@ -51,6 +51,7 @@ const CASE_CARDS = [
   'folder-taken',
   'access-blocked',
   'summary-unread',
+  'ready-sharing-on',
 ] as const;
 
 // The states of the commitment's dialog and of the checklist after it. The stories type and click

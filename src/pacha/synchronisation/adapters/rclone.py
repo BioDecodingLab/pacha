@@ -206,7 +206,6 @@ _DOWNLOAD_CHUNK: Final = 1_048_576
 # rclone's name for «editors can share» in the metadata of a Google Drive folder. A storage that
 # lists the name among its writable metadata allows PACHA to switch the setting off (D-357).
 _EDITORS_CAN_SHARE: Final = "writers-can-share"
-_WAITS_FOR_SHARING: Final = "the sharing setting of a web storage waits for task S20"
 _WAITS_FOR_ACCESS: Final = (
     "no task reads or changes the accesses of a web storage through its own interface yet"
 )
@@ -1042,13 +1041,20 @@ class RcloneStorageProvider(StorageProviderPort):
         return commitment_in(self._store, shared.folder, organisation, founder_key)
 
     def check_client(self, storage: StorageKind, client: StorageClient) -> ClientCheck:
-        """Waits for the console adapters of Google Drive and OneDrive.
+        """Ask Google or Microsoft about the client, as ``WebAccounts`` does.
 
-        The check asks the provider's console API about the client, which needs a real project
-        and a real account; the test strategy leaves those to a test account that does not exist
-        yet (choice 6 of the test strategy).
+        Args:
+            storage: The storage; a network drive has no client (TC-9).
+            client: The client that the founder pasted (D-772).
+
+        Returns:
+            The problems found, and the console page that mends the first (UC-46 E11.1).
+
+        Raises:
+            CloudStoreError: When the storage did not answer, or with something that PACHA does not
+                know.
         """
-        raise NotImplementedError
+        return self._web.client_check(storage, client)
 
     def signed_in_account(self, storage: StorageKind, client: StorageClient) -> StorageAccountId:
         """Sign the person in to Google Drive or OneDrive, as ``WebAccounts`` does.
@@ -1107,7 +1113,8 @@ class RcloneStorageProvider(StorageProviderPort):
             storage: Google Drive or OneDrive.
 
         Returns:
-            The words, and whether an administrator blocked the last sign-in.
+            The words, whether an administrator blocked the last sign-in, and whether a full
+            Google client may have ended it (UC-44 E14).
 
         Raises:
             CloudStoreError: When the storage is a network drive, which asks for no access.
@@ -1148,25 +1155,34 @@ class RcloneStorageProvider(StorageProviderPort):
         return folder_in_place(self._store, place, organisation_name)
 
     def sharing_lock_of(self, organisation: OrganisationId) -> SharingLock:
-        """Tell that a network drive has no «editors can share» for the organisation's folders.
+        """Tell whether «editors can share» is off on the shared and the coordinators' folders.
 
-        Only the drive's own permissions close a folder there, and the access check reads them
-        (UC-46 E2.1, D-357). The adapter holds the folder of this computer's one organisation.
+        ``WebAccounts`` reads the setting of a web storage. A network drive has none: only its own
+        permissions close a folder, and the access check reads them (UC-46 E2.1, D-357). The
+        adapter holds the folders of this computer's one organisation, and a computer that knows
+        the shared folder alone answers for that folder.
 
         Args:
             organisation: The organisation, whose folder this adapter holds.
 
         Returns:
-            NotAllowed when the organisation's folder lies on a network drive of this computer.
+            Off, On, or NotAllowed where the storage has no such setting.
 
         Raises:
-            CloudStoreError: When the adapter knows no folder of the organisation.
-            NotImplementedError: For a folder on Google Drive or OneDrive, which waits for S20.
+            CloudStoreError: When the adapter knows no folder of the organisation, no storage of
+                this computer holds it, or the storage did not answer.
         """
         del organisation  # The adapter's folder already names the organisation.
-        if self._network.holds(self._paths().path_in_storage):
+        paths = self._paths()
+        # A drive mounted at the root of the file system holds every path, those of a web storage
+        # included, so the web storages come first.
+        if self._web.holds(paths.path_in_storage):
+            named = (paths.path_of(name) for name in (SHARED_FOLDER, COORDINATORS_FOLDER))
+            return self._web.sharing_lock_of([path for path in named if path is not None])
+        if self._network.holds(paths.path_in_storage):
             return SharingLock.NOT_ALLOWED
-        raise NotImplementedError(_WAITS_FOR_SHARING)
+        message = "no storage of this computer holds the organisation's folders"
+        raise CloudStoreError(message)
 
     def accesses_of(self, folder: str) -> list[FolderAccess]:
         """Read a network drive's own permissions of the folder (D-812).

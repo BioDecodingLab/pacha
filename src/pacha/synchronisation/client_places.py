@@ -8,11 +8,12 @@ starts a new count, since every member signs in again through the new one (UC-46
 import sqlite3
 from typing import Final
 
-from pacha.shared_kernel.enumerations import ClientAudience, PersonStatus, StorageKind
+from pacha.shared_kernel.enumerations import ItemWarning, PersonStatus
 from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import ClientId
 from pacha.shared_kernel.records import Verdict
 from pacha.synchronisation.client_rows import ClientRows
+from pacha.synchronisation.guide import PEOPLE_LIMIT, is_external_google_client
 from pacha.synchronisation.records import PERSON, PERSON_REMOVAL
 
 PLACES_WARNING: Final = 80
@@ -57,17 +58,25 @@ def client_places_used(connection: sqlite3.Connection) -> int | None:
     """
     rows = ClientRows(connection)
     client = rows.in_force()
-    if client is None or not _google_counts(client.audience, rows.folder_storage()):
+    if client is None or not is_external_google_client(rows.folder_storage(), client.audience):
         return None
     signed_up = {str(person) for (person,) in connection.execute(_REGISTERED)}
     return len(signed_up - _gone_before(client.client_id, connection))
 
 
-def _google_counts(audience: ClientAudience | None, storage: StorageKind | None) -> bool:
-    # A client record without an audience is an Azure application, or a Google client whose
-    # audience nobody gave, which the guide sets up as External.
-    unnamed_google = audience is None and storage is StorageKind.GOOGLE_DRIVE
-    return audience is ClientAudience.EXTERNAL or unnamed_google
+def places_warning(used: int) -> ItemWarning | None:
+    """Tell what the coordinators read about the places used (UC-44 E14, D-933).
+
+    Args:
+        used: The places used, as ``client_places_used`` counts them.
+
+    Returns:
+        That the client is full, from the last place on, or that it nears its limit, from
+        ``PLACES_WARNING`` on; None below.
+    """
+    if used >= PEOPLE_LIMIT:
+        return ItemWarning.CLIENT_FULL
+    return ItemWarning.CLIENT_PLACES_NEAR_LIMIT if used >= PLACES_WARNING else None
 
 
 def _gone_before(client: ClientId, connection: sqlite3.Connection) -> set[str]:
