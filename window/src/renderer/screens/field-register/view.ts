@@ -22,8 +22,9 @@ export type Correction = Schemas['GroupingCorrection'];
 // The core refuses a mapping without these three (FR7-4), so the screen asks for them first.
 const NEEDED: readonly Meaning[] = ['Action', 'DateAndTime', 'Camera'];
 
-// The core records nothing of a doubt that waits for a camera she names (UC-13 E14.1, the
-// open point FRC-3 of docs/design/field-register.md).
+// These doubts wait for a camera that she names, and the screen offers no choice of one yet,
+// so their deployments stay out of the confirmation (UC-13 E14.1, row FRN-3 of
+// docs/design/field-register.md, whose camera confirm_import takes).
 const WAITS_FOR_CAMERA: ReadonlySet<Doubt['kind']> = new Set([
   'EntryWithoutCameraLabel',
   'SwapWithoutCameraBrought',
