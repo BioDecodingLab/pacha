@@ -218,10 +218,10 @@ def _role_removed_case() -> Case:
     return _role_record(removed=True), FakeAudience()
 
 
-def _answer_case() -> Case:
-    answer = act("Answer", EXPERT)
+def _reopening_case(record_type: str) -> Case:
+    record = act(record_type, EXPERT)
     reopened = (ReopenedField(FIELD_ONE, frozenset({ANNOTATOR, EXPERT})),)
-    return answer, FakeAudience(reopened={answer.identifier: reopened})
+    return record, FakeAudience(reopened={record.identifier: reopened})
 
 
 def _settling_case(record_type: str) -> Case:
@@ -229,19 +229,21 @@ def _settling_case(record_type: str) -> Case:
 
 
 # The record types whose only notice is that of a completed escalation (UC-19 E7.1).
-_SETTLE_ONLY = (
+_SETTLE_ONLY = ("Escalation", "FieldValue", "Message", "Species", "TaxonomicGroup")
+
+# The record types that tell the authors and the coordinators of each field that they took out of
+# Final (D-943), and that may also complete an escalation.
+_REOPENING = (
+    "Answer",
+    "BoundingBox",
     "ConsensusRule",
-    "Escalation",
     "FieldOfASequence",
-    "FieldValue",
-    "Message",
     "RemovalRecord",
-    "Species",
-    "TaxonomicGroup",
+    "Track",
 )
 
 _CASES: dict[str, Callable[[], Case]] = {
-    "Answer": _answer_case,
+    **{kind: partial(_reopening_case, kind) for kind in _REOPENING},
     "Cancellation": _cancellation_case,
     "Reassignment": _reassignment_case,
     "HandBack": _hand_back_case,
@@ -878,10 +880,11 @@ def test_a_role_that_is_given_tells_nobody(tmp_path: Path) -> None:
     assert _listed(tmp_path, (_role_record(removed=False), FakeAudience())) == set()
 
 
-def test_a_late_answer_tells_each_author_and_each_coordinator_how_many_fields_left_final(
-    tmp_path: Path,
+@pytest.mark.parametrize("record_type", _REOPENING)
+def test_a_record_that_reopens_a_field_tells_its_authors_and_counts_it_for_each_coordinator(
+    tmp_path: Path, record_type: str
 ) -> None:
-    told = _listed(tmp_path, _answer_case())
+    told = _listed(tmp_path, _reopening_case(record_type))
 
     assert told == {
         _to(ANNOTATOR, NoticeKind.FIELD_REOPENED, field=str(FIELD_ONE)),
@@ -912,7 +915,7 @@ def test_one_record_that_completes_two_escalations_of_a_person_lists_two_notices
 @pytest.mark.parametrize(
     "record_type",
     sorted(
-        {*_SETTLE_ONLY, "Answer", "Calibration", "Discard", "GiveBack", "Merge", "Reassignment"}
+        {*_SETTLE_ONLY, *_REOPENING, "Calibration", "Discard", "GiveBack", "Merge", "Reassignment"}
     ),
 )
 def test_each_record_that_can_end_a_wait_tells_of_the_settled_escalation(

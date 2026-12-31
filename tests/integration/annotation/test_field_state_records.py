@@ -27,8 +27,7 @@ count on every computer, so the field must still reach an expert (D-370, UC-16 m
 import dataclasses
 import datetime as dt
 import uuid
-from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
@@ -41,7 +40,11 @@ from pacha.shared_kernel.identifiers import ObservationFieldId, PersonId, TrackI
 from pacha.shared_kernel.records import Record, Verdict
 from tests.support.annotation import PartitionWorld
 from tests.support.annotation_founding import founding_record
-from tests.support.annotation_records import check_every_landing, copy_seeded_rows, replayed_digest
+from tests.support.annotation_records import (
+    another_computer,
+    check_every_landing,
+    replayed_digest,
+)
 from tests.support.answers import give_facts, given_value
 from tests.support.bus import arrival, stamp_at
 from tests.support.consensus import (
@@ -177,17 +180,6 @@ def test_three_computers_with_the_same_records_derive_the_same_ranks(tmp_path: P
     assert first == second == third
 
 
-@contextmanager
-def _another_computer(folder: Path, first: PartitionWorld) -> Iterator[PartitionWorld]:
-    """Open the file of a computer where every record that reached the first one arrived too."""
-    with PartitionWorld.open(folder) as computer:
-        copy_seeded_rows(first.own, computer.own)
-        computer.people.readings = first.people.readings  # One organisation's people and roles.
-        computer.history.land(*first.history.arrivals.values())
-        computer.bus.catch_up()
-        yield computer
-
-
 def _land_file(computer: PartitionWorld, act: list[Record], minute: int) -> None:
     computer.history.land(*(arrival(record, minute) for record in act))
     computer.bus.catch_up()
@@ -232,8 +224,8 @@ def test_two_computers_that_answer_one_track_before_an_exchange_share_its_fields
         voters = batch.take(), batch.take()
         batch.arrive_waiting()
         with (
-            _another_computer(tmp_path / "his", hers) as his,
-            _another_computer(tmp_path / "third", hers) as third,
+            another_computer(tmp_path / "his", hers) as his,
+            another_computer(tmp_path / "third", hers) as third,
         ):
             her_act, his_act = _answer_before_an_exchange(batch, *voters, his)
             sent_first = hers.minutes + 1
@@ -271,7 +263,7 @@ def test_a_late_file_that_changes_the_verdict_on_a_field_changes_its_row_on_ever
         batch = FoundedBatch.found(first)
         she = batch.take()
         batch.arrive_waiting()
-        with _another_computer(tmp_path / "second", first) as second:
+        with another_computer(tmp_path / "second", first) as second:
             batch.take()
             late = arrival(first.outbox.appended[-1][0], first.minutes + 1)
             batch.answer(she, "Animal", "Camina")
@@ -357,7 +349,7 @@ def test_a_field_that_waits_leaves_the_same_random_check_on_every_computer(
         open_track(hers, batch.sequence)
         she, *others = [batch.take() for _ in range(4)]
         batch.arrive_waiting()
-        with _another_computer(tmp_path / "other", hers) as other:
+        with another_computer(tmp_path / "other", hers) as other:
             computers = (hers, other)
             her_act = _agree_while_her_answer_waits(batch, she, others, computers)
             drawn = [
@@ -388,7 +380,7 @@ def test_an_answer_that_waits_leaves_a_freeing_the_same_assignments_on_every_com
         she, idle, *others = [batch.take() for _ in range(2 + agreeing)]
         batch.arrive_waiting()
         holder = {"idle": idle, "waiting": she}[whose].person
-        with _another_computer(tmp_path / "other", hers) as other:
+        with another_computer(tmp_path / "other", hers) as other:
             computers = (hers, other)
             her_act = _agree_while_her_answer_waits(batch, she, others, computers)
             _land_everywhere(computers, _free_unanswered(batch), hers.minutes + 4)
@@ -418,7 +410,7 @@ def test_a_review_batch_that_waits_holds_the_same_row_on_every_computer(
         animals = batch.with_more_animals(1)
         she, he = batch.take(), batch.take()
         batch.arrive_waiting()
-        with _another_computer(tmp_path / "other", coordinator) as other:
+        with another_computer(tmp_path / "other", coordinator) as other:
             computers = (coordinator, other)
             minute = coordinator.minutes + 1
             animals[0].answer(she, "Animal", "Camina")
@@ -551,7 +543,7 @@ def test_a_flagged_field_whose_record_a_late_file_refused_still_reaches_an_exper
         )
         world.service.record_answer(expert.person, batch.kind_row, answer)
         _land_file(world, list(world.outbox.appended[-1]), minute + 7)
-        with _another_computer(tmp_path / "other", world) as other:
+        with another_computer(tmp_path / "other", world) as other:
             digests = {database_digest(each.own.connection) for each in (world, other)}
         fields = world.rows("SELECT DISTINCT arrived_at, refused FROM field_of_a_sequence")
 

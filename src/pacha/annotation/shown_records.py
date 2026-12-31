@@ -34,6 +34,7 @@ from typing import Final
 from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
 
 from pacha.annotation.domain import ShownField
+from pacha.annotation.sequence_fields import field_counted_on
 from pacha.shared_kernel.enumerations import AssignmentKind
 from pacha.shared_kernel.files import OwnFile, to_column
 from pacha.shared_kernel.identifiers import (
@@ -286,6 +287,20 @@ def set_blindness(connection: sqlite3.Connection, field: FieldOfASequenceId) -> 
     )
 
 
+def set_marks_of_showing(connection: sqlite3.Connection, field: FieldOfASequenceId) -> None:
+    """Set who showed the field, and which answers on it are not blind, from the rows of now.
+
+    Args:
+        connection: The connection to Annotation's own file, inside the subscriber's transaction.
+        field: The field of a sequence whose shown fields or answers changed.
+    """
+    connection.execute(
+        "UPDATE field_of_a_sequence SET shown_by = ? WHERE id = ?",
+        (shown_by_text(connection, field), str(field)),
+    )
+    set_blindness(connection, field)
+
+
 class ShownFieldHandler:
     """Derives a shown field from its record, and what the shown field changes (UC-52, D-1018).
 
@@ -314,16 +329,20 @@ class ShownFieldHandler:
         body = _read(record)
         if body is None:
             return
+        # She opened the answers on the animal, which lie on the field of the track that stays,
+        # whichever of its tracks her screen named (UC-37).
+        counted_on, named_field = field_counted_on(self._connection, body.field_of_a_sequence)
         self._connection.execute(
             "INSERT OR IGNORE INTO shown_field (id, shown_at, field_of_a_sequence, person,"
-            " sequence, closes_answers) VALUES (?, ?, ?, ?, ?, ?)",
+            " sequence, closes_answers, named_field) VALUES (?, ?, ?, ?, ?, ?, ?)",
             (
                 str(record.identifier),
                 to_column(body.shown_at),
-                str(body.field_of_a_sequence),
+                str(counted_on),
                 str(record.author),
                 str(body.sequence),
                 int(body.closes_answers),
+                to_column(named_field),
             ),
         )
         # Her own computer marks her answers at once, while the draw of the experts' check, which
@@ -334,7 +353,7 @@ class ShownFieldHandler:
                 "UPDATE shown_field SET arrived_at = ? WHERE id = ? AND arrived_at IS NULL",
                 (to_column(arrival.stamp), str(record.identifier)),
             )
-        self._set_what_the_row_changes(body.field_of_a_sequence, body.sequence, record.author)
+        self._set_what_the_row_changes(counted_on, body.sequence, record.author)
 
     def _forget(self, record: Record) -> None:
         # The author's computer handled the record while it waited and marked her answers. A
@@ -361,9 +380,5 @@ class ShownFieldHandler:
         # The field's people, the answers on it that their authors gave after showing it, and
         # her answers on the sequence that the shown fields lock. An answer that arrives later
         # takes both marks as it is written (pacha.annotation.answer_records).
-        self._connection.execute(
-            "UPDATE field_of_a_sequence SET shown_by = ? WHERE id = ?",
-            (shown_by_text(self._connection, field), str(field)),
-        )
-        set_blindness(self._connection, field)
+        set_marks_of_showing(self._connection, field)
         set_locks(self._connection, person, sequence)

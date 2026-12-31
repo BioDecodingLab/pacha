@@ -31,6 +31,7 @@ from typing import Final
 
 import networkx as nx
 
+from pacha.annotation.consensus.matching import Rectangle, overlap
 from pacha.shared_kernel.dtos import BatchBoxScore, BoxLeftOut
 from pacha.shared_kernel.enumerations import BoxLeftOutReason
 from pacha.shared_kernel.identifiers import BatchId, MediaId, PersonId, SequenceId, TrackId
@@ -48,9 +49,6 @@ A batch of 3,000 boxes holds about 4.5 million such pairs. A stride keeps the sa
 computer, so the score repeats, and the share of failing pairs then carries a sampling error of
 about 0.001, under the two decimals that the figure shows (D-800).
 """
-
-Rectangle = tuple[float, float, float, float]
-"""A box as the record keeps it: left, top, width and height, each between 0 and 1."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,24 +87,6 @@ class BoxFigures:
     batches: tuple[BatchBoxScore, ...]
     mean_overlap: float | None
     left_out: tuple[BoxLeftOut, ...]
-
-
-def overlap(first: Rectangle, second: Rectangle) -> float:
-    """Measure how much two boxes overlap, as the area they share over the area they cover.
-
-    Args:
-        first: One box.
-        second: The other box.
-
-    Returns:
-        A number from 0, boxes that touch nowhere, to 1, boxes that lie on each other.
-    """
-    width = min(first[0] + first[2], second[0] + second[2]) - max(first[0], second[0])
-    height = min(first[1] + first[3], second[1] + second[3]) - max(first[1], second[1])
-    if width <= 0 or height <= 0:
-        return 0.0
-    shared = width * height
-    return shared / (first[2] * first[3] + second[2] * second[3] - shared)
 
 
 def figures_of(boxes: Sequence[PlacedBox]) -> BoxFigures:

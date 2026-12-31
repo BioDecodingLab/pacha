@@ -12,11 +12,12 @@ longer see a restricted field is no one to tell (UC-18 V5.3, D-955).
 import json
 import sqlite3
 import uuid
-from collections.abc import Iterable
+from collections.abc import Collection
 from typing import Final
 
 from pacha.annotation.consensus.experts import ExpertsInForce, people_admitted
 from pacha.annotation.consensus.restricted import readers_in_force
+from pacha.annotation.sequence_fields import fields_counted_on
 from pacha.shared_kernel.enumerations import FieldReaders, FieldState
 from pacha.shared_kernel.identifiers import (
     FieldOfASequenceId,
@@ -55,21 +56,30 @@ class Reopenings:
         self._connection = connection
         self._experts = experts
 
-    def final_among(self, fields: Iterable[FieldOfASequenceId]) -> frozenset[str]:
+    def final_among(self, fields: Collection[FieldOfASequenceId]) -> frozenset[FieldOfASequenceId]:
         """Name the fields that are Final now, which the judge reads before it judges them.
 
+        The answers of a track that joined another count on the field of the track that stays, so
+        the state of that field is the one that their authors knew (UC-37).
+
         Args:
-            fields: The fields about to be judged.
+            fields: The fields about to be judged. With the field of a joined track comes the one
+                on which its answers count (``MatchedTracks.fields_of``).
 
         Returns:
-            The identifier of each one that is Final.
+            Each field whose answers count on a Final field.
         """
+        counted_on = fields_counted_on(self._connection, fields)
         named = json.dumps([str(field) for field in fields])
         found = self._connection.execute(_FINAL_NOW, (FieldState.FINAL.value, named))
-        return frozenset(str(field) for (field,) in found)
+        final = {FieldOfASequenceId(uuid.UUID(str(field))) for (field,) in found}
+        return frozenset(each for each in fields if counted_on.get(each, each) in final)
 
-    def note(self, were_final: frozenset[str], arrival: ArrivalKey) -> None:
+    def note(self, were_final: frozenset[FieldOfASequenceId], arrival: ArrivalKey) -> None:
         """Note each field that was Final before a record and is not after it.
+
+        When the record joined two tracks or parted them, the answers may count on another field
+        than before. The note then names the field on which they count now, and the authors on it.
 
         A second handing of the record finds the notes already there (C52 of D-1079).
 
@@ -79,7 +89,8 @@ class Reopenings:
         """
         if not were_final:
             return
-        named = json.dumps(sorted(were_final))
+        counted_on = fields_counted_on(self._connection, were_final)
+        named = json.dumps(sorted({str(counted_on.get(each, each)) for each in were_final}))
         for field, asked, organisation in self._connection.execute(
             _REOPENED, (FieldState.FINAL.value, named)
         ).fetchall():

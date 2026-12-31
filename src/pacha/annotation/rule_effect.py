@@ -46,6 +46,7 @@ from pacha.annotation.domain import BatchAssignment
 from pacha.annotation.doubt_reads import DoubtRows
 from pacha.annotation.rule_reading import values_of
 from pacha.annotation.rule_records import RuleReads
+from pacha.annotation.sequence_fields import joined_no_other
 from pacha.annotation.species_groups import NO_GROUPS, SpeciesGroups
 from pacha.shared_kernel.dtos import (
     AssignmentEffect,
@@ -82,9 +83,12 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.sequence_states import is_complete
 from pacha.shared_kernel.values import ActivePerson, ArrivalKey
 
+# A field of a track that joined another holds no answer, and the vote reads the animal's field.
 _FIELDS: Final = (
-    "SELECT f.id, f.sequence, f.field, f.state, o.kind FROM field_of_a_sequence f"
+    "SELECT f.id, f.sequence, f.field,"  # noqa: S608  # nosec B608  # Fixed text, no value.
+    " f.state, o.kind FROM field_of_a_sequence f"
     " JOIN observation_field o ON o.id = f.field WHERE o.organisation = ?"
+    f" AND {joined_no_other('f')}"
     " ORDER BY f.sequence, f.field, f.id"
 )
 

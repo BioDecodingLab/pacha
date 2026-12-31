@@ -9,11 +9,10 @@ import pytest
 
 from pacha.annotation.box_agreement import (
     PlacedBox,
-    Rectangle,
     chance_overlaps,
     figures_of,
-    overlap,
 )
+from pacha.annotation.consensus.matching import Rectangle, overlap
 from pacha.shared_kernel.dtos import BoxLeftOut
 from pacha.shared_kernel.enumerations import AnswerState, BoxLeftOutReason
 from pacha.shared_kernel.identifiers import BatchId, MediaId, PersonId, SequenceId, TrackId

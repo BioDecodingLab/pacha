@@ -30,7 +30,9 @@ from pacha.annotation.arrived_state import (
     mark_completed,
 )
 from pacha.annotation.consensus.experts import ExpertsInForce
+from pacha.annotation.escalation_records import gave_back_every_field, settle_escalation
 from pacha.annotation.review_reads import ReviewReads
+from pacha.annotation.sequence_fields import joined_no_other
 from pacha.shared_kernel.enumerations import AssignmentState, FieldState
 from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import AssignmentId, FieldOfASequenceId, PersonId
@@ -69,12 +71,13 @@ _AWAITED: Final = (
 )
 # An escalation whose record arrives after others settled its fields was never waited for.
 _ISSUED: Final = (
-    "SELECT a.id, a.holder FROM assignment a JOIN escalation e ON e.id = a.id"
+    "SELECT a.id, a.holder"  # noqa: S608  # nosec B608  # Fixed text, no value.
+    " FROM assignment a JOIN escalation e ON e.id = a.id"
     " WHERE a.id = ? AND a.state IN (?, ?) AND e.arrived = 1 AND NOT EXISTS"
     " (SELECT 1 FROM escalation_escalated_fields x"
     "  JOIN field_of_a_sequence f ON f.id = x.field_of_a_sequence"
     # A field with no answer has no judgement yet that could have ended its doubt.
-    "  WHERE x.escalation = e.id AND f.state <> ?"
+    f"  WHERE x.escalation = e.id AND f.state <> ? AND {joined_no_other('f')}"
     "  AND NOT EXISTS"
     "   (SELECT 1 FROM observation o JOIN answer n ON n.id = o.id"
     "    WHERE o.field_of_a_sequence = f.id))"
@@ -203,6 +206,11 @@ class EmptiedAssignments:
     def _complete(
         self, assignment: AssignmentId, arrival: ArrivalKey, settled_by: Record | None
     ) -> None:
+        if gave_back_every_field(self._connection, str(assignment)):
+            # A match may leave one field of two, and she gave that one back already. Her escalation
+            # then closes as it does when her return comes after the match (UC-19 E8.2, UC-37).
+            settle_escalation(self._connection, str(assignment))
+            return
         completed = self._connection.execute(
             # The record's own handler may have closed it just now, as a give-back of every field
             # does, and that state and its stamp stay (UC-19 E8.2).

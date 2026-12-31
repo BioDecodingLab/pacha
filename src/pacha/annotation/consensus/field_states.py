@@ -7,7 +7,9 @@ A field of a sequence is judged again whenever something that the consensus rule
 - a version of the rule arrives, which judges every field of its organisation again;
 - a record creates a field of a sequence, such as the field of a new track;
 - a merge of two individuals, or its undoing, arrives, which judges again the individual fields
-  whose answers name either one (UC-49 V1, V5).
+  whose answers name either one (UC-49 V1, V5);
+- two people's boxes show that two tracks are one animal, or no longer show it, which moves the
+  answers of one track to the fields of the other (pacha.annotation.matched_tracks, UC-37).
 
 Every computer runs the same rule over the same rows, so a replay in arrival order rebuilds the
 same states (C52 of D-1079). The state columns of ``field_of_a_sequence``, the values of each
@@ -87,7 +89,9 @@ from pacha.annotation.defaults import RULE_PARAMETERS, RuleValues
 from pacha.annotation.doubt_reads import passed_to_nobody
 from pacha.annotation.emptied import EmptiedAssignments
 from pacha.annotation.experts_check import ExpertsChecks
+from pacha.annotation.matched_tracks import MatchedTracks
 from pacha.annotation.merges import OptionMove, arrived_moves
+from pacha.annotation.ports import ModelReads
 from pacha.annotation.reopenings import Reopenings
 from pacha.annotation.sequence_fields import read_sequence_field
 from pacha.annotation.shown_records import lock_work_answer
@@ -1264,19 +1268,22 @@ class FieldJudge:
         own: OwnFile,
         touched: TouchedFields,
         experts: ExpertsInForce | None = None,
+        models: ModelReads | None = None,
     ) -> None:
-        """Keep the handler, the module's file, the reader of the touched fields and the experts.
+        """Keep the handler, the module's file, the reader of the touched fields and the views.
 
         Args:
             inner: The handler that derives the record's own rows.
             own: The module's own file.
             touched: Names the fields of a sequence that the record changed.
             experts: Reads the experts on hand at an instant, or None where none is wired.
+            models: Reads the detectors' thresholds, or None where no reader is wired.
         """
         self._inner = inner
         self._connection = own.connection
         self._touched = touched
         self._experts = experts
+        self._models = models
 
     @classmethod
     def over(
@@ -1286,6 +1293,7 @@ class FieldJudge:
         own: OwnFile,
         *,
         experts: ExpertsInForce | None = None,
+        models: ModelReads | None = None,
     ) -> "FieldJudge":
         """Make the handler over the module's file, then compose it with the rule.
 
@@ -1297,11 +1305,12 @@ class FieldJudge:
             touched: Names the fields of a sequence that the record changed.
             own: The module's own file.
             experts: Reads the experts on hand at an instant, or None where none is wired.
+            models: Reads the detectors' thresholds, or None where no reader is wired.
 
         Returns:
             The composed handler.
         """
-        return cls(factory(own), own, touched, experts)
+        return cls(factory(own), own, touched, experts, models)
 
     @property
     def reaction(self) -> str:
@@ -1310,6 +1319,7 @@ class FieldJudge:
         reading = "" if self._experts is None else f" with {_qualified(type(self._experts))}"
         return (
             f"{reaction_name(self._inner)} judged by {kind.__module__}.{kind.__qualname__}"
+            f" matching by {_qualified(MatchedTracks)}"
             f" queued by {_qualified(ReviewQueue)}"
             f" corrected by {_qualified(CorrectionQueue)}"
             f" freeing by {_qualified(CompleteSequences)}"
@@ -1329,26 +1339,32 @@ class FieldJudge:
         # The author's open escalations are read before the record takes a field (UC-19 E7.1).
         emptied = EmptiedAssignments(self._connection, self._experts)
         hers = emptied.escalations_with_work(record.author, arrival)
+        matched = MatchedTracks(self._connection, self._models)
+        sequences = matched.sequences_of(record)
         self._inner.handle(record, arrival)
+        # The answers of two tracks of one animal meet on one field before the rule reads them
+        # (UC-37 main.1, UC-09 main.2, D-366).
+        animals = matched.work_out(record, sequences, arrival)
         states = FieldStates(self._connection, self._experts)
-        queue = ReviewQueue(self._connection)
-        judged: list[FieldOfASequenceId] = []
-        touched = self._touched_with_dependents(states, record, arrival)
+        touched = _with_dependents(
+            states,
+            [
+                *self._touched(self._connection, record, arrival),
+                *matched.fields_of(animals, arrival),
+            ],
+        )
         # Who had work left is read before the states change, since only a record that takes the
         # last of it completes an assignment (UC-16 V6 and V14). The author's own act on a field
         # took it when the record's rows were written, so the judgement alone ends these waits.
         working = emptied.with_work_left(touched, arrival)
+        # The states are read before the match moves the answers of a Final field to a field that
+        # may stay Open, whose authors are then told (D-943).
         reopenings = Reopenings(self._connection, self._experts)
         were_final = reopenings.final_among(touched)
-        for field in touched:
-            judgement = states.derive(field, arrival)
-            if judgement is not None:
-                queue.keep(field, judgement)
-                judged.append(field)
-        CorrectionQueue(self._connection, self._experts, states.judged_before).keep(judged, arrival)
-        # A field's change may make its sequence Final or take it out of Final, so the draw of
-        # each sequence runs once its fields are judged (D-1085).
-        queue.draw_sequences_of(judged)
+        matched.keep(animals, arrival)
+        # The match may have made the species of an animal just now. The fields that depend on it
+        # are then judged after it, as every other dependent field is (D-865).
+        judged = self._judge(states, _with_dependents(states, touched), arrival)
         # A sequence whose asked fields are all Final is complete, and its open batch frees it,
         # once the record that changed the fields has arrived (D-904, D-370).
         CompleteSequences(self._connection).judge_fields(judged, arrival)
@@ -1364,16 +1380,37 @@ class FieldJudge:
                 sequences_of(self._connection, judged), arrival
             )
 
-    def _touched_with_dependents(
-        self, states: FieldStates, record: Record, arrival: ArrivalKey | None
+    def _judge(
+        self,
+        states: FieldStates,
+        touched: Iterable[FieldOfASequenceId],
+        arrival: ArrivalKey | None,
     ) -> list[FieldOfASequenceId]:
-        # A species that changes moves the fields that depend on it, so they are judged after every
-        # field that the record touched, the species among them (D-865).
-        touched = list(dict.fromkeys(self._touched(self._connection, record, arrival)))
-        dependents = dict.fromkeys(
-            dependent for field in touched for dependent in states.dependents_of(field)
-        )
-        return [*(field for field in touched if field not in dependents), *dependents]
+        """Derive the state and the queue entries of each field, and give the fields judged."""
+        queue = ReviewQueue(self._connection)
+        judged: list[FieldOfASequenceId] = []
+        for field in touched:
+            judgement = states.derive(field, arrival)
+            if judgement is not None:
+                queue.keep(field, judgement)
+                judged.append(field)
+        CorrectionQueue(self._connection, self._experts, states.judged_before).keep(judged, arrival)
+        # A field's change may make its sequence Final or take it out of Final, so the draw of
+        # each sequence runs once its fields are judged (D-1085).
+        queue.draw_sequences_of(judged)
+        return judged
+
+
+def _with_dependents(
+    states: FieldStates, touched: Iterable[FieldOfASequenceId]
+) -> list[FieldOfASequenceId]:
+    # A species that changes moves the fields that depend on it, so they are judged after every
+    # field that the record touched, the species among them (D-865).
+    fields = list(dict.fromkeys(touched))
+    dependents = dict.fromkeys(
+        dependent for field in fields for dependent in states.dependents_of(field)
+    )
+    return [*(field for field in fields if field not in dependents), *dependents]
 
 
 class ExpertsLeft:

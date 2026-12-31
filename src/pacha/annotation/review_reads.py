@@ -17,8 +17,9 @@ from pacha.annotation.answering import returned_during
 from pacha.annotation.arrived_state import ARRIVED_STATE, HELD_BY_ARRIVED_RECORDS
 from pacha.annotation.consensus.named_species import NAMES_ANOTHER_SPECIES
 from pacha.annotation.doubt_reads import ENTRY_WAITS_FOR_AN_EXPERT
-from pacha.annotation.escalation_records import held_fields
+from pacha.annotation.escalation_records import escalated_fields, held_fields
 from pacha.annotation.reviewing import AnswerRow, FieldFacts, HeldRow, MessageRow, ProposalRow
+from pacha.annotation.sequence_fields import joined_no_other
 from pacha.annotation.shown_boxes import HiddenBoxes
 from pacha.shared_kernel import dtos
 from pacha.shared_kernel.enumerations import (
@@ -107,6 +108,7 @@ _REVIEW_ROWS: Final = (
     f" JOIN held_field h ON h.review_batch = b.batch AND {_HELD}"
     " JOIN field_of_a_sequence held ON held.id = h.field_of_a_sequence"
     " JOIN field_of_a_sequence s ON s.sequence = held.sequence AND s.field = held.field"
+    f" AND {joined_no_other('s')}"
     " WHERE a.holder = :member AND a.kind = :kind"
     f" AND CASE WHEN :arrived_only = 1 THEN {ARRIVED_STATE} ELSE a.state END IN (:issued, :worked)"
     " AND json_extract(b.covered_sequences, '$.arrival') IS NOT NULL"
@@ -445,12 +447,8 @@ class ReviewReads:
         ).fetchone()
         if batch is not None:
             return BatchId(uuid.UUID(str(batch[0]))), None
-        # An aggregate over no row still gives one row, whose value is NULL.
-        ((field,),) = self._connection.execute(
-            "SELECT MIN(field_of_a_sequence) FROM escalation_escalated_fields WHERE escalation = ?",
-            (str(assignment),),
-        ).fetchall()
-        return None, None if field is None else FieldOfASequenceId(uuid.UUID(str(field)))
+        first = min(escalated_fields(self._connection, str(assignment)), default=None)
+        return None, None if first is None else FieldOfASequenceId(uuid.UUID(first))
 
     def review_assignments(
         self, holder: PersonId
@@ -585,7 +583,8 @@ class ReviewReads:
             The fields she answered, then the fields she escalated out of the batch.
         """
         rows = self._connection.execute(
-            "SELECT s.id, EXISTS (SELECT 1 FROM answer x JOIN observation xo ON xo.id = x.id"
+            "SELECT s.id,"  # noqa: S608  # nosec B608  # Fixed text, no value.
+            " EXISTS (SELECT 1 FROM answer x JOIN observation xo ON xo.id = x.id"
             "  WHERE xo.field_of_a_sequence = s.id AND x.classified_by = :member"
             "  AND x.id NOT IN (SELECT answer FROM discard_discarded_answers)),"
             " EXISTS (SELECT 1 FROM escalation_escalated_fields ef"
@@ -595,6 +594,7 @@ class ReviewReads:
             " FROM batch_assignment b JOIN held_field h ON h.review_batch = b.batch"
             " JOIN field_of_a_sequence held ON held.id = h.field_of_a_sequence"
             " JOIN field_of_a_sequence s ON s.sequence = held.sequence AND s.field = held.field"
+            f" AND {joined_no_other('s')}"
             " WHERE b.id = :assignment GROUP BY s.id",
             {"member": str(member), "assignment": str(assignment)},
         ).fetchall()

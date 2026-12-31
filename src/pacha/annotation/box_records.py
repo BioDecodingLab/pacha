@@ -45,6 +45,7 @@ from pacha.annotation.restricted_answers import (
     refuse_restricted_answers,
 )
 from pacha.annotation.sequence_fields import (
+    insert_field_row,
     let_answer_bring_refused_field,
     read_sequence_field,
 )
@@ -54,7 +55,6 @@ from pacha.shared_kernel.enumerations import (
     AssignmentState,
     BatchState,
     BoxKind,
-    FieldState,
     TrackKind,
     TrackOrigin,
 )
@@ -170,13 +170,12 @@ class TrackHandler:
         self._connection = own.connection
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
-        """Keep the track's row once; a second handing changes nothing.
+        """Keep the track's row once, and its arrival, which orders the tracks of one animal.
 
         Args:
             record: The track's record.
             arrival: The record's arrival key, or None while the record waits.
         """
-        del arrival  # The track's row holds nothing that its arrival changes.
         body = _keys(_TrackBody, record)
         if body is None:
             return
@@ -191,6 +190,13 @@ class TrackHandler:
                 to_column(body.sequence),
             ),
         )
+        if arrival is not None:
+            # Of two drawn tracks of one animal, the one whose record arrived first stays
+            # (pacha.annotation.consensus.matching).
+            self._connection.execute(
+                "UPDATE track SET arrived_at = ? WHERE id = ?",
+                (to_column(arrival.stamp), str(record.identifier)),
+            )
 
 
 class FieldOfASequenceHandler:
@@ -226,20 +232,12 @@ class FieldOfASequenceHandler:
         if body is None:
             return
         field = str(body.identifier)
-        self._connection.execute(
-            "INSERT OR IGNORE INTO field_of_a_sequence (id, state, final_kind, final_number,"
-            " lead, answers_still_needed, needs_another_expert, final_under_waiver,"
-            " names_sensitive_species, disputed_blank, refused, sequence, shown_by, field, track)"
-            " VALUES (?, ?, NULL, NULL, 0.0, 0, 0, 0, 0, 0, 0, ?, ?, ?, ?)",
-            (
-                field,
-                FieldState.UNANNOTATED.value,
-                to_column(body.sequence),
-                # A coordinator may have shown the field before its own record arrived (D-1091).
-                shown_by_text(self._connection, body.identifier),
-                to_column(body.field),
-                None if body.track is None else to_column(body.track),
-            ),
+        insert_field_row(
+            self._connection,
+            body.identifier,
+            (body.sequence, body.field, body.track),
+            # A coordinator may have shown the field before its own record arrived (D-1091).
+            shown_by_text(self._connection, body.identifier),
         )
         # Answers may arrive before the row of their field. The restriction judges them here,
         # before a refused field takes their arrival and before an escalation settles (UC-02
@@ -260,7 +258,8 @@ class FieldOfASequenceHandler:
             # mark tells record_sequence_answers that the next answer still has to create the
             # field.
             self._connection.execute(
-                "UPDATE field_of_a_sequence SET refused = 1 WHERE id = ?", (str(field),)
+                "UPDATE field_of_a_sequence SET refused = 1, made_here = NULL WHERE id = ?",
+                (str(field),),
             )
             let_answer_bring_refused_field(self._connection, field)
             return
@@ -268,10 +267,20 @@ class FieldOfASequenceHandler:
         # and the experts' check must come out alike on every computer, so they read a field only
         # from its arrival (UC-47 V6, D-1085). The bus hands the records in arrival order and
         # replays them all when one lands late, so of two records of one field the first handled
-        # is the earlier, and its stamp stays (D-1091).
+        # is the earlier, and its stamp stays (D-1091). An arrival that a match lent the field
+        # yields to its own, so the field keeps one when the tracks part
+        # (pacha.annotation.matched_tracks).
         self._connection.execute(
-            "UPDATE field_of_a_sequence SET arrived_at = ? WHERE id = ? AND arrived_at IS NULL",
+            "UPDATE field_of_a_sequence SET arrived_at = ?, arrived_by_match = NULL"
+            " WHERE id = ? AND (arrived_at IS NULL OR arrived_by_match = 1)",
             (to_column(arrival.stamp), str(field)),
+        )
+        # A match may have made the row before this record arrived, on every computer or only on
+        # the one where an answer waits. Its marks go now, also when an answer gave the row its
+        # arrival, so every computer keeps the same row (D-694).
+        self._connection.execute(
+            "UPDATE field_of_a_sequence SET refused = 0, made_here = NULL WHERE id = ?",
+            (str(field),),
         )
 
 
@@ -304,7 +313,9 @@ class BoundingBoxHandler:
         superseded = None if record.superseded_record is None else str(record.superseded_record)
         connection.execute(
             "INSERT OR REPLACE INTO bounding_box (id, box, kind, score, instant, medium,"
-            " observation, track) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            " observation, track, arrived_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,"
+            # The bus may hand a record again, and the box keeps its first arrival (C52 of D-1079).
+            " (SELECT arrived_at FROM bounding_box WHERE id = ?1))",
             (
                 version,
                 json.dumps(list(body.box)),
@@ -331,6 +342,10 @@ class BoundingBoxHandler:
         # same rows, and the move's own verdict decides which version stays.
         connection.execute("DELETE FROM removal_record WHERE id = ?", (version,))
         if self._box_counts(record, body.assignment, arrival):
+            connection.execute(
+                "UPDATE bounding_box SET arrived_at = ? WHERE id = ? AND arrived_at IS NULL",
+                (to_column(arrival.stamp), version),
+            )
             if superseded is not None:
                 connection.execute("DELETE FROM bounding_box WHERE id = ?", (superseded,))
             return

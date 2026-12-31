@@ -1060,6 +1060,30 @@ counts reaches the figures of a deployment too.
 """
 
 
+def field_of_the_animal(field: str) -> str:
+    """Write the SQL expression that gives the field on which another field's rows count.
+
+    Two tracks that a match made one animal count on one of them, and the answers of the animal lie
+    on the fields of that track (UC-37 main.1, D-1114). Annotation joins the expression, and so does
+    ``AssignmentView`` when it names the fields of an escalation.
+
+    Args:
+        field: The column of the statement that names the other field.
+
+    Returns:
+        The expression, which takes no parameter. It gives the same field when its track joined no
+        other, or when the field has no row yet.
+    """
+    return (
+        "COALESCE((SELECT stays.id"  # noqa: S608  # nosec B608  # The name of a column.
+        " FROM field_of_a_sequence joined"
+        " JOIN removal_record r ON r.removed = joined.track"
+        " JOIN field_of_a_sequence stays"
+        "  ON stays.track = r.counts_on AND stays.field = joined.field"
+        f" WHERE joined.id = {field}), {field})"
+    )
+
+
 _ANSWERS_IN_FORCE: Final = (
     "SELECT COUNT(*) FROM field_of_a_sequence f"  # noqa: S608  # nosec B608  # Joins a constant only.
     " JOIN observation o ON o.field_of_a_sequence = f.id JOIN answer a ON a.id = o.id"
@@ -1198,6 +1222,35 @@ _ESCALATING_EXPERT: Final = (
     " SELECT origin.assigned_by FROM line JOIN escalation x ON x.id = line.id"
     " JOIN assignment origin ON origin.id = x.id"
     " WHERE NOT EXISTS (SELECT 1 FROM assignment_closing c WHERE c.id = x.id))"
+)
+
+
+def _listed_once_for_each_animal(fields: str) -> str:
+    """Write the SQL expression that lists some fields as JSON, one field for each animal.
+
+    An escalation may name the fields of two tracks that a match made one animal, before the match
+    or after it. The Desktop shell writes one notice for each field listed, and a person is told
+    once of an animal (UC-19 E5.1, E10.1, UC-37).
+
+    Args:
+        fields: The SELECT that gives the fields, in a column named ``field``.
+
+    Returns:
+        The expression, whose list has the order of the identifiers.
+    """
+    return (
+        "(SELECT json_group_array(field ORDER BY field) FROM"  # noqa: S608  # nosec B608  # Joins constants only.
+        f" (SELECT DISTINCT {field_of_the_animal('listed.field')} AS field"
+        f" FROM ({fields}) listed))"
+    )
+
+
+_FIELDS_LEFT_OF_THE_CLOSING: Final = _listed_once_for_each_animal(
+    "SELECT value AS field FROM json_each(c.fields_left)"
+)
+_FIELDS_OF_THE_REPLACEMENT: Final = _listed_once_for_each_animal(
+    "SELECT field_of_a_sequence AS field FROM escalation_escalated_fields"
+    " WHERE escalation = r.replacement"
 )
 
 
@@ -1440,8 +1493,9 @@ class AssignmentView(ReadOnlyView):
     def closed_by(self, record: RecordId) -> ClosedAssignment | None:
         """Give the assignment that a cancellation, a reassignment or a hand-back closed.
 
-        A closing that lost to an earlier one has no row (UC-05 E2.1), so the answer never
-        changes.
+        A closing that lost to an earlier one has no row (UC-05 E2.1), so the assignment and its
+        people never change. Each list names an animal once, by the field on which its answers
+        count now, so a later match of two tracks may change the lists (UC-37).
 
         Args:
             record: The closing's record.
@@ -1451,9 +1505,8 @@ class AssignmentView(ReadOnlyView):
         """
         rows = self._owner_file.rows(
             f"SELECT {_ESCALATING_EXPERT},"  # noqa: S608  # nosec B608  # Joins a constant only.
-            " a.id, a.holder, c.fields_left, r.replacement, n.holder,"
-            " (SELECT json_group_array(f.field_of_a_sequence ORDER BY f.field_of_a_sequence)"
-            "  FROM escalation_escalated_fields f WHERE f.escalation = r.replacement)"
+            f" a.id, a.holder, {_FIELDS_LEFT_OF_THE_CLOSING}, r.replacement, n.holder,"
+            f" {_FIELDS_OF_THE_REPLACEMENT}"
             " FROM assignment_closing c JOIN assignment a ON a.id = c.assignment"
             " LEFT JOIN reassignment r ON r.id = c.id"
             " LEFT JOIN assignment n ON n.id = r.replacement WHERE c.id = ?",

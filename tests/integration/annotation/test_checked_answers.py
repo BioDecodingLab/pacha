@@ -174,7 +174,8 @@ class _Checks:
         """Record that the field reached the experts by escalation."""
         with self.rules.world.own.transaction() as connection:
             connection.execute(
-                "INSERT INTO escalation_escalated_fields VALUES (?, ?)",
+                "INSERT INTO escalation_escalated_fields (escalation, field_of_a_sequence)"
+                " VALUES (?, ?)",
                 (str(uuid.uuid4()), str(field)),
             )
 

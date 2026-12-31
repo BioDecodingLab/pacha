@@ -97,7 +97,7 @@ from pacha.shared_kernel.services import (
     TrustedClock,
     TypeFolderRule,
 )
-from pacha.shared_kernel.views import OwnerFile, PeopleView, StoreRoomView
+from pacha.shared_kernel.views import ModelsView, OwnerFile, PeopleView, StoreRoomView
 from pacha.synchronisation.adapters import ADAPTERS as SYNCHRONISATION_ADAPTERS
 from pacha.synchronisation.adapters.clock import MonotonicStopwatch
 from pacha.synchronisation.adapters.notaries import PACHA_NOTARIES, NotaryList, Rfc3161StampChecker
@@ -169,10 +169,10 @@ WIRING: Final[Mapping[Module, ModuleWiring]] = MappingProxyType(
             synchronisation_wiring,
             SYNCHRONISATION_ADAPTERS,
         ),
+        Module.MODELS: ModuleWiring(open_models_file, ModelsSubscriber, models_wiring),
         Module.ANNOTATION: ModuleWiring(
             open_annotation_file, AnnotationSubscriber, annotation_wiring, ANNOTATION_ADAPTERS
         ),
-        Module.MODELS: ModuleWiring(open_models_file, ModelsSubscriber, models_wiring),
         Module.FIELD_REGISTER: ModuleWiring(
             open_field_register_file,
             FieldRegisterSubscriber,
@@ -193,11 +193,17 @@ WIRING: Final[Mapping[Module, ModuleWiring]] = MappingProxyType(
 The bus subscribes the modules in this order, and the Desktop shell last. Its catch-up brings each
 subscriber up to the last arrived record before it starts the next, so Synchronisation and
 membership comes first: its subscriber writes the grants that Annotation's consensus rule reads
-(D-947). ``_subscribe`` gives the shell its place and the reason.
+(D-947). Models and datasets comes before Annotation: its subscriber writes each detector's
+threshold, which tells the detector's boxes that a person saw when she answered (UC-26 V3). In the
+other order, a computer that received a threshold and her answer in one exchange would match her
+box under the old threshold, and one that received them in two exchanges under the new one (D-694).
+``_subscribe`` gives the shell its place and the reason.
 """
 
 
-def _subscribers(people: PeopleView) -> dict[Module, Callable[[Any], HoldsSubscriber]]:
+def _subscribers(
+    people: PeopleView, models: ModelsView
+) -> dict[Module, Callable[[Any], HoldsSubscriber]]:
     """Give the maker of every subscriber but the Desktop shell's, in the order of ``WIRING``.
 
     Annotation's consensus rule reads the experts on hand when each answer arrived, and its
@@ -206,10 +212,12 @@ def _subscribers(people: PeopleView) -> dict[Module, Callable[[Any], HoldsSubscr
     rejection or a lift arrived. Models and datasets' handler of answers reads them when a
     blanking arrived, and the Field register's handler of surveys when a survey's record arrived
     (D-606). Only the start holds the people view that they read, so the three makers take
-    it (D-273, D-947, UC-37 P1, UC-11 V5, UC-43 E8).
+    it (D-273, D-947, UC-37 P1, UC-11 V5, UC-43 E8). Annotation's rule also reads which of a
+    detector's boxes a person saw, which its threshold decides (UC-26 V3, UC-37).
 
     Args:
         people: The read-only view of Synchronisation and membership's people.
+        models: The read-only view of Models and datasets.
 
     Returns:
         One maker per module of ``WIRING`` but the shell, whose maker ``_subscribe`` takes.
@@ -220,7 +228,7 @@ def _subscribers(people: PeopleView) -> dict[Module, Callable[[Any], HoldsSubscr
         if module is not Module.DESKTOP_SHELL
     }
     return makers | {
-        Module.ANNOTATION: AnnotationSubscriber.reading_people(people),
+        Module.ANNOTATION: AnnotationSubscriber.reading_people(people, models),
         Module.MODELS: ModelsSubscriber.reading_people(people),
         Module.FIELD_REGISTER: FieldRegisterSubscriber.reading_people(people),
     }
@@ -451,6 +459,7 @@ def _subscribe(
     bus: RecordBus,
     files: Mapping[Module, OwnFile],
     people: PeopleView,
+    models: ModelsView,
     shell: Callable[[OwnFile], HoldsSubscriber],
 ) -> None:
     """Subscribe every module to the records, each over its own file, and the Desktop shell last.
@@ -465,10 +474,11 @@ def _subscribe(
         bus: The bus, which has no subscriber yet.
         files: Each module's own file, open for writing.
         people: The read-only view of Synchronisation and membership's people.
+        models: The read-only view of Models and datasets.
         shell: The maker of the shell's subscriber, which asks the other modules' views
             (pacha.local_api.desktop_shell_parts).
     """
-    for module, subscriber in _subscribers(people).items():
+    for module, subscriber in _subscribers(people, models).items():
         bus.subscribe(subscriber(files[module]).subscriber)
     bus.subscribe(shell(files[Module.DESKTOP_SHELL]).subscriber)
 
@@ -645,7 +655,11 @@ class Core:  # pylint: disable=too-many-instance-attributes  # One per part that
             # The audience of the shell's notices reads Annotation's file through a connection of
             # its own, which closes before Annotation closes the file.
             _subscribe(
-                bus, files, people, closing.enter_context(shell_subscriber(folder, people, outbox))
+                bus,
+                files,
+                people,
+                ModelsView(OwnerFile.of(folder, Module.MODELS)),
+                closing.enter_context(shell_subscriber(folder, people, outbox)),
             )
             # Every module lists its long work through the shell's file, which only the shell's
             # code writes, so every file opens before the first service is made (D-1057, D-1059).

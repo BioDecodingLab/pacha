@@ -412,6 +412,72 @@ def test_a_review_batch_opens_her_work_on_every_animal_of_a_field_it_holds(
     assert reviewing.fields == {another_animal: kept[another_animal]}
 
 
+def _two_tracks_of_one_animal(
+    files: ModuleFiles, sequence: SequenceId
+) -> tuple[FieldOfASequenceId, FieldOfASequenceId]:
+    """Arrange the species of a track that stays and of the track that joined it (UC-37)."""
+    stays, joined = TrackId(uuid.uuid4()), TrackId(uuid.uuid4())
+    rows = [{"sequence": sequence, "field": _SPECIES, "track": each} for each in (stays, joined)]
+    named = files.arrange(Module.ANNOTATION, "field_of_a_sequence", *rows)
+    files.arrange(Module.ANNOTATION, "removal_record", {"removed": joined, "counts_on": stays})
+    on_the_animal, on_the_joined = (FieldOfASequenceId(uuid.UUID(each)) for each in named)
+    return on_the_animal, on_the_joined
+
+
+def _holding_two_fields(
+    files: ModuleFiles, through: str, first: FieldOfASequenceId, second: FieldOfASequenceId
+) -> AssignmentId:
+    """Arrange a review batch or an escalation of Alma that holds two fields."""
+    if through == "an escalation":
+        escalation = _escalation(files, _ALMA, first)
+        link = {"escalation": escalation, "field_of_a_sequence": second}
+        files.arrange(Module.ANNOTATION, "escalation_escalated_fields", link)
+        return escalation
+    batch = _batch()
+    for field in (first, second):
+        holding = {"review_batch": batch, "field_of_a_sequence": field, "held": True}
+        files.arrange(Module.ANNOTATION, "held_field", holding)
+    return _review(files, _ALMA, batch)
+
+
+@pytest.mark.parametrize("last", ["the animal's track", "the joined track"])
+@pytest.mark.parametrize("through", ["a review batch", "an escalation"])
+def test_work_on_two_tracks_of_one_animal_opens_once_as_she_left_it_last(
+    module_files: ModuleFiles, work: LocalWorkTables, through: str, last: str
+) -> None:
+    animal, joined = _two_tracks_of_one_animal(module_files, _sequence())
+    another = _field_of(module_files, _sequence())
+    reviewing = _holding_two_fields(module_files, through, animal, another)
+    first, second = (joined, animal) if last == "the animal's track" else (animal, joined)
+    work.keep_open_work(_ALMA, first, _work(), assignment=reviewing, changed_at=_NOON)
+    between = _keep_work_on(work, _ALMA, another)[another]
+    kept = _work(chosen="Leopardus wiedii")
+    work.keep_work(_ALMA, second, kept)
+
+    opened = work.open_work(reviewing)
+
+    # As on one track, the later work replaces the earlier and moves to the end, and a field set
+    # aside is not left open (UC-16 E3, V5.2).
+    assert opened.fields == {animal: kept, another: between}
+    assert (opened.open_field, opened.set_aside_fields) == (None, (another, animal))
+
+
+def test_an_answer_on_the_animal_drops_her_work_on_every_track_of_it_and_no_other_work(
+    module_files: ModuleFiles, work: LocalWorkTables
+) -> None:
+    sequence = _sequence()
+    animal, joined = _two_tracks_of_one_animal(module_files, sequence)
+    another = _field_of(module_files, sequence)
+    _keep_work_on(work, _ALMA, animal, joined, another)
+    _keep_work_on(work, _BRUNA, joined)
+
+    work.drop_work(_ALMA, animal)
+
+    with closing(open_file(module_files.path(Module.ANNOTATION))) as reader:
+        left = reader.execute("SELECT member, field_of_a_sequence FROM unsaved_field_work")
+        assert set(left) == {(str(_ALMA), str(another)), (str(_BRUNA), str(joined))}
+
+
 def test_field_work_opens_in_the_order_she_set_it_aside_and_a_field_kept_again_moves_to_the_end(
     module_files: ModuleFiles, work: LocalWorkTables
 ) -> None:

@@ -42,6 +42,12 @@ from typing import Final
 from pydantic import AwareDatetime, BaseModel, ConfigDict, JsonValue, ValidationError
 
 from pacha.annotation.domain import ESCALATION_KEY, Escalation, GiveBack
+from pacha.annotation.sequence_fields import (
+    count_rows_elsewhere,
+    field_counted_on,
+    fields_counted_on,
+    on_no_joined_track,
+)
 from pacha.shared_kernel.enumerations import AssignmentKind, AssignmentState
 from pacha.shared_kernel.files import OwnFile, to_column
 from pacha.shared_kernel.identifiers import AssignmentId, FieldOfASequenceId, PersonId
@@ -95,6 +101,28 @@ def _read_give_back(record: Record) -> _GiveBackBody | None:
         return None
 
 
+# The fields that an escalation holds, one for each animal. An escalation may name the fields of two
+# tracks that a match made one animal, and the row left on the joined track's field holds nothing.
+_ESCALATED: Final = (
+    "SELECT field_of_a_sequence"  # noqa: S608  # nosec B608  # Fixed text, no value.
+    " FROM escalation_escalated_fields WHERE escalation = ?"
+    f" AND {on_no_joined_track('field_of_a_sequence')}"
+)
+
+
+def escalated_fields(connection: sqlite3.Connection, escalation: str) -> frozenset[str]:
+    """Give the fields of an escalation, whether or not its holder dealt with them.
+
+    Args:
+        connection: The connection to Annotation's own file.
+        escalation: The escalation's identifier.
+
+    Returns:
+        One field for each animal, on which the animal's answers lie.
+    """
+    return frozenset(str(field) for (field,) in connection.execute(_ESCALATED, (escalation,)))
+
+
 def held_fields(
     connection: sqlite3.Connection,
     *,
@@ -126,7 +154,8 @@ def held_fields(
         escalation.
     """
     rows = connection.execute(
-        "SELECT ef.escalation, ef.field_of_a_sequence, a.holder, a.state"
+        "SELECT ef.escalation,"  # noqa: S608  # nosec B608  # Fixed text, no value.
+        " ef.field_of_a_sequence, a.holder, a.state"
         " FROM escalation_escalated_fields ef JOIN assignment a ON a.id = ef.escalation"
         " WHERE (? IS NULL OR ef.escalation = ?) AND (? IS NULL OR ef.field_of_a_sequence = ?)"
         " AND NOT EXISTS (SELECT 1 FROM escalation_escalated_fields nf"
@@ -135,7 +164,8 @@ def held_fields(
         " AND n.issued_at > a.issued_at AND (? = 0 OR ne.arrived = 1)"
         " AND NOT EXISTS (SELECT 1 FROM reassignment r WHERE r.id = n.id))"
         " AND NOT EXISTS (SELECT 1 FROM give_back g"
-        " WHERE g.escalation = ef.escalation AND g.field = ef.field_of_a_sequence)",
+        " WHERE g.escalation = ef.escalation AND g.field = ef.field_of_a_sequence)"
+        f" AND {on_no_joined_track('ef.field_of_a_sequence')}",
         (escalation, escalation, field, field, int(arrived_only)),
     ).fetchall()
     return [(str(each[0]), str(each[1]), str(each[2]), str(each[3])) for each in rows]
@@ -235,14 +265,10 @@ def fields_handed_on(connection: sqlite3.Connection, escalation: str) -> frozens
         escalation: The escalation's identifier.
 
     Returns:
-        The fields that its rows name and that no longer count as held.
+        The fields of the escalation that no longer count as held.
     """
-    named = connection.execute(
-        "SELECT field_of_a_sequence FROM escalation_escalated_fields WHERE escalation = ?",
-        (escalation,),
-    ).fetchall()
     held = {each[1] for each in held_fields(connection, escalation=escalation)}
-    return frozenset(str(each[0]) for each in named) - held
+    return escalated_fields(connection, escalation) - held
 
 
 class EscalationHandler:
@@ -280,16 +306,13 @@ class EscalationHandler:
         # Escalation holds (C9 of D-1066), so a body without a field changes no row.
         if body is None or not body.escalated_fields:
             return
-        self._write(identifier, body)
+        fields = self._write(identifier, body)
         if arrival is None:
             # The author holds nothing she handed on, and the states of the escalations stay as
             # the arrived records give them, which no other computer can tell apart (C52 of D-1079).
             return
         self._arrive(identifier)
-        self._settle_those_of(
-            str(to_column(body.assigned_by)),
-            (str(to_column(each)) for each in body.escalated_fields),
-        )
+        self._settle_those_of(str(to_column(body.assigned_by)), fields)
 
     def issue_replacement(self, record: Record) -> None:
         """Keep the rows of the escalation that a counted reassignment issues (UC-19 E10.1).
@@ -308,7 +331,8 @@ class EscalationHandler:
         self._write(identifier, body)
         self._arrive(identifier)
 
-    def _write(self, identifier: str, body: _EscalationBody) -> None:
+    def _write(self, identifier: str, body: _EscalationBody) -> list[str]:
+        """Write the escalation's rows, and give the fields on which it counts."""
         self._connection.execute(
             "INSERT OR IGNORE INTO assignment (id, issued_at, opened_at, time_limit, kind,"
             " last_answer_at, completed_at, state, holder, assigned_by)"
@@ -326,11 +350,22 @@ class EscalationHandler:
         self._connection.execute(
             "INSERT OR IGNORE INTO escalation (id, arrived) VALUES (?, 0)", (identifier,)
         )
+        # A row that already counts on an animal's field names its own field there, and a second
+        # handing leaves it (C52 of D-1079).
         self._connection.executemany(
             "INSERT OR IGNORE INTO escalation_escalated_fields (escalation, field_of_a_sequence)"
-            " VALUES (?, ?)",
+            " SELECT ?1, ?2 WHERE NOT EXISTS (SELECT 1 FROM escalation_escalated_fields"
+            "  WHERE escalation = ?1 AND named_field = ?2)",
             [(identifier, to_column(field)) for field in body.escalated_fields],
         )
+        # The escalation holds the animal's field, whichever of its tracks the expert's screen
+        # named, so the specialist finds the doubt where its answers lie (UC-19 main.2, UC-37). The
+        # rows move as a later match would move them, so the author's computer, which wrote them
+        # before the match, keeps the same ones (D-694).
+        counted_on = fields_counted_on(self._connection, body.escalated_fields)
+        for named, animals in counted_on.items():
+            count_rows_elsewhere(self._connection, named, animals)
+        return [str(counted_on.get(field, field)) for field in body.escalated_fields]
 
     def _arrive(self, identifier: str) -> None:
         # An escalation of hers that arrived after this one finds the fields already taken, so
@@ -370,6 +405,28 @@ class EscalationHandler:
         settle_escalation(self._connection, escalation)
 
 
+def gave_back_every_field(connection: sqlite3.Connection, escalation: str) -> bool:
+    """Tell whether the holder of an escalation gave back each field that it holds (UC-19 E8.2).
+
+    Args:
+        connection: The connection to Annotation's own file, inside the subscriber's transaction.
+        escalation: The escalation's identifier.
+
+    Returns:
+        True when no field is left that she did not give back. An assignment that holds no
+        escalated field, such as a review batch, gives False.
+    """
+    # She may have given back the fields of two tracks before a match made them one animal, so the
+    # comparison takes each field once.
+    given_back = frozenset(
+        str(field)
+        for (field,) in connection.execute(
+            "SELECT field FROM give_back WHERE escalation = ?", (escalation,)
+        )
+    )
+    return bool(given_back) and given_back == escalated_fields(connection, escalation)
+
+
 def settle_escalation(connection: sqlite3.Connection, escalation: str) -> None:
     """Derive the state of an escalation from the fields that its holder still has to deal with.
 
@@ -402,12 +459,7 @@ def settle_escalation(connection: sqlite3.Connection, escalation: str) -> None:
         first_moment_left[str(field)] = min(
             first_moment_left.get(str(field), str(moment)), str(moment)
         )
-    (given_back, named) = connection.execute(
-        "SELECT (SELECT COUNT(*) FROM give_back WHERE escalation = ?),"
-        " (SELECT COUNT(*) FROM escalation_escalated_fields WHERE escalation = ?)",
-        (escalation, escalation),
-    ).fetchone()
-    handed_back = given_back == named
+    handed_back = gave_back_every_field(connection, escalation)
     closed_at = None if handed_back else max(first_moment_left.values(), default=None)
     connection.execute(
         "UPDATE assignment SET state = ?, completed_at = CASE"
@@ -456,7 +508,8 @@ class GiveBackHandler:
         body = _read_give_back(record)
         if body is None:
             return
-        escalation, field = str(to_column(body.escalation)), str(to_column(body.field))
+        counted_on, named_field = field_counted_on(self._connection, body.field)
+        escalation, field = str(to_column(body.escalation)), str(counted_on)
         holds = any(
             holder == str(to_column(record.author)) and state in _WORKING
             for _, _, holder, state in held_fields(
@@ -466,14 +519,16 @@ class GiveBackHandler:
         if not holds:
             return
         self._connection.execute(
-            "INSERT OR IGNORE INTO give_back (id, given_back_at, reason, escalation, field)"
-            " VALUES (?, ?, ?, ?, ?)",
+            "INSERT OR IGNORE INTO give_back"
+            " (id, given_back_at, reason, escalation, field, named_field)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
             (
                 str(record.identifier),
                 to_column(body.given_back_at),
                 body.reason,
                 escalation,
                 field,
+                to_column(named_field),
             ),
         )
         settle_escalation(self._connection, escalation)

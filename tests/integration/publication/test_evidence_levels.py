@@ -531,6 +531,35 @@ def test_the_third_level_adds_every_field_that_a_person_answered(reading: Readin
     }
 
 
+@pytest.mark.parametrize("level", [FINAL, EVERYONE, MODELS])
+def test_an_animal_that_counts_on_another_track_enters_the_package_once(
+    reading: Reading, level: EvidenceLevel
+) -> None:
+    with closing(open_file(reading.world.files.path(Module.ANNOTATION))) as connection:
+        ((genus_track,),) = connection.execute(
+            "SELECT id FROM track WHERE sequence = ?", (str(SEASON.genus),)
+        ).fetchall()
+    before = reading.package(level)
+
+    reading.world.files.arrange(
+        Module.ANNOTATION,
+        "removal_record",
+        {"id": uuid.uuid4(), "removed": uuid.UUID(genus_track), "counts_on": uuid.uuid4()},
+    )
+    after = reading.package(level)
+
+    # Annotation counts the track's answers on the track that stays, so its own fields give the
+    # package no observation (UC-37 main.1, UC-11). The other sequences keep theirs.
+    assert [row for row in before.observations if row.sequence == SEASON.genus]
+    assert after.observations == tuple(
+        row for row in before.observations if row.sequence != SEASON.genus
+    )
+    # The preview counts no field of the track either, as one that gave no value (UC-11 main.5).
+    below = before.left_out.sequences_below_level, after.left_out.sequences_below_level
+    # The models' level counts no field that waits for people.
+    assert below[1] == below[0] - (level is not MODELS)
+
+
 def test_the_models_level_gives_the_labels_of_automated_categories_as_a_machine_made_them(
     reading: Reading,
 ) -> None:

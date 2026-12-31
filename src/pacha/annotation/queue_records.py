@@ -18,6 +18,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
 
 from pacha.annotation.consensus.review_queue import mark_recorded_doubts
 from pacha.annotation.domain import PrioritisedSet, ReviewQueueEntry
+from pacha.annotation.sequence_fields import field_counted_on
 from pacha.shared_kernel.enumerations import ReviewReason
 from pacha.shared_kernel.files import OwnFile, to_column
 from pacha.shared_kernel.identifiers import (
@@ -101,22 +102,26 @@ class ReviewQueueEntryHandler:
         body = _read(_EntryBody, record)
         if arrival is None or body is None:
             return
+        # The doubt waits on the animal's field, also when the figure behind which she doubted
+        # still showed a track that joined another (UC-37).
+        counted_on, named_field = field_counted_on(self._connection, body.field_of_a_sequence)
         self._connection.execute(
             "INSERT OR IGNORE INTO review_queue_entry (id, reason, entered_queue_at, waiting,"
-            " raised_by, field_of_a_sequence, entered_queue_record, model_label)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            " raised_by, field_of_a_sequence, entered_queue_record, model_label, named_field)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 identifier,
                 ReviewReason.DOUBTED_IN_AN_ANALYSIS.value,
                 to_column(arrival.stamp),
                 body.model_label is None,
                 to_column(record.author),
-                to_column(body.field_of_a_sequence),
+                to_column(counted_on),
                 identifier,
                 None if body.model_label is None else str(body.model_label),
+                to_column(named_field),
             ),
         )
-        mark_recorded_doubts(self._connection, body.field_of_a_sequence)
+        mark_recorded_doubts(self._connection, counted_on)
 
 
 class PrioritisedSetHandler:

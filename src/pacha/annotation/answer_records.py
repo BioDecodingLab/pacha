@@ -40,8 +40,19 @@ from pacha.annotation.restricted_answers import (
     reaction_judging_restrictions,
     refuse_restricted_answers,
 )
-from pacha.annotation.sequence_fields import let_answer_bring_refused_field
-from pacha.annotation.shown_records import answer_is_not_blind, answers_are_closed, set_locks
+from pacha.annotation.sequence_fields import (
+    field_counted_on,
+    field_identifier,
+    insert_field_row,
+    let_answer_bring_refused_field,
+)
+from pacha.annotation.shown_records import (
+    LOCKING_WORK,
+    answer_is_not_blind,
+    answers_are_closed,
+    set_locks,
+    shown_by_text,
+)
 from pacha.shared_kernel.bus import RecordHandler, reaction_name
 from pacha.shared_kernel.coordinators import CoordinatorsInForce, blanking_counts
 from pacha.shared_kernel.enumerations import (
@@ -64,9 +75,11 @@ from pacha.shared_kernel.identifiers import (
     MediaId,
     MessageId,
     ModelId,
+    ObservationFieldId,
     ObservationId,
     PersonId,
     SequenceId,
+    TrackId,
 )
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey, Interval
@@ -146,6 +159,10 @@ class _AnswerBody(_Body):
     picked_views: tuple[MediaId, ...] = ()
     # An answer on an individual written before this key existed marks no flank (D-1093).
     view_flanks: tuple[_ViewFlankBody, ...] = ()
+    # The two parts that name the field beside the sequence; an answer on the whole sequence has no
+    # track.
+    field: ObservationFieldId | None = None
+    track: TrackId | None = None
 
 
 class _BlankingBody(_Body):
@@ -311,7 +328,14 @@ class AnswerHandler:
             self._apply_version(record, body, arrival)
             return
         answer = str(record.identifier)
-        self._write(answer, body, record.author)
+        self._bring_reviewed_field(body)
+        # An answer that names a track of an animal counts on the track that stays, so every rule
+        # below reads the field there: the restriction, her escalation and the shown answers
+        # (UC-37). An answer that arrives before the record of its field waits on the field that
+        # it names, and the match moves it once that record arrives.
+        counted_on, named_field = field_counted_on(self._connection, body.field_of_a_sequence)
+        body = body.model_copy(update={"field_of_a_sequence": counted_on})
+        self._write(answer, body, record.author, named_field)
         # A version of her own may have arrived before this record, and its mark and its opening
         # wait for it, as does a coordinator's blanking.
         self._settle_mark(answer)
@@ -381,6 +405,34 @@ class AnswerHandler:
             (to_column(body.field_of_a_sequence), to_column(body.classified_by)),
         ).fetchone()
         return row is not None
+
+    def _bring_reviewed_field(self, body: _AnswerBody) -> None:
+        # An expert may answer a field that a match alone made on the animal's track, in a review
+        # or as a correction, and her operations write no record of a field (the contract of
+        # record_answer). Her answer then brings the field, as it brings one whose record was
+        # refused, so it keeps a field when a late file shows two animals (UC-37, D-1091). The row
+        # of an answer that does not count has no arrival, as after a refused record of the field
+        # (D-370).
+        named = body.field_of_a_sequence
+        if body.field is None or body.track is None:
+            return
+        # A correction names no assignment (I-19).
+        reviews = (
+            body.assignment is None
+            or self._connection.execute(
+                "SELECT 1 FROM assignment WHERE id = ? AND kind IN (?, ?)",
+                (to_column(body.assignment), *(kind.value for kind in LOCKING_WORK)),
+            ).fetchone()
+        )
+        covers = (body.sequence, body.field, body.track)
+        if reviews and field_identifier(*covers) == named:
+            shown_by = shown_by_text(self._connection, named)
+            insert_field_row(self._connection, named, covers, shown_by, refused=True)
+            # Her answer brings the row to every computer, so the row is no longer one that a match
+            # made here alone for another record that waits (pacha.annotation.matched_tracks).
+            self._connection.execute(
+                "UPDATE field_of_a_sequence SET made_here = NULL WHERE id = ?", (str(named),)
+            )
 
     def _has_row(self, field: FieldOfASequenceId) -> bool:
         row = self._connection.execute(
@@ -536,12 +588,18 @@ class AnswerHandler:
             (answer,),
         )
 
-    def _write(self, answer: str, body: _AnswerBody, author: PersonId) -> None:
+    def _write(
+        self,
+        answer: str,
+        body: _AnswerBody,
+        author: PersonId,
+        named_field: FieldOfASequenceId | None,
+    ) -> None:
         made_at = to_column(body.classification_timestamp)
         self._connection.execute(
             "INSERT OR IGNORE INTO observation (id, classification_method,"
             " classification_timestamp, arrived_at, number_value, sequence, field_of_a_sequence,"
-            " named_individual) VALUES (?, ?, ?, NULL, ?, ?, ?, ?)",
+            " named_individual, named_field) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?)",
             (
                 answer,
                 ClassificationMethod.HUMAN.value,
@@ -550,6 +608,7 @@ class AnswerHandler:
                 to_column(body.sequence),
                 to_column(body.field_of_a_sequence),
                 None if body.named_individual is None else to_column(body.named_individual),
+                to_column(named_field),
             ),
         )
         # A doubt's record may come first, so the flag reads the message that names the answer
@@ -670,14 +729,17 @@ class MessageHandler:
         body = _read(_MessageBody, record)
         if body is None:
             return
+        # A message on a track that joined another belongs to the animal's conversation, where the
+        # expert reads the doubt beside the answers (UC-16 main.4, UC-52 V7.2, UC-37).
+        counted_on, named_field = field_counted_on(self._connection, body.field_of_a_sequence)
         # The verdict carries no reason, so the row keeps only whether the message counts. A
         # message that waits counts, and a refusal that came once is never taken back by a later
         # handing of the waiting copy, whichever order the two come in (D-1091).
         self._connection.execute(
             "INSERT INTO message (id, text, written_at, author_role, instant, erased,"
             " sequence, author, addressed_to, points_to, replies_to, flagged_answer, escalation,"
-            " field_of_a_sequence, counted, arrived)"
-            " VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            " field_of_a_sequence, counted, arrived, named_field)"
+            " VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             # A later waiting copy keeps the mark of arrival (C52 of D-1079).
             " ON CONFLICT (id) DO UPDATE SET counted = MIN(counted, excluded.counted),"
             " arrived = COALESCE(excluded.arrived, arrived)",
@@ -694,9 +756,10 @@ class MessageHandler:
                 to_column(body.replies_to),
                 to_column(body.flagged_answer),
                 to_column(body.escalation),
-                to_column(body.field_of_a_sequence),
+                to_column(counted_on),
                 int(record.verdict is not Verdict.NOT_COUNTED),
                 None if arrival is None else 1,
+                to_column(named_field),
             ),
         )
         # An erasure that arrived before the message leaves it without its text, in whichever

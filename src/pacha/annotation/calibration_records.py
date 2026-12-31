@@ -35,6 +35,7 @@ from pacha.annotation.domain import (
     ReliabilityParts,
     RoleAverage,
 )
+from pacha.annotation.sequence_fields import field_counted_on
 from pacha.shared_kernel.dtos import ModelPrecisionFigure, PersonWeights
 from pacha.shared_kernel.enumerations import AuditModel, ReviewReason, Role
 from pacha.shared_kernel.files import OwnFile, to_column
@@ -608,16 +609,20 @@ class AuditHandler:
         _insert_audit(self._connection, audit, record.time, body.ran_under)
         for each in body.disagreements:
             field = str(each.field_of_a_sequence)
+            # The computer that ran the audit may not have known yet that two tracks are one
+            # animal, and an expert answers the animal's field (UC-37).
+            counted_on, named_field = field_counted_on(self._connection, each.field_of_a_sequence)
             self._connection.execute(
                 "INSERT OR IGNORE INTO audit_disagreement (id, found_by, confidence, audit,"
-                " field_of_a_sequence, preferred_value) VALUES (?, ?, ?, ?, ?, ?)",
+                " field_of_a_sequence, preferred_value, named_field) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (
                     _row(audit, "disagreement", field),
                     each.found_by.value,
                     each.confidence,
                     audit,
-                    field,
+                    str(counted_on),
                     str(each.preferred_value),
+                    to_column(named_field),
                 ),
             )
             # The disagreement enters the review queue at the audit's arrival, so every computer
@@ -627,14 +632,15 @@ class AuditHandler:
             # (D-731, D-1091).
             self._connection.execute(
                 "INSERT OR IGNORE INTO review_queue_entry (id, reason, entered_queue_at, waiting,"
-                " raised_by, field_of_a_sequence, entered_queue_record)"
-                " VALUES (?, ?, ?, 1, NULL, ?, ?)",
+                " raised_by, field_of_a_sequence, entered_queue_record, named_field)"
+                " VALUES (?, ?, ?, 1, NULL, ?, ?, ?)",
                 (
                     _row(audit, "queue", field),
                     ReviewReason.DISAGREEMENT_OF_THE_AUDIT.value,
                     to_column(arrival.stamp),
-                    field,
+                    str(counted_on),
                     audit,
+                    to_column(named_field),
                 ),
             )
 
