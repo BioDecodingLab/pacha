@@ -6,6 +6,7 @@ import { CallOutcome, type OperationPath } from '../../api/local-api.ts';
 import { ApplicationFrame } from '../../shell/ApplicationFrame.tsx';
 import { screenId } from '../../shell/navigation.ts';
 import { RouteTable, ScreenGroup } from '../../shell/routes.tsx';
+import { renderWithAnswers } from '../../testing/render-with-answers.ts';
 import { AnnotateSequence, type AnnotateSequenceProps } from './AnnotateSequence.tsx';
 import { END_TEXTS } from './end-texts.ts';
 import {
@@ -62,10 +63,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function arrange(
+// With three runs to a processor, a timed wait for the first photo ran past its 1 s. The opening
+// therefore ends once the fake core's answers are on screen, however long the renders take (rule 12
+// of docs/testing.md, D-1119).
+async function arrange(
   api: AnnotationCore = endingCore(CONTENTS),
   props: Partial<AnnotateSequenceProps> = {},
-): AnnotationCore {
+): Promise<AnnotationCore> {
   const routes = new RouteTable([
     {
       id: screenId('anotar'),
@@ -82,7 +86,9 @@ function arrange(
       ),
     },
   ]);
-  render(<ApplicationFrame routes={routes} api={api} />);
+  await renderWithAnswers(() => {
+    render(<ApplicationFrame routes={routes} api={api} />);
+  });
   return api;
 }
 
@@ -128,9 +134,9 @@ const OFFLINE = {
 
 describe('the question comes when every sequence has an answer (UC-02 V12 step 1)', () => {
   it('asks with her counts, and reads them with the inputs that the contracts name', async () => {
-    const core = arrange();
+    const core = await arrange();
 
-    const dialog = await question();
+    const dialog = screen.getByRole('dialog', { name: END_TEXTS.question });
 
     const tiles = within(dialog).getAllByRole('listitem');
     expect(tiles.map((tile) => tile.textContent)).toEqual(['37respondidas', '2con duda', '1vacía']);
@@ -159,7 +165,7 @@ describe('the question comes when every sequence has an answer (UC-02 V12 step 1
       .answer('/annotation/get_answer_counts', { outcome: CallOutcome.Done, answer: ANSWER_COUNTS })
       .answer('/annotation/get_assignment', { outcome: CallOutcome.Done, answer: OPEN_ASSIGNMENT })
       .answer('/annotation/get_space_freed', { outcome: CallOutcome.Done, answer: FREED_BYTES });
-    arrange(core);
+    await arrange(core);
     const user = userEvent.setup();
     await user.click(
       await screen.findByRole('button', { name: new RegExp(`^${TEXTS.blank}`, 'u') }),
@@ -174,17 +180,16 @@ describe('the question comes when every sequence has an answer (UC-02 V12 step 1
   });
 
   it('asks nothing while a sequence waits, such as the one that she set aside (V11)', async () => {
-    const core = arrange(sequenceCore(CONTENTS));
+    const core = await arrange(sequenceCore(CONTENTS));
 
-    await screen.findByRole('img', { name: /^Foto 1/u });
-
+    expect(screen.getByRole('img', { name: /^Foto 1/u })).toBeVisible();
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(callsTo(core, '/annotation/get_answer_counts')).toHaveLength(0);
     expect(callsTo(core, '/annotation/end_batch')).toHaveLength(0);
   });
 
   it('asks nothing of an assignment that other answers already completed (V19)', async () => {
-    const core = arrange(
+    const core = await arrange(
       endingCore(CONTENTS).answer('/annotation/get_assignment', {
         outcome: CallOutcome.Done,
         answer: { ...OPEN_ASSIGNMENT, state: 'Complete' },
@@ -201,7 +206,7 @@ describe('the question comes when every sequence has an answer (UC-02 V12 step 1
   });
 
   it('puts the focus on «Revisar mis respuestas», so Enter never ends the batch', async () => {
-    const core = arrange();
+    const core = await arrange();
     const user = userEvent.setup();
     const dialog = await question();
 
@@ -215,7 +220,7 @@ describe('the question comes when every sequence has an answer (UC-02 V12 step 1
   });
 
   it('stays open when she clicks the veil, since that could pass over the question', async () => {
-    const core = arrange();
+    const core = await arrange();
     const dialog = await question();
 
     // Radix starts to listen for a click outside one task after the dialog opens.
@@ -236,7 +241,7 @@ describe('the question comes when every sequence has an answer (UC-02 V12 step 1
   it.each([['/annotation/get_answer_counts' as const], ['/annotation/get_assignment' as const]])(
     'says that it could not count her answers when %s fails, and reads again',
     async (path) => {
-      const core = arrange(
+      const core = await arrange(
         endingCore(CONTENTS).answer(path, { outcome: CallOutcome.CoreUnavailable }),
       );
       const user = userEvent.setup();
@@ -263,7 +268,7 @@ describe('the question comes when every sequence has an answer (UC-02 V12 step 1
   );
 
   it('opens the question when only the space freed cannot be read, since the figure feeds the last sentence alone', async () => {
-    arrange(
+    await arrange(
       endingCore(CONTENTS).answer('/annotation/get_space_freed', {
         outcome: CallOutcome.CoreUnavailable,
       }),
@@ -277,7 +282,7 @@ describe('the question comes when every sequence has an answer (UC-02 V12 step 1
   });
 
   it('words the question without the batch when the core leaves its code and size unknown', async () => {
-    arrange(
+    await arrange(
       endingCore(CONTENTS).answer('/annotation/get_assignment', {
         outcome: CallOutcome.Done,
         answer: { ...OPEN_ASSIGNMENT, code: null, sequence_count: null },
@@ -290,7 +295,7 @@ describe('the question comes when every sequence has an answer (UC-02 V12 step 1
 
 describe('«Terminar el lote» ends the batch (UC-02 V12 steps 2 and 3)', () => {
   it('calls end_batch once, reads the assignment, and shows «Lote terminado»', async () => {
-    const core = arrange();
+    const core = await arrange();
     const dialog = await question();
 
     // Two clicks in one batch of events, as a key held down sends them: the button has not drawn
@@ -330,7 +335,7 @@ describe('«Terminar el lote» ends the batch (UC-02 V12 steps 2 and 3)', () => 
   });
 
   it('says nothing of the assignment when the read after the end fails, since the end happened', async () => {
-    const core = arrange(
+    const core = await arrange(
       endingCore(CONTENTS).afterEnd('/annotation/get_assignment', {
         outcome: CallOutcome.CoreUnavailable,
       }),
@@ -346,7 +351,7 @@ describe('«Terminar el lote» ends the batch (UC-02 V12 steps 2 and 3)', () => 
   });
 
   it('says nothing of a Complete assignment while the core still gives it open after the end', async () => {
-    const core = arrange(
+    const core = await arrange(
       endingCore(CONTENTS).afterEnd('/annotation/get_assignment', {
         outcome: CallOutcome.Done,
         answer: OPEN_ASSIGNMENT,
@@ -363,7 +368,7 @@ describe('«Terminar el lote» ends the batch (UC-02 V12 steps 2 and 3)', () => 
   });
 
   it('ends the batch and leaves out the space freed when the read of it failed', async () => {
-    const core = arrange(
+    const core = await arrange(
       endingCore(CONTENTS).answer('/annotation/get_space_freed', {
         outcome: CallOutcome.CoreUnavailable,
       }),
@@ -382,7 +387,7 @@ describe('«Terminar el lote» ends the batch (UC-02 V12 steps 2 and 3)', () => 
   });
 
   it('shows the busy button and keeps the question open while the core ends the batch', async () => {
-    const core = arrange();
+    const core = await arrange();
     const release = holdCall(core, '/annotation/end_batch');
     const user = userEvent.setup();
     const dialog = await question();
@@ -398,7 +403,7 @@ describe('«Terminar el lote» ends the batch (UC-02 V12 steps 2 and 3)', () => 
   });
 
   it('says that ending needs a connection, ends nothing, and ends once the connection returns', async () => {
-    const core = arrange(endingCore(CONTENTS).answer('/annotation/end_batch', OFFLINE));
+    const core = await arrange(endingCore(CONTENTS).answer('/annotation/end_batch', OFFLINE));
     const user = userEvent.setup();
     const dialog = await question();
 
@@ -418,7 +423,7 @@ describe('«Terminar el lote» ends the batch (UC-02 V12 steps 2 and 3)', () => 
   });
 
   it('shows a refusal of the end that no text names with the canvas words', async () => {
-    arrange(
+    await arrange(
       endingCore(CONTENTS).answer('/annotation/end_batch', {
         outcome: CallOutcome.Refused,
         refusal: { status: 403, body: { exception: 'ActOutsideRole' } },
@@ -437,7 +442,7 @@ describe('«Terminar el lote» ends the batch (UC-02 V12 steps 2 and 3)', () => 
 
 describe('«Revisar mis respuestas» closes the question without ending (UC-02 V12 step 2)', () => {
   it('leaves the canvas with the button that asks again, and ends nothing', async () => {
-    const core = arrange();
+    const core = await arrange();
     const user = userEvent.setup();
 
     await user.click(button(await question(), END_TEXTS.review));
@@ -453,7 +458,7 @@ describe('«Revisar mis respuestas» closes the question without ending (UC-02 V
   });
 
   it('asks again with her counts as they are then', async () => {
-    const core = arrange();
+    const core = await arrange();
     const user = userEvent.setup();
     await user.click(button(await question(), END_TEXTS.review));
     core.answer('/annotation/get_answer_counts', {
@@ -474,7 +479,7 @@ describe('«Revisar mis respuestas» closes the question without ending (UC-02 V
   });
 
   it('keeps the button on the canvas, busy and focused, while the next question reads her counts', async () => {
-    const core = arrange();
+    const core = await arrange();
     const user = userEvent.setup();
     await user.click(button(await question(), END_TEXTS.review));
     const release = holdCall(core, '/annotation/get_answer_counts');
@@ -498,7 +503,7 @@ describe('«Revisar mis respuestas» closes the question without ending (UC-02 V
   });
 
   it('frees the button on the canvas once the next read of her counts fails', async () => {
-    const core = arrange();
+    const core = await arrange();
     const user = userEvent.setup();
     await user.click(button(await question(), END_TEXTS.review));
     core.answer('/annotation/get_answer_counts', { outcome: CallOutcome.CoreUnavailable });
@@ -512,7 +517,7 @@ describe('«Revisar mis respuestas» closes the question without ending (UC-02 V
   });
 
   it('takes the button off the canvas once the next read finds the assignment Complete (V19)', async () => {
-    const core = arrange();
+    const core = await arrange();
     const user = userEvent.setup();
     await user.click(button(await question(), END_TEXTS.review));
     core.answer('/annotation/get_assignment', {
@@ -529,7 +534,7 @@ describe('«Revisar mis respuestas» closes the question without ending (UC-02 V
   });
 
   it('keeps the focus on the canvas while «Volver a intentarlo» reads her counts again', async () => {
-    const core = arrange(
+    const core = await arrange(
       endingCore(CONTENTS).answer('/annotation/get_answer_counts', {
         outcome: CallOutcome.CoreUnavailable,
       }),
@@ -556,7 +561,7 @@ describe('«Revisar mis respuestas» closes the question without ending (UC-02 V
   it('shows no button on the canvas while the first question reads her counts, since she asked nothing', async () => {
     const core = endingCore(CONTENTS);
     const release = holdCall(core, '/annotation/get_answer_counts');
-    arrange(core);
+    await arrange(core);
 
     expect(await screen.findByRole('heading', { name: TEXTS.nothingLeft })).toBeVisible();
 
@@ -566,7 +571,7 @@ describe('«Revisar mis respuestas» closes the question without ending (UC-02 V
   });
 
   it('closes with Escape as well', async () => {
-    const core = arrange();
+    const core = await arrange();
     const user = userEvent.setup();
     await question();
 
@@ -579,7 +584,7 @@ describe('«Revisar mis respuestas» closes the question without ending (UC-02 V
 
 describe('«Lote terminado» leaves by its buttons (UC-02 V12 step 3, Figma frame 512:91681)', () => {
   async function endTheBatch(props: Partial<AnnotateSequenceProps>): Promise<HTMLElement> {
-    arrange(endingCore(CONTENTS), props);
+    await arrange(endingCore(CONTENTS), props);
     const user = userEvent.setup();
     await user.click(button(await question(), END_TEXTS.end));
     return ended();
