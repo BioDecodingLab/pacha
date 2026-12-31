@@ -18,9 +18,13 @@ class PersonActivity(Protocol):
     """The views of other modules that count a person's work and find copies of her files."""
 
     def backups_holding_person_files(self, person: PersonId) -> list[BackupHeld]:
-        """List the backups whose last run is older than the last version of her person files.
+        """List the backups that may still hold her two person files (D-958).
 
-        Steps that call it: get_person_removal 3 and get_anonymisation_warning 3 (D-958).
+        A backup drops the erased files at its next run. Every place that a run reached is
+        therefore listed until her files are erased, and from then on each place whose last run
+        came before the erasure.
+
+        Steps that call it: get_person_removal 3 and get_anonymisation_warning 3.
 
         Args:
             person: The person.

@@ -31,6 +31,11 @@ from typing import Final, cast
 from uuid import UUID
 
 from pacha.shared_kernel import dtos
+from pacha.shared_kernel.backup_holdings import (
+    DEPLOYMENTS_HELD,
+    deployments_by_place,
+    holdings_text,
+)
 from pacha.shared_kernel.bus import ArrivedRecords
 from pacha.shared_kernel.clock_spans import (
     CardFileTime,
@@ -1231,17 +1236,37 @@ ESCALATED_BATCH: Final = (
 An escalation has no batch of its own, so a screen names it by that review batch (UC-42 main.2).
 The batch may have held the escalated field through the row of another animal (UC-16 V4). When the
 fields left two batches at one instant, the lower code names the escalation. The statement stands
-inside another one, which names the assignment «a». ``AssignmentView.open_of`` and Annotation's
-report both use it, so the two name the same batch.
+inside another one, which names the assignment «a». Both lists of ``AssignmentView``, ``open_of``
+and ``held_by``, use it, and so does Annotation's report, so all of them name the same batch.
 """
 
-_OPEN_ASSIGNMENTS: Final = (
+_ASSIGNMENTS_OF_A_HOLDER: Final = (
     "SELECT a.id, b.id, b.code, a.kind, a.state,"  # noqa: S608  # nosec B608  # Joins a constant only.
     " json_array_length(t.covered_sequences, '$.sequences')"
     " FROM assignment a LEFT JOIN batch_assignment t ON t.id = a.id"
     f" JOIN batch b ON b.id = COALESCE(t.batch, ({ESCALATED_BATCH}))"
-    " WHERE a.holder = ? AND a.state IN (?, ?) ORDER BY a.issued_at, a.id"
+    " WHERE a.holder = ?"
 )
+_OPEN_ASSIGNMENTS: Final = (
+    f"{_ASSIGNMENTS_OF_A_HOLDER} AND a.state IN (?, ?) ORDER BY a.issued_at, a.id"
+)
+_EVERY_ASSIGNMENT: Final = f"{_ASSIGNMENTS_OF_A_HOLDER} ORDER BY a.issued_at DESC, a.id DESC"
+
+
+def _assignment_summary(row: tuple[ColumnValue, ...], holder: PersonId) -> AssignmentSummary:
+    """Read an assignment of a holder from the columns of ``_ASSIGNMENTS_OF_A_HOLDER``."""
+    assignment, batch, code, kind, state, covered = row
+    return AssignmentSummary(
+        assignment=AssignmentId(UUID(str(assignment))),
+        batch=BatchId(UUID(str(batch))),
+        code=BatchCode(str(code)),
+        kind=AssignmentKind(str(kind)),
+        state=AssignmentState(str(state)),
+        sequences_left=None,
+        media_size=None,
+        holder=holder,
+        sequence_count=None if covered is None else int(str(covered)),
+    )
 
 
 class AssignmentView(ReadOnlyView):
@@ -1260,7 +1285,8 @@ class AssignmentView(ReadOnlyView):
         holder's status again. A coordinator who could set the holder inactive before the arrival
         would leave an inactive person with an open assignment (UC-36 E3).
 
-        Steps that call it: update_person 3 and get_person 3.2.
+        Steps that call it: update_person 3 and step 3.1 of the queries that give a person's open
+        load.
 
         Args:
             person: The holder.
@@ -1281,20 +1307,26 @@ class AssignmentView(ReadOnlyView):
                 AssignmentState.BEING_WORKED.value,
             ),
         )
-        return [
-            AssignmentSummary(
-                assignment=AssignmentId(UUID(str(assignment))),
-                batch=BatchId(UUID(str(batch))),
-                code=BatchCode(str(code)),
-                kind=AssignmentKind(str(kind)),
-                state=AssignmentState(str(state)),
-                sequences_left=None,
-                media_size=None,
-                holder=person,
-                sequence_count=None if covered is None else int(str(covered)),
-            )
-            for assignment, batch, code, kind, state, covered in rows
-        ]
+        return [_assignment_summary(row, person) for row in rows]
+
+    def held_by(self, person: PersonId) -> list[AssignmentSummary]:
+        """List every assignment that a person holds or held, in any state (UC-36 main-retrieve.2).
+
+        The contract of get_person reads ``open_of``, while the use case shows her assignments
+        with their states, a Complete one among them, so the use case decides (D-1114).
+
+        Steps that call it: get_person 3.2.
+
+        Args:
+            person: The holder.
+
+        Returns:
+            One summary for each assignment, newest issue first, so the work of today stands above
+            that of past years. An escalation is listed and left out as in ``open_of``, and
+            ``sequences_left`` and ``media_size`` are None for the same reasons.
+        """
+        rows = self._owner_file.rows(_EVERY_ASSIGNMENT, (to_column(person),))
+        return [_assignment_summary(row, person) for row in rows]
 
     def open_load(self, person: PersonId) -> int:
         """Reads data that another module offers through this read-only view.
@@ -1470,6 +1502,11 @@ def _fields_listed(listed: ColumnValue) -> tuple[FieldOfASequenceId, ...]:
     return tuple(FieldOfASequenceId(UUID(field)) for field in json.loads(str(listed)))
 
 
+_PLACES_REACHED: Final = (
+    "SELECT id, name, last_run_at FROM backup_place WHERE last_run_at IS NOT NULL ORDER BY name, id"
+)
+
+
 class BackupView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
@@ -1477,12 +1514,74 @@ class BackupView(ReadOnlyView):
     method reads the owner's SQLite file, opened read-only, and never writes it (D-1038, D-1057).
     """
 
+    def __init__(
+        self, owner_file: OwnerFile, people: "PeopleView", deployments: "DeploymentView"
+    ) -> None:
+        """Keep Media's file and the views of the people and of the deployments.
+
+        Args:
+            owner_file: Media's file, which holds the backup places and the copies on them.
+            people: Synchronisation's view of the people, which tells when a person's files were
+                erased, since only its file keeps the notes (D-1057).
+            deployments: The Field register's view of its deployments, which gives the code of
+                each deployment, since only its file keeps them (D-1057).
+        """
+        super().__init__(owner_file)
+        self._people = people
+        self._deployments = deployments
+
     def holding_person_files(self, person: PersonId) -> list[BackupHeld]:
-        """Reads data that another module offers through this read-only view.
+        """List the backups that may still hold a person's two files (UC-36 main-delete.2, D-958).
+
+        A backup drops the erased files at its next run, so it keeps hers until a run ends at or
+        after their erasure. Before the erasure, every place that a run reached is listed. The
+        contract of the warning names only the places whose last run is older than the last version
+        of her files, and so leaves out a disk that a later run gave that version. UC-36
+        main-update.1a says that each backup keeps them, so the use case decides (D-1114).
+
+        The list may name a place that holds nothing of hers: one whose last run came before she
+        joined stays listed until its next run.
 
         Steps that call it: get_person_removal 3 and get_anonymisation_warning 3.
+
+        Args:
+            person: The person, whose row a deletion may have taken away.
+
+        Returns:
+            One item for each such place, in the order of the places' names, as
+            list_backups_kept gives a place. A place that no run reached holds no backup, so it is
+            left out. A place recorded lost stays, with nothing held.
         """
-        raise NotImplementedError
+        erased_at = self._people.person_files_erased_at(person)
+        reached = [
+            (BackupPlaceId(UUID(str(place))), str(name), _instant_of(last_run_at))
+            for place, name, last_run_at in self._owner_file.rows(_PLACES_REACHED)
+        ]
+        listed = [
+            (place, name, last_run_at)
+            for place, name, last_run_at in reached
+            if erased_at is None or last_run_at < erased_at
+        ]
+        held = deployments_by_place(
+            self._owner_file.rows(
+                DEPLOYMENTS_HELD,
+                (FileState.ERASED.value, identifier_list(place for place, _, _ in listed)),
+            )
+        )
+        codes = {
+            deployment: self._deployments.get_code(deployment)
+            for deployments in held.values()
+            for deployment in deployments
+        }
+        return [
+            BackupHeld(
+                backup=place,
+                place=name,
+                holds=holdings_text(codes[deployment] for deployment in held.get(place, ())),
+                backed_up_on=last_run_at.date(),
+            )
+            for place, name, last_run_at in listed
+        ]
 
     def deployments_left_by(self, loss: RecordId, place: BackupPlaceId) -> int:
         """Count the deployments that a lost place left without a verified copy (UC-15 V6.2).
@@ -2639,6 +2738,23 @@ class EpicollectEntryView(ReadOnlyView):
             disconnects a project prepared the organisation all the same.
         """
         return bool(self._owner_file.rows('SELECT 1 FROM "epicollect_connection" LIMIT 1'))
+
+    def imported_by(self, person: PersonId) -> int:
+        """Count the entries of Epicollect5 that a person imported (UC-36 main-retrieve.2, A193).
+
+        Steps that call it: get_person 3.3.
+
+        Args:
+            person: The person.
+
+        Returns:
+            The entries whose row names her, those that later left Epicollect5 among them, since
+            she imported them all the same.
+        """
+        ((count,),) = self._owner_file.rows(
+            "SELECT COUNT(*) FROM epicollect_entry WHERE imported_by = ?", (to_column(person),)
+        )
+        return int(str(count))
 
 
 # What a sequence's state follows from, one row for each state of a field and one, without a state,
@@ -3832,11 +3948,24 @@ class MediaView(ReadOnlyView):
         raise NotImplementedError
 
     def imported_by(self, person: PersonId) -> int:
-        """Reads data that another module offers through this read-only view.
+        """Count the media that a person imported (UC-36 main-retrieve.2, A27).
+
+        A photo that she brought to an individual's record counts beside those of the cards. A
+        medium whose file was erased or lost keeps its row and counts, because the import stays
+        her act.
 
         Steps that call it: get_person 3.3.
+
+        Args:
+            person: The person.
+
+        Returns:
+            The media whose row names her.
         """
-        raise NotImplementedError
+        ((count,),) = self._owner_file.rows(
+            "SELECT COUNT(*) FROM media WHERE imported_by = ?", (to_column(person),)
+        )
+        return int(str(count))
 
     def waiting(self, exchange: ExchangeLog) -> tuple[object, ...]:
         """Reads data that another module offers through this read-only view.
@@ -4775,12 +4904,47 @@ class ModelsView(ReadOnlyView):
             raise UnknownIdentifierError(message)
         return RankingModelSummary(model=ranked_by, name=str(rows[0][0]), untested=bool(rows[0][1]))
 
-    def started_by_and_accepted_by(self, person: PersonId) -> int:
-        """Reads data that another module offers through this read-only view.
+    def started_by(self, person: PersonId) -> int:
+        """Count the training runs and the inference runs that a person started (A26, A141).
+
+        The class diagram draws one method, ``started_by_and_accepted_by``, for this count and the
+        next, while the result of get_person names the two apart (D-1114).
 
         Steps that call it: get_person 3.4.
+
+        Args:
+            person: The person.
+
+        Returns:
+            Her runs, whatever their state. The run that PACHA makes after an import names nobody,
+            so it counts for nobody (D-856).
         """
-        raise NotImplementedError
+        started_by = to_column(person)
+        ((count,),) = self._owner_file.rows(
+            "SELECT (SELECT COUNT(*) FROM training_run WHERE started_by = ?)"
+            " + (SELECT COUNT(*) FROM inference_run WHERE started_by = ?)",
+            (started_by, started_by),
+        )
+        return int(str(count))
+
+    def accepted_by(self, person: PersonId) -> int:
+        """Count the acceptances of models that a person signed (UC-36 main-retrieve.2, A250).
+
+        Steps that call it: get_person 3.4.
+
+        Args:
+            person: The person.
+
+        Returns:
+            Her decisions that accepted a model. A rejection is a decision without an acceptance,
+            so it does not count.
+        """
+        ((count,),) = self._owner_file.rows(
+            "SELECT COUNT(*) FROM acceptance a JOIN model_decision d ON d.id = a.id"
+            " WHERE d.decided_by = ?",
+            (to_column(person),),
+        )
+        return int(str(count))
 
     def proposals_in(self, filters: AnalysisFilters) -> list[Proposal]:
         """Reads data that another module offers through this read-only view.
@@ -5279,6 +5443,15 @@ _ORGANISATION_ON_RECORD: Final = (
     """SELECT json_extract("body", '$.organisation') FROM "record" WHERE "type" = 'Person'"""
     """ AND "verdict" = ? AND json_extract("body", '$.person') = ? LIMIT 1"""
 )
+# The arrival of the first note that counts, for each of a person's files. No code fills the table
+# ``person_file_erasure``, so the arrived records alone tell.
+_FIRST_ERASURES: Final = (
+    "SELECT min(arrived_at) FROM record"
+    " WHERE type = 'PersonFileErasure' AND verdict = ? AND json_extract(body, '$.person') = ?"
+    " GROUP BY json_extract(body, '$.folder')"
+)
+# Her names lie in the shared folder and her contact in the coordinators' folder (D-770).
+_FILES_OF_A_PERSON: Final = 2
 # The people's records that name a status and count, in arrival order up to a key, so the last one
 # of each person tells her status then. A person's record without a status changes other data.
 _STATUS_ON_ARRIVAL: Final = (
@@ -5768,6 +5941,31 @@ class PeopleView(ReadOnlyView):
         Steps that call it: get_backup_password_reason 3.
         """
         raise NotImplementedError
+
+    def person_files_erased_at(self, person: PersonId) -> dt.datetime | None:
+        """Give the instant from which neither of a person's two files stands (D-770, D-884).
+
+        Anonymising or deleting her signs one note of erasure for her file in the shared folder
+        and one for her file in the coordinators' folder. A file is erased when its first note
+        that counts arrives (D-370).
+
+        Called by BackupView.holding_person_files, for steps 3 of get_person_removal and of
+        get_anonymisation_warning (D-1114).
+
+        Args:
+            person: The person, whose row a deletion may have taken away.
+
+        Returns:
+            The later of the two arrivals; None until a note of each file arrived and counts,
+            since one of her files still stands until then.
+        """
+        first_notes = self._owner_file.rows(
+            _FIRST_ERASURES,
+            (to_column(Verdict.COUNTS), to_column(person)),
+        )
+        if len(first_notes) < _FILES_OF_A_PERSON:
+            return None
+        return max(_instant_of(arrived_at) for (arrived_at,) in first_notes)
 
     def anonymised_people(self) -> tuple[PersonId, ...]:
         """List the people who were anonymised.

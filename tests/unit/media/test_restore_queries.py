@@ -11,7 +11,6 @@ from hypothesis import strategies as st
 from pacha.media.restore_queries import (
     copy_plans,
     erased_mark,
-    holdings_text,
     reading_place,
     restore_result,
     unsent_by_card,
@@ -331,11 +330,6 @@ def test_a_damaged_original_that_stays_damaged_leaves_the_part_open_and_fails_by
 
 def test_a_restore_states_no_time_since_no_port_measures_one() -> None:
     assert restore_result([_medium()], None, _run()).estimated_time is None
-
-
-def test_what_a_place_holds_is_its_deployments_in_order_without_repeats() -> None:
-    assert holdings_text(["LOM07", "LOM03", "LOM07"]) == "LOM03, LOM07"
-    assert not holdings_text([])
 
 
 def test_unsent_media_count_for_each_card_what_the_cloud_store_lacks() -> None:

@@ -24,6 +24,7 @@ from pacha.shared_kernel.enumerations import (
     AnswerState,
     AssignmentKind,
     AssignmentState,
+    BatchDifficulty,
     BatchState,
     FieldReaders,
     FieldState,
@@ -107,6 +108,8 @@ class Held:
         limit: The days of its time limit, or None without one.
         state: Its state.
         arrived: Whether its record arrived and counted.
+        covered: The sequences that it covers, which a person's record counts; one invented
+            sequence when empty, since the home reads only what the batch holds.
     """
 
     issued: int = 0
@@ -114,6 +117,7 @@ class Held:
     limit: int | None = None
     state: AssignmentState = AssignmentState.ISSUED
     arrived: bool = True
+    covered: frozenset[SequenceId] = frozenset()
 
 
 @dataclass
@@ -371,7 +375,9 @@ class WaitingWork:
             The batch.
         """
         batch = BatchId(uuid.uuid4())
-        row = {"id": batch, "code": code, "state": state}
+        # Annotation reads a batch only with a valid difficulty, which no test here tells apart.
+        easy = BatchDifficulty.EASY
+        row = {"id": batch, "code": code, "state": state, "computed_difficulty": easy}
         self.files.arrange(Module.ANNOTATION, "batch", row)
         self.files.arrange(Module.ANNOTATION, "annotation_batch", {"id": batch})
         return batch
@@ -400,7 +406,7 @@ class WaitingWork:
         holder: PersonId,
         rows: Sequence[FieldOfASequenceId],
         held: Held = Held(),  # A frozen value, so every call may share it.
-    ) -> None:
+    ) -> BatchId:
         """Add a review batch that a person holds.
 
         Args:
@@ -408,6 +414,9 @@ class WaitingWork:
             holder: The expert or the specialist.
             rows: The rows of the doubtful fields it holds.
             held: The facts of her assignment.
+
+        Returns:
+            The batch.
         """
         batch = BatchId(uuid.uuid4())
         row = {"id": batch, "code": code, "state": BatchState.OPEN}
@@ -418,6 +427,7 @@ class WaitingWork:
         ]
         self.files.arrange(Module.ANNOTATION, "held_field", *doubts)
         self.assign(batch, holder, AssignmentKind.REVIEW, held)
+        return batch
 
     def escalate(
         self,
@@ -505,8 +515,7 @@ class WaitingWork:
             days_ago(held.issued),
             kind=kind,
             batch=batch,
-            # The home reads what the batch holds now, so what the take covered matters to none.
-            covered_sequences=frozenset({SequenceId(uuid.uuid4())}),
+            covered_sequences=held.covered or frozenset({SequenceId(uuid.uuid4())}),
             arrival=arrived_as if held.arrived else None,
         )
         row = {

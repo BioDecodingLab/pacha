@@ -5,22 +5,28 @@ arbiter's ruling of 17 December 2026 under D-1114). A task that wires Synchronis
 membership changes this file alone, so ``core.py`` stays under Pylint's limit of 1,000 lines.
 """
 
+from pathlib import Path
 from typing import Final
 
 from pacha.annotation.answer_records import ANSWER_RECORD_TYPES
 from pacha.field_register.records import at_protected_position
 from pacha.local_api.composed_module import ComposedModule
 from pacha.local_api.media_parts import media_view
-from pacha.local_api.stand_ins import PersonActivityNotBuilt
+from pacha.local_api.person_assignments import PersonAssignments
 from pacha.media.shared_copies import shared_copy_of
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.views import (
-    AssignmentView,
+    BackupView,
     ComputerView,
+    DeploymentView,
+    EpicollectEntryView,
     FieldView,
+    ModelsView,
     OwnerFile,
+    PeopleView,
     StationView,
 )
+from pacha.synchronisation.activity_views import PersonActivityViews
 from pacha.synchronisation.adapters import ADAPTERS as SYNCHRONISATION_ADAPTERS
 from pacha.synchronisation.adapters.disk_lock import OsDiskLock
 from pacha.synchronisation.blankings import StationTexts
@@ -87,14 +93,34 @@ def synchronisation_wiring(parts: ComposedModule) -> Synchronisation:
         settings=LocalSettings(adapters.interface_locale()),
         outbox=parts.outbox,
         bus=parts.bus,
-        assignments=AssignmentView(OwnerFile.of(parts.folder, Module.ANNOTATION)),
+        assignments=PersonAssignments(OwnerFile.of(parts.folder, Module.ANNOTATION), parts.people),
         disk_lock=OsDiskLock(parts.folder),
         exchange=exchange,
-        activity=PersonActivityNotBuilt(),
+        activity=person_activity(parts.folder, parts.people),
         waiting=ThisComputersWaiting(parts.own, parts.outbox, parts.exchange.folders),
         people_read=parts.seen.people,
     )
     return Synchronisation(parts.own, collaborators)
+
+
+def person_activity(folder: Path, people: PeopleView) -> PersonActivityViews:
+    """Make the reads of a person's work and of the backups that may hold her files.
+
+    Args:
+        folder: PACHA's data folder, which holds one file per module.
+        people: The view of the people, which tells when a person's files were erased.
+
+    Returns:
+        The adapter over the views of Media, the Field register and Models and datasets.
+    """
+    # Each count lies in the file of the module that owns the rows, opened read-only (D-1057).
+    register = OwnerFile.of(folder, Module.FIELD_REGISTER)
+    return PersonActivityViews(
+        backups=BackupView(OwnerFile.of(folder, Module.MEDIA), people, DeploymentView(register)),
+        media=media_view(folder),
+        entries=EpicollectEntryView(register),
+        models=ModelsView(OwnerFile.of(folder, Module.MODELS)),
+    )
 
 
 def unsent_answers_of(parts: ComposedModule) -> UnsentAnswers:

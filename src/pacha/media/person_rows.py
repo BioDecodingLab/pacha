@@ -1,66 +1,51 @@
 """The reads of Media's own file for what a person keeps and has not sent (UC-36 V9, V10).
 
-Each read runs inside ``own.bound()`` and changes nothing. A copy counts only when it matched
-the SHA-256 of the import (D-584), its file was not erased (D-956) and its place is not
-recorded lost (D-913), as in ``backup_rows.py``.
+Each read runs inside ``own.bound()`` and changes nothing.
 """
 
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, cast
 
-from pacha.media.tables import (
-    BackupPlaceRow,
-    CardMediumRow,
-    CardRow,
-    MediaRow,
-    VerifiedCopyRow,
-)
+from pacha.media.tables import CardMediumRow, CardRow, MediaRow
+from pacha.shared_kernel.backup_holdings import DEPLOYMENTS_HELD, deployments_by_place
 from pacha.shared_kernel.enumerations import FileState
+from pacha.shared_kernel.files import OwnRows
 from pacha.shared_kernel.identifiers import BackupPlaceId, DeploymentId, MediaId, PersonId
+from pacha.shared_kernel.views import identifier_list
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable
+
+    from pacha.shared_kernel.files import ColumnValue
 
 _NEVER_IN_THE_CLOUD = (FileState.LOST.value, FileState.ERASED.value)
 """The states of a medium whose file the cloud store will never hold, so it is never unsent."""
 
 
 def find_deployments_held(
-    places: Iterable[BackupPlaceId],
-) -> dict[BackupPlaceId, set[DeploymentId]]:
+    own: OwnRows, places: Iterable[BackupPlaceId]
+) -> Mapping[BackupPlaceId, frozenset[DeploymentId]]:
     """Find, for each place, the deployments whose media have a copy that counts on it.
 
-    Read it inside ``own.bound()``.
+    Read it inside ``own.bound()``. The kernel holds the rule, because ``BackupView`` lists what a
+    place holds by the same one (C14 of D-1066).
 
     Args:
+        own: The module's own file.
         places: The places to read.
 
     Returns:
         The deployments of each place that holds any; a place without any is absent.
     """
-    wanted = [str(place) for place in places]
-    rows = (
-        VerifiedCopyRow.select(VerifiedCopyRow.backup_place, CardMediumRow.deployment)
-        .join(CardMediumRow, on=CardMediumRow.id == VerifiedCopyRow.media)
-        .join(MediaRow, on=MediaRow.id == VerifiedCopyRow.media)
-        .join(BackupPlaceRow, on=BackupPlaceRow.id == VerifiedCopyRow.backup_place)
-        .where(
-            VerifiedCopyRow.counts_as_verified
-            & ~BackupPlaceRow.lost
-            & (MediaRow.file_state != FileState.ERASED.value)
-            & VerifiedCopyRow.backup_place.in_(wanted)
-        )
-        .distinct()
-        .dicts()
+    # Peewee's stubs leave execute_sql untyped, so the cast names what it returns.
+    run = cast(
+        "Callable[[str, tuple[ColumnValue, ...]], Iterable[tuple[ColumnValue, ...]]]",
+        own.database.execute_sql,
     )
-    held: dict[BackupPlaceId, set[DeploymentId]] = {}
-    # Peewee's stubs type a query of dictionaries as a query of rows, so the cast says what
-    # .dicts() gives.
-    for row in cast("Iterable[Mapping[str, object]]", rows):
-        place = BackupPlaceId(uuid.UUID(str(row["backup_place"])))
-        held.setdefault(place, set()).add(DeploymentId(uuid.UUID(str(row["deployment"]))))
-    return held
+    return deployments_by_place(
+        run(DEPLOYMENTS_HELD, (FileState.ERASED.value, identifier_list(places)))
+    )
 
 
 def find_media_imported_by(person: PersonId) -> list[tuple[MediaId, str]]:

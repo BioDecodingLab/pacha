@@ -28,8 +28,15 @@ from pacha.shared_kernel.enumerations import FileState
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import BackupPlaceId, MediaId, SequenceId, TrackId
 from pacha.shared_kernel.records import Record, Verdict
-from pacha.shared_kernel.views import BackupView, OwnerFile, SequenceView
+from pacha.shared_kernel.views import (
+    BackupView,
+    DeploymentView,
+    OwnerFile,
+    PeopleView,
+    SequenceView,
+)
 from tests.support.bus import arrival
+from tests.support.clock import FakeClock
 from tests.support.media_world import MediaWorld
 from tests.support.restores import RestoreScene, restore_scene_in
 
@@ -200,7 +207,12 @@ def test_a_medium_that_an_import_records_notes_no_repair(scene: RestoreScene) ->
 
 
 def _left(tmp_path: Path, loss: Record, place: BackupPlaceId) -> int:
-    view = BackupView(OwnerFile.of(tmp_path / "media", Module.MEDIA))
+    folder = tmp_path / "media"
+    view = BackupView(
+        OwnerFile.of(folder, Module.MEDIA),
+        PeopleView(OwnerFile.of(folder, Module.SYNCHRONISATION), FakeClock()),
+        DeploymentView(OwnerFile.of(folder, Module.FIELD_REGISTER)),
+    )
     return view.deployments_left_by(loss.identifier, place)
 
 

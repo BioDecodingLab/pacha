@@ -16,9 +16,9 @@ from typing import Final
 
 from pacha.annotation.defaults import FIRST_RULE_NUMBER
 from pacha.annotation.pending_reads import PendingReads, Reader
-from pacha.annotation.reviewing import is_only_expert_among
 from pacha.field_register.pending_reads import yearly_notes_line
 from pacha.field_register.records import NOTES_ANSWER
+from pacha.local_api.person_assignments import is_only_active_expert
 from pacha.shared_kernel.dtos import PendingItem
 from pacha.shared_kernel.enumerations import Role
 from pacha.shared_kernel.errors import UnknownIdentifierError
@@ -100,11 +100,10 @@ def annotation_work(asked: WaitingIn) -> list[PendingItem]:
     Returns:
         The items of Annotation's kinds.
     """
-    experts = {each.person for each in asked.people.active_holders(frozenset({Role.EXPERT}))}
     reader = Reader(
         person=asked.member,
         roles=frozenset(asked.people.roles_in_force(asked.member)),
-        is_only_expert=is_only_expert_among(asked.member, experts),
+        is_only_expert=is_only_active_expert(asked.member, asked.people),
     )
     with OwnerFile.of(asked.folder, Module.ANNOTATION).reading() as connection:
         reads = PendingReads(connection, reader, _NamesOfOtherModules(asked), asked.clock.now())
