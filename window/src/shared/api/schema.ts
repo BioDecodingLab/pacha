@@ -27139,6 +27139,27 @@ export interface components {
             reason: components["schemas"]["KeptReason"];
         };
         /**
+         * KeptMarks
+         * @description Holds what her kept work carries besides her answers on the tracks.
+         *
+         *     Her tracks show the kept answers, but no track holds these four values. Without them, a
+         *     sequence that comes back would lose her comment and start its screen time again (UC-02 V11
+         *     and E2).
+         */
+        KeptMarks: {
+            /** Comment */
+            comment: string | null;
+            /** Marked Camera Setup */
+            marked_camera_setup: boolean;
+            /** Raised Counts */
+            raised_counts: components["schemas"]["RaisedCount"][];
+            /**
+             * Time On Screen
+             * Format: duration
+             */
+            time_on_screen: string;
+        };
+        /**
          * KeptReason
          * @description The values that KeptFile.reason takes.
          * @enum {string}
@@ -34717,6 +34738,7 @@ export interface components {
             deployment: components["schemas"]["SequencePlace"];
             /** Fields */
             fields: components["schemas"]["FieldStatus"][];
+            kept?: components["schemas"]["KeptMarks"] | null;
             /** Media */
             media: components["schemas"]["MediaView"][];
             /** Proposals */

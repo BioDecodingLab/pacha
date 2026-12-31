@@ -617,6 +617,8 @@ describe('a sequence still in preparation (UC-02 E7)', () => {
     ).toBeVisible();
     expect(screen.queryByText(/^Preparando ·/)).toBeNull();
     expect(done()).toBeEnabled();
+    // The tracks that a stage brings are no act of hers, so the sequence is not left open.
+    expect(api.calls.map((call) => call.path)).not.toContain('/annotation/keep_partial_answer');
   });
 });
 
@@ -1428,7 +1430,8 @@ describe('a preparation that the core has not told of yet (UC-02 E7.2)', () => {
       await waitFor(() => {
         expect(blank()).toBeDisabled();
       });
-      expect(screen.queryByRole('button', { name: TEXTS.later })).toBeNull();
+      // «Luego» saves nothing, so it stays available while the saves wait for the core.
+      expect(screen.getByRole('button', { name: TEXTS.later })).toBeEnabled();
       expect(screen.queryByRole('alert')).toBeNull();
       release();
 

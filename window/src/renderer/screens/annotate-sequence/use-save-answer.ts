@@ -16,6 +16,7 @@ import { useLocalApi } from '../../api/LocalApiContext.tsx';
 import { errorsOf, type RuleViolation, warningsOf } from './answer-checks.ts';
 import { checkFailure, saveFailure } from './failure.ts';
 import type { SequenceAnswer } from './save-answer.ts';
+import type { WorkKeeping } from './use-keep-work.ts';
 
 /** Which act is saving: «Listo, siguiente» or «No hay animal». */
 export type SaveAct = 'done' | 'blank';
@@ -73,9 +74,15 @@ interface Waiting {
  * @param annotator - The person who annotates.
  * @param assignment - Her assignment on the batch.
  * @param sequence - The sequence on the canvas.
+ * @param keeping - The keeping of her unsaved work, which stops before the save.
  * @returns The state, what was saved and the ways to check, confirm and go back.
  */
-export function useSaveAnswer(annotator: string, assignment: string, sequence: string): SaveAnswer {
+export function useSaveAnswer(
+  annotator: string,
+  assignment: string,
+  sequence: string,
+  keeping: Pick<WorkKeeping, 'settle' | 'resume'>,
+): SaveAnswer {
   const api = useLocalApi();
   const [state, setState] = useState<SaveState>({ kind: 'idle' });
   const [saved, setSaved] = useState<SavedSequence | undefined>(undefined);
@@ -90,6 +97,8 @@ export function useSaveAnswer(annotator: string, assignment: string, sequence: s
   }, []);
   const record = useCallback(
     async (act: SaveAct, answer: SequenceAnswer): Promise<void> => {
+      // A keep that arrived after the save would leave her saved sequence as unsaved work.
+      await keeping.settle();
       const result = await api.call('/annotation/record_sequence_answers', {
         annotator,
         assignment,
@@ -99,6 +108,7 @@ export function useSaveAnswer(annotator: string, assignment: string, sequence: s
       if (result.outcome !== CallOutcome.Done) {
         busy.current = false;
         if (mounted.current) {
+          keeping.resume();
           setState({ kind: 'failed', message: saveFailure(result) });
         }
         return;
@@ -121,7 +131,7 @@ export function useSaveAnswer(annotator: string, assignment: string, sequence: s
       });
       setState({ kind: 'idle' });
     },
-    [api, annotator, assignment, sequence],
+    [api, annotator, assignment, sequence, keeping],
   );
   const save = useCallback(
     (act: SaveAct, answer: SequenceAnswer): void => {

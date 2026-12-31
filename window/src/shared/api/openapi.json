@@ -29885,6 +29885,47 @@
         "title": "KeptFile",
         "type": "object"
       },
+      "KeptMarks": {
+        "additionalProperties": false,
+        "description": "Holds what her kept work carries besides her answers on the tracks.\n\nHer tracks show the kept answers, but no track holds these four values. Without them, a\nsequence that comes back would lose her comment and start its screen time again (UC-02 V11\nand E2).",
+        "properties": {
+          "comment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comment"
+          },
+          "marked_camera_setup": {
+            "title": "Marked Camera Setup",
+            "type": "boolean"
+          },
+          "raised_counts": {
+            "items": {
+              "$ref": "#/components/schemas/RaisedCount"
+            },
+            "title": "Raised Counts",
+            "type": "array"
+          },
+          "time_on_screen": {
+            "format": "duration",
+            "title": "Time On Screen",
+            "type": "string"
+          }
+        },
+        "required": [
+          "comment",
+          "marked_camera_setup",
+          "raised_counts",
+          "time_on_screen"
+        ],
+        "title": "KeptMarks",
+        "type": "object"
+      },
       "KeptReason": {
         "description": "The values that KeptFile.reason takes.",
         "enum": [
@@ -46743,6 +46784,16 @@
             },
             "title": "Fields",
             "type": "array"
+          },
+          "kept": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KeptMarks"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "media": {
             "items": {

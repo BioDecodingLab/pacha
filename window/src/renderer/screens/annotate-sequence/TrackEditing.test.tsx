@@ -19,6 +19,7 @@ import {
   BATCH,
   BEHAVIOUR_CHOICES,
   FIELD_IDS,
+  SPECIES_CHOICES,
   FIELDS,
   MEDIA,
   required,
@@ -35,6 +36,8 @@ import {
   HER_TRACKS,
 } from './track-fixtures.ts';
 import { TRACK_TEXTS } from './track-texts.ts';
+import type { SequenceAnswer } from './save-answer.ts';
+import { ANSWER_TEXTS } from './answer-texts.ts';
 import { SHORTCUT_TEXTS, TEXTS } from './texts.ts';
 import { FILL_WATCH_MS } from './track-guesses.ts';
 import type { Box } from './track-shapes.ts';
@@ -42,6 +45,7 @@ import { FOLLOW_POLL_MS } from './use-track-editing.ts';
 
 const CONTENTS = Object.fromEntries(MEDIA.map((view) => [view.medium, 'AAEC']));
 const WALK = 20_000;
+const KEEP = '/annotation/keep_partial_answer';
 const CLIP = required(MEDIA[3]).medium;
 const [FIRST, SECOND] = BOXED_TRACKS.map((track) => track.track);
 
@@ -95,10 +99,7 @@ afterEach(() => {
 // Every box is hers, so each act on boxes reaches them.
 const DRAWN = { ...BOXED, tracks: [...HER_TRACKS] };
 
-async function arrange(
-  core: BoxCore = boxCore(CONTENTS, DRAWN),
-  onLater?: () => void,
-): Promise<BoxCore> {
+async function renderCanvas(core: BoxCore): Promise<void> {
   const routes = new RouteTable([
     {
       id: screenId('anotar'),
@@ -106,12 +107,7 @@ async function arrange(
       label: 'Anotar',
       icon: null,
       Screen: () => (
-        <AnnotateSequence
-          annotator={ANNOTATOR}
-          assignment={ASSIGNMENT}
-          batch={BATCH}
-          onLater={onLater}
-        />
+        <AnnotateSequence annotator={ANNOTATOR} assignment={ASSIGNMENT} batch={BATCH} />
       ),
     },
   ]);
@@ -121,9 +117,18 @@ async function arrange(
     render(<ApplicationFrame routes={routes} api={core} />);
   });
   fireEvent.load(screen.getByRole('img', { name: /^Foto 1 de \d/ }));
+}
+
+async function arrange(core: BoxCore = boxCore(CONTENTS, DRAWN)): Promise<BoxCore> {
+  await renderCanvas(core);
   await screen.findByRole('region', { name: 'Especie' });
   return core;
 }
+
+const chooseTapir = async (): Promise<void> => {
+  const species = screen.getByRole('radiogroup', { name: ANSWER_TEXTS.firstOfList });
+  await userEvent.click(within(species).getByRole('radio', { name: /Tapir de montaña/u }));
+};
 
 const slider = (): HTMLElement => screen.getByRole('slider', { name: TRACK_TEXTS.position });
 
@@ -202,6 +207,273 @@ const undo = async (): Promise<void> => {
 };
 
 describe('she draws a box (UC-02 V1, V17)', () => {
+  const blindClip = () => boxCore(CONTENTS, { ...BOXED, blind: true, tracks: [] });
+  const drawFirst = async (): Promise<void> => {
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /^No hay animal/u })).toBeEnabled();
+    });
+    press('Enter');
+    fireEvent.keyDown(screen.getByRole('button', { name: TRACK_TEXTS.draftLabel }), {
+      key: 'Enter',
+    });
+  };
+
+  it(
+    'keeps her work after a box alone, which leaves the answer as it was (UC-02 E2.1)',
+    async () => {
+      const core = await arrange(blindClip());
+
+      await drawFirst();
+
+      await said('Dibujaste la caja de Animal nuevo en foto 1.');
+      await waitFor(() => {
+        expect(inputs(core, KEEP)).toMatchObject([
+          { partial_answer: { track_answers: [{ track: core.tracks[0]?.track }] } },
+        ]);
+      });
+      // A box that she moves changes nothing of her answer, and is work of hers.
+      const drawn = required(document.querySelector('.annotate-box') ?? undefined);
+      fireEvent.keyDown(drawn, { key: 'ArrowRight' });
+      fireEvent.keyDown(drawn, { key: 'Enter' });
+      await waitFor(() => {
+        expect(inputs(core, '/annotation/place_box')).toHaveLength(2);
+      });
+      await waitFor(() => {
+        expect(inputs(core, KEEP)).toHaveLength(2);
+      });
+    },
+    WALK,
+  );
+
+  it(
+    'keeps no work after a box that the core refused',
+    async () => {
+      const core = blindClip().answer('/annotation/place_box', {
+        outcome: CallOutcome.Refused,
+        refusal: { status: 500, body: { exception: 'CoreFault' } },
+      });
+      await arrange(core);
+
+      await drawFirst();
+
+      await waitFor(() => {
+        expect(inputs(core, '/annotation/place_box')).toHaveLength(1);
+      });
+      await settle();
+      expect(inputs(core, KEEP)).toHaveLength(0);
+    },
+    WALK,
+  );
+
+  it(
+    'keeps her work after she removes an animal and marks nothing (UC-02 E2.1, V5)',
+    async () => {
+      const core = await arrange(boxCore(CONTENTS, BOXED));
+
+      await userEvent.click(screen.getByRole('tab', { name: TRACK_TEXTS.tracksTab }));
+      await userEvent.click(screen.getByRole('button', { name: TRACK_TEXTS.removeAnimal }));
+
+      await waitFor(() => {
+        expect(inputs(core, KEEP).at(-1)).toMatchObject({
+          partial_answer: { track_answers: [{ track: SECOND }] },
+        });
+      });
+    },
+    WALK,
+  );
+
+  it(
+    'keeps her work again when she removes an animal that she labelled (UC-02 E2.1)',
+    async () => {
+      const core = await arrange(boxCore(CONTENTS, BOXED));
+      await chooseTapir();
+      await waitFor(() => {
+        expect(inputs(core, KEEP)).toHaveLength(1);
+      });
+
+      await userEvent.click(screen.getByRole('tab', { name: TRACK_TEXTS.tracksTab }));
+      await userEvent.click(screen.getByRole('button', { name: TRACK_TEXTS.removeAnimal }));
+
+      await waitFor(() => {
+        expect(inputs(core, KEEP)).toHaveLength(2);
+      });
+      expect(inputs(core, KEEP)[1]).toMatchObject({
+        partial_answer: { track_answers: [{ track: SECOND }] },
+      });
+    },
+    WALK,
+  );
+
+  it(
+    'keeps nothing when a sequence set aside after a box act returns (UC-02 V11.2)',
+    async () => {
+      // The one sequence left comes back at once.
+      const core = await arrange(
+        boxCore(CONTENTS, BOXED).answer('/annotation/set_aside_sequence', {
+          outcome: CallOutcome.Done,
+          answer: undefined,
+        }),
+      );
+      await userEvent.click(screen.getByRole('tab', { name: TRACK_TEXTS.tracksTab }));
+      await userEvent.click(screen.getByRole('button', { name: TRACK_TEXTS.removeAnimal }));
+      await waitFor(() => {
+        expect(inputs(core, KEEP)).toHaveLength(1);
+      });
+
+      await userEvent.click(screen.getByRole('button', { name: TEXTS.later }));
+
+      await waitFor(() => {
+        expect(inputs(core, '/annotation/get_next_sequence')).toHaveLength(2);
+      });
+      await screen.findByRole('region', { name: 'Especie' });
+      await settle();
+      expect(inputs(core, KEEP)).toHaveLength(1);
+    },
+    WALK,
+  );
+
+  it(
+    'keeps a box that she drew before the fields were read, once they are (UC-02 E2.1)',
+    async () => {
+      const core = blindClip();
+      let release: () => void = () => undefined;
+      const read = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const call = core.call.bind(core);
+      vi.spyOn(core, 'call').mockImplementation(async (path, input) => {
+        if (path === '/annotation/list_fields_to_answer') {
+          await read;
+        }
+        return call(path, input);
+      });
+      await renderCanvas(core);
+      press('Enter');
+      fireEvent.keyDown(await screen.findByRole('button', { name: TRACK_TEXTS.draftLabel }), {
+        key: 'Enter',
+      });
+      await said('Dibujaste la caja de Animal nuevo en foto 1.');
+      expect(inputs(core, KEEP)).toHaveLength(0);
+
+      release();
+
+      await waitFor(() => {
+        expect(inputs(core, KEEP)).toMatchObject([
+          { partial_answer: { track_answers: [{ track: core.tracks[0]?.track }] } },
+        ]);
+      });
+    },
+    WALK,
+  );
+
+  it(
+    'keeps her work after a box that the core took and then gave no tracks for (UC-02 E2.1)',
+    async () => {
+      // A moved box marks nothing of her answer, so only the act itself can start the keep.
+      const core = boxCore(CONTENTS, DRAWN);
+      // The fake's own answer to the read ignores a set result, so the call itself fails here.
+      const call = core.call.bind(core);
+      vi.spyOn(core, 'call').mockImplementation(async (path, input) => {
+        const result = await call(path, input);
+        return path === '/annotation/list_tracks'
+          ? { outcome: CallOutcome.CoreUnavailable }
+          : result;
+      });
+      await arrange(core);
+
+      const box = required(document.querySelector('.annotate-box') ?? undefined);
+      fireEvent.keyDown(box, { key: 'ArrowRight' });
+      fireEvent.keyDown(box, { key: 'Enter' });
+
+      await waitFor(() => {
+        expect(inputs(core, KEEP)).toHaveLength(1);
+      });
+    },
+    WALK,
+  );
+
+  it(
+    'keeps no work after a removal that the core refused',
+    async () => {
+      const core = boxCore(CONTENTS, BOXED).answer('/annotation/delete_boxes', {
+        outcome: CallOutcome.Refused,
+        refusal: { status: 500, body: { exception: 'CoreFault' } },
+      });
+      await arrange(core);
+
+      await userEvent.click(screen.getByRole('tab', { name: TRACK_TEXTS.tracksTab }));
+      await userEvent.click(screen.getByRole('button', { name: TRACK_TEXTS.removeAnimal }));
+
+      await waitFor(() => {
+        expect(inputs(core, '/annotation/delete_boxes')).toHaveLength(1);
+      });
+      await settle();
+      expect(inputs(core, KEEP)).toHaveLength(0);
+    },
+    WALK,
+  );
+
+  it(
+    'holds the answer that PACHA kept when a box act reads the tracks again (UC-02 V11.2)',
+    async () => {
+      // A value that she accepted keeps its model, and a behaviour keeps its stretch.
+      const tapir = {
+        field: FIELD_IDS.species,
+        kind: 'value',
+        value: required(SPECIES_CHOICES[0]).value,
+        doubt: null,
+        origin: 'AcceptedProposal',
+        model: 'modelo-inventado',
+      } as const;
+      const eats = {
+        field: FIELD_IDS.behaviour,
+        kind: 'value',
+        value: required(BEHAVIOUR_CHOICES[2]).value,
+        doubt: null,
+        origin: 'ChosenByAnnotator',
+        model: null,
+      } as const;
+      const stretch = { behaviour: eats.value, start: 'PT0.1S', end: 'PT0.3S' };
+      const kept = {
+        comment: null,
+        marked_camera_setup: false,
+        raised_counts: [],
+        time_on_screen: 'PT1M',
+      };
+      const tracks = BOXED_TRACKS.map((track) =>
+        track.track === FIRST
+          ? { ...track, field_answers: [tapir, eats], behaviour_spans: [stretch] }
+          : track,
+      );
+      const core = boxCore(CONTENTS, { ...BOXED, tracks, kept });
+      // As the core's `list_tracks`, which gives her saved answers and none of the kept ones.
+      core.replace(BOXED_TRACKS);
+      await arrange(core);
+
+      await drawHere(1);
+
+      expect(screen.getByRole('region', { name: ANSWER_TEXTS.tracksTitle })).toHaveTextContent(
+        /Animal 1\s*Tapir de montaña/u,
+      );
+      await waitFor(() => {
+        expect(inputs(core, KEEP).at(-1)).toMatchObject({
+          partial_answer: {
+            track_answers: [
+              {
+                track: FIRST,
+                field_answers: [tapir, {}, eats],
+                behaviour_spans: [stretch],
+              },
+              {},
+              {},
+            ],
+          },
+        });
+      });
+    },
+    WALK,
+  );
+
   it(
     'places a centred box with Enter, moves it with the arrows and starts a new animal',
     async () => {
@@ -1122,6 +1394,29 @@ describe('she moves the edges of a behaviour (UC-02 V13, D-299)', () => {
       // A new step of an edge leaves nothing to redo.
       fireEvent.keyDown(edge(end), { key: 'ArrowLeft' });
       expect(button(TRACK_TEXTS.redo)).toBeDisabled();
+    },
+    WALK,
+  );
+
+  it(
+    'keeps her work at each move of a stretch (UC-02 E2.1, V13)',
+    async () => {
+      const core = await eatingFrom(100, 300);
+      const ends = (): readonly unknown[] =>
+        inputs(core, KEEP).map(
+          (input) =>
+            (input['partial_answer'] as SequenceAnswer).track_answers[0]?.behaviour_spans[0]?.end,
+        );
+      await waitFor(() => {
+        expect(ends()).toHaveLength(1);
+      });
+
+      fireEvent.keyDown(edge(end), { key: 'ArrowRight' });
+      fireEvent.keyDown(edge(end), { key: 'ArrowRight' });
+
+      await waitFor(() => {
+        expect(new Set(ends()).size).toBe(3);
+      });
     },
     WALK,
   );
@@ -2135,6 +2430,31 @@ describe('she marks and unmarks a behaviour (UC-02 V13.1 and V14.3)', () => {
   );
 
   it(
+    'keeps her stretches after each change, also after an undo and a redo (UC-02 E2)',
+    async () => {
+      const core = await arrange();
+      const last = (): string =>
+        JSON.stringify(inputs(core, '/annotation/keep_partial_answer').at(-1) ?? null);
+      markStretch(clipFrame(100), clipFrame(300));
+      await eat();
+      await waitFor(() => {
+        expect(last()).toContain('"behaviour_spans":[{');
+      });
+
+      await undo();
+      await waitFor(() => {
+        expect(last()).not.toContain('"behaviour_spans":[{');
+      });
+      press('y', { ctrlKey: true });
+
+      await waitFor(() => {
+        expect(last()).toContain('"behaviour_spans":[{');
+      });
+    },
+    WALK,
+  );
+
+  it(
     'sends the stretches with «Luego»',
     async () => {
       const core = boxCore(CONTENTS, DRAWN);
@@ -2834,7 +3154,7 @@ describe('an act that still runs holds what would leave it out (UC-02 V7.4)', ()
   it(
     'disables the saves and their key until the core answers',
     async () => {
-      const core = await arrange(boxCore(CONTENTS, DRAWN), () => undefined);
+      const core = await arrange();
       const release = holdBack(core, '/annotation/join_tracks');
       await userEvent.click(screen.getByRole('checkbox', { name: TRACK_TEXTS.mark(2) }));
 

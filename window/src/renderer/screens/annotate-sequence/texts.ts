@@ -65,6 +65,8 @@ export const TEXTS = {
   doubt: 'Duda',
   blank: 'No hay animal',
   later: 'Luego',
+  recovered:
+    'Recuperamos tu trabajo sin guardar de esta secuencia: PACHA lo guarda con cada cambio.',
   handBack: 'Devolver el lote',
 } as const;
 

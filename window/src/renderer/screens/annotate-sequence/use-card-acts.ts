@@ -23,6 +23,7 @@ import {
 } from './proposals.ts';
 import type { SequenceAnswer } from './save-answer.ts';
 import type { SequenceToAnswer } from './sequence-view.ts';
+import type { WorkKeeping } from './use-keep-work.ts';
 
 /** What the acts need of the answer area. */
 export interface CardActsContext {
@@ -44,6 +45,8 @@ export interface CardActsContext {
   readonly onRemoveAnimal: ((track: string) => Promise<string | undefined>) | undefined;
   /** Shows the next sequence. */
   readonly onNext: () => void;
+  /** The keeping of her work, which stops before «Luego» ends it (UC-02 E2). */
+  readonly keeping: Pick<WorkKeeping, 'settle' | 'resume'>;
   /** Whether the core may hold proposals of the sequence that the screen has not read. */
   readonly behind: boolean;
 }
@@ -58,7 +61,7 @@ export interface CardActs {
   readonly accept: (acceptances: readonly ProposalAcceptance[]) => Promise<void>;
   /** Removes an animal with its track (UC-02 V5). */
   readonly remove: (track: string) => Promise<void>;
-  /** Sets the sequence aside with what she marked and shows the next one (UC-02 E7.2). */
+  /** Sets the sequence aside with what she marked and shows the next one (UC-02 V11, E7.2). */
   readonly setAside: (partialAnswer: SequenceAnswer) => Promise<void>;
 }
 
@@ -78,6 +81,7 @@ export function useCardActs({
   panel,
   onRemoveAnimal,
   onNext,
+  keeping,
   behind,
 }: CardActsContext): CardActs {
   const api = useLocalApi();
@@ -164,6 +168,9 @@ export function useCardActs({
   // «Luego» is disabled while an act waits, so it too needs no check of its own.
   const setAside = async (partialAnswer: SequenceAnswer): Promise<void> => {
     setWaiting(true);
+    // A keep that arrived after this command would mark the sequence as left open, and it would
+    // then come first instead of at the end of the batch (UC-02 V11.2).
+    await keeping.settle();
     const result = await api.call('/annotation/set_aside_sequence', {
       annotator,
       assignment,
@@ -173,6 +180,7 @@ export function useCardActs({
     if (result.outcome === CallOutcome.Done) {
       onNext();
     } else {
+      keeping.resume();
       setProblem(`${PREPARING_TEXTS.laterFailed} ${failure(result)}`);
     }
     setWaiting(false);

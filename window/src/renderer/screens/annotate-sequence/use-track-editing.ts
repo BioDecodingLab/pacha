@@ -155,6 +155,8 @@ interface State {
   readonly tool?: Tool | undefined;
   readonly stretch?: (FrameSpan & { readonly track: string }) | undefined;
   readonly notice?: Notice | undefined;
+  /** How many calls of her acts on the boxes and tracks the core took (UC-02 E2.1). */
+  readonly acts: number;
   readonly done: readonly Entry[];
   readonly undone: readonly Entry[];
   /** The stretches that PACHA may be filling after a box that she placed or a fill. */
@@ -168,6 +170,7 @@ interface State {
 const fresh = (sequence: string | undefined): State => ({
   sequence,
   hidden: [],
+  acts: 0,
   done: [],
   undone: [],
   watches: [],
@@ -441,6 +444,9 @@ export function useTrackEditing(input: TrackEditingInput) {
     keep.current = onTracks;
   }, [onTracks]);
 
+  const countAct = (): void => {
+    update((earlier) => ({ acts: earlier.acts + 1 }));
+  };
   // Each act plans its reverse from the tracks as the one before left them.
   const run = async (session: Session, commands: readonly Command[]): Promise<Ran> => {
     if (id === undefined || commands.length === 0) {
@@ -456,6 +462,9 @@ export function useTrackEditing(input: TrackEditingInput) {
     });
     session.live = ran.tracks;
     onTracks(ran.tracks);
+    if (ran.taken > 0) {
+      countAct();
+    }
     return ran;
   };
   // A box that she draws or moves waits its turn, since its draft is gone from the screen.
@@ -483,6 +492,7 @@ export function useTrackEditing(input: TrackEditingInput) {
     const problem = await onRemoveAnimal(track);
     if (problem === undefined) {
       session.live = session.live.filter((one) => one.track !== track);
+      countAct();
     }
     return problem;
   };
@@ -1141,6 +1151,7 @@ export function useTrackEditing(input: TrackEditingInput) {
     notice: state.notice,
     notify,
     busy,
+    acts: state.acts,
     held,
     // The moves of one drag are one act, whose undo returns to where the drag began. A drag
     // also keeps the stretch that she marked, which any other act ends.

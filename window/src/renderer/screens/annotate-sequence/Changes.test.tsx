@@ -413,13 +413,17 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
     await panel();
     screen.getByRole('region', { name: /^Vista de la secuencia/u }).focus();
     await userEvent.keyboard('{Enter}');
+    // The acceptance changed her answer, so PACHA keeps it, and the check must keep nothing more.
+    await waitFor(() => {
+      expect(inputsOf(core, '/annotation/keep_partial_answer')).toHaveLength(1);
+    });
     core
       .answer('/annotation/get_current_answer', done(blankAnswer(SEQUENCE, 0)))
       .answer('/annotation/get_next_sequence', done(NEXT_SEQUENCE));
     await free(core);
 
     expect(await freedDialog()).not.toHaveTextContent('se descarta');
-    expect(inputsOf(core, '/annotation/keep_partial_answer')).toHaveLength(0);
+    expect(inputsOf(core, '/annotation/keep_partial_answer')).toHaveLength(1);
   });
 
   it.each([
@@ -734,7 +738,7 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
   });
 
   it('takes «Luego» and «Devolver el lote» away from a closed assignment', async () => {
-    const core = await arrange(changesCore(CONTENTS), { onLater: vi.fn(), onHandBack: vi.fn() });
+    const core = await arrange(changesCore(CONTENTS), { onHandBack: vi.fn() });
     await panel();
     expect(screen.getByRole('button', { name: /^Luego/u })).toBeVisible();
     core
@@ -985,7 +989,7 @@ describe('the waits of a lost connection and of missing media (UC-02 E3, E11)', 
     screen.findByRole('heading', { name: OFFLINE_TEXTS.waitingTitle(count) });
 
   it('says why sequences wait when the next one has no photo here and no connection', async () => {
-    const core = await arrange(stalledCore(), { onLater: vi.fn() });
+    const core = await arrange(stalledCore());
 
     expect(await waitingTitle()).toBeVisible();
 
@@ -1745,6 +1749,47 @@ describe('a photo that does not open sends its sequence to repair (UC-02 E1)', (
     expect(inputsOf(core, '/media/send_sequence_to_repair')).toHaveLength(0);
   });
 
+  it('keeps nothing while her sequence goes to repair, and keeps again after a refusal', async () => {
+    const core = await arrange(changesCore(CONTENTS));
+    let refuse: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => {
+      refuse = resolve;
+    });
+    const original = core.call.bind(core);
+    vi.spyOn(core, 'call').mockImplementation(async (path, input) => {
+      if (path === '/media/send_sequence_to_repair') {
+        await answered;
+        core.answer(path, { outcome: CallOutcome.CoreUnavailable });
+      }
+      return original(path, input);
+    });
+    await panel();
+    await chooseTapir();
+    const kept = () => inputsOf(core, '/annotation/keep_partial_answer');
+    await waitFor(() => {
+      expect(kept()).toHaveLength(1);
+    });
+    const photo = () => screen.getByRole('img', { name: /^Foto 1/u });
+    const before = photo();
+    fireEvent.error(before);
+    await waitFor(() => {
+      expect(photo()).not.toBe(before);
+    });
+    fireEvent.error(photo());
+
+    await userEvent.click(
+      within(screen.getByRole('toolbar', { name: 'Qué hace' })).getByRole('button', {
+        name: 'Camina',
+      }),
+    );
+
+    expect(kept()).toHaveLength(1);
+    refuse();
+    await waitFor(() => {
+      expect(kept()).toHaveLength(2);
+    });
+  });
+
   it('sends the counts that she raised and the values that she accepted', async () => {
     const core = await arrange(withChanges(proposalsCore(CONTENTS)));
     await panel();
@@ -1932,7 +1977,7 @@ describe('her comment travels with her answer once she confirms it (UC-02 V20)',
     await announceNotices(core);
 
     await screen.findByRole('dialog', { name: NOTICE_TEXTS.freedTitle });
-    const [kept] = inputsOf(core, '/annotation/keep_partial_answer');
+    const kept = inputsOf(core, '/annotation/keep_partial_answer').at(-1);
     expect(required(kept).partial_answer).toMatchObject({
       comment: 'La cola se ve larga.',
       marked_camera_setup: true,
@@ -2272,6 +2317,7 @@ describe('«No hay animal» clears the proposals first (UC-02 V6)', () => {
 
     expect(blankAct()).toHaveAttribute('aria-busy', 'true');
     expect(doneAct()).toBeDisabled();
+    expect(screen.getByRole('button', { name: TEXTS.later })).toBeDisabled();
     screen.getByRole('region', { name: /^Vista de la secuencia/u }).focus();
     // The keys of the footer wait too: «a» would say what is missing, and «d» would ask.
     await userEvent.keyboard('a');
