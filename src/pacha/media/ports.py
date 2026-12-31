@@ -1125,6 +1125,13 @@ class Organisations(Protocol):
             The interval: 30 seconds unless a coordinator changed it.
         """
 
+    def recycle_bin_days(self) -> int:
+        """Give the days that a file waits in «Papelera», still restorable (D-968).
+
+        Returns:
+            The organisation's setting, which starts at 30.
+        """
+
 
 class Computers(Protocol):
     """The people of the computers' keys, which ComputerView reads from Synchronisation (D-1038).

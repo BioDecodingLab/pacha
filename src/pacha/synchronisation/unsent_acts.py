@@ -13,7 +13,8 @@ with two classes:
 - ``UnsentActs`` serves the exchange, which alone knows how far a send went. It takes an act back
   in three cases: the store fell silent before an upload of the act's files began (UC-01 E6), an
   upload began and the store, once it answers again, does not hold the whole file (UC-01 E9), or
-  the store answered and took no write of the act (UC-10 E3).
+  the store answered and took no write of the act (UC-10 E3). The second case spares an act of
+  ``change_file_state``, whose file goes up again, whole (UC-10 E2).
 
 A record taken back is no refused act: no other computer receives it, no history keeps it and no
 notice names it (D-370, CE-7).
@@ -29,6 +30,7 @@ from pacha.shared_kernel.bus import NeverReached, RecordBus, SendListener, Waiti
 from pacha.shared_kernel.enumerations import StoreWrites
 from pacha.shared_kernel.identifiers import RecordId
 from pacha.shared_kernel.services import RecordOutbox, StoreActId, UndecidedAct
+from pacha.synchronisation.card_changes import changes_file_state
 from pacha.synchronisation.exchange_store import ReadRecord
 from pacha.synchronisation.outgoing import Outgoing, Sent
 from pacha.synchronisation.ports import (
@@ -90,6 +92,10 @@ def needs_its_send(operation: str) -> bool:
     return refuses_while_silent(operation) and operation not in STANDS_ONCE_DONE
 
 
+def _changes_files(act: UndecidedAct) -> bool:
+    return all(changes_file_state(record) for record in act.records)
+
+
 def drop_lines_taken_back(outbox: RecordOutbox, bus: RecordBus) -> None:
     """Let every module drop the rows of the records that the outbox took back.
 
@@ -129,7 +135,8 @@ class UnsentActs:
 
         A file that the store holds whole counts as sent and does not go up again. Otherwise PACHA
         takes back each act of the file and writes the file again without it, so its answers go up
-        whole in this exchange (UC-01 E9, UC-10 E2, D-590).
+        whole in this exchange (UC-01 E9, UC-10 E2, D-590). An act that changed the state of files
+        stays in its file and goes up with the answers, unless the store refused the write.
 
         Args:
             why: What the store did at the upload; by default it stopped answering.
@@ -152,10 +159,14 @@ class UnsentActs:
             else:
                 lacking.add(file)
         # Each confirmed file decided its acts, so the acts left are those of no confirmed file.
-        self._take_back(
-            (act for act in self._outbox.undecided_acts() if not act.uploads.isdisjoint(lacking)),
-            why,
-        )
+        lost = [act for act in self._outbox.undecided_acts() if not act.uploads.isdisjoint(lacking)]
+        if why.writes is None:
+            # PACHA showed the file in its new state. Once a restore went back, the emptying of
+            # «Papelera» would erase the photo for good (UC-10 V7.1, D-968). A store that refused
+            # the write took none of these acts, and the local API says so (UC-10 E3).
+            self._outbox.let_wait([act.act for act in lost if _changes_files(act)])
+            lost = [act for act in lost if not _changes_files(act)]
+        self._take_back(lost, why)
         return sent
 
     def turn_away(self, writes: StoreWrites) -> None:

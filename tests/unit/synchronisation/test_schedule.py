@@ -15,7 +15,7 @@ from pydantic import JsonValue
 
 from pacha.annotation.domain import AnnotationBatch, Assignment, Batch, ReviewBatch
 from pacha.annotation.subscriber import HANDLERS
-from pacha.shared_kernel.enumerations import PersonStatus, SynchronisationTrigger
+from pacha.shared_kernel.enumerations import FileState, PersonStatus, SynchronisationTrigger
 from pacha.shared_kernel.identifiers import RecordId
 from pacha.shared_kernel.records import Record
 from pacha.synchronisation.exchange_store import ExchangeOutcome
@@ -162,7 +162,7 @@ ESCALATION = RecordId(uuid.UUID("01900000-0000-7000-8000-000000000002"))
 
 def test_the_table_holds_the_urgent_acts_that_the_design_names() -> None:
     assert sorted(URGENT_ACTS) == sorted(
-        [*URGENT_TYPES, *CONFIGURATION_TYPES, *BATCH_TYPES, "Person"]
+        [*URGENT_TYPES, *CONFIGURATION_TYPES, *BATCH_TYPES, "CardMedium", "Person"]
     )
     assert all(row.act and row.source for row in URGENT_ACTS.values())
 
@@ -214,6 +214,25 @@ def test_a_person_record_is_urgent_only_when_it_sets_her_inactive(
     urgent = UrgentActs()
 
     urgent.saved([_record("Person", status=status, display_name="Invented")])
+
+    assert urgent.take() is owed
+
+
+@pytest.mark.parametrize(
+    ("body", "owed"),
+    [
+        ({"file_state": FileState.ERASED.value}, True),
+        ({"file_state": FileState.IN_THE_RECYCLE_BIN.value}, False),
+        ({"file_state": FileState.ERASED.value, "act": "send_sequence_to_repair"}, False),
+    ],
+    ids=["an erasure", "a change to «Papelera»", "a repair that names an erased file"],
+)
+def test_a_medium_s_record_is_urgent_only_when_it_erases_the_file(
+    body: dict[str, JsonValue], *, owed: bool
+) -> None:
+    urgent = UrgentActs()
+
+    urgent.saved([_record("CardMedium", **body)])
 
     assert urgent.take() is owed
 

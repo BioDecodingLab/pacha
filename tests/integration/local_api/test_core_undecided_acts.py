@@ -2,6 +2,7 @@
 
 The connection breaks, or the power goes, halfway through the upload of the founder's act. Until an
 exchange asks the cloud store whether it holds the file, PACHA cannot tell whether it keeps the act.
+Only an act on the state of files stays for certain, and the next exchange sends it again.
 """
 
 import dataclasses
@@ -18,7 +19,7 @@ from keyring.errors import KeyringError
 
 from pacha.local_api.core import Core
 from pacha.shared_kernel.dtos import PersonChanges
-from pacha.shared_kernel.enumerations import Role, VisitAction
+from pacha.shared_kernel.enumerations import FileState, Role, VisitAction
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import CameraId, SurveyId, VisitId
 from pacha.synchronisation.ports import CloudStoreUnreachableError
@@ -336,3 +337,55 @@ def test_a_card_whose_retrieval_counts_is_imported_while_another_act_is_undecide
 
     # An import runs without a connection, so only the card of an undecided visit waits (UC-14).
     assert (renamed, imported) == (204, (204, None))
+
+
+def _change_second_photo(founded: FoundedCore, state: FileState, reason: str | None) -> int:
+    """Send the photo IMG_0002.JPG to «Papelera» or restore it, and give the answer's status."""
+    ((photo_id,),) = founded.rows(
+        Module.MEDIA, "SELECT id FROM card_medium WHERE file_name = 'IMG_0002.JPG'"
+    )
+    response = founded.call(
+        "/media/change_file_state",
+        coordinator=founded.founder,
+        media={"media": [photo_id], "card": None, "deployment": None},
+        state=state.value,
+        reason=reason,
+    )
+    return response.status_code
+
+
+def _state_of_second_photo(founded: FoundedCore) -> str:
+    return founded.rows(
+        Module.MEDIA,
+        "SELECT media.file_state FROM media JOIN card_medium ON card_medium.id = media.id"
+        " WHERE card_medium.file_name = 'IMG_0002.JPG'",
+    )[0][0]
+
+
+def test_a_photo_whose_restore_broke_halfway_outlives_its_thirty_days_in_papelera(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    card = _card_of_three_photos(tmp_path / "cards")
+    with founded_core(tmp_path, monkeypatch) as founded:
+        visit = _record_the_retrieval(founded, _deployed(founded))
+        imported = _import(founded, card, visit)
+        binned = _change_second_photo(founded, FileState.IN_THE_RECYCLE_BIN, "Sale una persona")
+        in_the_bin = _state_of_second_photo(founded)
+        # This exchange packs the bundle of the weeks that passed, so the restore goes up next.
+        founded.world.advance(30 * 24 * 60 - 8)
+        founded.core.tick()
+        # Two minutes are left of the 30 days after which an exchange erases the photo (D-968).
+        founded.world.advance(6)
+        founded.store.cut_next_write = True
+        restored = _change_second_photo(founded, FileState.AVAILABLE, None)
+        broken_off = founded.undecided()
+        states = []
+        for _ in range(3):
+            founded.world.advance(6)
+            founded.core.tick()
+            states.append(_state_of_second_photo(founded))
+        left_undecided = founded.undecided()
+
+    assert (imported, binned, in_the_bin) == ((204, None), 204, "in the recycle bin")
+    assert (restored, broken_off) == (204, 1)
+    assert (states, left_undecided) == (["available"] * 3, 0)

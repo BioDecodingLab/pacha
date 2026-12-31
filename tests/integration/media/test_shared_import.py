@@ -11,7 +11,7 @@ import datetime as dt
 import typing
 import uuid
 from collections import Counter
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 from hypothesis import HealthCheck, given, settings
@@ -20,11 +20,11 @@ from hypothesis import strategies as st
 from pacha.media.domain import Card
 from pacha.media.tables import CardMediumRow
 from pacha.shared_kernel.dtos import ControlPhotoTime
-from pacha.shared_kernel.enumerations import TaskState
+from pacha.shared_kernel.enumerations import FileState, LostMediumSequenceDecision, TaskState
 from pacha.shared_kernel.identifiers import DeploymentId, MediaId, SequenceId
 from pacha.shared_kernel.records import Record
 from tests.contract_bindings.media.correct_clock import CONTROL, retrieval
-from tests.support.media_exchange import TwoComputers, fingerprints_recorded
+from tests.support.media_exchange import TwoComputers, change_photo, fingerprints_recorded
 from tests.support.media_world import FIRST_PHOTO, RETRIEVAL, UTC_MINUS_5, MediaWorld, burst
 
 if typing.TYPE_CHECKING:
@@ -285,18 +285,68 @@ def _move_held_sequence(laptop: MediaWorld) -> None:
     laptop.service.move_media(laptop.coordinator, {MediaId(uuid.UUID(medium.id))}, TARGET)
 
 
+def _bin_first_photo(laptop: MediaWorld) -> None:
+    """Send IMG_0001 to «Papelera» on the laptop; the photo opened the first burst's sequence."""
+    change_photo(laptop, "IMG_0001.JPG", FileState.IN_THE_RECYCLE_BIN, "shows a face")
+
+
+def _restore_first_photo(laptop: MediaWorld) -> None:
+    _bin_first_photo(laptop)
+    change_photo(laptop, "IMG_0001.JPG", FileState.AVAILABLE)
+
+
+def _repair_first_burst(laptop: MediaWorld) -> None:
+    """Send the first burst's sequence to repair, since IMG_0001 does not open (UC-02 E1.2)."""
+    first = _by_name(laptop)["IMG_0001.JPG"]
+    laptop.store.copies[PurePosixPath(first.store_path)] = b"not a photo"
+    laptop.service.send_sequence_to_repair(
+        laptop.shell.member, SequenceId(uuid.UUID(first.sequence)), None
+    )
+    assert _states(laptop)["IMG_0001.JPG"] == FileState.UNREADABLE.value
+
+
+def _repair_gone_photo(laptop: MediaWorld) -> None:
+    """Send the first burst's sequence to repair, whose record names the gone IMG_0001 (RP14)."""
+    _bin_first_photo(laptop)
+    sequence = SequenceId(uuid.UUID(_by_name(laptop)["IMG_0001.JPG"].sequence))
+    laptop.service.send_sequence_to_repair(laptop.shell.member, sequence, None)
+
+
+def _decide_on_gone_photo(laptop: MediaWorld) -> None:
+    """Have the first burst's sequence answered without the gone IMG_0001 (GF10)."""
+    _bin_first_photo(laptop)
+    [medium] = _media_of(laptop, ["IMG_0001.JPG"])
+    decision = LostMediumSequenceDecision.ANNOTATE_FROM_REMAINING_MEDIA
+    laptop.service.mark_medium_lost(laptop.coordinator, medium, "shows a face", decision)
+
+
 @pytest.mark.parametrize(
     "act",
-    [_correct_clock, _move_held_sequence],
-    ids=["clock correction", "move of a held sequence"],
+    [
+        _correct_clock,
+        _move_held_sequence,
+        _bin_first_photo,
+        _restore_first_photo,
+        _repair_first_burst,
+        _repair_gone_photo,
+        _decide_on_gone_photo,
+    ],
+    ids=[
+        "clock correction",
+        "move of a held sequence",
+        "move to Papelera",
+        "restore from Papelera",
+        "repair of a photo that does not open",
+        "repair that names a gone photo",
+        "decision on a gone photo",
+    ],
 )
 def test_an_act_between_the_grouping_and_a_cancel_keeps_no_cancelled_file(
     tmp_path: Path, act: "Callable[[MediaWorld], None]"
 ) -> None:
     # Arrange: as in the test above, the office records the card and four files and the laptop
-    # groups the card. The laptop then writes every medium of the first burst again, in the
-    # sequence that the office's IMG_0001 opened, before the coordinator cancels the office's
-    # import (MC9, MI18).
+    # groups the card. The laptop then writes IMG_0001 again, in the sequence that the photo
+    # opened, before the coordinator cancels the office's import (MC9, MI18).
     with TwoComputers.open(tmp_path, real_outbox=True) as computers:
         computers.add_card(CARD, burst(FIRST_PHOTO, TWO_BURSTS))
         office, laptop = computers.office, computers.laptop
@@ -318,8 +368,8 @@ def test_an_act_between_the_grouping_and_a_cancel_keeps_no_cancelled_file(
         office.store.after_copy = None
         computers.synchronise(office)
         computers.synchronise(laptop)
-        # Assert: the act's record of IMG_0001 only placed it, so the four files that only the
-        # office recorded have no medium left on either computer (UC-14 E16.1, V15.2).
+        # Assert: the act's record of IMG_0001 keeps no medium, so the four files that only the
+        # office recorded have none left on either computer (UC-14 E16.1, V15.2).
         for world in (office, laptop):
             assert len(world.card_media()) == 8
         # Act: the coordinator gives the card to the laptop again (UC-14 V1).
@@ -329,6 +379,36 @@ def test_an_act_between_the_grouping_and_a_cancel_keeps_no_cancelled_file(
         # Assert: the laptop copies the four files again, so the store holds all twelve.
         assert len(fingerprints_recorded(laptop.outbox.appended[made:])) == 4
         assert len(laptop.store.copies) == 12
+
+
+def test_a_clock_correction_that_missed_the_second_import_undoes_no_whole_copy(
+    tmp_path: Path,
+) -> None:
+    # Arrange: the office's copy of the last photo fails its check, and the laptop receives the
+    # card. The office then imports the card again, and the photo becomes available (UC-14 V1).
+    with TwoComputers.open(tmp_path) as computers:
+        computers.add_card(CARD, burst(FIRST_PHOTO, [10, 10]))
+        office, laptop = computers.office, computers.laptop
+        office.store.spoiled.add("DCIM/100MEDIA/IMG_0003.JPG")
+        office.import_card(CARD)
+        computers.synchronise(office)
+        assert _states(laptop)["IMG_0003.JPG"] == FileState.UNVERIFIED.value
+        office.store.spoiled.clear()
+        office.shell.later()
+        office.import_card(CARD)
+        # Act: the laptop corrects the clock before the second import reaches it (UC-14 E19).
+        laptop.shell.later(2)
+        _correct_clock(laptop)
+        computers.synchronise(office)
+        computers.synchronise(laptop)
+        # Assert: the laptop's record only repeats the state of the failed copy (GF9).
+        for world in (office, laptop):
+            assert _states(world)["IMG_0003.JPG"] == FileState.AVAILABLE.value
+
+
+def _states(world: MediaWorld) -> dict[str, str]:
+    """Read the state of each photo by the name of its file."""
+    return {name: row.file_state for name, row in world.media_by_name().items()}
 
 
 def _by_name(world: MediaWorld) -> dict[str, CardMediumRow]:

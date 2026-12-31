@@ -33,6 +33,9 @@ from pacha.shared_kernel.paths import inside, joined
 # the shared folder, which holds the copy without GPS (D-354, D-881).
 _FETCH_ORDER: Final = (FolderKind.COORDINATORS_FOLDER, FolderKind.SHARED_FOLDER)
 
+_SHA256_LENGTH: Final = 64
+"""How many characters rclone gives the hash at the start of each line, before the file's name."""
+
 
 class _Free(BaseModel):
     model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
@@ -80,8 +83,9 @@ class RcloneCloudStore:
             paths: Gives the path that the import of each card's medium recorded, and None for
                 a photo that an expert brought. ``recorded_paths`` reads Media's own file, so
                 over that lookup only the core's thread may call a method that takes a medium.
-                ``listing`` and ``delete_file`` name files alone and may run on a thread apart,
-                as every method may over the fixed paths of ``CloudReach.cloud_for``.
+                ``listing``, ``sha256_of`` and ``delete_file`` name files alone and may run on a
+                thread apart, as every method may over the fixed paths of
+                ``CloudReach.cloud_for``.
 
         Raises:
             ValueError: When the folders lack the shared folder.
@@ -197,7 +201,9 @@ class RcloneCloudStore:
             raise FileNotFoundError(message)
         params = {"fs": f"{_slashed(root)}{place}", "hashType": "sha256"}
         answer = _HashSum.model_validate(self._control.call("operations/hashsum", params))
-        found = answer.hashsum[0].split()[0] if answer.hashsum else ""
+        # rclone fills the place of an absent hash with blanks before the file's name, so a name
+        # must never read as a hash: an erased file would then stay in the store (UC-10 V7.2).
+        found = answer.hashsum[0][:_SHA256_LENGTH].strip().lower() if answer.hashsum else ""
         if found:
             return found
         return hashlib.sha256(self._control.download(root, str(place))).hexdigest()
@@ -245,6 +251,33 @@ class RcloneCloudStore:
             message = f"the cloud store did not give back the files of its {folder}"
             raise ConnectionError(message) from error
         return sorted(stored, key=lambda found: found.name)
+
+    def sha256_of(self, folder: FolderKind, name: str) -> str | None:
+        """Give the SHA-256 of one file under the media folder of a folder.
+
+        Args:
+            folder: The folder that holds the file.
+            name: The file's name, as ``listing`` gives it.
+
+        Returns:
+            The SHA-256 in lower-case hexadecimal, read back as ``hash_of`` does when the provider
+            gives none, or None when no file lies there.
+
+        Raises:
+            PermissionError: When this computer does not reach the folder.
+            ConnectionError: When rclone or the provider behind it does not answer or refuses.
+        """
+        root = self._root(folder)
+        try:
+            return self._hash_at(root, PurePosixPath(MEDIA_FOLDER) / name)
+        except FileNotFoundError:
+            return None
+        # The remote control raises Synchronisation's errors, which Media may not import (C14 of
+        # D-1066); each one leaves the file unread, so the port's own error carries it.
+        # pylint: disable-next=broad-exception-caught  # Raised again as the port's error.
+        except Exception as error:
+            message = f"the cloud store did not give the SHA-256 of the file {name}"
+            raise ConnectionError(message) from error
 
     def delete_file(self, folder: FolderKind, name: str) -> None:
         """Delete one file under the media folder of a folder.

@@ -284,6 +284,8 @@ def test_a_restore_reads_both_parts_back_through_rclone(
     place = _place(scene, folder, kind)
     scene.world.service.back_up_media(scene.world.coordinator, scene.request(place))
     restore = RestoreScene(scene, place)
+    # The photo turned out damaged after its import, whose own instant would date it (GF9).
+    restore.world.shell.later()
     restore.set_state(GPS_PHOTO, FileState.UNREADABLE, "no se abre")
     gps = restore.medium(GPS_PHOTO)
 

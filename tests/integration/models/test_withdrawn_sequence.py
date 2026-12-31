@@ -30,6 +30,9 @@ def _medium(world: MediaWorld, file_name: str) -> MediaId:
 def _withdraw_on(laptop: MediaWorld, file_name: str) -> None:
     """Make a photo unreadable as a check on the laptop would, then mark it lost and withdraw."""
     medium = _medium(laptop, file_name)
+    # A damage that dates from the instant of the import would be the import's own (GF9 in
+    # docs/design/media.md).
+    laptop.shell.later()
     with laptop.own.bound():
         found = restore_rows.find_medium(medium)
     assert found is not None, f"{file_name} has no medium"

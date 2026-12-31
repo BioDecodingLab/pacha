@@ -41,6 +41,8 @@ from pacha.media.records import (
 from pacha.media.tables import (
     BroughtPhotoRow,
     CoveredMediumRow,
+    FileStateChangeRow,
+    GoneMediumRow,
     HeldSequenceRow,
     LostBackupPlaceRow,
     MediumInRepairRow,
@@ -96,6 +98,8 @@ _DERIVED: Final[tuple[type[peewee.Model], ...]] = (
     *itertools.chain.from_iterable(TABLES_OF.values()),
     BroughtPhotoRow,
     CoveredMediumRow,
+    FileStateChangeRow,
+    GoneMediumRow,
     HeldSequenceRow,
     LostBackupPlaceRow,
     MediumInRepairRow,

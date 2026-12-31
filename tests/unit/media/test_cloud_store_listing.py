@@ -34,6 +34,8 @@ class ScriptedControl:
         has_media_folder: Whether the folder holds a media folder at all.
         fails_media_listing: Whether the listing of the media folder fails while the root lists.
         fails_download: Whether reading a file back fails.
+        hash_lines: What rclone answers when asked for the hash of one file, or None when no test
+            asks. rclone writes the hash in 64 places and then the file's name, as sha256sum does.
         downloaded: The paths that the store read back, in order.
     """
 
@@ -42,10 +44,15 @@ class ScriptedControl:
     has_media_folder: bool = True
     fails_media_listing: bool = False
     fails_download: bool = False
+    hash_lines: list[str] | None = None
     downloaded: list[str] = field(default_factory=list)
 
     def call(self, command: str, params: Mapping[str, object]) -> dict[str, object]:
-        """Answer the listing of the root, of the media folder, and the stat of a path."""
+        """Answer the listing of the root, of the media folder, the stat of a path and a hash."""
+        if self.hash_lines is not None and command == "operations/hashsum":
+            return {"hashType": "sha256", "hashsum": self.hash_lines}
+        if self.hash_lines is not None and command == "operations/stat":
+            return {"item": {"Path": params["remote"]}}
         is_media_folder = params.get("remote") == MEDIA_FOLDER
         if command == "operations/stat" and is_media_folder:
             return {"item": {"Path": MEDIA_FOLDER} if self.has_media_folder else None}
@@ -110,6 +117,32 @@ def test_a_file_that_the_provider_hashes_is_not_read_back() -> None:
 
     assert [found.sha256 for found in listed] == [hashlib.sha256(b"a photo of a puma").hexdigest()]
     assert not control.downloaded
+
+
+@pytest.mark.parametrize(
+    "hash_lines",
+    [[f"{'':64}  puma.jpg"], []],
+    ids=["no hash for this file", "no hash for any file"],
+)
+def test_a_file_whose_hash_the_provider_lacks_is_read_back(hash_lines: list[str]) -> None:
+    # Google Drive holds no SHA-256 for some files that went up before 2018, and OneDrive for none.
+    control = ScriptedControl({"puma.jpg": b"a photo of a puma"}, hash_lines=hash_lines)
+
+    found = _store(control).sha256_of(SHARED, "puma.jpg")
+
+    assert found == hashlib.sha256(b"a photo of a puma").hexdigest()
+    assert control.downloaded == [f"{MEDIA_FOLDER}/puma.jpg"]
+
+
+def test_a_hash_in_capitals_reads_as_the_listing_gives_it() -> None:
+    sha256 = hashlib.sha256(b"a photo of a puma").hexdigest()
+    control = ScriptedControl(
+        {"puma.jpg": b"a photo of a puma"}, hash_lines=[f"{sha256.upper()}  puma.jpg"]
+    )
+
+    found = _store(control).sha256_of(SHARED, "puma.jpg")
+
+    assert (found, control.downloaded) == (sha256, [])
 
 
 def test_a_listing_that_fails_on_a_media_folder_that_exists_is_no_empty_folder() -> None:

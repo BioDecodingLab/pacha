@@ -19,7 +19,13 @@ from pydantic import JsonValue
 
 from pacha.local_api.operations import catalog_operations
 from pacha.shared_kernel.dtos import PersonChanges
-from pacha.shared_kernel.enumerations import FieldReaders, PersonStatus, Role, StoreWrites
+from pacha.shared_kernel.enumerations import (
+    FieldReaders,
+    FileState,
+    PersonStatus,
+    Role,
+    StoreWrites,
+)
 from pacha.shared_kernel.identifiers import ComputerKeyId, RecordId
 from pacha.shared_kernel.records import Record, make_record
 from pacha.synchronisation.adapters.store_replies import STORE_REPLIES, StoreReply, error_of
@@ -105,6 +111,20 @@ def test_a_change_of_a_person_goes_into_the_reserve_only_when_it_removes_roles_o
     )
 
 
+@pytest.mark.parametrize(
+    ("state", "behaviour"),
+    [
+        (FileState.ERASED, ActWhileStoreRefuses.RESERVE),
+        (FileState.IN_THE_RECYCLE_BIN, ActWhileStoreRefuses.NEEDS_THE_CLOUD),
+        (FileState.AVAILABLE, ActWhileStoreRefuses.NEEDS_THE_CLOUD),
+    ],
+)
+def test_a_change_of_a_file_goes_into_the_reserve_only_when_it_erases_the_file(
+    state: FileState, behaviour: ActWhileStoreRefuses
+) -> None:
+    assert act_while_store_refuses("change_file_state", {"state": state}) is behaviour
+
+
 @pytest.mark.parametrize("writes", NOT_ACCEPTED)
 def test_a_restriction_goes_into_the_reserve_only_when_it_blanks_the_earlier_answers(
     writes: StoreWrites,
@@ -149,7 +169,7 @@ def test_a_query_with_a_row_answers_while_the_store_refuses_writes() -> None:
         ("import_card", ActWhileStoreSilent.WAITS),
         ("import_archive", ActWhileStoreSilent.WAITS),
         ("get_medium", ActWhileStoreSilent.ANSWERS),
-        # The six acts of the reserve, which serves a full store alone. The contract of
+        # Acts of the reserve, which serves a full store alone. The contract of
         # erase_message_text names no failure of the store, and the act refuses all the same.
         ("update_person", ActWhileStoreSilent.REFUSES),
         ("revoke_computer_key", ActWhileStoreSilent.REFUSES),
@@ -198,6 +218,14 @@ def test_only_the_records_of_security_and_privacy_acts_go_into_the_reserve() -> 
     assert goes_into_reserve(_record("RoleGrant", removed_at=NOW.isoformat()))
     assert not goes_into_reserve(_record("RoleGrant", removed_at=None))
     assert not goes_into_reserve(_record("Person", status=PersonStatus.ACTIVE.value))
+    assert goes_into_reserve(_record("CardMedium", file_state=FileState.ERASED.value))
+    assert not goes_into_reserve(
+        _record("CardMedium", file_state=FileState.IN_THE_RECYCLE_BIN.value)
+    )
+    # A repair copies the state of a file that was erased before, so it is no privacy act.
+    assert not goes_into_reserve(
+        _record("CardMedium", file_state=FileState.ERASED.value, act="send_sequence_to_repair")
+    )
     assert goes_into_reserve(_record("RecordBlanking"))
     assert goes_into_reserve(_record("Answer", blanked=True))
     assert goes_into_reserve(_record("AnswerCopy"))

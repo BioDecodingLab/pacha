@@ -11,9 +11,7 @@ from collections.abc import Callable
 from typing import Final
 
 from pacha.shared_kernel.enumerations import FileState, TaskKind, TaskState
-
-GONE: Final = frozenset({FileState.IN_THE_RECYCLE_BIN, FileState.ERASED})
-"""The states of a medium whose file no restore from a backup brings back (D-956, D-968)."""
+from pacha.shared_kernel.file_standing import GONE
 
 PHOTO_TRANSFERS: Final = frozenset({TaskKind.UPLOAD, TaskKind.DOWNLOAD})
 """The kinds of task that move photos, and that a person may start again once cancelled (UC-50)."""

@@ -14,7 +14,15 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from pacha.media.store_ports import StoredFile
-from pacha.media.store_rules import Checked, Finding, StoreMedium, StoreProblem, judge
+from pacha.media.store_rules import (
+    Checked,
+    Finding,
+    PathClaims,
+    StoreMedium,
+    StoreProblem,
+    erased_and_absent,
+    judge,
+)
 from pacha.shared_kernel.enumerations import FileState, FolderKind
 from pacha.shared_kernel.identifiers import MediaId
 from pacha.shared_kernel.values import Fingerprint
@@ -84,6 +92,58 @@ def test_a_file_that_the_store_does_not_list_is_missing() -> None:
     assert judgement.findings == (
         Finding(StoreProblem.MISSING, SHARED, str(item.medium.id), item.medium.id),
     )
+
+
+def test_the_one_file_of_two_erased_media_came_back_only_once_both_were_gone() -> None:
+    # Two imports recorded two photos at one path, and a coordinator erased both (SC22).
+    path = "CAM03_R1/DCIM/100MEDIA/IMG_0001.JPG"
+    first, second = (_medium(number, FileState.ERASED, path=path) for number in (1, 2))
+    found = StoredFile(path, _sha("original 1"))
+    judgement = judge([first, second], {SHARED: [found]}, set())
+
+    one_gone = judgement.returned_among({first.medium.id})
+    both_gone = judgement.returned_among(_held([first, second]))
+
+    assert not one_gone.findings
+    assert {finding.name for finding in both_gone.findings} == {path}
+
+
+def test_an_erased_medium_is_absent_once_every_folder_of_its_files_is_listed_without_them() -> None:
+    plain, with_gps = _medium(1, FileState.ERASED), _medium(2, FileState.ERASED, gps=True)
+    in_use = _medium(3)
+    items = [plain, with_gps, in_use]
+
+    shared_only = erased_and_absent(items, {SHARED: []})
+    both_folders = erased_and_absent(items, {SHARED: [], COORDINATORS: []})
+    one_file_left = erased_and_absent(items, {SHARED: [_file(plain)], COORDINATORS: []})
+    # The signer's computer removed the members' copy, and the original is still on its way out.
+    original_left = erased_and_absent(items, {SHARED: [], COORDINATORS: [_file(with_gps)]})
+
+    assert shared_only == {plain.medium.id}
+    assert both_folders == {plain.medium.id, with_gps.medium.id}
+    assert one_file_left == {with_gps.medium.id}
+    assert original_left == {plain.medium.id}
+
+
+def test_an_erased_medium_is_not_absent_while_a_file_lies_under_its_identifier() -> None:
+    # Someone brought the copy of a backup place, which names each file by its medium (SC13).
+    erased = _medium(1, FileState.ERASED, path=UPLOADED_AT)
+
+    assert erased_and_absent([erased], {SHARED: [_file(erased)]}) == frozenset()
+
+
+def test_a_file_that_a_photo_in_use_has_at_the_same_path_is_no_file_of_an_erased_one() -> None:
+    erased = _medium(1, FileState.ERASED, gps=True, path=UPLOADED_AT)
+    in_use = _medium(2, path=UPLOADED_AT)
+    shared = {SHARED: [_uploaded(in_use)]}
+
+    original_left = erased_and_absent(
+        [erased, in_use], {**shared, COORDINATORS: [_uploaded(erased)]}
+    )
+    original_gone = erased_and_absent([erased, in_use], {**shared, COORDINATORS: []})
+
+    assert original_left == frozenset()
+    assert original_gone == {erased.medium.id}
 
 
 def test_the_store_may_write_the_hash_in_capitals() -> None:
@@ -333,6 +393,90 @@ def test_an_erased_photo_never_deletes_the_file_of_another_photo_with_its_record
     for held in (_held([erased, kept]), set()):
         for items in ([erased, kept], [kept, erased]):
             assert judge(items, listed, held).findings == (returned,)
+
+
+@pytest.mark.parametrize("state", [state for state in FileState if state is not FileState.ERASED])
+def test_the_file_of_an_erased_photo_is_found_again_whatever_the_photo_in_use_at_its_path(
+    state: FileState,
+) -> None:
+    # The other photo may never have gone up, as a damaged or a lost one, or an earlier upload of
+    # it was replaced there (SC22).
+    erased = _medium(1, FileState.ERASED, path=UPLOADED_AT)
+    in_use = _medium(2, state, path=UPLOADED_AT)
+    listed = {SHARED: [_uploaded(erased)]}
+
+    findings = judge([erased, in_use], listed, set()).findings
+
+    assert findings == (Finding(StoreProblem.ERASED_AGAIN, SHARED, UPLOADED_AT, erased.medium.id),)
+    assert erased_and_absent([erased, in_use], listed) == frozenset()
+
+
+@pytest.mark.parametrize(
+    ("text", "is_of_erased"),
+    [
+        ("original 1", True),
+        ("copy 1", True),
+        ("original 2", False),
+        ("copy 2", False),
+        ("a file that both imports recorded", False),
+        ("a puma from elsewhere", False),
+    ],
+)
+def test_the_sha_256_tells_whose_file_lies_at_a_shared_path(
+    text: str, *, is_of_erased: bool
+) -> None:
+    # Someone may import the members' copy of a photo as a card's file, and that file is then of
+    # both photos.
+    both = Fingerprint(_sha("a file that both imports recorded"))
+    claims = PathClaims(
+        erased=_medium(1, gps=True).medium.fingerprints | {both},
+        in_use=_medium(2, gps=True).medium.fingerprints | {both},
+    )
+
+    assert claims.is_of_erased(_sha(text)) is is_of_erased
+    # A provider may write the hash in capitals.
+    assert claims.is_of_erased(_sha(text).upper()) is is_of_erased
+
+
+@pytest.mark.parametrize("number", [2, 3])
+def test_a_file_that_one_of_two_photos_in_use_shares_with_an_erased_one_stays(number: int) -> None:
+    # Someone imported the members' copy of one photo as a card's file and then erased it.
+    copy = f"copy {number}"
+    erased = _medium(1, FileState.ERASED, path=UPLOADED_AT)
+    medium = dataclasses.replace(erased.medium, fingerprint=Fingerprint(_sha(copy)))
+    erased = dataclasses.replace(erased, medium=medium)
+    in_use = [_medium(each, gps=True, path=UPLOADED_AT) for each in (2, 3)]
+
+    findings = judge([erased, *in_use], {SHARED: [_uploaded(erased, copy)]}, set()).findings
+
+    assert not findings
+
+
+@pytest.mark.parametrize(
+    ("gps", "state", "returned"),
+    [
+        (False, FileState.AVAILABLE, True),
+        (True, FileState.AVAILABLE, False),
+        (False, FileState.RETAINED, False),
+    ],
+    ids=["without GPS", "with GPS", "retained"],
+)
+def test_an_altered_original_of_an_erased_photo_is_its_own_unless_the_one_in_use_has_one_there(
+    *, gps: bool, state: FileState, returned: bool
+) -> None:
+    # Only a photo with GPS or a retained one has a file in the coordinators' folder, so any file
+    # there is the erased photo's otherwise, whatever its SHA-256 (SC24).
+    erased = _medium(1, FileState.ERASED, gps=True, path=UPLOADED_AT)
+    in_use = _medium(2, state, gps=gps, path=UPLOADED_AT)
+    listed = {
+        SHARED: [_uploaded(in_use)],
+        COORDINATORS: [_uploaded(erased, "an altered original")],
+    }
+
+    findings = judge([erased, in_use], listed, set()).findings
+
+    found = Finding(StoreProblem.ERASED_AGAIN, COORDINATORS, UPLOADED_AT, erased.medium.id)
+    assert findings == ((found,) if returned else ())
 
 
 _OUTCOMES = st.sampled_from(["ok", "altered", "missing"])

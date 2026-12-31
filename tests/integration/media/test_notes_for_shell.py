@@ -24,8 +24,9 @@ from pacha.media.tables import (
     SequenceRow,
 )
 from pacha.shared_kernel.dtos import UnsavedWork
+from pacha.shared_kernel.enumerations import FileState
 from pacha.shared_kernel.files import Module
-from pacha.shared_kernel.identifiers import BackupPlaceId, MediaId, SequenceId
+from pacha.shared_kernel.identifiers import BackupPlaceId, MediaId, SequenceId, TrackId
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.views import BackupView, OwnerFile, SequenceView
 from tests.support.bus import arrival
@@ -74,14 +75,27 @@ def _desk_that_lacks(
         yield land_the_late_ones
 
 
-def _send_to_repair(scene: RestoreScene) -> Record:
-    world = scene.world
+def _spoil_the_failing_photo(world: MediaWorld) -> CardMediumRow:
+    """Make the file of the failing photo one that does not open, and give the photo's row."""
     with world.own.bound():
         row = CardMediumRow.get(CardMediumRow.file_name == _FAILING)
     world.store.copies[PurePosixPath(row.store_path)] = b"not a photo"
+    return row
+
+
+def _send_to_repair(scene: RestoreScene) -> Record:
+    world = scene.world
+    row = _spoil_the_failing_photo(world)
     world.service.send_sequence_to_repair(
         world.shell.member, SequenceId(uuid.UUID(str(row.sequence))), _WORK
     )
+    return world.outbox.appended[-1]
+
+
+def _send_animal_to_repair(scene: RestoreScene) -> Record:
+    world = scene.world
+    medium = MediaId(uuid.UUID(str(_spoil_the_failing_photo(world).id)))
+    world.service.send_track_to_repair(world.shell.member, TrackId(uuid.UUID(int=7)), medium, None)
     return world.outbox.appended[-1]
 
 
@@ -90,10 +104,13 @@ def _code(tmp_path: Path, repair: Record) -> str | None:
     return view.code_in_repair(repair.identifier, MediaId(uuid.UUID(str(repair.body["media"]))))
 
 
+@pytest.mark.parametrize(
+    "send", [_send_to_repair, _send_animal_to_repair], ids=["sequence", "animal"]
+)
 def test_a_repair_keeps_the_code_that_its_sequence_had_when_the_record_arrived(
-    tmp_path: Path, scene: RestoreScene
+    tmp_path: Path, scene: RestoreScene, send: Callable[[RestoreScene], Record]
 ) -> None:
-    repair = _send_to_repair(scene)
+    repair = send(scene)
     waiting = _code(tmp_path, repair)
 
     _hand(scene, repair)
@@ -130,6 +147,19 @@ def test_a_replay_names_a_repair_by_the_media_that_arrived_before_it(
         assert alone_on_the_card is not None
         assert alone_on_the_card.endswith("-0001")
         assert _code(desk, repair) == alone_on_the_card.replace("-0001", "-0002")
+
+
+def test_a_restore_from_papelera_names_itself_and_notes_no_code(scene: RestoreScene) -> None:
+    # Each code takes a read of the whole card, and a restore may bring 3,000 photos back.
+    scene.set_state(_FAILING, FileState.IN_THE_RECYCLE_BIN, "borrosa")
+    scene.set_state(_FAILING, FileState.AVAILABLE)
+    restore = scene.world.outbox.appended[-1]
+
+    _hand(scene, restore)
+
+    assert "act" in restore.body
+    with scene.world.own.bound():
+        assert MediumInRepairRow.get_or_none() is None
 
 
 def test_a_repair_that_the_arrival_check_refuses_notes_no_code(

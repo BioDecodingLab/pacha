@@ -13,8 +13,9 @@ from typing import TYPE_CHECKING, Final, cast
 
 from pacha.media.backup_queries import left_without_copy
 from pacha.media.backup_rows import find_placed_media
-from pacha.media.records import REPAIR_KEYS, RowHandler
+from pacha.media.records import RowHandler
 from pacha.media.tables import CardMediumRow, LostBackupPlaceRow, MediumInRepairRow
+from pacha.shared_kernel.file_standing import REPAIRS
 from pacha.shared_kernel.files import OwnRows
 from pacha.shared_kernel.identifiers import BackupPlaceId
 from pacha.shared_kernel.records import Record, Verdict
@@ -31,6 +32,9 @@ BACKUP_PLACE: Final = "BackupPlace"
 
 _LOSS: Final = "record_backup_place_lost"
 """The act of the BackupPlace record that marks a place lost, which its body names under «act»."""
+
+_REPAIR_ACTS: Final = frozenset(act.value for act in REPAIRS)
+"""The acts of the CardMedium records that send a medium to repair, as their bodies name them."""
 
 
 class CardMediumHandler:
@@ -56,7 +60,9 @@ class CardMediumHandler:
             ValueError: When the record's version or body does not fit its type.
         """
         self._rows.handle(record, arrival)
-        if record.verdict is not Verdict.COUNTS or not record.body.keys() >= REPAIR_KEYS:
+        # The shell tells of the two repairs alone. A restore names itself too, and the code of a
+        # sequence takes a read of the whole card, so 3,000 restored photos must not ask for it.
+        if record.verdict is not Verdict.COUNTS or record.body.get("act") not in _REPAIR_ACTS:
             return
         medium = str(record.body["media"])
         code = self._sequence_code(medium)

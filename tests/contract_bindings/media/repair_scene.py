@@ -13,6 +13,7 @@ from pathlib import Path, PurePosixPath
 from pacha.media import records
 from pacha.media.wait_rows import decodes
 from pacha.shared_kernel.enumerations import FileState, MediaKind
+from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import SequenceId
 from tests.support.restores import RestoreScene, restore_scene_in
 
@@ -57,3 +58,28 @@ def open_scene(folder: Path) -> Iterator[RestoreScene]:
     """Open the scene with its card imported, in a folder of its own."""
     with restore_scene_in(folder) as scene:
         yield scene
+
+
+def names_gone_medium(scene: RestoreScene, file_name: str, act: str) -> bool:
+    """Tell whether the last record names a gone photo under the keys of an act (Q3 of both acts).
+
+    The other modules set the sequence aside and tell the coordinators from these keys alone
+    (RP12 and RP14 in docs/design/media.md).
+
+    Args:
+        scene: The scene of the repair.
+        file_name: The photo's name in the card.
+        act: The command that must have written the record.
+
+    Returns:
+        True when the record keeps the photo's state and dates the act.
+    """
+    world = scene.world
+    body = world.outbox.appended[-1].body
+    return (body["id"], body["act"], body["media"], body["file_state"], body["since"]) == (
+        str(scene.medium(file_name)),
+        act,
+        str(scene.medium(file_name)),
+        scene.row(file_name).file_state,
+        to_column(world.shell.clock.now()),
+    )

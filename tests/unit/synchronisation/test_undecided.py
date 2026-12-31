@@ -16,7 +16,7 @@ from pacha.shared_kernel.dtos import (
     MessageDraft,
     ProposalAcceptance,
 )
-from pacha.shared_kernel.enumerations import AcceptanceScope
+from pacha.shared_kernel.enumerations import AcceptanceScope, FileState
 from pacha.shared_kernel.identifiers import (
     BackupPlaceId,
     DeploymentId,
@@ -198,12 +198,20 @@ def test_a_backup_waits_for_what_an_undecided_act_made_and_for_nothing_that_it_c
     assert builds_on_undecided("back_up_media", backup, [undecided]) is waits
 
 
-@pytest.mark.parametrize("command", ["send_sequence_to_repair", "send_track_to_repair"])
-def test_a_message_about_a_photo_saves_while_the_repair_of_the_photo_is_undecided(
-    command: str,
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"act": "send_sequence_to_repair"},
+        {"act": "send_track_to_repair"},
+        {"file_state": FileState.IN_THE_RECYCLE_BIN.value},
+    ],
+    ids=["sequence to repair", "animal to repair", "photo to «Papelera»"],
+)
+def test_a_message_about_a_photo_saves_while_a_change_of_the_photo_is_undecided(
+    change: Mapping[str, JsonValue],
 ) -> None:
-    # A message always waits in the outbox, and the photo outlives a repair taken back (CE-4).
-    repair = _undecided(("CardMedium", {"id": str(_PHOTO), "act": command}))
+    # A message always waits in the outbox, and the photo outlives a change taken back (CE-4).
+    undecided = _undecided(("CardMedium", {"id": str(_PHOTO), **change}))
     draft = MessageDraft(
         sequence=SequenceId(_SEQUENCE),
         field=ObservationFieldId(uuid.UUID(int=61)),
@@ -215,7 +223,7 @@ def test_a_message_about_a_photo_saves_while_the_repair_of_the_photo_is_undecide
 
     message = {"author": _NADIA, "draft": draft}
 
-    assert builds_on_undecided("write_message", message, [repair]) is False
+    assert builds_on_undecided("write_message", message, [undecided]) is False
 
 
 @pytest.mark.parametrize(
