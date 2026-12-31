@@ -2,11 +2,12 @@
  * The screen «Tarjetas y medios», where a coordinator imports a card (UC-14).
  *
  * The coordinator gives the card's folder, sees what PACHA read on it before anything is copied,
- * confirms, follows the copy and reads the result. The screen follows the Figma frames of UC-14:
- * 791:107161 and 791:106029 for what PACHA read, 894:118775 for files outside the period, and
- * 56:3974 and 886:116844 for the copy, its result and a cut copy (D-1117). The files that the
- * import sets apart, and a deployment that another computer changes meanwhile, take the cards of
- * `SetApartCards.tsx` (UC-14 E5 to E19).
+ * confirms, follows the copy and reads the result. When the folder's name matches no station, the
+ * screen asks for the station first (`StationCard.tsx`, frame 887:116045). The screen follows
+ * the Figma frames of UC-14: 791:107161 and 791:106029 for what PACHA read, 894:118775 for files
+ * outside the period, and 56:3974 and 886:116844 for the copy, its result and a cut copy
+ * (D-1117). The files that the import sets apart, and a deployment that another computer changes
+ * meanwhile, take the cards of `SetApartCards.tsx` (UC-14 E5 to E19).
  *
  * A card given again names the files that PACHA copies again and the sequences that changed
  * (UC-14 V1, frame 237:34873), and a cancelled copy says what PACHA removed or kept (V15, frame
@@ -35,8 +36,10 @@ import { Button, ButtonVariant } from '../../components/Button.tsx';
 import { EmptyState } from '../../components/EmptyState.tsx';
 import { Glyph } from '../../components/icons.tsx';
 import { PageHeader } from '../../components/PageHeader.tsx';
+import type { SelectOption } from '../../components/SelectField.tsx';
 import { Switch } from '../../components/Switch.tsx';
 import { TextField } from '../../components/TextField.tsx';
+import { EVERY_DEPLOYMENT } from '../field-register/calls.ts';
 import {
   answerArrivalPhoto,
   asksArrivalPhoto,
@@ -60,6 +63,7 @@ import {
   previewRequest,
   type Reading,
   recordedElsewhere,
+  stationOptions,
   takingVisit,
 } from './import-flow.ts';
 import {
@@ -80,6 +84,7 @@ import {
   ReadCard,
   VisitCard,
 } from './ReviewStep.tsx';
+import { StationCard } from './StationCard.tsx';
 import {
   ArrivalPhotoCard,
   ChangedCards,
@@ -141,6 +146,18 @@ interface CopyReadings {
 type Stage =
   | { readonly kind: 'choose'; readonly busy: boolean; readonly problem?: string | undefined }
   | {
+      /** The folder's name matches no station, so the page asks for it (UC-14 main.1). */
+      readonly kind: 'station';
+      /** What she gave at step 1, before PACHA knows the station. */
+      readonly choices: ImportChoices;
+      /** The name under which PACHA keeps her choice for the camera's later cards. */
+      readonly folderName: string;
+      readonly stations: readonly SelectOption<string>[];
+      readonly picked: string | undefined;
+      readonly saving: boolean;
+      readonly problem?: string | undefined;
+    }
+  | {
       readonly kind: 'review';
       readonly review: Review;
       readonly busy: boolean;
@@ -176,6 +193,9 @@ type Stage =
     }
   | { readonly kind: 'cancelled'; readonly cancelled: CancelledCopy };
 
+/** The stage that asks for the folder's station. */
+type StationStage = Extract<Stage, { readonly kind: 'station' }>;
+
 /**
  * Says in Spanish why a call did not give its answer.
  *
@@ -209,6 +229,7 @@ export function problemOf<P extends OperationPath>(result: OperationResult<P>): 
         422: PROBLEMS.input,
         501: PROBLEMS.notBuilt,
         503: PROBLEMS.unavailable,
+        507: PROBLEMS.storeClosed,
       };
       return byStatus[status] ?? PROBLEMS.fault;
     }
@@ -331,12 +352,19 @@ function ImportFlow({
   const inHand = useRef<CopyReadings>({});
   const screen = useRef<HTMLDivElement>(null);
 
-  // Each new step moves the focus to the page's heading, so a screen reader announces where the
-  // import stands and the keyboard starts from the top of the step (WCAG 2.2, 2.4.3, D-1106).
+  // Each later step, the way back to step 1 included, moves the focus to the page's heading, so
+  // a screen reader announces where the import stands and the keyboard starts from the top of the
+  // step (WCAG 2.2, 2.4.3, D-1106). The step that opens the screen leaves the focus where it was.
+  // A card left to the models takes a view of its own, although its stage stays the same.
   const view = stage.kind === 'imported' && stage.modelsOnly === true ? 'models' : stage.kind;
+  const focusedStep = useRef(view);
   useEffect(() => {
+    if (view === focusedStep.current) {
+      return;
+    }
+    focusedStep.current = view;
     const heading = screen.current?.querySelector('h1');
-    if (heading !== null && heading !== undefined && view !== 'choose') {
+    if (heading !== null && heading !== undefined) {
       heading.tabIndex = -1;
       heading.focus();
     }
@@ -456,6 +484,64 @@ function ImportFlow({
         toCopyAgain: toCopyAgain.answer,
       },
     };
+  }
+
+  // Asks which station the folder's name stands for before the first preview, so the preview
+  // reads the visits at that station, and asks her for it when the name matches none (UC-14
+  // main.1, main.2 and V4.1).
+  async function findStation(choices: ImportChoices): Promise<void> {
+    setStage({ kind: 'choose', busy: true });
+    const found = answerOf(
+      await api.call('/media/get_folder_station', {
+        coordinator: person,
+        card_folder: choices.folder,
+      }),
+    );
+    if (!found.ok) {
+      setStage({ kind: 'choose', busy: false, problem: found.problem });
+      return;
+    }
+    const { station, folder_name: folderName } = found.answer;
+    if (station !== null) {
+      await read({ ...choices, folderStation: station });
+      return;
+    }
+    const deployments = answerOf(
+      await api.call('/field_register/list_deployments', {
+        member: person,
+        filter: EVERY_DEPLOYMENT,
+      }),
+    );
+    if (!deployments.ok) {
+      setStage({ kind: 'choose', busy: false, problem: deployments.problem });
+      return;
+    }
+    setStage({
+      kind: 'station',
+      choices,
+      folderName,
+      stations: stationOptions(deployments.answer),
+      picked: undefined,
+      saving: false,
+    });
+  }
+
+  // Saves her choice for the camera's later cards, then reads the card at that station. A
+  // refused save keeps the card and her pick, so she can try again (UC-14 main.1).
+  async function saveStation(ask: StationStage, station: string): Promise<void> {
+    setStage({ ...ask, saving: true, problem: undefined });
+    const problem = problemOf(
+      await api.call('/media/save_folder_mapping', {
+        coordinator: person,
+        folder_name: ask.folderName,
+        station,
+      }),
+    );
+    if (problem !== undefined) {
+      setStage({ ...ask, saving: false, problem });
+      return;
+    }
+    await read({ ...ask.choices, folderStation: station });
   }
 
   async function read(choices: ImportChoices, before?: Review): Promise<void> {
@@ -893,7 +979,8 @@ function ImportFlow({
   }
 
   const review = stage.kind === 'review' ? stage : undefined;
-  const { busy, problem } = stage;
+  const busy = stage.kind === 'station' ? false : stage.busy;
+  const { problem } = stage;
   const folderMissing = folder.trim() === '';
   return (
     <div className="import-screen" ref={screen}>
@@ -910,7 +997,24 @@ function ImportFlow({
           {problem}
         </Banner>
       )}
-      {review === undefined ? (
+      {stage.kind === 'station' ? (
+        <StationCard
+          folder={stage.choices.folder}
+          folderName={stage.folderName}
+          stations={stage.stations}
+          picked={stage.picked}
+          saving={stage.saving}
+          onPick={(picked) => {
+            setStage({ ...stage, picked });
+          }}
+          onConfirm={(station) => {
+            void saveStation(stage, station);
+          }}
+          onBack={() => {
+            setStage({ kind: 'choose', busy: false });
+          }}
+        />
+      ) : review === undefined ? (
         <form
           className="import-card import-choose"
           aria-labelledby="import-choose-title"
@@ -919,7 +1023,7 @@ function ImportFlow({
             event.preventDefault();
             setFolderTouched(true);
             if (!folderMissing) {
-              void read(firstChoices(folder, timeLapse));
+              void findStation(firstChoices(folder, timeLapse));
             }
           }}
         >

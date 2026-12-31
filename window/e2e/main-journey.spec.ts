@@ -254,6 +254,14 @@ async function importTheCard(office: Session, card: string): Promise<void> {
   await expectNoViolation(page);
   await hands.fill(page.getByRole('textbox', { name: 'Carpeta de la tarjeta' }), card);
   await hands.press(page.getByRole('button', { name: 'Leer la tarjeta' }));
+  // The world saved no folder name pattern, so the card's folder names no station, and the
+  // coordinator picks the station of the visit once (UC-14 main.1).
+  const station = page.getByRole('combobox', { name: 'Estación' });
+  await expect(station).toBeVisible({ timeout: CORE_WORK_MS });
+  await expectNoViolation(page);
+  await hands.press(station);
+  await hands.press(page.getByRole('option', { name: 'ST22 · Upper lookout' }));
+  await hands.press(page.getByRole('button', { name: 'Usar esta estación' }));
   const copy = page.getByRole('button', { name: 'Importar y verificar' });
   await expect(copy).toBeVisible({ timeout: CORE_WORK_MS });
   // Whether the core's own exchange already ran decides what the pill says (D-583).

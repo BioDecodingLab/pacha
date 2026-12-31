@@ -46,8 +46,8 @@ from tests.support.take import Offer, Scene
 
 DAY: Final = dt.timedelta(days=1)
 _NUMBERS: Final = {"one": 1, "two": 2, "three": 3, "four": 4}
-_SPECIES: Final = ("tapir", "deer", "fox")
-"""The three species that the annotators of V8 name on one sequence."""
+THREE_SPECIES: Final = ("tapir", "deer", "fox")
+"""The three species that the annotators of V8 and E7 name on one sequence."""
 MEDIA_WAIT: Final = (
     "a world that joins Media to Annotation: Media's AssignmentMedia brings the files of an open"
     " assignment and removes those of an ended one, and the core runs it after each exchange"
@@ -280,7 +280,7 @@ class AssignFlows:  # pylint: disable=too-many-instance-attributes,too-many-publ
         del found, step
         code, offer = next(iter(self.batches.items()))
         for index in range(len(offer.sequences)):
-            for name, species in zip(("Greta", "Oscar", "Tobias"), _SPECIES, strict=True):
+            for name, species in zip(("Greta", "Oscar", "Tobias"), THREE_SPECIES, strict=True):
                 self.answer(name, code, index, species, land=False)
         self.answering.land_all()
 

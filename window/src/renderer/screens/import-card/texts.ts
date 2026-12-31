@@ -46,6 +46,24 @@ export const CHOOSE = {
   reading: 'Leyendo la tarjeta…',
 } as const;
 
+/**
+ * The texts of the card «Origen y destino», which asks for the folder's station when its name
+ * matches none (UC-14 main.1). The first sentence of the note is the one of the Figma frame
+ * [887:116045].
+ */
+export const STATION = {
+  title: 'Origen y destino',
+  folder: 'Carpeta de la tarjeta',
+  label: 'Estación',
+  placeholder: 'Elige una estación',
+  note: (folderName: string): string =>
+    `El nombre de la carpeta no corresponde a ninguna estación por el patrón del proyecto. Elige la estación una vez: PACHA la recuerda para las próximas tarjetas cuya carpeta lleve el nombre «${folderName}».`,
+  none: 'El nombre de la carpeta no corresponde a ninguna estación: PACHA todavía no tiene estaciones. Registra el despliegue de esta cámara y vuelve a leer la tarjeta.',
+  confirm: 'Usar esta estación',
+  saving: 'Guardando la estación…',
+  back: 'Cambiar de carpeta',
+} as const;
+
 /** The texts of the card «Lo que PACHA leyó antes de copiar». */
 export const READ = {
   eyebrow: (card: string, station: string): string => `Paso 2 · ${card} → ${station}`,
@@ -585,6 +603,7 @@ export const PROBLEMS = {
   unavailable: 'PACHA no responde en esta computadora. Espera un momento y vuelve a intentarlo.',
   cloud:
     'La nube no responde o todavía no confirma tu último cambio, así que PACHA no guardó nada. Vuelve a intentarlo en unos minutos.',
+  storeClosed: 'La nube no admite escrituras o está llena.',
   notBuilt: 'Esta parte de PACHA todavía no está lista en esta versión.',
   role: 'Solo una persona coordinadora puede importar tarjetas.',
   unknown: 'PACHA no encuentra la carpeta, la estación o la visita de esta tarjeta.',

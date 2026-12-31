@@ -30,7 +30,7 @@ from typing import Final, Literal
 from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
 
 from pacha.annotation.arrival_roles import RolesHeld
-from pacha.annotation.batch_records import mark_completed
+from pacha.annotation.arrived_state import mark_completed
 from pacha.annotation.consensus.corrections import holds_expert_role
 from pacha.annotation.consensus.experts import ExpertsInForce
 from pacha.annotation.domain import Answer, BehaviourSpan, Message, NotPublicMark
@@ -818,7 +818,8 @@ class AssignmentRecordHandler:
     supersedes the take and records when the holder first worked the assignment or ended it,
     which moves its derived state to Being worked or Complete (D-235). A change that the arrival
     check refuses takes back the moment it set. A completion that arrived is marked beside the
-    assignment, since the places of a batch count only what arrived (D-370).
+    assignment, since the places of a batch and the acts of other people count only what arrived
+    (D-370).
 
     Only the holder works her assignment, so another person's record changes neither moment, and
     one that the arrival check refuses takes back none of hers. The arrival check cannot see who

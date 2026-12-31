@@ -5894,10 +5894,6 @@ class RecordView(ReadOnlyView):
         another exchange completes (S2 of D-1061). The list holds no person file: UC-10 E26 decides
         when a computer keeps one, and no code keeps one yet (D-884, D-958).
 
-        One text stays even after an exchange that completed. When an accepted file brings a record
-        again after an act took the record's text, the list gives that file with the text, until
-        PACHA removes such a file as UC-10 E17.3 asks.
-
         Args:
             folder: The folder whose files to list.
 

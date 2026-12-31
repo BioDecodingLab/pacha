@@ -3,10 +3,9 @@
 A backup copies the record files of the shared, coordinators' and third folders as they lie there,
 so that a restore can write them back and every computer checks them again (D-267, D-972, UC-15
 main.4). A backup takes no text that an act took, so a file that still holds such a text here comes
-without the text (D-953, D-957). ``RecordView.held_copies`` lists the entries and names the one case
-in which a text stays. Synchronisation and membership keeps the bytes and Media makes the backups,
-and neither imports the other (C14 of D-1066). The entry and the port that both use therefore live
-here.
+without the text (D-953, D-957). ``RecordView.held_copies`` lists the entries. Synchronisation and
+membership keeps the bytes and Media makes the backups, and neither imports the other (C14 of
+D-1066). The entry and the port that both use therefore live here.
 """
 
 from typing import Annotated, Protocol

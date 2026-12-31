@@ -9,19 +9,23 @@ text still lies.
 """
 
 import datetime as dt
+import itertools
 import shutil
 import uuid
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final, TypedDict, Unpack
 
+import pytest
+
 from pacha.annotation.tables import open_own_file as open_annotation_file
 from pacha.field_register.records import FOR_COORDINATORS, at_protected_position
 from pacha.field_register.subscriber import FieldRegisterSubscriber
 from pacha.field_register.tables import open_own_file
-from pacha.shared_kernel.bus import Subscriber
+from pacha.local_api.media_parts import record_files
+from pacha.shared_kernel.bus import ArrivedRecords, Subscriber
 from pacha.shared_kernel.enumerations import FieldReaders, FolderKind, RefusedActReason, Role
 from pacha.shared_kernel.files import Module, own_file_path
 from pacha.shared_kernel.identifiers import (
@@ -34,15 +38,15 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.record_files import Ed25519Signer
 from pacha.shared_kernel.records import Record, Verdict, encode_record, fingerprint_of
 from pacha.shared_kernel.values import ArrivalKey
-from pacha.shared_kernel.views import OwnerFile, StationView
+from pacha.shared_kernel.views import FieldView, OwnerFile, StationView
 from pacha.synchronisation.act_check import ActRefusal, ArrivedAct
 from pacha.synchronisation.answer_copies import ANSWER_COPY
 from pacha.synchronisation.blanked_lines import blank_records
 from pacha.synchronisation.blankings import StationTexts
 from pacha.synchronisation.exchange_parts import FolderPlan
 from pacha.synchronisation.exchange_store import UNJUDGED, FileState
-from pacha.synchronisation.ports import StoreChanges
-from pacha.synchronisation.records import STATION
+from pacha.synchronisation.ports import CloudStoreUnreachableError, StoreChanges
+from pacha.synchronisation.records import MISPLACED_COPY_REMOVAL, STATION
 from pacha.synchronisation.witnesses import CoordinatorRoles
 from tests.support.exchange_world import (
     PERSON,
@@ -182,6 +186,8 @@ class FieldWorld:
         self.world = world
         self.rows = FieldRows({FIELD: FieldReaders.EVERY_MEMBER})
         self.roles = RolesHere()
+        # The field began with version 1, and each change takes the next number (UC-43).
+        self._numbers = itertools.count(2)
 
     def computer(
         self,
@@ -190,6 +196,7 @@ class FieldWorld:
         coordinator: bool = False,
         rows: FieldRows | None = None,
         room: RoomWatchParts | None = None,
+        reads: tuple[FolderKind, ...] | None = None,
     ) -> Computer:
         """Add a computer that files, copies and blanks the field's answers by its readers.
 
@@ -199,15 +206,17 @@ class FieldWorld:
             rows: The computer's own view of the field; None gives it the view that ``restrict``
                 changes on every computer at once.
             room: The room reading that its exchange watches; None sends every record.
+            reads: The folders that it reads and writes, the shared one first. None gives it the
+                shared folder, and the coordinators' folder when its person is a coordinator.
         """
-        kinds = [
+        kinds = reads or (
             FolderKind.SHARED_FOLDER,
             *([FolderKind.COORDINATORS_FOLDER] if coordinator else []),
-        ]
+        )
         return self.world.computer(
             name,
             reacts=True,
-            plan=KindPlan(tuple(kinds)),
+            plan=KindPlan(kinds),
             kinds={FOLDERS[kind].folder: kind for kind in kinds},
             moves=FieldMoves(self.rows if rows is None else rows),
             coordinators=RolesHere(coordinator, self.roles.began, self.roles.ended),
@@ -241,13 +250,40 @@ class FieldWorld:
         """Open the field to every member again."""
         self._change(computer, FieldReaders.EVERY_MEMBER)
 
-    def _change(self, computer: Computer, readers: FieldReaders, *acts: Record) -> None:
-        change = computer.record(
-            "ObservationField", field=str(FIELD), version=2, readers=readers.value
+    def version(
+        self, computer: Computer, readers: FieldReaders, of: ObservationFieldId = FIELD
+    ) -> Record:
+        """Make the next version of a field, which gives it these readers."""
+        return computer.record(
+            "ObservationField", field=str(of), version=next(self._numbers), readers=readers.value
         )
+
+    def _change(self, computer: Computer, readers: FieldReaders, *acts: Record) -> None:
+        change = self.version(computer, readers)
         computer.outbox.append(change, *acts)
         self.rows.readers[FIELD] = readers
         computer.bus.hand_on_waiting([change, *acts])
+
+
+@dataclass
+class HeardFieldRows(FieldRows):
+    """The rows of a module that judges a field's version only once the bus hands it over.
+
+    Attributes:
+        judged: The arrived versions that the module heard.
+        view: How far the module's file says that it got, or None before ``FieldModule.join``.
+    """
+
+    judged: set[RecordId] = field(default_factory=set)
+    view: FieldView | None = None
+
+    def version_counts(self, version: RecordId) -> bool:
+        """Tell whether the module heard a version and the test did not refuse it."""
+        return version in self.judged and super().version_counts(version)
+
+    def has_reached(self, arrival: ArrivalKey, history: ArrivedRecords) -> bool:
+        """Tell whether the module handled the records up to an arrival, by its own checkpoint."""
+        return self.view is not None and self.view.has_reached(arrival, history)
 
 
 @dataclass(frozen=True)
@@ -257,25 +293,41 @@ class FieldModule:
     Attributes:
         rows: The computer's own view of the field, which the module writes.
         heard: The types of the records that the bus handed over, in order.
+        versions: The field and the readers of each version that the module keeps, the last one
+            handed over at the end.
     """
 
-    rows: FieldRows = field(
-        default_factory=lambda: FieldRows({FIELD: FieldReaders.EVERY_MEMBER}),
+    rows: HeardFieldRows = field(
+        default_factory=lambda: HeardFieldRows({FIELD: FieldReaders.EVERY_MEMBER}),
     )
     heard: list[str] = field(default_factory=list)
+    versions: dict[RecordId, tuple[ObservationFieldId, FieldReaders]] = field(default_factory=dict)
 
     def join(self, world: World, computer: Computer) -> None:
         """Subscribe the module to a computer's bus, over a file of its own."""
         file = world.stack.enter_context(open_annotation_file(computer.folder))
+        self.rows.view = FieldView(OwnerFile.of(computer.folder, Module.ANNOTATION))
         handlers = {"ObservationField": self, "Answer": self}
         computer.bus.subscribe(Subscriber(Module.ANNOTATION, file, handlers, rebuilt={}))
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
-        """Keep the record's type, and the readers that a new version of the field names."""
-        del arrival  # The readers follow from the record, whatever its place.
+        """Keep the record's type, and give a field the readers of the last version kept."""
         self.heard.append(record.type)
-        if record.type == "ObservationField":
-            self.rows.readers[FIELD] = FieldReaders(str(record.body["readers"]))
+        if record.type != "ObservationField":
+            return
+        if arrival is not None:
+            self.rows.judged.add(record.identifier)
+        named = ObservationFieldId(uuid.UUID(str(record.body["field"])))
+        # A deletion names no readers.
+        readers = record.body.get("readers")
+        self.versions.pop(record.identifier, None)
+        lost = record.verdict is Verdict.NOT_COUNTED or record.identifier in self.rows.refused
+        # Annotation keeps no row of a version whose readers it does not know.
+        if readers in FieldReaders and not lost:
+            self.versions[record.identifier] = (named, FieldReaders(str(readers)))
+        given = [gives for changed, gives in self.versions.values() if changed == named]
+        # A field that no version changes is open to every member.
+        self.rows.readers[named] = given[-1] if given else FieldReaders.EVERY_MEMBER
 
 
 def copy_record_of(computer: Computer, answer: Record) -> Record:
@@ -315,6 +367,60 @@ def held_texts(computer: Computer, text: str) -> int:
     ).fetchall()
     bodies = [str(body).encode() for (body,) in rows]
     return sum(quoted(text) in data for data in [*files, *bodies])
+
+
+def places_with(world: World, text: str, *computers: Computer) -> list[str]:
+    """Name each place that still holds a text in a file or a list of the shared folder.
+
+    A coordinator's computer may hold an answer in the coordinators' folder, which only the store's
+    paths tell apart, so the kept files and rows of a computer are a question of their own.
+    """
+    left = [path for path in texts_in(world, text) if path.startswith("shared/")]
+    for computer in computers:
+        held_copies, held_copy_bytes = record_files(computer.folder)
+        left += [
+            f"the list of {computer.name}: {entry.name}"
+            for entry in held_copies.held_copies(FolderKind.SHARED_FOLDER)
+            if quoted(text) in held_copy_bytes.bytes_of(entry)
+        ]
+    return left
+
+
+def counts_on(computer: Computer, record: Record) -> bool:
+    """Tell whether a record counts on a computer with its whole body."""
+    return any(
+        item.record.identifier == record.identifier
+        and item.record.verdict is Verdict.COUNTS
+        and item.record.body == record.body
+        for item in computer.arrived()
+    )
+
+
+def removals_on(computer: Computer) -> list[tuple[object, ...]]:
+    """List the key, the number and the folder of each removal record that arrived."""
+    return [
+        tuple(item.record.body[name] for name in ("computer_key", "number", "found_in"))
+        for item in computer.arrived()
+        if item.record.type == MISPLACED_COPY_REMOVAL
+    ]
+
+
+@contextmanager
+def silent_beyond(
+    world: World, monkeypatch: pytest.MonkeyPatch, paths: Collection[str]
+) -> Iterator[None]:
+    """Let the store give only these files, and go silent when a computer reads another one."""
+    read = world.store.read_file
+
+    def read_some(path: str) -> bytes:
+        if path not in paths:
+            reason = "the store went silent"
+            raise CloudStoreUnreachableError(reason)
+        return read(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(world.store, "read_file", read_some)
+        yield
 
 
 def blanked_lines(computer: Computer) -> int:

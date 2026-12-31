@@ -21,7 +21,7 @@ import { CardsScreen } from '../card-media/CardsScreen.tsx';
 import {
   anotherVisitPreview,
   COORDINATOR,
-  CopyingLocalApi,
+  HoldingLocalApi,
   CUT_RESULT,
   DELETED_DEPLOYMENT,
   done,
@@ -31,6 +31,7 @@ import {
   IN_OTHER_DEPLOYMENT,
   importTaskOf,
   mainFlowApi,
+  mappingApi,
   OTHER_CAMERA_FILES,
   previewOf,
   RECORDED_ELSEWHERE,
@@ -39,6 +40,7 @@ import {
   resultOf,
   SAME_NAME_FILES,
   SECOND_CAMERA_REVISION,
+  UNMATCHED_FOLDER,
   WITHOUT_TIME_FILES,
 } from './fixtures.ts';
 
@@ -95,6 +97,74 @@ async function readTheCard(canvasElement: HTMLElement, timeLapse = false): Promi
 
 /** Step 1: the coordinator gives the card's folder. */
 export const Choose: Story = {};
+
+// Gives a folder whose name matches no station and reads it, up to the choice of its station.
+async function giveUnmatchedFolder(canvasElement: HTMLElement): Promise<void> {
+  const canvas = within(canvasElement);
+  await userEvent.type(
+    canvas.getByRole('textbox', { name: 'Carpeta de la tarjeta' }),
+    UNMATCHED_FOLDER,
+  );
+  await userEvent.click(canvas.getByRole('button', { name: 'Leer la tarjeta' }));
+  await canvas.findByRole('combobox', { name: 'Estación' });
+}
+
+// Picks the second station of the list, which opens outside the story's canvas, and confirms.
+async function confirmAStation(canvasElement: HTMLElement): Promise<void> {
+  const canvas = within(canvasElement);
+  await userEvent.click(canvas.getByRole('combobox', { name: 'Estación' }));
+  const page = within(canvasElement.ownerDocument.body);
+  await userEvent.click(await page.findByRole('option', { name: 'ST9 · Sendero del mirador' }));
+  await userEvent.click(canvas.getByRole('button', { name: 'Usar esta estación' }));
+}
+
+/** Step 1 when the folder's name matches no station: the choice of its station (UC-14 main.1). */
+export const StationChoice: Story = {
+  args: { api: mappingApi() },
+  play: async ({ canvasElement }) => {
+    await giveUnmatchedFolder(canvasElement);
+  },
+};
+
+/** A computer whose PACHA holds no deployment yet, so no station can be picked. */
+export const StationNone: Story = {
+  args: { api: mappingApi().answer('/field_register/list_deployments', done([])) },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.type(
+      canvas.getByRole('textbox', { name: 'Carpeta de la tarjeta' }),
+      UNMATCHED_FOLDER,
+    );
+    await userEvent.click(canvas.getByRole('button', { name: 'Leer la tarjeta' }));
+    await canvas.findByRole('button', { name: 'Cambiar de carpeta' });
+  },
+};
+
+/** The choice of the station while PACHA saves it. */
+export const StationSaving: Story = {
+  args: { api: new HoldingLocalApi(mappingApi(), '/media/save_folder_mapping') },
+  play: async ({ canvasElement }) => {
+    await giveUnmatchedFolder(canvasElement);
+    await confirmAStation(canvasElement);
+    await expect(
+      within(canvasElement).getByRole('button', { name: 'Guardando la estación…' }),
+    ).toHaveAttribute('aria-disabled', 'true');
+  },
+};
+
+/** A save that the core refused keeps the folder and the pick, so she can try again. */
+export const StationSaveFailed: Story = {
+  args: {
+    api: mappingApi().answer('/media/save_folder_mapping', {
+      outcome: CallOutcome.CoreUnavailable,
+    }),
+  },
+  play: async ({ canvasElement }) => {
+    await giveUnmatchedFolder(canvasElement);
+    await confirmAStation(canvasElement);
+    await expect(await within(canvasElement).findByRole('alert')).toBeVisible();
+  },
+};
 
 /** Step 2 of the main flow: what PACHA read, the visit and the chart of sequences (UC-14 main.2). */
 export const Review: Story = {
@@ -161,7 +231,7 @@ function endTheTaskCancelled(fake: FakeLocalApi): void {
 
 // A core whose copy ends once she cancels it, since import_card answers after a cancel (UC-14
 // V15), so the keyboard journey walks from the copy to its cancelled card.
-class CancellableCopy extends CopyingLocalApi {
+class CancellableCopy extends HoldingLocalApi {
   override call<P extends OperationPath>(
     path: P,
     input: OperationInput<P>,
@@ -195,7 +265,7 @@ export const Copying: Story = {
   },
 };
 
-const cancelling = new CopyingLocalApi(mainFlowApi());
+const cancelling = new HoldingLocalApi(mainFlowApi());
 
 /** The cancelled copy, which discards the card whole (UC-14 V15). */
 export const Cancelled: Story = {
@@ -322,7 +392,7 @@ export const OtherDeployment: Story = {
   },
 };
 
-const elsewhereCopying = new CopyingLocalApi(
+const elsewhereCopying = new HoldingLocalApi(
   mainFlowApi()
     .answer('/media/list_files_recorded_by_other_import', done(RECORDED_ELSEWHERE))
     .answer(

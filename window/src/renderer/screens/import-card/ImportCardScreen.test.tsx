@@ -17,18 +17,23 @@ import {
 import {
   anotherVisitPreview,
   COORDINATOR,
-  CopyingLocalApi,
+  HoldingLocalApi,
   CUT_RESULT,
   done,
   FAILED_CLOCK,
   FOLDER,
   importTaskOf,
   mainFlowApi,
+  mappingApi,
   NEXT_REVISION,
   OUTSIDE_FILES,
   previewOf,
   resultOf,
   RETRIEVAL,
+  ST03_STATION,
+  STATION_DEPLOYMENTS,
+  ST9_STATION,
+  UNMATCHED_FOLDER,
 } from './fixtures.ts';
 import { ImportCardScreen } from './ImportCardScreen.tsx';
 
@@ -76,14 +81,14 @@ function inputsOf(api: FakeLocalApi, path: string): unknown[] {
   return api.calls.filter((call) => call.path === path).map((call) => call.input);
 }
 
-// A core that holds import_card as CopyingLocalApi does, and also holds its first reading of the
+// A core that holds import_card as HoldingLocalApi does, and also holds its first reading of the
 // import's figures until the test lets it end, as a slow answer does.
 class SlowFirstReading implements LocalApi {
-  readonly #copying: CopyingLocalApi;
+  readonly #copying: HoldingLocalApi;
   #held: (() => void) | undefined;
   #readings = 0;
 
-  constructor(copying: CopyingLocalApi) {
+  constructor(copying: HoldingLocalApi) {
     this.#copying = copying;
   }
 
@@ -128,7 +133,7 @@ describe('ImportCardScreen, step 1 and step 2 (UC-14 main.1 and main.2)', () => 
           card_folder: FOLDER,
           grouping_interval: 'PT30S',
           time_lapse: false,
-          folder_station: null,
+          folder_station: ST03_STATION,
           deployment: null,
         }) as unknown,
       },
@@ -408,7 +413,7 @@ describe('ImportCardScreen, step 3 (UC-14 main.3, main.4 and E3)', () => {
 
   it('follows the copy at each change of the background work and cancels it through its task', async () => {
     const fake = mainFlowApi();
-    const api = new CopyingLocalApi(fake);
+    const api = new HoldingLocalApi(fake);
     const user = show(api);
     await readTheCard(user);
     fake.answer(
@@ -447,7 +452,7 @@ describe('ImportCardScreen, step 3 (UC-14 main.3, main.4 and E3)', () => {
 
   it('keeps following the copy when the core refuses the cancel, and shows the imported card', async () => {
     const fake = mainFlowApi();
-    const api = new CopyingLocalApi(fake);
+    const api = new HoldingLocalApi(fake);
     const user = show(api);
     await readTheCard(user);
     // cancel_task fails when BC7 cannot save the task's change (B1) or when the copy ended just
@@ -485,7 +490,7 @@ describe('ImportCardScreen, step 3 (UC-14 main.3, main.4 and E3)', () => {
 
   it('drops a reading of the figures that ends after the screen moved to another copy', async () => {
     const fake = mainFlowApi();
-    const copying = new CopyingLocalApi(fake);
+    const copying = new HoldingLocalApi(fake);
     const api = new SlowFirstReading(copying);
     const user = show(api);
     await readTheCard(user);
@@ -672,3 +677,282 @@ describe('ImportCardScreen, step 3 (UC-14 main.3, main.4 and E3)', () => {
     expect(inputsOf(api, '/media/get_card_import_result')).toEqual([]);
   });
 });
+
+// Gives a folder whose name matches no station and reads it, up to the choice of its station.
+async function reachTheStationChoice(
+  user: ReturnType<typeof userEvent.setup>,
+  timeLapse = false,
+): Promise<void> {
+  await user.type(screen.getByRole('textbox', { name: 'Carpeta de la tarjeta' }), UNMATCHED_FOLDER);
+  if (timeLapse) {
+    await user.click(screen.getByRole('switch', { name: 'Son fotos de intervalo fijo' }));
+  }
+  await user.click(screen.getByRole('button', { name: 'Leer la tarjeta' }));
+  await screen.findByRole('button', { name: 'Cambiar de carpeta' });
+}
+
+async function pickStation(
+  user: ReturnType<typeof userEvent.setup>,
+  option: string,
+): Promise<void> {
+  await user.click(screen.getByRole('combobox', { name: 'Estación' }));
+  await user.click(await screen.findByRole('option', { name: option }));
+}
+
+const SAVE = '/media/save_folder_mapping';
+const PREVIEW = '/media/get_card_import_preview';
+
+function confirmButton(): HTMLButtonElement {
+  return screen.getByRole<HTMLButtonElement>('button', { name: 'Usar esta estación' });
+}
+
+describe("ImportCardScreen, the folder's station (UC-14 main.1, V4.1)", () => {
+  beforeEach(() => {
+    // Radix's list scrolls its selected option into view and captures the pointer, which jsdom
+    // does not do.
+    Element.prototype.scrollIntoView = vi.fn();
+    Element.prototype.hasPointerCapture = vi.fn(() => false);
+    Element.prototype.releasePointerCapture = vi.fn();
+  });
+
+  it('leaves the focus where it was when the screen opens', () => {
+    show(mappingApi());
+
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('holds step 1 while it looks for the station of her folder', async () => {
+    const user = show(new HoldingLocalApi(mappingApi(), '/media/get_folder_station'));
+    const folder = screen.getByRole<HTMLInputElement>('textbox', { name: 'Carpeta de la tarjeta' });
+    await user.type(folder, UNMATCHED_FOLDER);
+
+    await user.click(screen.getByRole('button', { name: 'Leer la tarjeta' }));
+
+    expect(
+      screen.getByRole<HTMLButtonElement>('button', { name: 'Leyendo la tarjeta…' }).disabled,
+    ).toBe(true);
+    expect(folder.disabled).toBe(true);
+  });
+
+  it('asks the core for the station of her folder, and asks her nothing when it names one', async () => {
+    const api = mainFlowApi();
+    const user = show(api);
+
+    await readTheCard(user);
+
+    expect(inputsOf(api, '/media/get_folder_station')).toEqual([
+      { coordinator: COORDINATOR, card_folder: FOLDER },
+    ]);
+    expect(inputsOf(api, '/field_register/list_deployments')).toEqual([]);
+    expect(inputsOf(api, SAVE)).toEqual([]);
+  });
+
+  it('asks for the station before any preview, lists each once by its code, and keeps her pick', async () => {
+    const api = mappingApi();
+    const user = show(api);
+
+    await reachTheStationChoice(user);
+
+    expect(inputsOf(api, '/field_register/list_deployments')).toEqual([
+      {
+        member: COORDINATOR,
+        filter: { survey: null, camera: null, state: null, period: null, purposes: [] },
+      },
+    ]);
+    expect(inputsOf(api, PREVIEW)).toEqual([]);
+    const folder = screen.getByRole<HTMLInputElement>('textbox', { name: 'Carpeta de la tarjeta' });
+    expect(folder.value).toBe(UNMATCHED_FOLDER);
+    expect(folder.readOnly).toBe(true);
+    expect(screen.getByText(/cuya carpeta lleve el nombre «CAM22»/u)).toBeVisible();
+    expect(confirmButton().disabled).toBe(true);
+
+    await user.click(screen.getByRole('combobox', { name: 'Estación' }));
+    const options = await screen.findAllByRole('option');
+    expect(options.map((option) => option.textContent)).toEqual([
+      'ST03',
+      'ST9 · Sendero del mirador',
+      'ST10 · Quebrada honda',
+    ]);
+    await user.click(screen.getByRole('option', { name: 'ST9 · Sendero del mirador' }));
+    await user.click(confirmButton());
+
+    await screen.findByRole('heading', { name: 'Lo que PACHA leyó antes de copiar' });
+    expect(inputsOf(api, SAVE)).toEqual([
+      { coordinator: COORDINATOR, folder_name: 'CAM22', station: ST9_STATION },
+    ]);
+    expect(inputsOf(api, PREVIEW)).toEqual([
+      {
+        coordinator: COORDINATOR,
+        request: expect.objectContaining({
+          card_folder: UNMATCHED_FOLDER,
+          folder_station: ST9_STATION,
+        }) as unknown,
+      },
+    ]);
+  });
+
+  it('keeps the station in every later preview and in the question on an arrival photo', async () => {
+    const asking = previewOf({
+      clock_errors_on_arrival: [{ visit: VISIT.visit, source: 'ArrivalPhoto', error: null }],
+    });
+    const api = mappingApi().answer(PREVIEW, done(asking));
+    const user = show(api);
+    await reachTheStationChoice(user);
+    await pickStation(user, 'ST03');
+    await user.click(confirmButton());
+    await screen.findByRole('heading', { name: 'Lo que PACHA leyó antes de copiar' });
+
+    await user.click(screen.getByRole('button', { name: 'Usar 60\u00a0s' }));
+
+    await screen.findByRole('heading', { name: 'Lo que PACHA leyó antes de copiar' });
+    const stations = ['/media/get_card_import_preview', '/media/get_arrival_photo_question'].map(
+      (path) =>
+        inputsOf(api, path).map(
+          (input) => (input as { request: { folder_station: unknown } }).request.folder_station,
+        ),
+    );
+    expect(stations).toEqual([
+      [ST03_STATION, ST03_STATION],
+      [ST03_STATION, ST03_STATION],
+    ]);
+    expect(inputsOf(api, '/media/get_folder_station')).toHaveLength(1);
+  });
+
+  it('takes the same path for a time-lapse card (UC-14 V4.1)', async () => {
+    const api = mappingApi();
+    const user = show(api);
+    await reachTheStationChoice(user, true);
+    await pickStation(user, 'ST03');
+    await user.click(confirmButton());
+    await screen.findByRole('heading', { name: 'Lo que PACHA leyó antes de copiar' });
+
+    expect(inputsOf(api, PREVIEW)).toEqual([
+      {
+        coordinator: COORDINATOR,
+        request: expect.objectContaining({
+          time_lapse: true,
+          folder_station: ST03_STATION,
+        }) as unknown,
+      },
+    ]);
+  });
+
+  it.each(['/media/get_folder_station', '/field_register/list_deployments'] as const)(
+    'keeps her folder and reads nothing when %s fails, and tries again',
+    async (path) => {
+      const api = mappingApi().answer(path, {
+        outcome: CallOutcome.CoreUnavailable,
+      });
+      const user = show(api);
+      await user.type(
+        screen.getByRole('textbox', { name: 'Carpeta de la tarjeta' }),
+        UNMATCHED_FOLDER,
+      );
+      await user.click(screen.getByRole('button', { name: 'Leer la tarjeta' }));
+
+      expect((await screen.findByRole('alert')).textContent).toContain('PACHA no responde');
+      expect(inputsOf(api, PREVIEW)).toEqual([]);
+      expect(
+        screen.getByRole<HTMLInputElement>('textbox', { name: 'Carpeta de la tarjeta' }).value,
+      ).toBe(UNMATCHED_FOLDER);
+
+      api.answer(path, mappingApiAnswer(path));
+      await user.click(screen.getByRole('button', { name: 'Leer la tarjeta' }));
+      await screen.findByRole('combobox', { name: 'Estación' });
+    },
+  );
+
+  it('keeps her pick and reads nothing when the save fails, and saves again', async () => {
+    const api = mappingApi().answer(SAVE, {
+      outcome: CallOutcome.CoreUnavailable,
+    });
+    const user = show(api);
+    await reachTheStationChoice(user);
+    await pickStation(user, 'ST9 · Sendero del mirador');
+
+    await user.click(confirmButton());
+
+    expect((await screen.findByRole('alert')).textContent).toContain('PACHA no responde');
+    expect(inputsOf(api, PREVIEW)).toEqual([]);
+    expect(screen.getByRole('combobox', { name: 'Estación' }).textContent).toContain('ST9');
+
+    api.answer(SAVE, done(undefined));
+    await user.click(confirmButton());
+
+    await screen.findByRole('heading', { name: 'Lo que PACHA leyó antes de copiar' });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(inputsOf(api, SAVE)).toHaveLength(2);
+  });
+
+  it('says that the cloud store takes no writes when it refuses the save', async () => {
+    const api = mappingApi().answer(SAVE, {
+      outcome: CallOutcome.Refused,
+      refusal: { status: 507, body: { exception: 'CloudNeeded', store: 'Full' } },
+    });
+    const user = show(api);
+    await reachTheStationChoice(user);
+    await pickStation(user, 'ST03');
+
+    await user.click(confirmButton());
+
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'La nube no admite escrituras o está llena.',
+    );
+  });
+
+  it('holds the choice and the way back while a new try saves, without the old failure', async () => {
+    const core = new HoldingLocalApi(
+      mappingApi().answer(SAVE, { outcome: CallOutcome.CoreUnavailable }),
+      SAVE,
+    );
+    const user = show(core);
+    await reachTheStationChoice(user);
+    await pickStation(user, 'ST03');
+    await user.click(confirmButton());
+    act(() => {
+      core.release();
+    });
+    await screen.findByRole('alert');
+
+    await user.click(confirmButton());
+
+    expect(screen.queryByRole('alert')).toBeNull();
+    // The busy button ignores clicks and stays in the keyboard order, so she keeps her place.
+    const saving = screen.getByRole<HTMLButtonElement>('button', {
+      name: 'Guardando la estación…',
+    });
+    expect(saving.getAttribute('aria-disabled')).toBe('true');
+    expect(saving.disabled).toBe(false);
+    expect(screen.getByRole<HTMLButtonElement>('combobox', { name: 'Estación' }).disabled).toBe(
+      true,
+    );
+    expect(
+      screen.getByRole<HTMLButtonElement>('button', { name: 'Cambiar de carpeta' }).disabled,
+    ).toBe(true);
+  });
+
+  it('says that PACHA has no station when no deployment exists, and offers no choice', async () => {
+    const api = mappingApi().answer('/field_register/list_deployments', done([]));
+    const user = show(api);
+
+    await reachTheStationChoice(user);
+
+    expect(screen.getByText(/todavía no tiene estaciones/u)).toBeVisible();
+    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Usar esta estación' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Cambiar de carpeta' }));
+    expect(
+      screen.getByRole<HTMLInputElement>('textbox', { name: 'Carpeta de la tarjeta' }).value,
+    ).toBe(UNMATCHED_FOLDER);
+    expect(inputsOf(api, PREVIEW)).toEqual([]);
+  });
+});
+
+// The answer that the fake of a folder without a station gives for one operation.
+function mappingApiAnswer<P extends OperationPath>(path: P): OperationResult<P> {
+  return done<P>(
+    path === '/media/get_folder_station'
+      ? { station: null, folder_name: 'CAM22' }
+      : STATION_DEPLOYMENTS,
+  );
+}

@@ -18,7 +18,7 @@ import {
   AUTHOR,
   CHANGED_SEQUENCES,
   COORDINATOR,
-  CopyingLocalApi,
+  HoldingLocalApi,
   done,
   FOLDER,
   IN_OTHER_DEPLOYMENT,
@@ -86,7 +86,7 @@ function inputsOf(api: FakeLocalApi, path: string): unknown[] {
 const TASK = resultOf().classification.task;
 
 // Starts the copy of the card in hand and lets one reading name its task, which the cancel needs.
-async function startTheCopy(user: User, api: CopyingLocalApi): Promise<void> {
+async function startTheCopy(user: User, api: HoldingLocalApi): Promise<void> {
   await user.click(screen.getByRole('button', { name: 'Importar y verificar' }));
   act(() => {
     api.fake.announce(ShellList.BackgroundTasks);
@@ -96,7 +96,7 @@ async function startTheCopy(user: User, api: CopyingLocalApi): Promise<void> {
   });
 }
 
-async function letTheCopyAnswer(api: CopyingLocalApi): Promise<void> {
+async function letTheCopyAnswer(api: HoldingLocalApi): Promise<void> {
   await act(async () => {
     api.release();
     await Promise.resolve();
@@ -107,7 +107,7 @@ async function letTheCopyAnswer(api: CopyingLocalApi): Promise<void> {
 // and `atCancel` changes what the core answers from the cancel on.
 async function cancelTheCopy(
   user: User,
-  api: CopyingLocalApi,
+  api: HoldingLocalApi,
   atCancel: () => void = () => undefined,
 ): Promise<void> {
   await startTheCopy(user, api);
@@ -141,10 +141,10 @@ class OneNameUnread implements LocalApi {
 // end, as a slow answer does.
 class HeldReading implements LocalApi {
   holdsNext = false;
-  readonly #core: CopyingLocalApi;
+  readonly #core: HoldingLocalApi;
   #held: (() => void) | undefined;
 
-  constructor(core: CopyingLocalApi) {
+  constructor(core: HoldingLocalApi) {
     this.#core = core;
   }
 
@@ -221,7 +221,7 @@ describe('a card given again (UC-14 V1)', () => {
       '/media/list_files_in_other_deployment',
       done(IN_OTHER_DEPLOYMENT),
     );
-    const copying = new CopyingLocalApi(api);
+    const copying = new HoldingLocalApi(api);
     const user = await readTheCard(copying);
 
     expect(inputsOf(api, '/media/list_files_to_copy_again')).toEqual([]);
@@ -434,7 +434,7 @@ describe('the cancel of a copy (UC-14 V15)', () => {
     ],
   ])('says what a second import kept when she cancelled %s', async (_, result, kept) => {
     const fake = known();
-    const api = new CopyingLocalApi(fake);
+    const api = new HoldingLocalApi(fake);
     const user = await readTheCard(api);
 
     await cancelTheCopy(user, api, () => {
@@ -457,7 +457,7 @@ describe('the cancel of a copy (UC-14 V15)', () => {
     const fake = mainFlowApi()
       .answer('/media/get_card_import_result', done(resultOf({ media_copied: 1206 })))
       .answer('/media/list_files_recorded_by_other_import', elsewhere);
-    const api = new CopyingLocalApi(fake);
+    const api = new HoldingLocalApi(fake);
     const user = await readTheCard(api);
 
     await cancelTheCopy(user, api);
@@ -477,7 +477,7 @@ describe('the cancel of a copy (UC-14 V15)', () => {
     const fake = mainFlowApi().answer('/media/import_card', {
       outcome: CallOutcome.CoreUnavailable,
     });
-    const api = new CopyingLocalApi(fake);
+    const api = new HoldingLocalApi(fake);
     const user = await readTheCard(api);
     const discarded = { name: 'PACHA descartó la tarjeta entera' };
 
@@ -498,7 +498,7 @@ describe('the cancel of a copy (UC-14 V15)', () => {
       '/media/list_files_in_other_deployment',
       done(RECORDED_HERE.map((file) => ({ ...file, deployment: NEXT_REVISION.deployment }))),
     );
-    const api = new CopyingLocalApi(fake);
+    const api = new HoldingLocalApi(fake);
     const user = await readTheCard(api);
     await user.click(screen.getByRole('button', { name: /^5 dic 2025 Revisión/u }));
     await screen.findByRole('region', { name: 'Archivos que fallaron o faltan' });
@@ -511,7 +511,7 @@ describe('the cancel of a copy (UC-14 V15)', () => {
   });
 
   it('shows the imported card when her cancel arrived after the last file', async () => {
-    const api = new CopyingLocalApi(mainFlowApi());
+    const api = new HoldingLocalApi(mainFlowApi());
     const user = await readTheCard(api);
 
     await cancelTheCopy(user, api, () => {
@@ -522,7 +522,7 @@ describe('the cancel of a copy (UC-14 V15)', () => {
   });
 
   it('says that the copy was cancelled when she cancels it in the background work', async () => {
-    const api = new CopyingLocalApi(mainFlowApi());
+    const api = new HoldingLocalApi(mainFlowApi());
     const user = await readTheCard(api);
     await startTheCopy(user, api);
     api.fake.answer('/desktop_shell/get_background_task', done(importTaskOf('Cancelled')));
@@ -538,7 +538,7 @@ describe('the cancel of a copy (UC-14 V15)', () => {
     const fake = mainFlowApi().answer('/media/import_card', {
       outcome: CallOutcome.CoreUnavailable,
     });
-    const api = new CopyingLocalApi(fake);
+    const api = new HoldingLocalApi(fake);
     const user = await readTheCard(api);
     await startTheCopy(user, api);
     // The core discards the card before the answer is lost, so no reading gives its figures.
@@ -560,7 +560,7 @@ describe('the cancel of a copy (UC-14 V15)', () => {
         '/media/get_card_import_result',
         done(resultOf({ media_recorded: 1206, media_copied: 1150 })),
       );
-    const core = new CopyingLocalApi(fake);
+    const core = new HoldingLocalApi(fake);
     const api = new HeldReading(core);
     const user = await readTheCard(api);
     await user.click(screen.getByRole('button', { name: 'Importar y verificar' }));
@@ -594,7 +594,7 @@ describe('the cancel of a copy (UC-14 V15)', () => {
       '/media/get_card_import_result',
       done(resultOf({ media_copied: 900 })),
     );
-    const api = new CopyingLocalApi(fake);
+    const api = new HoldingLocalApi(fake);
     const user = await readTheCard(api);
     await user.click(screen.getByRole('button', { name: 'Importar y verificar' }));
     act(() => {
@@ -627,7 +627,7 @@ describe('the count of the next card (UC-14 V15)', () => {
       '/media/get_card_import_result',
       done(resultOf({ media_copied: 900 })),
     );
-    const api = new CopyingLocalApi(fake);
+    const api = new HoldingLocalApi(fake);
     const user = await readTheCard(api);
     const cancelTheCopy = async (): Promise<void> => {
       await user.click(screen.getByRole('button', { name: 'Importar y verificar' }));
@@ -659,7 +659,7 @@ describe('the count of the next card (UC-14 V15)', () => {
   });
 
   it('asks nothing about the task of the copy before', async () => {
-    const api = new CopyingLocalApi(mainFlowApi());
+    const api = new HoldingLocalApi(mainFlowApi());
     const user = await readTheCard(api);
     await cancelTheCopy(user, api);
     await user.click(await screen.findByRole('button', { name: 'Importar otra tarjeta' }));

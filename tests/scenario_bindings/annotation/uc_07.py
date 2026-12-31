@@ -21,8 +21,6 @@ Each flow has the steps of one of five worlds, or reports pending:
   exchange and which this world of Annotation alone does not hold.
 - V4 and E1 to E7 leave the coordinator with nothing assigned or refuse a person, in
   ``RefusalFlows``.
-- E7 runs through the refusal and reports pending at the step where new answers make the batch
-  need more people, whose count task #732 builds and task #733 gives to the core.
 - E8 reports pending for the record that carries a shortfall report to the coordinators'
   computers, which no task builds (QR8 in docs/design/media.md).
 
@@ -287,7 +285,11 @@ class UC07World:
         Yields:
             The world.
         """
-        with PartitionWorld.open(folder) as world, ExitStack() as stack:
+        # The consensus rule limits the people of each batch, as in the running core (UC-07 E7).
+        with (
+            PartitionWorld.open(folder, counts_places=True) as world,
+            ExitStack() as stack,
+        ):
             scene = Scene(world)
             yield cls(NoticeWorld(scene), AssignFlows(scene), stack)
 
