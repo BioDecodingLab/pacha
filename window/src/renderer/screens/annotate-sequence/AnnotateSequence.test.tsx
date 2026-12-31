@@ -1,6 +1,6 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { CallOutcome } from '../../api/local-api.ts';
 import { ApplicationFrame } from '../../shell/ApplicationFrame.tsx';
@@ -43,13 +43,13 @@ class StillObserver {
 }
 
 // Radix's select captures the pointer and scrolls its list to the chosen option, and jsdom has
-// neither, so the stand-ins exist only while a test, or the render before the tests, runs.
+// neither, so the stand-ins exist only while a test runs.
 const POINTER = ['hasPointerCapture', 'releasePointerCapture', 'scrollIntoView'] as const;
 
 let made: string[] = [];
 let revoked: string[] = [];
 
-function standIn(): void {
+beforeEach(() => {
   made = [];
   revoked = [];
   for (const name of POINTER) {
@@ -69,33 +69,35 @@ function standIn(): void {
       revoked.push(address);
     },
   });
-}
+});
 
-function restore(): void {
+afterEach(() => {
   for (const name of POINTER) {
     Reflect.deleteProperty(Element.prototype, name);
   }
   vi.unstubAllGlobals();
-}
-
-beforeEach(standIn);
-afterEach(restore);
+});
 
 // Most tests here concern the canvas (UC-02 step 2). The core they arrange lists no field to answer,
 // so the answer panel (UC-02 step 3, which AnswerPanel.test.tsx tests) draws no field card. The
-// cards more than double the time that a test spends drawing the screen, and a loaded node then
-// stretches a wait past the 1 s that it gets (rule 6 of docs/testing.md, D-1119). The tests of the
-// footer and of the panel's keys arrange `sequenceCore(CONTENTS)`, which lists the fields.
+// cards more than double the time that a test spends drawing the screen. A loaded node can then
+// stretch a wait that follows an act of hers past its 1 s (rule 6 of docs/testing.md, D-1119). The
+// tests of the footer and of the panel's keys arrange `sequenceCore(CONTENTS)`, which lists the
+// fields.
 function canvasCore(sequence: SequenceToAnswer | null = SEQUENCE): AnnotationCore {
   return sequenceCore(CONTENTS, sequence, []);
 }
 
 // The canvas opens inside the application frame, whose top bar draws the batch's progress that
 // the screen hands up, and whose sidebar lies outside the screen's letter keys.
-function arrange(
+//
+// On the node's loaded checks, a timed wait for the photo ran past its 1 s. The opening therefore
+// ends once the fake core's answers are on screen, however long the renders take, and a test then
+// reads the canvas without a wait (rule 12 of docs/testing.md, D-1119).
+async function arrange(
   api: AnnotationCore = canvasCore(),
   props: Partial<AnnotateSequenceProps> = {},
-): AnnotationCore {
+): Promise<AnnotationCore> {
   const routes = new RouteTable([
     {
       id: screenId('anotar'),
@@ -107,7 +109,9 @@ function arrange(
       ),
     },
   ]);
-  render(<ApplicationFrame routes={routes} api={api} />);
+  await renderWithAnswers(() => {
+    render(<ApplicationFrame routes={routes} api={api} />);
+  });
   return api;
 }
 
@@ -125,31 +129,11 @@ function crumbsText(): readonly (string | null)[] {
 
 const LINE_1 = 'Foto 1 de 3 · 16 may 2025, 14:11:12 · KUY03 · 3 000 a 3 500 m';
 
-// A file's first render of the canvas costs three to five times a later one: Node.js loads the
-// modules, the JavaScript engine compiles the code, and jsdom builds its style and selector
-// engines. On parallel checks under load, that cost pushed the first test's wait for the photo
-// past testing-library's 1 s. One render before the tests pays most of that cost, so the first
-// test's wait costs little more than a later one, and the first test waits for the photo as the
-// later tests do. The render runs inside act, which carries the fake core's answers up to the
-// photo without a timed wait (rule 12 of docs/testing.md, D-1119).
-beforeAll(async () => {
-  standIn();
-  await renderWithAnswers(() => {
-    arrange();
-  });
-  // The role query pays the first use of the role and name lookup that the tests' queries use,
-  // and it fails here if act stops short of the photo.
-  screen.getByRole('img', { name: LINE_1 });
-  // vitest.setup.ts unmounts only after each test, so the first test would see two canvases.
-  cleanup();
-  restore();
-});
-
 describe('the canvas shows the next sequence of her assignment (UC-02 step 2)', () => {
   it('asks the core for her next sequence and the first medium of it', async () => {
-    const api = arrange();
+    const api = await arrange();
 
-    expect(await screen.findByRole('img', { name: LINE_1 })).toHaveAttribute('src', 'blob:test/1');
+    expect(screen.getByRole('img', { name: LINE_1 })).toHaveAttribute('src', 'blob:test/1');
     expect(api.calls.map((call) => call.path)).toEqual(
       expect.arrayContaining([
         '/annotation/get_next_sequence',
@@ -168,16 +152,16 @@ describe('the canvas shows the next sequence of her assignment (UC-02 step 2)', 
   });
 
   it('writes the medium, its time, the station and the height band above it', async () => {
-    arrange();
+    await arrange();
 
     // The text queries fold a no-break space into a space, and the role queries keep it.
-    expect(await screen.findByText(LINE_1.replaceAll('\u00a0', ' '))).toBeVisible();
+    expect(screen.getByText(LINE_1.replaceAll('\u00a0', ' '))).toBeVisible();
   });
 
   it('hands the top bar the batch, the sequence of 120, the paws and the count left', async () => {
-    arrange();
+    await arrange();
 
-    expect(await screen.findByText('106 por responder')).toBeVisible();
+    expect(screen.getByText('106 por responder')).toBeVisible();
     // count_sequences_left counts the sequence on the canvas, so 106 left of 120 is the 15th.
     expect(crumbsText()).toEqual(['Anotar', `Lote ${BATCH.code}`, 'Secuencia 15 de 120']);
     expect(screen.getByRole('img', { name: 'Avance del lote: secuencia 15 de 120' })).toBeVisible();
@@ -189,27 +173,26 @@ describe('the canvas shows the next sequence of her assignment (UC-02 step 2)', 
     [119, 'Secuencia 2 de 120'],
     [1, 'Secuencia 120 de 120'],
   ])('with %i left, names the sequence on the canvas «%s»', async (left, text) => {
-    arrange(
+    await arrange(
       canvasCore().answer('/annotation/count_sequences_left', {
         outcome: CallOutcome.Done,
         answer: left,
       }),
     );
 
-    expect(await screen.findByText(text)).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByText(text)).toHaveAttribute('aria-current', 'page');
   });
 
   it('leaves the paws out when the opening screen gives no batch', async () => {
-    arrange(undefined, { batch: undefined });
+    await arrange(undefined, { batch: undefined });
 
-    expect(await screen.findByText('106 por responder')).toBeVisible();
+    expect(screen.getByText('106 por responder')).toBeVisible();
     expect(screen.queryByRole('img', { name: /Avance del lote/ })).toBeNull();
     expect(crumbsText()).toEqual(['Anotar']);
   });
 
   it('moves through the photos and the clip in order and frees each file it leaves', async () => {
-    arrange();
-    await screen.findByRole('img', { name: LINE_1 });
+    await arrange();
     const next = screen.getByRole('button', { name: TEXTS.nextMedium });
 
     await userEvent.click(next);
@@ -224,8 +207,7 @@ describe('the canvas shows the next sequence of her assignment (UC-02 step 2)', 
   });
 
   it('keeps her speed on a clip that she leaves and opens again', async () => {
-    arrange();
-    await screen.findByRole('img', { name: LINE_1 });
+    await arrange();
     const next = screen.getByRole('button', { name: TEXTS.nextMedium });
     for (let press = 0; press < 3; press += 1) {
       await userEvent.click(next);
@@ -246,18 +228,16 @@ describe('the canvas shows the next sequence of her assignment (UC-02 step 2)', 
   });
 
   it('offers the speed only on a clip', async () => {
-    arrange();
+    await arrange();
 
-    await screen.findByRole('img', { name: LINE_1 });
-
+    expect(screen.getByRole('img', { name: LINE_1 })).toBeVisible();
     expect(screen.getByRole('combobox', { name: TEXTS.speed })).toBeDisabled();
   });
 
   it('starts at the first medium, where nothing lies before it', async () => {
-    arrange();
+    await arrange();
 
-    await screen.findByRole('img', { name: LINE_1 });
-
+    expect(screen.getByRole('img', { name: LINE_1 })).toBeVisible();
     expect(screen.getByRole('button', { name: TEXTS.previousMedium })).toBeDisabled();
     expect(screen.getByRole('button', { name: TEXTS.play })).toBeDisabled();
   });
@@ -265,25 +245,25 @@ describe('the canvas shows the next sequence of her assignment (UC-02 step 2)', 
 
 describe('a medium that cannot show says why in its place (UC-02 E1, E14)', () => {
   it('says that a photo does not open when no reader decodes it', async () => {
-    arrange(
+    await arrange(
       canvasCore().file(FIRST_PHOTO.medium, {
         outcome: CallOutcome.Done,
         answer: fileOf(FIRST_PHOTO, 'AAEC', false),
       }),
     );
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('Esta foto no se abre.');
+    expect(screen.getByRole('alert')).toHaveTextContent('Esta foto no se abre.');
   });
 
   it('says that a photo does not open when the core refuses to read it', async () => {
-    arrange(canvasCore().file(FIRST_PHOTO.medium, { outcome: CallOutcome.CoreUnavailable }));
+    await arrange(canvasCore().file(FIRST_PHOTO.medium, { outcome: CallOutcome.CoreUnavailable }));
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('Esta foto no se abre.');
+    expect(screen.getByRole('alert')).toHaveTextContent('Esta foto no se abre.');
   });
 
   it('says that a photo does not open when the window cannot decode it', async () => {
-    arrange();
-    const photo = await screen.findByRole('img', { name: LINE_1 });
+    await arrange();
+    const photo = screen.getByRole('img', { name: LINE_1 });
 
     fireEvent.error(photo);
     // The window reads the file once more before it says that it does not open (UC-02 E1).
@@ -296,7 +276,7 @@ describe('a medium that cannot show says why in its place (UC-02 E1, E14)', () =
   });
 
   it('marks a photo in the recycle bin and never asks for its file', async () => {
-    const api = arrange(
+    const api = await arrange(
       canvasCore({
         ...SEQUENCE,
         media: SEQUENCE.media.map((view, index) =>
@@ -305,12 +285,12 @@ describe('a medium that cannot show says why in its place (UC-02 E1, E14)', () =
       }),
     );
 
-    expect(await screen.findByText('Esta foto está en la Papelera.')).toBeVisible();
+    expect(screen.getByText('Esta foto está en la Papelera.')).toBeVisible();
     expect(api.calls.some((call) => call.path === '/media/get_medium')).toBe(false);
   });
 
   it('shows the mark «borrado» in the place of an erased photo', async () => {
-    arrange(
+    await arrange(
       canvasCore({
         ...SEQUENCE,
         media: SEQUENCE.media.map((view, index) =>
@@ -319,25 +299,27 @@ describe('a medium that cannot show says why in its place (UC-02 E1, E14)', () =
       }),
     );
 
-    expect(await screen.findByText('borrado')).toBeVisible();
+    expect(screen.getByText('borrado')).toBeVisible();
     expect(screen.getByText('Esta foto fue borrada.')).toBeInTheDocument();
   });
 });
 
 describe('the canvas reads no sequence when none waits or the core fails', () => {
   it('says that nothing is left when the core gives no sequence', async () => {
-    arrange(canvasCore(null));
+    await arrange(canvasCore(null));
 
-    expect(await screen.findByRole('heading', { name: TEXTS.nothingLeft })).toBeVisible();
+    // The question that ends the batch opens over the canvas (UC-02 V12), and while it is open a
+    // role query finds the canvas only with `hidden`.
+    expect(screen.getByRole('heading', { name: TEXTS.nothingLeft, hidden: true })).toBeVisible();
   });
 
   it('offers to read again when the core does not answer, and reads again', async () => {
-    const api = arrange(
+    const api = await arrange(
       canvasCore().answer('/annotation/get_next_sequence', {
         outcome: CallOutcome.CoreUnavailable,
       }),
     );
-    await screen.findByRole('heading', { name: FAILURE_TEXTS.noCore });
+    expect(screen.getByRole('heading', { name: FAILURE_TEXTS.noCore })).toBeVisible();
     api.answer('/annotation/get_next_sequence', { outcome: CallOutcome.Done, answer: SEQUENCE });
 
     await userEvent.click(screen.getByRole('button', { name: TEXTS.retry }));
@@ -364,8 +346,7 @@ describe('the canvas reads no sequence when none waits or the core fails', () =>
 
 describe('the view tools change only what she sees (UC-02 step 2)', () => {
   it('zooms in by steps, stops at the fitted view and fits again', async () => {
-    arrange();
-    await screen.findByRole('img', { name: LINE_1 });
+    await arrange();
     const zoomOut = screen.getByRole('button', { name: TEXTS.zoomOut });
     expect(zoomOut).toBeDisabled();
 
@@ -380,8 +361,7 @@ describe('the view tools change only what she sees (UC-02 step 2)', () => {
   });
 
   it('turns the magnifier on and off with its button and with Z', async () => {
-    arrange();
-    await screen.findByRole('img', { name: LINE_1 });
+    await arrange();
     const lens = screen.getByRole('button', { name: TEXTS.magnifier });
 
     await userEvent.click(lens);
@@ -393,8 +373,7 @@ describe('the view tools change only what she sees (UC-02 step 2)', () => {
   });
 
   it('offers no magnifier on a clip', async () => {
-    arrange();
-    await screen.findByRole('img', { name: LINE_1 });
+    await arrange();
     const next = screen.getByRole('button', { name: TEXTS.nextMedium });
     for (let press = 0; press < 3; press += 1) {
       await userEvent.click(next);
@@ -407,8 +386,8 @@ describe('the view tools change only what she sees (UC-02 step 2)', () => {
   });
 
   it('opens the brightness card with C and brightens the photo with its slider', async () => {
-    arrange();
-    const photo = await screen.findByRole('img', { name: LINE_1 });
+    await arrange();
+    const photo = screen.getByRole('img', { name: LINE_1 });
 
     focusTheCanvas();
     await userEvent.keyboard('c');
@@ -423,8 +402,7 @@ describe('the view tools change only what she sees (UC-02 step 2)', () => {
   });
 
   it('brightens the clip with the same slider and leaves its box unfiltered', async () => {
-    arrange();
-    await screen.findByRole('img', { name: LINE_1 });
+    await arrange();
     const next = screen.getByRole('button', { name: TEXTS.nextMedium });
     for (let press = 0; press < 3; press += 1) {
       await userEvent.click(next);
@@ -442,8 +420,8 @@ describe('the view tools change only what she sees (UC-02 step 2)', () => {
   });
 
   it('filters the photo inside the magnifier and leaves its ring and shadow as drawn', async () => {
-    arrange();
-    const photo = await screen.findByRole('img', { name: LINE_1 });
+    await arrange();
+    const photo = screen.getByRole('img', { name: LINE_1 });
     // jsdom decodes no image, so the photo states the size that the magnifier needs.
     Object.defineProperty(photo, 'naturalWidth', { value: 800 });
     Object.defineProperty(photo, 'naturalHeight', { value: 600 });
@@ -468,8 +446,7 @@ describe('the view tools change only what she sees (UC-02 step 2)', () => {
     [TEXTS.magnifier, TEXTS.magnifierHint],
     [TEXTS.brightness, TEXTS.brightnessTip],
   ])('says what «%s» is for when the keyboard reaches it', async (tool, purpose) => {
-    arrange();
-    await screen.findByRole('img', { name: LINE_1 });
+    await arrange();
 
     screen.getByRole('button', { name: tool }).focus();
 
@@ -477,8 +454,7 @@ describe('the view tools change only what she sees (UC-02 step 2)', () => {
   });
 
   it('ignores her letter keys while the focus sits outside the screen', async () => {
-    const core = arrange();
-    await screen.findByRole('img', { name: LINE_1 });
+    const core = await arrange();
     const sidebar = screen.getByRole('navigation', { name: 'Navegación principal' });
     within(sidebar).getByRole('button', { name: 'Anotar' }).focus();
 
@@ -497,11 +473,9 @@ describe('the view tools change only what she sees (UC-02 step 2)', () => {
 
 describe('the fixed footer shows the acts that its handlers give', () => {
   it('offers only «No hay animal» for a sequence with no animal to label', async () => {
-    arrange(sequenceCore(CONTENTS, { ...SEQUENCE, tracks: [] }));
+    await arrange(sequenceCore(CONTENTS, { ...SEQUENCE, tracks: [] }));
 
-    await screen.findByRole('img', { name: LINE_1 });
-
-    const footer = await screen.findByRole('contentinfo', { name: TEXTS.footerLabel });
+    const footer = screen.getByRole('contentinfo', { name: TEXTS.footerLabel });
     expect(
       within(footer)
         .getAllByRole('button')
@@ -510,10 +484,8 @@ describe('the fixed footer shows the acts that its handlers give', () => {
   });
 
   it('shows «Listo, siguiente», «Duda» and «No hay animal» and no act that the screen does not give', async () => {
-    arrange(sequenceCore(CONTENTS));
-    await screen.findByRole('img', { name: LINE_1 });
-
-    const footer = await screen.findByRole('contentinfo', { name: TEXTS.footerLabel });
+    await arrange(sequenceCore(CONTENTS));
+    const footer = screen.getByRole('contentinfo', { name: TEXTS.footerLabel });
 
     expect(
       within(footer)
@@ -528,9 +500,8 @@ describe('the fixed footer shows the acts that its handlers give', () => {
   });
 
   it('shows her fields and each act, and the key D asks which fields she doubts', async () => {
-    arrange(sequenceCore(CONTENTS), { onLater: vi.fn(), onHandBack: vi.fn() });
-    await screen.findByRole('img', { name: LINE_1 });
-    await screen.findByRole('region', { name: 'Especie' });
+    await arrange(sequenceCore(CONTENTS), { onLater: vi.fn(), onHandBack: vi.fn() });
+    expect(screen.getByRole('region', { name: 'Especie' })).toBeVisible();
 
     focusTheCanvas();
     await userEvent.keyboard('d');
@@ -555,12 +526,9 @@ describe('the fixed footer shows the acts that its handlers give', () => {
     if (!shows) {
       core.answer('/annotation/get_next_sequence', { outcome: CallOutcome.CoreUnavailable });
     }
-    arrange(core, { onHandBack });
-    if (shows) {
-      await screen.findByRole('img', { name: LINE_1 });
-    }
+    await arrange(core, { onHandBack });
 
-    await userEvent.click(await screen.findByRole('button', { name: /Devolver el lote/u }));
+    await userEvent.click(screen.getByRole('button', { name: /Devolver el lote/u }));
 
     expect(onHandBack).toHaveBeenCalledWith(
       shows
@@ -570,10 +538,9 @@ describe('the fixed footer shows the acts that its handlers give', () => {
   });
 
   it('leaves a letter typed in a field as text', async () => {
-    const core = arrange(sequenceCore(CONTENTS));
-    await screen.findByRole('img', { name: LINE_1 });
+    const core = await arrange(sequenceCore(CONTENTS));
 
-    const search = await screen.findByRole('searchbox', { name: ANSWER_TEXTS.searchLabel });
+    const search = screen.getByRole('searchbox', { name: ANSWER_TEXTS.searchLabel });
     await userEvent.type(search, 'ab');
 
     expect(core.calls.map((call) => call.path)).not.toContain(

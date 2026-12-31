@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -18,6 +18,7 @@ import {
 } from '../take-a-batch/fixtures.ts';
 import { PLAIN_CONTENTS, StartCore } from './fixtures.ts';
 import type { LocalApi } from '../../api/local-api.ts';
+import { renderWithAnswers } from '../../testing/render-with-answers.ts';
 import { answeringHandBack, handBackCore } from '../hand-back/fixtures.ts';
 import { batchOf, StartToAnnotate } from './StartToAnnotate.tsx';
 import {
@@ -73,12 +74,17 @@ const GIB = 1024 ** 3;
 // The screen of the row inside the application frame, as the window shows it. The row keeps its
 // place in the real table, so a change of the row's screen shows here; only the waits of the take
 // change, because the real ones take 3 s.
-function showRow(
+//
+// With five runs to a processor, a timed wait for what the row shows first took up to 1.1 s, and
+// Testing Library gives it 1 s. The opening therefore ends once the fake core's answers are on
+// screen, however long the renders take, and a test then reads the row without a wait (rule 12 of
+// docs/testing.md, D-1119).
+async function showRow(
   core: StartCore,
   instant: boolean,
   api: LocalApi = core,
   address = '#/anotar',
-): ReturnType<typeof userEvent.setup> {
+): Promise<ReturnType<typeof userEvent.setup>> {
   const table = instant
     ? new RouteTable([
         {
@@ -91,17 +97,19 @@ function showRow(
       ])
     : new RouteTable(ROUTES);
   window.location.hash = address;
-  render(
-    <CurrentPersonProvider person={ANNOTATOR}>
-      <ApplicationFrame routes={table} api={api} />
-    </CurrentPersonProvider>,
-  );
+  await renderWithAnswers(() => {
+    render(
+      <CurrentPersonProvider person={ANNOTATOR}>
+        <ApplicationFrame routes={table} api={api} />
+      </CurrentPersonProvider>,
+    );
+  });
   return userEvent.setup();
 }
 
 // The address `#/seguir`, which «Seguir anotando» of the home opens.
-function followHome(core: StartCore): void {
-  showRow(core, false, core, '#/seguir');
+async function followHome(core: StartCore): Promise<void> {
+  await showRow(core, false, core, '#/seguir');
 }
 
 function canvas(): HTMLElement {
@@ -127,8 +135,7 @@ function coreWithOpenBatch(): StartCore {
 
 // She takes the recommended batch and presses «Empezar a anotar», which opens the canvas.
 async function start(core: StartCore): Promise<ReturnType<typeof userEvent.setup>> {
-  const user = showRow(core, true);
-  await screen.findByRole('radiogroup', { name: 'Lotes que puedes tomar' });
+  const user = await showRow(core, true);
   await user.click(screen.getByRole('button', { name: 'Tomar este lote' }));
   await screen.findByRole('heading', { level: 1, name: `El lote ${RECOMMENDED.code} es tuyo` });
   await user.click(await screen.findByRole('button', { name: 'Empezar a anotar' }));
@@ -168,9 +175,9 @@ describe('«Seguir anotando» opens the batch that she holds (UC-51 V1)', () => 
     const core = coreWithOpenBatch();
     const read = vi.spyOn(core, 'call');
 
-    followHome(core);
+    await followHome(core);
 
-    expect(await screen.findByRole('region', { name: TEXTS.screenLabel })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: TEXTS.screenLabel })).toBeInTheDocument();
     expect(read).toHaveBeenCalledWith('/annotation/get_open_assignment', {
       holder: ANNOTATOR,
       kind: 'annotation',
@@ -190,18 +197,16 @@ describe('«Seguir anotando» opens the batch that she holds (UC-51 V1)', () => 
       return answered(path, input);
     });
 
-    followHome(core);
+    await followHome(core);
 
-    expect(await screen.findByText('Abriendo tu lote…')).toBeInTheDocument();
+    expect(screen.getByText('Abriendo tu lote…')).toBeInTheDocument();
     expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument();
   });
 
   it('offers her a batch when she holds none', async () => {
-    followHome(new StartCore(PLAIN_CONTENTS));
+    await followHome(new StartCore(PLAIN_CONTENTS));
 
-    expect(
-      await screen.findByRole('radiogroup', { name: 'Lotes que puedes tomar' }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole('radiogroup', { name: 'Lotes que puedes tomar' })).toBeInTheDocument();
   });
 });
 
@@ -232,8 +237,7 @@ describe('«Empezar a anotar» opens the canvas on her new assignment (UC-01 mai
 
   it('calls no operation of the canvas before she starts', async () => {
     const core = new StartCore(PLAIN_CONTENTS);
-    const user = showRow(core, true);
-    await screen.findByRole('radiogroup', { name: 'Lotes que puedes tomar' });
+    const user = await showRow(core, true);
     await user.click(screen.getByRole('button', { name: 'Tomar este lote' }));
     await screen.findByRole('button', { name: 'Empezar a anotar' });
 
@@ -295,8 +299,8 @@ describe('«Tomar otro lote» brings her back to the choice of a batch (UC-02 V1
 describe('«Ir a mi lote» opens the canvas on the batch that she already holds (UC-01 E1)', () => {
   it('opens the assignment that get_open_assignment returns', async () => {
     const core = coreWithOpenBatch();
-    const user = showRow(core, true);
-    const dialog = await screen.findByRole('dialog', { name: 'Ya tienes un lote abierto' });
+    const user = await showRow(core, true);
+    const dialog = screen.getByRole('dialog', { name: 'Ya tienes un lote abierto' });
 
     await user.click(within(dialog).getByRole('button', { name: 'Ir a mi lote' }));
 
@@ -312,8 +316,8 @@ describe('«Ir a mi lote» opens the canvas on the batch that she already holds 
   });
 
   it('leaves the window clickable and readable once the dialog goes away with the page', async () => {
-    const user = showRow(coreWithOpenBatch(), true);
-    const dialog = await screen.findByRole('dialog', { name: 'Ya tienes un lote abierto' });
+    const user = await showRow(coreWithOpenBatch(), true);
+    const dialog = screen.getByRole('dialog', { name: 'Ya tienes un lote abierto' });
     expect(document.body.style.pointerEvents).toBe('none');
 
     await user.click(within(dialog).getByRole('button', { name: 'Ir a mi lote' }));
@@ -324,8 +328,8 @@ describe('«Ir a mi lote» opens the canvas on the batch that she already holds 
   });
 
   it('shows the batch with its size in the trail and the paws', async () => {
-    const user = showRow(coreWithOpenBatch(), true);
-    const dialog = await screen.findByRole('dialog', { name: 'Ya tienes un lote abierto' });
+    const user = await showRow(coreWithOpenBatch(), true);
+    const dialog = screen.getByRole('dialog', { name: 'Ya tienes un lote abierto' });
 
     await user.click(within(dialog).getByRole('button', { name: 'Ir a mi lote' }));
 
@@ -341,8 +345,8 @@ describe('«Ir a mi lote» opens the canvas on the batch that she already holds 
 
   it('goes the same way from the row of the real route table', async () => {
     const core = coreWithOpenBatch();
-    const user = showRow(core, false);
-    const dialog = await screen.findByRole('dialog', { name: 'Ya tienes un lote abierto' });
+    const user = await showRow(core, false);
+    const dialog = screen.getByRole('dialog', { name: 'Ya tienes un lote abierto' });
 
     await user.click(within(dialog).getByRole('button', { name: 'Ir a mi lote' }));
 
@@ -351,8 +355,8 @@ describe('«Ir a mi lote» opens the canvas on the batch that she already holds 
 
   it('keeps the page and the dialog when she closes the dialog without going', async () => {
     const core = coreWithOpenBatch();
-    const user = showRow(core, true);
-    const dialog = await screen.findByRole('dialog', { name: 'Ya tienes un lote abierto' });
+    const user = await showRow(core, true);
+    const dialog = screen.getByRole('dialog', { name: 'Ya tienes un lote abierto' });
 
     await user.click(within(dialog).getByRole('button', { name: 'Cerrar' }));
 
@@ -394,8 +398,8 @@ describe('«Devolver el lote» on the canvas opens the hand-back (UC-05 step 1)'
       106,
     );
     const hand = handBackCore();
-    const user = showRow(core, true, answeringHandBack(core, hand));
-    const open = await screen.findByRole('dialog', { name: 'Ya tienes un lote abierto' });
+    const user = await showRow(core, true, answeringHandBack(core, hand));
+    const open = screen.getByRole('dialog', { name: 'Ya tienes un lote abierto' });
     await user.click(within(open).getByRole('button', { name: 'Ir a mi lote' }));
     await user.click(await screen.findByRole('button', { name: 'Devolver el lote' }));
     const dialog = await screen.findByRole('dialog', { name: `Devolver ${OPEN.code ?? ''}` });
@@ -515,10 +519,15 @@ describe('«Seguir con …» opens her other batch (UC-02 E3 step 2)', () => {
       },
       onListChanged: (listener) => core.onListChanged(listener),
     };
-    const user = showRow(core, true, api);
-    const open = await screen.findByRole('dialog', { name: 'Ya tienes un lote abierto' });
-    await user.click(within(open).getByRole('button', { name: 'Ir a mi lote' }));
-    const other = await screen.findByRole('button', { name: `Seguir con ${OTHER_BATCH.code}` });
+    const user = await showRow(core, true, api);
+    const open = screen.getByRole('dialog', { name: 'Ya tienes un lote abierto' });
+    // The canvas shows the broken photo, sends it to repair and reads the next sequence, with a
+    // render at each answer. A timed wait for the last render ran past its 1 s on the node's loaded
+    // checks (rule 12 of docs/testing.md, D-1119).
+    await renderWithAnswers(() => {
+      fireEvent.click(within(open).getByRole('button', { name: 'Ir a mi lote' }));
+    });
+    const other = screen.getByRole('button', { name: `Seguir con ${OTHER_BATCH.code}` });
     expect(screen.getByText(/fue a reparación/u)).toBeVisible();
 
     await user.click(other);

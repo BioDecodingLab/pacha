@@ -12,6 +12,7 @@ import { ApplicationFrame } from '../../shell/ApplicationFrame.tsx';
 import { screenId } from '../../shell/navigation.ts';
 import { RouteTable, ScreenGroup } from '../../shell/routes.tsx';
 import { ShellList } from '../../../shared/api/shell-lists.ts';
+import { renderWithAnswers } from '../../testing/render-with-answers.ts';
 import { AnnotateSequence, type AnnotateSequenceProps } from './AnnotateSequence.tsx';
 import {
   assignmentIn,
@@ -66,10 +67,13 @@ const CONTENTS = Object.fromEntries(MEDIA.map((view) => [view.medium, 'AAEC']));
 const RECORD = '/annotation/record_sequence_answers';
 const done = <T,>(answer: T) => ({ outcome: CallOutcome.Done, answer }) as const;
 
-function arrange(
+// On the node's loaded checks, timed waits for what the canvas shows first ran past their 1 s. The
+// opening therefore ends once the fake core's answers are on screen, however long the renders take
+// (rule 12 of docs/testing.md, D-1119).
+async function arrange(
   core: AnnotationCore = changesCore(CONTENTS),
   props: Partial<AnnotateSequenceProps> = {},
-): AnnotationCore {
+): Promise<AnnotationCore> {
   const routes = new RouteTable([
     {
       id: screenId('anotar'),
@@ -79,8 +83,20 @@ function arrange(
       Screen: () => <AnnotateSequence annotator={ANNOTATOR} assignment={ASSIGNMENT} {...props} />,
     },
   ]);
-  render(<ApplicationFrame routes={routes} api={core} />);
+  await renderWithAnswers(() => {
+    render(<ApplicationFrame routes={routes} api={core} />);
+  });
   return core;
+}
+
+// The core announces that the list of notices changed. The screen then reads what the change touches,
+// one operation after another, and renders at each answer. On the node's loaded checks, timed waits
+// for the last of these renders also ran past their 1 s, so this function ends once the answers are
+// on screen (rule 12 of docs/testing.md, D-1119).
+async function announceNotices(core: AnnotationCore): Promise<void> {
+  await renderWithAnswers(() => {
+    core.announce(ShellList.Notices);
+  });
 }
 
 function inputsOf<P extends OperationPath>(core: AnnotationCore, path: P): OperationInput<P>[] {
@@ -133,13 +149,13 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
     ['HandedBackElsewhere', NOTICE_TEXTS.handedBackTitle],
   ] as const)('says %s, takes the canvas away and ignores Escape', async (kind, title) => {
     const onTakeAnother = vi.fn();
-    arrange(
+    await arrange(
       changesCore(CONTENTS)
         .answer('/annotation/get_assignment_notice', done(notice({ kind })))
         .answer('/annotation/get_assignment', assignmentIn('Reassigned')),
       { onTakeAnother },
     );
-    const dialog = await screen.findByRole('dialog', { name: title });
+    const dialog = screen.getByRole('dialog', { name: title });
 
     await userEvent.keyboard('{Escape}');
 
@@ -154,7 +170,7 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
   it.each(['Replaced', 'BatchCancelled', 'AssignmentCancelled'] as const)(
     'gives the reason of %s and says that discarded answers stay in the history',
     async (kind) => {
-      arrange(
+      await arrange(
         changesCore(CONTENTS)
           .answer(
             '/annotation/get_assignment_notice',
@@ -186,7 +202,7 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
       .answer('/annotation/get_assignment', assignmentIn('Reassigned'));
 
   it('offers no way out that the opening screen does not give', async () => {
-    arrange(reassigned());
+    await arrange(reassigned());
 
     const dialog = await screen.findByRole('dialog', { name: NOTICE_TEXTS.replacedTitle });
 
@@ -195,7 +211,7 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
 
   it('takes her home from «Volver al inicio»', async () => {
     const onHome = vi.fn();
-    arrange(reassigned(), { onHome });
+    await arrange(reassigned(), { onHome });
 
     await userEvent.click(await screen.findByRole('button', { name: NOTICE_TEXTS.home }));
 
@@ -205,7 +221,7 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
   it.each([true, false])(
     'words a hand-back elsewhere only while she hands none back here (%s)',
     async (handingBack) => {
-      const core = arrange(
+      const core = await arrange(
         changesCore(CONTENTS)
           .answer(
             '/annotation/get_assignment_notice',
@@ -230,7 +246,7 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
   );
 
   it('tells her the reason and that the answers in her outbox will not count', async () => {
-    arrange(
+    await arrange(
       changesCore(CONTENTS)
         .answer('/annotation/get_assignment_notice', done(notice()))
         .answer('/annotation/get_assignment', assignmentIn('Reassigned'))
@@ -251,7 +267,7 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
   ] as const)(
     'while she hands the batch back here, tells %s in %i dialogs',
     async (kind, dialogs) => {
-      const core = arrange(
+      const core = await arrange(
         changesCore(CONTENTS)
           .answer('/annotation/get_assignment_notice', done(notice({ kind })))
           .answer('/annotation/get_assignment', assignmentIn('Reassigned')),
@@ -267,7 +283,7 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
   );
 
   it('says of the answers in her outbox after a hand-back from another computer', async () => {
-    arrange(
+    await arrange(
       changesCore(CONTENTS)
         .answer(
           '/annotation/get_assignment_notice',
@@ -281,7 +297,7 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
   });
 
   it('gives the answered count and the freed space when others completed her sequences', async () => {
-    arrange(
+    await arrange(
       changesCore(CONTENTS)
         .answer(
           '/annotation/get_assignment_notice',
@@ -303,7 +319,7 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
   });
 
   it('counts no zero answers when the core refuses the counts', async () => {
-    arrange(
+    await arrange(
       changesCore(CONTENTS)
         .answer('/annotation/get_assignment_notice', done(notice({ kind: 'Completed' })))
         .answer('/annotation/get_assignment', assignmentIn('Complete'))
@@ -314,7 +330,7 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
   });
 
   it('gives no notice of «Completada» when the core refuses the assignment', async () => {
-    const core = arrange(
+    const core = await arrange(
       changesCore(CONTENTS)
         .answer('/annotation/get_assignment_notice', done(notice({ kind: 'Completed' })))
         .answer('/annotation/get_assignment', { outcome: CallOutcome.CoreUnavailable }),
@@ -329,7 +345,7 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
   });
 
   it('gives no notice for an open assignment that she answered in full, which she ends herself', async () => {
-    const core = arrange(
+    const core = await arrange(
       changesCore(CONTENTS)
         .answer('/annotation/get_assignment_notice', done(notice({ kind: 'Completed' })))
         .answer('/annotation/get_assignment', assignmentIn('Being worked')),
@@ -345,24 +361,24 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
 
   const working = (): AnnotationCore =>
     changesCore(CONTENTS).answer('/annotation/get_assignment', assignmentIn('Being worked'));
-  const free = (core: AnnotationCore, reason = 'Reparto lo que falta'): void => {
+  const free = async (core: AnnotationCore, reason = 'Reparto lo que falta'): Promise<void> => {
     core.answer(
       '/annotation/get_assignment_notice',
       done(notice({ kind: 'SequencesFreed', reason })),
     );
-    core.announce(ShellList.Notices);
+    await announceNotices(core);
   };
   const freedDialog = () => screen.findByRole('dialog', { name: NOTICE_TEXTS.freedTitle });
   const understood = () =>
     userEvent.click(screen.getByRole('button', { name: NOTICE_TEXTS.understood }));
 
   it('keeps her marks when her open sequence stays in her batch', async () => {
-    const core = arrange(working());
+    const core = await arrange(working());
     await panel();
     await chooseTapir();
     core.answer('/annotation/count_sequences_left', done(57));
-    free(core);
-    const dialog = await freedDialog();
+    await free(core);
+    const dialog = screen.getByRole('dialog', { name: NOTICE_TEXTS.freedTitle });
     const asked = inputsOf(core, '/annotation/get_next_sequence').length;
     expect(dialog).toHaveTextContent('Motivo: «Reparto lo que falta».');
     expect(dialog).toHaveTextContent('Te quedan 57 por responder.');
@@ -388,7 +404,7 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
   });
 
   it('claims no loss of an accepted proposal when the core gives another sequence', async () => {
-    const core = arrange(
+    const core = await arrange(
       withChanges(proposalsCore(CONTENTS)).answer(
         '/annotation/get_assignment',
         assignmentIn('Being worked'),
@@ -400,7 +416,7 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
     core
       .answer('/annotation/get_current_answer', done(blankAnswer(SEQUENCE, 0)))
       .answer('/annotation/get_next_sequence', done(NEXT_SEQUENCE));
-    free(core);
+    await free(core);
 
     expect(await freedDialog()).not.toHaveTextContent('se descarta');
     expect(inputsOf(core, '/annotation/keep_partial_answer')).toHaveLength(0);
@@ -412,7 +428,7 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
     ['the next sequence', '/annotation/get_next_sequence'],
     ['the media wait', '/media/get_media_wait'],
   ] as const)('claims no loss and keeps her marks when %s fails', async (_, path) => {
-    const core = arrange(working());
+    const core = await arrange(working());
     await panel();
     await chooseTapir();
     // Another next sequence would say that hers was freed, were every read to succeed.
@@ -422,7 +438,7 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
         done({ ...SEQUENCE, sequence: NEXT_SEQUENCE.sequence }),
       )
       .answer(path, { outcome: CallOutcome.CoreUnavailable });
-    free(core);
+    await free(core);
 
     expect(await freedDialog()).not.toHaveTextContent('se descarta');
     await understood();
@@ -443,7 +459,7 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
         return result;
       }
     }
-    const core = arrange(
+    const core = await arrange(
       withChanges(sequenceCore(CONTENTS, SEQUENCE, undefined, new Arriving())).answer(
         '/annotation/get_assignment',
         assignmentIn('Being worked'),
@@ -455,7 +471,7 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
     core
       .answer('/annotation/get_next_sequence', done(NEXT_SEQUENCE))
       .answer('/media/get_media_wait', waitOf(2, 40_000_000_000));
-    free(core);
+    await free(core);
 
     expect(await freedDialog()).not.toHaveTextContent('se descarta');
     const asked = inputsOf(core, '/annotation/get_next_sequence').length;
@@ -466,24 +482,24 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
   });
 
   it('says that her work is lost when nothing is left to answer, also while media wait', async () => {
-    const core = arrange(working());
+    const core = await arrange(working());
     await panel();
     core
       .answer('/annotation/get_next_sequence', done(null))
       .answer('/media/get_media_wait', waitOf(2, 40_000_000_000));
-    free(core);
+    await free(core);
 
     expect(await freedDialog()).toHaveTextContent('se descarta');
   });
 
   it('keeps no work of hers before her fields are read, so none set aside is replaced', async () => {
-    const core = arrange(
+    const core = await arrange(
       working().answer('/annotation/list_fields_to_answer', {
         outcome: CallOutcome.CoreUnavailable,
       }),
     );
     await screen.findByText(ANSWER_TEXTS.readFailed, { exact: false });
-    free(core);
+    await free(core);
 
     await freedDialog();
 
@@ -492,7 +508,7 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
 
   it('judges a sequence with no animal too, and keeps no blank of hers for it', async () => {
     const people = { ...SEQUENCE, tracks: [PERSON_TRACK] };
-    const core = arrange(
+    const core = await arrange(
       changesCore(CONTENTS, people).answer(
         '/annotation/get_assignment',
         assignmentIn('Being worked'),
@@ -503,7 +519,7 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
       '/annotation/get_next_sequence',
       done({ ...people, sequence: NEXT_SEQUENCE.sequence }),
     );
-    free(core);
+    await free(core);
 
     expect(await freedDialog()).toHaveTextContent('se descarta');
     expect(required(inputsOf(core, '/annotation/keep_partial_answer')[0])).toMatchObject({
@@ -523,14 +539,14 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
           : result;
       }
     }
-    const core = arrange(
+    const core = await arrange(
       withChanges(sequenceCore(CONTENTS, SEQUENCE, undefined, new SlowKeeping())).answer(
         '/annotation/get_assignment',
         assignmentIn('Being worked'),
       ),
     );
     await panel();
-    free(core);
+    await free(core);
 
     await waitFor(() => {
       expect(inputsOf(core, '/annotation/keep_partial_answer')).toHaveLength(1);
@@ -539,7 +555,7 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
   });
 
   it('says that her work is lost when the freeing closed the assignment (UC-02 E10)', async () => {
-    const core = arrange(working());
+    const core = await arrange(working());
     await panel();
     // The core keeps no work of hers for a closed assignment.
     core
@@ -548,27 +564,27 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
         outcome: CallOutcome.Refused,
         refusal: { status: 409, body: { exception: 'AssignmentNoLongerOpen' } },
       } as const);
-    free(core);
+    await free(core);
 
     expect(await freedDialog()).toHaveTextContent('se descarta');
   });
 
   it('speaks of no lost work when no sequence was open at the freeing', async () => {
-    const core = arrange(changesCore(CONTENTS, null));
+    const core = await arrange(changesCore(CONTENTS, null));
     core.answer('/annotation/get_assignment', assignmentIn('Complete'));
-    free(core);
+    await free(core);
 
     expect(await freedDialog()).not.toHaveTextContent('se descarta');
   });
 
   it('says that her work is lost and shows the next sequence when hers was freed', async () => {
-    const core = arrange(working());
+    const core = await arrange(working());
     await panel();
     core.answer(
       '/annotation/get_next_sequence',
       done({ ...SEQUENCE, sequence: NEXT_SEQUENCE.sequence }),
     );
-    free(core);
+    await free(core);
     const dialog = await freedDialog();
     expect(dialog).toHaveTextContent('Lo que hiciste en esta secuencia se descarta');
     const asked = inputsOf(core, '/annotation/get_next_sequence').length;
@@ -585,18 +601,18 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
   });
 
   it('judges a second freeing with another reason anew', async () => {
-    const core = arrange(working());
+    const core = await arrange(working());
     await panel();
     core.answer(
       '/annotation/get_next_sequence',
       done({ ...SEQUENCE, sequence: NEXT_SEQUENCE.sequence }),
     );
-    free(core);
+    await free(core);
     expect(await freedDialog()).toHaveTextContent('se descarta');
     await understood();
     await panel();
 
-    free(core, 'Otra persona las toma');
+    await free(core, 'Otra persona las toma');
 
     const second = await screen.findByRole('dialog');
     expect(second).toHaveTextContent('Otra persona las toma');
@@ -604,14 +620,14 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
   });
 
   it('keeps a notice that she has not closed when a later read finds none', async () => {
-    const core = arrange(working());
+    const core = await arrange(working());
     await panel();
-    free(core);
+    await free(core);
     await freedDialog();
     const read = inputsOf(core, '/media/get_media_wait').length;
     core.answer('/annotation/get_assignment_notice', { outcome: CallOutcome.CoreUnavailable });
 
-    core.announce(ShellList.Notices);
+    await announceNotices(core);
 
     await waitFor(() => {
       expect(inputsOf(core, '/media/get_media_wait').length).toBeGreaterThan(read);
@@ -620,7 +636,7 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
   });
 
   it('reads the notice and the waits again at each next sequence', async () => {
-    const core = arrange();
+    const core = await arrange();
     await panel();
     const notices = inputsOf(core, '/annotation/get_assignment_notice').length;
     const waits = inputsOf(core, '/media/get_media_wait').length;
@@ -636,7 +652,7 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
   });
 
   it('closes the assignment when the freed sequences were all she had left', async () => {
-    arrange(
+    await arrange(
       changesCore(CONTENTS)
         .answer(
           '/annotation/get_assignment_notice',
@@ -652,7 +668,7 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
   });
 
   it('gives no notice for the batch that she ended herself (UC-02 V12)', async () => {
-    const core = arrange(
+    const core = await arrange(
       changesCore(CONTENTS, null)
         .answer('/annotation/get_assignment', assignmentIn('Being worked'))
         .answer('/annotation/end_batch', done(undefined)),
@@ -665,7 +681,7 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
       .answer('/annotation/get_assignment_notice', done(notice({ kind: 'Completed' })))
       .answer('/annotation/get_assignment', assignmentIn('Complete'));
 
-    core.announce(ShellList.Notices);
+    await announceNotices(core);
 
     await waitFor(() => {
       expect(inputsOf(core, '/annotation/get_assignment_notice').length).toBeGreaterThan(read);
@@ -674,7 +690,7 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
   });
 
   it('opens no dialog for a kind of notice that the canvas does not show', async () => {
-    const core = arrange(
+    const core = await arrange(
       changesCore(CONTENTS).answer(
         '/annotation/get_assignment_notice',
         done(notice({ kind: 'ComputerAdded' })),
@@ -690,7 +706,7 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
   });
 
   it('says nothing of freed space when others completed it and nothing was freed', async () => {
-    arrange(
+    await arrange(
       changesCore(CONTENTS)
         .answer('/annotation/get_assignment_notice', done(notice({ kind: 'Completed' })))
         .answer('/annotation/get_assignment', assignmentIn('Complete'))
@@ -703,7 +719,7 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
   });
 
   it('closes a freeing notice of an open assignment with Escape', async () => {
-    arrange(
+    await arrange(
       changesCore(CONTENTS)
         .answer('/annotation/get_assignment_notice', done(notice({ kind: 'SequencesFreed' })))
         .answer('/annotation/get_assignment', assignmentIn('Being worked')),
@@ -718,14 +734,14 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
   });
 
   it('takes «Luego» and «Devolver el lote» away from a closed assignment', async () => {
-    const core = arrange(changesCore(CONTENTS), { onLater: vi.fn(), onHandBack: vi.fn() });
+    const core = await arrange(changesCore(CONTENTS), { onLater: vi.fn(), onHandBack: vi.fn() });
     await panel();
     expect(screen.getByRole('button', { name: /^Luego/u })).toBeVisible();
     core
       .answer('/annotation/get_assignment_notice', done(notice()))
       .answer('/annotation/get_assignment', assignmentIn('Reassigned'));
 
-    core.announce(ShellList.Notices);
+    await announceNotices(core);
 
     await screen.findByRole('dialog', { name: NOTICE_TEXTS.replacedTitle });
     expect(screen.queryByRole('button', { name: /^Luego/u, hidden: true })).toBeNull();
@@ -733,26 +749,26 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
   });
 
   it('reads the notice again when the notices list changes', async () => {
-    const core = arrange();
+    const core = await arrange();
     await panel();
     core
       .answer('/annotation/get_assignment_notice', done(notice()))
       .answer('/annotation/get_assignment', assignmentIn('Reassigned'));
 
-    core.announce(ShellList.Notices);
+    await announceNotices(core);
 
     expect(await screen.findByRole('dialog', { name: NOTICE_TEXTS.replacedTitle })).toBeVisible();
   });
 
   it('says that a field became restricted and takes it off her panel (UC-02 E15)', async () => {
-    const core = arrange();
+    const core = await arrange();
     await screen.findByRole('radiogroup', { name: 'Sexo' });
     core.answer(
       '/annotation/list_fields_to_answer',
       done(FIELDS.filter((field) => field.name !== 'Sexo')),
     );
 
-    core.announce(ShellList.Notices);
+    await announceNotices(core);
 
     const dialog = await screen.findByRole('dialog', { name: NOTICE_TEXTS.restrictedTitle });
     expect(dialog).toHaveTextContent('La coordinadora marcó «Sexo» como restringido.');
@@ -760,7 +776,7 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
   });
 
   it('tells a restriction that came before the canvas opened and keeps her sequence (UC-02 E15)', async () => {
-    const core = arrange(
+    const core = await arrange(
       changesCore(CONTENTS)
         .answer(
           '/annotation/get_assignment_notice',
@@ -776,7 +792,7 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
     await userEvent.click(
       within(dialog).getByRole('button', { name: NOTICE_TEXTS.keepAnnotating }),
     );
-    core.announce(ShellList.Notices);
+    await announceNotices(core);
 
     await waitFor(() => {
       expect(inputsOf(core, '/annotation/get_assignment_notice').length).toBeGreaterThan(read);
@@ -786,12 +802,12 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
     expect(screen.getByRole('button', { name: /^Listo, siguiente/u })).toBeVisible();
   });
 
-  const restrict = (core: AnnotationCore): void => {
+  const restrict = async (core: AnnotationCore): Promise<void> => {
     core.answer(
       '/annotation/get_assignment_notice',
       done(notice({ kind: 'FieldRestricted', reason: null })),
     );
-    core.announce(ShellList.Notices);
+    await announceNotices(core);
   };
   const keepAnnotating = () =>
     userEvent.click(screen.getByRole('button', { name: NOTICE_TEXTS.keepAnnotating }));
@@ -802,7 +818,7 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
     ['keeps her sequence', 'other fields of it are open', done(SEQUENCE), 0, 0],
     ['keeps her sequence', 'another one comes while a sequence waits', another, 2, 0],
   ] as const)('%s after a restriction when %s (UC-02 E15)', async (_, __, next, waiting, reads) => {
-    const core = arrange(
+    const core = await arrange(
       changesCore(CONTENTS)
         .answer('/annotation/get_assignment', assignmentIn('Being worked'))
         .answer('/synchronisation/get_outbox_summary', outboxOf(2, 'PT0S')),
@@ -811,7 +827,7 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
     core
       .answer('/annotation/get_next_sequence', next)
       .answer('/media/get_media_wait', waitOf(waiting, 40_000_000_000));
-    restrict(core);
+    await restrict(core);
     const dialog = await screen.findByRole('dialog', { name: NOTICE_TEXTS.restrictedTitle });
     expect(dialog).toHaveTextContent('Lo que tu bandeja de salida traiga en ese campo');
     const asked = inputsOf(core, '/annotation/get_next_sequence').length;
@@ -838,7 +854,7 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
         return this.kept === 1 ? result : new Promise<never>(() => undefined);
       }
     }
-    const core = arrange(
+    const core = await arrange(
       withChanges(sequenceCore(CONTENTS, SEQUENCE, undefined, new SecondCheckNeverEnds())).answer(
         '/annotation/get_assignment',
         assignmentIn('Being worked'),
@@ -848,12 +864,12 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
     const without = (...names: string[]) =>
       done(FIELDS.filter((field) => !names.includes(field.name)));
     core.answer('/annotation/list_fields_to_answer', without('Sexo'));
-    core.announce(ShellList.Notices);
+    await announceNotices(core);
     await screen.findByRole('dialog', { name: NOTICE_TEXTS.restrictedTitle });
     await keepAnnotating();
 
     core.answer('/annotation/list_fields_to_answer', without('Sexo', 'Qué hace'));
-    core.announce(ShellList.Notices);
+    await announceNotices(core);
 
     await waitFor(() => {
       expect(inputsOf(core, '/annotation/keep_partial_answer')).toHaveLength(2);
@@ -862,7 +878,7 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
   });
 
   it('tells a restriction once when the fields read and the core both report it (UC-02 E15)', async () => {
-    const core = arrange(
+    const core = await arrange(
       changesCore(CONTENTS).answer('/annotation/get_assignment', assignmentIn('Being worked')),
     );
     await screen.findByRole('radiogroup', { name: 'Sexo' });
@@ -875,7 +891,7 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
         '/annotation/get_assignment_notice',
         done(notice({ kind: 'FieldRestricted', reason: null })),
       );
-    core.announce(ShellList.Notices);
+    await announceNotices(core);
     const dialog = await screen.findByRole('dialog', { name: NOTICE_TEXTS.restrictedTitle });
     await waitFor(() => {
       expect(dialog).toHaveTextContent('«Sexo» como restringido');
@@ -885,7 +901,7 @@ describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)'
     await userEvent.click(
       within(dialog).getByRole('button', { name: NOTICE_TEXTS.keepAnnotating }),
     );
-    core.announce(ShellList.Notices);
+    await announceNotices(core);
 
     await waitFor(() => {
       expect(inputsOf(core, '/annotation/get_assignment_notice').length).toBeGreaterThan(read);
@@ -910,7 +926,7 @@ describe('the waits of a lost connection and of missing media (UC-02 E3, E11)', 
   const line = /hora sin conexión/u;
 
   it('reminds her once after an hour offline and explains the wait in «Por enviar»', async () => {
-    const core = arrange(offlineCore());
+    const core = await arrange(offlineCore());
     expect(await screen.findByText(OFFLINE_TEXTS.reminder(1, 2))).toBeVisible();
     await userEvent.click(screen.getByRole('button', { name: OFFLINE_TEXTS.see(2) }));
     const dialog = screen.getByRole('dialog', { name: OFFLINE_TEXTS.title });
@@ -919,7 +935,7 @@ describe('the waits of a lost connection and of missing media (UC-02 E3, E11)', 
     await userEvent.click(screen.getByRole('button', { name: 'Cerrar el aviso' }));
     const read = inputsOf(core, '/media/get_media_wait').length;
 
-    core.announce(ShellList.Notices);
+    await announceNotices(core);
 
     await waitFor(() => {
       expect(inputsOf(core, '/media/get_media_wait').length).toBeGreaterThan(read);
@@ -951,7 +967,7 @@ describe('the waits of a lost connection and of missing media (UC-02 E3, E11)', 
           .answer('/annotation/get_assignment', assignmentIn('Reassigned')),
     ],
   ])('reminds her of nothing with %s', async (why, make) => {
-    const core = arrange(make());
+    const core = await arrange(make());
 
     await (why === 'a closed assignment'
       ? screen.findByRole('dialog', { name: NOTICE_TEXTS.replacedTitle })
@@ -969,7 +985,7 @@ describe('the waits of a lost connection and of missing media (UC-02 E3, E11)', 
     screen.findByRole('heading', { name: OFFLINE_TEXTS.waitingTitle(count) });
 
   it('says why sequences wait when the next one has no photo here and no connection', async () => {
-    const core = arrange(stalledCore(), { onLater: vi.fn() });
+    const core = await arrange(stalledCore(), { onLater: vi.fn() });
 
     expect(await waitingTitle()).toBeVisible();
 
@@ -982,7 +998,7 @@ describe('the waits of a lost connection and of missing media (UC-02 E3, E11)', 
   });
 
   it('shows the photos once the connection is back', async () => {
-    const core = arrange(stalledCore());
+    const core = await arrange(stalledCore());
     await waitingTitle();
     for (const view of SEQUENCE.media) {
       core.file(view.medium, done(fileOf(view, 'AAEC')));
@@ -991,7 +1007,7 @@ describe('the waits of a lost connection and of missing media (UC-02 E3, E11)', 
       .answer('/synchronisation/get_exchange_status', exchangeOf('Succeeded'))
       .answer('/media/get_media_wait', waitOf(0));
 
-    core.announce(ShellList.Notices);
+    await announceNotices(core);
 
     expect(await screen.findByRole('img', { name: /^Foto 1/u })).toBeVisible();
   });
@@ -1008,7 +1024,7 @@ describe('the waits of a lost connection and of missing media (UC-02 E3, E11)', 
     ],
   ] as const)('%s when %s', async (_, __, content, status, repairs) => {
     const [first] = MEDIA;
-    const core = arrange(
+    const core = await arrange(
       changesCore(CONTENTS)
         .file(required(first).medium, done(fileOf(required(first), content, false)))
         .answer('/synchronisation/get_exchange_status', status),
@@ -1025,11 +1041,11 @@ describe('the waits of a lost connection and of missing media (UC-02 E3, E11)', 
   });
 
   it('sends to repair a photo that still does not come once the connection is back', async () => {
-    const core = arrange(stalledCore());
+    const core = await arrange(stalledCore());
     await waitingTitle();
     core.answer('/synchronisation/get_exchange_status', exchangeOf('Succeeded'));
 
-    core.announce(ShellList.Notices);
+    await announceNotices(core);
 
     await waitFor(() => {
       expect(inputsOf(core, '/media/send_sequence_to_repair')).toHaveLength(1);
@@ -1055,14 +1071,14 @@ describe('the waits of a lost connection and of missing media (UC-02 E3, E11)', 
     }
     const core = stalledCore(new LateWait()).answer('/media/get_media_wait', waitOf(0));
 
-    arrange(core);
+    await arrange(core);
 
     expect(await waitingTitle()).toBeVisible();
   });
 
   it('keeps the sequence and says that a later photo waits for the connection', async () => {
     const [, second] = MEDIA;
-    const core = arrange(
+    const core = await arrange(
       changesCore(CONTENTS)
         .file(required(second).medium, done(fileOf(required(second), null, false)))
         .answer('/synchronisation/get_exchange_status', exchangeOf('NotConnected'))
@@ -1082,6 +1098,17 @@ describe('the waits of a lost connection and of missing media (UC-02 E3, E11)', 
 
   const screenRegion = () => screen.getByRole('region', { name: TEXTS.screenLabel });
   const toMedium = (name: string) => userEvent.click(screen.getByRole('button', { name }));
+  // She goes back to a photo that is not here any more. The screen then reads the file, the
+  // connection and the waits, and renders at each answer. With five runs to a processor, a timed
+  // wait for what it says took up to 1 s (rule 12 of docs/testing.md, D-1119).
+  const backToLostPhoto = async (): Promise<void> => {
+    const back = screen.getByRole('button', { name: TEXTS.previousMedium });
+    // A real click also gives its button the focus, and `fireEvent` does not.
+    back.focus();
+    await renderWithAnswers(() => {
+      fireEvent.click(back);
+    });
+  };
   // She looks at the second photo, the connection drops and she goes back to the first one.
   const dropAndGoBack = async (core: AnnotationCore): Promise<void> => {
     const [first] = MEDIA;
@@ -1091,7 +1118,7 @@ describe('the waits of a lost connection and of missing media (UC-02 E3, E11)', 
       .file(required(first).medium, done(fileOf(required(first), null, false)))
       .answer('/synchronisation/get_exchange_status', exchangeOf('NotConnected'))
       .answer('/media/get_media_wait', waitOf(12));
-    await toMedium(TEXTS.previousMedium);
+    await backToLostPhoto();
   };
   const reconnect = (core: AnnotationCore): void => {
     for (const view of SEQUENCE.media) {
@@ -1153,7 +1180,7 @@ describe('the waits of a lost connection and of missing media (UC-02 E3, E11)', 
   ] as const)(
     'keeps what she marked through a wait when she %s (UC-02 E3)',
     async (_, sequence, act, stillMarked) => {
-      const core = arrange(
+      const core = await arrange(
         changesCore(CONTENTS, sequence).answer(
           '/annotation/get_people_in_sequence',
           done({ media_not_public: [], people_count: 1 }),
@@ -1171,7 +1198,7 @@ describe('the waits of a lost connection and of missing media (UC-02 E3, E11)', 
       });
       stillMarked();
       reconnect(core);
-      core.announce(ShellList.Notices);
+      await announceNotices(core);
       // The photo comes without a move of hers once the connection is back.
       expect(await screen.findByRole('img', { name: /^Foto 1/u })).toBeVisible();
       stillMarked();
@@ -1179,7 +1206,7 @@ describe('the waits of a lost connection and of missing media (UC-02 E3, E11)', 
   );
 
   it('gives the focus to the screen when the stage of a wait takes the photo away', async () => {
-    const core = arrange(changesCore(CONTENTS));
+    const core = await arrange(changesCore(CONTENTS));
     await panel();
 
     await dropAndGoBack(core);
@@ -1194,12 +1221,12 @@ describe('the waits of a lost connection and of missing media (UC-02 E3, E11)', 
     ['gives the screen', OFFLINE_TEXTS.retry, TEXTS.screenLabel],
     ['leaves «Atajos»', SHORTCUT_TEXTS.buttonLabel, SHORTCUT_TEXTS.buttonLabel],
   ])('%s the focus when the connection ends the stage of a wait', async (_, from, to) => {
-    const core = arrange(stalledCore());
+    const core = await arrange(stalledCore());
     await waitingTitle();
     screen.getByRole('button', { name: from }).focus();
     reconnect(core);
 
-    core.announce(ShellList.Notices);
+    await announceNotices(core);
 
     await screen.findByRole('img', { name: /^Foto 1/u });
     expect(document.activeElement).toHaveAccessibleName(to);
@@ -1216,7 +1243,7 @@ describe('the waits of a lost connection and of missing media (UC-02 E3, E11)', 
     ],
     ['the stage of a wait', () => stalledCore(), OFFLINE_TEXTS.retry],
   ])('gives the focus to the screen when she reads again after %s', async (_, make, button) => {
-    const core = arrange(make());
+    const core = await arrange(make());
     const retry = await screen.findByRole('button', { name: button });
     reconnect(core);
     core.answer('/annotation/get_next_sequence', done(SEQUENCE));
@@ -1236,7 +1263,7 @@ describe('the waits of a lost connection and of missing media (UC-02 E3, E11)', 
       ...SEQUENCE,
       media: [{ ...required(first), state: 'erased' }, ...MEDIA.slice(1)],
     };
-    arrange(
+    await arrange(
       changesCore(CONTENTS, erased)
         .file(required(second).medium, done(fileOf(required(second), null, false)))
         .answer('/synchronisation/get_exchange_status', exchangeOf('NotConnected'))
@@ -1251,7 +1278,7 @@ describe('the waits of a lost connection and of missing media (UC-02 E3, E11)', 
 
   it('reads the next sequence after a freeing over the stage of a wait', async () => {
     const photo = { ...required(MEDIA[0]), medium: '0190f2a4-7c3e-7d1a-9b2c-3d4e5f600999' };
-    const core = arrange(
+    const core = await arrange(
       stalledCore()
         .answer('/annotation/get_assignment', assignmentIn('Being worked'))
         .file(photo.medium, done(fileOf(photo, 'AAEC'))),
@@ -1263,7 +1290,7 @@ describe('the waits of a lost connection and of missing media (UC-02 E3, E11)', 
         '/annotation/get_assignment_notice',
         done(notice({ kind: 'SequencesFreed', reason: null })),
       );
-    core.announce(ShellList.Notices);
+    await announceNotices(core);
 
     await userEvent.click(await screen.findByRole('button', { name: NOTICE_TEXTS.understood }));
 
@@ -1297,7 +1324,7 @@ describe('the waits of a lost connection and of missing media (UC-02 E3, E11)', 
     ],
   ])('%s when %s (UC-02 E3)', async (_, __, content, refusal, words) => {
     const [first] = MEDIA;
-    const core = arrange(
+    const core = await arrange(
       changesCore(CONTENTS)
         .file(required(first).medium, done(fileOf(required(first), content, false)))
         .answer('/media/send_sequence_to_repair', refusal as never)
@@ -1331,8 +1358,8 @@ describe('the waits of a lost connection and of missing media (UC-02 E3, E11)', 
     await toMedium(TEXTS.nextMedium);
     await screen.findByRole('img', { name: /^Foto 2/u });
     loseFirstPhoto(core);
-    await toMedium(TEXTS.previousMedium);
-    await screen.findByText(OFFLINE_TEXTS.awaited('still'));
+    await backToLostPhoto();
+    expect(screen.getByText(OFFLINE_TEXTS.awaited('still'))).toBeVisible();
   };
 
   it.each([
@@ -1340,7 +1367,7 @@ describe('the waits of a lost connection and of missing media (UC-02 E3, E11)', 
       'the stage of the wait',
       async (core: AnnotationCore) => {
         loseFirstPhoto(core);
-        arrange(core);
+        await arrange(core);
         await waitingTitle();
       },
       (): void => undefined,
@@ -1348,7 +1375,7 @@ describe('the waits of a lost connection and of missing media (UC-02 E3, E11)', 
     [
       'the wait of a photo after her choice',
       async (core: AnnotationCore) => {
-        arrange(core);
+        await arrange(core);
         await chooseAndLoseFirst(core);
       },
       () => expect(tapir()).toBeChecked(),
@@ -1362,7 +1389,7 @@ describe('the waits of a lost connection and of missing media (UC-02 E3, E11)', 
       // Sequences still wait, so the end of every wait is not what ends this one.
       core.answer('/media/get_media_wait', waitOf(11, 40_000_000_000));
 
-      core.announce(ShellList.Notices);
+      await announceNotices(core);
 
       expect(await screen.findByRole('img', { name: /^Foto 1/u })).toBeVisible();
       stillMarked();
@@ -1370,12 +1397,12 @@ describe('the waits of a lost connection and of missing media (UC-02 E3, E11)', 
   );
 
   it('asks for no file at a change of the notices list while offline (UC-02 E3)', async () => {
-    const core = arrange(stalledCore());
+    const core = await arrange(stalledCore());
     await waitingTitle();
     const photos = inputsOf(core, '/media/get_medium').length;
     const reads = inputsOf(core, '/media/get_media_wait').length;
 
-    core.announce(ShellList.Notices);
+    await announceNotices(core);
 
     // A photo that the screen asked for again would be asked for before the waits are read.
     await waitFor(() => {
@@ -1386,7 +1413,7 @@ describe('the waits of a lost connection and of missing media (UC-02 E3, E11)', 
 
   it('calls broken a damaged photo while another photo waits (UC-02 E1, E3)', async () => {
     const [, second] = MEDIA;
-    const core = arrange(silentStore());
+    const core = await arrange(silentStore());
     await chooseAndLoseFirst(core);
     core.file(required(second).medium, done(fileOf(required(second), 'AAEC', false)));
 
@@ -1397,7 +1424,7 @@ describe('the waits of a lost connection and of missing media (UC-02 E3, E11)', 
 
   it('shows a clip that arrived once she moves back to it (UC-02 E3)', async () => {
     const clip = required(MEDIA[3]);
-    const core = arrange(
+    const core = await arrange(
       changesCore(CONTENTS)
         .file(clip.medium, done(fileOf(clip, null, false)))
         .answer('/synchronisation/get_exchange_status', exchangeOf('NotConnected'))
@@ -1419,7 +1446,7 @@ describe('the waits of a lost connection and of missing media (UC-02 E3, E11)', 
   });
 
   it('asks her once to free room, and counts the waiting sequences in the top bar', async () => {
-    const core = arrange(changesCore(CONTENTS).answer('/media/get_media_wait', waitOf(10)), {
+    const core = await arrange(changesCore(CONTENTS).answer('/media/get_media_wait', waitOf(10)), {
       batch: { code: 'KUY26-0516-5b02', size: 120, mediaSize: 1_800_000_000 },
     });
     const dialog = await screen.findByRole('dialog', { name: '10 secuencias esperan sus fotos' });
@@ -1433,7 +1460,7 @@ describe('the waits of a lost connection and of missing media (UC-02 E3, E11)', 
     );
     const read = inputsOf(core, '/media/get_media_wait').length;
 
-    core.announce(ShellList.Notices);
+    await announceNotices(core);
 
     await waitFor(() => {
       expect(inputsOf(core, '/media/get_media_wait').length).toBeGreaterThan(read);
@@ -1447,7 +1474,7 @@ describe('the waits of a lost connection and of missing media (UC-02 E3, E11)', 
     ['they take exactly the free room', waitOf(12, 800_000_000), 'Succeeded'],
     ['she is offline', waitOf(12), 'NotConnected'],
   ] as const)('asks for no room while %s', async (_, wait, outcome) => {
-    const core = arrange(
+    const core = await arrange(
       changesCore(CONTENTS)
         .answer('/synchronisation/get_exchange_status', exchangeOf(outcome))
         .answer('/media/get_media_wait', wait),
@@ -1465,7 +1492,7 @@ describe('the waits of a lost connection and of missing media (UC-02 E3, E11)', 
     ['the notice of a freeing', { kind: 'SequencesFreed' }, 'Being worked'],
     ['the notice of a restriction', { kind: 'FieldRestricted' }, 'Being worked'],
   ] as const)('asks for no room over %s', async (_, change, state) => {
-    arrange(
+    await arrange(
       changesCore(CONTENTS)
         .answer('/media/get_media_wait', waitOf(12))
         .answer('/annotation/get_assignment', assignmentIn(state))
@@ -1483,7 +1510,7 @@ describe('the waits of a lost connection and of missing media (UC-02 E3, E11)', 
       value: () => undefined,
       configurable: true,
     });
-    const core = arrange(
+    const core = await arrange(
       changesCore(CONTENTS)
         .answer('/media/get_media_wait', waitOf(12))
         .answer('/annotation/list_guide_parts', done(ALL_PARTS)),
@@ -1498,7 +1525,7 @@ describe('the waits of a lost connection and of missing media (UC-02 E3, E11)', 
   });
 
   it('asks for no room once a closed assignment was acknowledged', async () => {
-    arrange(
+    await arrange(
       changesCore(CONTENTS)
         .answer('/media/get_media_wait', waitOf(12))
         .answer('/annotation/get_assignment', assignmentIn('Reassigned'))
@@ -1517,7 +1544,7 @@ describe('the waits of a lost connection and of missing media (UC-02 E3, E11)', 
 
   it('offers her other batch, whose media are here, once nothing but waits is left', async () => {
     const onContinue = vi.fn();
-    arrange(waitingCore(), { onContinue });
+    await arrange(waitingCore(), { onContinue });
 
     await userEvent.click(
       await screen.findByRole('button', { name: `Seguir con ${OTHER_BATCH.code}` }),
@@ -1528,7 +1555,7 @@ describe('the waits of a lost connection and of missing media (UC-02 E3, E11)', 
   });
 
   it('names no other batch where the canvas cannot open it', async () => {
-    const core = arrange(waitingCore());
+    const core = await arrange(waitingCore());
     await screen.findByRole('heading', { name: '12 secuencias esperan sus fotos' });
     await waitFor(() => {
       expect(inputsOf(core, '/annotation/list_open_assignments')).not.toHaveLength(0);
@@ -1547,7 +1574,7 @@ describe('the waits of a lost connection and of missing media (UC-02 E3, E11)', 
     const fake = new OtherBatchCore();
     fake.here = here;
     const core = waitingCore(fake).answer('/annotation/list_open_assignments', done([other]));
-    arrange(core, { onContinue: vi.fn() });
+    await arrange(core, { onContinue: vi.fn() });
     await screen.findByRole('heading', { name: '12 secuencias esperan sus fotos' });
     await waitFor(() => {
       expect(inputsOf(core, '/annotation/list_open_assignments')).not.toHaveLength(0);
@@ -1559,7 +1586,7 @@ describe('the waits of a lost connection and of missing media (UC-02 E3, E11)', 
   });
 
   it('reads the waits and the photos again at «Volver a intentarlo»', async () => {
-    const core = arrange(stalledCore());
+    const core = await arrange(stalledCore());
     await waitingTitle();
     const asked = inputsOf(core, '/media/get_medium').length;
     core.answer('/media/get_media_wait', waitOf(3));
@@ -1571,7 +1598,9 @@ describe('the waits of a lost connection and of missing media (UC-02 E3, E11)', 
   });
 
   it('asks the end of the batch once nothing is left, also with a photo that never came', async () => {
-    const core = arrange(changesCore(CONTENTS, null).answer('/media/get_media_wait', waitOf(1)));
+    const core = await arrange(
+      changesCore(CONTENTS, null).answer('/media/get_media_wait', waitOf(1)),
+    );
 
     expect(await screen.findByRole('dialog', { name: END_TEXTS.question })).toBeVisible();
 
@@ -1595,7 +1624,7 @@ describe('a photo that does not open sends its sequence to repair (UC-02 E1)', (
     changesCore(CONTENTS).file(required(first).medium, done(fileOf(required(first), null, false)));
 
   it('fetches it twice, sends the sequence with her work and reads the next one', async () => {
-    const core = arrange(broken());
+    const core = await arrange(broken());
 
     expect(await screen.findByText(REPAIR_TEXTS.sent('still', 1, 3))).toBeVisible();
     await userEvent.click(screen.getByRole('button', { name: REPAIR_TEXTS.dismiss }));
@@ -1626,7 +1655,7 @@ describe('a photo that does not open sends its sequence to repair (UC-02 E1)', (
   });
 
   it('takes the focus to the next sequence after a repair', async () => {
-    arrange(
+    await arrange(
       withChanges(sequenceCore(CONTENTS, SEQUENCE, undefined, new RepairingCore())).file(
         required(first).medium,
         done(fileOf(required(first), null, false)),
@@ -1646,7 +1675,7 @@ describe('a photo that does not open sends its sequence to repair (UC-02 E1)', (
     'says what it does while it fetches a %s again',
     async (kind, title, explanation, band) => {
       const view = required(MEDIA.find((one) => one.kind === kind));
-      arrange(
+      await arrange(
         withChanges(
           sequenceCore(CONTENTS, { ...SEQUENCE, media: [view] }, undefined, new RefetchingCore()),
         ).file(view.medium, done(fileOf(view, null, false))),
@@ -1674,7 +1703,7 @@ describe('a photo that does not open sends its sequence to repair (UC-02 E1)', (
     }
     const fake = new HeldReads();
     // A file that is here and does not decode is broken also without a connection.
-    arrange(
+    await arrange(
       withChanges(sequenceCore(CONTENTS, SEQUENCE, undefined, fake)).answer(
         '/synchronisation/get_exchange_status',
         exchangeOf('NotConnected'),
@@ -1696,13 +1725,18 @@ describe('a photo that does not open sends its sequence to repair (UC-02 E1)', (
       expect(await photo()).not.toBe(before);
     });
 
-    fireEvent.error(await photo());
+    const again = await photo();
+    // The screen sends the sequence to repair and renders at each answer, so the test reads the band
+    // once the answers are on screen (rule 12 of docs/testing.md, D-1119).
+    await renderWithAnswers(() => {
+      fireEvent.error(again);
+    });
 
-    expect(await screen.findByText(REPAIR_TEXTS.sent('still', 2, 3))).toBeVisible();
+    expect(screen.getByText(REPAIR_TEXTS.sent('still', 2, 3))).toBeVisible();
   });
 
   it('starts no repair when the core refuses the photo', async () => {
-    const core = arrange(
+    const core = await arrange(
       changesCore(CONTENTS).file(required(first).medium, { outcome: CallOutcome.CoreUnavailable }),
     );
 
@@ -1712,7 +1746,7 @@ describe('a photo that does not open sends its sequence to repair (UC-02 E1)', (
   });
 
   it('sends the counts that she raised and the values that she accepted', async () => {
-    const core = arrange(withChanges(proposalsCore(CONTENTS)));
+    const core = await arrange(withChanges(proposalsCore(CONTENTS)));
     await panel();
     screen.getByRole('region', { name: /^Vista de la secuencia/u }).focus();
     await userEvent.keyboard('{Enter}');
@@ -1749,7 +1783,7 @@ describe('a photo that does not open sends its sequence to repair (UC-02 E1)', (
         return result;
       }
     }
-    const core = arrange(
+    const core = await arrange(
       withChanges(sequenceCore(CONTENTS, SEQUENCE, undefined, new OpensAgain())).file(
         view.medium,
         done(fileOf(view, null, false)),
@@ -1762,7 +1796,7 @@ describe('a photo that does not open sends its sequence to repair (UC-02 E1)', (
   });
 
   it('asks the repair again when a refused one meets the photo anew', async () => {
-    const core = arrange(
+    const core = await arrange(
       broken().answer('/media/send_sequence_to_repair', { outcome: CallOutcome.CoreUnavailable }),
     );
     await screen.findByRole('alert');
@@ -1777,7 +1811,7 @@ describe('a photo that does not open sends its sequence to repair (UC-02 E1)', (
   });
 
   it('keeps the sequence when the core refuses the repair', async () => {
-    const core = arrange(
+    const core = await arrange(
       broken().answer('/media/send_sequence_to_repair', { outcome: CallOutcome.CoreUnavailable }),
     );
 
@@ -1788,7 +1822,7 @@ describe('a photo that does not open sends its sequence to repair (UC-02 E1)', (
   });
 
   it('sends what she marked when a photo fails to decode after her first choice', async () => {
-    const core = arrange();
+    const core = await arrange();
     await panel();
     await chooseTapir();
     const photo = () => screen.getByRole('img', { name: /^Foto 1/u });
@@ -1808,7 +1842,7 @@ describe('a photo that does not open sends its sequence to repair (UC-02 E1)', (
   });
 
   it('sends the stretches as she left them when a photo fails to decode', async () => {
-    const core = arrange(changesCore(CONTENTS, savedEating));
+    const core = await arrange(changesCore(CONTENTS, savedEating));
     await panel();
     await moveEnd();
     const photo = () => screen.getByRole('img', { name: /^Foto 1/u });
@@ -1843,7 +1877,7 @@ describe('her comment travels with her answer once she confirms it (UC-02 V20)',
   }
 
   it('says who reads it, starts on «Corregir» and saves nothing at Enter', async () => {
-    const core = arrange();
+    const core = await arrange();
     const dialog = await write();
 
     expect(within(dialog).getByRole('button', { name: COMMENT_TEXTS.correct })).toHaveFocus();
@@ -1860,7 +1894,7 @@ describe('her comment travels with her answer once she confirms it (UC-02 V20)',
   });
 
   it('holds «Listo, siguiente» while the box is open and then sends the kept comment', async () => {
-    const core = arrange();
+    const core = await arrange();
     await panel();
     await userEvent.click(screen.getByRole('button', { name: COMMENT_TEXTS.add }));
     expect(doneAct()).toBeDisabled();
@@ -1880,7 +1914,7 @@ describe('her comment travels with her answer once she confirms it (UC-02 V20)',
   });
 
   it('keeps her comment, camera mark and time on screen with her open work', async () => {
-    const core = arrange(
+    const core = await arrange(
       changesCore(CONTENTS)
         .answer('/annotation/get_assignment', assignmentIn('Being worked'))
         .answer(
@@ -1895,7 +1929,7 @@ describe('her comment travels with her answer once she confirms it (UC-02 V20)',
       done(notice({ kind: 'SequencesFreed', reason: null })),
     );
 
-    core.announce(ShellList.Notices);
+    await announceNotices(core);
 
     await screen.findByRole('dialog', { name: NOTICE_TEXTS.freedTitle });
     const [kept] = inputsOf(core, '/annotation/keep_partial_answer');
@@ -1907,7 +1941,7 @@ describe('her comment travels with her answer once she confirms it (UC-02 V20)',
   });
 
   it('leaves the focus where it is when a sequence opens', async () => {
-    arrange();
+    await arrange();
 
     const button = await screen.findByRole('button', { name: COMMENT_TEXTS.add });
 
@@ -1915,7 +1949,7 @@ describe('her comment travels with her answer once she confirms it (UC-02 V20)',
   });
 
   it('holds «Duda» and its key while the box is open', async () => {
-    arrange();
+    await arrange();
     await panel();
     await chooseTapir();
     await userEvent.click(screen.getByRole('button', { name: COMMENT_TEXTS.add }));
@@ -1936,7 +1970,7 @@ describe('her comment travels with her answer once she confirms it (UC-02 V20)',
   const press = (name: string) => userEvent.click(screen.getByRole('button', { name }));
 
   it('removes a kept comment at «Quitar» in the box, with the words', async () => {
-    const core = arrange();
+    const core = await arrange();
     await keep(await write());
     await press(COMMENT_TEXTS.change);
     expect(box()).toHaveValue('La cola se ve larga.');
@@ -1956,7 +1990,7 @@ describe('her comment travels with her answer once she confirms it (UC-02 V20)',
   });
 
   it('reads the comment without its outer spaces, and says when nobody can be named', async () => {
-    const core = arrange(
+    const core = await arrange(
       changesCore(CONTENTS).answer('/annotation/get_comment_preview', {
         outcome: CallOutcome.CoreUnavailable,
       }),
@@ -1978,7 +2012,7 @@ describe('her comment travels with her answer once she confirms it (UC-02 V20)',
   });
 
   it.each(['a', 'b'])('saves nothing at the key «%s» while the box is open', async (key) => {
-    const core = arrange();
+    const core = await arrange();
     await panel();
     await chooseTapir();
     await press(COMMENT_TEXTS.add);
@@ -2003,7 +2037,7 @@ describe('her comment travels with her answer once she confirms it (UC-02 V20)',
     if (later) {
       core.answer('/media/get_preparation_progress', done(RUNNING_STAGES));
     }
-    arrange(core);
+    await arrange(core);
     await keep(await write());
     await userEvent.click(screen.getByRole('checkbox', { name: COMMENT_TEXTS.cameraSetup }));
     if (later) {
@@ -2030,7 +2064,7 @@ describe('her comment travels with her answer once she confirms it (UC-02 V20)',
     ],
     ['removes it in the box', [COMMENT_TEXTS.remove], COMMENT_TEXTS.add],
   ])('gives the focus to the button of the comment when she %s', async (_, presses, button) => {
-    arrange();
+    await arrange();
     await panel();
     await userEvent.click(screen.getByRole('button', { name: COMMENT_TEXTS.add }));
     await userEvent.type(screen.getByRole('textbox', { name: COMMENT_TEXTS.label }), 'Cola');
@@ -2045,7 +2079,7 @@ describe('her comment travels with her answer once she confirms it (UC-02 V20)',
   });
 
   it('sends no comment that she removed', async () => {
-    const core = arrange();
+    const core = await arrange();
     const dialog = await write();
     await userEvent.click(within(dialog).getByRole('button', { name: COMMENT_TEXTS.remove }));
     await chooseTapir();
@@ -2071,7 +2105,7 @@ describe('a doubt flags the fields that she chooses (UC-02 V4)', () => {
   it('flags no field that she unticked', async () => {
     // With one animal, the line of what is missing speaks of her alone.
     const one = { ...SEQUENCE, tracks: [required(SEQUENCE.tracks[0])] };
-    arrange(withChanges(sequenceCore(CONTENTS, one)));
+    await arrange(withChanges(sequenceCore(CONTENTS, one)));
     await panel();
     const dialog = await ask();
     await chip(dialog, 'Sexo');
@@ -2086,7 +2120,7 @@ describe('a doubt flags the fields that she chooses (UC-02 V4)', () => {
   });
 
   it('saves nothing at a doubt before the sequence is ready (E7)', async () => {
-    const core = arrange(
+    const core = await arrange(
       changesCore(CONTENTS).answer('/media/get_preparation_progress', done(RUNNING_STAGES)),
     );
     await panel();
@@ -2116,12 +2150,18 @@ describe('a doubt flags the fields that she chooses (UC-02 V4)', () => {
     }
     const one = { ...SEQUENCE, tracks: [required(SEQUENCE.tracks[0])] };
     const late = withChanges(sequenceCore(CONTENTS, one, undefined, new LatePreparation()));
-    const core = arrange(late.answer('/media/get_preparation_progress', done(RUNNING_STAGES)));
+    const core = await arrange(
+      late.answer('/media/get_preparation_progress', done(RUNNING_STAGES)),
+    );
     await panel();
     const dialog = await ask();
     await chip(dialog, DOUBT_TEXTS.all);
-    release();
-    await screen.findByRole('button', { name: /^Luego/u, hidden: true });
+    await renderWithAnswers(() => {
+      release();
+    });
+    // Here «Luego» shows only once the screen knows that the preparation runs, and the open dialog
+    // hides it from a role query.
+    expect(screen.getByRole('button', { name: /^Luego/u, hidden: true })).toBeVisible();
 
     await send(dialog);
 
@@ -2137,7 +2177,7 @@ describe('a doubt flags the fields that she chooses (UC-02 V4)', () => {
       proposals: PROPOSED.proposals.filter((one) => one.track === only.track),
     };
     const saving = withChanges(sequenceCore(CONTENTS, alone, undefined, new SavingCore()));
-    const core = arrange(saving.answer('/annotation/accept_proposals', done(undefined)));
+    const core = await arrange(saving.answer('/annotation/accept_proposals', done(undefined)));
     await panel();
     screen.getByRole('region', { name: /^Vista de la secuencia/u }).focus();
     await userEvent.keyboard('{Enter}');
@@ -2160,7 +2200,7 @@ describe('a doubt flags the fields that she chooses (UC-02 V4)', () => {
   });
 
   it('says nothing of the experts after an answer with no doubt', async () => {
-    arrange();
+    await arrange();
     await panel();
 
     await userEvent.click(blankAct());
@@ -2173,7 +2213,7 @@ describe('a doubt flags the fields that she chooses (UC-02 V4)', () => {
 
 describe('«No hay animal» clears the proposals first (UC-02 V6)', () => {
   it('clears them, then saves the blank and says that the answer replaces them', async () => {
-    const core = arrange(changesCore(CONTENTS, PROPOSED));
+    const core = await arrange(changesCore(CONTENTS, PROPOSED));
     await panel();
 
     await userEvent.click(blankAct());
@@ -2188,7 +2228,7 @@ describe('«No hay animal» clears the proposals first (UC-02 V6)', () => {
   });
 
   it('clears and saves once when she presses the act twice', async () => {
-    const core = arrange(changesCore(CONTENTS, PROPOSED));
+    const core = await arrange(changesCore(CONTENTS, PROPOSED));
     await panel();
 
     fireEvent.click(blankAct());
@@ -2201,7 +2241,7 @@ describe('«No hay animal» clears the proposals first (UC-02 V6)', () => {
   });
 
   it('says nothing of replaced proposals after an answer that is no blank', async () => {
-    arrange(
+    await arrange(
       changesCore(CONTENTS, PROPOSED).answer('/annotation/accept_proposals', done(undefined)),
     );
     await panel();
@@ -2225,7 +2265,7 @@ describe('«No hay animal» clears the proposals first (UC-02 V6)', () => {
           : result;
       }
     }
-    arrange(withChanges(sequenceCore(CONTENTS, PROPOSED, undefined, new SlowClearing())));
+    await arrange(withChanges(sequenceCore(CONTENTS, PROPOSED, undefined, new SlowClearing())));
     await panel();
 
     await userEvent.click(blankAct());
@@ -2241,7 +2281,7 @@ describe('«No hay animal» clears the proposals first (UC-02 V6)', () => {
   });
 
   it('clears the message of a refusal at her next mark, and lets her try again', async () => {
-    const core = arrange(
+    const core = await arrange(
       changesCore(CONTENTS, PROPOSED).answer('/annotation/clear_proposals', {
         outcome: CallOutcome.CoreUnavailable,
       }),
@@ -2261,7 +2301,7 @@ describe('«No hay animal» clears the proposals first (UC-02 V6)', () => {
   });
 
   it('saves no blank when the core refuses to clear them', async () => {
-    const core = arrange(
+    const core = await arrange(
       changesCore(CONTENTS, PROPOSED).answer('/annotation/clear_proposals', {
         outcome: CallOutcome.CoreUnavailable,
       }),
@@ -2275,7 +2315,7 @@ describe('«No hay animal» clears the proposals first (UC-02 V6)', () => {
   });
 
   it('clears nothing for a sequence with no proposal', async () => {
-    const core = arrange();
+    const core = await arrange();
     await panel();
 
     await userEvent.click(blankAct());
@@ -2291,7 +2331,7 @@ describe('a person in the sequence offers the camera setup mark (UC-02 V8)', () 
   const withPerson = { ...SEQUENCE, tracks: [required(TRACKS[0]), PERSON_TRACK] };
 
   it('saves the mark that she ticks', async () => {
-    const core = arrange(changesCore(CONTENTS, withPerson));
+    const core = await arrange(changesCore(CONTENTS, withPerson));
     await panel();
     await chooseTapir();
     await userEvent.click(screen.getByRole('checkbox', { name: COMMENT_TEXTS.cameraSetup }));
@@ -2305,7 +2345,7 @@ describe('a person in the sequence offers the camera setup mark (UC-02 V8)', () 
   });
 
   it('offers it when the core counts a person that no track of hers shows', async () => {
-    arrange(
+    await arrange(
       changesCore(CONTENTS).answer(
         '/annotation/get_people_in_sequence',
         done({ media_not_public: [], people_count: 1 }),
@@ -2316,7 +2356,7 @@ describe('a person in the sequence offers the camera setup mark (UC-02 V8)', () 
   });
 
   it('offers none where no person shows', async () => {
-    arrange();
+    await arrange();
     await panel();
 
     expect(screen.queryByRole('checkbox', { name: COMMENT_TEXTS.cameraSetup })).toBeNull();
@@ -2329,7 +2369,7 @@ describe('a sequence with no field to flag (UC-02 V4)', () => {
       ...SEQUENCE,
       fields: SEQUENCE.fields.map((status) => ({ ...status, progress: 'Done' as const })),
     };
-    arrange(changesCore(CONTENTS, settled));
+    await arrange(changesCore(CONTENTS, settled));
 
     await screen.findByRole('button', { name: /^Listo, siguiente/u });
 
