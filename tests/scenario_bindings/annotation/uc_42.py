@@ -409,10 +409,17 @@ class ReportWorld:  # pylint: disable=too-many-instance-attributes  # One world 
         self._answers("Hugo", assignment, [(sequences[0], ObservationFieldId(uuid.uuid4()))])
 
     def _review_batch(
-        self, word: str, code: str, count: int
+        self, word: str, code: str, count: int, *, left_on: str | None = None
     ) -> tuple[str, list[SequenceId], list[tuple[SequenceId, ObservationFieldId, str]]]:
-        """Seed a review batch whose doubtful fields are one in each of the sequences."""
+        """Seed a review batch whose doubtful fields are one in each of the sequences.
+
+        The batch still holds the fields, unless they left it on a day of the calendar.
+        """
         batch, sequences = self._batch(word, code, review=True, count=count)
+        period = {
+            "start": self._moment(self._on("1 September")),
+            "end": None if left_on is None else self._moment(self._on(left_on)),
+        }
         observation_field = ObservationFieldId(uuid.uuid4())
         rows = []
         for sequence in sequences:
@@ -427,7 +434,8 @@ class ReportWorld:  # pylint: disable=too-many-instance-attributes  # One world 
                     connection,
                     "held_field",
                     id=str(uuid.uuid4()),
-                    held=1,
+                    held=int(left_on is None),
+                    period=json.dumps(period),
                     review_batch=batch,
                     field_of_a_sequence=row,
                 )
@@ -460,7 +468,7 @@ class ReportWorld:  # pylint: disable=too-many-instance-attributes  # One world 
         self._answers("Sara", assignment, [(s, f) for s, f, _ in rows[:done]])
 
     def _irene(self, count: int, day: str, done: int) -> None:
-        batch, _, rows = self._review_batch("mammals", "RIO26-0701-md02", count)
+        batch, _, rows = self._review_batch("mammals", "RIO26-0701-md02", count, left_on=day)
         escalation = self._assignment(
             "Sara", None, [], kind=AssignmentKind.ESCALATION, issued=("Irene", day)
         )

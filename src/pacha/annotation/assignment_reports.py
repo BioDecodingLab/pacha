@@ -27,6 +27,7 @@ from pacha.shared_kernel.identifiers import (
     PersonId,
     SequenceId,
 )
+from pacha.shared_kernel.views import ESCALATED_BATCH
 
 DEFAULT_IDLE_DAYS: Final = 14
 """The days without an answer after which the report marks an assignment (UC-42 main.2, D-519)."""
@@ -242,21 +243,13 @@ def reached_at_of(
 
 
 _AN_ASSIGNMENT: Final = (
-    "SELECT a.id, a.kind, a.state, a.holder, a.assigned_by, a.issued_at, a.opened_at,"
-    " a.completed_at, a.last_answer_at, a.time_limit, b.batch, c.closed_at FROM assignment a"
+    "SELECT a.id, a.kind, a.state, a.holder, a.assigned_by,"  # noqa: S608  # nosec B608  # Joins a constant only.
+    " a.issued_at, a.opened_at, a.completed_at, a.last_answer_at, a.time_limit,"
+    f" COALESCE(b.batch, ({ESCALATED_BATCH})), c.closed_at FROM assignment a"
     " LEFT JOIN batch_assignment b ON b.id = a.id"
     " LEFT JOIN assignment_closing c ON c.assignment = a.id"
     " WHERE (? IS NULL OR a.holder = ?) AND (? IS NULL OR a.state = ?)"
     " ORDER BY a.issued_at, a.id"
-)
-
-# The batch may have held the escalated field through the row of another animal (UC-16 V4).
-_AN_ESCALATED_BATCH: Final = (
-    "SELECT h.review_batch FROM escalation_escalated_fields e"
-    " JOIN field_of_a_sequence f ON f.id = e.field_of_a_sequence"
-    " JOIN field_of_a_sequence named ON named.sequence = f.sequence AND named.field = f.field"
-    " JOIN held_field h ON h.field_of_a_sequence = named.id"
-    " JOIN batch b ON b.id = h.review_batch WHERE e.escalation = ? ORDER BY h.held, b.code LIMIT 1"
 )
 
 
@@ -368,15 +361,12 @@ class AssignmentReads:
         found = self.connection.execute(_AN_ASSIGNMENT, (who, who, wanted, wanted)).fetchall()
         lines = []
         for row in found:
-            kind, state_text = AssignmentKind(str(row[1])), AssignmentState(str(row[2]))
+            state_text = AssignmentState(str(row[2]))
             issued = dt.datetime.fromisoformat(str(row[5]))
-            batch = (
-                row[10] if kind is not AssignmentKind.ESCALATION else self._escalated(str(row[0]))
-            )
             lines.append(
                 AssignmentLine(
                     assignment=AssignmentId(UUID(str(row[0]))),
-                    kind=kind,
+                    kind=AssignmentKind(str(row[1])),
                     state=state_text,
                     holder=PersonId(UUID(str(row[3]))),
                     issued_by=PersonId(UUID(str(row[4]))),
@@ -386,7 +376,7 @@ class AssignmentReads:
                     ),
                     last_answer_at=_moment(row[8]),
                     time_limit=None if row[9] is None else dt.timedelta(microseconds=int(row[9])),
-                    batch=None if batch is None else BatchId(UUID(str(batch))),
+                    batch=None if row[10] is None else BatchId(UUID(str(row[10]))),
                 )
             )
         return lines
@@ -456,10 +446,6 @@ class AssignmentReads:
             (str(batch),),
         )
         return [PersonId(UUID(str(row[0]))) for row in rows]
-
-    def _escalated(self, escalation: str) -> str | None:
-        row = self.connection.execute(_AN_ESCALATED_BATCH, (escalation,)).fetchone()
-        return None if row is None else str(row[0])
 
     def code_of(self, batch: BatchId) -> str:
         """Read a batch's code.
