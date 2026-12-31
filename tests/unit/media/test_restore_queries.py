@@ -9,6 +9,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from pacha.media.restore_queries import (
+    ImportedMedium,
     copy_plans,
     erased_mark,
     reading_place,
@@ -332,8 +333,14 @@ def test_a_restore_states_no_time_since_no_port_measures_one() -> None:
     assert restore_result([_medium()], None, _run()).estimated_time is None
 
 
+def _imported(
+    number: int, card: str, file_state: FileState = FileState.AVAILABLE
+) -> ImportedMedium:
+    return ImportedMedium(id=MediaId(uuid.UUID(int=number)), card=card, file_state=file_state)
+
+
 def test_unsent_media_count_for_each_card_what_the_cloud_store_lacks() -> None:
-    media = [(MediaId(uuid.UUID(int=n)), "ST07_R2" if n % 2 else "ST03_R5") for n in range(1, 6)]
+    media = [_imported(n, "ST07_R2" if n % 2 else "ST03_R5") for n in range(1, 6)]
     held = {MediaId(uuid.UUID(int=1)), MediaId(uuid.UUID(int=2))}
 
     unsent = unsent_by_card(media, held)
@@ -342,7 +349,7 @@ def test_unsent_media_count_for_each_card_what_the_cloud_store_lacks() -> None:
 
 
 def test_a_card_whose_media_the_cloud_store_holds_is_not_listed() -> None:
-    media = [(MediaId(uuid.UUID(int=1)), "ST03_R5")]
+    media = [_imported(1, "ST03_R5")]
 
     assert not unsent_by_card(media, {MediaId(uuid.UUID(int=1))})
 
@@ -374,19 +381,37 @@ def test_a_plan_never_counts_more_photos_than_the_restore_brings_back(
 
 
 @given(
-    cards=st.lists(st.sampled_from(["ST03_R5", "ST07_R2", "ST09_R1"]), max_size=15),
-    sent=st.sets(st.integers(min_value=0, max_value=14)),
+    drawn=st.lists(
+        st.tuples(
+            st.sampled_from(["ST03_R5", "ST07_R2", "ST09_R1"]),
+            st.sampled_from(
+                [
+                    FileState.AVAILABLE,
+                    FileState.UNVERIFIED,
+                    FileState.UNREADABLE,
+                    FileState.IN_THE_RECYCLE_BIN,
+                    FileState.RETAINED,
+                ]
+            ),
+            st.booleans(),
+        ),
+        max_size=15,
+    )
 )
 def test_the_unsent_counts_add_up_to_the_media_the_cloud_store_lacks(
-    cards: list[str], sent: set[int]
+    drawn: list[tuple[str, FileState, bool]],
 ) -> None:
-    media = [(MediaId(uuid.UUID(int=index)), card) for index, card in enumerate(cards)]
-    held = {medium for index, (medium, _) in enumerate(media) if index in sent}
+    media = [_imported(n, card, state) for n, (card, state, _) in enumerate(drawn)]
+    covered = {
+        medium.id for medium, (*_, is_covered) in zip(media, drawn, strict=True) if is_covered
+    }
 
-    unsent = unsent_by_card(media, held)
+    unsent = unsent_by_card(media, covered)
 
-    assert sum(item.media_count for item in unsent) == len(media) - len(held)
-    assert [item.card for item in unsent] == sorted({item.card for item in unsent})
+    damaged = (FileState.UNVERIFIED, FileState.UNREADABLE)
+    lacking = [card for card, state, is_covered in drawn if not is_covered or state in damaged]
+    assert sum(item.media_count for item in unsent) == len(lacking)
+    assert [item.card for item in unsent] == sorted(set(lacking))
 
 
 @given(

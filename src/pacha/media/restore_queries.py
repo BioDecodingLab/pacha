@@ -10,6 +10,8 @@ each rule without a file. They reuse the rules of ``restores.py``, so a plan pro
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from collections.abc import Set as AbstractSet
+from dataclasses import dataclass
+from typing import Final
 
 from pacha.media.restores import (
     REPAIRABLE,
@@ -28,6 +30,29 @@ from pacha.shared_kernel.dtos import (
 )
 from pacha.shared_kernel.enumerations import ErasedMark, FileState
 from pacha.shared_kernel.identifiers import BackupPlaceId, DeploymentId, MediaId
+
+_STORE_LACKS_THE_FILE: Final = frozenset({FileState.UNVERIFIED, FileState.UNREADABLE})
+"""The states that keep a medium on the list of unsent media even when a CardUpload covers it.
+
+The upload sends only a card's available files (CARD_FILES in shared_kernel/views.py), so a
+medium whose copy failed its check or whose file cannot be read never went up. The check of the
+store also marks unverified a file that it finds missing or altered (SC3 in docs/design/media.md).
+"""
+
+
+@dataclass(frozen=True, slots=True)
+class ImportedMedium:
+    """A medium that a person imported, as the list of unsent media reads it (UC-36 V10.1).
+
+    Attributes:
+        id: The medium.
+        card: The label of its card, which the list shows.
+        file_state: The medium's state.
+    """
+
+    id: MediaId
+    card: str
+    file_state: FileState
 
 
 def reading_place(
@@ -155,16 +180,22 @@ def restore_result(
 
 
 def unsent_by_card(
-    media: Iterable[tuple[MediaId, str]], held: AbstractSet[MediaId]
+    media: Iterable[ImportedMedium], covered: AbstractSet[MediaId]
 ) -> list[UnsentMedia]:
-    """Count, for each card, the media that the cloud store does not hold yet (UC-36 V10.1).
+    """Count, for each card, the media that the cloud store does not hold (UC-36 V10.1).
 
     Args:
-        media: Each medium that the person imported, with the label of its card.
-        held: The media that the cloud store holds.
+        media: Each medium that the person imported.
+        covered: The media that a CardUpload record covers.
 
     Returns:
         One item per card with at least one such medium, in the order of the cards' labels.
     """
-    counts = Counter(label for medium, label in media if medium not in held)
+    # A CardUpload also covers the media that the upload left behind (SC14 in
+    # docs/design/media.md), so the cover alone would hide a file that never went up.
+    counts = Counter(
+        medium.card
+        for medium in media
+        if medium.id not in covered or medium.file_state in _STORE_LACKS_THE_FILE
+    )
     return [UnsentMedia(card=label, media_count=counts[label]) for label in sorted(counts)]

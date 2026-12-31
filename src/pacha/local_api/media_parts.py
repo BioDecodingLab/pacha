@@ -46,7 +46,6 @@ from pacha.shared_kernel.views import (
     OwnerFile,
     RecordView,
     SurveyView,
-    SyncView,
 )
 from pacha.synchronisation.held_files import HELD_FILE, HeldCopyReader
 
@@ -130,7 +129,10 @@ def media_wiring(parts: ComposedModule) -> MediaService:
         # computer this is through its view, opened read-only (D-1057; UC-07 main.4).
         computers=ComputerView(OwnerFile.of(parts.folder, Module.SYNCHRONISATION)),
         people=parts.people,
-        cloud_holdings=SyncView(OwnerFile.of(parts.folder, Module.SYNCHRONISATION)),
+        # Media's own rows say which media lie in the store, from the CardUpload records that
+        # every computer receives, so a coordinator can ask about another person's card
+        # (UC-10 V3.2, UC-36 V10.1; D-1114).
+        in_store=MEDIA_ADAPTERS.in_store(parts.own),
         held_copies=held_copies,
         held_copy_bytes=held_copy_bytes,
         # The unsaved work of a computer is Annotation's own, so a repair keeps or drops it there.

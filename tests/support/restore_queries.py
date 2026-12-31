@@ -42,6 +42,7 @@ from pacha.shared_kernel.identifiers import BackupPlaceId, MediaId
 from tests.contract_bindings.media.backups import NAME, PASSWORD
 from tests.contracts.operations.contract import Call, Clause
 from tests.support.restores import GPS_PHOTO, RestoreScene, restore_scene_in
+from tests.support.store_check import record_card_uploads
 
 BIN_PHOTO: Final = "IMG_0001.JPG"
 """The photo that waits in «Papelera», which a restore returns there."""
@@ -145,9 +146,9 @@ class RestoreQueryWorld:
         self.scene.world.people.give(self.scene.world.coordinator, Role.COORDINATOR)
 
     def _some_sent(self) -> None:
-        """Let the cloud store hold one of the card's three photos."""
-        scene = self.scene
-        scene.world.holdings.held.add(scene.medium(BIN_PHOTO))
+        """Record the upload of the first card, then import a second card that none records."""
+        record_card_uploads(self.scene.world)
+        self.scene.import_second_card()
 
     def meets(self, precondition: Clause, call: Call) -> bool:
         """Read P1 and P2 in the arranged state.
@@ -220,9 +221,7 @@ class RestoreQueryWorld:
                     backed_up_on=self._last_run_day(),
                 )
             ],
-            "list_unsent_media": lambda: [
-                UnsentMedia(card=str(self.scene.world.cards()[0].label), media_count=2)
-            ],
+            "list_unsent_media": lambda: [UnsentMedia(card="CAM04_R1", media_count=2)],
         }
         return result == expected[self.operation]()
 

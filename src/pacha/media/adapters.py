@@ -34,13 +34,14 @@ from pacha.media.ports import (
     CardWork,
     ChangeViews,
     CloudStore,
+    MediaInStore,
     MediaStore,
     SourceFolder,
 )
 from pacha.media.readers import reader_for
 from pacha.media.shared_copies import shared_copy_fingerprint
 from pacha.media.store_paths import MediumPaths, PathsAmong, store_path
-from pacha.media.store_ports import MediaInStore, StoreListing
+from pacha.media.store_ports import StoreListing
 from pacha.media.tables import CardMediumRow
 from pacha.shared_kernel.dtos import (
     ArchiveSource,

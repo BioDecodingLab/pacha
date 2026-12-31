@@ -37,10 +37,10 @@ from typing import Final, cast
 from pacha.media import store_marks
 from pacha.media.card_files import MediaDigests
 from pacha.media.download_tasks import listed_downloads, take_restarts
-from pacha.media.ports import Computers, MediaPorts, MediaStore
+from pacha.media.ports import Computers, MediaInStore, MediaPorts, MediaStore
 from pacha.media.records import media_recorded_by
 from pacha.media.rules import MINIMUM_FREE_BYTES
-from pacha.media.store_ports import CloudReach, MediaInStore
+from pacha.media.store_ports import CloudReach
 from pacha.media.store_rules import Finding, StoreProblem
 from pacha.media.tables import CardMediumRow, MediaRow, TakenBatchRow
 from pacha.shared_kernel.enumerations import FileState, FolderKind, TaskKind

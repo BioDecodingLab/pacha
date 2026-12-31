@@ -15,7 +15,7 @@ each record reaches the other module through the bus (D-1056).
 import datetime as dt
 import time
 from collections.abc import Iterator
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -33,7 +33,9 @@ from pacha.local_api.launch_key import LaunchKey
 from pacha.local_api.no_record_file_read import NoRecordFileRead
 from pacha.media.adapters import ADAPTERS as MEDIA_ADAPTERS
 from pacha.media.adapters import MEDIA_STORE_FOLDER
+from pacha.media.covered_media import CARD_UPLOAD
 from pacha.models.tables import open_own_file
+from pacha.shared_kernel.bus import ArrivedRecords
 from pacha.shared_kernel.dtos import (
     ArchiveConfirmation,
     ArchiveSource,
@@ -63,10 +65,11 @@ from pacha.shared_kernel.identifiers import (
     VisitId,
 )
 from pacha.shared_kernel.own_lock import open_file
-from pacha.shared_kernel.records import card_named
+from pacha.shared_kernel.records import card_named, make_record
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
 from tests.contract_bindings.field_register.scenes import change
 from tests.support.annotation import KEY, SHARED_FOLDER
+from tests.support.bus import History, arrival
 from tests.support.card_queries import plain_request
 from tests.support.classification import CATEGORIES, DETECTOR, add_current_detector
 from tests.support.clock import START, FakeClock
@@ -123,22 +126,36 @@ class Journey:
             return register.execute(query, parameters).fetchall()
 
 
+@contextmanager
+def _journey_over(files: ModuleFiles, cards: Path, arrived: ArrivedRecords) -> Iterator[Journey]:
+    """Compose the core over the data folder, reading the records that arrived from the history.
+
+    The core hands Media every arrived record that it has not handled when it opens, as it does at
+    every start of PACHA (C52 of D-1079).
+    """
+    ports = KernelPorts(
+        arrived, NoRecordFileRead(), OneFolder(SHARED_FOLDER), FakeClock(START), KEY
+    )
+    feed = ChangeFeed()
+    with (
+        CoreThread(lambda: Core.open(files.folder, ports, feed)) as core,
+        TestClient(create_app(LaunchKey(THE_KEY), core, feed)) as client,
+    ):
+        yield Journey(client, files, cards)
+
+
 @pytest.fixture
-def journey(
-    module_files: ModuleFiles, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> Iterator[Journey]:
+def data_folder(module_files: ModuleFiles, monkeypatch: pytest.MonkeyPatch) -> ModuleFiles:
     # The core reads this computer's secure store, which no test may touch (C12 of D-1066).
     monkeypatch.setattr(keyring, "get_keyring", InMemoryKeyring)
     module_files.arrange_coordinator(ORGANISATION, COORDINATOR, START)
-    history = NoRecordFileRead()
-    ports = KernelPorts(history, history, OneFolder(SHARED_FOLDER), FakeClock(START), KEY)
-    feed = ChangeFeed()
-    folder = module_files.folder
-    with (
-        CoreThread(lambda: Core.open(folder, ports, feed)) as core,
-        TestClient(create_app(LaunchKey(THE_KEY), core, feed)) as client,
-    ):
-        yield Journey(client, module_files, tmp_path / "cards")
+    return module_files
+
+
+@pytest.fixture
+def journey(data_folder: ModuleFiles, tmp_path: Path) -> Iterator[Journey]:
+    with _journey_over(data_folder, tmp_path / "cards", NoRecordFileRead()) as running:
+        yield running
 
 
 def _register_the_retrieval(journey: Journey) -> tuple[DeploymentId, VisitId]:
@@ -267,6 +284,36 @@ def _import_three_photos(journey: Journey) -> DeploymentId:
     imported = journey.act("/media/import_card", confirmation=_confirmation(card, visit))
     assert imported == 204
     return deployment
+
+
+def test_the_core_lists_an_imported_card_as_unsent_until_its_card_upload_counts(
+    data_folder: ModuleFiles, tmp_path: Path
+) -> None:
+    history = History()
+    cards = tmp_path / "cards"
+    asked = {"person": str(COORDINATOR)}
+    with _journey_over(data_folder, cards, history) as journey:
+        _import_three_photos(journey)
+        listed = journey.ask("/media/list_unsent_media", **asked)
+        ((card,),) = data_folder.owner_file(Module.MEDIA).rows("SELECT id FROM card")
+
+    # The exchange that sends the card's files records them in a CardUpload (UC-10 V3.2). The
+    # record is made an hour later, because it covers only the media recorded before it (SC14).
+    upload = make_record(
+        FakeClock(START + dt.timedelta(hours=1)),
+        record_type=CARD_UPLOAD,
+        version=1,
+        author=COORDINATOR,
+        key=KEY,
+        body={"card": str(card)},
+    )
+    history.land(arrival(upload, 1))
+
+    with _journey_over(data_folder, cards, history) as journey:
+        emptied = journey.ask("/media/list_unsent_media", **asked)
+
+    assert (listed.status_code, listed.json()) == (200, [{"card": CARD_LABEL, "media_count": 3}])
+    assert (emptied.status_code, emptied.json()) == (200, [])
 
 
 def _delete(journey: Journey, deployment: DeploymentId, *, confirmed: bool) -> Response:

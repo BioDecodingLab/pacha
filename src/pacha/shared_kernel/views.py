@@ -6718,18 +6718,13 @@ class SurveyView(ReadOnlyView):
 
 
 class SyncView(ReadOnlyView):
-    """A read-only view of the data that another module owns.
+    """A read-only view of Synchronisation and membership's file, which gives no read yet.
 
-    The following modules read SyncView: Media. Each method reads the owner's SQLite file, opened
-    read-only, and never writes it (D-1038, D-1057).
+    The backup of the record files is to read here whether the last exchange left the list of
+    those files up to date (HC14 in docs/design/synchronisation-and-membership.md). No read tells
+    which media the cloud store holds, since each computer notes only its own uploads, so Media
+    answers that from its own rows (D-1114; row RQ8 in docs/design/media.md).
     """
-
-    def holds(self, medium: MediaId) -> bool:
-        """Reads data that another module offers through this read-only view.
-
-        Steps that call it: list_unsent_media 3.
-        """
-        raise NotImplementedError
 
 
 class TaskView(ReadOnlyView):

@@ -7,6 +7,7 @@ import uuid
 from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, cast
 
+from pacha.media.restore_queries import ImportedMedium
 from pacha.media.tables import CardMediumRow, CardRow, MediaRow
 from pacha.shared_kernel.backup_holdings import DEPLOYMENTS_HELD, deployments_by_place
 from pacha.shared_kernel.enumerations import FileState
@@ -48,7 +49,7 @@ def find_deployments_held(
     )
 
 
-def find_media_imported_by(person: PersonId) -> list[tuple[MediaId, str]]:
+def find_media_imported_by(person: PersonId) -> list[ImportedMedium]:
     """Find the media that a person imported and whose file the cloud store may still lack.
 
     Read it inside ``own.bound()``. A lost or erased medium has no file to send.
@@ -57,10 +58,11 @@ def find_media_imported_by(person: PersonId) -> list[tuple[MediaId, str]]:
         person: The person who imported the media.
 
     Returns:
-        Each medium with the label of its card, in the order of the labels and the identifiers.
+        Each medium with the label of its card and its state, in the order of the labels and the
+        identifiers.
     """
     rows = (
-        MediaRow.select(MediaRow.id, CardRow.label)
+        MediaRow.select(MediaRow.id, CardRow.label, MediaRow.file_state)
         .join(CardMediumRow, on=CardMediumRow.id == MediaRow.id)
         .join(CardRow, on=CardRow.id == CardMediumRow.card)
         .where(
@@ -70,4 +72,11 @@ def find_media_imported_by(person: PersonId) -> list[tuple[MediaId, str]]:
         .dicts()
     )
     found = cast("Iterable[Mapping[str, object]]", rows)
-    return [(MediaId(uuid.UUID(str(row["id"]))), str(row["label"])) for row in found]
+    return [
+        ImportedMedium(
+            id=MediaId(uuid.UUID(str(row["id"]))),
+            card=str(row["label"]),
+            file_state=FileState(str(row["file_state"])),
+        )
+        for row in found
+    ]
