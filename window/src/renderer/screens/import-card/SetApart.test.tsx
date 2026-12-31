@@ -25,6 +25,7 @@ import {
   IN_OTHER_DEPLOYMENT,
   mainFlowApi,
   NEXT_REVISION,
+  OUTSIDE_FILES,
   OTHER_CAMERA_FILES,
   previewOf,
   RECORDED_ELSEWHERE,
@@ -198,10 +199,18 @@ describe('the lists of step 2', () => {
     ['/media/list_same_name_files', previewOf()],
     ['/media/list_files_in_other_deployment', previewOf()],
     ['/media/get_arrival_photo_question', ASKING_ARRIVAL],
+    ['/media/list_files_to_copy_again', previewOf()],
   ] as const)(
     'stays at step 1 with the reason when %s fails, since every file needs her answer',
     async (path, preview) => {
-      const api = mainFlowApi(preview).answer(path, { outcome: CallOutcome.CoreUnavailable });
+      // Only a card given again asks for the files to copy again (UC-14 V1.1).
+      const recorded = IN_OTHER_DEPLOYMENT.slice(0, 1).map((row) => ({
+        ...row,
+        deployment: RETRIEVAL.deployment,
+      }));
+      const api = mainFlowApi(preview)
+        .answer('/media/list_files_in_other_deployment', done(recorded))
+        .answer(path, { outcome: CallOutcome.CoreUnavailable });
       const user = show(api);
 
       await user.type(screen.getByRole('textbox', { name: 'Carpeta de la tarjeta' }), FOLDER);
@@ -441,7 +450,13 @@ describe('files already under another deployment (E11)', () => {
   }));
 
   it('shows no card and lets her import when every file sits under the taking deployment', async () => {
-    const api = mainFlowApi().answer('/media/list_files_in_other_deployment', done(takingFiles));
+    const api = mainFlowApi()
+      .answer('/media/list_files_in_other_deployment', done(takingFiles))
+      // The copy was cut, so one file still waits for its copy.
+      .answer(
+        '/media/list_files_to_copy_again',
+        done(OUTSIDE_FILES.slice(0, 1).map((file) => ({ file, problem: 'NeverCopied' }))),
+      );
     const user = show(api);
     await readTheCard(user);
 
@@ -467,10 +482,16 @@ describe('files already under another deployment (E11)', () => {
   });
 
   it('judges the files by the visit she chose and drops the card once it takes them', async () => {
-    const api = mainFlowApi(anotherVisitPreview()).answer(
-      '/media/list_files_in_other_deployment',
-      done(IN_OTHER_DEPLOYMENT.map((row) => ({ ...row, deployment: NEXT_REVISION.deployment }))),
-    );
+    const api = mainFlowApi(anotherVisitPreview())
+      .answer(
+        '/media/list_files_in_other_deployment',
+        done(IN_OTHER_DEPLOYMENT.map((row) => ({ ...row, deployment: NEXT_REVISION.deployment }))),
+      )
+      // Once the visit takes them, the card is given again, with a file that still waits.
+      .answer(
+        '/media/list_files_to_copy_again',
+        done(OUTSIDE_FILES.slice(0, 1).map((file) => ({ file, problem: 'NeverCopied' }))),
+      );
     const user = show(api);
     await readTheCard(user);
     expect(importButton()).toBeDisabled();

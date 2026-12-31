@@ -1,6 +1,6 @@
 /**
- * The rules of the import screen that need no React: what the screen asks the core, and what
- * still stops the coordinator from importing.
+ * The rules of the import screen that need no React: what the screen asks the core, how many
+ * files an import copies, and what still stops the coordinator from importing.
  *
  * Before the first reading, the screen asks the core which station the folder's name stands for,
  * and it asks the coordinator for the station when the name matches none (UC-14 main.1).
@@ -55,7 +55,8 @@ export interface ImportChoices {
 }
 
 /**
- * The files of the card that PACHA sets apart at step 2, and the question on an arrival photo.
+ * The files of the card that PACHA sets apart at step 2, the question on an arrival photo and the
+ * files that a card given again copies.
  *
  * Each list comes from its own operation, because the preview only counts the files outside the
  * period (UC-14 E5.1, E7.1, E10.1, E11.1, E19.1).
@@ -74,8 +75,11 @@ export interface CardLists {
   readonly otherDeployment: readonly Schemas['FileInOtherDeployment'][];
   /** The arrival photo that PACHA asks about, if one lies beyond the tolerance (UC-14 E19.1). */
   readonly arrival: Schemas['ArrivalPhotoQuestion'] | undefined;
-  /** The files whose earlier copy failed or is missing, on a card given again (UC-14 V1.1). */
-  readonly toCopyAgain: readonly Schemas['FileToCopy'][];
+  /**
+   * The files whose earlier copy failed or is missing, on a card given again (UC-14 V1.1). It is
+   * undefined while the screen has not asked, since an empty list says that nothing is left.
+   */
+  readonly toCopyAgain: readonly Schemas['FileToCopy'][] | undefined;
 }
 
 /** A card that PACHA set nothing apart from and asks nothing about. */
@@ -85,7 +89,7 @@ export const NO_LISTS: CardLists = {
   sameName: [],
   otherDeployment: [],
   arrival: undefined,
-  toCopyAgain: [],
+  toCopyAgain: undefined,
 };
 
 /**
@@ -117,6 +121,99 @@ export function givenAgain(
  */
 export function isRepeatedImport(result: Schemas['CardImportResult']): boolean {
   return result.replaced_files + result.added_files > 0;
+}
+
+/** What the screen read on a card and what the coordinator chose, which settles the counts. */
+export interface ReadCardAnswers {
+  /** What the core read. */
+  readonly preview: Schemas['CardImportPreview'];
+  /** What the coordinator chose. */
+  readonly choices: ImportChoices;
+  /** The files that PACHA set apart. */
+  readonly lists: CardLists;
+}
+
+/**
+ * Counts the files that the import copies, which the confirmation names (UC-14 main.3 and V1.1).
+ *
+ * A card given again copies only the files that list_files_to_copy_again names, because PACHA
+ * already holds the others. The count leaves out the files that she leaves out: those without a
+ * readable time (E5.2) and those under another deployment (E11.2). The arbiter decided this rule on
+ * 25 December 2026, reopenable (D-1114).
+ *
+ * @param answers - The preview, her choices and the files set apart.
+ * @returns The count, 0 when no file is left to copy (UC-14 V2).
+ */
+export function filesToCopy({ preview, choices, lists }: ReadCardAnswers): number {
+  const { deployment } = takingVisit(choices, preview);
+  const withoutTime = choices.withoutTime === 'LeaveOut' ? lists.withoutTime : [];
+  const elsewhere = choices.otherDeploymentLeftOut
+    ? filesInOtherDeployment(lists.otherDeployment, deployment).map(({ file }) => file)
+    : [];
+  const leftOut = new Set([...withoutTime, ...elsewhere].map(({ file }) => file));
+  // The screen reads the list for every card given again, so the fallback to an empty list only
+  // satisfies the type.
+  return givenAgain(lists.otherDeployment, deployment)
+    ? (lists.toCopyAgain ?? []).filter(({ file }) => !leftOut.has(file.file)).length
+    : preview.file_count - leftOut.size;
+}
+
+/** What a repeated import copied, which its result names (UC-14 V1.3). */
+export interface CopiedAgain {
+  /** The files that it copied again in place of an earlier copy that failed. */
+  readonly replaced: number;
+  /** The new files that it recorded, without those whose copy failed its check. */
+  readonly added: number;
+}
+
+/**
+ * Counts the files that a repeated import copied, which its result names (UC-14 V1.3).
+ *
+ * A first import copied every file that the card's record holds as verified, so its result keeps
+ * the core's `media_copied`. A repeated import counts the files that it added and replaced,
+ * because an earlier import copied the others. The core counts in `added_files` also a new file
+ * whose copy failed its check, so the count leaves that file out (UC-14 main.4). Both counts of
+ * the core are 0 on a first import. They are also 0 on a repeated import that records no new file
+ * and whose copies all fail; the card then holds more media than this import set out to copy. The
+ * arbiter decided this rule on 25 December 2026, reopenable (D-1114).
+ *
+ * @param result - What get_card_import_result gave.
+ * @param answers - The preview, her choices and the files set apart, as the import confirmed them.
+ * @returns The counts of a repeated import, or undefined for a first import.
+ */
+export function copiedAgain(
+  result: Schemas['CardImportResult'],
+  answers: ReadCardAnswers,
+): CopiedAgain | undefined {
+  const { deployment } = takingVisit(answers.choices, answers.preview);
+  const repeated =
+    isRepeatedImport(result) ||
+    (givenAgain(answers.lists.otherDeployment, deployment) &&
+      result.media_recorded > filesToCopy(answers));
+  if (!repeated) {
+    return undefined;
+  }
+  // Another computer's unverified file can reach this one before the import starts, and
+  // `added_files` does not count it, so the difference stops at 0 (UC-14 E16).
+  const added = Math.max(0, result.added_files - unverifiedNewFiles(result, answers));
+  return { replaced: result.replaced_files, added };
+}
+
+// Counts the unverified files that no earlier import of this card had recorded. A card given again
+// names them in its list of files to copy. On a card that the screen read as new, the screen cannot
+// tell them from another computer's unverified files, so it counts every unverified file, and the
+// result may then count too few (UC-14 E16).
+function unverifiedNewFiles(
+  result: Schemas['CardImportResult'],
+  { choices, preview, lists }: ReadCardAnswers,
+): number {
+  const again = givenAgain(lists.otherDeployment, takingVisit(choices, preview).deployment);
+  const neverCopied = new Set(
+    (lists.toCopyAgain ?? [])
+      .filter(({ problem }) => problem === 'NeverCopied')
+      .map(({ file }) => file.file),
+  );
+  return result.unverified_files.filter(({ file }) => !again || neverCopied.has(file)).length;
 }
 
 /**
@@ -516,6 +613,34 @@ export function confirmationOf(
 export function typedSeconds(text: string): number | undefined {
   const value = Number(text.trim().replace(',', '.'));
   return text.trim() !== '' && Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
+/** Why the interval's field holds the import back (UC-14 E9). */
+export const IntervalHold = {
+  /** The field shows no number of more than 0. */
+  Refused: 'refused',
+  /** The field shows an interval whose preview has not come back. */
+  Unread: 'unread',
+} as const;
+
+/** One reason to hold the import back for the interval. */
+export type IntervalHold = (typeof IntervalHold)[keyof typeof IntervalHold];
+
+/**
+ * Says whether the interval's field shows another value than the one that PACHA imports with.
+ *
+ * The field's text and the preview agree on a card of time-lapse photos, which shows no field.
+ *
+ * @param text - The field's text.
+ * @param seconds - The interval that the last preview read.
+ * @returns Why the import waits, or undefined when the field and the preview agree.
+ */
+export function intervalHold(text: string, seconds: number): IntervalHold | undefined {
+  const typed = typedSeconds(text);
+  if (typed === seconds) {
+    return undefined;
+  }
+  return typed === undefined ? IntervalHold.Refused : IntervalHold.Unread;
 }
 
 /**

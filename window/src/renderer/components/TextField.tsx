@@ -152,6 +152,11 @@ export interface TextFieldProps extends Omit<
   readonly icon?: ReactNode;
   /** The outcome of the screen's check of the value, if it ran. */
   readonly check?: FieldCheck | undefined;
+  /**
+   * The ID of the check's message, which a control outside the field names as its description,
+   * such as a button that the field holds back. The field makes one when the screen gives none.
+   */
+  readonly messageId?: string | undefined;
 }
 
 /**
@@ -173,10 +178,12 @@ export function TextField({
   disabled,
   required = !optional,
   'aria-describedby': describedBy,
+  messageId: givenMessageId,
   ...rest
 }: TextFieldProps): ReactNode {
   const controlId = useId();
-  const messageId = useId();
+  const ownMessageId = useId();
+  const messageId = givenMessageId ?? ownMessageId;
   const hintId = useId();
   const state = check?.kind ?? 'plain';
   // A screen may describe the field with a note of its own, such as «Con un nombre y un apellido

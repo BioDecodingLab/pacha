@@ -124,6 +124,9 @@ export const INTERVAL = {
     'La línea dice cuántas secuencias salen de esta tarjeta si PACHA une las fotos tomadas a menos de ese intervalo una de otra.',
   field: 'Intervalo de agrupación (segundos)',
   invalid: 'El intervalo debe ser de más de 0 segundos.',
+  unread:
+    'PACHA todavía no ha leído la tarjeta con este intervalo. Presiona Enter en el campo para leerla.',
+  reading: 'PACHA está leyendo la tarjeta.',
   countTail: (seconds: number): string => `secuencias con ${secondsLabel(seconds)}`,
   suggests: 'PACHA sugiere',
   suggestion: (seconds: number, sequences: number): string =>
@@ -191,10 +194,24 @@ export const CLOCK = {
 /** The texts of the card «Confirmar la importación». */
 export const CONFIRM = {
   title: 'Confirmar la importación',
-  summary: (files: number, sequences: number): string =>
-    `PACHA copia ${countLabel(files)} archivos, comprueba cada uno con su huella y arma ${countLabel(sequences)} secuencias.`,
+  summary: (files: number, sequences: number): string => {
+    const checked = files === 1 ? 'lo comprueba' : 'comprueba cada uno';
+    const made = sequences === 1 ? '1 secuencia' : `${countLabel(sequences)} secuencias`;
+    return `PACHA copia ${filesLabel(files)}, ${checked} con su huella y arma ${made}.`;
+  },
   summaryTimeLapse: (files: number): string =>
-    `PACHA copia ${countLabel(files)} archivos y comprueba cada uno con su huella; cada foto es una secuencia.`,
+    files === 1
+      ? 'PACHA copia 1 archivo y lo comprueba con su huella; cada foto es una secuencia.'
+      : `PACHA copia ${countLabel(files)} archivos y comprueba cada uno con su huella; cada foto es una secuencia.`,
+  // A card given again copies no file that PACHA already holds (UC-14 V1.2 and V1.3).
+  summaryAgain: (files: number): string =>
+    files === 1
+      ? 'PACHA copia 1 archivo que falta o falló, lo comprueba con su huella y no duplica ningún registro.'
+      : `PACHA copia ${countLabel(files)} archivos que faltan o fallaron, comprueba cada uno con su huella y no duplica ningún registro.`,
+  // Frame 237:35090 says «Todo está registrado» of the same case (UC-14 V2).
+  allRecorded:
+    'Todos los archivos de esta tarjeta ya están registrados, así que no hay nada que copiar.',
+  allLeftOut: 'Dejaste fuera los archivos que quedaban por copiar, así que PACHA no copia ninguno.',
   outsideFirst:
     'Antes de importar, di arriba a qué despliegue pertenecen los archivos fuera del periodo.',
   withoutTimeFirst:
@@ -225,10 +242,17 @@ export const COPY = {
 /** The texts of step 3 once the card is imported. */
 export const RESULT = {
   title: (card: string): string => `Tarjeta ${card} importada`,
-  subtitle: (copied: number, leftOut: number): string =>
-    leftOut === 0
-      ? `${countLabel(copied)} archivos copiados y verificados.`
-      : `${countLabel(copied)} archivos copiados y verificados · ${countLabel(leftOut)} dejados fuera.`,
+  subtitle: (copied: number, leftOut: number): string => {
+    const files =
+      copied === 1
+        ? '1 archivo copiado y verificado'
+        : `${countLabel(copied)} archivos copiados y verificados`;
+    if (leftOut === 0) {
+      return `${files}.`;
+    }
+    const out = leftOut === 1 ? '1 dejado fuera' : `${countLabel(leftOut)} dejados fuera`;
+    return `${files} · ${out}.`;
+  },
   card: 'Resultado de la importación',
   cardSubtitle: (card: string, media: number, sequences: number): string =>
     `${card} · ${countLabel(media)} medios · ${countLabel(sequences)} secuencias`,
@@ -292,8 +316,6 @@ export const AGAIN = {
   cardSubtitle: (card: string, files: number): string => `${card} · ${filesLabel(files)}`,
   failed: 'Fallaron su verificación',
   never: 'Nunca se copiaron',
-  summary:
-    'PACHA copia solo lo que falta o falló, comprueba cada archivo con su huella y no duplica ningún registro.',
   title: (card: string): string => `Tarjeta ${card} importada otra vez`,
   subtitle: (replaced: number, added: number): string =>
     `${filesLabel(replaced)} ${replaced === 1 ? 'reemplazado' : 'reemplazados'} y ${countLabel(added)} ${added === 1 ? 'añadido' : 'añadidos'}; ningún registro se duplicó.`,

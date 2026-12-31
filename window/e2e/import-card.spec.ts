@@ -1,7 +1,7 @@
 /**
  * The journeys of the screen «Tarjetas y medios» (UC-14): Playwright opens the screen's stories
  * in the built Storybook, checks every state with axe, walks the main flow, V1, V6, V13, V15,
- * E16 and the choice of the folder's station with the keyboard alone, and compares twenty-one
+ * E16 and the choice of the folder's station with the keyboard alone, and compares twenty-four
  * states with their baselines at 1440, 1024 and 640 px wide (D-403, D-1106, D-1117, D-1119). Each
  * baseline holds the screen's whole content, from the page's header to its last button.
  *
@@ -47,6 +47,9 @@ const STATES = [
   ['deployment-deleted', 'Qué hacer con el despliegue'],
   ['dates-changed', 'Qué hacer con el despliegue'],
   ['arrival-photo', '¿Esta foto muestra al equipo llegando?'],
+  ['interval-refused', 'Secuencias según el intervalo'],
+  ['interval-unread', 'Secuencias según el intervalo'],
+  ['nothing-to-copy', 'Confirmar la importación'],
 ] as const;
 
 test.skip(
@@ -58,8 +61,9 @@ test.skip(
 test.use({ reducedMotion: 'reduce' });
 
 // Some play functions go on after their heading appears: one chooses a visit and reads the card
-// again, two announce a step of the copy, one cancels the copy, and two answer a set-apart card.
-// Their last text shows that the play ended.
+// again, two announce a step of the copy, one cancels the copy, two answer a set-apart card, two
+// type an interval and one waits for the lists of a card given again. Their last text shows that
+// the play ended.
 const LAST_TEXTS: Readonly<Partial<Record<string, string>>> = {
   'station-saving': 'Guardando la estación…',
   'station-save-failed':
@@ -72,6 +76,18 @@ const LAST_TEXTS: Readonly<Partial<Record<string, string>>> = {
   'without-time':
     'PACHA los deja en la tarjeta, no registra ninguno y sigue con los demás. Salen en el resultado de la importación.',
   'other-deployment': 'Se quedan en su despliegue y PACHA no las registra otra vez.',
+  'interval-refused': 'El intervalo debe ser de más de 0 segundos.',
+  'interval-unread':
+    'PACHA todavía no ha leído la tarjeta con este intervalo. Presiona Enter en el campo para leerla.',
+  'nothing-to-copy':
+    'Todos los archivos de esta tarjeta ya están registrados, así que no hay nada que copiar.',
+};
+
+// The value that a play function types in the interval's field. Clearing the field already shows
+// its message, so only the value tells that the typing ended and no later key moves the focus.
+const TYPED_INTERVALS: Readonly<Partial<Record<string, string>>> = {
+  'interval-refused': '0',
+  'interval-unread': '45',
 };
 
 // The story's play function drives the screen to its state; the heading shows it arrived.
@@ -88,6 +104,11 @@ async function openState(
   const last = LAST_TEXTS[story];
   if (last !== undefined) {
     await expect(page.getByText(last, { exact: true }).first()).toBeVisible();
+  }
+  const typed = TYPED_INTERVALS[story];
+  if (typed !== undefined) {
+    const field = page.getByRole('textbox', { name: 'Intervalo de agrupación (segundos)' });
+    await expect(field).toHaveValue(typed);
   }
 }
 
@@ -413,6 +434,9 @@ for (const [story, heading] of [
   ['imported-again', 'Secuencias que cambiaron'],
   ['models-running', 'Los modelos clasifican la tarjeta'],
   ['models-read', 'Sin resultado del modelo'],
+  ['interval-refused', 'Secuencias según el intervalo'],
+  ['interval-unread', 'Secuencias según el intervalo'],
+  ['nothing-to-copy', 'Confirmar la importación'],
 ] as const) {
   for (const width of WIDTHS) {
     test(`the state «${story}» at ${String(width)} px wide matches its baseline`, async ({
@@ -423,9 +447,12 @@ for (const [story, heading] of [
       await page.setViewportSize({ width, height: 900 });
       await openState(page, origin, storyIds, story, heading);
       // The focus moved to the heading for screen readers; the baseline shows the page at rest.
-      await page.evaluate(() => {
-        (document.activeElement as HTMLElement | null)?.blur();
-      });
+      // Leaving the interval's field would read its value, so that state keeps its focus.
+      if (story !== 'interval-unread') {
+        await page.evaluate(() => {
+          (document.activeElement as HTMLElement | null)?.blur();
+        });
+      }
       await showWholeContent(page, width);
 
       await expect(page).toHaveScreenshot(`${STORY}${story}-${String(width)}.png`, {
