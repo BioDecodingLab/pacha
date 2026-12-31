@@ -2,9 +2,10 @@
 
 A connection or the power can go while the file of an act goes up. PACHA keeps the act then, and
 the next exchange that reaches the store either confirms the act or takes it back (UC-01 E9). An
-act saved in between could lose its ground. For example, the card of a retrieval that PACHA takes
-back would name a visit that no computer holds. Until the earlier act is decided, the following
-holds, so that no later act is lost (D-577):
+act of ``change_file_state`` stays instead and goes up again, whole (UC-10 E2). An act saved in
+between could lose its ground. For example, the card of a retrieval that PACHA takes back would
+name a visit that no computer holds. Until the earlier act is decided, the following holds, so
+that no later act is lost (D-577):
 
 - Every command that a silent store refuses says that it needs the store and saves nothing (CE-4).
   A second change of a camera would otherwise replace a change that PACHA takes back.
@@ -24,6 +25,7 @@ import pydantic_core
 
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.services import UndecidedAct
+from pacha.synchronisation.card_changes import CARD_MEDIUM
 from pacha.synchronisation.store_room import (
     ActWhileStoreRefuses,
     act_while_store_refuses,
@@ -42,15 +44,10 @@ _IMPORTS: Final = frozenset({"import_archive", "import_card"})
 """The acts that wait and that write what a visit or a deployment says into their own records."""
 
 _CHANGES_NAMED_BY_THEIR_COMMAND: Final = frozenset(
-    {
-        "record_backup_keeper",
-        "record_backup_place_lost",
-        "send_sequence_to_repair",
-        "send_track_to_repair",
-    }
+    {"record_backup_keeper", "record_backup_place_lost"}
 )
-"""The commands of Media whose records change an object and name no earlier record. The body names
-the command under «act», so a message about a photo that she sent to repair still saves (CE-4)."""
+"""The commands of Media whose records change a backup place and name no earlier record. The body
+names the command under «act», since the record of a new place looks the same."""
 
 _IDENTIFIER: Final = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
@@ -120,9 +117,17 @@ def _changes_its_object(record: Record) -> bool:
     A record that names no earlier one counts as making its object. A sequence that a clock
     correction keeps has such a record, and so has a card whose photos are grouped again. An act
     that names either therefore waits as for a new one.
+
+    The record of a photo or a clip always changes it here, since only an import makes the photo or
+    the clip itself, and an import is never undecided. A message about a photo that she sent to
+    repair or to «Papelera» therefore still saves (CE-4).
     """
     command = str(record.body.get("act"))
-    return record.superseded_record is not None or command in _CHANGES_NAMED_BY_THEIR_COMMAND
+    return (
+        record.superseded_record is not None
+        or record.type == CARD_MEDIUM
+        or command in _CHANGES_NAMED_BY_THEIR_COMMAND
+    )
 
 
 def _made_by(record: Record, operation: str, named: frozenset[str]) -> frozenset[str]:

@@ -21,6 +21,7 @@ from pacha.media.domain import Card
 from pacha.media.tables import CardMediumRow, MediaRow, SequenceRow
 from pacha.shared_kernel.dtos import BackupRequest, FilePlacement, RestoreRequest
 from pacha.shared_kernel.enumerations import FileState
+from pacha.shared_kernel.file_standing import GONE, NamedAct
 from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import BackupPlaceId, CardId, DeploymentId, MediaId
 from pacha.shared_kernel.values import Interval
@@ -136,16 +137,34 @@ class RestoreScene:
         cards = frozenset(CardId(uuid.UUID(row.id)) for row in self.world.cards())
         return self.backups.request(place, cards=cards, **changes)
 
-    def set_state(self, file_name: str, state: FileState, reason: str | None = None) -> None:
-        """Append a medium's record with a new state, as the command that damaged it would."""
+    def set_state(
+        self,
+        file_name: str,
+        state: FileState,
+        reason: str | None = None,
+        *,
+        since: str | None = None,
+    ) -> None:
+        """Append a medium's record with a state, as the command that gave it would.
+
+        Args:
+            file_name: The medium's file name on the card.
+            state: The state of its file.
+            reason: The reason of the state.
+            since: When the file took the state, or None for the clock's present time. A copy of
+                an earlier state, as a clock correction writes it, gives that state's time.
+        """
         with self.world.own.bound():
             found = restore_rows.find_medium(self.medium(file_name))
         assert found is not None, f"{file_name} has no medium"
-        changes = {
+        now = self.world.shell.clock.now()
+        changes: records.Body = {
             "file_state": state.value,
             "file_state_reason": reason,
-            "file_state_since": str(to_column(self.world.shell.clock.now())),
+            "file_state_since": since or str(to_column(now)),
         }
+        if since is None:
+            changes |= restore_keys(found, state, now)
         self.append("CardMedium", records.medium_body(*found, changes))
 
     def append(self, record_type: str, body: dict[str, JsonValue]) -> None:
@@ -179,6 +198,26 @@ class RestoreScene:
             for (medium, folder), content in self.world.cloud.restored.items()
         )
         return self.backups.snapshot() + repr(restored).encode()
+
+
+def restore_keys(
+    found: tuple[CardMediumRow, MediaRow], state: FileState, since: dt.datetime
+) -> dict[str, JsonValue]:
+    """Give the keys by which a coordinator's restore from «Papelera» names itself.
+
+    Args:
+        found: The medium's rows.
+        state: The state that the act gives its file.
+        since: The time of the act.
+
+    Returns:
+        The three keys when the act takes the file out of «Papelera», which no other act does
+        (GF9 in docs/design/media.md), and nothing for any other change.
+    """
+    medium, row = found
+    if FileState(row.file_state) is not FileState.IN_THE_RECYCLE_BIN or state in GONE:
+        return {}
+    return records.act_keys(medium, NamedAct.RESTORED_FROM_BIN, since)
 
 
 @contextmanager

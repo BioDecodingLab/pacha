@@ -21,40 +21,53 @@ import pytest
 
 from pacha.desktop_shell.store_notices import ShellStoreNotices
 from pacha.local_api.operations import Operation, catalog_operations
-from pacha.shared_kernel.dtos import ExchangeStatus
+from pacha.shared_kernel.dtos import ExchangeStatus, MediaSelection
 from pacha.shared_kernel.enumerations import (
     ExchangeOutcome,
+    FolderKind,
     NoticeKind,
     Role,
     StoreWrites,
     SynchronisationTrigger,
 )
+from pacha.shared_kernel.enumerations import FileState as MediumState
 from pacha.shared_kernel.files import Module, own_file_path
 from pacha.shared_kernel.identifiers import ComputerKeyId, RecordId
 from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.record_files import Ed25519Signer
-from pacha.shared_kernel.records import Verdict, decode_record
+from pacha.shared_kernel.records import Record, Verdict, decode_record
 from pacha.synchronisation.errors import KeyFilesNotRemembered
 from pacha.synchronisation.exchange_store import FileState
 from pacha.synchronisation.file_parts import record_lines_of, sent_file_of
 from pacha.synchronisation.key_trust import waiting_registrations
 from pacha.synchronisation.records import (
     COMPUTER_KEY_REGISTRATION,
+    MISPLACED_COPY_REMOVAL,
     ComputerKeyRegistrationBody,
     read_body,
 )
 from pacha.synchronisation.schedule import ExchangeTimer
 from tests.acceptance.steps.scenario import Step
 from tests.scenario_bindings.synchronisation.uc_10_refusals import advance_to, organisation
-from tests.support.catalog_calls import opened_api, post_as, spied
+from tests.support.catalog_calls import (
+    HEADERS,
+    body_of,
+    caller_of,
+    opened_api,
+    post_as,
+    spied,
+)
 from tests.support.clock import START, FakeClock
 from tests.support.desktop_shell import shell_in
 from tests.support.exchange_world import PERSON, SHARED, Computer, RoomWatchParts, back_up
 from tests.support.membership import person_of, revoke
+from tests.support.misplaced_copy import COORDINATORS, copy_found
+from tests.support.restores import GPS_PHOTO, restore_scene_in
 from tests.support.store_room import (
     LITTLE_ROOM,
     RESERVE_LEFT,
     FakeRoom,
+    grant_role,
     make_coordinator,
     writes_of,
 )
@@ -72,12 +85,6 @@ _WAITING_IN_FULL_STORE: Final = 4
 _COPIES_OF_PUMA: Final = 3
 # The local API answers a command that needs the cloud with HTTP 507, Insufficient Storage.
 _INSUFFICIENT_STORAGE: Final = 507
-# change_file_state erases a medium with «Borrar el archivo» and keeps its skeleton body. M-ERASE
-# writes the body and the act's row of the reserve in store_room.py (UC-10 E3.1, D-891).
-_ERASE_TASK: Final = (
-    "task M-ERASE (#1010), which writes the body of change_file_state, the act that erases a "
-    "medium with «Borrar el archivo»"
-)
 
 
 def _at(hour: int, minute: int) -> dt.datetime:
@@ -291,21 +298,81 @@ def _greta_revokes_a_stolen_laptops_key(world: "Uc10World", _step: Step) -> bool
     return True
 
 
-def _the_revocation_goes_into_the_reserve(world: "Uc10World", _step: Step) -> bool:
+def _went_into_the_reserve(world: "Uc10World", act: str) -> bool:
+    """Tell whether Greta's act went up alone while the store counts as full for the rest."""
     greta, iker = world.computers["greta"], world.computers["iker"]
-    (revocation,) = world.sent["revocation"]
+    (sent_record,) = world.sent[act]
     files = world.world.store.files
     sent = [_records_of(content) for path, content in files.items() if path not in world.sent_paths]
     return (
-        sent == [[revocation.identifier]]
+        sent == [[sent_record.identifier]]
         and greta.outbox.records_for(SHARED) == []
         and writes_of(greta.folder) is StoreWrites.RESERVE_ONLY
         and len(iker.outbox.records_for(SHARED)) == _WAITING_IN_FULL_STORE
     )
 
 
-def _greta_erases_a_photo(_world: "Uc10World", step: Step) -> bool:
-    return _pending(step, _ERASE_TASK)
+def _the_revocation_goes_into_the_reserve(world: "Uc10World", _step: Step) -> bool:
+    return _went_into_the_reserve(world, "revocation")
+
+
+def _passes_the_enforcement_point(world: "Uc10World", name: str, **arguments: str) -> bool:
+    """Tell whether the local API lets an act of Greta's through while the store counts as full."""
+    api, calls = world.api
+    act = _operation(name)
+    body = {**body_of(act, caller_of(Role.COORDINATOR)), **arguments}
+    answer = api.client.post(f"/{act.module.value}/{act.name}", json=body, headers=HEADERS)
+    return answer.status_code != _INSUFFICIENT_STORAGE and calls.ran[-1:] == [name]
+
+
+def _greta_sends(world: "Uc10World", act: str, signed: Record) -> None:
+    """Send from Greta's computer the record that an operation wrote in a world of its own."""
+    greta = world.computers["greta"]
+    world.world.advance()
+    record = greta.record(signed.type, **signed.body)
+    greta.outbox.append(record)
+    world.sent[act] = [record]
+    world.sent_paths = tuple(world.world.store.files)
+    greta.synchronise(SynchronisationTrigger.URGENT_ACT)
+
+
+def _greta_erases_a_photo(world: "Uc10World", _step: Step) -> bool:
+    # The local API lets the erasure through while it refuses what needs the cloud, and her
+    # computer sends the record that Media signs (UC-10 E3.1, D-891).
+    passed = _passes_the_enforcement_point(
+        world, "change_file_state", state=MediumState.ERASED.value
+    )
+    with restore_scene_in(world.world.root / "greta-media") as media:
+        photo = MediaSelection(
+            media=frozenset({media.medium(GPS_PHOTO)}), card=None, deployment=None
+        )
+        media.world.service.change_file_state(
+            media.world.coordinator, photo, MediumState.ERASED, "pedido de la persona"
+        )
+        _greta_sends(world, "erasure", media.world.outbox.appended[-1])
+    return passed
+
+
+def _greta_removes_a_misplaced_copy(world: "Uc10World", _step: Step) -> bool:
+    passed = _passes_the_enforcement_point(world, "remove_misplaced_copy")
+    with copy_found(world.world.root / "misplaced") as scene:
+        grant_role(scene.lena.own, PERSON, Role.COORDINATOR)
+        scene.lena.service.remove_misplaced_copy(PERSON, scene.copy, FolderKind.SHARED_FOLDER)
+        (removal,) = [
+            record
+            for record in scene.lena.outbox.records_for(COORDINATORS)
+            if record.type == MISPLACED_COPY_REMOVAL
+        ]
+        _greta_sends(world, "removal", removal)
+    return passed
+
+
+def _the_removal_goes_into_the_reserve(world: "Uc10World", _step: Step) -> bool:
+    return _went_into_the_reserve(world, "removal")
+
+
+def _the_erasure_goes_into_the_reserve(world: "Uc10World", _step: Step) -> bool:
+    return _went_into_the_reserve(world, "erasure")
 
 
 def _operation(name: str) -> Operation:
@@ -599,6 +666,9 @@ WHEN: Final[Mapping[str, Handler]] = {
     "Greta erases with «Borrar el archivo» a photo that a person asked to have erased": (
         _greta_erases_a_photo
     ),
+    "Greta's computer removes a copy of the coordinators' folder found in the shared folder": (
+        _greta_removes_a_misplaced_copy
+    ),
     "at 10:30 Iker opens PACHA and its first automatic synchronisation starts": (
         _the_first_automatic_exchange_starts
     ),
@@ -628,6 +698,8 @@ THEN: Final[Mapping[str, Handler]] = {
     "the revocation goes through into the reserve PACHA keeps for security and privacy acts": (
         _the_revocation_goes_into_the_reserve
     ),
+    "the erasure goes through into the reserve": _the_erasure_goes_into_the_reserve,
+    "the removal goes through into the reserve": _the_removal_goes_into_the_reserve,
     "PACHA makes the new key, registered under Iker's record, and tells the coordinators": (
         _the_new_key_is_registered_and_the_coordinators_told
     ),

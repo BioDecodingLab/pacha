@@ -6,14 +6,15 @@ connection drops, or one reason for which the store takes no write. It then read
 the store and the other computer hold.
 """
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
+from typing import TYPE_CHECKING, Final
 
 import pytest
 
 from pacha.shared_kernel.bus import NeverReached
-from pacha.shared_kernel.enumerations import StoreWrites, SynchronisationTrigger
-from pacha.shared_kernel.records import Record, Verdict
+from pacha.shared_kernel.enumerations import FileState, StoreWrites, SynchronisationTrigger
+from pacha.shared_kernel.records import Record, Verdict, new_record_id
 from pacha.shared_kernel.values import SentFile
 from pacha.synchronisation.errors import KeyFilesNotRemembered
 from pacha.synchronisation.outgoing import Outgoing
@@ -42,6 +43,12 @@ from tests.support.exchange_world import (
 )
 from tests.support.store_acts import Desk
 from tests.support.store_room import RESERVE_LEFT, ROOMY, FakeRoom
+
+if TYPE_CHECKING:
+    from pydantic import JsonValue
+
+_IN_PAPELERA: Final = {"file_state": FileState.IN_THE_RECYCLE_BIN.value}
+_RESTORED: Final = {"file_state": FileState.AVAILABLE.value, "act": "change_file_state"}
 
 
 @pytest.fixture
@@ -140,6 +147,100 @@ def test_an_act_alone_in_its_unfinished_upload_leaves_no_file_in_the_store(
     assert len(half) == 1
     assert world.store.files == {}
     assert nadia.computer.outbox.size() == 0
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        _IN_PAPELERA,
+        _RESTORED,
+        {"file_state": FileState.ERASED.value},
+        {"file_state": FileState.RETAINED.value},
+    ],
+    ids=["to «Papelera»", "restored", "erased", "retained"],
+)
+def test_a_half_sent_change_of_a_files_state_goes_up_whole_in_the_next_exchange(
+    world: World, nadia: Desk, kurt: Computer, change: "Mapping[str, JsonValue]"
+) -> None:
+    act = nadia.save("change_file_state", nadia.computer.record("CardMedium", **change))
+    world.store.cut_next_write = True
+    nadia.send()
+
+    _exchange_later(world, nadia)
+
+    # PACHA showed the file in its new state, so no exchange undoes the act (UC-10 E2, V7.1).
+    assert nadia.told == [None]
+    assert nadia.waiting() == []
+    assert _received(kurt) == act
+
+
+def test_a_half_sent_restore_waits_for_a_store_that_is_full_by_the_next_exchange(
+    world: World, nadia: Desk, kurt: Computer
+) -> None:
+    act = nadia.save("change_file_state", nadia.computer.record("CardMedium", **_RESTORED))
+    world.store.cut_next_write = True
+    nadia.send()
+    world.store.refuse = lambda: CloudStoreFullError("no room is left")
+    _exchange_later(world, nadia)
+    while_full = nadia.waiting()
+    world.store.refuse = None
+
+    _exchange_later(world, nadia)
+
+    # PACHA already answered that it saved the act, so the act waits as an answer does (CE-4).
+    assert while_full == act
+    assert _received(kurt) == act
+
+
+@pytest.mark.parametrize(
+    ("kind", "body", "is_placement"),
+    [
+        ("KeptAnswer", _IN_PAPELERA, False),
+        ("CardMedium", {"file_state": FileState.LOST.value}, False),
+        ("CardMedium", {**_IN_PAPELERA, "act": "send_sequence_to_repair"}, False),
+        ("CardMedium", _IN_PAPELERA, True),
+    ],
+    ids=["another type", "a lost mark", "a repair", "a clock correction"],
+)
+def test_a_half_sent_record_of_another_act_goes_back(
+    world: World,
+    nadia: Desk,
+    kind: str,
+    body: "Mapping[str, JsonValue]",
+    *,
+    is_placement: bool,
+) -> None:
+    record = nadia.computer.record(kind, **body)
+    if is_placement:
+        # A move or a correction copies the state and names the record that it supersedes (MC9).
+        earlier = new_record_id(world.clock.now())
+        record = record.model_copy(update={"superseded_record": earlier})
+    nadia.save("take_batch", record)
+    world.store.cut_next_write = True
+    nadia.send()
+
+    _exchange_later(world, nadia)
+
+    assert nadia.waiting() == []
+    assert world.store.files == {}
+
+
+def test_a_half_sent_act_goes_back_when_only_some_of_its_records_change_a_files_state(
+    world: World, nadia: Desk
+) -> None:
+    nadia.save(
+        "take_batch",
+        nadia.computer.record("CardMedium", **_IN_PAPELERA),
+        nadia.computer.record("Sequence"),
+    )
+    world.store.cut_next_write = True
+    nadia.send()
+
+    _exchange_later(world, nadia)
+
+    # An act goes back whole or not at all, so no other computer reads a part of it.
+    assert nadia.waiting() == []
+    assert world.store.files == {}
 
 
 @pytest.mark.parametrize("answer_of_the_store", [CloudStoreRefusedError, StoredFileMissingError])
@@ -283,6 +384,17 @@ def test_a_store_that_takes_no_write_gives_her_act_back_and_keeps_her_answer_wai
     world.advance(15)
     nadia.computer.synchronise()
     assert _received(kurt) == answer
+
+
+def test_a_restore_that_a_full_store_refuses_goes_back(world: World, nadia: Desk) -> None:
+    nadia.save("change_file_state", nadia.computer.record("CardMedium", **_RESTORED))
+    world.store.refuse = lambda: CloudStoreFullError("no room is left")
+
+    nadia.send()
+
+    # The local API answers that the act needs the cloud, so the photo stays in «Papelera» (B2).
+    assert nadia.told == [NeverReached(StoreWrites.FULL)]
+    assert nadia.waiting() == []
 
 
 def test_a_full_store_gives_back_an_act_behind_the_file_that_it_refused(

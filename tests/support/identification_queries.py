@@ -41,6 +41,7 @@ from pacha.shared_kernel.identifiers import (
     ObservationId,
     PersonId,
     SequenceId,
+    TrackId,
 )
 from tests.contracts.operations.contract import Call, Clause
 from tests.support.annotation import PartitionWorld
@@ -222,6 +223,26 @@ class IdentifyingScene:
                     str(row or self.scene.review.field),
                 ),
             )
+
+    def put_bear_in(self, sequence: SequenceId, row: FieldOfASequenceId, track: TrackId) -> None:
+        """Draw a bear in another sequence, whose individual field then waits for an expert.
+
+        Args:
+            sequence: The sequence that shows the bear.
+            row: The row of the sequence's individual field.
+            track: The track that the bear takes.
+        """
+        with self.scene.world.own.transaction() as connection:
+            connection.execute(
+                "INSERT INTO track (id, number, kind, origin, sequence, individual)"
+                " VALUES (?, 1, 'animal', 'drawn', ?, NULL)",
+                (str(track), str(sequence)),
+            )
+            connection.execute(
+                "UPDATE field_of_a_sequence SET track = ? WHERE id = ?", (str(track), str(row))
+            )
+        self.scene.settle_species(track)
+        self.wait_in_queue(row)
 
     def wait_for_the_second_animal(self) -> FieldOfASequenceId:
         """Let the second animal wait for an expert too, with its species Final.

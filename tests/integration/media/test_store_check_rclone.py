@@ -6,7 +6,6 @@ the shared folder and the coordinators' folder of the test's own (D-354). Every 
 
 import dataclasses
 import hashlib
-import shutil
 import uuid
 from collections.abc import Iterator, Mapping
 from pathlib import Path
@@ -20,13 +19,13 @@ from pacha.media.store_check import StoreCheck
 from pacha.media.store_paths import MediumPaths
 from pacha.media.store_rules import StoreProblem
 from pacha.shared_kernel.enumerations import FileState, FolderKind
-from pacha.shared_kernel.identifiers import MediaId
-from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneDaemon
+from pacha.shared_kernel.identifiers import ComputerKeyId, MediaId
+from pacha.synchronisation.adapters.rclone import RcloneControl
 from pacha.synchronisation.ports import CloudStoreUnreachableError
 from tests.support.backup_places import no_recorded_path, silent_rclone_control
 from tests.support.media_samples import photo
 from tests.support.restores import RestoreScene, restore_scene_in
-from tests.support.store_check import StoreScene
+from tests.support.store_check import StoreScene, rclone_control, store_folders
 
 SHARED = FolderKind.SHARED_FOLDER
 COORDINATORS = FolderKind.COORDINATORS_FOLDER
@@ -34,18 +33,13 @@ COORDINATORS = FolderKind.COORDINATORS_FOLDER
 
 @pytest.fixture(scope="module")
 def control(tmp_path_factory: pytest.TempPathFactory) -> Iterator[RcloneControl]:
-    binary = shutil.which("rclone")
-    assert binary is not None, "the cloud store's tests need rclone on the PATH (D-263)"
-    with RcloneDaemon(Path(binary), tmp_path_factory.mktemp("rclone") / "rclone.conf") as daemon:
+    with rclone_control(tmp_path_factory.mktemp("rclone")) as daemon:
         yield daemon
 
 
 @pytest.fixture
 def folders(tmp_path: Path) -> dict[FolderKind, Path]:
-    made = {SHARED: tmp_path / "shared", COORDINATORS: tmp_path / "coordinators"}
-    for folder in made.values():
-        folder.mkdir()
-    return made
+    return store_folders(tmp_path)
 
 
 def _store(
@@ -139,6 +133,31 @@ def test_a_store_that_does_not_answer_deletes_nothing_and_says_so(
         store.delete_file(SHARED, str(uuid.uuid4()))
 
 
+def test_one_file_gives_its_sha_256_and_an_absent_one_gives_none(
+    control: RcloneControl, folders: dict[FolderKind, Path]
+) -> None:
+    store, name = _store(control, folders), "CAM03_R1/IMG_0001.JPG"
+    place = folders[SHARED] / MEDIA_FOLDER / name
+    place.parent.mkdir(parents=True)
+    place.write_bytes(b"a photo")
+
+    assert store.sha256_of(SHARED, name) == hashlib.sha256(b"a photo").hexdigest()
+    assert store.sha256_of(COORDINATORS, name) is None
+
+
+def test_a_file_whose_sha_256_this_computer_cannot_read_is_never_taken_for_an_absent_one(
+    control: RcloneControl, folders: dict[FolderKind, Path]
+) -> None:
+    # A removal would otherwise leave the file in the store and count it as gone (UC-10 V7.2).
+    silent = _store(silent_rclone_control(), folders)
+    member = RcloneCloudStore(control, {SHARED: str(folders[SHARED])}, no_recorded_path)
+
+    with pytest.raises(ConnectionError):
+        silent.sha256_of(SHARED, "CAM03_R1/IMG_0001.JPG")
+    with pytest.raises(PermissionError):
+        member.sha256_of(COORDINATORS, "CAM03_R1/IMG_0001.JPG")
+
+
 @pytest.fixture
 def restore(tmp_path: Path) -> Iterator[RestoreScene]:
     with restore_scene_in(tmp_path / "world") as made:
@@ -177,12 +196,17 @@ def test_the_check_deletes_the_file_of_an_erased_medium_that_came_back_over_rclo
     store = _store(control, folders, recorded_paths(scene.world.own))
     scene.upload(store)
     scene.record_whole()
-    restore.set_state("IMG_0002.JPG", FileState.ERASED)
+    # Another coordinator's computer erased the photo and removed its file.
+    scene.erase("IMG_0002.JPG", by_another=ComputerKeyId("d" * 64))
     returned = _uploaded(folders[SHARED], scene, "IMG_0002.JPG")
-    assert returned.exists()
+    content = returned.read_bytes()
+    returned.unlink()
     ports = dataclasses.replace(scene.world.ports, cloud=store)
+    check = StoreCheck(scene.world.own, ports, store, scene.in_store, scene.notices)
+    check.run()
+    returned.write_bytes(content)
 
-    report = StoreCheck(scene.world.own, ports, store, scene.in_store, scene.notices).run()
+    report = check.run()
 
     assert report is not None
     assert [finding.problem for finding in report.removed] == [StoreProblem.ERASED_AGAIN]

@@ -3,7 +3,8 @@
 The world wires Annotation over a folder of its own. It adds the Desktop shell beside it where a
 flow reads a notice, and Media's world where a flow repairs a file. Flow V4 runs in
 ``uc_48_escalation``, where an expert escalates and a specialist gives the animal back. Flow E7 runs
-in ``uc_48_repair``, where a view fails to open. Flows main, V5, V6, V7, E1, E3, E4 and E5 run in
+in ``uc_48_repair``, where a view fails to open, and flow E8 in ``uc_48_gone_file``, where a file
+is in «Papelera» or erased. Flows main, V5, V6, V7, E1, E3, E4 and E5 run in
 ``uc_48_identifying``, which reads the animal, its candidates, her answer and the vote. Every other
 flow reports pending, with the reason that ``uc_48_identifying`` gives
 (tests/acceptance/steps/scenario.py).
@@ -17,6 +18,7 @@ from typing import Self
 
 from tests.acceptance.steps.scenario import Step
 from tests.scenario_bindings.annotation.uc_48_escalation import BearWorld
+from tests.scenario_bindings.annotation.uc_48_gone_file import GoneFileFlow
 from tests.scenario_bindings.annotation.uc_48_identifying import IdentifyingFlows
 from tests.scenario_bindings.annotation.uc_48_repair import RepairFlow
 from tests.support.annotation import PartitionWorld
@@ -37,7 +39,7 @@ class Uc48World:
     world: PartitionWorld
     folder: Path
     stack: ExitStack
-    flows: BearWorld | IdentifyingFlows | RepairFlow | None = None
+    flows: BearWorld | IdentifyingFlows | RepairFlow | GoneFileFlow | None = None
 
     @classmethod
     @contextmanager
@@ -53,7 +55,7 @@ class Uc48World:
         with ExitStack() as stack, PartitionWorld.open(folder) as world:
             yield cls(world, folder, stack)
 
-    def _of(self, step: Step) -> BearWorld | IdentifyingFlows | RepairFlow:
+    def _of(self, step: Step) -> BearWorld | IdentifyingFlows | RepairFlow | GoneFileFlow:
         if self.flows is None:
             if step.flow == "V4":
                 shell = self.stack.enter_context(
@@ -62,6 +64,8 @@ class Uc48World:
                 self.flows = BearWorld.on(self.world, shell)
             elif step.flow == "E7":
                 self.flows = RepairFlow.on(self.world, self.folder, self.stack)
+            elif step.flow == "E8":
+                self.flows = GoneFileFlow.on(self.world, self.folder, self.stack)
             else:
                 self.flows = IdentifyingFlows.on(self.world)
         return self.flows
@@ -73,7 +77,7 @@ class Uc48World:
             step: The step to arrange.
         """
         flows = self._of(step)
-        if isinstance(flows, RepairFlow):
+        if isinstance(flows, RepairFlow | GoneFileFlow):
             flows.run(step)
         else:
             flows.given(step)
@@ -85,7 +89,7 @@ class Uc48World:
             step: The step to perform.
         """
         flows = self._of(step)
-        if isinstance(flows, RepairFlow):
+        if isinstance(flows, RepairFlow | GoneFileFlow):
             flows.run(step)
         else:
             flows.when(step)
@@ -100,7 +104,11 @@ class Uc48World:
             True when it holds.
         """
         flows = self._of(step)
-        return bool(flows.run(step)) if isinstance(flows, RepairFlow) else flows.then(step)
+        return (
+            bool(flows.run(step))
+            if isinstance(flows, RepairFlow | GoneFileFlow)
+            else flows.then(step)
+        )
 
     def snapshot(self) -> bytes:
         """Digest the module's file and what the world's fakes kept."""

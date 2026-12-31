@@ -15,7 +15,9 @@ from pathlib import Path
 from typing import Final
 
 from pacha.media.domain import Sequence
-from pacha.shared_kernel.identifiers import CardId, ComputerKeyId
+from pacha.shared_kernel.dtos import MediaSelection
+from pacha.shared_kernel.enumerations import FileState
+from pacha.shared_kernel.identifiers import CardId, ComputerKeyId, MediaId
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.values import Fingerprint
 from tests.support.bus import arrival
@@ -170,6 +172,23 @@ class TwoComputers:
         self.laptop.import_card(card_folder)
         self.synchronise(self.laptop)
         self.synchronise(self.office)
+
+
+def change_photo(
+    world: MediaWorld, file_name: str, state: FileState, reason: str | None = None
+) -> None:
+    """Give one photo's file a state as the coordinator, a minute after the computer's last act.
+
+    Args:
+        world: The computer that signs the act.
+        file_name: The name of the photo's card file.
+        state: The state that the file takes.
+        reason: Her reason; a restore from «Papelera» takes none.
+    """
+    world.shell.later()
+    medium = MediaId(uuid.UUID(world.media_by_name()[file_name].id))
+    selection = MediaSelection(media=frozenset({medium}), card=None, deployment=None)
+    world.service.change_file_state(world.coordinator, selection, state, reason)
 
 
 def fingerprints_recorded(records: list[Record]) -> list[str]:

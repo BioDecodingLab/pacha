@@ -13,9 +13,12 @@ from pathlib import Path
 
 import pytest
 
-from pacha.media import store_check
+from pacha.media import store_check, store_marks
 from pacha.media.store_check import StoreCheck
+from pacha.media.store_rules import Finding, StoreProblem
 from pacha.shared_kernel.enumerations import FileState, NoticeKind, Role
+from pacha.shared_kernel.files import to_column
+from tests.support.media_upload import DeferredApart
 from tests.support.restores import GPS_PHOTO, RestoreScene, restore_scene_in
 from tests.support.store_check import COORDINATORS, SHARED, StoreScene, name_in_store
 
@@ -45,6 +48,13 @@ def _card(scene: StoreScene) -> str:
     return str(scene.world.cards()[0].label)
 
 
+def _return_erased(scene: StoreScene, name: str) -> None:
+    """Erase a photo, take its files out of the store, and bring each of them back."""
+    files = dict(scene.world.cloud.restored)
+    scene.erase(name)
+    scene.world.cloud.restored.update(files)
+
+
 def test_an_altered_file_tells_the_coordinator_which_photo_changed(scene: StoreScene) -> None:
     scene.spoil(PLAIN)
 
@@ -64,16 +74,56 @@ def test_an_altered_file_tells_the_coordinator_which_photo_changed(scene: StoreS
     ]
 
 
-def test_a_missing_file_tells_the_coordinator_which_photo_the_store_lost(
-    scene: StoreScene,
-) -> None:
+def test_a_missing_file_is_told_once_the_next_run_still_lacks_it(scene: StoreScene) -> None:
+    # The exchange between the two runs would have brought the act that erased it (UC-10 V7.2).
     scene.remove(PLAIN)
+    scene.run()
+    first = list(scene.notices.told)
+    scene.world.shell.later(10)
 
     scene.run()
 
+    assert not first
     ((_person, kind, _text, _occasion),) = scene.notices.told
     assert kind is NoticeKind.MEDIUM_MISSING_OR_ALTERED
     assert [(told["problem"], told["file"]) for told in _texts(scene)] == [("Missing", PLAIN)]
+
+
+def test_an_altered_file_that_someone_then_deletes_is_told_missing_by_the_run_after(
+    scene: StoreScene,
+) -> None:
+    scene.spoil(PLAIN)
+    scene.run()
+    scene.remove(PLAIN)
+    problems = []
+
+    for _ in range(2):
+        scene.world.shell.later(10)
+        scene.notices.told.clear()
+        scene.run()
+        problems.append([told["problem"] for told in _texts(scene)])
+
+    assert problems == [[], ["Missing"]]
+
+
+def test_a_download_that_finds_the_file_missing_while_the_store_is_listed_confirms_nothing(
+    scene: StoreScene,
+) -> None:
+    scene.remove(PLAIN)
+    apart, medium = DeferredApart(), scene.medium(PLAIN)
+    assert scene.check.start(apart)
+    with scene.world.own.transaction():
+        store_marks.write_finding(
+            str(medium),
+            Finding(StoreProblem.MISSING, SHARED, str(medium), medium),
+            str(to_column(scene.world.shell.clock.now())),
+            removed=False,
+            by_download=True,
+        )
+
+    apart.run_waiting()
+
+    assert scene.notices.told == []
 
 
 def test_an_altered_original_names_the_coordinators_folder(scene: StoreScene) -> None:
@@ -138,9 +188,9 @@ def test_a_photo_altered_again_after_it_was_verified_is_a_new_notice(scene: Stor
 
 
 def test_an_erased_medium_that_came_back_tells_the_coordinator_that_the_file_was_deleted(
-    scene: StoreScene, restore: RestoreScene
+    scene: StoreScene,
 ) -> None:
-    restore.set_state(PLAIN, FileState.ERASED, "the photographed person asked for it")
+    _return_erased(scene, PLAIN)
 
     scene.run()
 
@@ -152,9 +202,9 @@ def test_an_erased_medium_that_came_back_tells_the_coordinator_that_the_file_was
 
 
 def test_an_erased_medium_is_told_once_where_the_check_deleted_its_file(
-    scene: StoreScene, restore: RestoreScene
+    scene: StoreScene,
 ) -> None:
-    restore.set_state(PLAIN, FileState.ERASED)
+    _return_erased(scene, PLAIN)
     scene.run()
     scene.world.shell.later(10)
 
@@ -164,9 +214,9 @@ def test_an_erased_medium_is_told_once_where_the_check_deleted_its_file(
 
 
 def test_an_erased_photo_that_comes_back_again_lists_a_notice_for_each_deletion(
-    scene: StoreScene, restore: RestoreScene
+    scene: StoreScene,
 ) -> None:
-    restore.set_state(PLAIN, FileState.ERASED)
+    _return_erased(scene, PLAIN)
     scene.run()
     scene.world.cloud.restored[scene.medium(PLAIN), SHARED] = scene.files[PLAIN]
     scene.world.shell.later(10)
@@ -177,9 +227,9 @@ def test_an_erased_photo_that_comes_back_again_lists_a_notice_for_each_deletion(
 
 
 def test_an_erased_photo_with_two_files_in_the_store_lists_a_notice_for_each_file(
-    scene: StoreScene, restore: RestoreScene
+    scene: StoreScene,
 ) -> None:
-    restore.set_state(GPS_PHOTO, FileState.ERASED)
+    _return_erased(scene, GPS_PHOTO)
 
     scene.run()
 
@@ -191,9 +241,9 @@ def test_an_erased_photo_with_two_files_in_the_store_lists_a_notice_for_each_fil
 
 
 def test_a_file_that_the_store_refused_to_delete_is_told_when_a_later_run_deletes_it(
-    scene: StoreScene, restore: RestoreScene
+    scene: StoreScene,
 ) -> None:
-    restore.set_state(PLAIN, FileState.ERASED)
+    _return_erased(scene, PLAIN)
     scene.world.cloud.refuses_deletes = True
     scene.run()
     refused = list(scene.notices.told)
@@ -273,6 +323,7 @@ def test_a_store_that_lost_more_photos_than_one_read_names_gives_every_notice_it
     scene.remove(GPS_PHOTO, SHARED)
     scene.remove(GPS_PHOTO, COORDINATORS)
 
+    scene.run()
     scene.run()
 
     assert sorted(told["file"] for told in _texts(scene)) == ["IMG_0001.JPG", PLAIN, GPS_PHOTO]

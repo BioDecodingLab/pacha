@@ -23,7 +23,7 @@ class WaitingArguments(Mapping[str, object]):
         Args:
             arguments: The operation's arguments by name, as the binding arranged them.
             clause: The clause that waits, such as Q5.
-            task: The code of the task that writes the clause, such as M-ERASE.
+            task: The code of the task that writes the clause, such as A-INDIVIDUAL-RULE.
         """
         self._arguments = dict(arguments)
         self._reason = f"{PENDING} {clause} waits for the task {task}, which writes it"

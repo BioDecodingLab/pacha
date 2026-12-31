@@ -13,6 +13,8 @@ from types import MappingProxyType
 from typing import Final
 
 from pacha.shared_kernel.bus import AnyHandlerFactory
+from pacha.shared_kernel.enumerations import FileState
+from pacha.shared_kernel.file_standing import GONE, NamedAct
 from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.identifiers import CardId, RecordId
 from pacha.shared_kernel.records import Record
@@ -22,6 +24,47 @@ from pacha.shared_kernel.values import ArrivalKey
 # the field of the card by the text that the record carries.
 CARD_MEDIUM: Final = "CardMedium"
 """The type of Media's record of one card file, which names its card in the field «card»."""
+
+_GIVEN_BY_THE_ACT_ON_FILES: Final = frozenset({*GONE, FileState.RETAINED})
+"""The states that only ``change_file_state`` gives a file: in «Papelera», erased or retained."""
+
+
+def erases_medium(record: Record) -> bool:
+    """Tell whether a record erases the file of a medium, which is a privacy act (D-891, D-956).
+
+    A «CardMedium» also moves a medium, corrects its time or sends it to «Papelera». The record of
+    a repair names its act and only copies the state of a file that was erased before.
+
+    Args:
+        record: A record of the type «CardMedium».
+
+    Returns:
+        True when the record gives the file the state «borrado» itself.
+    """
+    return record.body.get("file_state") == FileState.ERASED.value and "act" not in record.body
+
+
+def changes_file_state(record: Record) -> bool:
+    """Tell whether a record comes from ``change_file_state``, a coordinator's act on files.
+
+    A restore names its act, since it may give a file any earlier state back. The other changes
+    name none, so their state tells them (GF9 in docs/design/media.md). A move, a regrouping or a
+    clock correction of a photo in «Papelera» copies that state, and its record names the one that
+    it supersedes (MC9).
+
+    Args:
+        record: A record of any type, which an act that needs the store wrote.
+
+    Returns:
+        True for a «CardMedium» that names the act, or that names none and gives the file a state
+        that no other act gives.
+    """
+    if record.type != CARD_MEDIUM or record.superseded_record is not None:
+        return False
+    act = record.body.get("act")
+    if act is not None:
+        return act == NamedAct.RESTORED_FROM_BIN.value
+    return record.body.get("file_state") in _GIVEN_BY_THE_ACT_ON_FILES
 
 
 class ChangedCards:
