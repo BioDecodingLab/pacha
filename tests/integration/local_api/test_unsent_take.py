@@ -199,7 +199,7 @@ def test_a_review_batch_takes_no_answer_through_a_take_whose_upload_stopped_half
 
     assert len(waiting) == 1
     assert shown is None
-    assert refused.value.status == 501
+    assert refused.value.status == 422
     assert waiting_after_her_answer == waiting
     assert offered_again == offered
     assert answered == flagged

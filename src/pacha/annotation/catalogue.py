@@ -32,6 +32,7 @@ import uuid
 from collections.abc import Mapping
 from typing import Final
 
+from pacha.annotation.consensus.named_species import NAMES_ANOTHER_SPECIES
 from pacha.annotation.domain import RemovalRecord, wording_from_json
 from pacha.annotation.merges import individual_kept, individuals_held
 from pacha.annotation.versions import CHANGE_ORDER, CatalogueVersion, PhotoChange, chain_of
@@ -62,10 +63,12 @@ _CODE_TAKEN: Final = (
 # answer or a removal that still waits in one computer's outbox changes nothing here, so every
 # computer judges a deletion alike (UC-49 E2.1, D-1091).
 _NAMED: Final = (
-    "SELECT EXISTS (SELECT 1 FROM track WHERE individual = ?"
+    "SELECT EXISTS (SELECT 1"  # noqa: S608  # nosec B608  # The joined parts are module constants.
+    " FROM track WHERE individual = ?"
     " AND id NOT IN (SELECT removed FROM removal_record WHERE arrived_at IS NOT NULL))"
     " OR EXISTS (SELECT 1 FROM observation o JOIN answer a ON a.id = o.id"
-    " WHERE o.named_individual = ? AND a.counted = 1 AND o.arrived_at IS NOT NULL)"
+    " WHERE o.named_individual = ? AND a.counted = 1 AND o.arrived_at IS NOT NULL"
+    f" AND NOT {NAMES_ANOTHER_SPECIES})"
 )
 _Entry = IndividualId | CharacteristicId | MergeId
 # A merge that arrived, counts and names one of the two individuals as the one it absorbed: the

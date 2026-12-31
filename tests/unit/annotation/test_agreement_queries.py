@@ -50,7 +50,8 @@ def test_a_discarded_answer_and_a_superseded_one_are_left_out_and_counted_apart(
         with world.own.transaction() as connection:
             connection.execute("UPDATE answer SET state = 'Superseded' WHERE id = ?", (second,))
             connection.execute(
-                "INSERT INTO discard (id, discarded_at, reason) VALUES ('d', ?, 'wrong photos')",
+                "INSERT INTO discard (id, discarded_at, reason, arrived_stamp)"
+                " VALUES ('d', ?1, 'wrong photos', ?1)",
                 (ADDED.isoformat(timespec="microseconds"),),
             )
             connection.execute(
@@ -129,7 +130,8 @@ def test_nothing_to_measure_says_how_many_answers_the_measure_left_out(tmp_path:
                 (str(scene.annotators[1]),),
             )
             connection.execute(
-                "INSERT INTO discard (id, discarded_at, reason) VALUES ('d', ?, 'wrong photos')",
+                "INSERT INTO discard (id, discarded_at, reason, arrived_stamp)"
+                " VALUES ('d', ?1, 'wrong photos', ?1)",
                 (ADDED.isoformat(timespec="microseconds"),),
             )
             connection.execute(

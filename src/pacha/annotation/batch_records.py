@@ -723,12 +723,15 @@ class DiscardHandler(_ActHandler):
         # The discard of a person's answers names its act by a word and joins no batch act, so
         # it counts by its own arrival like a discard with no act (UC-36 V12).
         mark = body.act if body is not None and isinstance(body.act, _ActBody) else None
-        if body is None or not self._counts(record, arrival, mark):
+        if body is None or arrival is None or not self._counts(record, arrival, mark):
             return
         discard = str(record.identifier)
+        # The arrival tells until when each answer counted, which the reading of a past instant
+        # needs (D-1091, FieldStates.judged_before).
         self._connection.execute(
-            "INSERT OR IGNORE INTO discard (id, discarded_at, reason) VALUES (?, ?, ?)",
-            (discard, to_column(body.discarded_at), body.reason),
+            "INSERT OR IGNORE INTO discard (id, discarded_at, reason, arrived_stamp)"
+            " VALUES (?, ?, ?, ?)",
+            (discard, to_column(body.discarded_at), body.reason, to_column(arrival.stamp)),
         )
         for answer in body.answers:
             marked = self._connection.execute(

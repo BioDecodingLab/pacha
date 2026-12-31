@@ -375,7 +375,8 @@ def test_the_reaction_names_the_completion_and_the_rows_that_it_marks(tmp_path: 
     # A file kept by a release without this step replays every record once, by this name.
     assert reaction == (
         "pacha.annotation.subscriber.HeldFieldHandler then"
-        " pacha.annotation.consensus.field_states.ExpertsLeft completing by"
+        " pacha.annotation.consensus.field_states.ExpertsLeft corrected by"
+        " pacha.annotation.consensus.corrections.CorrectionQueue completing by"
         " pacha.annotation.emptied.EmptiedAssignments over ended_holding_rows"
     )
 

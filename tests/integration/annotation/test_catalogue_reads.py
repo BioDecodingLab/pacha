@@ -13,13 +13,16 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
 import pytest
 
 from pacha.annotation import individual_reads
+from pacha.annotation.catalogue import CatalogueRows
 from pacha.annotation.consensus.experts import ExpertsInForce
 from pacha.annotation.consensus.field_states import FieldStates
+from pacha.annotation.errors import IndividualStillCounted
+from pacha.annotation.review_reads import ReviewReads
 from pacha.annotation.undone_merges import FieldAhead, fields_ahead
 from pacha.shared_kernel.dtos import CodeProposal, IndividualDetail, IndividualMerge, PhotoUpload
 from pacha.shared_kernel.enumerations import (
@@ -47,6 +50,7 @@ from tests.support.catalogue import EXPERT, Catalogue
 from tests.support.catalogue_scene import (
     SEEN_AT,
     answered,
+    correct_species,
     describe,
     final_field,
     final_species,
@@ -225,6 +229,24 @@ def test_a_track_that_ended_neither_waits_nor_keeps_two_individuals_apart(
 
     assert refused == [True, True, False]
     assert service.get_individual_detail(EXPERT, second).sequences_with_pending_answers == 0
+
+
+def test_an_answer_on_an_animal_that_left_the_species_keeps_no_two_individuals_apart(
+    catalogue: Catalogue,
+) -> None:
+    service = catalogue.world.service
+    first, second = (catalogue.individual(catalogue.draft(code)) for code in ("Oso 1", "Oso 2"))
+    _, sequence = sighting(catalogue.world, first)
+    named = TrackId(uuid.uuid4())
+    answered(catalogue.world, second, track=named, sequence=sequence)
+    pair = IndividualMerge(kept=first, absorbed=second, characteristics=frozenset(), description="")
+    before = service.get_merge_refusal(EXPERT, pair)
+    final_species(catalogue.world, named, sequence, str(uuid.uuid4()))
+
+    after = service.get_merge_refusal(EXPERT, pair)
+
+    assert before is not None
+    assert after is None
 
 
 @dataclass(frozen=True, slots=True)
@@ -501,12 +523,43 @@ def test_a_deletion_notes_no_correction_while_the_species_field_is_not_final(
     answered(catalogue.world, oso, track=track, sequence=sequence, counted=False)
     final_species(catalogue.world, track, sequence, str(uuid.uuid4()))
     with catalogue.world.own.transaction() as connection:
+        # The judge deletes the values of a field that leaves Final (D-184).
         connection.execute("UPDATE field_of_a_sequence SET state = ?", (FieldState.OPEN.value,))
+        connection.execute("DELETE FROM field_of_a_sequence_final_values")
     catalogue.world.service.delete_individual(EXPERT, oso)
 
     removal = catalogue.world.service.get_individual_removal(EXPERT, oso)
 
     assert not removal.species_corrected
+
+
+def test_a_deletion_notes_an_experts_correction_while_the_species_stays_open(
+    catalogue: Catalogue,
+) -> None:
+    oso = catalogue.individual(catalogue.draft("Oso 1"))
+    track, sequence = TrackId(uuid.uuid4()), SequenceId(uuid.uuid4())
+    answered(catalogue.world, oso, track=track, sequence=sequence, counted=False)
+    final_species(catalogue.world, track, sequence, str(uuid.uuid4()))
+    correct_species(catalogue.world, sequence)
+    catalogue.world.service.delete_individual(EXPERT, oso)
+
+    removal = catalogue.world.service.get_individual_removal(EXPERT, oso)
+
+    assert removal.species_corrected
+
+
+def test_an_answer_on_an_animal_that_left_the_species_waits_for_nothing(
+    catalogue: Catalogue,
+) -> None:
+    oso = catalogue.individual(catalogue.draft("Oso 1"))
+    track, sequence = TrackId(uuid.uuid4()), SequenceId(uuid.uuid4())
+    answered(catalogue.world, oso, track=track, sequence=sequence)
+    before = catalogue.world.service.get_individual_detail(EXPERT, oso)
+    final_species(catalogue.world, track, sequence, str(uuid.uuid4()))
+
+    after = catalogue.world.service.get_individual_detail(EXPERT, oso)
+
+    assert (before.sequences_with_pending_answers, after.sequences_with_pending_answers) == (1, 0)
 
 
 def test_the_queries_refuse_an_identifier_that_names_nothing_of_the_catalogue(
@@ -656,3 +709,85 @@ def test_deriving_another_field_of_a_track_keeps_the_individual_that_the_track_n
 
         named = world.rows("SELECT individual FROM track WHERE id = ?", str(scene.scene.track))
         assert named == [(str(oso),)]
+
+
+def test_an_answer_naming_an_individual_of_a_species_its_animal_left_keeps_nothing(
+    catalogue: Catalogue,
+) -> None:
+    oso = catalogue.individual(catalogue.draft("Oso 1"))
+    track, sequence = TrackId(uuid.uuid4()), SequenceId(uuid.uuid4())
+    answered(catalogue.world, oso, track=track, sequence=sequence)
+    final_species(catalogue.world, track, sequence, str(uuid.uuid4()))
+    with catalogue.world.own.transaction() as connection:
+        connection.execute("UPDATE observation SET arrived_at = ?", (SEEN_AT.isoformat(),))
+
+    counted = _counted_answers(catalogue, oso)
+    catalogue.world.service.delete_individual(EXPERT, oso)
+
+    # The review screen shows the answer as not counted, so it holds back no deletion, neither on
+    # her computer nor at the arrival of the deletion (D-865).
+    assert counted == [False]
+    assert catalogue.world.service.get_individual_removal(EXPERT, oso).species_corrected
+    assert not CatalogueRows(catalogue.world.own.connection).is_named(oso)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"assignment": "held"}, {"counted": False}, {"arrived": False}],
+    ids=["work through an assignment", "an answer that does not count", "a waiting correction"],
+)
+def test_an_answer_names_its_individual_until_a_correction_of_the_species_counts(
+    catalogue: Catalogue, change: dict[str, Any]
+) -> None:
+    oso = catalogue.individual(catalogue.draft("Oso 1"))
+    track, sequence = TrackId(uuid.uuid4()), SequenceId(uuid.uuid4())
+    answered(catalogue.world, oso, track=track, sequence=sequence)
+    final_species(catalogue.world, track, sequence, str(uuid.uuid4()))
+
+    correct_species(catalogue.world, sequence, **change)
+
+    assert _counted_answers(catalogue, oso) == [True]
+
+
+@pytest.mark.parametrize("named", [True, False], ids=["she agreed", "she named no species"])
+def test_only_an_expert_who_names_another_species_takes_a_sighting_from_an_individual(
+    catalogue: Catalogue, *, named: bool
+) -> None:
+    oso = catalogue.individual(catalogue.draft("Oso 1"))
+    track, sequence = TrackId(uuid.uuid4()), SequenceId(uuid.uuid4())
+    answered(catalogue.world, oso, track=track, sequence=sequence)
+    final_species(catalogue.world, track, sequence, str(catalogue.species))
+
+    # The species is Open again, although no expert named another species than the individual's.
+    correct_species(catalogue.world, sequence, named=catalogue.species)
+    if not named:
+        with catalogue.world.own.transaction() as connection:
+            connection.execute(
+                "DELETE FROM observation_values WHERE field_value = ?", (str(catalogue.species),)
+            )
+
+    assert _counted_answers(catalogue, oso) == [True]
+    with pytest.raises(IndividualStillCounted):
+        catalogue.world.service.delete_individual(EXPERT, oso)
+
+
+def test_the_species_of_another_animal_takes_no_vote_from_an_individual(
+    catalogue: Catalogue,
+) -> None:
+    oso = catalogue.individual(catalogue.draft("Oso 1"))
+    sequence = SequenceId(uuid.uuid4())
+    answered(catalogue.world, oso, track=TrackId(uuid.uuid4()), sequence=sequence)
+
+    final_species(catalogue.world, TrackId(uuid.uuid4()), sequence, str(uuid.uuid4()))
+
+    assert _counted_answers(catalogue, oso) == [True]
+
+
+def _counted_answers(catalogue: Catalogue, individual: IndividualId) -> list[bool]:
+    """Tell of each answer that names the individual whether the review screen counts it."""
+    ((row,),) = catalogue.world.rows(
+        "SELECT field_of_a_sequence FROM observation WHERE named_individual = ?", str(individual)
+    )
+    with catalogue.world.own.transaction() as connection:
+        shown = ReviewReads(connection).answers_on(FieldOfASequenceId(uuid.UUID(str(row))))
+    return [each.counted for each in shown]

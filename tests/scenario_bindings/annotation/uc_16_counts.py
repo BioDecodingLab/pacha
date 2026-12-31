@@ -2,14 +2,11 @@
 
 The flows V2, V10, E2, E5 and E6 put several experts on one field, a field that an expert
 flagged as an annotator, or a count that breaks a consistency rule. Each flow arranges what no
-command writes yet by seeding Annotation's own rows (tests/support/review_votes.py), and it
-reports pending, with its reason, at the first step whose operation has no body on main.
+command writes yet by seeding Annotation's own rows (tests/support/review_votes.py).
 """
 
 from dataclasses import replace
-from typing import TYPE_CHECKING, Final, NoReturn
-
-import pytest
+from typing import TYPE_CHECKING, Final
 
 from pacha.shared_kernel.dtos import Answer, BrokenRule, FieldOutcome
 from pacha.shared_kernel.enumerations import (
@@ -20,7 +17,7 @@ from pacha.shared_kernel.enumerations import (
     Severity,
 )
 from pacha.shared_kernel.identifiers import FieldOfASequenceId, FieldValueId, PersonId
-from tests.acceptance.steps.scenario import PENDING, Step
+from tests.acceptance.steps.scenario import Step
 from tests.scenario_bindings.annotation.uc_16_votes import points
 from tests.support.notice_audience import COORDINATOR_ONE, COORDINATOR_TWO
 from tests.support.review_queries import ReviewQueue
@@ -37,11 +34,6 @@ FLOWS: Final = frozenset({"V2", "V10", "E2", "E5", "E6"})
 """The flows whose steps this module performs."""
 _ANSWERERS: Final = 5
 """The people who answered the field of E6 before Greta: Nadia, Wilma, Oskar V., Hanna and Olga."""
-_CORRECTION_WAIT: Final = (
-    f"{PENDING} UC-16 flow V10: her review batch does not hold the Final life stage, and"
-    " record_answer raises NotImplementedError for a field that no assignment of hers holds until"
-    " the correction of a Final field of UC-18 exists (task AW4, #247)"
-)
 
 
 class CountSteps:  # pylint: disable=too-many-instance-attributes  # One scene of each flow.
@@ -61,6 +53,8 @@ class CountSteps:  # pylint: disable=too-many-instance-attributes  # One scene o
         self.count: FieldOfASequenceId | None = None
         self.life_stage: FieldOfASequenceId | None = None
         self.juvenile: FieldValueId | None = None
+        self.adult: FieldValueId | None = None
+        self.life_stage_authors: list[PersonId] = []
         self.draft: Answer | None = None
         self.row: FieldOfASequenceId | None = None
         self._shell: ShellBeside | None = None
@@ -90,9 +84,6 @@ class CountSteps:  # pylint: disable=too-many-instance-attributes  # One scene o
         person = self._queue.scene.scene.person(name.lower(), Role.ANNOTATOR)
         self._name(person, name)
         return person
-
-    def _pend(self, reason: str) -> NoReturn:
-        pytest.skip(reason)
 
     # --- Given
 
@@ -228,9 +219,10 @@ class CountSteps:  # pylint: disable=too-many-instance-attributes  # One scene o
     def _life_stage_final(self) -> None:
         self._station("CAM16")
         row, (adult, juvenile) = self.votes.add_list_field(held=False)
-        self.life_stage, self.juvenile = row, juvenile
+        self.life_stage, self.juvenile, self.adult = row, juvenile, adult
         for name in ("Nadia", "Oskar V.", "Wilma"):
-            self.votes.cast(self._annotator(name), adult, role=Role.ANNOTATOR, row=row)
+            self.life_stage_authors.append(self._annotator(name))
+            self.votes.cast(self.life_stage_authors[-1], adult, role=Role.ANNOTATOR, row=row)
         self.votes.settle(row)
         stand = self._world.world.rows(
             "SELECT state FROM field_of_a_sequence WHERE id = ?", str(row)
@@ -348,15 +340,66 @@ class CountSteps:  # pylint: disable=too-many-instance-attributes  # One scene o
         self._answer(self._queue.scene.expert, self._queue.scene.value_answer())
 
     def _answer_the_life_stage(self) -> None:
-        # The life stage is Final, so no review batch of hers holds it, and the correction of a
-        # Final field has no body yet; the step stays pending while record_answer says so.
+        # No review batch of hers holds the Final life stage, so the answer is a correction of
+        # UC-18. The shell opens beside the module first, because its notices follow the arrival.
         assert self.life_stage is not None  # A Given step made them.
         assert self.juvenile is not None
+        shell = self._open_shell()
+        coordinator = self._queue.scene.scene.person("coordinator", Role.COORDINATOR)
+        shell.audience.coordinator_set = frozenset({coordinator})
         juvenile = self._queue.scene.value_answer(value=self.juvenile)
-        try:
-            self._answer(self._queue.scene.expert, juvenile, self.life_stage)
-        except NotImplementedError:
-            self._pend(_CORRECTION_WAIT)
+        self._answer(self._queue.scene.expert, juvenile, self.life_stage)
+
+    def _life_stage_outcome(self) -> FieldOutcome:
+        assert self.life_stage is not None  # A Given step made it.
+        service = self._world.world.service
+        return service.get_field_outcome(self._queue.scene.expert, self.life_stage)
+
+    def _life_stage_points(self) -> dict[str, float]:
+        standing = self._life_stage_outcome().standing
+        return {option.value: points(option.points) for option in standing.options}
+
+    def _hannas_answer_counts(self) -> bool:
+        return self._life_stage_outcome().answer.counted_as_vote
+
+    def _adult_leads_by_little(self) -> bool:
+        threshold = self._life_stage_outcome().standing.retirement_threshold
+        expected = {str(self.adult): 4.16, str(self.juvenile): 3.48}
+        return self._life_stage_points() == expected and points(threshold) == 2.94
+
+    def _life_stage_is_open(self) -> bool:
+        return self._life_stage_outcome().state is FieldState.OPEN
+
+    def _goes_to_the_other_experts(self) -> bool:
+        outcome = self._life_stage_outcome()
+        return outcome.in_review_queue and not outcome.waits_for_another_expert
+
+    def _authors_and_coordinators_told(self) -> bool:
+        assert self._shell is not None  # The When step opened it.
+        told = (*self.life_stage_authors, *self._shell.audience.coordinator_set)
+        return all(
+            any(
+                notice.kind is NoticeKind.FIELD_REOPENED
+                for notice in self._shell.notices_of(person)
+            )
+            for person in told
+        )
+
+    def _shows_what_it_needs(self) -> bool:
+        return bool(self._life_stage_outcome().answers_needed)
+
+    def _three_answers_still_count(self) -> bool:
+        rows = self._world.world.rows(
+            "SELECT a.classified_by FROM observation o JOIN answer a ON a.id = o.id"
+            " JOIN observation_values v ON v.observation = o.id"
+            " WHERE o.field_of_a_sequence = ? AND v.field_value = ? AND a.counted = 1"
+            " AND a.state = 'Current'",
+            str(self.life_stage),
+            str(self.adult),
+        )
+        return {str(author) for (author,) in rows} == {
+            str(each) for each in self.life_stage_authors
+        }
 
     # --- Then
 
@@ -370,6 +413,21 @@ class CountSteps:  # pylint: disable=too-many-instance-attributes  # One scene o
             Whether it holds, or None when this module does not read the step.
         """
         reads: dict[str, Callable[[], bool]] = {
+            "PACHA counts again with Hanna's answer": self._hannas_answer_counts,
+            "adult leads by 0.68 points, 4.16 against 3.48, less than the 2.94 the rule asks": (
+                self._adult_leads_by_little
+            ),
+            "the life stage returns to Open": self._life_stage_is_open,
+            "the life stage goes to the other experts, Olga among them": (
+                self._goes_to_the_other_experts
+            ),
+            "PACHA tells Nadia, Oskar V., Wilma and the coordinators": (
+                self._authors_and_coordinators_told
+            ),
+            "the life stage shows what it still needs": self._shows_what_it_needs,
+            "the three annotators' answers stay as they were and still count": (
+                self._three_answers_still_count
+            ),
             "PACHA counts Hanna's unknown as a vote for unknown": self._unknown_is_a_vote,
             "PACHA shows Hanna the earlier answers": self._hanna_sees_the_flag,
             "Hanna's unknown is locked": self._hannas_unknown_is_locked,

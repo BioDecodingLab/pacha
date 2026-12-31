@@ -19,7 +19,6 @@ from hypothesis import strategies as st
 
 from pacha.annotation.consensus.demand import Mix
 from pacha.annotation.consensus.field_states import FieldReading
-from pacha.annotation.consensus.judgement import FieldJudgement
 from pacha.annotation.consensus.rule import OptionVote, Points
 from pacha.annotation.reviewing import (
     COUNT_OF_ZERO,
@@ -57,15 +56,8 @@ from pacha.shared_kernel.identifiers import (
     PersonId,
     SequenceId,
 )
+from tests.support.open_judgements import OPEN_JUDGEMENT
 
-_JUDGEMENT: Final = FieldJudgement(
-    state=FieldState.OPEN,
-    final_kind=None,
-    final_number=None,
-    lead=Points(0),
-    answers_still_needed=1,
-    superseded=frozenset(),
-)
 _ASSIGNMENT: Final = AssignmentId(uuid.UUID(int=1))
 _OBSERVATION: Final = ObservationFieldId(uuid.UUID(int=2))
 _BEGIN: Final = dt.datetime(2030, 1, 7, 9, 30, tzinfo=dt.UTC)
@@ -422,7 +414,7 @@ def test_the_mixes_list_the_one_with_the_fewest_experts_first() -> None:
 
 def test_the_standing_lists_each_option_and_the_people_who_agree_on_the_leader() -> None:
     judged = replace(
-        _JUDGEMENT,
+        OPEN_JUDGEMENT,
         options=(OptionVote("margay", Points(3_476_099), 2), OptionVote("ocelot", Points(1), 1)),
     )
     reading = FieldReading(
@@ -439,7 +431,7 @@ def test_the_standing_lists_each_option_and_the_people_who_agree_on_the_leader()
 
 
 def test_a_field_nobody_voted_on_has_no_option_and_no_agreeing_people() -> None:
-    reading = FieldReading(_JUDGEMENT, Points(2_944_439), {}, sensitive_animal=False)
+    reading = FieldReading(OPEN_JUDGEMENT, Points(2_944_439), {}, sensitive_animal=False)
 
     assert rule_standing(reading).options == ()
     assert rule_standing(reading).agreeing_people == 0
