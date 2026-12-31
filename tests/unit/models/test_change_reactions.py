@@ -5,7 +5,6 @@ the Field register names the station of each deployment. Each test arranges its 
 own folder, over the real SQLite file of Models and datasets.
 """
 
-import dataclasses
 import datetime as dt
 import uuid
 from enum import StrEnum
@@ -42,11 +41,12 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey
 from pacha.shared_kernel.views import ModelsView, OwnerFile
-from tests.support.bus import arrival
+from tests.support.bus import arrival, by_decision
 from tests.support.classification import (
     KEY,
     OTHER_KEY,
 )
+from tests.support.coordinators import FakeCoordinators
 from tests.support.datasets import generate, medium_id, scope, station
 from tests.support.fake_people import FakePeople
 from tests.support.models import COORDINATOR, PRACTITIONER
@@ -60,17 +60,6 @@ _SECOND_MODEL = ModelId(uuid.UUID(int=902))
 _PROPOSAL = ObservationId(uuid.UUID(int=903))
 # The first answer that the fixture's first station holds (tests.support.datasets).
 _HELD_ANSWER = ObservationId(uuid.UUID(int=30_010_000))
-
-
-@dataclasses.dataclass(frozen=True)
-class _Coordinators:
-    """The one person who was a coordinator at every arrival."""
-
-    coordinator: PersonId = COORDINATOR
-
-    def held_by(self, person: PersonId, arrival: ArrivalKey) -> bool:
-        del arrival  # The person held the role at every arrival.
-        return person == self.coordinator
 
 
 def _key_of(record: Record) -> ArrivalKey:
@@ -197,7 +186,7 @@ def test_a_version_counts_the_answers_it_holds_that_a_coordinator_blanked(
 ) -> None:
     with VersionsWorld.open(tmp_path) as world:
         generate(world, content=scope())
-        handler = AnswerRecorded(world.own, _Coordinators())
+        handler = AnswerRecorded(world.own, FakeCoordinators({COORDINATOR}))
         held = _blanking(world, _HELD_ANSWER, author)
         elsewhere = _blanking(world, ObservationId(uuid.uuid4()), author)
         again = _blanking(world, _HELD_ANSWER, author)
@@ -206,6 +195,22 @@ def test_a_version_counts_the_answers_it_holds_that_a_coordinator_blanked(
             _handle(world, handler, blanking, _key_of(blanking) if arrived else None)
 
         assert _blanked_values(world) == counts
+
+
+def test_a_blanking_that_a_decision_counts_needs_an_author_who_was_a_coordinator(
+    tmp_path: Path,
+) -> None:
+    former = PersonId(uuid.uuid4())
+    with VersionsWorld.open(tmp_path) as world:
+        generate(world, content=scope())
+        handler = AnswerRecorded(world.own, FakeCoordinators(former={former}))
+        counted = []
+        for author in (PRACTITIONER, former):
+            blanking = _blanking(world, _HELD_ANSWER, author)
+            _handle(world, handler, by_decision(blanking), _key_of(blanking))
+            counted.append(_blanked_values(world))
+
+    assert counted == [0, 1]
 
 
 def test_without_a_reader_of_coordinators_only_a_waiting_blanking_counts(
@@ -228,7 +233,7 @@ def test_a_refused_blanking_stays_uncounted_when_its_waiting_copy_comes_again(
 ) -> None:
     with VersionsWorld.open(tmp_path) as world:
         generate(world, content=scope())
-        handler = AnswerRecorded(world.own, _Coordinators())
+        handler = AnswerRecorded(world.own, FakeCoordinators({COORDINATOR}))
         blanking = _blanking(world, _HELD_ANSWER, COORDINATOR)
 
         _handle(world, handler, _refused(blanking), _key_of(blanking))
@@ -579,7 +584,7 @@ def _kept_changes(world: VersionsWorld) -> list[list[tuple[object, ...]]]:
 def test_the_subscriber_gives_the_same_tables_when_records_come_again(tmp_path: Path) -> None:
     with VersionsWorld.open(tmp_path) as world:
         bus = RecordBus(world.history, world.outbox.waiting)
-        bus.subscribe(ModelsSubscriber(world.own, _Coordinators()).subscriber)
+        bus.subscribe(ModelsSubscriber(world.own, FakeCoordinators({COORDINATOR})).subscriber)
         records = [
             _answer(world),
             _blanking(world, _HELD_ANSWER, COORDINATOR),

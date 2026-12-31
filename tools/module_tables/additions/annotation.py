@@ -164,6 +164,18 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         ),
     ),
     Addition(
+        "answer",
+        "UC-10 E18 and D-370: no decision counts an answer that the arrival check refused for its "
+        "key, and the verdict carries no reason, so the row keeps the refusal",
+        (
+            optional(
+                "refused_on_arrival",
+                "INTEGER",
+                "Optional[bool]: whether the arrival check refused its record",
+            ),
+        ),
+    ),
+    Addition(
         "answer_blanking",
         "D-953, D-370 and D-1091: a coordinator's later version of an answer blanks its text in "
         "the shared folder, versions arrive in any order and the arrival check may refuse one, so "
@@ -219,6 +231,22 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             required("flank", "TEXT", "Flank: the flank that the view shows"),
         ),
         key=("answer", "medium"),
+    ),
+    Addition(
+        "arrived_take",
+        "CE-7 and D-1114: a coordinator may count the answers of a take that did not count, which "
+        "has no assignment, and only this row then tells whose take it was and of which work",
+        (
+            required("id", "TEXT", "AssignmentId: the take, counted or refused"),
+            required("holder", "TEXT", "PersonId"),
+            required("kind", "TEXT", "AssignmentKind: the work of its batch"),
+            required(
+                "qualified",
+                "INTEGER",
+                "bool: the holder held a role for that work at the take's arrival or earlier",
+            ),
+        ),
+        key=("id",),
     ),
     Addition(
         "assignment",
@@ -546,6 +574,16 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             required("size", "INTEGER", "int: the size of her last accepted request"),
         ),
         key=("coordinator", "kind"),
+    ),
+    Addition(
+        "late_answer_decision",
+        "CE-7 and D-370: a coordinator's decision counts the late answers that it names, and it "
+        "may arrive before one of them, so each named answer waits here for its own record",
+        (
+            required("record", "TEXT", "RecordId: the decision to count"),
+            required("answer", "TEXT", "ObservationId: an answer that it names"),
+        ),
+        key=("record", "answer"),
     ),
     Addition(
         "medium_file_state",

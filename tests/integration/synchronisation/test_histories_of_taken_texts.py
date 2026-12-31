@@ -3,9 +3,10 @@
 Four computers write messages and answers, and a computer may send any record of its own again in
 a later file, with the same text or another one. Greta, a coordinator, erases messages, and she
 restricts a field to the coordinators or opens it again. After each exchange, the list of that
-computer holds no text that a counted act took. When all computers have exchanged a few more times,
-no file for every member holds such a text, every other record still counts, and every answer counts
-for the coordinators (UC-10 E17, the arbiter's ruling of 25 December 2026 under D-1114).
+computer holds no text that a counted act took; an answer may stay there while a version of its
+field has still to arrive. The computers then exchange until no file waits for its stamps. After
+that, no file for every member holds a taken text, every other record still counts, and every answer
+counts for the coordinators (UC-10 E17, the arbiter's ruling of 25 December 2026 under D-1114).
 """
 
 # pylint: disable=no-member  # World.store narrows the store's type by an isinstance check that Pylint does not follow.
@@ -25,18 +26,23 @@ from pacha.local_api.media_parts import record_files
 from pacha.shared_kernel.enumerations import FieldReaders, FolderKind
 from pacha.shared_kernel.identifiers import RecordId
 from pacha.shared_kernel.records import Record, Verdict, decode_record
-from pacha.synchronisation.exchange_store import ExchangeOutcome
+from pacha.synchronisation.exchange_store import ExchangeOutcome, FileState
 from pacha.synchronisation.file_parts import record_lines_of
-from tests.support.blanked_records import FIELD, FieldModule, FieldWorld, erasure_of
+from tests.support.blanked_records import FIELD, OPEN_FIELD, FieldModule, FieldWorld, erasure_of
 from tests.support.exchange_world import Computer, World, world_in
 
 MEMBERS = ("iker", "nadia")
 COORDINATORS = ("greta", "lena")
 NAMES = (*MEMBERS, *COORDINATORS)
 KINDS = st.sampled_from(["Message", "Answer"])
-# The act on an answer waits for its copy, and the act on that copy for a stamp of its own, so a
-# field that was opened and restricted again needs the most rounds.
+# These rounds follow the last one in which a file waited for its stamps. The act on an answer waits
+# for the answer's copy, and the act on a copy left in the shared folder waits until the version
+# that closes the field arrived. A field that was opened and restricted again therefore needs the
+# most rounds.
 HEALING_ROUNDS = 8
+# The longest of 149 random histories took 22 rounds. The limit ends a history whose files never get
+# their stamps, which would otherwise exchange for ever.
+MOST_ROUNDS = 80
 
 
 @dataclass
@@ -81,7 +87,7 @@ class TakenTexts(RuleBasedStateMachine):
         """A person writes a message or an answer, and the computer sends it at once."""
         person = self._people[name]
         body = (
-            {"text": self._text()}
+            {"field": str(OPEN_FIELD), "text": self._text()}
             if kind == "Message"
             else {"field": str(FIELD), "value": self._text()}
         )
@@ -107,7 +113,7 @@ class TakenTexts(RuleBasedStateMachine):
         if changed:
             text = "text" if record.type == "Message" else "value"
             record = record.model_copy(update={"body": {**record.body, text: self._text()}})
-        other = person.computer.record("Message", text=self._text())
+        other = person.computer.record("Message", field=str(OPEN_FIELD), text=self._text())
         self._others.add(other.identifier)
         person.computer.outbox.append(record, other)
 
@@ -171,19 +177,47 @@ class TakenTexts(RuleBasedStateMachine):
         taken = {
             str(record.body["message"]) for record in counted if record.type == "MessageErasure"
         }
-        if person.module.rows.readers[FIELD] is FieldReaders.COORDINATORS_ONLY:
+        module = person.module
+        closed = module.rows.readers[FIELD] is FieldReaders.COORDINATORS_ONLY
+        # Greta's computer shows her own version of the field at once, but that version may never
+        # count, and a text that was taken out never comes back. An answer therefore keeps its text,
+        # in the list for the backups too, until every version of the field arrived (rows BL4 and
+        # HC14 of docs/design/synchronisation-and-membership.md).
+        still_to_arrive = module.versions.keys() - module.rows.judged
+        if closed and not still_to_arrive:
             taken |= {str(record.body["answer"]) for record in counted if "blanked" in record.body}
         return {RecordId(uuid.UUID(text)) for text in taken}
 
     def teardown(self) -> None:
         """Exchange until every act and copy arrived, then look at the store and at the votes."""
         try:
-            for _ in range(HEALING_ROUNDS):
-                for name in NAMES:
-                    self.exchange(name)
+            self._heal()
             self._compare()
         finally:
             self._stack.close()
+
+    def _heal(self) -> None:
+        """Exchange until ``HEALING_ROUNDS`` rounds in a row end with no file waiting for stamps."""
+        # One exchange may send two files, and PACHA asks each of the two notaries at most once in
+        # 15 seconds, so the second file goes up without stamps. It then waits on every computer
+        # until its author's next file carries them (D-597). An exchange queues the stamps of one
+        # file, so each such file takes two more rounds, and a fixed number of rounds would report
+        # the records of the last ones as lost.
+        rounds = 0
+        rounds_without_waiting = 0
+        while rounds_without_waiting < HEALING_ROUNDS:
+            assert rounds < MOST_ROUNDS, f"files still wait for their stamps after {rounds} rounds"
+            for name in NAMES:
+                self.exchange(name)
+            rounds += 1
+            rounds_without_waiting = 0 if self._stamps_missing() else rounds_without_waiting + 1
+
+    def _stamps_missing(self) -> bool:
+        """Tell whether a file still waits for its stamps on any computer."""
+        return any(
+            person.computer.store.files_in(FileState.WAITING_FOR_STAMPS)
+            for person in self._people.values()
+        )
 
     def _compare(self) -> None:
         taken = self._taken(self._people["greta"])

@@ -10,11 +10,13 @@ her person files (D-770). Each exchange writes the two as well, from the files t
 Every method runs on the connection that its caller opened, inside the caller's transaction.
 """
 
+# pylint: disable=too-many-lines  # The handlers and the service share these rows, so their statements stay together.
+
 import datetime as dt
 import json
 import sqlite3
 import uuid
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from typing import Final
 
@@ -35,7 +37,7 @@ from pacha.shared_kernel.identifiers import (
     TaxonomicGroupId,
 )
 from pacha.shared_kernel.records import Record, Verdict
-from pacha.shared_kernel.role_grants import role_grant_at
+from pacha.shared_kernel.role_grants import role_grant_at, role_was_given
 from pacha.shared_kernel.values import Fingerprint, Interval
 from pacha.synchronisation import records
 from pacha.synchronisation.client_rows import ClientRows
@@ -972,19 +974,40 @@ class MembershipRows:
         Returns:
             The roles in force.
         """
+        spans = self._role_spans_of(person)
+        return frozenset(
+            role for role, held, removed in spans if role_grant_at(held, removed, at).in_force
+        )
+
+    def roles_given_by(self, person: PersonId, by: dt.datetime) -> frozenset[Role]:
+        """List the roles that a person held at an instant or earlier, whatever ended them since.
+
+        Args:
+            person: The person's identifier.
+            by: The instant.
+
+        Returns:
+            Those roles; a deletion leaves the person's grants, so hers come too (D-228).
+        """
+        spans = self._role_spans_of(person)
+        return frozenset(
+            role for role, held, removed in spans if role_was_given(held.start, removed, by)
+        )
+
+    def _role_spans_of(
+        self, person: PersonId
+    ) -> Iterator[tuple[Role, Interval[dt.datetime], dt.datetime | None]]:
+        """Read each grant of a person: its role, its validity and the instant of its removal."""
         rows = self._connection.execute(
             'SELECT "role", "validity", "removed_at" FROM "role_grant" WHERE "person" = ?',
             (to_column(person),),
         ).fetchall()
-        held: set[Role] = set()
         for role, validity, removed_at in rows:
             span = json.loads(validity)
             start = dt.datetime.fromisoformat(span["start"])
             end = None if span["end"] is None else dt.datetime.fromisoformat(span["end"])
             removal = None if removed_at is None else dt.datetime.fromisoformat(removed_at)
-            if role_grant_at(Interval(start, end), removal, at).in_force:
-                held.add(Role(role))
-        return frozenset(held)
+            yield Role(role), Interval(start, end), removal
 
 
 def _uuid(text: str) -> uuid.UUID:

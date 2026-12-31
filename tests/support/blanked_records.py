@@ -64,6 +64,8 @@ from tests.support.store_room import grant_role
 _SEQUENCE: Final = 7
 FIELD: Final = ObservationFieldId(uuid.UUID("0190f2a4-0000-7000-8000-00000000000f"))
 """The one field of ``FieldWorld``."""
+OPEN_FIELD: Final = ObservationFieldId(uuid.UUID(int=0x0FE1D))
+"""Another field, which every member may read, so a message on it goes to the shared folder."""
 SHARED_WITH_ALL: Final = FOLDERS[FolderKind.SHARED_FOLDER]
 """The folder that every member reads, in which the open field files its answers."""
 GRETA: Final = PersonId(uuid.UUID(int=77))
@@ -91,6 +93,13 @@ class RolesHere(CoordinatorRoles):
             return self.member
         began, ended = self.began.get(person), self.ended.get(person)
         return began is not None and began <= at and (ended is None or at < ended)
+
+    def was_coordinator(self, person: PersonId, by: dt.datetime) -> bool:
+        """Tell whether a person held the role at an instant or earlier."""
+        if person == PERSON:
+            return self.member
+        began = self.began.get(person)
+        return began is not None and began <= by
 
 
 @dataclass(frozen=True)
@@ -184,7 +193,9 @@ class FieldWorld:
             world: The computers and their store.
         """
         self.world = world
-        self.rows = FieldRows({FIELD: FieldReaders.EVERY_MEMBER})
+        self.rows = FieldRows(
+            {FIELD: FieldReaders.EVERY_MEMBER, OPEN_FIELD: FieldReaders.EVERY_MEMBER}
+        )
         self.roles = RolesHere()
         # The field began with version 1, and each change takes the next number (UC-43).
         self._numbers = itertools.count(2)
@@ -298,7 +309,9 @@ class FieldModule:
     """
 
     rows: HeardFieldRows = field(
-        default_factory=lambda: HeardFieldRows({FIELD: FieldReaders.EVERY_MEMBER}),
+        default_factory=lambda: HeardFieldRows(
+            {FIELD: FieldReaders.EVERY_MEMBER, OPEN_FIELD: FieldReaders.EVERY_MEMBER}
+        ),
     )
     heard: list[str] = field(default_factory=list)
     versions: dict[RecordId, tuple[ObservationFieldId, FieldReaders]] = field(default_factory=dict)
@@ -478,7 +491,7 @@ def after_an_update(world: World, computer: Computer) -> Computer:
 
 def sent(world: World, sender: Computer, *texts: str) -> list[Record]:
     """Send one file with two answers and one message for each text, and give the messages."""
-    messages = [sender.record("Message", text=text) for text in texts]
+    messages = [sender.record("Message", field=str(OPEN_FIELD), text=text) for text in texts]
     save(sender, sender.record("Answer", value="Bebe"), *messages, sender.record("Answer", value=2))
     exchange(world, sender)
     return messages

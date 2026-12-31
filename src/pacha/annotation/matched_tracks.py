@@ -23,6 +23,7 @@ import uuid
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Final
 
 from pydantic import JsonValue
@@ -30,6 +31,7 @@ from pydantic import JsonValue
 from pacha.annotation.consensus.matching import Frame, Rectangle, TrackWork, match_tracks
 from pacha.annotation.domain import (
     Answer,
+    BatchAssignment,
     BoundingBox,
     ConsensusRule,
     Discard,
@@ -38,6 +40,7 @@ from pacha.annotation.domain import (
     RemovalRecord,
     Track,
 )
+from pacha.annotation.late_answers import LATE_ACTS_DECISION
 from pacha.annotation.ports import ModelReads
 from pacha.annotation.sequence_fields import (
     count_rows_elsewhere,
@@ -73,6 +76,15 @@ _OF_A_TRACK: Final = frozenset(
 )
 """The records whose body names the sequence of the track that they work on."""
 
+_ANSWERS_UNDER: Final[Mapping[str, str]] = MappingProxyType(
+    {Discard.record_type: "answers", LATE_ACTS_DECISION: "records"}
+)
+"""The records that change which answers count, with the key of the body that names the answers.
+
+The match reads only the answers that count. A discard may therefore part two tracks, and a
+coordinator who counts the discarded answers again joins the tracks once more (CE-7).
+"""
+
 # The sequence of what a removal names: an answer, a box or a track.
 _SEQUENCE_OF_REMOVED: Final = (
     "SELECT sequence FROM observation WHERE id = ?1 UNION SELECT sequence FROM track"
@@ -81,6 +93,12 @@ _SEQUENCE_OF_REMOVED: Final = (
 )
 _SEQUENCES_OF_ANSWERS: Final = (
     "SELECT DISTINCT sequence FROM observation WHERE id IN (SELECT value FROM json_each(?))"
+)
+# A take that arrives after its answers may leave them out of the vote, and then out of the match
+# (``pacha.annotation.late_answers.leave_out_of_take``).
+_SEQUENCES_OF_TAKE: Final = (
+    "SELECT DISTINCT o.sequence FROM observation o JOIN answer a ON a.id = o.id"
+    " WHERE a.assignment = ?"
 )
 # Only a drawn track can join another, since two tracks of the detector never join.
 _SEQUENCES_WITH_DRAWN_TRACKS: Final = "SELECT DISTINCT sequence FROM track WHERE origin = ?"
@@ -275,7 +293,8 @@ class MatchedTracks:
     """Works out the animals of the sequences that a record touches, and writes their rows.
 
     The judge of the fields runs it between the record's own rows and the judgement, so that the
-    vote reads each answer on the animal's one field (pacha.annotation.consensus.field_states).
+    vote reads each answer on the animal's one field (pacha.annotation.consensus.field_states). The
+    preview of a decision on late answers runs it in the same place (pacha.annotation.rule_effect).
     """
 
     def __init__(self, connection: sqlite3.Connection, models: ModelReads | None) -> None:
@@ -307,9 +326,11 @@ class MatchedTracks:
             found = self._connection.execute(
                 _SEQUENCE_OF_REMOVED, (str(record.body.get("removed")),)
             )
-        elif record.type == Discard.record_type:
-            answers = json.dumps(record.body.get("answers"))
+        elif record.type in _ANSWERS_UNDER:
+            answers = json.dumps(record.body.get(_ANSWERS_UNDER[record.type]))
             found = self._connection.execute(_SEQUENCES_OF_ANSWERS, (answers,))
+        elif record.type == BatchAssignment.record_type:
+            found = self._connection.execute(_SEQUENCES_OF_TAKE, (str(record.identifier),))
         else:
             return frozenset()
         return frozenset(_sequence(sequence) for (sequence,) in found)
@@ -337,8 +358,23 @@ class MatchedTracks:
                 _sequence(sequence)
                 for (sequence,) in self._connection.execute(_SEQUENCES_WITH_DRAWN_TRACKS, drawn)
             }
+        return self.animals_of(named, arrival)
+
+    def animals_of(
+        self, sequences: Iterable[SequenceId], arrival: ArrivalKey | None
+    ) -> list[AnimalsOfASequence]:
+        """Find the animals of some sequences from the rows that the file holds now.
+
+        Args:
+            sequences: The sequences.
+            arrival: The instant at which the match would hold, or None to keep the one that
+                stands.
+
+        Returns:
+            The match of each sequence that has one, or had one before.
+        """
         changes: list[AnimalsOfASequence] = []
-        for sequence in sorted(named, key=str):
+        for sequence in sorted(sequences, key=str):
             standing = {
                 TrackId(uuid.UUID(str(joined))): TrackId(uuid.UUID(str(stays)))
                 for joined, stays in self._connection.execute(_STANDING, (str(sequence),))

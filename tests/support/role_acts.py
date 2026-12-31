@@ -22,7 +22,13 @@ from typing import Final
 
 from hypothesis import strategies as st
 
-from pacha.shared_kernel.enumerations import PersonStatus, Role, SynchronisationTrigger
+from pacha.shared_kernel.enumerations import (
+    FolderKind,
+    LateActsChoice,
+    PersonStatus,
+    Role,
+    SynchronisationTrigger,
+)
 from pacha.shared_kernel.identifiers import ComputerId, ComputerKeyId, PersonId, RecordId
 from pacha.shared_kernel.own_lock import read_locked
 from pacha.shared_kernel.records import Record, Verdict, encode_record, fingerprint_of
@@ -131,6 +137,14 @@ def _pack_a_week(author: Computer) -> Record:
     return put(author, records.BUNDLE, body.model_dump(mode="json"))
 
 
+def _count_a_late_act(author: Computer) -> Record:
+    late = author.record("Message", text="two guans")
+    body = records.LateActsDecisionBody(
+        records=(late.identifier,), choice=LateActsChoice.COUNT, folder=FolderKind.SHARED_FOLDER
+    )
+    return put(author, records.LATE_ACTS_DECISION, body.model_dump(mode="json"))
+
+
 # The arrival check reads the bodies of these types before it counts a record, so each needs a body
 # that reads. Any other body would hide the role's verdict behind the cause Unreadable.
 _READ_BODIES: Final[Mapping[str, Callable[[Computer], Record]]] = MappingProxyType(
@@ -140,6 +154,7 @@ _READ_BODIES: Final[Mapping[str, Callable[[Computer], Record]]] = MappingProxyTy
         records.COMPUTER_KEY_REGISTRATION: _register_a_colleagues_key,
         records.COMPUTER_KEY_REVOCATION: lambda author: revoke(author, _COLLEAGUES_KEY),
         records.FOUNDING_RECORD: found,
+        records.LATE_ACTS_DECISION: _count_a_late_act,
         records.PERSON: lambda author: set_status(author, COLLEAGUE, PersonStatus.INACTIVE),
         records.PERSON_REMOVAL: _delete_a_colleague,
         # She makes herself a coordinator, the abuse that UC-10 E23 tells.

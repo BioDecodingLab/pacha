@@ -107,13 +107,15 @@ def log(
     )
 
 
-def refuse(
+def refuse(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One argument for each fact of the refused act.
     world: FoundingWorld,
     record: Record,
     times: tuple[dt.datetime, dt.datetime],
     reason: RefusedActReason = RefusedActReason.ACT_NOT_ALLOWED,
     *,
     number: int = 1,
+    may_count: bool = False,
+    folder: str = FOLDER,
 ) -> None:
     """Keep a record that a file of Iker's key carried, refused by the arrival check.
 
@@ -124,9 +126,13 @@ def refuse(
             sent while this computer was offline arrives well before this computer sees it.
         reason: Why the check refused it.
         number: The file's number in the series of Iker's key in the shared folder.
+        may_count: Whether a coordinator may count the act, since it only arrived too late.
+        folder: The folder that the first line of its file names.
     """
     stamped, seen = times
-    keep_arrived_in_file(world.own, record, IKER_KEY, arrived_at=stamped, counts=False)
+    keep_arrived_in_file(
+        world.own, record, IKER_KEY, arrived_at=stamped, counts=False, folder=folder
+    )
     with world.own.transaction() as connection:
         connection.execute(
             "UPDATE received_file SET seen_at = ?, number = ?"
@@ -135,8 +141,8 @@ def refuse(
         )
         connection.execute(
             "INSERT INTO refused_act (id, record, reason, coordinator_may_count)"
-            " VALUES (?, ?, ?, 0)",
-            (str(record.identifier), str(record.identifier), reason.value),
+            " VALUES (?, ?, ?, ?)",
+            (str(record.identifier), str(record.identifier), reason.value, int(may_count)),
         )
 
 

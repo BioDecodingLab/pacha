@@ -407,6 +407,10 @@ class _RoleInAFile(CoordinatorRoles):
         del person, at
         return self.reader is not None and _has_arrived(self.reader, "RoleGrant")
 
+    def was_coordinator(self, person: PersonId, by: object) -> bool:
+        """Tell whether the grant arrived, whatever the person and the instant."""
+        return self.is_coordinator(person, by)
+
 
 def _has_arrived(computer: Computer, kind: str) -> bool:
     return any(item.record.type == kind for item in computer.arrived())

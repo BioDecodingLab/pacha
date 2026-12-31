@@ -101,9 +101,12 @@ _TAKEN_BY: Final[Mapping[str, frozenset[str]]] = {
     MESSAGE_ERASURE: frozenset({MESSAGE}),
     RECORD_BLANKING: frozenset({STATION, ANSWER_COPY}),
 }
+# ``late_count`` holds the instant from which a coordinator's decision counts an act that arrived
+# too late, and the act keeps its own arrival (``late_counts``).
 _ACTS: Final = (
-    "SELECT act.type, act.author, act.arrived_at, blanking.target"
+    "SELECT act.type, act.author, act.arrived_at, late_count.counted_from, blanking.target"
     " FROM blanking JOIN record AS act ON act.id = blanking.act AND act.verdict = ?"
+    " LEFT JOIN late_count ON late_count.id = act.id"
 )
 _ACTS_OF_ANY_VERDICT: Final = (
     "SELECT act.type, blanking.target FROM blanking JOIN record AS act ON act.id = blanking.act"
@@ -296,15 +299,25 @@ class Blankings:  # pylint: disable=too-many-instance-attributes  # One field pe
 
         The arrival check refuses a ``RecordBlanking`` or a ``MessageErasure`` whose author was no
         coordinator (D-190). Every member may write an ``Answer``, so an answer's blanking counts
-        only when its author was a coordinator at the act's arrival.
+        only when its author was a coordinator at the act's arrival. A blanking that a decision
+        counts came after its author's role or access had ended, so a role that she held by the
+        decision's arrival is enough (CE-7, UC-10 E9).
         """
         rows = self._connection.execute(_ACTS, (_COUNTS,)).fetchall()
-        for kind, author, stamp, target in rows:
-            arrived_at = dt.datetime.fromisoformat(str(stamp))
-            if kind != ANSWER or self.roles.is_coordinator(
-                PersonId(uuid.UUID(str(author))), arrived_at
+        for kind, author, arrived, counted_from, target in rows:
+            if kind != ANSWER or self._signed_by_coordinator(
+                PersonId(uuid.UUID(str(author))), arrived, counted_from
             ):
-                yield str(kind), str(target), arrived_at
+                counts_from = arrived if counted_from is None else counted_from
+                yield str(kind), str(target), dt.datetime.fromisoformat(counts_from)
+
+    def _signed_by_coordinator(
+        self, author: PersonId, arrived: str, counted_from: str | None
+    ) -> bool:
+        """Ask of this module's own rows what ``author_held_one_of`` asks of the people view."""
+        if counted_from is None:
+            return self.roles.is_coordinator(author, dt.datetime.fromisoformat(arrived))
+        return self.roles.was_coordinator(author, dt.datetime.fromisoformat(counted_from))
 
     def claimed(self, unapplied: Iterable[Record]) -> NamedRecords:
         """List the records that every act here names, whether or not the act counts.

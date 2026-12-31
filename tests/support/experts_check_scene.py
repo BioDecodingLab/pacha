@@ -58,6 +58,7 @@ from tests.support.annotation_records import created_field
 from tests.support.bus import stamp_at
 from tests.support.clock import FakeClock
 from tests.support.consensus import FakeExperts
+from tests.support.coordinators import FakeCoordinators
 
 ANNOTATORS: Final = tuple(PersonId(uuid.UUID(int=number)) for number in (101, 102, 103))
 """The three annotators whose agreeing answers make a field Final under the founding's rule."""
@@ -360,7 +361,9 @@ class CheckComputer:
         Yields:
             The computer, whose file holds no record yet.
         """
-        with PartitionWorld.open(folder, experts=experts, coordinators=_Founder()) as world:
+        with PartitionWorld.open(
+            folder, experts=experts, coordinators=FakeCoordinators({FOUNDER})
+        ) as world:
             for person in ANNOTATORS:
                 world.people.give(person, Role.ANNOTATOR)
             yield cls(world)
@@ -482,12 +485,3 @@ class CheckComputer:
             str(expert),
         )
         return [str(row[0]) for row in rows]
-
-
-class _Founder:
-    """Tells that the founder is the one coordinator, whose restrictions count (UC-43 V5)."""
-
-    def held_by(self, person: PersonId, arrival: object) -> bool:
-        """Tell whether a person is a coordinator at any arrival."""
-        del arrival
-        return person == FOUNDER

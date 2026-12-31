@@ -152,6 +152,21 @@ class FakePeople:  # pylint: disable=too-many-instance-attributes  # One table f
             )
         )
 
+    def with_role_on_arrival_or_before(
+        self, organisation: OrganisationId, role: Role, arrival: ArrivalKey
+    ) -> frozenset[PersonId]:
+        """Give the people of this world's organisation who held the role by an arrival.
+
+        Every role of the world counts from the start, so a role in ``removals`` counts too.
+        """
+        del arrival
+        given = self.readings.items() if organisation == self.organisation else ()
+        return frozenset(
+            person
+            for person, reading in given
+            if role in reading.roles_in_force or (person, role) in self.removals
+        )
+
     def person_of(self, key: ComputerKeyId) -> PersonId | None:
         """Give the person whom the test gave the key, or None for a key it did not give.
 

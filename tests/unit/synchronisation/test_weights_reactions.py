@@ -22,7 +22,7 @@ from pacha.synchronisation.weights import (
     WeightsHandler,
 )
 from pacha.synchronisation.weights import HANDLERS as WEIGHTS_HANDLERS
-from tests.support.bus import stamp_at
+from tests.support.bus import by_decision, stamp_at
 from tests.support.weights import (
     ANNOTATOR,
     DETECTOR,
@@ -104,6 +104,27 @@ def test_a_role_removed_before_the_arrival_stamp_refuses_the_deletion(tmp_path: 
         here.arrive(act(WEIGHTS_DELETION, EXPERT, DETECTOR))
 
         assert here.weights() == _flags()
+
+
+@pytest.mark.parametrize(
+    ("record_type", "author", "role", "flags"),
+    [
+        (WEIGHTS_DELETION, EXPERT, Role.EXPERT, _flags(retired=True)),
+        (MODEL_REMOVAL, PRACTITIONER, Role.ML_PRACTITIONER, _flags(removed=True)),
+        (WEIGHTS_DELETION, ANNOTATOR, Role.ANNOTATOR, _flags()),
+    ],
+    ids=["a former expert", "a former practitioner", "never a role of the operation"],
+)
+def test_a_deletion_that_a_decision_counts_needs_a_role_that_its_author_had_held(
+    tmp_path: Path, record_type: str, author: PersonId, role: Role, flags: list[ModelWeights]
+) -> None:
+    granted = grant(author, role)
+    with computer(tmp_path) as here:
+        here.arrive(granted, removal(granted, stamp_at(2)), act(MODEL, PRACTITIONER, DETECTOR))
+
+        here.arrive(by_decision(act(record_type, author, DETECTOR)))
+
+        assert here.weights() == flags
 
 
 def test_a_refused_deletion_leaves_the_weights_on_every_computer(tmp_path: Path) -> None:

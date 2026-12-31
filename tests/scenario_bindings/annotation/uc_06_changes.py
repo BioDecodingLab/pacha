@@ -16,9 +16,13 @@ import uuid
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Final
 
-import pytest
-
-from pacha.shared_kernel.dtos import BatchChange, BatchChangeResult, Notice, PartitionScope
+from pacha.shared_kernel.dtos import (
+    BatchChange,
+    BatchChangeResult,
+    Notice,
+    PartitionScope,
+    RuleEffect,
+)
 from pacha.shared_kernel.enumerations import (
     AnswerDisposition,
     AssignmentState,
@@ -26,6 +30,7 @@ from pacha.shared_kernel.enumerations import (
     BatchState,
     ChangeKind,
     FieldState,
+    NotCountedReason,
     NoticeKind,
     Role,
 )
@@ -35,14 +40,16 @@ from pacha.shared_kernel.identifiers import (
     ObservationFieldId,
     PartitionLockId,
     PersonId,
+    RecordId,
     SequenceId,
 )
 from pacha.shared_kernel.records import new_record_id
-from tests.acceptance.steps.scenario import PENDING, Keyword, Step
+from tests.acceptance.steps.scenario import Keyword, Step
 from tests.support.annotation import PartitionWorld, station_scope
 from tests.support.annotation_founding import founding_record
 from tests.support.batch_acts import batch_change
 from tests.support.clock import START
+from tests.support.late_desk import LateDesk
 from tests.support.media_world import MediaWorld, jpeg, local
 from tests.support.partition_data import field_id, hold, station
 from tests.support.scenario_worlds import ShellBeside
@@ -53,6 +60,8 @@ if TYPE_CHECKING:
 
 FLOWS: Final = frozenset({"V2", "V6", "V8", "V9", "V10"})
 """The flows that these steps run."""
+_SPECIES: Final = "Especie"
+_COUNT: Final = "Cuenta"
 _SIZE: Final = 1_000
 """The bytes of a batch's media on the computer."""
 _CLOCK_ERROR: Final = dt.timedelta(hours=2)
@@ -66,13 +75,6 @@ def _card_with_the_right_time(count: int) -> dict[str, bytes]:
         f"DCIM/100MEDIA/IMG_{number:04d}.JPG": jpeg(start + dt.timedelta(minutes=10 * number))
         for number in range(count)
     }
-
-
-_COUNT_AGAIN: Final = (
-    "the command that counts discarded answers again, which no merged task builds (UC-06 V6.4)"
-)
-_SPECIES: Final = "Especie"
-_COUNT: Final = "Cuenta"
 
 
 class ChangeSteps:  # pylint: disable=too-many-public-methods,too-many-instance-attributes  # One scene of five flows.
@@ -105,6 +107,7 @@ class ChangeSteps:  # pylint: disable=too-many-public-methods,too-many-instance-
         self._parts: list[BatchId] = []
         self._freed: list[SequenceId] = []
         self._told: dict[str, list[Notice]] = {}
+        self._foreseen: RuleEffect | None = None
         self._steps: list[tuple[Keyword, re.Pattern[str], Callable[[re.Match[str]], None]]] = (
             [(Keyword.GIVEN, re.compile(pattern), method) for pattern, method in self._givens()]
             + [(Keyword.WHEN, re.compile(pattern), method) for pattern, method in self._whens()]
@@ -385,7 +388,11 @@ class ChangeSteps:  # pylint: disable=too-many-public-methods,too-many-instance-
         for sequence in self._sequences[self._current][:answered]:
             for observation_field in fields:
                 made = self._scene.seed_answer(
-                    person, sequence, observation_field, assignment=assignment
+                    person,
+                    sequence,
+                    observation_field,
+                    assignment=assignment,
+                    identifier=new_record_id(self._world.clock.now()),
                 )
                 # An answer counts for the batch once its record reached the cloud store.
                 with self._world.own.transaction() as connection:
@@ -525,10 +532,25 @@ class ChangeSteps:  # pylint: disable=too-many-public-methods,too-many-instance-
                 for name, person in {**self._people, "Alma": self._alma}.items()
             }
 
-    @staticmethod
-    def _counts_again(found: re.Match[str]) -> None:
+    def _counts_again(self, found: re.Match[str]) -> None:
         del found
-        pytest.skip(f"{PENDING} UC-06 flow V6 waits for {_COUNT_AGAIN}")
+        discarded = {
+            RecordId(uuid.UUID(str(answer)))
+            for (answer,) in self._rows(
+                "SELECT id FROM answer WHERE classified_by = ? AND not_counted_reason = ?",
+                str(self._people["Tobias"]),
+                NotCountedReason.DISCARDED_BY_A_COORDINATOR.value,
+            )
+        }
+        service = self._world.service
+        with LateDesk.beside(self._world) as desk:
+            desk.move(*discarded)
+            (group,) = desk.listed()
+            assert (group.left, group.reason) == (True, NotCountedReason.DISCARDED_BY_A_COORDINATOR)
+            assert {act.record for act in group.acts} == discarded
+            self._foreseen = service.get_late_acts_effect(self._alma, discarded)
+            desk.arrive(desk.decide(*discarded))
+            assert desk.listed() == []
 
     def _frees(self, found: re.Match[str]) -> None:
         self._written = len(self._world.outbox.appended)
@@ -705,10 +727,25 @@ class ChangeSteps:  # pylint: disable=too-many-public-methods,too-many-instance-
         # Tobias has no answer left on the field to check again; another notice told him why.
         assert self._told["Tobias"] == []
 
-    @staticmethod
-    def _count_again(found: re.Match[str]) -> None:
+    def _count_again(self, found: re.Match[str]) -> None:
         del found
-        pytest.skip(f"{PENDING} UC-06 flow V6 waits for {_COUNT_AGAIN}")
+        tobias = str(self._people["Tobias"])
+        assert self._rows(
+            "SELECT DISTINCT counted, not_counted_reason FROM answer WHERE classified_by = ?",
+            tobias,
+        ) == [(1, None)]
+        assert self._rows("SELECT * FROM discard_discarded_answers") == []
+        # The rule judged each field anew, so its state is the one that the preview foresaw.
+        assert self._foreseen is not None
+        final = {(str(each.sequence), str(each.field)) for each in self._foreseen.becoming_final}
+        for sequence, observation_field, state in self._rows(
+            "SELECT DISTINCT f.sequence, f.field, f.state FROM field_of_a_sequence f"
+            " JOIN observation o ON o.field_of_a_sequence = f.id JOIN answer a ON a.id = o.id"
+            " WHERE a.classified_by = ?",
+            tobias,
+        ):
+            foreseen = (str(sequence), str(observation_field)) in final
+            assert (state == FieldState.FINAL.value) is foreseen
 
     def _no_warning(self, found: re.Match[str]) -> None:
         del found

@@ -32,6 +32,7 @@ from pacha.synchronisation.records import BUNDLE, MISPLACED_COPY_REMOVAL, STATIO
 from tests.support.blanked_records import (
     FIELD,
     GRETA,
+    OPEN_FIELD,
     FieldWorld,
     StationWorld,
     copy_record_of,
@@ -161,7 +162,7 @@ def test_an_answer_that_comes_again_leaves_the_shared_folder_and_counts_from_its
 ) -> None:
     fields = FieldWorld(world)
     # Nadia's computer has not heard of the restriction, so it still files answers for everyone.
-    before = FieldRows({FIELD: FieldReaders.EVERY_MEMBER})
+    before = FieldRows(dict.fromkeys((FIELD, OPEN_FIELD), FieldReaders.EVERY_MEMBER))
     nadia, iker = fields.computer("nadia", rows=before), fields.computer("iker")
     greta = fields.computer("greta", coordinator=True)
     answer = fields.answer(nadia, _HOUSE)
@@ -172,7 +173,7 @@ def test_an_answer_that_comes_again_leaves_the_shared_folder_and_counts_from_its
     exchange(world, greta, greta, greta, iker)
     assert places_with(world, _HOUSE, iker, greta) == []
 
-    other = nadia.record("Message", text="the batteries are flat")
+    other = nadia.record("Message", field=str(OPEN_FIELD), text="the batteries are flat")
     save(nadia, answer, later, other)
     exchange(world, nadia)
     assert len(places_with(world, _HOUSE)) == 1

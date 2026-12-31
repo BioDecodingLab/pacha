@@ -414,20 +414,8 @@ class ReviewQueue:
         """
         judged = discarded.judged
         found = {field: field_entries(judgement) for field, judgement in judged.items()}
-        for sequence in sequences_of(self._connection, judged):
-            checked = self._expert_answers(sequence, discarded.answers)
-            fields = [
-                DrawnField(
-                    field,
-                    judged[field].history.final_since,
-                    checked=checked.get(field),
-                    earlier=MappingProxyType(earlier),
-                )
-                for field, earlier in self._drawn_before(sequence).items()
-                if field in judged
-            ]
-            for field, entries in drawn_entries(sequence, fields, now=None).items():
-                found[field] += entries
+        for field, entries in self._drawn_already(judged, without=discarded.answers).items():
+            found[field] += entries
         return found
 
     def keep(self, field: FieldOfASequenceId, judgement: FieldJudgement) -> None:
@@ -442,6 +430,53 @@ class ReviewQueue:
         """
         self._replace(field, FIELD_REASONS, field_entries(judgement))
         mark_recorded_doubts(self._connection, field)
+
+    def keep_without_a_draw(self, judged: Mapping[FieldOfASequenceId, FieldJudgement]) -> None:
+        """Write the entries that some judgements give, before the record behind them arrives.
+
+        The preview of late answers judges the fields as a coordinator's decision would leave them
+        (CE-7). A draw reads the arrival stamp of the record that made the last field Final, and the
+        decision has none yet (D-1085). No sequence is therefore drawn here, and only the entries of
+        earlier draws follow the judgements.
+
+        Args:
+            judged: Each field of a sequence with its judgement.
+        """
+        for field, judgement in judged.items():
+            self.keep(field, judgement)
+        for field, entries in self._drawn_already(judged).items():
+            self._replace(field, DRAWN_REASONS, entries)
+
+    def _drawn_already(
+        self,
+        judged: Mapping[FieldOfASequenceId, FieldJudgement],
+        *,
+        without: frozenset[ObservationId] = frozenset(),
+    ) -> dict[FieldOfASequenceId, tuple[QueueEntry, ...]]:
+        """Give the entries of the earlier draws, as some judgements leave them.
+
+        Args:
+            judged: Each field judged again, with its judgement.
+            without: The answers that a discard takes away, which end no wait.
+
+        Returns:
+            The entries of each of the fields that an earlier draw took.
+        """
+        found: dict[FieldOfASequenceId, tuple[QueueEntry, ...]] = {}
+        for sequence in sequences_of(self._connection, judged):
+            checked = self._expert_answers(sequence, without)
+            fields = [
+                DrawnField(
+                    field,
+                    judged[field].history.final_since,
+                    checked=checked.get(field),
+                    earlier=MappingProxyType(earlier),
+                )
+                for field, earlier in self._drawn_before(sequence).items()
+                if field in judged
+            ]
+            found.update(drawn_entries(sequence, fields, now=None))
+        return found
 
     def draw_sequences_of(self, fields: Iterable[FieldOfASequenceId]) -> None:
         """Draw again the sequence of each field, since a field's change may start or end a draw.

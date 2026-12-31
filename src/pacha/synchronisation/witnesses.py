@@ -124,6 +124,17 @@ class CoordinatorRoles(Protocol):
             True when a grant of the coordinator role held at that instant.
         """
 
+    def was_coordinator(self, person: PersonId, by: dt.datetime) -> bool:
+        """Tell whether a person held the coordinator role at an instant or earlier.
+
+        Args:
+            person: The person.
+            by: The instant, in UTC.
+
+        Returns:
+            True when a grant had given her the role by then, whatever ended the grant since.
+        """
+
 
 class RoleRows(CoordinatorRoles):
     """Reads the coordinator role from the module's own rows of role grants (D-1057)."""
@@ -147,6 +158,18 @@ class RoleRows(CoordinatorRoles):
             True when a grant of the coordinator role held at that instant.
         """
         return Role.COORDINATOR in self._rows.roles_in_force(person, at)
+
+    def was_coordinator(self, person: PersonId, by: dt.datetime) -> bool:
+        """Tell whether a person held the coordinator role at an instant or earlier.
+
+        Args:
+            person: The person.
+            by: The instant, in UTC.
+
+        Returns:
+            True when a grant had given her the role by then, whatever ended the grant since.
+        """
+        return Role.COORDINATOR in self._rows.roles_given_by(person, by)
 
 
 class NotaryWatch(NotaryPort):

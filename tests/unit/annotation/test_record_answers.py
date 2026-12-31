@@ -92,6 +92,23 @@ def test_a_flag_without_words_takes_the_ready_doubt(scene: AnswerScene) -> None:
     assert scene.world.rows("SELECT text FROM message") == [(READY_DOUBT,)]
 
 
+def test_the_doubt_of_a_first_answer_names_the_field_whose_readers_may_read_it(
+    scene: AnswerScene,
+) -> None:
+    # The outbox files the doubt before any file holds the conversation that it starts (D-955).
+    scene.record(scene.answer(scene.flag("una sombra")))
+
+    written = [record for act in scene.world.outbox.appended for record in act]
+    (doubt,) = [record for record in written if record.type == "Message"]
+    conversation = doubt.body["field_of_a_sequence"]
+    fields = [
+        record.body["field"]
+        for record in written
+        if record.type == "Answer" and record.body["field_of_a_sequence"] == conversation
+    ]
+    assert [doubt.body["field"]] == fields == [str(scene.listed)]
+
+
 @pytest.mark.parametrize(
     "broken",
     ["two values on a field of one", "a doubt on a value", "another sequence", "a value missing"],

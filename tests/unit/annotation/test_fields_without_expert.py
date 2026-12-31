@@ -143,6 +143,7 @@ def _note(
         addressed_to=None,
         points_to=None,
         field_of_a_sequence=row,
+        field=scene.observation_field,
         flagged_answer=None,
         replies_to=None,
         escalation=None,

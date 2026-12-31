@@ -11,6 +11,7 @@ import functools
 import json
 import uuid
 from collections.abc import Iterator, Sequence
+from collections.abc import Set as AbstractSet
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -50,8 +51,9 @@ from pacha.shared_kernel.records import Record, Verdict, new_record_id
 from pacha.shared_kernel.values import ArrivalKey
 from tests.support.annotation import PartitionWorld
 from tests.support.annotation_records import copy_seeded_rows, replayed_digest
-from tests.support.bus import History, Waiting, arrival, stamp_at
+from tests.support.bus import History, Waiting, arrival, by_decision, stamp_at
 from tests.support.consensus import FoundedBatch, Voter
+from tests.support.coordinators import FakeCoordinators
 from tests.support.field_register import RegisterWorld
 from tests.support.fields import (
     COORDINATOR,
@@ -228,7 +230,8 @@ def test_an_annotators_own_take_of_a_review_batch_keeps_no_row_and_no_place(work
 
     taken = "SELECT COUNT(*) FROM assignment WHERE id = ?"
     assert work.world.rows(taken, str(forged.assignment)) == [(0,)]
-    assert work.verdicts(answers) == {(0, NotCountedReason.ASSIGNMENT_CLOSED.value)}
+    # Without a reason, no coordinator finds the answers in her list and counts them.
+    assert work.verdicts(answers) == {(0, None)}
     assert work.leads() == before
 
 
@@ -275,10 +278,18 @@ def test_a_holder_written_in_capitals_is_the_same_person(work: _Work) -> None:
     assert str(greta) not in work.holders()
 
 
-@pytest.mark.parametrize("lost", [False, True], ids=["still an expert", "an expert no more"])
+@pytest.mark.parametrize(
+    ("standing", "decided", "holds"),
+    [
+        ("still an expert", False, True),
+        ("an expert no more", False, False),
+        ("an expert no more", True, True),
+        ("never an expert", True, False),
+    ],
+)
 @pytest.mark.parametrize("closing_first", [False, True])
-def test_a_reassignment_to_herself_needs_the_role_at_the_arrival(
-    work: _Work, *, lost: bool, closing_first: bool
+def test_a_reassignment_to_herself_needs_the_role_at_the_arrival_or_before_a_decision(
+    work: _Work, *, standing: str, decided: bool, holds: bool, closing_first: bool
 ) -> None:
     irene = work.take(work.expert())
     greta = work.expert(Role.COORDINATOR, Role.EXPERT)
@@ -287,13 +298,15 @@ def test_a_reassignment_to_herself_needs_the_role_at_the_arrival(
         work.world.outbox.appended[-1],
         key=lambda each: (each.type == "Reassignment") != closing_first,
     )
-    if lost:
+    if standing == "an expert no more":
         removal = ArrivalKey(stamp_at(work.world.minutes), RecordId(uuid.UUID(int=1)))
         work.world.people.removals[greta, Role.EXPERT] = removal
+    elif standing == "never an expert":
+        work.world.people.give(greta, Role.COORDINATOR)
 
-    work.world.arrive(*act)
+    work.world.arrive(*(by_decision(each) if decided else each for each in act))
 
-    assert (str(greta) in work.holders()) != lost
+    assert (str(greta) in work.holders()) == holds
 
 
 @pytest.mark.parametrize(
@@ -793,17 +806,6 @@ def test_a_number_field_keeps_the_same_setting_on_the_computer_where_it_waited(
 # Case 7: an expert changes the design of a survey and nothing else (D-606).
 
 
-@dataclass(frozen=True)
-class _Coordinators:
-    """Tells that the people it names were coordinators at every arrival."""
-
-    people: frozenset[PersonId]
-
-    def held_by(self, person: PersonId, arrival: ArrivalKey) -> bool:
-        del arrival  # The tests of the people view cover the roles over time.
-        return person in self.people
-
-
 @dataclass
 class _Register:
     """One computer's file of the Field register, wired to the real bus.
@@ -824,15 +826,20 @@ class _Register:
 
     @classmethod
     @contextmanager
-    def open(cls, folder: Path, *coordinators: PersonId) -> Iterator[Self]:
-        """Open an empty file, for which the given people were coordinators at every arrival."""
+    def open(
+        cls, folder: Path, *coordinators: PersonId, former: AbstractSet[PersonId] = frozenset()
+    ) -> Iterator[Self]:
+        """Open an empty file, for which the given people were coordinators at every arrival.
+
+        The people in ``former`` lost the role before every arrival.
+        """
         folder.mkdir()
         with open_register_file(folder) as own:
             history, replays = History(), list[History]()
             history.at_replay = functools.partial(replays.append, history)
             waiting = Waiting(history)
             bus = RecordBus(history, waiting)
-            roles = _Coordinators(frozenset(coordinators))
+            roles = FakeCoordinators(set(coordinators), set(former))
             bus.subscribe(FieldRegisterSubscriber(own, roles).subscriber)
             yield cls(own, history, waiting, bus, replays)
 
@@ -857,7 +864,7 @@ def test_a_survey_that_waits_shows_whole_on_its_authors_computer(tmp_path: Path)
         waiting = author.outbox.waiting.made[0]
     (tmp_path / "other").mkdir()
     with open_register_file(tmp_path / "other") as own, own.transaction():
-        SurveyHandler(own, _Coordinators(frozenset())).handle(waiting, None)
+        SurveyHandler(own, FakeCoordinators()).handle(waiting, None)
 
         shown = connection_of(own.database).execute("SELECT id FROM survey").fetchall()
 
@@ -898,6 +905,20 @@ def test_an_experts_record_of_a_survey_changes_its_design_alone_on_every_compute
     assert "name" in columns
     names = (str(forged.identifier), str(created.identifier))
     assert kept == [[(*names, *(expected[each] for each in columns))]] * 2
+
+
+@pytest.mark.parametrize(("former", "name"), [({EXPERT}, "Renamed"), (set(), "Monitoring 2026")])
+def test_a_survey_that_a_decision_counts_changes_what_its_author_could_change_before(
+    tmp_path: Path, former: set[PersonId], name: str
+) -> None:
+    created, change, *_ = _survey_acts(tmp_path / "author")
+    with _Register.open(tmp_path / "computer", created.author, former=former) as computer:
+        computer.land(arrival(created, 1), arrival(by_decision(change), 2))
+        file = connection_of(computer.own.database)
+        rows = file.execute("SELECT name, sampling_design FROM survey").fetchall()
+
+    # The author was a coordinator or an expert, who changes the design alone (D-606).
+    assert rows == [(name, "opportunistic")]
 
 
 @pytest.mark.parametrize(

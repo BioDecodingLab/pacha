@@ -15,7 +15,8 @@ Every answer is a record, and the state of a field is never stored (D-235). An a
 when its record reaches the cloud store while her assignment is open and she holds the role that
 the assignment needs, so the answer's handler judges it once, at its arrival, from the rows that
 the earlier arrivals left (UC-02 E4.1, UC-10 E9, D-370). A replay in arrival order therefore
-rebuilds the same rows (C52 of D-1079, D-1091).
+rebuilds the same rows (C52 of D-1079, D-1091). When its take arrives later, the take judges the
+answer again (``late_answers.leave_out_of_take``).
 
 Each handler writes with ``INSERT OR IGNORE`` on the record's identifier, so a second handing
 leaves the same rows. Each handler first reads the keys it needs from the body; a body without
@@ -35,6 +36,7 @@ from pacha.annotation.consensus.corrections import holds_expert_role
 from pacha.annotation.consensus.experts import ExpertsInForce
 from pacha.annotation.domain import Answer, BehaviourSpan, Message, NotPublicMark
 from pacha.annotation.escalation_records import settle_escalation_of_answer
+from pacha.annotation.late_answers import count_if_decided, decision_may_count
 from pacha.annotation.ports import RolesOnArrival
 from pacha.annotation.restricted_answers import (
     reaction_judging_restrictions,
@@ -238,11 +240,11 @@ def _read[B: _Body](reading: type[B], record: Record) -> B | None:
 class _Judgement:
     """Whether an answer counts at its arrival, and the reason that its row keeps when it does not.
 
-    An answer that its author had no right to give at all keeps no reason, as one that the arrival
-    check refused, so it never joins the late acts that a coordinator may still count (CE-7). A
-    correction by an expert whose role or access had ended at its arrival keeps one, whatever the
-    arrival check said, since a coordinator may count it (UC-18 E6). A correction by a person who
-    had never been an expert by then keeps none, so nobody can count it (UC-10 E23).
+    An answer that its author had no right to give at all keeps no reason, so that no decision
+    counts it (CE-7, UC-10 E23). One that the arrival check refused keeps none either, because its
+    verdict carries no reason. A correction by an expert whose role or access had ended at its
+    arrival keeps one, whatever the arrival check said, since a coordinator may count it (UC-18
+    E6).
     """
 
     counts: bool
@@ -261,7 +263,7 @@ class AnswerHandler:
     was an active expert at its arrival and had not answered the field before (UC-18 E5, E6). A
     record that the arrival check refuses stays in the history, not counted (D-370). An answer in
     another person's name writes no row at all, so it neither counts nor locks the person whom it
-    names (UC-10 E23). The judgement happens once, at the first handing with an arrival, so a
+    names (UC-10 E23). This handler judges once, at the first handing with an arrival, so a
     later closing of the assignment or a later loss of the role changes no earlier verdict. A
     later version of an answer writes no row of the answer and only marks it, and only the
     answer's author may mark it: its time as estimated (UC-02 E12.2) or the moment she opened the
@@ -353,10 +355,21 @@ class AnswerHandler:
             "UPDATE observation SET arrived_at = ? WHERE id = ?",
             (to_column(arrival.stamp), answer),
         )
+        # No decision of a coordinator counts here an answer that the arrival check refused, and
+        # the reason does not tell such an answer from one that Annotation refuses (UC-10 E18).
         self._connection.execute(
-            "UPDATE answer SET counted = ?, not_counted_reason = ? WHERE id = ?",
-            (int(judgement.counts), to_column(judgement.reason), answer),
+            "UPDATE answer SET counted = ?, not_counted_reason = ?, refused_on_arrival = ?"
+            " WHERE id = ?",
+            (
+                int(judgement.counts),
+                to_column(judgement.reason),
+                int(record.verdict is Verdict.NOT_COUNTED),
+                answer,
+            ),
         )
+        # A coordinator's decision may have arrived before the answer that it counts, or with it
+        # (CE-7). An answer that she counted stays as she decided, whatever restricts its field.
+        count_if_decided(self._connection, record, arrival)
         # An answer on a field restricted from its author stops counting before anything else
         # acts on it (UC-02 E15).
         refuse_restricted_answers(self._connection, self._people, body.field_of_a_sequence)
@@ -377,9 +390,7 @@ class AnswerHandler:
         # A correction comes through no assignment, so its author's role decides instead of an
         # assignment's state. The role comes before the verdict, because a coordinator may count
         # the correction of an expert whose role or access ended first (I-19, UC-18 E6, D-370).
-        if self._experts is not None and not holds_expert_role(
-            self._experts, record.author, arrival
-        ):
+        if self._experts is not None and not holds_expert_role(self._experts, record, arrival):
             # A person who had never been an expert had no right to correct the field. Nobody may
             # ever count such an act, so the row keeps no reason (CE-7, UC-10 E23, D-1114).
             if not self._experts.was_expert_at_or_before(record.author, arrival):
@@ -683,20 +694,26 @@ class AnswerHandler:
             " WHERE a.id = ?",
             (to_column(body.assignment),),
         ).fetchone()
-        if row is None:
-            # A take that lost on arrival has no rows, so its answers count for no assignment.
-            return _Judgement(counts=False, reason=NotCountedReason.ASSIGNMENT_CLOSED)
-        holder, kind, state, batch_state = row
-        if str(record.author) != str(holder):
-            return _Judgement(counts=False)
         reason = None
-        # An escalation has no batch, so only its own state decides (UC-16 V13, UC-19 E5).
-        if state not in _ANSWER_COUNTS_IN or batch_state == BatchState.CANCELLED.value:
+        if row is None:
+            # A take that lost on arrival has no assignment, so its answers count for none.
             reason = NotCountedReason.ASSIGNMENT_CLOSED
-        elif self._answers_closed(body):
-            reason = NotCountedReason.GIVEN_AFTER_HER_ANSWERS_CLOSED
-        elif not self._roles.may_answer(record.author, AssignmentKind(str(kind)), arrival):
-            reason = NotCountedReason.ROLE_OR_ACCESS_ENDED
+        else:
+            holder, kind, state, batch_state = row
+            if str(record.author) != str(holder):
+                return _Judgement(counts=False)
+            # An escalation has no batch, so only its own state decides (UC-16 V13, UC-19 E5).
+            if state not in _ANSWER_COUNTS_IN or batch_state == BatchState.CANCELLED.value:
+                reason = NotCountedReason.ASSIGNMENT_CLOSED
+            elif self._answers_closed(body):
+                reason = NotCountedReason.GIVEN_AFTER_HER_ANSWERS_CLOSED
+            elif not self._roles.may_answer(record.author, AssignmentKind(str(kind)), arrival):
+                reason = NotCountedReason.ROLE_OR_ACCESS_ENDED
+        if reason is not None and not decision_may_count(
+            self._connection, self._roles, record.author, body.assignment, arrival
+        ):
+            # A reason would offer the answer to the coordinator, whatever its cause (CE-7).
+            return _Judgement(counts=False)
         return _Judgement(counts=reason is None, reason=reason)
 
 
@@ -814,8 +831,9 @@ class NotPublicMarkHandler:
 
     A mark that an answer set stays whatever the verdict of that answer (D-966). A lift is a later
     record of the same type that names the coordinator in ``lifted_by`` and supersedes the record
-    that set the mark. It counts when it arrives, from an author who was a coordinator then. The
-    arrival check refuses any other author's lift first, and this handler is a second guard.
+    that set the mark. It counts when it arrives, from an author who was a coordinator then, or who
+    had been one when a coordinator's decision counts it (CE-7). The arrival check refuses any
+    other author's lift first, and this handler is a second guard.
     Whichever record of the two arrives first writes the row, and the other changes nothing but
     what the first left, so every arrival order gives the same row (C52 of D-1079).
     """
@@ -856,7 +874,7 @@ class NotPublicMarkHandler:
             or record.verdict is Verdict.NOT_COUNTED
             or record.superseded_record is None
             or self._coordinators is None
-            or not self._coordinators.held_by(record.author, arrival)
+            or not self._coordinators.made(record, arrival)
         ):
             return
         # The first lift to arrive keeps its coordinator, and a lift that arrives before the record

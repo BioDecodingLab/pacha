@@ -33,20 +33,30 @@ allowed the act, ended before the act arrived (CE-7, UC-10 E9). No coordinator c
 refused for any other cause (UC-10 E18, E23). The check therefore looks for the other causes
 first. For example, an annotator who grants himself the coordinator role after his access ended
 held no role that allows the grant, so the grant stays among the acts that nobody can count.
+
+A late act that a coordinator counts changes the membership from the arrival of her decision on
+(``late_counts``). For example, a grant that she counts at 10:20 admits the acts of the person
+granted from 10:20 on, and an act of that person from 10:10 stays refused.
 """
 
 import datetime as dt
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Final, Protocol
 
 from pacha.shared_kernel.bus import Arrival
-from pacha.shared_kernel.enumerations import PersonStatus, RefusedActReason, Role
+from pacha.shared_kernel.enumerations import (
+    LateActsChoice,
+    PersonStatus,
+    RefusedActReason,
+    Role,
+)
 from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId, RecordId
 from pacha.shared_kernel.records import Record, Verdict
+from pacha.shared_kernel.values import ArrivalKey
 from pacha.synchronisation import records
 from pacha.synchronisation.answer_copies import ANSWER_COPY, AnswerCopyBody
 from pacha.synchronisation.domain import points_beyond_sign_up
@@ -132,10 +142,13 @@ class ArrivedAct:
     Attributes:
         arrival: The record and its arrival key.
         signed_by: The key that signed the record's file.
+        coordinator_may_count: Whether an earlier pass refused the act only because it arrived
+            too late, so that a decision may still count it (CE-7).
     """
 
     arrival: Arrival
     signed_by: ComputerKeyId
+    coordinator_may_count: bool = False
 
 
 class KeyHolders(Protocol):
@@ -343,7 +356,40 @@ class _WaitingVersion:
         return self.if_readers_change if changes_readers else self.if_readers_stay
 
 
-class Membership:
+class _LateActs:
+    """The late acts that no decision counted yet, and the acts that some decision counts (CE-7).
+
+    A decision may arrive before an act that it names, so the decided acts wait here for theirs.
+    """
+
+    def __init__(self) -> None:
+        self._acts: dict[RecordId, ArrivedAct] = {}
+        self._decided: set[RecordId] = set()
+
+    def arrive(self, act: ArrivedAct) -> ArrivedAct | None:
+        """Keep a late act, and give it back counted when an earlier decision names it."""
+        named = act.arrival.record.identifier
+        self._acts[named] = act
+        return self._take_counted(named, act.arrival.key.stamp) if named in self._decided else None
+
+    def decide(self, decision: Record, arrived_at: dt.datetime) -> list[ArrivedAct]:
+        """Give each late act that a decision counts, as an act that arrived with the decision."""
+        body = records.read_body(records.LateActsDecisionBody, decision)
+        if body.choice is not LateActsChoice.COUNT:
+            return []
+        self._decided.update(body.records)
+        counted = (self._take_counted(named, arrived_at) for named in body.records)
+        return [act for act in counted if act is not None]
+
+    def _take_counted(self, named: RecordId, since: dt.datetime) -> ArrivedAct | None:
+        # The act counts from this instant, so it leaves the acts that a decision may still count.
+        act = self._acts.pop(named, None)
+        if act is None:
+            return None
+        return replace(act, arrival=replace(act.arrival, key=ArrivalKey(since, named)))
+
+
+class Membership:  # pylint: disable=too-many-instance-attributes  # One part for each rule on acts.
     """Who belongs to the organisation, with which keys and roles, as the arrived records left it.
 
     Each counted membership record changes the membership from its own arrival on, never from the
@@ -369,6 +415,7 @@ class Membership:
         self._grants = _RoleGrants()
         self._versions = FieldVersions()
         self._waiting: dict[RecordId, list[_WaitingVersion]] = {}
+        self._late = _LateActs()
 
     def judge(
         self, act: ArrivedAct, founding: PersonId | None
@@ -416,7 +463,9 @@ class Membership:
         settled = deque([(act, refusal)])
         while settled:
             act, refusal = settled.popleft()
-            for known in self.fold(act, counts=refusal is None):
+            late = refusal is not None and refusal.coordinator_may_count
+            judged = replace(act, coordinator_may_count=late)
+            for known in self.fold(judged, counts=refusal is None):
                 for version in self._waiting.pop(known, ()):
                     changes = self._versions.changes_readers(version.act.arrival.record)
                     settled.append((version.act, version.refusal(changes_readers=changes)))
@@ -524,20 +573,29 @@ class Membership:
         """Fold a judged act into the membership.
 
         Args:
-            act: The act, with the key that signed its file; a type outside
-                ``MembershipCheck.types`` changes nothing.
-            counts: Whether the act counts. A refused act changes no membership, and a refused
-                version of a field leaves no readers.
+            act: The act, with the key that signed its file and whether a coordinator may count
+                it; a type outside ``MembershipCheck.types`` changes nothing.
+            counts: Whether the act counts. A refused act changes no membership until a decision
+                counts it, and a refused version of a field leaves no readers.
 
         Returns:
             The versions of a field whose readers are known from now on.
         """
         record = act.arrival.record
+        known: list[RecordId] = []
+        counted_late: list[ArrivedAct] = []
         if record.type == OBSERVATION_FIELD:
-            return self._versions.count(record) if counts else self._versions.refuse(record)
-        if counts:
+            known += self._versions.count(record) if counts else self._versions.refuse(record)
+        elif counts and record.type == records.LATE_ACTS_DECISION:
+            counted_late += self._late.decide(record, act.arrival.key.stamp)
+        elif counts:
             self._take(act)
-        return ()
+        if not counts and act.coordinator_may_count:
+            decided = self._late.arrive(act)
+            counted_late += [decided] if decided is not None else []
+        for late in counted_late:
+            known += self.fold(late, counts=True)
+        return known
 
     def _take(self, act: ArrivedAct) -> None:
         folds: Mapping[str, Callable[[ArrivedAct], None]] = {
@@ -598,7 +656,11 @@ _BODIES: Final[Mapping[str, type[FrozenModel]]] = MappingProxyType(
 # membership, but its body must prove the line that it carries: the bus hands the carried answer
 # on, and no later check looks at it (UC-10 E13, D-1092).
 _CHECKED_BODIES: Final[Mapping[str, type[FrozenModel]]] = MappingProxyType(
-    {**_BODIES, ANSWER_COPY: AnswerCopyBody}
+    {
+        **_BODIES,
+        ANSWER_COPY: AnswerCopyBody,
+        records.LATE_ACTS_DECISION: records.LateActsDecisionBody,
+    }
 )
 
 
@@ -607,8 +669,12 @@ class MembershipCheck(ActCheck):
 
     @property
     def types(self) -> frozenset[str]:
-        """The membership types that the check folds, and the versions of the observation fields."""
-        return frozenset({*_BODIES, OBSERVATION_FIELD})
+        """The types that the check folds.
+
+        They are the membership types, the versions of the observation fields, which show who may
+        read each field, and the decisions that count late acts of these types.
+        """
+        return frozenset({*_BODIES, OBSERVATION_FIELD, records.LATE_ACTS_DECISION})
 
     def judge(
         self,

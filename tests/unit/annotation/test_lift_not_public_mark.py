@@ -26,6 +26,7 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import Verdict, new_record_id
 from tests.support.annotation import PartitionWorld
+from tests.support.bus import by_decision
 from tests.support.coordinators import FakeCoordinators
 from tests.support.marks import MarkScene, brought_photo_mark, proposal_mark
 from tests.support.review_answers import ReviewScene
@@ -355,6 +356,24 @@ def test_the_lifted_row_names_the_author_of_the_record_whatever_the_body_says(
     marked.world.arrive(lift.model_copy(update={"body": {**lift.body, "lifted_by": str(other)}}))
 
     assert marked.mark_rows()[str(marked.marks[0].identifier)] == (1, str(marked.coordinator))
+
+
+def test_a_lift_that_a_decision_counts_needs_an_author_who_was_a_coordinator(
+    marked: MarkScene,
+) -> None:
+    """A former coordinator's late lift counts by the decision, and an expert's never (CE-7)."""
+    (lift,) = marked.lift(land=False)
+    mark = str(marked.marks[0].identifier)
+    marked.coordinators.coordinators.clear()
+
+    marked.world.arrive(by_decision(lift))
+    by_an_expert = marked.mark_rows()[mark]
+    marked.coordinators.former.add(marked.coordinator)
+    again = lift.model_copy(update={"identifier": new_record_id(lift.time)})
+    marked.world.arrive(by_decision(again))
+
+    assert by_an_expert == (0, None)
+    assert marked.mark_rows()[mark] == (1, str(marked.coordinator))
 
 
 def test_a_lift_counts_for_nothing_where_no_reader_of_the_coordinators_is_wired(

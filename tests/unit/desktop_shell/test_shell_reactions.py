@@ -3,7 +3,7 @@
 A reaction handles a record that arrived and counts, tells the people that the row names, and
 lists nothing for a record that waits, a record that fails the check, a body that lacks the keys
 the reaction reads, or a record of a command for which the design gives the shell no row (D-370,
-D-1059; the use cases cited by each test).
+D-1059; the use cases cited by each test). A take that fails the check is the one exception.
 """
 
 import uuid
@@ -238,10 +238,12 @@ _REOPENING = (
     "BoundingBox",
     "ConsensusRule",
     "FieldOfASequence",
+    "LateActsDecision",
     "RemovalRecord",
     "Track",
 )
 
+# A take has no case here, because it may tell others although it does not count (CE-7).
 _CASES: dict[str, Callable[[], Case]] = {
     **{kind: partial(_reopening_case, kind) for kind in _REOPENING},
     "Cancellation": _cancellation_case,
@@ -802,7 +804,9 @@ def test_a_time_limit_tells_the_holder_and_the_escalating_expert_of_each_field(
     }
 
 
-def test_a_time_limit_of_a_review_batch_names_the_assignment_to_its_holder(tmp_path: Path) -> None:
+def test_a_time_limit_of_a_review_batch_tells_its_holder_and_the_coordinators(
+    tmp_path: Path,
+) -> None:
     hand_back = act("HandBack", COORDINATOR_ONE, reason=_TIME_RAN_OUT)
     closed = ClosedAssignment(ESCALATION, SPECIALIST)
 
@@ -810,11 +814,12 @@ def test_a_time_limit_of_a_review_batch_names_the_assignment_to_its_holder(tmp_p
 
     assert told == {
         _to(
-            SPECIALIST,
+            person,
             NoticeKind.TIME_LIMIT_PASSED,
             text=_TIME_RAN_OUT,
             assignment=str(ESCALATION),
         )
+        for person in (SPECIALIST, COORDINATOR_ONE, COORDINATOR_TWO)
     }
 
 
@@ -880,7 +885,7 @@ def test_a_role_that_is_given_tells_nobody(tmp_path: Path) -> None:
     assert _listed(tmp_path, (_role_record(removed=False), FakeAudience())) == set()
 
 
-@pytest.mark.parametrize("record_type", _REOPENING)
+@pytest.mark.parametrize("record_type", [*_REOPENING, "BatchAssignment"])
 def test_a_record_that_reopens_a_field_tells_its_authors_and_counts_it_for_each_coordinator(
     tmp_path: Path, record_type: str
 ) -> None:
@@ -892,6 +897,23 @@ def test_a_record_that_reopens_a_field_tells_its_authors_and_counts_it_for_each_
         _to(COORDINATOR_ONE, NoticeKind.FIELD_REOPENED, text="1"),
         _to(COORDINATOR_TWO, NoticeKind.FIELD_REOPENED, text="1"),
     }
+
+
+def test_a_refused_take_that_took_a_field_out_of_final_tells_its_people_and_its_author(
+    tmp_path: Path,
+) -> None:
+    # A take gives the answers that came before it their votes, even when it does not count (CE-7).
+    take, audience = _reopening_case("BatchAssignment")
+    with shell_in(tmp_path) as shell:
+        _arrive(shell, audience, take, verdict=Verdict.NOT_COUNTED)
+
+        assert _told(shell) == {
+            _to(EXPERT, NoticeKind.RECORD_NOT_COUNTED, text=_REASON),
+            _to(ANNOTATOR, NoticeKind.FIELD_REOPENED, field=str(FIELD_ONE)),
+            _to(EXPERT, NoticeKind.FIELD_REOPENED, field=str(FIELD_ONE)),
+            _to(COORDINATOR_ONE, NoticeKind.FIELD_REOPENED, text="1"),
+            _to(COORDINATOR_TWO, NoticeKind.FIELD_REOPENED, text="1"),
+        }
 
 
 def test_one_record_that_completes_two_escalations_of_a_person_lists_two_notices(
@@ -915,7 +937,16 @@ def test_one_record_that_completes_two_escalations_of_a_person_lists_two_notices
 @pytest.mark.parametrize(
     "record_type",
     sorted(
-        {*_SETTLE_ONLY, *_REOPENING, "Calibration", "Discard", "GiveBack", "Merge", "Reassignment"}
+        {
+            *_SETTLE_ONLY,
+            *_REOPENING,
+            "BatchAssignment",
+            "Calibration",
+            "Discard",
+            "GiveBack",
+            "Merge",
+            "Reassignment",
+        }
     ),
 )
 def test_each_record_that_can_end_a_wait_tells_of_the_settled_escalation(

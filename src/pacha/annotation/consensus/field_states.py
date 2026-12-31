@@ -38,6 +38,7 @@ from typing import Any, Final
 
 from pacha.annotation.batch_recount import CompleteSequences
 from pacha.annotation.consensus.calibrated import (
+    LAST_RECORD,
     Calibrations,
     ProposedCalibration,
     VersionArrival,
@@ -141,10 +142,12 @@ _VERSIONS: Final = (
     + ", ".join(RULE_PARAMETERS)
     + " FROM consensus_rule WHERE organisation = ?"
 )
-# Only an answer that arrived takes part in the vote (D-370, D-235).
+# Only an answer that arrived takes part in the vote (D-370, D-235). A late answer votes from the
+# arrival of the decision that counted it, so no field became Final by it before then (CE-7).
 _ARRIVED_ANSWERS: Final = (
     "SELECT o.id,"  # nosec B608  # The joined parts are module constants.
-    " a.classified_by, o.arrived_at, a.author_role, a.answer_kind, a.flagged,"
+    " a.classified_by, COALESCE(a.counted_later_at, o.arrived_at),"
+    " a.author_role, a.answer_kind, a.flagged,"
     " o.number_value, o.classification_timestamp, o.named_individual FROM observation o"
     " JOIN answer a ON a.id = o.id"
     " WHERE o.field_of_a_sequence = ? AND o.arrived_at IS NOT NULL"
@@ -1505,9 +1508,8 @@ class RoleAtArrival:
     An answer made through a review or an escalation assignment locks at once, at the first
     handing on the author's computer, since she sees the earlier answers when she saves it
     (D-737). At its arrival the answer keeps a role, once, so a later grant or removal of a role
-    changes none of its weight. A review answer keeps the role of its assignment's kind, and an
-    escalated answer the role of its holder's grant (D-270, D-371). The step runs before the judge
-    derives the field's state, so the query of the touched field only reads.
+    changes none of its weight (``AnswerRoles``). The step runs before the judge derives the field's
+    state, so the query of the touched field only reads.
     """
 
     def __init__(
@@ -1523,7 +1525,7 @@ class RoleAtArrival:
         """
         self._inner = inner
         self._connection = own.connection
-        self._experts = experts
+        self._roles = AnswerRoles(own.connection, experts)
 
     @classmethod
     def over(
@@ -1552,7 +1554,8 @@ class RoleAtArrival:
         # and gives the escalated answers already handled their role (C52 of D-1079).
         return (
             f"{reaction_name(self._inner)} with {kind.__module__}.{kind.__qualname__},"
-            " an escalated answer in the role of its holder's grant"
+            " an escalated answer in the role of its holder's grant,"
+            " or at its issue once a decision counts it"
         )
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
@@ -1566,28 +1569,148 @@ class RoleAtArrival:
         # The lock needs no arrival: a waiting answer already shows its author the earlier ones,
         # and its file may wait a day in the outbox (QA-2, D-737).
         lock_work_answer(self._connection, ObservationId(record.identifier))
+        if arrival is not None:
+            self._roles.keep(RecordId(record.identifier), arrival)
+
+
+type AnswersOfAct = Callable[[sqlite3.Connection, RecordId], Iterable[RecordId]]
+"""Names the answers whose role one record may give, after its handler ran."""
+
+
+class RoleOfLateAnswers:
+    """Hands a record to its handler, then keeps the role of each late answer that it reaches.
+
+    Annotation may have kept an answer without a role, and two records give it one (CE-7):
+
+    - The decision that counts the answer. The role of the author's escalation had ended when the
+      answer arrived, or the take of her batch did not count.
+    - The take, when a decision counted the answer before the take arrived.
+    """
+
+    def __init__(
+        self,
+        inner: RecordHandler,
+        own: OwnFile,
+        answers: AnswersOfAct,
+        experts: ExpertsInForce | None = None,
+    ) -> None:
+        """Keep the record's handler, the module's file and the two readers.
+
+        Args:
+            inner: The handler that derives the record's own rows.
+            own: The module's own file.
+            answers: Names the answers whose role the record may give.
+            experts: Reads the experts and specialists of an arrival, or None.
+        """
+        self._inner = inner
+        self._connection = own.connection
+        self._answers = answers
+        self._roles = AnswerRoles(own.connection, experts)
+
+    @property
+    def reaction(self) -> str:
+        """The name of the reaction, which names the handler, this step and the answers it reads."""
+        # A change of how a decision counts an answer renames its handler, so every file replays
+        # once and counts the answers by the new rule (C52 of D-1079).
+        kind = type(self)
+        return (
+            f"{reaction_name(self._inner)} with {kind.__module__}.{kind.__qualname__}"
+            f" over {self._answers.__name__}"
+        )
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """Derive the record's rows, then keep the role of each answer that it reaches.
+
+        Args:
+            record: The record: a decision on late acts, or a take.
+            arrival: The record's arrival key, or None while the record waits.
+        """
+        self._inner.handle(record, arrival)
         if arrival is None:
             return
-        answer = str(record.identifier)
+        for answer in self._answers(self._connection, record.identifier):
+            self._roles.keep(answer, arrival)
+
+
+class AnswerRoles:
+    """Gives each answer that arrived the role in which it votes, once and for good (D-914).
+
+    A review answer keeps the role of its assignment's kind, and an escalated answer the role of
+    its holder's grant (D-270, D-371). A take that did not count has no assignment, so an answer
+    that a coordinator counts there takes the role of the take's work (CE-7).
+    """
+
+    def __init__(self, connection: sqlite3.Connection, experts: ExpertsInForce | None) -> None:
+        """Keep the connection to the module's file and the reader of the experts.
+
+        Args:
+            connection: The connection to Annotation's own file.
+            experts: Reads the experts and specialists of an arrival, or None where no reader is
+                wired, so an escalated answer keeps no role.
+        """
+        self._connection = connection
+        self._experts = experts
+
+    def keep(self, answer: RecordId, arrival: ArrivalKey) -> None:
+        """Keep the role of an answer that has none yet.
+
+        Only the holder's answer takes the role of an assignment (UC-10 E23). A late answer that a
+        coordinator's decision counted votes in the role for which the escalation chose its author,
+        although her grant ended before the answer arrived (CE-7). One whose take did not count
+        votes in the role of the take's work, if the person of the take had held such a role. Any
+        other answer without a grant at its arrival keeps no role (UC-36 V2).
+
+        Args:
+            answer: The answer.
+            arrival: The arrival from which the answer counts: its own, or that of the decision.
+        """
         found = self._connection.execute(
-            "SELECT a.assignment, m.kind, m.holder FROM answer a"
-            " LEFT JOIN assignment m ON m.id = a.assignment WHERE a.id = ?",
-            (answer,),
+            "SELECT a.assignment, m.kind, m.holder, m.issued_at, a.counted_later_at FROM answer a"
+            " LEFT JOIN assignment m ON m.id = a.assignment AND m.holder = a.classified_by"
+            " WHERE a.id = ? AND a.author_role IS NULL",
+            (str(answer),),
         ).fetchone()
-        role = None
-        if found is not None and found[0] is None:
+        if found is None:
+            # The answer has its role already.
+            return
+        assignment, work, held_by, issued_at, counted_later_at = found
+        if assignment is None:
             # Only an expert corrects, so a correction carries her role (I-19, D-914).
-            role = Role.EXPERT
-        elif found is not None and found[1] is not None:
-            kind = AssignmentKind(str(found[1]))
-            role = ROLE_OF_WORK.get(kind)
-            if kind is AssignmentKind.ESCALATION:
-                role = self._granted_role(PersonId(uuid.UUID(str(found[2]))), arrival)
+            self._write_role(answer, Role.EXPERT)
+            return
+        if work is None:
+            self._keep_from_uncounted_take(answer)
+            return
+        kind = AssignmentKind(str(work))
+        role = ROLE_OF_WORK.get(kind)
+        if kind is AssignmentKind.ESCALATION:
+            holder = PersonId(uuid.UUID(str(held_by)))
+            role = self._granted_role(holder, arrival)
+            if role is None and counted_later_at is not None:
+                issued = ArrivalKey(dt.datetime.fromisoformat(str(issued_at)), LAST_RECORD)
+                role = self._granted_role(holder, issued)
         if role is not None:
-            self._connection.execute(
-                "UPDATE answer SET author_role = ? WHERE id = ? AND author_role IS NULL",
-                (role.value, answer),
-            )
+            self._write_role(answer, role)
+
+    def _keep_from_uncounted_take(self, answer: RecordId) -> None:
+        # The answer has its role already, another person holds its assignment, or its take did not
+        # count and left none. Only the person of the take, who had held a role for its work, votes
+        # in the role of that work, so a former annotator's answer never weighs as an expert's
+        # (UC-10 E23). The test of ``qualified`` is a second guard: ``late_answers`` keeps the
+        # answers of a person without such a role from counting at all.
+        taken = self._connection.execute(
+            "SELECT t.kind FROM answer a JOIN arrived_take t"
+            " ON t.id = a.assignment AND t.holder = a.classified_by"
+            " WHERE a.id = ? AND a.author_role IS NULL AND a.counted = 1 AND t.qualified = 1",
+            (str(answer),),
+        ).fetchone()
+        if taken is not None:
+            self._write_role(answer, ROLE_OF_WORK[AssignmentKind(str(taken[0]))])
+
+    def _write_role(self, answer: RecordId, role: Role) -> None:
+        self._connection.execute(
+            "UPDATE answer SET author_role = ? WHERE id = ?", (role.value, str(answer))
+        )
 
     def _granted_role(self, holder: PersonId, arrival: ArrivalKey) -> Role | None:
         # Her grant when the answer arrived fixes its weight, and a later grant or removal changes

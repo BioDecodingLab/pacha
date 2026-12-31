@@ -15,6 +15,7 @@ import uuid
 from pacha.annotation.field_records import FieldRows
 from pacha.annotation.ports import RolesOnArrival
 from pacha.annotation.proposal_states import organisation_of, rejection_counts, show_state
+from pacha.shared_kernel.author_roles import author_held_one_of
 from pacha.shared_kernel.enumerations import Role, TaxonRank
 from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.identifiers import ThreatCategoryProposalId
@@ -133,12 +134,12 @@ class ThreatCategoryProposalHandler:
     def _by_coordinator(
         self, record: Record, arrival: ArrivalKey, proposal: ThreatCategoryProposalId
     ) -> bool:
-        # Only a coordinator of the proposal's organisation may reject one (UC-37 P1), and her role
-        # counts as the people view held it at the arrival (D-1038, D-1091). The arrival check
-        # refuses an expert's rejection first, and this test is a second guard.
+        # Only a coordinator of the proposal's organisation may reject one (UC-37 P1), as the
+        # people view tells for the arrival from which the rejection counts (D-1038, D-1091). The
+        # arrival check refuses an expert's rejection first, and this test is a second guard.
         if self._people is None:
             return False
         organisation = organisation_of(self._connection, proposal)
-        return organisation is not None and record.author in self._people.with_role_on_arrival(
-            organisation, Role.COORDINATOR, arrival
+        return organisation is not None and author_held_one_of(
+            record, {Role.COORDINATOR}, arrival, organisation=organisation, people=self._people
         )

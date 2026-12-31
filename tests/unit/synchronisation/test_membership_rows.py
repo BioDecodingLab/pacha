@@ -326,6 +326,38 @@ def test_a_grant_holds_from_its_first_instant_to_its_last_both_included(
     assert (Role.EXPERT in roles) is held
 
 
+@pytest.mark.parametrize(
+    ("removed", "by", "given"),
+    [
+        (None, START + 2 * ONE_DAY, True),
+        (START + ONE_DAY, START + 2 * ONE_DAY, True),
+        (None, START - ONE_DAY, False),
+        (START - ONE_DAY, START + 2 * ONE_DAY, False),
+    ],
+    ids=["after its end", "after its removal", "before its start", "removed before its start"],
+)
+def test_a_grant_that_ended_had_given_its_role_unless_it_never_began(
+    tmp_path: Path, removed: dt.datetime | None, by: dt.datetime, *, given: bool
+) -> None:
+    body = records.RoleGrantBody(
+        person=PersonId(uuid.uuid4()),
+        role=Role.EXPERT,
+        valid_from=START,
+        valid_to=START + ONE_DAY,
+    )
+    grant = new_record_id(START)
+    with open_own_file(tmp_path) as own, own.transaction() as connection:
+        rows = MembershipRows(connection)
+        rows.put_role_grant(grant, body)
+        if removed is not None:
+            removal = body.model_copy(update={"removed_at": removed})
+            rows.put_role_grant(new_record_id(START), removal, grant)
+
+        roles = rows.roles_given_by(body.person, by)
+
+    assert (Role.EXPERT in roles) is given
+
+
 def test_a_grant_with_no_end_holds_for_ever(tmp_path: Path) -> None:
     person = PersonId(uuid.uuid4())
     with open_own_file(tmp_path) as own:
