@@ -121,23 +121,52 @@ class FoundedCore:
     founder: str
 
     def log(self) -> list[LoggedExchange]:
-        """Read the exchange log, the oldest exchange first."""
+        """Read the exchange log now, also once the core has closed, the oldest exchange first.
+
+        The row of an exchange that still runs counts no sent file yet. A test that needs the row
+        of an act's own exchange therefore ticks or asks the core first, since both wait for the
+        end of that exchange.
+        """
         query = "SELECT trigger, started_at, sent_files FROM exchange_log ORDER BY rowid"
-        rows = self.rows(Module.SYNCHRONISATION, query)
+        rows = _rows(own_file_path(self.data, Module.SYNCHRONISATION), query)
         return [
             LoggedExchange(row[0], dt.datetime.fromisoformat(row[1]), int(row[2])) for row in rows
         ]
 
     def rows(self, module: Module, query: str) -> list[tuple[str, ...]]:
-        """Read rows of a module's file, each value as text."""
+        """Read rows of a module's file once no exchange runs, each value as text.
+
+        An act that needs the store is answered in the middle of its exchange. The exchange then
+        hands each module once more the records that still wait for their stamps, each in a
+        transaction of its own (C52 of D-1079). A camera whose comment changed therefore stands
+        for some milliseconds in the file as it was created. No call of the window sees that,
+        since each one waits for the exchange on the core's thread. The read waits there too,
+        behind a query, which starts no exchange. An export reads the files from a thread of its
+        own, so it can still meet the earlier state.
+
+        Args:
+            module: The module.
+            query: What to read from the module's file.
+
+        Returns:
+            The rows.
+        """
+        listed = self.call("/desktop_shell/list_background_tasks", member=self.founder)
+        assert listed.status_code == 200, listed.text
         return _rows(own_file_path(self.data, module), query)
 
     def waiting(self) -> int:
-        """Count the records that wait in the outbox."""
+        """Count the records that wait in the outbox now, also in the middle of an exchange.
+
+        A test proves with the count that an act left the outbox before its answer.
+        """
         return int(_rows(self.data / OUTBOX_FILE, "SELECT COUNT(*) FROM outbox_records")[0][0])
 
     def undecided(self) -> int:
-        """Count the records of the acts that the store has neither confirmed nor missed."""
+        """Count now the records of the acts that the store has neither confirmed nor missed.
+
+        A test also counts them on the core's own thread, where a query would wait for itself.
+        """
         rows = _rows(self.data / OUTBOX_FILE, "SELECT COUNT(*) FROM outbox_store_acts")
         return int(rows[0][0])
 
