@@ -185,9 +185,9 @@ class _LocalApi(ProviderApi):
 
 
 @pytest.fixture
-def storage() -> Iterator[_StorageServer]:
+def storage(rclone_control: RcloneControl) -> Iterator[_StorageServer]:
     """Serve a storage, whose page only this test may open meanwhile."""
-    with alone_at_rclone_page(), _served() as served:
+    with alone_at_rclone_page(rclone_control), _served() as served:
         yield served
 
 

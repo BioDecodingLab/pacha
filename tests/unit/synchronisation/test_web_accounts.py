@@ -33,6 +33,7 @@ from tests.support.web_sign_in import (
     DECLINED,
     PAGE,
     RENEWED_TOKEN,
+    STOPPED,
     TOKEN,
     WEB_CLIENT,
     SignInRclone,
@@ -192,7 +193,7 @@ def test_a_sign_in_to_a_storage_that_does_not_answer_opens_no_page(
 @pytest.mark.parametrize("storage", _WEB)
 @pytest.mark.parametrize(
     "words",
-    [DECLINED, "config failed to refresh token: oauth authentication was cancelled"],
+    [DECLINED, STOPPED],
     ids=["declined", "stopped as PACHA quits"],
 )
 def test_a_refused_sign_in_leaves_the_account_s_earlier_remote_as_it_was(

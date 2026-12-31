@@ -28,6 +28,7 @@ from pacha.shared_kernel.enumerations import StorageKind
 from pacha.synchronisation.adapters import web_accounts
 from pacha.synchronisation.adapters.browser import LINUX_OPENER
 from pacha.synchronisation.adapters.clock import TimeSources
+from pacha.synchronisation.adapters.rclone import RcloneDaemon
 from pacha.synchronisation.adapters.web_storages import WEB_STORAGES
 from tests.support.network_drive import FakeNetworkDrives
 from tests.support.outside import STOP_SECONDS, ServedCore, served_core
@@ -149,7 +150,12 @@ def core(data: Path, storage: _Storage, monkeypatch: pytest.MonkeyPatch) -> Iter
     outside = OutsideServices(
         rclone=Path(rclone), notaries=(), time=TimeSources(()), drives=FakeNetworkDrives()
     )
-    with alone_at_rclone_page(), served_core(_LAUNCH, data, outside) as served:
+    # The core starts only after the turn began, so the turn tries the page with another rclone.
+    with (
+        RcloneDaemon(Path(rclone), data.with_name("trial.conf")) as trial_rclone,
+        alone_at_rclone_page(trial_rclone),
+        served_core(_LAUNCH, data, outside) as served,
+    ):
         yield served
 
 
