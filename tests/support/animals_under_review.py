@@ -72,7 +72,12 @@ class AnimalsUnderReview:  # pylint: disable=too-many-public-methods  # One for 
     @classmethod
     @contextmanager
     def open(
-        cls, folder: Path, *, experts: FakeExperts | None = None, apart: bool = False
+        cls,
+        folder: Path,
+        *,
+        experts: FakeExperts | None = None,
+        apart: bool = False,
+        counts_places: bool = False,
     ) -> Iterator[Self]:
         """Found the scene in a folder, and close its files at the end of the with block.
 
@@ -80,11 +85,14 @@ class AnimalsUnderReview:  # pylint: disable=too-many-public-methods  # One for 
             folder: A folder of the test's own.
             experts: The grants that the people view gives, or None to waive no expert.
             apart: Whether the second animal is on a sequence of its own.
+            counts_places: Whether the consensus rule limits the people of each batch from the
+                start, also when a take arrives. A scene with more annotators than places counts
+                them later, with ``count_places``.
 
         Yields:
             The scene, whose three people hold the annotation batch and answered nothing.
         """
-        with PartitionWorld.open(folder, experts=experts) as world:
+        with PartitionWorld.open(folder, experts=experts, counts_places=counts_places) as world:
             batch = FoundedBatch.found(world, sequences=2 if apart else 1)
             give_facts(world, batch.offer.sequences)
             first, second = batch.with_the_next_sequence() if apart else batch.with_more_animals(1)

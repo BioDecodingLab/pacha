@@ -2,7 +2,9 @@
 
 A closing counts only while its assignment is Issued or Being worked and its batch, if it has one,
 is not cancelled. The first closing to arrive therefore wins on every computer, and a later one
-stays in the history, not counted (UC-05 E2.1; D-370). The rule serves every closing of one
+stays in the history, not counted (UC-05 E2.1; D-370). An end that the holder gave her batch
+closes nothing before its record arrives, although her own computer shows her assignment Complete
+at once (``pacha.annotation.arrived_state``). The rule serves every closing of one
 assignment: the hand-back, the coordinator's cancellation of one assignment and her reassignment of
 it (UC-07 V1). It serves an escalation too, which has no batch (UC-19 E5.1, E10.1). The cancellation
 of a whole batch keeps its own handler, which must close the assignments of a batch that its own act
@@ -43,6 +45,7 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, JsonValue, ValidationError
 
+from pacha.annotation.arrived_state import ARRIVED_STATE
 from pacha.annotation.batch_records import CancellationHandler, DiscardHandler
 from pacha.annotation.domain import WORKING_STATES, HandBack, Reassignment
 from pacha.annotation.emptied import EmptiedAssignments
@@ -74,7 +77,8 @@ REASSIGNED_KEY: Final = "reassigned"
 # A batch assignment reads its batch, and one whose batch the file lacks is left out. An escalation
 # has no batch (D-174).
 _ASSIGNMENT: Final = (
-    "SELECT a.state, b.state, a.holder, a.issued_at, a.time_limit FROM assignment a"
+    f"SELECT {ARRIVED_STATE}, b.state,"  # noqa: S608  # nosec B608  # Fixed text, no value.
+    " a.holder, a.issued_at, a.time_limit FROM assignment a"
     " LEFT JOIN batch_assignment t ON t.id = a.id LEFT JOIN batch b ON b.id = t.batch"
     " WHERE a.id = ? AND (b.id IS NOT NULL OR a.kind = ?)"
 )
@@ -87,7 +91,8 @@ def closing_counts(assignment: AssignmentState, batch: BatchState | None) -> boo
     arrived at 10:01, finds the assignment Cancelled and does not count (UC-05 E2).
 
     Args:
-        assignment: The assignment's state when the closing arrives.
+        assignment: The assignment's state when the closing arrives, by the records that arrived
+            before it.
         batch: The state of the assignment's batch when the closing arrives; None for an
             escalation, which has no batch.
 
@@ -122,7 +127,7 @@ class _Closable:
     """An assignment as the handler reads it from the module's file when a closing arrives.
 
     Attributes:
-        state: The assignment's state.
+        state: The assignment's state by the records that arrived.
         batch_state: The state of the assignment's batch, or None for an escalation.
         holder: The person who holds the assignment.
         issued_at: The trusted time of its issue.
@@ -184,8 +189,8 @@ class _Closable:
 
 
 def _still_works(connection: sqlite3.Connection, assignment: AssignmentId) -> bool:
-    # The closing rule over the file's rows: the assignment exists, is Issued or Being worked, and
-    # its batch, if it has one, is not cancelled (UC-05 E2.1).
+    # The closing rule over the file's rows: the assignment exists, is Issued or Being worked by
+    # the records that arrived, and its batch, if it has one, is not cancelled (UC-05 E2.1).
     closable = _Closable.read(connection, assignment)
     return closable is not None and closing_counts(closable.state, closable.batch_state)
 
