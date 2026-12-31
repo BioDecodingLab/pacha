@@ -18,7 +18,6 @@ from pacha.media.adapters import MEDIA_STORE_FOLDER
 from pacha.shared_kernel.dtos import CardVisit, MediaSummary
 from pacha.shared_kernel.enumerations import (
     DeploymentState,
-    EndCause,
     FileState,
     MediaFileStatus,
     MediaKind,
@@ -27,22 +26,17 @@ from pacha.shared_kernel.enumerations import (
 from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import (
-    CameraId,
     CardId,
     DeploymentId,
     MediaId,
-    OrganisationId,
     PersonId,
     SequenceId,
-    StationId,
     VisitId,
 )
 from pacha.shared_kernel.values import Interval
 from pacha.shared_kernel.views import (
-    BatchView,
     CardView,
     DeploymentView,
-    MediaView,
     OrganisationView,
     PeopleView,
     Visit,
@@ -51,89 +45,24 @@ from pacha.shared_kernel.views import (
 from tests.support.clock import FakeClock
 from tests.support.media_world import deployment_view
 from tests.support.module_files import ModuleFiles
-
-ORGANISATION: Final = OrganisationId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f600001"))
-CAMERA: Final = CameraId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f600002"))
-STATION: Final = StationId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f600003"))
-DEPLOYMENT: Final = DeploymentId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f600004"))
-OTHER_DEPLOYMENT: Final = DeploymentId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f600005"))
-# The visits' identifiers sort as retrieval, placement, revision: neither the order of their
-# moments nor its reverse, so a read that orders by identifier alone fails the time-order test.
-RETRIEVAL: Final = VisitId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f600006"))
-PLACEMENT: Final = VisitId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f600007"))
-REVISION: Final = VisitId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f600008"))
-CARD: Final = CardId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f600009"))
-# An invented camera at an invented station, placed at UTC-5 for six weeks.
-PLACED: Final = dt.datetime(2029, 3, 1, 15, 0, tzinfo=dt.UTC)
-REVISED: Final = dt.datetime(2029, 3, 20, 16, 30, tzinfo=dt.UTC)
-RETRIEVED: Final = dt.datetime(2029, 4, 12, 14, 45, tzinfo=dt.UTC)
-UTC_MINUS_5: Final = dt.timedelta(hours=-5)
-# At the revision, the team found the clock 7 minutes fast and read it before correcting it.
-CAMERA_TIME_BEFORE: Final = dt.datetime(2029, 3, 20, 16, 37, tzinfo=dt.UTC)
-OFFSET_ON_ARRIVAL: Final = dt.timedelta(minutes=7)
-
-
-def _deployment_row(**changes: object) -> dict[str, object]:
-    row: dict[str, object] = {
-        "id": str(DEPLOYMENT),
-        "code": "ST07-CAM205",
-        "period": Interval(PLACED, RETRIEVED),
-        "utc_offset": UTC_MINUS_5,
-        "camera_delay": dt.timedelta(seconds=30),
-        "capture_setting": "3 photos",
-        "camera_height": 0.6,
-        "state": DeploymentState.ENDED,
-        "end_cause": EndCause.RETRIEVED_AND_WORKING,
-        "trap_nights": 42,
-        "covered_trap_nights": 40,
-        "bait_use": False,
-        "timestamp_issues": True,
-        "camera": str(CAMERA),
-        "station": str(STATION),
-    }
-    return row | changes
-
-
-def _visit_row(
-    visit: VisitId, action: VisitAction, moment: dt.datetime, **changes: object
-) -> dict[str, object]:
-    row: dict[str, object] = {
-        "id": str(visit),
-        "moment": moment,
-        "action": action,
-        "camera_found": True,
-        "camera_on": True,
-        "added_by_hand": True,
-        "clock_disagrees": False,
-        "deployment": str(DEPLOYMENT),
-    }
-    return row | changes
-
-
-def _arrange_register(files: ModuleFiles, **deployment: object) -> None:
-    """Arrange a deployment and its three visits, written in the reverse order of their times.
-
-    The visits are its placement, a revision that answers both questions on the clock, and the
-    retrieval that took the card out.
-    """
-    files.arrange(Module.FIELD_REGISTER, "station", {"id": str(STATION), "code": "ST07"})
-    files.arrange(Module.FIELD_REGISTER, "deployment", _deployment_row(**deployment))
-    files.arrange(
-        Module.FIELD_REGISTER,
-        "visit",
-        _visit_row(RETRIEVAL, VisitAction.RETRIEVAL, RETRIEVED, card_taken_out=CARD),
-        _visit_row(
-            REVISION,
-            VisitAction.REVISION,
-            REVISED,
-            clock_found_wrong=True,
-            camera_time_before_correction=CAMERA_TIME_BEFORE,
-            clock_offset_on_arrival=OFFSET_ON_ARRIVAL,
-            photo_dates=Interval(dt.date(2029, 3, 1), dt.date(2029, 3, 20)),
-        ),
-        _visit_row(PLACEMENT, VisitAction.PLACEMENT, PLACED),
-    )
-
+from tests.support.register_scene import (
+    CAMERA,
+    CAMERA_TIME_BEFORE,
+    CARD,
+    DEPLOYMENT,
+    FILLED_FIELDS,
+    OFFSET_ON_ARRIVAL,
+    ORGANISATION,
+    OTHER_DEPLOYMENT,
+    PLACED,
+    RETRIEVAL,
+    RETRIEVED,
+    REVISED,
+    REVISION,
+    arrange_register,
+    media_view,
+    visit_row,
+)
 
 # The camera's clock ran 7 minutes fast, so each medium's camera time differs from its corrected
 # time, as after the clock correction of UC-14 E4; the confirmed time is the corrected one (D-664).
@@ -149,16 +78,6 @@ def _medium(
         "camera_timestamp": timestamp + CLOCK_FAST_BY,
         "time_confirmed": confirmed,
     }
-
-
-def _media_view(files: ModuleFiles) -> MediaView:
-    # Media's view reads a batch's sequences through Annotation's view and a camera's
-    # deployments through the register's. A confirmed time touches neither and no file of the
-    # local store, so both files and the store stay empty.
-    batches = BatchView(files.owner_file(Module.ANNOTATION))
-    deployments = DeploymentView(files.owner_file(Module.FIELD_REGISTER))
-    store = files.folder / MEDIA_STORE_FOLDER
-    return MediaView(files.owner_file(Module.MEDIA), batches, deployments, local_store=store)
 
 
 def test_the_organisation_of_the_data_folder_is_the_one_synchronisation_holds(
@@ -213,7 +132,7 @@ def test_a_deployment_without_a_confirmed_medium_has_no_last_confirmed_time(
         _medium(OTHER_DEPLOYMENT, REVISED, confirmed=True),
     )
 
-    latest = _media_view(module_files).last_confirmed_time(DEPLOYMENT)
+    latest = media_view(module_files).last_confirmed_time(DEPLOYMENT)
 
     assert latest is None
 
@@ -236,7 +155,7 @@ def test_the_last_confirmed_time_is_the_latest_corrected_time_of_the_deployment_
         _medium(OTHER_DEPLOYMENT, RETRIEVED, confirmed=True),
     )
 
-    latest = _media_view(module_files).last_confirmed_time(DEPLOYMENT)
+    latest = media_view(module_files).last_confirmed_time(DEPLOYMENT)
 
     assert latest == dt.datetime(2029, 4, 10, 23, 59, 59, 999999, tzinfo=dt.UTC)
 
@@ -255,7 +174,7 @@ def test_the_first_medium_s_time_is_the_earliest_corrected_time_of_the_deploymen
         _medium(OTHER_DEPLOYMENT, PLACED, confirmed=True),
     )
 
-    earliest = _media_view(module_files).first_medium_time(DEPLOYMENT)
+    earliest = media_view(module_files).first_medium_time(DEPLOYMENT)
 
     assert earliest == first
 
@@ -273,7 +192,7 @@ def test_an_unconfirmed_photo_that_a_failed_clock_dated_years_early_is_no_first_
         _medium(DEPLOYMENT, factory_date, confirmed=False),
     )
 
-    assert _media_view(module_files).first_medium_time(DEPLOYMENT) == PLACED
+    assert media_view(module_files).first_medium_time(DEPLOYMENT) == PLACED
 
 
 def test_a_deployment_without_a_medium_of_confirmed_time_has_no_first_medium_time(
@@ -286,7 +205,7 @@ def test_a_deployment_without_a_medium_of_confirmed_time_has_no_first_medium_tim
         _medium(OTHER_DEPLOYMENT, REVISED, confirmed=True),
     )
 
-    assert _media_view(module_files).first_medium_time(DEPLOYMENT) is None
+    assert media_view(module_files).first_medium_time(DEPLOYMENT) is None
 
 
 @pytest.mark.parametrize("state", [FileState.IN_THE_RECYCLE_BIN, FileState.ERASED])
@@ -308,7 +227,7 @@ def test_a_first_medium_whose_file_left_still_gives_the_first_time(
         {"id": kept, **_medium(DEPLOYMENT, REVISED, confirmed=True)},
     )
 
-    assert _media_view(module_files).first_medium_time(DEPLOYMENT) == PLACED
+    assert media_view(module_files).first_medium_time(DEPLOYMENT) == PLACED
 
 
 def test_a_card_counts_as_imported_only_once_media_s_file_holds_it(
@@ -326,7 +245,7 @@ def test_a_card_counts_as_imported_only_once_media_s_file_holds_it(
 def test_the_visits_of_a_deployment_come_in_time_order_with_the_clock_answers(
     module_files: ModuleFiles,
 ) -> None:
-    _arrange_register(module_files)
+    arrange_register(module_files)
 
     visits = VisitView(module_files.owner_file(Module.FIELD_REGISTER)).get_visits(DEPLOYMENT)
 
@@ -364,11 +283,11 @@ def test_the_visits_of_a_deployment_come_in_time_order_with_the_clock_answers(
 def test_two_visits_of_one_moment_come_in_the_order_of_their_identifiers(
     module_files: ModuleFiles,
 ) -> None:
-    _arrange_register(module_files)
+    arrange_register(module_files)
     # A second visit at the placement's moment, whose identifier sorts before the placement's.
     early = VisitId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f600000"))
     module_files.arrange(
-        Module.FIELD_REGISTER, "visit", _visit_row(early, VisitAction.REVISION, PLACED)
+        Module.FIELD_REGISTER, "visit", visit_row(early, VisitAction.REVISION, PLACED)
     )
 
     visits = VisitView(module_files.owner_file(Module.FIELD_REGISTER)).get_visits(DEPLOYMENT)
@@ -377,7 +296,7 @@ def test_two_visits_of_one_moment_come_in_the_order_of_their_identifiers(
 
 
 def test_a_deployment_that_the_register_lacks_has_no_visits(module_files: ModuleFiles) -> None:
-    _arrange_register(module_files)
+    arrange_register(module_files)
 
     visits = VisitView(module_files.owner_file(Module.FIELD_REGISTER)).get_visits(OTHER_DEPLOYMENT)
 
@@ -387,7 +306,7 @@ def test_a_deployment_that_the_register_lacks_has_no_visits(module_files: Module
 def test_the_visit_that_took_a_card_out_comes_with_its_deployment_camera_and_station(
     module_files: ModuleFiles,
 ) -> None:
-    _arrange_register(module_files)
+    arrange_register(module_files)
 
     visit = VisitView(module_files.owner_file(Module.FIELD_REGISTER)).get_visit(RETRIEVAL)
 
@@ -405,7 +324,7 @@ def test_the_visit_that_took_a_card_out_comes_with_its_deployment_camera_and_sta
 def test_the_deployment_of_a_visit_keeps_its_period_offset_and_counts(
     module_files: ModuleFiles,
 ) -> None:
-    _arrange_register(module_files)
+    arrange_register(module_files)
 
     deployment = DeploymentView(module_files.owner_file(Module.FIELD_REGISTER)).get_deployment(
         REVISION
@@ -413,20 +332,7 @@ def test_the_deployment_of_a_visit_keeps_its_period_offset_and_counts(
 
     # The plain view leaves every optional field empty, so the expected view names only the
     # fields that the arranged row fills.
-    expected = deployment_view(Interval(PLACED, RETRIEVED)).model_copy(
-        update={
-            "code": "ST07-CAM205",
-            "utc_offset": UTC_MINUS_5,
-            "camera_delay": dt.timedelta(seconds=30),
-            "capture_setting": "3 photos",
-            "camera_height": 0.6,
-            "state": DeploymentState.ENDED,
-            "end_cause": EndCause.RETRIEVED_AND_WORKING,
-            "trap_nights": 42,
-            "covered_trap_nights": 40,
-            "timestamp_issues": True,
-        }
-    )
+    expected = deployment_view(Interval(PLACED, RETRIEVED)).model_copy(update=FILLED_FIELDS)
     assert deployment == expected
 
 
@@ -435,7 +341,7 @@ def test_a_deleted_deployment_still_comes_with_its_deletion_time(
 ) -> None:
     # Media refuses an import into a deployment that another computer deleted (UC-14 E17).
     deleted = dt.datetime(2029, 4, 13, 9, 0, tzinfo=dt.UTC)
-    _arrange_register(module_files, deleted_at=deleted, period=Interval(PLACED, None))
+    arrange_register(module_files, deleted_at=deleted, period=Interval(PLACED, None))
 
     deployment = DeploymentView(module_files.owner_file(Module.FIELD_REGISTER)).get_deployment(
         RETRIEVAL
@@ -448,7 +354,7 @@ def test_a_deleted_deployment_still_comes_with_its_deletion_time(
 def test_a_visit_that_the_register_lacks_answers_an_unknown_identifier(
     module_files: ModuleFiles, read: str
 ) -> None:
-    _arrange_register(module_files)
+    arrange_register(module_files)
     owner = module_files.owner_file(Module.FIELD_REGISTER)
     view = VisitView(owner) if read == "get_visit" else DeploymentView(owner)
     unknown = VisitId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f600011"))
@@ -525,7 +431,7 @@ def test_each_file_state_gives_its_status_and_a_file_outside_the_store_is_not_on
     }
     absent = _keep_medium(module_files, SEQUENCE, "9.JPG", FileState.AVAILABLE, in_store=False)
 
-    shown = _media_view(module_files).summaries(SEQUENCE)
+    shown = media_view(module_files).summaries(SEQUENCE)
 
     assert {each.medium: each.status for each in shown} == {
         **{medium: marks[state] for state, medium in media.items()},
@@ -554,7 +460,7 @@ def test_the_media_of_a_sequence_come_in_the_camera_s_order_with_their_kind_and_
     second = _keep_medium(module_files, SEQUENCE, "b.JPG", FileState.AVAILABLE)
     _keep_medium(module_files, OTHER_SEQUENCE, "z.JPG", FileState.AVAILABLE)
 
-    shown = _media_view(module_files).summaries(SEQUENCE)
+    shown = media_view(module_files).summaries(SEQUENCE)
 
     assert shown == [
         MediaSummary(
@@ -583,7 +489,7 @@ def test_the_media_of_a_sequence_come_in_the_camera_s_order_with_their_kind_and_
 def test_a_sequence_that_media_s_file_lacks_has_no_media(module_files: ModuleFiles) -> None:
     _keep_medium(module_files, OTHER_SEQUENCE, "z.JPG", FileState.AVAILABLE)
 
-    assert _media_view(module_files).summaries(SEQUENCE) == []
+    assert media_view(module_files).summaries(SEQUENCE) == []
 
 
 def test_a_sequence_lies_here_only_when_every_file_of_it_lies_in_the_store(
@@ -595,7 +501,7 @@ def test_a_sequence_lies_here_only_when_every_file_of_it_lies_in_the_store(
     _keep_medium(module_files, part, "a.JPG", FileState.AVAILABLE)
     _keep_medium(module_files, part, "b.JPG", FileState.AVAILABLE, in_store=False)
     _keep_medium(module_files, none, "a.JPG", FileState.AVAILABLE, in_store=False)
-    view = _media_view(module_files)
+    view = media_view(module_files)
 
     here = {
         name: view.holds_here(sequence)
@@ -613,7 +519,7 @@ def test_a_file_that_never_comes_holds_no_sequence_back(
     _keep_medium(module_files, mixed, "a.JPG", FileState.AVAILABLE)
     _keep_medium(module_files, mixed, "b.JPG", state, in_store=False)
     _keep_medium(module_files, gone, "c.JPG", state, in_store=False)
-    view = _media_view(module_files)
+    view = media_view(module_files)
 
     assert view.holds_here(mixed) is True
     assert view.holds_here(gone) is False
@@ -628,7 +534,7 @@ def test_a_medium_gives_its_state_and_an_erasure_reason_only_once_erased(
 ) -> None:
     medium = _keep_medium(module_files, SEQUENCE, "1.JPG", state, reason="a ranger asked for it")
 
-    view = _media_view(module_files)
+    view = media_view(module_files)
 
     assert view.file_state(medium) is state
     assert view.erase_reason(medium) == reason
@@ -639,7 +545,7 @@ def test_a_medium_gives_its_state_and_an_erasure_reason_only_once_erased(
 def test_a_sequence_with_no_medium_does_not_lie_here(module_files: ModuleFiles) -> None:
     _keep_medium(module_files, OTHER_SEQUENCE, "z.JPG", FileState.AVAILABLE)
 
-    assert _media_view(module_files).holds_here(SEQUENCE) is False
+    assert media_view(module_files).holds_here(SEQUENCE) is False
 
 
 # The name that PACHA shows beside a person's work (UC-16 main.4, D-810).

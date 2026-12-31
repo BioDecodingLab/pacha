@@ -313,6 +313,30 @@ class ShellWork:
         """
         return task in self._of_this_launch
 
+    def holds(self, task: TaskId) -> bool:
+        """Tell whether the list still holds a task.
+
+        Args:
+            task: The task.
+
+        Returns:
+            True while the list holds the task, whatever its state.
+        """
+        return store.find_task(self._own.connection, task) is not None
+
+    def is_stopping(self, task: TaskId) -> bool:
+        """Tell whether a cancelled task still waits for its module to end it.
+
+        Args:
+            task: The task.
+
+        Returns:
+            True while the list shows the task stopping; False otherwise, also for a task that
+            the list no longer holds.
+        """
+        found = store.find_task(self._own.connection, task)
+        return found is not None and found.state is TaskState.STOPPING
+
     def is_cancelled(self, task: TaskId) -> bool:
         """Tell whether the person cancelled a listed task, or dismissed it after a failure.
 

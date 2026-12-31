@@ -207,6 +207,22 @@ def test_a_field_that_she_showed_keeps_no_batch_open_while_pacha_cannot_tell_who
     assert found == AssignmentState.COMPLETE.value
 
 
+def test_other_answers_leave_a_review_batch_open_while_the_take_waits(queue: ReviewQueue) -> None:
+    # Only the taker's computer holds the row of a take that waits, so a completion there would
+    # part it from every other computer (C52 of D-1079).
+    world, scene = queue.world, queue.scene
+    taker = scene.another_expert()
+    world.service.take_batch(taker, scene.offer.batch)
+
+    with world.own.transaction() as connection:
+        emptied = EmptiedAssignments(connection)
+        working = emptied.with_work_left(scene.fields, _ARRIVAL)
+        connection.execute("UPDATE review_queue_entry SET waiting = 0")
+        emptied.complete(working, sample_record(), _ARRIVAL, hers=())
+
+    assert world.rows(_STATE_OF, str(taker)) == [(AssignmentState.ISSUED.value, None)]
+
+
 def test_her_own_answers_to_the_last_fields_leave_the_review_batch_open(tmp_path: Path) -> None:
     with PartitionWorld.open(tmp_path) as world:
         queue = ReviewQueue.take(world, doubts=1)

@@ -40,18 +40,18 @@ The following table gives each operation and when the dialog calls it:
 | --- | --- | --- |
 | `get_hand_back_preview` | On opening, and at «Reintentar» | main.1, V2.1 |
 | `synchronise`, then `get_exchange_status` | At «Devolver el lote», before the hand-back, so that answers that wait reach the cloud store first | V1.1 |
-| `synchronise` | After the hand-back, so that it leaves at once | main.3, E2 |
-| `hand_back_assignment` | Once the exchange reached the cloud store | main.3 |
-| `get_hand_back_result` | After the hand-back and its exchange | main.4, V5.1 |
+| `hand_back_assignment` | Once the exchange reached the cloud store. The core sends the hand-back before it answers | main.3 |
+| `synchronise` | After the hand-back, to receive what reached the cloud store meanwhile | E2 |
+| `get_hand_back_result` | After that exchange | main.4, V5.1 |
 | `get_assignment_closing` | When the preview or the hand-back says that the assignment is closed, or the result shows that another closing came first | E1.1, E2.1 |
 
 The core runs `hand_back_overdue_assignments` itself at a specialist's time limit, so no screen calls it (V4, [D-511](../decisions.md#phase-2-requirements-september-to-november-2026)).
 
-The dialog exchanges before the hand-back because the core saves a hand-back into the outbox without a connection. A hand-back needs the cloud store (V1), and the core does not yet refuse one offline (task #556). The exchange also sends the answers that wait, so they arrive before the hand-back and count ([D-903](../decisions.md#phase-2-requirements-september-to-november-2026)). The same exchange brings in a cancellation or a replacement that reached the cloud store earlier. The core then refuses the hand-back and writes none.
+The dialog exchanges before the hand-back, because a hand-back needs the cloud store (V1) and this exchange tells whether the store answers now. The exchange also sends the answers that wait, so they arrive before the hand-back and count ([D-903](../decisions.md#phase-2-requirements-september-to-november-2026)). The same exchange brings in a cancellation or a replacement that reached the cloud store earlier. The core then refuses the hand-back and writes none.
 
-The dialog exchanges again after the hand-back, because the core does not count a hand-back among its urgent acts. A closing that reaches the cloud store between the two exchanges leaves the hand-back in the history, not counted (E2, [D-370](../decisions.md#records-and-trust)).
+The core sends the hand-back itself before its call answers, and [takes it back](../design/synchronisation-and-membership.md#pacha-takes-back-an-act-that-never-reached-the-store) when the cloud store never received it. The dialog then says that the batch stays hers. After a hand-back that the core kept, the dialog exchanges once more, so its result also shows a closing that reached the cloud store meanwhile. A closing that arrived before the hand-back leaves the hand-back in the history, not counted (E2, [D-370](../decisions.md#records-and-trust)).
 
-A hand-back closes the assignment only when its record reaches the cloud store and carries a time stamp. The dialog therefore says that she handed the batch back only when `get_hand_back_result` gives the state «Handed back». Until that answer, the form shows «Devolviendo el lote…» and no control leaves the dialog. When the second exchange fails or no time stamp arrives, the result still gives an open assignment, and the dialog says that the hand-back waits.
+A hand-back closes the assignment only when its record reaches the cloud store and carries a time stamp. The dialog therefore says that she handed the batch back only when `get_hand_back_result` gives the state «Handed back». Until that answer, the form shows «Devolviendo el lote…» and no control leaves the dialog. When the cloud store confirms no upload or no time stamp arrives, the result still gives an open assignment, and the dialog says that the hand-back waits.
 
 ## The dialog moves through nine states
 
@@ -108,7 +108,6 @@ The following table gives each part of UC-05 that the dialog does not cover, and
 | Frames [734:100348], [735:100480] and [736:101065] show V4 on the homes: the coordinator's before and after the time limit, and the specialist's with the notice «Se acabó tu plazo». | The [home](home.md#refinements-of-the-figma-with-their-reasons) shows each notice with the core's text and records what it leaves out. Task [#1011](https://github.com/BioDecodingLab/pacha/issues/1011) words the notice of V4, which its scenario demands. |
 | The notices of V5 to the coordinators, in [398:88234], are not the dialog's. | The [home](home.md) shows each notice with the core's text. Task [#1009](https://github.com/BioDecodingLab/pacha/issues/1009) words these notices, which its scenario demands. |
 | A batch handed back for a media problem stays on offer, so the result can say so above the warning that it stays off. | Task #1009, which writes the hold of a media problem. |
-| The core saves a hand-back without a connection, so the dialog guards V1 with an exchange. | Task #556. |
 
 ## Tests
 

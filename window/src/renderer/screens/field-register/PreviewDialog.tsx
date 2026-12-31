@@ -149,7 +149,8 @@ export function PreviewDialog(props: PreviewDialogProps): ReactNode {
   const [answers, setAnswers] = useState<ReadonlyMap<string, Answer>>(new Map());
   const [chosen, setChosen] = useState<ReadonlyMap<string, string>>(new Map());
   const [leftOut, setLeftOut] = useState<ReadonlySet<string>>(props.leftOut);
-  // Each deployment carries its own doubts, a recorded one's among them (UC-13 E14.1, FR7-3).
+  // A deployment carries its own doubts, a recorded one's among them, and each side of a swap
+  // also carries the doubts of the other sides (UC-13 E14.1, rows FR7-3 and FRN-9).
   const clean = preview.deployments.filter((built) => built.doubts.length === 0);
   const doubtful = preview.deployments.filter((built) => built.doubts.length > 0);
   const confirmed = preview.deployments.filter(

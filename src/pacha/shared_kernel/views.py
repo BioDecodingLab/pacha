@@ -32,6 +32,12 @@ from uuid import UUID
 
 from pacha.shared_kernel import dtos
 from pacha.shared_kernel.bus import ArrivedRecords
+from pacha.shared_kernel.clock_spans import (
+    CardFileTime,
+    CardStay,
+    TimeStatus,
+    unrecoverable_stretches,
+)
 from pacha.shared_kernel.copied_tables import CopiedTables, copying_tables
 from pacha.shared_kernel.dtos import (
     AgreementScope,
@@ -76,7 +82,10 @@ from pacha.shared_kernel.dtos import (
     StationPositionChange,
 )
 from pacha.shared_kernel.enumerations import (
+    AnswerState,
+    AssignmentKind,
     AssignmentState,
+    BatchState,
     CameraState,
     ClassificationMethod,
     ControlPhotoSource,
@@ -96,12 +105,14 @@ from pacha.shared_kernel.enumerations import (
     InterfaceLanguage,
     MediaFileStatus,
     MediaKind,
+    MembershipEnd,
     ModelState,
     PersonStatus,
     RankingExclusionReason,
     Role,
     RoleGrantState,
     SamplingDesign,
+    SequenceState,
     StopReason,
     StoreWrites,
     TaskKind,
@@ -169,6 +180,7 @@ from pacha.shared_kernel.records import (
     decode_record,
 )
 from pacha.shared_kernel.role_grants import role_grant_at
+from pacha.shared_kernel.sequence_states import sequence_state
 from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.setting_chains import Change, SettingKind, standing_changes
 from pacha.shared_kernel.values import (
@@ -991,6 +1003,26 @@ species and ``AnswerView.species_at_final`` both run it, so the two never disagr
 """
 
 
+BLANKED_ANSWERS: Final = 'SELECT "id" FROM "answer" WHERE "blanked" = 1 ORDER BY "id"'
+"""The read of the answers that an act blanked, which each export and each retry makes.
+
+A retry compares what it gives (UC-11 E6.2). It runs on the core's thread, so a partial index
+holds the blanked answers alone and the read stays short however many answers a season holds
+(QA-6, D-1059).
+"""
+
+TAKEN_OUT_MEDIA: Final = (
+    'SELECT "id", "file_state" FROM "media"'
+    " WHERE \"file_state\" IN ('erased', 'in the recycle bin', 'retained') ORDER BY \"id\""
+)
+"""The read of the media whose file a person took out of use, which each export and retry makes.
+
+A partial index holds these media alone, so the read stays short on the core's thread (QA-6,
+D-956, D-1059). SQLite reads that index only when the statement names the states as the index does,
+so they stand in its text.
+"""
+
+
 UNCOUNTED_ANSWERS: Final = (
     'SELECT a."id" AS "answer", a."classified_by" AS "author", b."code" AS "batch",'
     ' a."not_counted_reason" AS "reason", o."arrived_at", r."id" AS "replaced_by"'
@@ -1009,12 +1041,34 @@ statement each time a coordinator opens her home, so it reads no answer that cou
 """
 
 
+FIELD_IN_FORCE: Final = (
+    "f.arrived_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM removal_record r"
+    " WHERE r.removed = f.track AND r.arrived_at IS NOT NULL)"
+)
+"""The condition for a row ``f`` of ``field_of_a_sequence`` to count on every computer.
+
+A row counts once its record arrived, since one that waits is on its author's computer alone
+(D-370), and until a removal that arrived ends its track. Annotation joins the condition when it
+counts the places of a batch and when it reads the fields that a discard reopens. ``AnswerView``
+and ``FieldOfASequenceView`` join it when they count a deployment's work, so a change of what
+counts reaches the figures of a deployment too.
+"""
+
+
+_ANSWERS_IN_FORCE: Final = (
+    "SELECT COUNT(*) FROM field_of_a_sequence f"  # noqa: S608  # nosec B608  # Joins a constant only.
+    " JOIN observation o ON o.field_of_a_sequence = f.id JOIN answer a ON a.id = o.id"
+    " WHERE f.sequence IN (SELECT value FROM json_each(?)) AND a.state = ? AND a.counted = 1"
+    f" AND o.arrived_at IS NOT NULL AND {FIELD_IN_FORCE}"
+)
+
+
 class AnswerView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
-    The following modules read AnswerView: Field register; Models and datasets; Synchronisation
-    and membership. Each method reads the owner's SQLite file, opened read-only, and never writes
-    it (D-1038, D-1057).
+    The following modules read AnswerView: Field register; Models and datasets; Publication and
+    analysis; Synchronisation and membership. Each method reads the owner's SQLite file, opened
+    read-only, and never writes it (D-1038, D-1057).
     """
 
     def find_answers(
@@ -1054,12 +1108,27 @@ class AnswerView(ReadOnlyView):
         """
         raise NotImplementedError
 
-    def answer_count(self, deployment: DeploymentId) -> int:
-        """Reads data that another module offers through this read-only view.
+    def answer_count(self, sequences: collections.abc.Collection[SequenceId]) -> int:
+        """Count the answers in force on some sequences, which a deletion stops counting (UC-13 E3).
+
+        The class diagram passes the deployment. Media's file alone tells which sequences lie in
+        it, so the Field register's adapter finds them and passes them, as it does for
+        ``species_at_final`` (D-1057, D-1114).
 
         Steps that call it: get_deployment_deletion_warning 5.
+
+        Args:
+            sequences: The sequences of the deployment.
+
+        Returns:
+            One for each person's answer to each field. An answer that counts nowhere is left
+            out: one that waits, that its author replaced, that lost its count or whose track
+            was removed.
         """
-        raise NotImplementedError
+        ((count,),) = self._owner_file.rows(
+            _ANSWERS_IN_FORCE, (identifier_list(sequences), AnswerState.CURRENT.value)
+        )
+        return int(str(count))
 
     def species_at_final(self, sequences: collections.abc.Collection[SequenceId]) -> list[str]:
         """List the species that the Final fields of some sequences name.
@@ -1099,6 +1168,18 @@ class AnswerView(ReadOnlyView):
         rows = self._owner_file.named_rows(UNCOUNTED_ANSWERS)
         return [copy_of(UncountedAnswer, row) for row in rows]
 
+    def blanked_answers(self) -> tuple[ObservationId, ...]:
+        """List the answers that an act blanked.
+
+        Publication and analysis reads it when an export starts and before a retry compares
+        (UC-11 E6.2).
+
+        Returns:
+            The answers, in the order of their identifiers.
+        """
+        rows = self._owner_file.rows(BLANKED_ANSWERS)
+        return tuple(ObservationId(UUID(str(answer))) for (answer,) in rows)
+
 
 # The expert who escalated the fields of the assignment «a», for the statements of AssignmentView;
 # NULL for the assignment of a batch. A replacement writes one record, so the new escalation and the
@@ -1115,6 +1196,54 @@ _ESCALATING_EXPERT: Final = (
 )
 
 
+# A field may leave several review batches in turn. A doubt returns to the review queue when an
+# expert passes it to nobody or its holder gives it back, and the next batch takes it (UC-19 V1,
+# E8). Three keys find the batch that the escalated row left:
+#
+# 1. A holding that ended at or before the issue comes first, because a later batch may take a
+#    field that the holder gave back (UC-19 E8). The holding ended at the issue when the escalation
+#    took the field out of the batch. It ended earlier when an expert passed on a field that was
+#    escalated to her (UC-19 main.2), or when a coordinator replaced the holder (UC-19 E10).
+# 2. A holding that an escalation of the same row ended comes next. A holding covers every animal
+#    of its field, so while one animal is escalated, a later batch may hold the field for another
+#    animal and lose it too (UC-16 V13). The act that escalates a row out of a batch ends the
+#    holding at the instant of the issue, so the equal instants tell which animal left the batch.
+# 3. The holding that ended last comes next. The start cannot order the holdings, because the
+#    batches of one experts' check hold a field from one instant (UC-47 V6).
+#
+# A batch that still holds the field ranks last, because SQLite sorts NULL below every end. Every
+# instant is UTC text in the one form of to_column, so the instants compare as text.
+ESCALATED_BATCH: Final = (
+    "SELECT h.review_batch FROM escalation_escalated_fields e"
+    " JOIN field_of_a_sequence f ON f.id = e.field_of_a_sequence"
+    " JOIN field_of_a_sequence named ON named.sequence = f.sequence AND named.field = f.field"
+    " JOIN held_field h ON h.field_of_a_sequence = named.id"
+    " JOIN batch review ON review.id = h.review_batch"
+    " WHERE e.escalation = a.id"
+    " ORDER BY json_extract(h.period, '$.end') <= a.issued_at DESC,"
+    " EXISTS (SELECT 1 FROM escalation_escalated_fields x JOIN assignment i ON i.id = x.escalation"
+    " WHERE x.field_of_a_sequence = f.id"
+    " AND i.issued_at = json_extract(h.period, '$.end')) DESC,"
+    " json_extract(h.period, '$.end') DESC, review.code LIMIT 1"
+)
+"""The statement that finds the review batch that the fields of the escalation «a» left.
+
+An escalation has no batch of its own, so a screen names it by that review batch (UC-42 main.2).
+The batch may have held the escalated field through the row of another animal (UC-16 V4). When the
+fields left two batches at one instant, the lower code names the escalation. The statement stands
+inside another one, which names the assignment «a». ``AssignmentView.open_of`` and Annotation's
+report both use it, so the two name the same batch.
+"""
+
+_OPEN_ASSIGNMENTS: Final = (
+    "SELECT a.id, b.id, b.code, a.kind, a.state,"  # noqa: S608  # nosec B608  # Joins a constant only.
+    " json_array_length(t.covered_sequences, '$.sequences')"
+    " FROM assignment a LEFT JOIN batch_assignment t ON t.id = a.id"
+    f" JOIN batch b ON b.id = COALESCE(t.batch, ({ESCALATED_BATCH}))"
+    " WHERE a.holder = ? AND a.state IN (?, ?) ORDER BY a.issued_at, a.id"
+)
+
+
 class AssignmentView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
@@ -1124,11 +1253,48 @@ class AssignmentView(ReadOnlyView):
     """
 
     def open_of(self, person: PersonId) -> list[AssignmentSummary]:
-        """Reads data that another module offers through this read-only view.
+        """List the assignments that a person holds open, of a batch or of escalated fields.
+
+        An assignment is open from its issue until its end, so one whose record still waits for
+        its arrival counts too. When a coordinator's assignment arrives, no computer checks its
+        holder's status again. A coordinator who could set the holder inactive before the arrival
+        would leave an inactive person with an open assignment (UC-36 E3).
 
         Steps that call it: update_person 3 and get_person 3.2.
+
+        Args:
+            person: The holder.
+
+        Returns:
+            One summary for each Issued or Being worked assignment, oldest issue first. An
+            escalation names the review batch that its fields left, and it has no sequence count.
+            An escalation whose fields no review batch ever held is left out, since an expert
+            escalates only a field that she holds (UC-19 pre). Two values are None in every
+            summary: ``sequences_left``, which a rule of Annotation's domain computes, and
+            ``media_size``, which only Media's file holds.
         """
-        raise NotImplementedError
+        rows = self._owner_file.rows(
+            _OPEN_ASSIGNMENTS,
+            (
+                to_column(person),
+                AssignmentState.ISSUED.value,
+                AssignmentState.BEING_WORKED.value,
+            ),
+        )
+        return [
+            AssignmentSummary(
+                assignment=AssignmentId(UUID(str(assignment))),
+                batch=BatchId(UUID(str(batch))),
+                code=BatchCode(str(code)),
+                kind=AssignmentKind(str(kind)),
+                state=AssignmentState(str(state)),
+                sequences_left=None,
+                media_size=None,
+                holder=person,
+                sequence_count=None if covered is None else int(str(covered)),
+            )
+            for assignment, batch, code, kind, state, covered in rows
+        ]
 
     def open_load(self, person: PersonId) -> int:
         """Reads data that another module offers through this read-only view.
@@ -1355,6 +1521,21 @@ doubtful fields. A sequence or field that left the batch keeps its row with ``he
 """
 
 
+# The batches of some sequences, by the two ways that HELD_SEQUENCES gives for a batch to hold one.
+# UNION drops the repeated pairs, so a review batch counts a sequence once, however many of its
+# fields it holds.
+_OPEN_BATCH_HOLDS: Final = (
+    "SELECT b.code, COUNT(*) FROM ("
+    "SELECT m.batch, m.sequence FROM batch_membership m"
+    " WHERE m.held = 1 AND m.sequence IN (SELECT value FROM json_each(?))"
+    " UNION"
+    " SELECT h.review_batch, f.sequence FROM field_of_a_sequence f"
+    " JOIN held_field h ON h.field_of_a_sequence = f.id"
+    " WHERE h.held = 1 AND f.sequence IN (SELECT value FROM json_each(?))"
+    ") held JOIN batch b ON b.id = held.batch WHERE b.state = ? GROUP BY b.id ORDER BY b.code"
+)
+
+
 class BatchView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
@@ -1376,12 +1557,29 @@ class BatchView(ReadOnlyView):
         """
         raise NotImplementedError
 
-    def open_batch_holds(self, deployment: DeploymentId) -> list[OpenBatchHold]:
-        """Reads data that another module offers through this read-only view.
+    def open_batch_holds(
+        self, sequences: collections.abc.Collection[SequenceId]
+    ) -> list[OpenBatchHold]:
+        """Count, for each open batch, how many of some sequences it holds (UC-13 E3, D-671).
+
+        The class diagram passes the deployment, whose sequences only Media's file tells, so the
+        Field register's adapter finds them and passes them (D-1057, D-1114).
 
         Steps that call it: get_deployment_deletion_warning 6.
+
+        Args:
+            sequences: The sequences of the deployment.
+
+        Returns:
+            One item for each open batch, of either kind, that holds one of the sequences, in
+            the order of the batches' codes.
         """
-        raise NotImplementedError
+        listed = identifier_list(sequences)
+        rows = self._owner_file.rows(_OPEN_BATCH_HOLDS, (listed, listed, BatchState.OPEN.value))
+        return [
+            OpenBatchHold(batch=BatchCode(str(code)), sequence_count=int(str(count)))
+            for code, count in rows
+        ]
 
     def open_batches_holding(self, sequence: SequenceId) -> set[BatchCode]:
         """Reads data that another module offers through this read-only view.
@@ -1625,8 +1823,8 @@ class CardView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read CardView: Annotation; Field register; Models and datasets;
-    Synchronisation and membership. Each method reads the owner's SQLite file, opened read-only, and
-    never writes it (D-1038, D-1057).
+    Publication and analysis; Synchronisation and membership. Each method reads the owner's SQLite
+    file, opened read-only, and never writes it (D-1038, D-1057).
     """
 
     def name_of(self, card: CardId) -> str:
@@ -1688,6 +1886,19 @@ class CardView(ReadOnlyView):
             True once one card holds a medium.
         """
         return bool(self._owner_file.rows('SELECT 1 FROM "card_medium" LIMIT 1'))
+
+    def binned_erased_or_retained(self) -> tuple[tuple[MediaId, FileState], ...]:
+        """List the media whose file a person took out of use, so no package carries it.
+
+        Publication and analysis reads it when an export starts and before a retry compares
+        (D-956, D-968).
+
+        Returns:
+            Each medium in the recycle bin, erased or retained with its state, in the order of
+            the identifiers.
+        """
+        rows = self._owner_file.rows(TAKEN_OUT_MEDIA)
+        return tuple((MediaId(UUID(str(medium))), FileState(str(state))) for medium, state in rows)
 
 
 class CloudFileView(ReadOnlyView):
@@ -1965,6 +2176,62 @@ class DeploymentView(ReadOnlyView):
         if not rows:
             raise UnknownIdentifierError(_no_deployment(deployment))
         return copy_of(Deployment, rows[0])
+
+    def moment_card_left(
+        self,
+        deployment: DeploymentId,
+        card: CardId,
+        visit: VisitId | None,
+        *,
+        after: dt.datetime,
+    ) -> dt.datetime | None:
+        """Give the moment of the visit that took a card out of a deployment.
+
+        The visit that the card's row in Media names gives it, when it is a visit of the
+        deployment. Else the earliest visit of the deployment that names the card gives it.
+
+        A move can leave neither. The row then names no visit, or a visit of another
+        deployment, and no visit names the card (MC4 and MV6 in docs/design/media.md). A visit
+        of the deployment after ``after`` then gives the moment, since the nights run from the
+        last confirmed time to the next visit (D-981). The placement and the relocation that
+        started the deployment took no card out of it, so neither gives one (row FRC-1 of
+        docs/design/field-register.md), but a starting visit retyped as a retrieval or a swap
+        does (D-649). Each visit takes one card (D-651), so the earliest visit that names no
+        card comes first. A visit that names another card gives the moment only when no other
+        fits, as when two cards were swapped and only one has moved back. The class diagrams
+        lack the method; the task of the stretches' days added it (D-1114).
+
+        Args:
+            deployment: The deployment that holds the card's media.
+            card: The card.
+            visit: The visit that the card's row names, or None.
+            after: The card's last confirmed time in the deployment, or the deployment's start
+                when the card has none.
+
+        Returns:
+            The visit's moment as the register holds it now, or None when no visit of the
+            deployment fits.
+        """
+        # IS answers 0 for an empty column, where = answers NULL. With =, a visit that names no
+        # card would sort last, and a deployment without a starting visit would lose its
+        # relocations.
+        rows = self._owner_file.rows(
+            'SELECT "moment" FROM "visit" WHERE "deployment" = ?1'
+            ' AND ("id" IS ?2 OR "card_taken_out" IS ?3'
+            ' OR ("moment" > ?4 AND "action" <> ?5 AND NOT ("action" = ?6 AND "id" IS'
+            ' (SELECT "starting_visit" FROM "deployment" WHERE "id" = ?1))))'
+            ' ORDER BY "id" IS ?2 DESC, "card_taken_out" IS ?3 DESC,'
+            ' "card_taken_out" IS NULL DESC, "moment", "id" LIMIT 1',
+            (
+                to_column(deployment),
+                None if visit is None else to_column(visit),
+                to_column(card),
+                to_column(after),
+                to_column(VisitAction.PLACEMENT),
+                to_column(VisitAction.RELOCATION),
+            ),
+        )
+        return None if not rows else dt.datetime.fromisoformat(str(rows[0][0]))
 
     def get_state(self, deployment: DeploymentId) -> DeploymentState:
         """Reads data that another module offers through this read-only view.
@@ -2374,12 +2641,81 @@ class EpicollectEntryView(ReadOnlyView):
         return bool(self._owner_file.rows('SELECT 1 FROM "epicollect_connection" LIMIT 1'))
 
 
+# What a sequence's state follows from, one row for each state of a field and one, without a state,
+# for each field that a batch asks. One statement reads both, so they show the same moment. A batch
+# asks its fields of the sequences that it holds and of those that it freed as complete, and it
+# stops asking once it is cancelled or deleted. A stay or a batch that waits asks nothing yet, since
+# it is on its author's computer alone (D-370), as pacha.annotation.batch_recount judges it.
+_STATES_AND_ASKED_FIELDS: Final = (
+    "SELECT f.sequence, f.field, f.state"  # noqa: S608  # nosec B608  # Joins a constant only.
+    " FROM field_of_a_sequence f"
+    f" WHERE f.sequence IN (SELECT value FROM json_each(?)) AND {FIELD_IN_FORCE}"
+    " UNION ALL"
+    " SELECT m.sequence, q.observation_field, NULL FROM batch_membership m"
+    " JOIN annotation_batch a ON a.id = m.batch AND a.arrived = 1"
+    " JOIN batch b ON b.id = m.batch AND b.state IN (?, ?)"
+    " JOIN annotation_batch_asked_fields q ON q.annotation_batch = m.batch"
+    " WHERE m.sequence IN (SELECT value FROM json_each(?)) AND m.arrived = 1"
+    " AND (m.held = 1 OR m.freed_because = ?)"
+)
+
+
 class FieldOfASequenceView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
-    The following modules read FieldOfASequenceView: Media. Each method reads the owner's SQLite
-    file, opened read-only, and never writes it (D-1038, D-1057).
+    The following modules read FieldOfASequenceView: Field register; Media. Each method reads the
+    owner's SQLite file, opened read-only, and never writes it (D-1038, D-1057).
     """
+
+    def state_counts(
+        self, sequences: collections.abc.Collection[SequenceId]
+    ) -> list[SequenceStateCount]:
+        """Count some sequences by annotation state (UC-13 Retrieve, step 1).
+
+        The class diagram gives the method to SequenceView and passes the deployment.
+        SequenceView reads Media's file, and Annotation's file keeps the states, so the method
+        lies here. The Field register's adapter finds the deployment's sequences (D-1057, D-1114).
+
+        Steps that call it: get_deployment 4.2, get_restore_outcome 4.2 and get_active_deployment
+        4.2.
+
+        Args:
+            sequences: The sequences of the deployment, each once.
+
+        Returns:
+            One count for each state that a sequence has, in the order Unannotated, Open and
+            Complete. The counts add up to the number of sequences, since a sequence that
+            Annotation's file lacks is Unannotated.
+        """
+        listed = identifier_list(sequences)
+        rows = self._owner_file.rows(
+            _STATES_AND_ASKED_FIELDS,
+            (
+                listed,
+                BatchState.OPEN.value,
+                BatchState.COMPLETE.value,
+                listed,
+                MembershipEnd.COMPLETE.value,
+            ),
+        )
+        states: dict[str, dict[ObservationFieldId, list[FieldState]]] = {}
+        asked: dict[str, set[ObservationFieldId]] = {}
+        for sequence, named, state in rows:
+            field = ObservationFieldId(UUID(str(named)))
+            if state is None:
+                asked.setdefault(str(sequence), set()).add(field)
+            else:
+                rows_of_field = states.setdefault(str(sequence), {}).setdefault(field, [])
+                rows_of_field.append(FieldState(str(state)))
+        counts = Counter(
+            sequence_state(asked.get(sequence, set()), states.get(sequence, {}))
+            for sequence in map(str, sequences)
+        )
+        return [
+            SequenceStateCount(state=state, count=counts[state])
+            for state in SequenceState
+            if counts[state]
+        ]
 
     def get_sequence(self, field: FieldOfASequenceId) -> SequenceId:
         """Give the sequence that a field of a sequence belongs to.
@@ -2725,6 +3061,20 @@ class FieldView(ReadOnlyView):
         """
         raise NotImplementedError
 
+    def restricted_fields(self) -> tuple[ObservationFieldId, ...]:
+        """List the fields whose values not every member reads.
+
+        Publication and analysis reads it before a retry of a stopped export (UC-11 E6.2).
+
+        Returns:
+            The fields, in the order of their identifiers.
+        """
+        rows = self._owner_file.rows(
+            'SELECT "id" FROM "observation_field" WHERE "readers" <> ? ORDER BY "id"',
+            (FieldReaders.EVERY_MEMBER.value,),
+        )
+        return tuple(ObservationFieldId(UUID(str(field))) for (field,) in rows)
+
 
 class IndividualView(ReadOnlyView):
     """A read-only view of the data that another module owns.
@@ -2921,7 +3271,8 @@ class MediaView(ReadOnlyView):
             batches: Annotation's view of its batches, which tells the sequences each batch
                 holds, since only Annotation's file keeps them (D-1057).
             deployments: The Field register's view of its deployments, which tells the
-                deployments of each camera, since only the register's file keeps them (D-1057).
+                deployments of each camera and the visit that took a card out, since only the
+                register's file keeps them (D-1057).
             local_store: The folder of Media's local store on this computer, which holds the
                 file of each medium at the path that its import recorded (TC-11).
         """
@@ -3822,12 +4173,101 @@ class MediaView(ReadOnlyView):
     def unrecoverable_spans(
         self, deployment: DeploymentId, period: Interval[dt.datetime] | None
     ) -> list[Period]:
-        """Reads data that another module offers through this read-only view.
+        """Give the days of each stretch of a deployment whose times the import could not rebuild.
 
-        Steps that call it: list_deployments_with_issues 3.1, get_camera_operation_matrix 3.1 and
+        The import marks «hora no recuperable» the files after a failure of the camera's clock at
+        an unknown moment, and the nights of each stretch stay out of the effort (D-981).
+        ``clock_spans.unrecoverable_stretches`` states where a stretch opens and closes. The view
+        counts every file, whatever its state, since an erased file keeps its record (D-956).
+
+        Steps that call it: get_import_preview 4, list_import_doubts 2,
+        list_deployments_with_issues 3.1, get_camera_operation_matrix 3.1 and
         list_timestamp_issue_deployments 3.1.
+
+        Args:
+            deployment: The deployment, which the Field register holds.
+            period: The period that cuts the stretches, or None for the whole deployment.
+
+        Returns:
+            The first and the last day of each stretch at the deployment's place, in the order
+            of time. A stretch within one day holds no night, so none is given.
+
+        Raises:
+            UnknownIdentifierError: When a file is marked and the register holds no such
+                deployment.
         """
-        raise NotImplementedError
+        found = unrecoverable_stretches(self._card_stays(deployment))
+        if not found:
+            return []
+        offset = dt.timezone(self._deployments.find_deployment(deployment).utc_offset)
+        lower = None if period is None else period.start
+        upper = None if period is None else period.end
+        spans: list[Period] = []
+        for stretch in found:
+            start = stretch.start if lower is None else max(stretch.start, lower)
+            end = stretch.end if upper is None else min(stretch.end, upper)
+            first, last = start.astimezone(offset).date(), end.astimezone(offset).date()
+            # A stretch within one day, or wholly outside the period, holds no night.
+            if last > first:
+                spans.append(Period(start=first, end=last))
+        return spans
+
+    def _card_stays(self, deployment: DeploymentId) -> list[CardStay]:
+        """Give each card of a deployment as a stay, once one of its cards holds a marked file.
+
+        The dates of each card come from the register's file. The period in a card's row is the one
+        of its import, which a later move of the card or a corrected visit leaves wrong.
+        """
+        cards = self._files_by_card(deployment)
+        if not cards:
+            return []
+        placed = self._deployments.find_deployment(deployment).period.start
+        stays: list[CardStay] = []
+        for card, (visit, files) in cards.items():
+            confirmed_times = (file.time for file in files if file.status is TimeStatus.CONFIRMED)
+            left = self._deployments.moment_card_left(
+                deployment, card, visit, after=max(confirmed_times, default=placed)
+            )
+            stays.append(CardStay(period=Interval(placed, left), files=tuple(files)))
+        return stays
+
+    def _files_by_card(
+        self, deployment: DeploymentId
+    ) -> dict[CardId, tuple[VisitId | None, list[CardFileTime]]]:
+        """Read the files of each card of a deployment that holds a file marked unrecoverable.
+
+        A card with no marked file still tells the last confirmed time before the next card, so
+        the read gives every card of the deployment once one card holds a mark. Each card comes
+        with the visit that its row names.
+        """
+        rows = self._owner_file.rows(
+            'SELECT m."card", c."taken_out_at", m."store_path", m."camera_timestamp",'
+            ' m."timestamp", m."time_confirmed", m."time_unrecoverable"'
+            ' FROM "card_medium" m JOIN "card" c ON c."id" = m."card"'
+            ' WHERE m."deployment" = ?1 AND EXISTS (SELECT 1 FROM "card_medium" x'
+            ' WHERE x."deployment" = ?1 AND x."time_unrecoverable" = 1)'
+            ' ORDER BY m."timestamp", m."id"',
+            (to_column(deployment),),
+        )
+        cards: dict[CardId, tuple[VisitId | None, list[CardFileTime]]] = {}
+        for card_text, visit, path, camera_time, time, confirmed, unrecoverable in rows:
+            if unrecoverable:
+                status = TimeStatus.UNRECOVERABLE
+            elif confirmed:
+                status = TimeStatus.CONFIRMED
+            else:
+                status = TimeStatus.UNCONFIRMED
+            named = None if visit is None else VisitId(UUID(str(visit)))
+            _, files = cards.setdefault(CardId(UUID(str(card_text))), (named, []))
+            files.append(
+                CardFileTime(
+                    path=str(path),
+                    camera_time=dt.datetime.fromisoformat(str(camera_time)),
+                    time=dt.datetime.fromisoformat(str(time)),
+                    status=status,
+                )
+            )
+        return cards
 
     def nights_in_recycle_bin(self, deployment: DeploymentId) -> int:
         """Reads data that another module offers through this read-only view.
@@ -4353,8 +4793,8 @@ class ModelsView(ReadOnlyView):
 class ObservationView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
-    The following modules read ObservationView: Media. Each method reads the owner's SQLite file,
-    opened read-only, and never writes it (D-1038, D-1057).
+    The following modules read ObservationView: Media; Publication and analysis. Each method reads
+    the owner's SQLite file, opened read-only, and never writes it (D-1038, D-1057).
     """
 
     def answers_of(self, sequence: SequenceId) -> set[Observation]:
@@ -4364,6 +4804,19 @@ class ObservationView(ReadOnlyView):
         list_changed_sequences 4 and list_sequences_blocking_regroup 4.
         """
         raise NotImplementedError
+
+    def media_marked_not_public(self) -> tuple[MediaId, ...]:
+        """List the media that carry the mark not public now.
+
+        Publication and analysis reads it before a retry of a stopped export (UC-11 E6.2).
+
+        Returns:
+            The media, in the order of their identifiers.
+        """
+        rows = self._owner_file.rows(
+            'SELECT "medium" FROM "not_public_mark" WHERE "lifted" = 0 ORDER BY "medium"'
+        )
+        return tuple(MediaId(UUID(str(medium))) for (medium,) in rows)
 
 
 COMMITMENT_TEXT: Final = (
@@ -4583,10 +5036,11 @@ class OrganisationView(ReadOnlyView):
 class OutboxView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
-    The following modules read OutboxView: Desktop shell. Each method reads the owner's SQLite file,
-    opened read-only, and never writes it (D-1038, D-1057). The owner is Synchronisation and
-    membership, and its outbox keeps a SQLite file of its own, ``OUTBOX_FILE``, which an update
-    never rebuilds (S2 of D-1061), so the view's file is that one and no module's own file.
+    The following modules read OutboxView: Desktop shell; Publication and analysis. Each method
+    reads the owner's SQLite file, opened read-only, and never writes it (D-1038, D-1057). The
+    owner is Synchronisation and membership, and its outbox keeps a SQLite file of its own,
+    ``OUTBOX_FILE``, which an update never rebuilds (S2 of D-1061), so the view's file is that one
+    and no module's own file.
     """
 
     def size(self) -> int:
@@ -4603,6 +5057,35 @@ class OutboxView(ReadOnlyView):
         """
         ((waiting,),) = self._owner_file.rows('SELECT COUNT(*) FROM "outbox_records"')
         return int(str(waiting))
+
+
+# The value that Synchronisation writes for an exchange that ended without a failure. The kernel
+# imports no module (D-1057), so the core's export tests write that module's own value and read it
+# here. The kernel's ExchangeOutcome names what a screen shows, with other values.
+_COMPLETED_EXCHANGE: Final = "completed"
+
+
+class ExchangeLogView(ReadOnlyView):
+    """A read-only view of the data that another module owns.
+
+    Publication and analysis reads it before a package for publication (UC-11 E7). The owner is
+    Synchronisation and membership.
+    """
+
+    def last_exchange_completed(self) -> bool:
+        """Tell whether the last exchange that this computer logged completed.
+
+        Steps that call it: export_package, when the package is for publication (B2).
+
+        Returns:
+            True for an exchange that ended without a failure; False after any failure, and
+            before the first exchange.
+        """
+        rows = self._owner_file.rows(
+            'SELECT "outcome" FROM "exchange_log" ORDER BY "started_at" DESC, "finished_at" DESC'
+            " LIMIT 1"
+        )
+        return bool(rows) and rows[0][0] == _COMPLETED_EXCHANGE
 
 
 class PackageView(ReadOnlyView):
@@ -4802,6 +5285,7 @@ _STATUS_ON_ARRIVAL: Final = (
 )
 
 
+# pylint: disable-next=too-many-public-methods  # Each method is one reading of the same people.
 class PeopleView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
@@ -5241,6 +5725,39 @@ class PeopleView(ReadOnlyView):
         """
         raise NotImplementedError
 
+    def anonymised_people(self) -> tuple[PersonId, ...]:
+        """List the people who were anonymised.
+
+        Publication and analysis reads it before a retry of a stopped export (UC-11 E6.2).
+
+        Returns:
+            The people, in the order of their identifiers.
+        """
+        rows = self._owner_file.rows(
+            'SELECT "id" FROM "person" WHERE "anonymised" = 1 ORDER BY "id"'
+        )
+        return tuple(PersonId(UUID(str(person))) for (person,) in rows)
+
+    def stored_access(self) -> tuple[tuple[object, ...], ...]:
+        """Give every role grant, computer key and standing of a person, as the file holds them.
+
+        Publication and analysis compares them before a retry of a stopped export, since each of
+        them changes who may do what (UC-11 E6.2). The rows serve a comparison only.
+
+        Returns:
+            The rows of the grants, then of the keys, then of the standings, each in a fixed order.
+        """
+        return (
+            *self._owner_file.rows(
+                'SELECT "id", "role", "person", "state", "validity", "removed_at"'
+                ' FROM "role_grant" ORDER BY "id"'
+            ),
+            *self._owner_file.rows(
+                'SELECT "computer_key", "revoked" FROM "computer_key" ORDER BY "computer_key"'
+            ),
+            *self._owner_file.rows('SELECT "id", "status" FROM "person" ORDER BY "id"'),
+        )
+
 
 class ProposalView(ReadOnlyView):
     """A read-only view of the data that another module owns.
@@ -5500,14 +6017,6 @@ class SequenceView(ReadOnlyView):
         """
         raise NotImplementedError
 
-    def state_counts(self, deployment: DeploymentId) -> list[SequenceStateCount]:
-        """Reads data that another module offers through this read-only view.
-
-        Steps that call it: get_deployment 4.2, get_restore_outcome 4.2 and get_active_deployment
-        4.2.
-        """
-        raise NotImplementedError
-
     def sequences_in(self, scope: AnalysisFilters) -> list[Sequence]:
         """Reads data that another module offers through this read-only view.
 
@@ -5541,7 +6050,9 @@ class SequenceView(ReadOnlyView):
         planner added it on 18 November 2026 (D-1114).
 
         Steps that call it: the partition's commands and queries, through Annotation's
-        PartitionReads.sequences_of.
+        PartitionReads.sequences_of. The Field register calls it too, for the annotation work on a
+        deployment (get_deployment, get_active_deployment, get_restore_outcome,
+        get_deployment_deletion_warning).
 
         Args:
             deployments: The deployments of the level.
@@ -5734,9 +6245,9 @@ ORDER BY station.code
 class StationView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
-    The following modules read StationView: Annotation; Media; Models and datasets;
-    Synchronisation and membership. Each method reads the owner's SQLite file, opened read-only,
-    and never writes it (D-1038, D-1057).
+    The following modules read StationView: Annotation; Media; Models and datasets; Publication and
+    analysis; Synchronisation and membership. Each method reads the owner's SQLite file, opened
+    read-only, and never writes it (D-1038, D-1057).
     """
 
     def protected(self) -> frozenset[StationId]:
@@ -5815,6 +6326,20 @@ class StationView(ReadOnlyView):
             'SELECT "id" FROM "station" WHERE "code" = ? ORDER BY "id" LIMIT 1', (code,)
         )
         return None if not rows else StationId(UUID(str(rows[0][0])))
+
+    def protected_codes(self) -> tuple[tuple[StationId, str], ...]:
+        """List the protected stations, each with the random code that replaces its position.
+
+        Publication and analysis reads it before a retry of a stopped export (UC-11 E6.2).
+
+        Returns:
+            The stations with their codes, in the order of the stations' identifiers.
+        """
+        rows = self._owner_file.rows(
+            'SELECT "id", "random_code" FROM "station" WHERE "protected_since" IS NOT NULL'
+            ' ORDER BY "id"'
+        )
+        return tuple((StationId(UUID(str(station))), str(code)) for station, code in rows)
 
 
 class StorageAccountView(ReadOnlyView):

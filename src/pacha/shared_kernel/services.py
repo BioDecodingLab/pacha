@@ -11,19 +11,24 @@ The outbox has a SQLite file of its own, ``OUTBOX_FILE``, which no update of PAC
 A record counts as sent once a record file carries it, so a cancelled act never takes back a
 record that another computer may receive (UC-14 V15.2).
 
+An act that needs the cloud store keeps a mark on each of its records until its fate is known. The
+exchange then takes back an act that never reached the store, with what it wrote for the send
+(UC-01 E6, E9).
+
 tools/skeletons writes the skeleton of this file from the class diagrams of every module.
 """
 
 import datetime as dt
 import sqlite3
 import threading
-from collections.abc import Iterator, Mapping
+import uuid
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 from types import MappingProxyType, TracebackType
-from typing import Final, Protocol, Self
+from typing import Final, NewType, Protocol, Self
 
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.enumerations import FolderKind
@@ -37,6 +42,9 @@ from pacha.shared_kernel.record_files import (
 )
 from pacha.shared_kernel.records import Record, decode_record, encode_record, fingerprint_of
 from pacha.shared_kernel.values import Fingerprint, SentFile
+
+StoreActId = NewType("StoreActId", uuid.UUID)
+"""Names one act that needs the cloud store, on this computer alone and until its fate is known."""
 
 # The outbox's own file in PACHA's data folder, beside the file of each module. An update that
 # changes a module's tables rebuilds that module's file from the record files (S2 of D-1061). The
@@ -78,6 +86,29 @@ _TABLES: Final = (
     """CREATE TABLE IF NOT EXISTS outbox_keys (
         key TEXT PRIMARY KEY
     ) STRICT""",
+    # Each record of an act that needs the cloud store names its act here until the store holds one
+    # of them, the act is taken back or the exchange lets it wait (UC-01 E6). The mark commits with
+    # the record, so a power cut before the send leaves an act whose fate the next exchange decides.
+    # An act of the reserve waits for a full store, so its records say so too (D-891).
+    """CREATE TABLE IF NOT EXISTS outbox_store_acts (
+        identifier TEXT PRIMARY KEY,
+        act TEXT NOT NULL,
+        uses_reserve INTEGER NOT NULL
+    ) STRICT""",
+    # A file whose upload began may lie in the store although no answer confirmed it, so its row
+    # stays until the upload ends well or the file is written again (UC-10 E2, D-590).
+    """CREATE TABLE IF NOT EXISTS outbox_uploads (
+        key TEXT NOT NULL,
+        folder TEXT NOT NULL,
+        number INTEGER NOT NULL,
+        PRIMARY KEY (key, folder, number)
+    ) STRICT""",
+    # The modules drop the rows of a record after the outbox took it back. A cut between the two
+    # would leave the rows for good, so the line stays here until every module dropped them.
+    """CREATE TABLE IF NOT EXISTS outbox_taken_back (
+        position INTEGER PRIMARY KEY AUTOINCREMENT,
+        line BLOB NOT NULL
+    ) STRICT""",
 )
 # An outbox file of an earlier version gains the table of keys, empty, at its next opening. Its
 # record files and its waiting records then give the keys that this computer signed with before the
@@ -87,6 +118,28 @@ _TABLES: Final = (
 _KEYS_OF_AN_EARLIER_VERSION: Final = (
     "INSERT OR IGNORE INTO outbox_keys (key) SELECT key FROM outbox_files"
     " UNION SELECT json_extract(CAST(line AS TEXT), '$.key') FROM outbox_records"
+)
+
+
+# A written file whose records left the outbox went up, so a file that follows another in its series
+# and carries no waiting record names a predecessor that must reach the store as it was written.
+_LATER_FILE_WENT_UP: Final = (
+    "SELECT 1 FROM outbox_files WHERE key = ? AND folder = ? AND number > ?"
+    " AND (key, folder, number) NOT IN (SELECT key, folder, number FROM outbox_carried) LIMIT 1"
+)
+_FILES_FROM: Final = (
+    "SELECT key, folder, number, fingerprint FROM outbox_files"
+    " WHERE key = ? AND folder = ? AND number >= ? ORDER BY number"
+)
+_FIRST_CARRIERS: Final = (
+    "SELECT key, folder, MIN(number) FROM outbox_carried"
+    " WHERE identifier IN (SELECT identifier FROM outbox_store_acts WHERE act = ?)"
+    " GROUP BY key, folder"
+)
+_FORGET_FILE: Final = (
+    "DELETE FROM outbox_files WHERE key = ? AND folder = ? AND number = ?",
+    "DELETE FROM outbox_carried WHERE key = ? AND folder = ? AND number = ?",
+    "DELETE FROM outbox_uploads WHERE key = ? AND folder = ? AND number = ?",
 )
 
 
@@ -121,6 +174,41 @@ class Withdrawal:
 
     taken_back: tuple[Record, ...]
     sent: tuple[Record, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class UndecidedAct:
+    """An act that needs the cloud store, while PACHA cannot say that the store holds it.
+
+    Attributes:
+        act: The act's name on this computer.
+        records: Its records, in the order the act made them.
+        uploads: The files with its records, and the later files of their series, whose upload
+            began and that no answer confirmed. The store may hold each of them whole, half or not
+            at all (UC-10 E2). A later file counts here because taking the act back would write
+            that file again, and the store may hold its number already (D-581).
+        uses_reserve: Whether the act goes into the reserve that PACHA leaves in the store, as the
+            revocation of a key does. Such an act waits while the store is full (D-891).
+    """
+
+    act: StoreActId
+    records: tuple[Record, ...]
+    uploads: frozenset[SentFile]
+    uses_reserve: bool
+
+
+@dataclass(frozen=True, slots=True)
+class TakenBack:
+    """What ``RecordOutbox.take_back`` took back.
+
+    Attributes:
+        acts: The acts whose records left the outbox, in the order given.
+        files: The files that the outbox forgot. Each still holds the records taken back, or names
+            a file that does, so its local copy must be written again or deleted.
+    """
+
+    acts: tuple[UndecidedAct, ...]
+    files: tuple[SentFile, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -213,9 +301,10 @@ class KeyMemory(Protocol):
 class RecordOutbox:
     """Holds the records that wait to be sent, in the order they were made.
 
-    Synchronisation and membership owns the outbox, which keeps four tables in a SQLite file of
-    its own, ``OUTBOX_FILE``: the waiting records, the marks of those that a written record file
+    Synchronisation and membership owns the outbox, which keeps its tables in a SQLite file of its
+    own, ``OUTBOX_FILE``: the waiting records, the marks of those that a written record file
     carries, the record files written from them, and the keys that signed this computer's records.
+    Three more tables follow each act that needs the cloud store until its fate is known.
     That file sits apart from the module's file, which an update may rebuild from the record files
     (S2 of D-1061); no rebuild drops the outbox's file, so no waiting record is lost (D-577). Use
     the outbox in a ``with`` block, which closes the file at the end (C10 of D-1066). One lock
@@ -234,6 +323,8 @@ class RecordOutbox:
         self._lock = threading.Lock()
         # The lock serialises every call, so one connection may serve the local API's threads.
         self._connection = open_file(database, isolation_level=None, check_same_thread=False)
+        self._store_act: StoreActId | None = None
+        self._store_act_uses_reserve = False
         for statement in (*_PRAGMAS, *_TABLES, _KEYS_OF_AN_EARLIER_VERSION):
             self._connection.execute(statement)
 
@@ -315,9 +406,176 @@ class RecordOutbox:
                         " VALUES (?, ?, ?, ?)",
                         (identifier, folder, line, fingerprint_of(line)),
                     )
+                    if self._store_act is not None:
+                        connection.execute(
+                            "INSERT INTO outbox_store_acts (identifier, act, uses_reserve)"
+                            " VALUES (?, ?, ?)",
+                            (identifier, str(self._store_act), self._store_act_uses_reserve),
+                        )
                 elif kept[0] != line:
                     message = f"the outbox already holds another record {identifier}"
                     raise ValueError(message)
+
+    @contextmanager
+    def act_needing_store(self, *, uses_reserve: bool = False) -> Iterator[StoreActId]:
+        """Mark every record appended inside the ``with`` block as one act that needs the store.
+
+        The act stays marked until its fate is known, so a cut or a lost connection before its send
+        lets the next exchange take it back whole (UC-01 E6). The records of any other append, such
+        as an answer or a stamp, carry no mark and are never taken back (CE-4).
+
+        Args:
+            uses_reserve: Whether the act is one of the security and privacy acts, which wait for
+                a full store and use the reserve of its room (D-891).
+
+        Yields:
+            The act's name, which ``undecided_acts`` gives while its fate is open.
+
+        Raises:
+            RuntimeError: When another such act is open, whose records would join this one.
+        """
+        if self._store_act is not None:
+            message = "an act that needs the cloud store is still open"
+            raise RuntimeError(message)
+        act = self._store_act = StoreActId(uuid.uuid4())
+        self._store_act_uses_reserve = uses_reserve
+        try:
+            yield act
+        finally:
+            self._store_act = None
+
+    def undecided_acts(self) -> list[UndecidedAct]:
+        """List the acts that need the store and that PACHA cannot say it holds, the oldest first.
+
+        Returns:
+            Each act with its records and its unconfirmed uploads.
+        """
+        with self._transaction() as connection:
+            rows = connection.execute(
+                "SELECT acts.act, acts.uses_reserve, records.line, files.key, files.folder,"
+                " files.number, files.fingerprint FROM outbox_store_acts AS acts"
+                " JOIN outbox_records AS records ON records.identifier = acts.identifier"
+                " LEFT JOIN outbox_carried AS carried ON carried.identifier = acts.identifier"
+                " LEFT JOIN outbox_uploads AS uploads ON uploads.key = carried.key"
+                " AND uploads.folder = carried.folder AND uploads.number >= carried.number"
+                " LEFT JOIN outbox_files AS files ON files.key = uploads.key"
+                " AND files.folder = uploads.folder AND files.number = uploads.number"
+                " ORDER BY records.position"
+            ).fetchall()
+        records: dict[StoreActId, list[Record]] = {}
+        uploads: dict[StoreActId, set[SentFile]] = {}
+        of_the_reserve: set[StoreActId] = set()
+        for text, uses_reserve, line, *file in rows:
+            act = StoreActId(uuid.UUID(str(text)))
+            if uses_reserve:
+                of_the_reserve.add(act)
+            records.setdefault(act, []).append(decode_record(bytes(line)))
+            begun = uploads.setdefault(act, set())
+            if file[0] is not None:
+                begun.add(_file_of(file))
+        return [
+            UndecidedAct(act, tuple(made), frozenset(uploads[act]), act in of_the_reserve)
+            for act, made in records.items()
+        ]
+
+    def let_wait(self, acts: Sequence[StoreActId]) -> None:
+        """Let the records of these acts wait as any other record does, whatever happens next.
+
+        Args:
+            acts: The acts whose fate no longer depends on one send.
+        """
+        with self._transaction() as connection:
+            connection.executemany(
+                "DELETE FROM outbox_store_acts WHERE act = ?", [(str(act),) for act in acts]
+            )
+
+    def note_upload(self, file: SentFile) -> None:
+        """Remember that a file's upload begins, before the first byte leaves.
+
+        From then on only an answer of the store tells whether it holds the file (UC-01 E9).
+
+        Args:
+            file: A file that ``write_file`` wrote.
+        """
+        with self._transaction() as connection:
+            connection.execute(
+                "INSERT OR IGNORE INTO outbox_uploads (key, folder, number) VALUES (?, ?, ?)",
+                (file.key, file.folder, file.number),
+            )
+
+    def unconfirmed_uploads(self) -> frozenset[SentFile]:
+        """List the files whose upload began and that no answer of the store confirmed.
+
+        Returns:
+            The files, those without a record of an act that needs the store included.
+        """
+        with self._transaction() as connection:
+            rows = connection.execute(
+                "SELECT key, folder, number, fingerprint FROM outbox_files"
+                " WHERE (key, folder, number) IN (SELECT key, folder, number FROM outbox_uploads)"
+            ).fetchall()
+        return frozenset(map(_file_of, rows))
+
+    def take_back(self, acts: Sequence[UndecidedAct]) -> TakenBack:
+        """Take back acts that never reached the store, and forget the files written with them.
+
+        A file that carried a record taken back leaves its key's series, with every later file of
+        that series, since each file names the one before it (D-581). The other records of those
+        files wait again, and the caller writes the files again with them (UC-10 E2). The outbox
+        keeps the lines taken back until a block of ``lines_taken_back`` ends well.
+
+        An act stays when a later file of its series already went up. The store then needs the file
+        between them as it was written, so the act waits and goes up with it.
+
+        Args:
+            acts: Acts of ``undecided_acts`` that the store does not hold.
+
+        Returns:
+            The acts taken back and the files forgotten.
+        """
+        taken: list[UndecidedAct] = []
+        forgotten: dict[SentFile, None] = {}
+        with self._transaction() as connection:
+            for act in acts:
+                named = [(str(record.identifier),) for record in act.records]
+                carriers = connection.execute(_FIRST_CARRIERS, (str(act.act),)).fetchall()
+                connection.execute("DELETE FROM outbox_store_acts WHERE act = ?", (str(act.act),))
+                if any(
+                    connection.execute(_LATER_FILE_WENT_UP, file).fetchone() for file in carriers
+                ):
+                    continue
+                for first in carriers:
+                    rows = connection.execute(_FILES_FROM, first).fetchall()
+                    forgotten.update(dict.fromkeys(map(_file_of, rows)))
+                connection.executemany(
+                    "INSERT INTO outbox_taken_back (line)"
+                    " SELECT line FROM outbox_records WHERE identifier = ?",
+                    named,
+                )
+                connection.executemany("DELETE FROM outbox_records WHERE identifier = ?", named)
+                taken.append(act)
+            places = [(file.key, file.folder, file.number) for file in forgotten]
+            for statement in _FORGET_FILE:
+                connection.executemany(statement, places)
+        return TakenBack(tuple(taken), tuple(forgotten))
+
+    @contextmanager
+    def lines_taken_back(self) -> Iterator[list[bytes]]:
+        """Give the lines of the records taken back while the modules drop the rows of those.
+
+        The outbox forgets the lines when the ``with`` block ends without a failure. After a
+        failure or a power cut it still holds them, so the next call gives them again (D-577).
+
+        Yields:
+            Each line without its line end, in the order the records were made.
+        """
+        with self._transaction() as connection:
+            rows = connection.execute(
+                "SELECT line FROM outbox_taken_back ORDER BY position"
+            ).fetchall()
+        yield [bytes(row[0]) for row in rows]
+        with self._transaction() as connection:
+            connection.execute("DELETE FROM outbox_taken_back")
 
     def remembers_sending(self, files: list[SentFile]) -> bool:
         """Say whether this computer wrote every one of these record files.
@@ -441,6 +699,9 @@ class RecordOutbox:
     def remove(self, records: list[Record]) -> None:
         """Remove sent records and their marks from the outbox; a record no longer held is skipped.
 
+        An act that needs the store counts as sent with the first of its records that the store
+        holds. Its other records then wait like any others, so no act is taken back in part.
+
         Steps that call it: synchronise 10.
 
         Args:
@@ -448,8 +709,17 @@ class RecordOutbox:
         """
         identifiers = [(str(record.identifier),) for record in records]
         with self._transaction() as connection:
+            connection.executemany(
+                "DELETE FROM outbox_store_acts WHERE act IN"
+                " (SELECT act FROM outbox_store_acts WHERE identifier = ?)",
+                identifiers,
+            )
             connection.executemany("DELETE FROM outbox_records WHERE identifier = ?", identifiers)
             connection.executemany("DELETE FROM outbox_carried WHERE identifier = ?", identifiers)
+            connection.execute(
+                "DELETE FROM outbox_uploads WHERE (key, folder, number)"
+                " NOT IN (SELECT key, folder, number FROM outbox_carried)"
+            )
 
     def withdraw(self, records: list[Record]) -> Withdrawal:
         """Take back the records that no record file carries, and report the others as sent.
@@ -610,6 +880,16 @@ class RecordOutbox:
                 self._connection.execute("ROLLBACK")
                 raise
             self._connection.execute("COMMIT")
+
+
+def _file_of(row: Sequence[object]) -> SentFile:
+    key, folder, number, fingerprint = row
+    return SentFile(
+        key=ComputerKeyId(str(key)),
+        folder=str(folder),
+        number=int(str(number)),
+        fingerprint=Fingerprint(str(fingerprint)),
+    )
 
 
 class TimeMark(StrEnum):

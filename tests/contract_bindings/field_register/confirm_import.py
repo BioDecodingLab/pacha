@@ -43,13 +43,12 @@ from pacha.field_register.tables import (
     SurveyRow,
     VisitRow,
 )
-from pacha.shared_kernel.dtos import DoubtResolution, GroupingCorrection, ImportConfirmation
+from pacha.shared_kernel.dtos import DoubtResolution, ImportConfirmation
 from pacha.shared_kernel.enumerations import (
     CameraEventKind,
     ControlPhotoSource,
     DeploymentState,
     DoubtKind,
-    GroupingKind,
     VisitAction,
 )
 from pacha.shared_kernel.identifiers import CameraId, DeploymentId, SurveyId
@@ -70,6 +69,7 @@ from tests.contract_bindings.field_register.table import (
     opener,
 )
 from tests.support.field_register import COORDINATOR, NOW, ORGANISATION, RegisterWorld, typed_time
+from tests.support.import_confirmation import camera_correction
 
 LABEL: Final = "CAM 301"
 STATION: Final = "ST41"
@@ -107,15 +107,7 @@ def _registered_already(world: RegisterWorld) -> Arguments:
 def _restoring(world: RegisterWorld) -> Arguments:
     camera = deleted(world, "CAM 302")
     season(world, 11, camera="CAM 302", station="ST42")
-    correction = GroupingCorrection(
-        kind=GroupingKind.CAMERA,
-        typed_label="CAM 302",
-        camera=camera,
-        station=None,
-        memory_card=None,
-        confirmed_as_new=False,
-        restore_deleted_camera=True,
-    )
+    correction = camera_correction("CAM 302", camera, restore=True)
     arguments = {"coordinator": COORDINATOR, "confirmation": confirm_all(world, _surveys(world))}
     return _with(arguments, grouping_corrections=(correction,))
 
@@ -123,15 +115,7 @@ def _restoring(world: RegisterWorld) -> Arguments:
 def _grouping(world: RegisterWorld) -> Arguments:
     camera = world.camera("CAM 216")
     season(world, 21, camera=MISSPELT, station="ST43")
-    correction = GroupingCorrection(
-        kind=GroupingKind.CAMERA,
-        typed_label=MISSPELT,
-        camera=camera,
-        station=None,
-        memory_card=None,
-        confirmed_as_new=False,
-        restore_deleted_camera=False,
-    )
+    correction = camera_correction(MISSPELT, camera)
     arguments = {"coordinator": COORDINATOR, "confirmation": confirm_all(world, _surveys(world))}
     return _with(arguments, grouping_corrections=(correction,))
 

@@ -11,10 +11,13 @@ from tests.support.people import IRIS_ACCOUNT
 from tests.support.sign_up_queries import (
     account_is_confirmed,
     binding,
+    shown,
 )
 
 open_world = binding(
     arguments=lambda _world, _scene: {"storage_account": IRIS_ACCOUNT},
     preconditions={"P1": account_is_confirmed},
-    result=lambda _world, scene, found: found == [scene.valid, scene.forged, scene.look_alike],
+    result=lambda _world, scene, found: (
+        found == [shown(each) for each in (scene.valid, scene.forged, scene.look_alike)]
+    ),
 )

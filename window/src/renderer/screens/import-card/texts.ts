@@ -431,6 +431,8 @@ export const CHANGED = {
 /** What the screen says when the core refuses or does not answer. */
 export const PROBLEMS = {
   unavailable: 'PACHA no responde en esta computadora. Espera un momento y vuelve a intentarlo.',
+  cloud:
+    'La nube no responde o todavía no confirma tu último cambio, así que PACHA no guardó nada. Vuelve a intentarlo en unos minutos.',
   notBuilt: 'Esta parte de PACHA todavía no está lista en esta versión.',
   role: 'Solo una persona coordinadora puede importar tarjetas.',
   unknown: 'PACHA no encuentra la carpeta, la estación o la visita de esta tarjeta.',

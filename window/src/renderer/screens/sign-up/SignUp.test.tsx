@@ -329,6 +329,97 @@ describe('the sign-up of an invited person', WALK, () => {
     await see(SIGN_UP_TEXTS.join.title);
   });
 
+  it('names the organisation where the storage names no sharer, on each card of its folder', async () => {
+    const api = invitedApi().answer(
+      `${P}list_organisations_found`,
+      done([{ ...PARAMO, shared_by: '' }]),
+    );
+    const { user } = draw(api);
+
+    await signIn(user);
+    await see('Confirma tu organización');
+    expect(screen.getByRole('checkbox', { name: PARAMO.name })).toBeChecked();
+    expect(screen.queryByText(/compartió/u)).toBeNull();
+    expect(screen.getByText('FP')).toBeInTheDocument();
+    await press(user, 'Unirme');
+
+    await see('¿Cómo te verán los demás?');
+    expect(screen.queryByText(/compartió/u)).toBeNull();
+    expect(screen.getByText('FP')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['unsigned', [{ ...folder, shared_by: '' }], [], ['En tu Google Drive']],
+    ['mismatch', [], [{ ...folder, shared_by: '' }], ['No coincide con tu código', 'FP']],
+  ] as const)(
+    'leaves the sharer out of the card «%s» where the storage names nobody (E5, E12)',
+    async (card, forged, others, shown) => {
+      const api = invitedApi()
+        .answer(`${P}list_organisations_found`, done([]))
+        .answer(`${P}list_folders_failing_check`, done([...forged]))
+        .answer(`${P}list_folders_with_founding_record`, done([...others]));
+      const { user } = draw(api);
+
+      await signIn(user);
+
+      await see(SIGN_UP_TEXTS[card].title);
+      expect(screen.getByText(folder.folder)).toBeVisible();
+      expect(screen.queryByText(/compartió/u)).toBeNull();
+      for (const text of shown) {
+        expect(screen.getByText(text)).toBeVisible();
+      }
+    },
+  );
+
+  it('shows an organisation and the copy of its founding record in two rows (E12)', async () => {
+    const complaint = vi.spyOn(console, 'error');
+    const copy = { ...PARAMO, shared_by: 'Mateo Lara' };
+    const api = invitedApi().answer(`${P}list_organisations_found`, done([PARAMO, copy]));
+    const { user } = draw(api);
+
+    await signIn(user);
+
+    await see('Confirma tus organizaciones');
+    // Each avatar shows the sharer's initials beside the organisation's name (frame 959:174336).
+    for (const [sharer, initials] of [
+      [PARAMO.shared_by, 'NS'],
+      [copy.shared_by, 'ML'],
+    ] as const) {
+      expect(screen.getByText(SIGN_UP_TEXTS.confirm.sharedBy(sharer))).toBeVisible();
+      expect(screen.getByText(initials)).toBeVisible();
+    }
+    // React complains of two rows with one key, since it may then draw one of them twice.
+    expect(complaint).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      'unsigned',
+      'list_folders_failing_check',
+      ['«Compartidos conmigo», en tu Google Drive', 'En tu Google Drive'],
+    ],
+    ['mismatch', 'list_folders_with_founding_record', ['ML', 'FP']],
+  ] as const)(
+    'shows a shared folder and one of the same name without a sharer in two rows of «%s» (E5, E12)',
+    async (card, query, shown) => {
+      const complaint = vi.spyOn(console, 'error');
+      const api = invitedApi()
+        .answer(`${P}list_organisations_found`, done([]))
+        .answer(`${P}list_folders_failing_check`, done([]))
+        .answer(`${P}${query}`, done([folder, { ...folder, shared_by: '' }]));
+      const { user } = draw(api);
+
+      await signIn(user);
+
+      await see(SIGN_UP_TEXTS[card].title);
+      expect(screen.getAllByText(folder.folder)).toHaveLength(2);
+      for (const text of shown) {
+        expect(screen.getByText(text)).toBeVisible();
+      }
+      expect(complaint).not.toHaveBeenCalled();
+    },
+  );
+
   it('takes a person with no folder to the founding (E4)', async () => {
     const api = invitedApi()
       .answer(`${P}list_organisations_found`, done([]))

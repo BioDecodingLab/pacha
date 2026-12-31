@@ -1,10 +1,8 @@
-"""The steps of the flows of UC-11 that this binding performs: V4, E1, E2, E3, E4, E5 and E6.
+"""The steps of the flows of UC-11 that this binding performs: V4, E1, E2, E3, E4 and E5.
 
 Each flow is a table from the text of a step to the function that performs it, so a flow that a
 later task binds adds a table and a line in ``FLOWS`` (C13 of D-1066). A text that a table lacks
-fails the scenario by name, which tells the QA agent that the scenario changed. A step that waits
-for a task has a row that reports the scenario pending with the task's name, as the two examples
-of the retry in E6 do.
+fails the scenario by name, which tells the QA agent that the scenario changed.
 """
 
 import re
@@ -14,11 +12,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from typing import Final
 
-import pytest
-
-from pacha.local_api.publication_parts import STAGING_FOLDER
 from pacha.publication.errors import PackageFailsValidation
-from pacha.publication.staging import KEPT_FOLDER
 from pacha.shared_kernel.dtos import ExportScope
 from pacha.shared_kernel.enumerations import (
     CaptureMethod,
@@ -32,7 +26,7 @@ from pacha.shared_kernel.enumerations import (
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import SurveyId
 from pacha.shared_kernel.own_lock import open_file
-from tests.acceptance.steps.scenario import PENDING, Step
+from tests.acceptance.steps.scenario import Step
 from tests.scenario_bindings.publication.uc_11_world import ExportWorld
 from tests.support.export_scope import PERSON_TRACK, WEST
 from tests.support.publication_season import moment
@@ -45,7 +39,8 @@ type Reading = Callable[[ExportWorld, re.Match[str]], bool]
 type Table[T] = Sequence[tuple[re.Pattern[str], T]]
 
 
-def _table[T](*rows: tuple[str, T]) -> Table[T]:
+def table_of[T](*rows: tuple[str, T]) -> Table[T]:
+    """Compile the text of each step of a table beside what performs or reads it."""
     return [(re.compile(text), act) for text, act in rows]
 
 
@@ -127,7 +122,7 @@ def _licences_may_change(world: ExportWorld, found: re.Match[str]) -> bool:
     )
 
 
-V4_WHEN = _table(
+V4_WHEN = table_of(
     (
         (
             r"Greta, a coordinator, sets the organisation's default licences: (?P<data>.+) for "
@@ -136,7 +131,7 @@ V4_WHEN = _table(
         _set_licences,
     )
 )
-V4_THEN = _table(
+V4_THEN = table_of(
     (r"PACHA shows the default licences saved, signed by Greta", _licences_saved),
     (r"Greta's next export starts with these licences", _licences_start_exports),
     (r"Greta may change them for a single package", _licences_may_change),
@@ -185,17 +180,17 @@ def _back_to_the_scope(world: ExportWorld, found: re.Match[str]) -> bool:
     return not preview.packages
 
 
-E1_GIVEN = _table(
+E1_GIVEN = table_of(
     (r"the first cards of «Survey 2026» were imported a week ago", _nothing),
     (r"none of its fields is Final yet", _scope_without_final_fields),
 )
-E1_WHEN = _table(
+E1_WHEN = table_of(
     (
         r"Greta, a coordinator, asks for a package of «Survey 2026» at Final fields only",
         _asks_at_final_fields,
     ),
 )
-E1_THEN = _table(
+E1_THEN = table_of(
     (
         r"PACHA says that nothing in the scope reaches the evidence level",
         _nothing_reaches_the_level,
@@ -301,7 +296,7 @@ def _taken_back_to_the_choices(world: ExportWorld, found: re.Match[str]) -> bool
     )
 
 
-E2_GIVEN = _table(
+E2_GIVEN = table_of(
     (
         (
             r"the organisation allowed, by a coordinator's signed choice, the files of media "
@@ -311,7 +306,7 @@ E2_GIVEN = _table(
     ),
     (r"(?P<number>\d+) media of «Survey 2025» show people", _media_show_people),
 )
-E2_WHEN = _table(
+E2_WHEN = table_of(
     (
         (
             r"Greta, a coordinator, exports «Survey 2025» with its media files as a package "
@@ -329,7 +324,7 @@ E2_WHEN = _table(
     (r"Greta confirms that they go into this internal package", _confirms_people_files),
     (r"Greta declines", _declines_people_files),
 )
-E2_THEN = _table(
+E2_THEN = table_of(
     (r"PACHA says that (?P<number>\d+) of its media show people", _says_how_many_show_people),
     (
         (
@@ -402,20 +397,20 @@ def _writes_the_package(world: ExportWorld, found: re.Match[str]) -> bool:
     return world.failure is None and package.design is SamplingDesign.SIMPLE_RANDOM
 
 
-E3_GIVEN = _table(
+E3_GIVEN = table_of(
     (
         r"the deployment at CAM06 has a camera tilt of (?P<degrees>\d+) degrees, typed by mistake",
         _tilt_typed_by_mistake,
     ),
 )
-E3_WHEN = _table(
+E3_WHEN = table_of(
     (r"Greta, a coordinator, exports «Survey 2025»", _exports_the_survey),
     (
         r"Greta corrects the tilt in the deployment and exports again",
         _corrects_the_tilt_and_exports,
     ),
 )
-E3_THEN = _table(
+E3_THEN = table_of(
     (
         r"PACHA lists the error: the tilt lies outside the \u221290 to 90 that Camtrap DP allows",
         _lists_the_tilt_error,
@@ -483,21 +478,21 @@ def _taken_back_to_the_export_choices(world: ExportWorld, found: re.Match[str]) 
     return bool(listed) and not world.publication.out.exists()
 
 
-E4_GIVEN = _table(
+E4_GIVEN = table_of(
     (
         r"the carrion survey of 2025 has no contributors listed yet",
         _carrion_survey_lists_no_contributors,
     ),
     (r"Greta chose (?P<licence>.+) as the data licence", _chooses_a_licence),
 )
-E4_WHEN = _table(
+E4_WHEN = table_of(
     (r"Greta, a coordinator, exports the carrion survey of 2025", _exports_the_carrion_survey),
     (
         r"Greta, a coordinator, exports «Survey 2025» as a package for publication",
         _exports_for_publication,
     ),
 )
-E4_THEN = _table(
+E4_THEN = table_of(
     (r"PACHA names the missing contributors of that survey", _names_the_missing_contributors),
     (r"PACHA names (?P<licence>.+) as a licence GBIF does not accept", _names_the_licence),
     (r"PACHA takes Greta back to the export's choices", _taken_back_to_the_export_choices),
@@ -570,7 +565,7 @@ def _back_to_the_choices(world: ExportWorld, found: re.Match[str]) -> bool:
     return world.request.media_content is MediaContent.FILES and bool(preview.packages)
 
 
-E5_GIVEN = _table(
+E5_GIVEN = table_of(
     (r"Greta, a coordinator, works at a field station without a connection", _nothing),
     (
         (
@@ -580,102 +575,18 @@ E5_GIVEN = _table(
         _photos_missing,
     ),
 )
-E5_WHEN = _table(
+E5_WHEN = table_of(
     (r"Greta exports «Survey 2026» with its files", _exports_with_its_files),
     (r"Greta confirms that only their references go in", _references_only),
     (r"Greta declines", _keeps_the_choices),
 )
-E5_THEN = _table(
+E5_THEN = table_of(
     (r"PACHA names the (?P<number>\d+) missing photos", _names_the_missing_photos),
     (
         r"PACHA builds the package with the references of the (?P<number>\d+) photos",
         _references_of_the_missing_photos,
     ),
     (r"PACHA takes her back to the export's choices", _back_to_the_choices),
-)
-
-
-# --- E6: the destination lacks room, or the export stops ----------------------------------------
-
-_GIGABYTE: Final = 1024**3
-"""A gigabyte as a drive shows it, the unit that ``no_room_error`` reports (D-593)."""
-_RETRY_WAITS: Final = (
-    "the retry of a stopped export (UC-11 E6.2) and Follow background work (UC-50 V1)"
-)
-
-
-def _writes_to_the_drive(world: ExportWorld, found: re.Match[str]) -> None:
-    world.notes["needed"] = int(found["size"]) * _GIGABYTE
-    world.asked(media_content=MediaContent.FILES)
-
-
-def _drive_has_room_for_less(world: ExportWorld, found: re.Match[str]) -> None:
-    needed = world.notes["needed"]
-    assert isinstance(needed, int)  # The Given step made it.
-    assert world.request is not None  # The Given step made it.
-    world.drive.full = True
-    world.drive.room = (round(float(found["room"]) * _GIGABYTE), needed)
-    world.failure = None
-    try:
-        world.publication.service.export_package(world.coordinator, world.request)
-    except OSError as error:
-        world.failure = error
-
-
-def _the_retry_waits(world: ExportWorld, found: re.Match[str]) -> None:
-    del world, found
-    pytest.skip(f"{PENDING} UC-11 flow E6 waits for {_RETRY_WAITS}")
-
-
-def _says_how_much_room_the_drive_has(world: ExportWorld, found: re.Match[str]) -> bool:
-    assert world.request is not None  # The Given step made it.
-    listed = world.publication.service.list_export_problems(world.coordinator, world.request)
-    return (
-        isinstance(world.failure, OSError)
-        and [item.kind for item in listed] == [_KIND.DESTINATION_LACKS_ROOM]
-        and f"{found['room']} GB free" in listed[0].message
-    )
-
-
-def _leaves_nothing_on_the_drive(world: ExportWorld, found: re.Match[str]) -> bool:
-    # The fake drive raises before it records a name, so this step holds by construction. The
-    # rule of the real folder is proven by ``test_a_destination_without_room_gets_nothing``
-    # (UC-11 E6).
-    del found
-    return not world.drive.written and not world.drive.locked
-
-
-def _another_drive_can_take_the_package(world: ExportWorld, found: re.Match[str]) -> bool:
-    del found
-    assert world.request is not None  # The Given step made it.
-    other = world.request.model_copy(update={"destination": str(world.publication.out / "other")})
-    kept = world.files.folder / STAGING_FOLDER / KEPT_FOLDER
-    problems = world.publication.service.list_export_problems(world.coordinator, other)
-    # The finished files wait on this computer, and a request for another drive meets no problem.
-    return kept.is_dir() and any(kept.iterdir()) and problems == []
-
-
-E6_GIVEN = _table(
-    (
-        (
-            r"Greta, a coordinator, writes the package of «Survey 2025» with its files, about "
-            r"(?P<size>\d+) GB, to the USB drive E:"
-        ),
-        _writes_to_the_drive,
-    ),
-)
-E6_WHEN = _table(
-    (r"the drive has (?P<room>\d+\.\d) GB free", _drive_has_room_for_less),
-    (r"the export stops halfway", _the_retry_waits),
-    (
-        r"the export stops halfway and a station becomes protected before the retry",
-        _the_retry_waits,
-    ),
-)
-E6_THEN = _table(
-    (r"PACHA says that the drive has (?P<room>\d+\.\d) GB free", _says_how_much_room_the_drive_has),
-    (r"PACHA leaves nothing on E:", _leaves_nothing_on_the_drive),
-    (r"Greta can write the package to another drive", _another_drive_can_take_the_package),
 )
 
 
@@ -686,6 +597,5 @@ FLOWS: Final[Mapping[str, Flow]] = {
     "E3": Flow(given=E3_GIVEN, when=E3_WHEN, then=E3_THEN),
     "E4": Flow(given=E4_GIVEN, when=E4_WHEN, then=E4_THEN),
     "E5": Flow(given=E5_GIVEN, when=E5_WHEN, then=E5_THEN),
-    "E6": Flow(given=E6_GIVEN, when=E6_WHEN, then=E6_THEN),
 }
 """The flows that this binding performs, by the flow of the scenario's tag."""

@@ -4,8 +4,9 @@ The binding performs the following flows over the real services of Publication, 
 Media, which share one data folder (uc_11_world.py): V4 (the default licences), E1 (nothing in
 the scope reaches the evidence level), E2 (the files of media showing people), E3 (the package
 fails the validation), E4 (the metadata are incomplete or wrong), E5 (files that this computer
-lacks) and E6 (the destination lacks room; its two examples of a retry report pending). The steps
-of each flow are tables in uc_11_flows.py.
+lacks), E6 (the destination lacks room, or the export stops), E7 (a package for publication needs
+the cloud store) and V2 (a new version of a published dataset). The steps of V4 and E1 to E5 are
+tables in uc_11_flows.py, and those of V2, E6 and E7 are tables in uc_11_retry.py.
 
 Flow V5 lifts the mark «not public» in Annotation's file alone, so its steps belong to the world
 of uc_11_lift.py, which ``UC11World`` opens when the first step of V5 arrives. Every other flow
@@ -24,35 +25,28 @@ import pytest
 from pacha.publication.destination import FolderDestination
 from pacha.publication.ports import ExportDestinationPort
 from pacha.publication.staging import Staging
+from pacha.shared_kernel.work import WorkApart
 from tests.acceptance.steps.scenario import PENDING, Step
 from tests.scenario_bindings.publication.uc_11_flows import FLOWS, Action, Flow, Table, find
 from tests.scenario_bindings.publication.uc_11_lift import LiftWorld
+from tests.scenario_bindings.publication.uc_11_retry import RETRY_FLOWS
 from tests.scenario_bindings.publication.uc_11_world import ExportWorld
-from tests.support.export_fakes import FakeDestination
+from tests.support.export_fakes import FailingApart, FillingDrive
 from tests.support.scenario_worlds import unknown_step
 
 _LIFT_FLOW: Final = "V5"
 """The flow whose steps belong to ``LiftWorld``."""
-_FLOWS_ON_A_FAKE_DRIVE: Final = frozenset({"E6"})
-"""The flows whose drive fills up, which a fake drive does at the step that says so."""
+_FLOW_THAT_STOPS: Final = "E6"
+"""The flow whose drive fills up and whose export stops, each at the step that says so."""
 _WAITS: Final = {
     "main": (
         "P1-SPLIT (#724) and P1-NAMES (#725), which write the rows of «hora no "
         "recuperable» and the people's names"
     ),
     "V1": "the window's task (#491), which synchronises with the cloud store first",
-    "V2": (
-        "the window's task (#491), which synchronises with the cloud store before a "
-        "package for publication"
-    ),
     "V3": (
         "the task that writes the files for R (#209): no operation writes analysis "
         "input files to a destination yet"
-    ),
-    "E7": (
-        "the window's task (#491) and the refusal of export_package (B2 of its contract): no "
-        "export yet refuses a package for publication without the cloud store, so no last run "
-        "holds CloudStoreUnreachable"
     ),
     "E8": "the deployment note: no column of the package writes it and no operation restricts it",
 }
@@ -72,6 +66,7 @@ class ExportScenario:
         folder: Path,
         *,
         destination: Callable[[Staging], ExportDestinationPort] = FolderDestination,
+        apart: WorkApart | None = None,
     ) -> Iterator[Self]:
         """Open the three modules over one data folder, and close them at the end.
 
@@ -79,11 +74,12 @@ class ExportScenario:
             folder: A folder of the scenario's own.
             destination: Makes the destination from the staging folder; a folder of the disk by
                 default.
+            apart: The runner of the export's long work; one that runs it at once by default.
 
         Yields:
             The world.
         """
-        with ExportWorld.open(folder, destination=destination) as world:
+        with ExportWorld.open(folder, destination=destination, apart=apart) as world:
             yield cls(world)
 
     def given(self, step: Step) -> None:
@@ -132,7 +128,7 @@ class ExportScenario:
 
     @staticmethod
     def _flow(step: Step) -> Flow:
-        flow = FLOWS.get(step.flow)
+        flow = {**FLOWS, **RETRY_FLOWS}.get(step.flow)
         if flow is None:
             waits = _WAITS.get(step.flow, "the task that binds it")
             pytest.skip(f"{PENDING} UC-11 flow {step.flow} waits for {waits}")
@@ -180,11 +176,12 @@ class UC11World:
             self._current = self._lift
         else:
             if self._export is None:
-                # The flows whose drive fills up or stops cannot use a real folder (UC-11 E6).
-                drive = (
-                    FakeDestination if step.flow in _FLOWS_ON_A_FAKE_DRIVE else FolderDestination
+                stops = step.flow == _FLOW_THAT_STOPS
+                opened = ExportScenario.open(
+                    self._subfolder("export"),
+                    destination=FillingDrive if stops else FolderDestination,
+                    apart=FailingApart() if stops else None,
                 )
-                opened = ExportScenario.open(self._subfolder("export"), destination=drive)
                 self._export = self._stack.enter_context(opened)
             self._current = self._export
         return self._current

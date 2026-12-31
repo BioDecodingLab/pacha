@@ -16,6 +16,7 @@ from hypothesis import strategies as st
 
 from pacha.shared_kernel.enumerations import StorageKind
 from pacha.synchronisation.adapters.named_folder_store import NamedFolderStore
+from pacha.synchronisation.folder_paths import LoneFolders, WholeFolder
 from pacha.synchronisation.ports import (
     ChangeList,
     CloudStoreError,
@@ -122,7 +123,7 @@ def test_each_call_has_the_effect_and_the_answer_of_the_storage_s_own_call(metho
     by_name, by_path = _mounted_at(""), _mounted_at(_ON_Y)
 
     expected = call(by_name)
-    answer = call(NamedFolderStore(by_path, by_path, lambda: _ON_Y))
+    answer = call(NamedFolderStore(by_path, by_path, lambda: WholeFolder(_ON_Y)))
 
     assert answer == expected
     assert by_path.asked == [f"{_ON_Y}/{name}" if name else _ON_Y for name in by_name.asked]
@@ -131,10 +132,55 @@ def test_each_call_has_the_effect_and_the_answer_of_the_storage_s_own_call(metho
     assert by_path.accesses == by_name.accesses
 
 
+# A computer that reaches «shared» and «third» alone asks the storage for them by their own paths.
+# A question about the storage has the empty name, which the shared folder answers (UC-15 E4).
+@pytest.mark.parametrize(
+    ("ask", "asked"),
+    [
+        (lambda store: store.read_file(_FILE), f"d/1/{_FILE.removeprefix('shared/')}"),
+        (lambda store: store.list_folders("third"), "d/3"),
+        (lambda store: store.room(""), "d/1"),
+        (lambda store: store.items(""), "d/1"),
+        (lambda store: store.rclone_name(""), "d/1"),
+    ],
+    ids=["a file", "a folder", "room", "items", "rclone's name"],
+)
+def test_a_name_in_a_lone_folder_reaches_the_path_of_that_folder(
+    ask: Callable[[_Store], object], asked: str
+) -> None:
+    drive = FakeCloudStore({f"d/1/{_FILE.removeprefix('shared/')}": _CONTENT})
+    drive.make_folder("d/3")
+    mounted = MountedStore(drive, "")
+
+    ask(NamedFolderStore(mounted, mounted, lambda: LoneFolders("d/1", third="d/3")))
+
+    assert mounted.asked == [asked]
+
+
+def test_the_files_of_a_lone_folder_have_the_names_that_every_computer_gives_them() -> None:
+    lone = FakeCloudStore({f"d/1/{_FILE.removeprefix('shared/')}": _CONTENT})
+    mounted = MountedStore(lone, "")
+    store = NamedFolderStore(mounted, mounted, lambda: LoneFolders("d/1"))
+
+    assert [stored.path for stored in store.list_files("shared")] == [_FILE]
+    assert list(store.hashes_under("shared", HashKind.SHA256)) == [_FILE]
+
+
+@pytest.mark.parametrize("name", ["", "coordinators", "coordinators/people/a.json"])
+def test_a_folder_that_the_storage_shares_nowhere_is_refused_before_any_call(name: str) -> None:
+    mounted = MountedStore(FakeCloudStore(), "")
+    store = NamedFolderStore(mounted, mounted, lambda: LoneFolders("d/1"))
+
+    with pytest.raises(CloudStoreError, match="shares no folder"):
+        store.list_folders(name)
+
+    assert not mounted.asked
+
+
 def test_media_gets_rclone_s_name_of_a_folder_at_the_path_of_this_computer() -> None:
     mounted = _mounted_at(_ON_Y)
 
-    named = NamedFolderStore(mounted, mounted, lambda: _ON_Y).rclone_name("shared")
+    named = NamedFolderStore(mounted, mounted, lambda: WholeFolder(_ON_Y)).rclone_name("shared")
 
     assert named == (mounted.control, f"{_ON_Y}/shared")
 
@@ -159,7 +205,7 @@ def test_a_founding_while_the_core_runs_opens_the_store_at_its_folder() -> None:
     with pytest.raises(CloudStoreError):
         store.write_file(_FILE, _CONTENT)
 
-    kept.keep(_ON_Z, StorageKind.NETWORK_DRIVE)
+    kept.keep(WholeFolder(_ON_Z), StorageKind.NETWORK_DRIVE)
     store.write_file(_FILE, _CONTENT)
 
     assert drive.files == {_FILE: _CONTENT}

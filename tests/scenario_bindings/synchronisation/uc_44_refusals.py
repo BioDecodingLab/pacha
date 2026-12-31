@@ -50,6 +50,7 @@ from pacha.synchronisation.domain import (
 from pacha.synchronisation.exchange_sources import ORGANISATION_FOLDERS, FolderList, NoExtraKeys
 from pacha.synchronisation.exchange_store import ExchangeStore, FileState
 from pacha.synchronisation.file_parts import fingerprint_of_file, with_stamps
+from pacha.synchronisation.folder_paths import WholeFolder
 from pacha.synchronisation.incoming import ActJudgement, Incoming
 from pacha.synchronisation.key_trust import TrustedKeys
 from pacha.synchronisation.records import (
@@ -825,7 +826,7 @@ def _read_the_shared_folder(world: SignUpWorld, computer: FoundingWorld) -> None
     mounted = MountedStore(computer.cloud, "")
     Incoming(
         store=ExchangeStore(computer.own),
-        cloud=NamedFolderStore(mounted, mounted, lambda: ROOT),
+        cloud=NamedFolderStore(mounted, mounted, lambda: WholeFolder(ROOT)),
         folders=FolderList((ORGANISATION_FOLDERS[FolderKind.SHARED_FOLDER],)),
         keys=TrustedKeys(computer.own, NoExtraKeys()),
         readers=FORMAT_READERS,

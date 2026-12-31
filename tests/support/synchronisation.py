@@ -40,6 +40,7 @@ from pacha.shared_kernel.identifiers import ComputerKeyId, ObservationFieldId
 from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.values import Fingerprint
 from pacha.synchronisation.domain import RecordFile, StampAnswer
+from pacha.synchronisation.folder_paths import FolderPaths
 from pacha.synchronisation.ports import (
     ClockErrorStore,
     CloudStore,
@@ -382,45 +383,47 @@ class FakeFieldReaders:
 
 @dataclass
 class FakeOrganisationFolders(OrganisationFolderStore):
-    """Keeps the path of the organisation's folder in memory, and counts each write.
+    """Keeps the paths of the organisation's folders in memory, and counts each write.
 
     Attributes:
-        root: The kept path, or None.
-        storage: The storage kept with the path, or None.
-        founder_key: The founder's public key that a sign-up kept with the path, or None.
-        writes: How many times a caller kept or forgot a path.
+        paths: The kept paths, or None.
+        storage: The storage kept with the paths, or None.
+        founder_key: The founder's public key that a sign-up kept with the paths, or None.
+        writes: How many times a caller kept or forgot the paths.
     """
 
-    root: str | None = None
+    paths: FolderPaths | None = None
     storage: StorageKind | None = None
     founder_key: bytes | None = None
     writes: int = 0
 
-    def keep(self, root: str, storage: StorageKind, founder_key: bytes | None = None) -> None:
-        """Keep a path and its storage in place of the ones kept before.
+    def keep(
+        self, paths: FolderPaths, storage: StorageKind, founder_key: bytes | None = None
+    ) -> None:
+        """Keep the paths and their storage in place of the ones kept before.
 
         Args:
-            root: The path of «PACHA · name» from the store's root.
+            paths: Where the computer reaches the organisation's folders.
             storage: The storage that holds the folder.
             founder_key: The public part of the founder's first key, or None.
         """
         self.founder_key = founder_key
-        self.root = root
+        self.paths = paths
         self.storage = storage
         self.writes += 1
 
     def forget(self) -> None:
-        """Forget the kept path with its storage and key, as the file removes the whole row."""
-        self.root = self.storage = self.founder_key = None
+        """Forget the kept paths with their storage and key, as the file removes the whole row."""
+        self.paths = self.storage = self.founder_key = None
         self.writes += 1
 
-    def last(self) -> str | None:
-        """Give the kept path.
+    def last(self) -> FolderPaths | None:
+        """Give the kept paths.
 
         Returns:
-            The path, or None when none is kept.
+            The paths, or None when none are kept.
         """
-        return self.root
+        return self.paths
 
 
 @dataclass

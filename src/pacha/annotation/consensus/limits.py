@@ -53,20 +53,10 @@ from pacha.shared_kernel.identifiers import (
     ObservationId,
     PersonId,
 )
-from pacha.shared_kernel.views import identifier_list
+from pacha.shared_kernel.views import FIELD_IN_FORCE, identifier_list
 
 # One expert holds an experts' check batch, which PACHA cuts for her alone (UC-47 V6, D-726).
 _PEOPLE_OF_A_CHECK: Final = 1
-
-ROW_COUNTS: Final = (
-    "f.arrived_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM removal_record r"
-    " WHERE r.removed = f.track AND r.arrived_at IS NOT NULL)"
-)
-"""The condition for a row ``f`` of ``field_of_a_sequence`` to count on every computer.
-
-A row counts once its record arrived, since one that waits is on its author's computer alone
-(D-370), and until a removal that arrived ends its track.
-"""
 
 SEQUENCE_OPENS: Final = (
     "NOT EXISTS (SELECT 1 FROM sequence_repair p WHERE p.sequence = {sequence} AND p.in_repair = 1)"
@@ -85,11 +75,11 @@ _KIND: Final = "SELECT is_experts_check FROM review_batch WHERE id = ?"
 # field and adds nobody, until a discard opens one and the batch holds the sequence again (UC-43
 # Update step 4). Its rows are read here, so the count is the same before the discard arrives.
 _ROWS_OF_SEQUENCES: Final = (
-    "SELECT m.sequence, q.observation_field,"  # noqa: S608  # nosec B608  # Joins module constants only.
+    "SELECT m.sequence, q.observation_field,"  # noqa: S608  # nosec B608  # Joins constants only.
     " f.id, f.state"
     " FROM batch_membership m JOIN annotation_batch_asked_fields q ON q.annotation_batch = m.batch"
     " LEFT JOIN field_of_a_sequence f"
-    f" ON f.sequence = m.sequence AND f.field = q.observation_field AND {ROW_COUNTS}"
+    f" ON f.sequence = m.sequence AND f.field = q.observation_field AND {FIELD_IN_FORCE}"
     f" WHERE m.batch = ? AND (m.held = 1 OR m.freed_because = '{MembershipEnd.COMPLETE.value}')"
     f" AND {SEQUENCE_OPENS.format(sequence='m.sequence')}"
     " ORDER BY m.sequence, q.observation_field, f.id"
@@ -97,8 +87,8 @@ _ROWS_OF_SEQUENCES: Final = (
 # The observation type is the field whose list has a blank. It has a row for each animal of the
 # sequence, whichever batch asked it.
 _TYPES_OF_SEQUENCE: Final = (
-    "SELECT f.id FROM field_of_a_sequence f"  # noqa: S608  # nosec B608  # Joins module constants only.
-    f" WHERE f.sequence = ? AND {ROW_COUNTS}"
+    "SELECT f.id FROM field_of_a_sequence f"  # noqa: S608  # nosec B608  # Joins a constant only.
+    f" WHERE f.sequence = ? AND {FIELD_IN_FORCE}"
     " AND EXISTS (SELECT 1 FROM field_value v WHERE v.field = f.field AND v.camtrap_term = 'blank')"
     " ORDER BY f.id"
 )

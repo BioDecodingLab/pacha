@@ -54,6 +54,7 @@ from pacha.synchronisation.exchange_store import (
 )
 from pacha.synchronisation.failed_uploads import FailedUploads, OutboxFailureReports
 from pacha.synchronisation.file_findings import FileFindings
+from pacha.synchronisation.folder_paths import WholeFolder
 from pacha.synchronisation.incoming import ActJudgement, Incoming
 from pacha.synchronisation.key_trust import ChainHolders, TrustedKeys
 from pacha.synchronisation.listings import KeptListings
@@ -171,7 +172,7 @@ class KeptFolders(FolderPlan):
         """Keep where the module's file tells whether this computer founded or joined.
 
         Args:
-            kept: The kept path of «PACHA · name».
+            kept: The kept paths of the organisation's folders.
         """
         self._kept = kept
 
@@ -831,7 +832,7 @@ class FoundedExchange(ExchangeRun):
         )
 
     def _keeps_a_folder(self) -> bool:
-        """Tell whether this computer keeps the path of an organisation's folder.
+        """Tell whether this computer keeps the paths of an organisation's folders.
 
         A name leads to a file only through that path (``NamedFolderStore``), so a part that works
         on the folders runs only after a founding or a sign-up kept it.
@@ -851,14 +852,17 @@ class FoundedExchange(ExchangeRun):
         return ErasedPersonFiles(parts.own, parts.services.cloud, self._folder_names(), parts.clock)
 
     def _third_folder(self) -> ThirdFolderMaker | None:
-        """Give the making of the third folder, or None on a computer that keeps no folder.
+        """Give the making of the third folder, or None on a computer that cannot make it.
 
         The maker reads which acts Annotation counts, so this computer makes the folder only when
         it signed the first counted act that admits experts and specialists (UC-43 V5.2, D-955).
+        The folder lies in «PACHA · name», so a computer that reaches only lone folders makes
+        none, and its exchange goes on.
         """
-        if not self._keeps_a_folder():
-            return None
         parts = self._parts
+        kept = parts.services.kept
+        if kept is None or not isinstance(kept.last(), WholeFolder):
+            return None
         return ThirdFolderMaker(parts.own, parts.fields, parts.services.cloud, parts.outbox)
 
     def _mover(self, computer: ThisComputer) -> AnswerMover | None:

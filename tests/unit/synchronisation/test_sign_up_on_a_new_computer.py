@@ -26,6 +26,7 @@ from pacha.synchronisation.adapters.rclone import RcloneStorageProvider
 from pacha.synchronisation.domain import SHARED_FOLDER
 from pacha.synchronisation.exchange_parts import ThisComputer
 from pacha.synchronisation.exchange_sources import this_computer
+from pacha.synchronisation.folder_paths import WholeFolder
 from pacha.synchronisation.ports import CloudStoreError, PersonFiles, SecretStoreError
 from pacha.synchronisation.records import (
     COMPUTER_KEY_REGISTRATION,
@@ -97,7 +98,7 @@ def _write_file_elsewhere(
     By default the file is the one that a coordinator writes when she records Iris.
     """
     person = PersonId(new_identifier(world.clock))
-    RcloneStorageProvider(world.cloud, (), organisation_root=root).write_person_file(
+    RcloneStorageProvider(world.cloud, (), organisation=WholeFolder(root)).write_person_file(
         PersonFiles(
             person=person, full_name=IRIS.full_name, display_name=display_name, contact=contact
         )

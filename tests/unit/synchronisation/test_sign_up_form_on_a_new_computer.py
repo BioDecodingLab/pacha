@@ -16,6 +16,7 @@ from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.identifiers import PersonId
 from pacha.synchronisation.adapters.rclone import RcloneStorageProvider
 from pacha.synchronisation.domain import SHARED_FOLDER
+from pacha.synchronisation.folder_paths import WholeFolder
 from pacha.synchronisation.ports import CloudStoreError, PersonFiles
 from pacha.synchronisation.records import (
     CONFIDENTIALITY_COMMITMENT,
@@ -66,7 +67,7 @@ def root(laptop: FoundingWorld) -> str:
     commitment = ConfidentialityCommitmentBody(organisation=ORGANISATION_ID, text=_TEXT)
     founder.send([record_of(founder.signer, CONFIDENTIALITY_COMMITMENT, commitment)])
     iris = PersonId(new_identifier(laptop.clock))
-    RcloneStorageProvider(laptop.cloud, (), organisation_root=root).write_person_file(
+    RcloneStorageProvider(laptop.cloud, (), organisation=WholeFolder(root)).write_person_file(
         PersonFiles(iris, IRIS.full_name, display_name=None, contact=IRIS.contact)
     )
     return root

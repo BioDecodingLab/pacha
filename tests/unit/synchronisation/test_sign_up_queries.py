@@ -29,7 +29,12 @@ from pacha.synchronisation import service
 from pacha.synchronisation.adapters.disk_lock import OsDiskLock
 from pacha.synchronisation.domain import SHARED_FOLDER, JoinCode, JoinCodeContent
 from pacha.synchronisation.joining import JoinableFolder
-from pacha.synchronisation.ports import FoundingRecordReading, PersonFiles, SharedFolderReading
+from pacha.synchronisation.ports import (
+    FoundingRecordReading,
+    ListingOccasion,
+    PersonFiles,
+    SharedFolderReading,
+)
 from pacha.synchronisation.records import (
     COMPUTER_KEY_REGISTRATION,
     COUNTERSIGNATURE,
@@ -68,6 +73,7 @@ from tests.support.sign_up_queries import (
     founder_account,
     organisation_found,
     share_folders,
+    shown,
     write_folder,
 )
 
@@ -100,6 +106,21 @@ def test_found_lists_only_a_valid_folder_that_a_pasted_code_matches(tmp_path: Pa
         assert cut_off == []
 
 
+def test_each_look_for_organisations_asks_the_storage_and_the_queries_after_it_do_not(
+    tmp_path: Path,
+) -> None:
+    with founded_world(tmp_path) as (world, _):
+        codes = {share_folders(world, IRIS_ACCOUNT).code}
+
+        # She chooses to look again after a coordinator shares a folder with her (UC-44 E5).
+        for _look in range(2):
+            world.service.list_organisations_found(IRIS_ACCOUNT, codes)
+            world.service.list_folders_failing_check(IRIS_ACCOUNT, codes)
+            world.service.list_folders_with_founding_record(IRIS_ACCOUNT)
+
+        assert world.console.listed == [ListingOccasion.SIGN_IN] * 2
+
+
 def test_failing_check_names_the_matching_folder_whose_signature_fails(tmp_path: Path) -> None:
     with founded_world(tmp_path) as (world, _):
         scene = share_folders(world, IRIS_ACCOUNT)
@@ -109,7 +130,7 @@ def test_failing_check_names_the_matching_folder_whose_signature_fails(tmp_path:
         with_forger = failing(IRIS_ACCOUNT, {scene.code, scene.forged_code})
         without = failing(IRIS_ACCOUNT, {scene.code})
 
-        assert with_forger == [SharedFolder(folder=scene.forged.folder, shared_by=FORGER)]
+        assert with_forger == [shown(scene.forged)]
         assert without == []
 
 
@@ -120,7 +141,7 @@ def test_folders_with_founding_record_leave_out_a_folder_without_one(tmp_path: P
 
         listed = world.service.list_folders_with_founding_record(IRIS_ACCOUNT)
 
-        assert listed == [scene.valid, scene.forged, scene.look_alike]
+        assert listed == [shown(each) for each in (scene.valid, scene.forged, scene.look_alike)]
 
 
 def test_a_valid_founding_record_wins_over_a_forged_one_that_sorts_first(tmp_path: Path) -> None:
@@ -153,7 +174,7 @@ def test_a_forged_founding_record_still_counts_beside_a_later_file_without_one(
 
         listed = world.service.list_folders_with_founding_record(IRIS_ACCOUNT)
 
-        assert listed == [scene.valid, scene.forged, scene.look_alike]
+        assert listed == [shown(each) for each in (scene.valid, scene.forged, scene.look_alike)]
 
 
 def test_a_drive_folder_opens_only_with_a_valid_founding_record(tmp_path: Path) -> None:
@@ -181,7 +202,9 @@ def test_a_folder_whose_file_does_not_name_the_organisation_opens_for_nobody() -
     )
     folder = SharedFolder(folder=f"Nameless/{SHARED_FOLDER}", shared_by=SHARER)
 
-    reading = SharedFolderReading(folder, StorageKind.GOOGLE_DRIVE, nameless)
+    reading = SharedFolderReading(
+        folder, "Nameless", "an owner", StorageKind.GOOGLE_DRIVE, nameless
+    )
 
     assert JoinableFolder.of(reading) is None
 
@@ -208,6 +231,8 @@ def test_offered_lists_each_valid_folder_once_and_leaves_out_her_own_organisatio
             organisation_found(scene),
             organisation_found(scene).model_copy(update={"shared_by": FORGER}),
         ]
+        # A start asks the storage once and waits for no late listing (UC-44 V6).
+        assert world.console.listed == [ListingOccasion.START]
 
 
 def test_offered_is_empty_for_a_login_without_an_account(tmp_path: Path) -> None:

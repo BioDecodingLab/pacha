@@ -3,9 +3,9 @@
  *
  * The screen calls get_hand_back_preview, hand_back_assignment, get_hand_back_result and
  * get_assignment_closing. It calls synchronise and get_exchange_status so that no hand-back is
- * made while the cloud store does not answer, and synchronise again to send it. The core runs
- * hand_back_overdue_assignments itself at a specialist's time limit, so no screen calls it (V4,
- * D-511).
+ * made while the cloud store does not answer, and synchronise again to receive what others closed
+ * meanwhile. The core runs hand_back_overdue_assignments itself at a specialist's time limit, so
+ * no screen calls it (V4, D-511).
  */
 import { useEffect, useEffectEvent, useState } from 'react';
 
@@ -107,9 +107,9 @@ const exchange = (
     scope: 'RecordsOnly',
   });
 
-// A hand-back needs the cloud store (UC-05 V1), and the core saves one into the outbox without a
-// connection, so the screen exchanges first. The exchange also sends the answers that wait, which
-// then arrive before the hand-back and count (D-903).
+// A hand-back needs the cloud store (UC-05 V1), and this exchange tells whether the store answers
+// now. The exchange also sends the answers that wait, which then arrive before the hand-back and
+// count (D-903).
 async function exchangeFirst(api: LocalApi, holder: string): Promise<Store> {
   const exchanged = await exchange(api, holder);
   if (exchanged.outcome === CallOutcome.Refused && exchanged.refusal.status === 503) {
@@ -247,9 +247,9 @@ export function useHandBack(holder: string, assignment: string): HandBackFlow {
       stop(storeOfRefusal(sent));
       return;
     }
-    // The core does not count a hand-back among its urgent acts, so it would wait for the next
-    // automatic exchange. Sending it now closes the assignment as soon as it arrives. Its outcome
-    // is not read, because the result says whether the hand-back arrived.
+    // The core sent the hand-back before it answered. This exchange receives a cancellation or a
+    // replacement that reached the cloud store meanwhile (UC-05 E2). Its outcome is not read,
+    // because the result says whether the hand-back arrived.
     await exchange(api, holder);
     setStep(await savedStep(api, holder, assignment, reason, preview.answered));
   };

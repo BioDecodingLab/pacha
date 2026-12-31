@@ -60,8 +60,8 @@ class WeightFiles:
         Args:
             own: The module's own file, which keeps the flags of each model and the listing.
             store: The cloud store of the exchange, which takes the folders by their names.
-            kept: The kept path of «PACHA · name», which tells whether this computer founded or
-                joined.
+            kept: The kept paths of the organisation's folders, which tell whether this computer
+                founded or joined.
             local: This computer's folder of models, which holds one folder per model.
         """
         self._own = own

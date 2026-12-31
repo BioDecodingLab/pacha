@@ -1,6 +1,7 @@
 """The forms of the Drive API's and Microsoft Graph's answers that PACHA reads.
 
-``store_changes`` reads the lists of changes, and ``web_storages`` the account and its drives.
+``store_changes`` reads the lists of changes, ``web_storages`` the account and its drives, and
+``shared_folders`` the folders that others share with the account.
 
 Pydantic checks each answer at the boundary in strict mode (D-1047), so an answer in a form that
 PACHA does not read fails there instead of inside PACHA's rules. Each form names only the
@@ -12,6 +13,9 @@ from typing import Annotated, Final
 from pydantic import BaseModel, ConfigDict, Discriminator, Field, Tag, model_validator
 
 _STRICT: Final = ConfigDict(strict=True, frozen=True, extra="ignore")
+# A listing of shared folders also names folders that have nothing to do with PACHA, so an answer
+# that fails its check must not repeat its values in the error, which reaches a log (QA-0).
+_PRIVATE: Final = ConfigDict(strict=True, frozen=True, extra="ignore", hide_input_in_errors=True)
 
 
 class DriveStartToken(BaseModel):
@@ -180,3 +184,136 @@ class GraphDrive(BaseModel):
     drive: str = Field(alias="id", min_length=1)
     kind: str = Field(alias="driveType", min_length=1)
     name: str | None = None
+
+
+class DrivePerson(BaseModel):
+    """A person whom Drive names beside a folder; Drive may leave out each field."""
+
+    model_config = _PRIVATE
+
+    name: str = Field(default="", alias="displayName")
+    email: str = Field(default="", alias="emailAddress")
+    permission: str = Field(default="", alias="permissionId")
+
+    @property
+    def shown(self) -> str:
+        """The name that a screen shows for her, or else her address."""
+        return self.name or self.email
+
+    @property
+    def key(self) -> str:
+        """What tells her from another owner: Drive's own identifier, or else her address."""
+        return self.permission or self.email
+
+
+class DriveSharedFolder(BaseModel):
+    """A folder of Drive's «files» that another person shares with the account."""
+
+    model_config = _PRIVATE
+
+    item_id: str = Field(alias="id", min_length=1)
+    name: str
+    drive: str | None = Field(default=None, alias="driveId", min_length=1)
+    owners: list[DrivePerson] = Field(default_factory=list)
+    sharer: DrivePerson | None = Field(default=None, alias="sharingUser")
+
+
+class DriveSharedFolders(BaseModel):
+    """One page of Drive's «files», with the token of the next page when one follows."""
+
+    model_config = _PRIVATE
+
+    files: list[DriveSharedFolder] = Field(default_factory=list)
+    next_page_token: str | None = Field(default=None, alias="nextPageToken", min_length=1)
+
+
+class GraphIdentity(BaseModel):
+    """A person as Graph names her beside an item; Graph may leave out each field."""
+
+    model_config = _PRIVATE
+
+    name: str | None = Field(default=None, alias="displayName")
+    email: str | None = None
+
+
+class GraphIdentities(BaseModel):
+    """The parties of one act of Graph, of which PACHA shows the person."""
+
+    model_config = _PRIVATE
+
+    user: GraphIdentity | None = None
+
+    @property
+    def shown(self) -> str:
+        """The person's name, or else her address; empty when Graph names nobody."""
+        return "" if self.user is None else self.user.name or self.user.email or ""
+
+
+class GraphSharing(BaseModel):
+    """How an item came to be shared, from Graph's facet «shared»."""
+
+    model_config = _PRIVATE
+
+    shared_by: GraphIdentities | None = Field(default=None, alias="sharedBy")
+    owner: GraphIdentities | None = None
+
+
+class GraphDriveOfItem(BaseModel):
+    """The drive that holds an item, from Graph's «parentReference»."""
+
+    model_config = _PRIVATE
+
+    drive: str | None = Field(default=None, alias="driveId", min_length=1)
+
+
+class GraphRemoteItem(BaseModel):
+    """The item in the other person's drive to which a shared item points."""
+
+    model_config = _PRIVATE
+
+    item_id: str = Field(alias="id", min_length=1)
+    parent: GraphDriveOfItem | None = Field(default=None, alias="parentReference")
+    sharing: GraphSharing | None = Field(default=None, alias="shared")
+    folder: dict[str, object] | None = None
+
+    @property
+    def drive(self) -> str | None:
+        """The identifier of the drive that holds the item, without which PACHA cannot reach it."""
+        return None if self.parent is None else self.parent.drive
+
+    @property
+    def is_folder(self) -> bool:
+        """Whether Graph gives the item the facet of a folder."""
+        return self.folder is not None
+
+    @property
+    def sharer(self) -> str:
+        """Who shared the item, or else its owner; empty when Graph names neither."""
+        if self.sharing is None:
+            return ""
+        parties = (self.sharing.shared_by, self.sharing.owner)
+        return next((party.shown for party in parties if party is not None and party.shown), "")
+
+
+class GraphFound(BaseModel):
+    """One hit of Graph's search; an item that another person shares carries «remoteItem»."""
+
+    model_config = _PRIVATE
+
+    name: str = ""
+    remote: GraphRemoteItem | None = Field(default=None, alias="remoteItem")
+    folder: dict[str, object] | None = None
+
+    @property
+    def is_folder(self) -> bool:
+        """Whether Graph gives the hit the facet of a folder."""
+        return self.folder is not None
+
+
+class GraphFoundPage(BaseModel):
+    """One page of Graph's search, with the link of the next page when one follows."""
+
+    model_config = _PRIVATE
+
+    items: list[GraphFound] = Field(default_factory=list, alias="value")
+    next_link: str | None = Field(default=None, alias="@odata.nextLink")

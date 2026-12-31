@@ -90,7 +90,6 @@ _KEPT_MEANINGS: Final = frozenset(
         VisitAnswerKind.LAST_PHOTO_DATE,
         VisitAnswerKind.CARD_TAKEN_OUT,
         VisitAnswerKind.CARD_PUT_IN,
-        VisitAnswerKind.CAMERA_BROUGHT,
     }
 )
 
@@ -342,7 +341,8 @@ def entry_of(answers: Answers, mapping: SavedMapping, shape: FormShape) -> Entry
         ),
         purposes=_choices(keys.first(answers, VisitAnswerKind.PURPOSES)),
         carcass=_carcass(answers, keys),
-        kept_answers=_kept(answers, keys),
+        kept_answers=_kept(answers, keys, action),
+        camera_brought=_brought(answers, keys, action),
         control_photos=tuple(
             name
             for key in keys.of(VisitAnswerKind.CONTROL_PHOTO)
@@ -368,8 +368,11 @@ class _KeysByMeaning:
         """Give the first answer of a meaning that the entry fills; None when it fills none."""
         return next((answers[k] for k in self.of(meaning) if not _empty(answers.get(k))), None)
 
-    def kept_as_written(self, key: str) -> bool:
+    def kept_as_written(self, key: str, action: VisitAction) -> bool:
         """Tell whether the answer of a key stays as written: no meaning reads it."""
+        # Only a swap brings a camera, so the answer of any other visit is kept, not lost.
+        if action is not VisitAction.SWAP and key in self.of(VisitAnswerKind.CAMERA_BROUGHT):
+            return True
         return key not in self.mapped or any(key in self.of(m) for m in _KEPT_MEANINGS)
 
 
@@ -552,14 +555,21 @@ def _carcass(answers: Answers, keys: _KeysByMeaning) -> CarcassAnswer | None:
     )
 
 
-def _kept(answers: Answers, keys: _KeysByMeaning) -> tuple[WrittenAnswer, ...]:
+def _brought(answers: Answers, keys: _KeysByMeaning, action: VisitAction) -> str | None:
+    """Read the camera that a swap brings, by its owner and number like the camera (D-650)."""
+    if action is not VisitAction.SWAP:
+        return None
+    return _text(keys.first(answers, VisitAnswerKind.CAMERA_BROUGHT)) or None
+
+
+def _kept(answers: Answers, keys: _KeysByMeaning, action: VisitAction) -> tuple[WrittenAnswer, ...]:
     """Keep as written each answer that no meaning reads, in the order of the form (D-650)."""
     kept = [
         WrittenAnswer(question=key, text=text)
         for key, value in answers.items()
         if key not in ENTRY_COLUMNS
         and _KEY.match(key)
-        and keys.kept_as_written(key)
+        and keys.kept_as_written(key, action)
         and (text := _text(value))
     ]
     return tuple(sorted(kept, key=lambda answer: _position_of(answer.question)))

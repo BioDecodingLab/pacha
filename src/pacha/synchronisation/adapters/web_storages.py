@@ -1,8 +1,8 @@
 """What PACHA knows of each web storage at a sign-in: one row for Google Drive, one for OneDrive.
 
 Each row holds the settings of rclone's remote, the storage's question for the account, the drives
-where an organisation's folder may lie, and the storage's own words. The storage's API answers
-with the token that rclone keeps, and ``requests`` makes the calls (D-1051). Google's shared
+and the shared folders where an organisation may lie, and the storage's own words. The storage's API
+answers with the token that rclone keeps, and ``requests`` makes the calls (D-1051). Google's shared
 drives come from rclone, whose Drive backend lists them page by page. A new web storage adds one
 row to ``WEB_STORAGES`` and changes no working code (C13 of D-1066).
 
@@ -18,6 +18,7 @@ The words and the codes come from the storages' public documents, read on 24 Dec
 """
 
 import hashlib
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Final
@@ -27,6 +28,7 @@ from pydantic import ValidationError
 from pacha.shared_kernel.dtos import StorageClient, StoragePlace
 from pacha.shared_kernel.enumerations import PlaceKind, StorageKind
 from pacha.shared_kernel.identifiers import StorageAccountId, StoragePlaceId
+from pacha.synchronisation.adapters.folder_lookup import ListedFolder
 from pacha.synchronisation.adapters.provider_replies import (
     DriveAbout,
     DriveRootFolder,
@@ -34,17 +36,33 @@ from pacha.synchronisation.adapters.provider_replies import (
     GraphPerson,
 )
 from pacha.synchronisation.adapters.rclone_replies import SharedDrives
+from pacha.synchronisation.adapters.shared_folders import (
+    folders_on_google_drive,
+    folders_on_one_drive,
+)
 from pacha.synchronisation.adapters.store_changes import (
     DRIVE_API,
     GRAPH_API,
     ApiReply,
+    GoogleDriveChanges,
+    OneDriveChanges,
     ProviderApi,
     RcloneCalls,
     read_reply,
 )
-from pacha.synchronisation.ports import CloudStoreError
+from pacha.synchronisation.ports import CloudStoreError, StoreChanges, StoreItemId
+
+FOLDER_OPTION: Final = "root_folder_id"
+"""rclone's option that opens a remote at one folder, named by the storage's identifier.
+
+rclone v1.76.0 documents the option for both web storages."""
+
+type ChangesOf = Callable[[RcloneCalls, str, ProviderApi, StoreItemId | None], StoreChanges]
+"""Gives the listing of a root: rclone, its name of the root, the API and the root's identifier."""
 
 _ONE_DRIVE_NAME: Final = "OneDrive"
+# As many hexadecimal characters of the account's digest as ``remote_of`` writes.
+_DIGEST_LENGTH: Final = 16
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,6 +95,13 @@ class WebStorage:  # pylint: disable=too-many-instance-attributes  # One field p
         account_in: Reads the account from the answer.
         drive_settings: The settings of the remote that only the signed-in account gives.
         places: Lists the drives in which the organisation's folder may lie.
+        shared_folders: Lists the folders that others share with the account, each path under the
+            remote's name.
+        looks_at_sign_in: How many times a sign-in asks for those folders while the storage lists
+            none. A storage that lists a new folder at once needs one look.
+        root_options: rclone's options that open the remote at a drive or a folder, in the order
+            in which a path of the store writes their values.
+        changes: Gives the storage's listing of a folder, with its list of changes.
         access_wording: What the access reaches, in the storage's own Spanish words.
         blocks: The codes with which the storage says that an administrator blocks the access.
     """
@@ -89,6 +114,10 @@ class WebStorage:  # pylint: disable=too-many-instance-attributes  # One field p
     account_in: Callable[[ApiReply], StorageAccountId]
     drive_settings: Callable[[ProviderApi], Mapping[str, str]]
     places: Callable[[SignedInRemote], list[StoragePlace]]
+    shared_folders: Callable[[ProviderApi, str], list[ListedFolder]]
+    looks_at_sign_in: int
+    root_options: tuple[str, ...]
+    changes: ChangesOf
     access_wording: str
     blocks: frozenset[str]
 
@@ -119,8 +148,20 @@ class WebStorage:  # pylint: disable=too-many-instance-attributes  # One field p
         Returns:
             The remote's name, the same at each sign-in of the account.
         """
-        digest = hashlib.sha256(account.encode()).hexdigest()[:16]
+        digest = hashlib.sha256(account.encode()).hexdigest()[:_DIGEST_LENGTH]
         return f"{self.remote_prefix}-{digest}"
+
+    def names_remote(self, name: str) -> bool:
+        """Tell whether a name has the form that ``remote_of`` gives to a remote of this storage.
+
+        Args:
+            name: The name, such as the first part of a store path.
+
+        Returns:
+            True for the storage's prefix with a digest after it.
+        """
+        digest = rf"[0-9a-f]{{{_DIGEST_LENGTH}}}"
+        return re.fullmatch(f"{re.escape(self.remote_prefix)}-{digest}", name) is not None
 
 
 def _place(remote: SignedInRemote, drive: str, name: str, kind: PlaceKind) -> StoragePlace:
@@ -184,6 +225,10 @@ WEB_STORAGES: Final[Mapping[StorageKind, WebStorage]] = {
         account_in=_google_account,
         drive_settings=lambda _: {},
         places=_google_places,
+        shared_folders=folders_on_google_drive,
+        looks_at_sign_in=1,
+        root_options=(FOLDER_OPTION,),
+        changes=GoogleDriveChanges,
         access_wording="Permite ver y administrar todos tus archivos de Drive",
         blocks=frozenset({"admin_policy_enforced", "org_internal", "domainPolicy"}),
     ),
@@ -198,6 +243,12 @@ WEB_STORAGES: Final[Mapping[StorageKind, WebStorage]] = {
         account_in=_microsoft_account,
         drive_settings=_one_drive_settings,
         places=_one_drive_places,
+        shared_folders=folders_on_one_drive,
+        # Microsoft documents no time after which its search lists a folder that somebody has just
+        # shared, so a person whose coordinator shared it a minute ago gets two more looks.
+        looks_at_sign_in=3,
+        root_options=("drive_id", FOLDER_OPTION),
+        changes=OneDriveChanges,
         access_wording=(
             "Permite que la aplicación lea, cree, actualice y elimine todos los archivos a los "
             "que puede tener acceso"

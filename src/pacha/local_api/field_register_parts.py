@@ -17,6 +17,7 @@ from pacha.shared_kernel.views import (
     AnswerView,
     BatchView,
     CardView,
+    FieldOfASequenceView,
     OrganisationView,
     OwnerFile,
     SequenceView,
@@ -50,9 +51,10 @@ def field_register_wiring(parts: ComposedModule) -> FieldRegister:
         confirmed_times=media_view(parts.folder),
         media=media_view(parts.folder),
         work=AnnotationWork(
-            SequenceView(OwnerFile.of(parts.folder, Module.MEDIA)),
-            AnswerView(annotation),
-            BatchView(annotation),
+            sequences=SequenceView(OwnerFile.of(parts.folder, Module.MEDIA)),
+            fields=FieldOfASequenceView(annotation),
+            answers=AnswerView(annotation),
+            batches=BatchView(annotation),
         ),
         people=parts.people,
         answers=SurveySpecies(parts.own, media_view(parts.folder), AnswerView(annotation)),
@@ -60,5 +62,6 @@ def field_register_wiring(parts: ComposedModule) -> FieldRegister:
         epicollect=adapters.epicollect(EpicollectParts(parts.own, store, folder), adapters.address),
         secrets=store,
         coordinators_folder=folder,
+        reads=parts.seen.register,
     )
     return FieldRegister(parts.own, ports)

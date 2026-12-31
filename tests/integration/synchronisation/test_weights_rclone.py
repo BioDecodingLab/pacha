@@ -13,6 +13,7 @@ from typing import Final
 from pacha.shared_kernel.bus import RecordBus
 from pacha.shared_kernel.enumerations import Role
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneStore
+from pacha.synchronisation.folder_paths import WholeFolder
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
 from pacha.synchronisation.tables import open_own_file
 from pacha.synchronisation.weight_files import WeightFiles
@@ -33,7 +34,7 @@ def _computer(
     with open_own_file(folder / "data") as own:
         bus = RecordBus(history, Waiting(history))
         bus.subscribe(SynchronisationSubscriber(own).subscriber)
-        folders = FakeOrganisationFolders(root="PACHA · Bosque Alto")
+        folders = FakeOrganisationFolders(WholeFolder("PACHA · Bosque Alto"))
         yield bus, WeightFiles(own, store, folders, folder / "models")
 
 

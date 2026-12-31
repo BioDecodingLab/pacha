@@ -9,17 +9,18 @@ record or row of the exchange holds the path of one computer (the arbiter's ruli
 
 ``NamedFolderStore`` is the one place that turns a name into a path. For example, the exchange lists
 «shared/records», the storage lists «Z:/PACHA · Bosque/shared/records», and the exchange receives
-«shared/records/2030-01-07/094500-ab12cd34ef56ab12-0003.jsonl».
+«shared/records/2030-01-07/094500-ab12cd34ef56ab12-0003.jsonl». A computer whose storage shares
+«shared» alone lists «pacha-drive-…/1AbC/records» instead, and the exchange receives the same name.
 """
 
 import dataclasses
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
 from typing import Protocol
 
 from pacha.synchronisation.adapters.rclone import RcloneControl
 from pacha.synchronisation.domain import ORGANISATION_FOLDER
 from pacha.synchronisation.exchange_parts import FolderSharing
+from pacha.synchronisation.folder_paths import FolderPaths
 from pacha.synchronisation.ports import (
     ChangeList,
     CloudStore,
@@ -48,50 +49,35 @@ class StoreByPath(CloudStore, ProviderHashes, StoreRoom, StoreChanges, Protocol)
         """
 
 
-@dataclass(frozen=True, slots=True)
-class _KeptFolder:
-    """The folder «PACHA · name» at the path where this computer reaches it.
-
-    Attributes:
-        path: The path from the storage's root, such as «Z:/PACHA · Bosque».
-    """
-
-    path: str
-
-    def path_of(self, name: str) -> str:
-        """Join this folder's path to a name inside the folder; the empty name is the folder."""
-        return self.path if name == ORGANISATION_FOLDER else f"{self.path}/{name}"
-
-    def name_of(self, path: str) -> str:
-        """Take this folder's path off a path that the storage gives."""
-        return path.removeprefix(f"{self.path}/")
-
-
 # pylint: disable-next=too-many-public-methods  # One place joins the path to a name in each method of the five ports.
 class NamedFolderStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges, FolderSharing):
     """Serves the exchange over a store whose root is the organisation's folder «PACHA · name».
 
     Each method takes a name, such as «shared/records», and hands the storage the path at which
-    this computer reaches it. A founding or a sign-up keeps that path while the core runs, so each
-    call reads the kept path anew. A call before either raises ``CloudStoreError``, since no folder
-    exists yet to which the name could belong.
+    this computer reaches it. A founding or a sign-up keeps the paths while the core runs, so each
+    call reads them anew. A call before either raises ``CloudStoreError``, since no folder exists
+    yet to which the name could belong. So does a name in a folder that the storage shares with this
+    computer's person nowhere, such as «coordinators» for a member (D-354).
     """
 
     def __init__(
-        self, store: StoreByPath, sharing: FolderSharing, kept_path: Callable[[], str | None]
+        self,
+        store: StoreByPath,
+        sharing: FolderSharing,
+        kept_paths: Callable[[], FolderPaths | None],
     ) -> None:
         """Serve the names over the storage's paths.
 
         Args:
             store: The store of the running core.
             sharing: The storage that reports and removes the accesses of a folder.
-            kept_path: Gives the kept path of «PACHA · name», or None before a founding or a
-                sign-up. The upload of media calls the store on a thread of its own, so any
-                thread may ask for the path.
+            kept_paths: Gives the kept paths of the organisation's folders, or None before a
+                founding or a sign-up. The upload of media calls the store on a thread of its
+                own, so any thread may ask for them.
         """
         self._store = store
         self._sharing = sharing
-        self._kept_path = kept_path
+        self._kept_paths = kept_paths
 
     def write_file(self, path: str, content: bytes) -> None:
         """Put a whole file at a path, replacing any file there.
@@ -103,7 +89,7 @@ class NamedFolderStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges, Fold
         Raises:
             CloudStoreError: Before a founding or a sign-up, or when the store refuses.
         """
-        self._store.write_file(self._folder().path_of(path), content)
+        self._store.write_file(self._path(path), content)
 
     def read_file(self, path: str) -> bytes:
         """Give the bytes of the file at a path.
@@ -117,7 +103,7 @@ class NamedFolderStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges, Fold
         Raises:
             CloudStoreError: Before a founding or a sign-up, or when the store fails.
         """
-        return self._store.read_file(self._folder().path_of(path))
+        return self._store.read_file(self._path(path))
 
     def list_files(self, folder: str) -> list[StoredFile]:
         """Give every file under a folder, at any depth, ordered by path.
@@ -131,10 +117,10 @@ class NamedFolderStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges, Fold
         Raises:
             CloudStoreError: Before a founding or a sign-up, or when the store fails.
         """
-        kept = self._folder()
+        kept = self._paths()
         return [
             dataclasses.replace(stored, path=kept.name_of(stored.path))
-            for stored in self._store.list_files(kept.path_of(folder))
+            for stored in self._store.list_files(_path_in(kept, folder))
         ]
 
     def list_folders(self, folder: str) -> list[str]:
@@ -149,7 +135,7 @@ class NamedFolderStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges, Fold
         Raises:
             CloudStoreError: Before a founding or a sign-up, or when the store fails.
         """
-        return self._store.list_folders(self._folder().path_of(folder))
+        return self._store.list_folders(self._path(folder))
 
     def remove_file(self, path: str) -> None:
         """Remove the file at a path.
@@ -160,7 +146,7 @@ class NamedFolderStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges, Fold
         Raises:
             CloudStoreError: Before a founding or a sign-up, or when the store fails.
         """
-        self._store.remove_file(self._folder().path_of(path))
+        self._store.remove_file(self._path(path))
 
     def make_folder(self, path: str) -> None:
         """Create a folder, with the folders above it.
@@ -171,7 +157,7 @@ class NamedFolderStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges, Fold
         Raises:
             CloudStoreError: Before a founding or a sign-up, or when the store refuses.
         """
-        self._store.make_folder(self._folder().path_of(path))
+        self._store.make_folder(self._path(path))
 
     def make_folders(self, parent: str, names: Sequence[str]) -> None:
         """Create a folder of each name under a parent, with «editors can share» off where allowed.
@@ -183,7 +169,7 @@ class NamedFolderStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges, Fold
         Raises:
             CloudStoreError: Before a founding or a sign-up, or when the store refuses.
         """
-        self._store.make_folders(self._folder().path_of(parent), names)
+        self._store.make_folders(self._path(parent), names)
 
     def remove_folder(self, path: str) -> None:
         """Remove a folder with everything in it.
@@ -194,7 +180,7 @@ class NamedFolderStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges, Fold
         Raises:
             CloudStoreError: Before a founding or a sign-up, or when the store refuses.
         """
-        self._store.remove_folder(self._folder().path_of(path))
+        self._store.remove_folder(self._path(path))
 
     def offered(self, folder: str) -> frozenset[HashKind]:
         """Name the hashes that the storage holding a folder computes.
@@ -208,7 +194,7 @@ class NamedFolderStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges, Fold
         Raises:
             CloudStoreError: Before a founding or a sign-up, or when the store fails.
         """
-        return self._store.offered(self._folder().path_of(folder))
+        return self._store.offered(self._path(folder))
 
     def hashes_under(self, folder: str, kind: HashKind) -> dict[str, str]:
         """Give one hash of every file under a folder, at any depth.
@@ -223,8 +209,8 @@ class NamedFolderStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges, Fold
         Raises:
             CloudStoreError: Before a founding or a sign-up, or when the store fails.
         """
-        kept = self._folder()
-        found = self._store.hashes_under(kept.path_of(folder), kind)
+        kept = self._paths()
+        found = self._store.hashes_under(_path_in(kept, folder), kind)
         return {kept.name_of(path): digest for path, digest in found.items()}
 
     def hash_of(self, path: str, kind: HashKind) -> str | None:
@@ -240,7 +226,7 @@ class NamedFolderStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges, Fold
         Raises:
             CloudStoreError: Before a founding or a sign-up, or when the store fails.
         """
-        return self._store.hash_of(self._folder().path_of(path), kind)
+        return self._store.hash_of(self._path(path), kind)
 
     def item_limit(self) -> int | None:
         """Give the most items that the store holds, which belongs to no folder.
@@ -254,7 +240,7 @@ class NamedFolderStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges, Fold
         """Read the room of the store that holds a folder.
 
         Args:
-            folder: The folder's name; empty for the organisation's folder.
+            folder: The folder's name; empty for the storage that holds the organisation.
 
         Returns:
             The room.
@@ -262,13 +248,14 @@ class NamedFolderStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges, Fold
         Raises:
             CloudStoreError: Before a founding or a sign-up, or when the store fails.
         """
-        return self._store.room(self._folder().path_of(folder))
+        return self._store.room(self._path_in_storage(folder))
 
     def items(self, folder: str) -> int:
         """Count the items under a folder.
 
         Args:
-            folder: The folder's name; empty for the organisation's folder.
+            folder: The folder's name; empty for the organisation's folder. A computer that
+                reaches only lone folders then counts the shared one.
 
         Returns:
             The count.
@@ -276,7 +263,7 @@ class NamedFolderStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges, Fold
         Raises:
             CloudStoreError: Before a founding or a sign-up, or when the store fails.
         """
-        return self._store.items(self._folder().path_of(folder))
+        return self._store.items(self._path_in_storage(folder))
 
     def list_whole(self, folder: str) -> WholeList:
         """List every file and folder under a folder, with the mark of now.
@@ -291,7 +278,7 @@ class NamedFolderStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges, Fold
         Raises:
             CloudStoreError: Before a founding or a sign-up, or when the store fails.
         """
-        return self._store.list_whole(self._folder().path_of(folder))
+        return self._store.list_whole(self._path(folder))
 
     def list_folder(self, folder: str) -> FolderItems:
         """List every file and folder under a folder, without a mark.
@@ -305,7 +292,7 @@ class NamedFolderStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges, Fold
         Raises:
             CloudStoreError: Before a founding or a sign-up, or when the store fails.
         """
-        return self._store.list_folder(self._folder().path_of(folder))
+        return self._store.list_folder(self._path(folder))
 
     def identifier_of(self, folder: str) -> StoreItemId | None:
         """Give the storage's identifier of the folder that lies at a path now.
@@ -319,7 +306,7 @@ class NamedFolderStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges, Fold
         Raises:
             CloudStoreError: Before a founding or a sign-up, or when the store fails.
         """
-        return self._store.identifier_of(self._folder().path_of(folder))
+        return self._store.identifier_of(self._path(folder))
 
     def changes_since(self, folder: str, mark: ListingMark) -> ChangeList:
         """List the changes since a mark.
@@ -335,7 +322,7 @@ class NamedFolderStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges, Fold
             CloudStoreError: Before a founding or a sign-up, or when the store fails or refuses
                 the mark.
         """
-        return self._store.changes_since(self._folder().path_of(folder), mark)
+        return self._store.changes_since(self._path(folder), mark)
 
     def accesses_of(self, folder: str) -> list[FolderAccess]:
         """Read who can open one of the organisation's folders.
@@ -349,7 +336,7 @@ class NamedFolderStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges, Fold
         Raises:
             CloudStoreError: Before a founding or a sign-up, or when the storage fails.
         """
-        return self._sharing.accesses_of(self._folder().path_of(folder))
+        return self._sharing.accesses_of(self._path(folder))
 
     def remove_access(self, folder: str, access: FolderAccess) -> bool:
         """Remove one access to a folder, where the storage lets PACHA remove it.
@@ -364,7 +351,7 @@ class NamedFolderStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges, Fold
         Raises:
             CloudStoreError: Before a founding or a sign-up, or when the storage fails.
         """
-        return self._sharing.remove_access(self._folder().path_of(folder), access)
+        return self._sharing.remove_access(self._path(folder), access)
 
     def lock_sharing(self, folder: str) -> bool:
         """Turn off «editors can share» on a folder, where the storage has the setting.
@@ -378,7 +365,7 @@ class NamedFolderStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges, Fold
         Raises:
             CloudStoreError: Before a founding or a sign-up, or when the storage fails.
         """
-        return self._sharing.lock_sharing(self._folder().path_of(folder))
+        return self._sharing.lock_sharing(self._path(folder))
 
     def rclone_name(self, path: str) -> tuple[RcloneControl, str]:
         """Give the running rclone and rclone's own name of a path, for Media's own calls.
@@ -386,7 +373,8 @@ class NamedFolderStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges, Fold
         The name keeps this computer's path, because rclone needs the whole address.
 
         Args:
-            path: The path from the organisation's folder; empty for that folder.
+            path: The path from the organisation's folder; empty for the storage that holds the
+                organisation, which a backup place must not share (UC-15 E4).
 
         Returns:
             The control of the rclone that runs with the core, and rclone's name of the path.
@@ -395,16 +383,50 @@ class NamedFolderStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges, Fold
             CloudStoreError: Before a founding or a sign-up, when no rclone runs, or when no
                 signed-in storage holds the path.
         """
-        return self._store.rclone_name(self._folder().path_of(path))
+        return self._store.rclone_name(self._path_in_storage(path))
 
-    def _folder(self) -> _KeptFolder:
-        """Read where this computer reaches the organisation's folder now.
+    def _path(self, name: str) -> str:
+        """Give the path at which this computer reaches a name now.
+
+        Raises:
+            CloudStoreError: Before this computer founded or joined an organisation, or for a
+                folder whose path it does not know.
+        """
+        return _path_in(self._paths(), name)
+
+    def _path_in_storage(self, name: str) -> str:
+        """Give the path for a question about the storage, which any known folder answers.
+
+        A computer that reaches only lone folders knows no path of «PACHA · name», and one storage
+        holds the three folders.
+
+        Raises:
+            CloudStoreError: As ``_path`` does.
+        """
+        paths = self._paths()
+        return paths.path_in_storage if name == ORGANISATION_FOLDER else _path_in(paths, name)
+
+    def _paths(self) -> FolderPaths:
+        """Read where this computer reaches the organisation's folders now.
 
         Raises:
             CloudStoreError: Before this computer founded or joined an organisation.
         """
-        path = self._kept_path()
-        if path is None:
+        paths = self._kept_paths()
+        if paths is None:
             message = "this computer has founded or joined no organisation, so it keeps no folder"
             raise CloudStoreError(message)
-        return _KeptFolder(path)
+        return paths
+
+
+def _path_in(paths: FolderPaths, name: str) -> str:
+    """Give the path of a name, or refuse a folder whose path this computer does not know.
+
+    Raises:
+        CloudStoreError: For a folder that the storage shares with this computer's person nowhere.
+    """
+    path = paths.path_of(name)
+    if path is None:
+        message = f"the storage shares no folder with this person that holds {name!r}"
+        raise CloudStoreError(message)
+    return path

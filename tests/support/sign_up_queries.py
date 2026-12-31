@@ -77,6 +77,19 @@ def shared_folder(organisation_name: str, sharer: str, tag: str) -> SharedFolder
     return SharedFolder(folder=f"{root}/{SHARED_FOLDER}", shared_by=sharer)
 
 
+def shown(shared: SharedFolder) -> SharedFolder:
+    """Name a shared folder as a screen shows it: by «PACHA · name», without its path.
+
+    Args:
+        shared: A folder that ``shared_folder`` named.
+
+    Returns:
+        The folder «PACHA · name» with the person who shared it.
+    """
+    root = shared.folder.removesuffix(f"/{SHARED_FOLDER}")
+    return SharedFolder(folder=root.rpartition("/")[2], shared_by=shared.shared_by)
+
+
 _FORGED_TAG: Final = "forged"
 _LOOK_ALIKE_TAG: Final = "look-alike"
 FORGED_FOLDER: Final = shared_folder(ORGANISATION, FORGER, _FORGED_TAG)

@@ -1,7 +1,8 @@
 """Service tests of the Epicollect5 connection through the composed core and the local API.
 
 A coordinator connects the organisation's project, saves the form's mapping and asks for the
-preview of an import (UC-13 V8, V9). The core gives the Field register its real adapters: the
+preview of an import, which also reads Media's file for the stretches whose times cannot be
+rebuilt (UC-13 V8, V9, E14.1). The core gives the Field register its real adapters: the
 Epicollect adapter reads an invented project from a local server, the secure store runs on an
 in-memory keyring or on keyring's fail backend, and the coordinators' folder lies in a fake cloud
 store. No reply, no log line
@@ -14,7 +15,7 @@ import logging
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Final
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import keyring
 import pytest
@@ -31,8 +32,10 @@ from pacha.local_api.launch_key import LaunchKey
 from pacha.local_api.no_record_file_read import NoRecordFileRead
 from pacha.shared_kernel.dtos import ImportRequest, Period, SharedFolder
 from pacha.shared_kernel.enumerations import VisitAction
+from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import PersonId
 from pacha.shared_kernel.services import OneFolder
+from pacha.shared_kernel.values import Interval
 from pacha.synchronisation.exchange_sources import FolderList
 from tests.support.annotation import KEY, SHARED_FOLDER
 from tests.support.clock import START, FakeClock
@@ -302,4 +305,78 @@ def test_a_confirmed_import_records_its_deployment_through_the_core(
     assert _preview(connected).json()["deployments"] == []
     assert list(connected.cloud.files) == [
         f"Drive/Invented Camera Group/coordinators/{CLIENT_APP_FILE}"
+    ]
+
+
+def test_the_preview_marks_the_stretch_whose_times_media_could_not_rebuild(
+    connected: Connected,
+) -> None:
+    # A first import records the placement and the revision of 20 January, which took out the
+    # card. The camera's clock had failed after a last confirmed photo of 10 January. The import
+    # of February reads the retrieval, which continues the deployment.
+    revision = entry(3, VisitAction.REVISION, typed_time(2026, 1, 20, 9, 45))
+    retrieval = entry(4, VisitAction.RETRIEVAL, typed_time(2026, 2, 10, 9, 45))
+    connected.server.project.entries = [raw_entry(e) for e in (SEASON[0], revision, retrieval)]
+    _connect_and_map(connected)
+    early = REQUEST.model_copy(
+        update={"period": Period(start=dt.date(2026, 1, 1), end=dt.date(2026, 1, 25))}
+    )
+    late = REQUEST.model_copy(
+        update={"period": Period(start=dt.date(2026, 2, 1), end=dt.date(2026, 2, 28))}
+    )
+    (first,) = connected.call("get_import_preview", request=early.model_dump(mode="json")).json()[
+        "deployments"
+    ]
+    confirmed = connected.call(
+        "confirm_import",
+        confirmation={
+            "request": early.model_dump(mode="json"),
+            "grouping_corrections": [],
+            "confirmed_deployments": [first["built_deployment"]],
+            "doubt_resolutions": [],
+        },
+    )
+    assert confirmed.status_code == 204
+    register = connected.files.owner_file(Module.FIELD_REGISTER)
+    # The latest visit of the register is the revision, which took out the card.
+    ((deployment, taking_out),) = register.rows(
+        'SELECT "deployment", "id" FROM "visit" ORDER BY "moment" DESC LIMIT 1'
+    )
+    card = str(uuid4())
+    connected.files.arrange(
+        Module.MEDIA,
+        "card",
+        {"id": card, "period": Interval(START, None), "taken_out_at": taking_out},
+    )
+    last_confirmed = dt.datetime(2026, 1, 10, 17, 0, tzinfo=dt.UTC)
+    fallen = dt.datetime(2019, 1, 1, tzinfo=dt.UTC)
+    connected.files.arrange(
+        Module.MEDIA,
+        "card_medium",
+        *(
+            {
+                "card": card,
+                "deployment": deployment,
+                "store_path": f"ST41_R1/IMG_{number}.JPG",
+                "camera_timestamp": time,
+                "timestamp": time,
+                "time_confirmed": time != fallen,
+                "time_unrecoverable": time == fallen,
+            }
+            for number, time in ((1, last_confirmed), (2, fallen))
+        ),
+    )
+
+    preview = connected.call("get_import_preview", request=late.model_dump(mode="json"))
+
+    (continued,) = preview.json()["deployments"]
+    assert continued["built_deployment"] == deployment
+    assert [(d["kind"], d["reason"]) for d in continued["doubts"]] == [
+        (
+            "UnrecoverableTimes",
+            (
+                "No se pudieron reconstruir las horas entre el 10 ene 2026 y el 20 ene 2026: "
+                "10 noches."
+            ),
+        )
     ]

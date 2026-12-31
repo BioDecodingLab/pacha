@@ -46,8 +46,7 @@ class OutsideServices:
         rclone: rclone's program, PACHA's one connection to the cloud store (D-263); None when
             the computer has none, and every call to the store then fails.
         notaries: The notaries in their order of preference, each with its trust root (D-371).
-        time: The sources of the time of a network drive, the one storage whose folders PACHA
-            reaches before issue #1024 opens those of a web storage (D-371).
+        time: The sources of the time of a network drive (D-371).
         drives: The network drives of this computer (D-812).
     """
 

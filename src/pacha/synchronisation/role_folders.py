@@ -7,6 +7,10 @@ records, her roles included, reach it there first. For example, Olga, an expert,
 folder and, once a field admits experts and specialists, the third folder; the coordinators'
 folder stays closed to her. A computer sends its record files to the same folders, so a copy of a
 restricted answer reaches the folder of the field's readers (UC-43 V7.4).
+
+A storage may share «shared» alone with a person, and then this computer knows no path of the
+other two folders, whatever her roles open (``folder_paths``). It reads and writes the folders whose
+paths it knows.
 """
 
 from collections.abc import Sequence
@@ -58,7 +62,7 @@ class RoleFolders(FolderPlan):
         """Read the folders from the person's roles, once this computer founded or joined.
 
         Args:
-            kept: The kept path of «PACHA · name», which tells whether it did.
+            kept: The kept paths of the organisation's folders, which tell whether it did.
             own: The module's own file, which keeps the act that makes the third folder.
             fields: Which versions of a field Annotation counts.
             people: Synchronisation's people view, which gives the roles in force (D-1057).
@@ -73,8 +77,8 @@ class RoleFolders(FolderPlan):
     def written(self) -> Sequence[SharedFolder]:
         """List the folders whose record files this computer sends.
 
-        A record filed in a folder that her roles do not open, or that the store does not hold
-        yet, waits in the outbox (D-354).
+        A record filed in a folder that her roles do not open, that the store does not hold yet
+        or whose path this computer does not know waits in the outbox (D-354).
 
         Returns:
             The folders that ``readable`` gives.
@@ -85,14 +89,20 @@ class RoleFolders(FolderPlan):
         """List the folders whose record files this computer receives.
 
         Returns:
-            The shared folder, then each other folder that the person's roles in force open and
-            that the store holds; none before this computer founded or joined.
+            The shared folder, then each other folder that the person's roles in force open, that
+            the store holds and that this computer reaches; none before this computer founded or
+            joined.
         """
-        if self._kept.last() is None:
+        paths = self._kept.last()
+        if paths is None:
             return ()
         held = folders_held(self._own, self._fields)
         kinds = folders_of(self._roles()) | {FolderKind.SHARED_FOLDER}
-        return tuple(held[kind] for kind in FolderKind if kind in kinds and kind in held)
+        return tuple(
+            held[kind]
+            for kind in FolderKind
+            if kind in kinds and kind in held and paths.path_of(held[kind].folder) is not None
+        )
 
     def _roles(self) -> set[Role]:
         key = self._computer.key()

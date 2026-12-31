@@ -40,6 +40,12 @@ class _NoWork:
     def retried(self, kind: TaskKind) -> list[TaskId]:
         raise AssertionError(kind)
 
+    def holds(self, task: TaskId) -> bool:
+        raise AssertionError(task)
+
+    def is_stopping(self, task: TaskId) -> bool:
+        raise AssertionError(task)
+
     def is_cancelled(self, task: TaskId) -> bool:
         raise AssertionError(task)
 

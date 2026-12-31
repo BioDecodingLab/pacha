@@ -36,6 +36,7 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.records import Record, new_record_id
 from tests.support.annotation import KEY, PartitionWorld
 from tests.support.answers import insert_row, write_value_list
+from tests.support.consensus import land_waiting
 from tests.support.take import Offer, Scene
 
 
@@ -80,7 +81,7 @@ class ReviewScene:  # pylint: disable=too-many-instance-attributes  # One scene 
         media: tuple[MediaId, MediaId] | None = None,
         holder: PersonId | None = None,
     ) -> Self:
-        """Cut the review batch, let the expert take it and seed the rows her answers name.
+        """Cut the review batch, land the expert's take of it and seed the rows her answers name.
 
         Args:
             world: A fresh world.
@@ -103,6 +104,8 @@ class ReviewScene:  # pylint: disable=too-many-instance-attributes  # One scene 
         offer = scene.review_batch(doubts=doubts, readers=readers, held=held)
         world.media.sizes[offer.batch] = 1_000
         world.service.take_batch(expert, offer.batch)
+        # A review batch shows its fields only once her take's record arrives (UC-01 main.4, E9.1).
+        land_waiting(world)
         rows = tuple(
             FieldOfASequenceId(
                 uuid.UUID(str(world.rows(_ROW_OF, str(each), str(offer.fields[0]))[0][0]))

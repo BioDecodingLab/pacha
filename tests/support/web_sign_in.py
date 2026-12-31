@@ -9,7 +9,8 @@ import json
 import socket
 import sqlite3
 import tempfile
-from collections.abc import Iterator, Mapping
+import time
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 from http import HTTPStatus
@@ -18,12 +19,16 @@ from pathlib import Path
 from typing import Final
 from urllib.parse import parse_qsl, urlsplit, urlunsplit
 
+import pytest
 import requests
 
+from pacha.local_api.loopback import LOOPBACK_HOST, bind_loopback_socket
 from pacha.shared_kernel.dtos import StorageClient
 from pacha.shared_kernel.enumerations import ClientAudience, StorageKind
 from pacha.shared_kernel.identifiers import ClientId
 from pacha.synchronisation.adapters.browser import Browser
+from pacha.synchronisation.adapters.clock import MonotonicStopwatch
+from pacha.synchronisation.adapters.rclone_sign_in import RcloneSignIn, stop_open_sign_in
 from pacha.synchronisation.adapters.store_changes import (
     DRIVE_API,
     GRAPH_API,
@@ -33,7 +38,7 @@ from pacha.synchronisation.adapters.store_changes import (
 )
 from pacha.synchronisation.adapters.web_accounts import WebServices
 from pacha.synchronisation.adapters.web_storages import WEB_STORAGES
-from pacha.synchronisation.ports import CloudStoreError
+from pacha.synchronisation.ports import CloudStoreError, SignInRefusedError
 from tests.support.synchronisation import FakeStopwatch
 
 TOKEN: Final = "invented-access-token"  # noqa: S105  # An invented value of a fake storage.
@@ -63,6 +68,15 @@ DECLINED: Final = (
 )
 """The words with which rclone ends a sign-in that the person declined."""
 
+STOPPED: Final = "config failed to refresh token: oauth authentication was cancelled"
+"""The words with which rclone ends a sign-in that «config/oauthstop» stopped."""
+
+_PORT_TAKEN: Final = (
+    "config failed to refresh token: failed to start auth webserver: "
+    f"listen tcp 127.0.0.1:{PAGE_PORT}: bind: address already in use"
+)
+"""The words with which rclone ends a sign-in whose page finds its port taken, on Linux."""
+
 ACCOUNTS: Final[Mapping[StorageKind, str]] = {
     StorageKind.GOOGLE_DRIVE: "lia@example.org",
     StorageKind.ONE_DRIVE: "lia@office.example.org",
@@ -74,11 +88,26 @@ TURN_SECONDS: Final = 600.0
 """How long a test waits for its turn at the page, ten minutes.
 
 One run of the suite holds the page for about 20 seconds in all, and up to 16 runs share the
-node, so the last test in the queue can wait for over five minutes."""
+node, so the last test in the queue can wait for over five minutes. One of the turns before it may
+wait up to ``PORT_SECONDS`` more for the page's port."""
+
+PORT_SECONDS: Final = 240.0
+"""How long a turn waits until another program leaves the page's port, four minutes.
+
+Linux may keep the port of a connection for one more minute after the connection closed."""
+
+_VISIT_SECONDS: Final = 60.0
+_LOOK_SECONDS: Final = 0.05
 
 
 @contextmanager
-def alone_at_rclone_page(port: int = PAGE_PORT, seconds: float = TURN_SECONDS) -> Iterator[None]:
+def alone_at_rclone_page(
+    control: RcloneCalls,
+    port: int = PAGE_PORT,
+    seconds: float = TURN_SECONDS,
+    port_seconds: float = PORT_SECONDS,
+    pause: Callable[[float], None] = time.sleep,
+) -> Iterator[None]:
     """Hold the lock that lets one test at a time open the page of a real rclone.
 
     The page has one fixed port on a computer, so a test takes its turn by locking one file in
@@ -86,21 +115,92 @@ def alone_at_rclone_page(port: int = PAGE_PORT, seconds: float = TURN_SECONDS) -
     the workers of pytest and between two runs on one computer. SQLite's lock works on the three
     systems, and the system frees it when a test's process dies (D-1119).
 
+    The lock binds the tests alone. When a program connects to another one on this computer, at
+    127.0.0.1, the system may give the page's port to that connection, and rclone then opens no
+    page until the connection is gone. The turn therefore starts once rclone has opened its page
+    and closed it again. No test may look at the port by binding it, because a guard of the tests
+    refuses a fixed port (D-1119).
+
     Args:
+        control: The remote control of a running rclone, which opens the page before the turn.
         port: The page's port, which only a test of this turn changes.
         seconds: How long to wait for the turn.
+        port_seconds: How long to wait until rclone can open its page.
+        pause: Waits for the seconds given between two tries of the page.
 
     Raises:
-        AssertionError: When a program outside the tests' turns holds the port.
+        AssertionError: When a program outside the tests' turns listens at the port, or rclone
+            opened no page within ``port_seconds``. The second failure has the error of rclone's
+            last try as its cause, because rclone may fail for another reason than its port.
         sqlite3.OperationalError: When another test still holds the page at the end of the wait.
     """
     path = Path(tempfile.gettempdir()) / "pacha-tests-rclone-page.sqlite3"
     with closing(sqlite3.connect(path, timeout=seconds, isolation_level=None)) as lock:
         lock.execute("BEGIN EXCLUSIVE")
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-            held = probe.connect_ex(("127.0.0.1", port)) == 0
-        assert not held, f"an rclone that a killed run left behind holds port {port}"
+        # The wait for the lock takes none of the time that the turn has to wait for the port.
+        deadline = time.monotonic() + port_seconds
+        while (reason := _why_no_page_opens(control)) is not None:
+            # A connection ends by itself, while an rclone that lost its run listens for good.
+            assert not _listens(port), f"an rclone that a killed run left behind holds port {port}"
+            if time.monotonic() >= deadline:
+                message = f"rclone opened no page at port {port} for {port_seconds:g} s"
+                raise AssertionError(message) from reason
+            pause(_LOOK_SECONDS)
         yield
+
+
+@dataclass
+class _Visitor(Browser):
+    """Visits rclone's page until rclone closes the visit, then stops the sign-in.
+
+    After rclone has closed a connection of its page, Linux keeps the page's port for listeners
+    such as rclone's for one minute, and gives it to no outgoing connection. The port thus stays
+    free for the sign-in of the test that has the turn.
+
+    Attributes:
+        control: The rclone whose page opens.
+        came: Whether the page opened.
+    """
+
+    control: RcloneCalls
+    came: bool = False
+
+    def open(self, address: str) -> None:
+        """Ask for the page, and leave once rclone has closed the connection after its answer."""
+        page = urlsplit(address)
+        request = f"GET {page.path}?{page.query} HTTP/1.1\r\nHost: {page.netloc}\r\n\r\n"
+        with socket.create_connection((page.hostname, page.port), _VISIT_SECONDS) as visit:
+            visit.sendall(request.encode())
+            # Linux keeps the port of the end that closes first, so the visitor closes last.
+            while visit.recv(4096):
+                pass
+        # Nobody finishes this sign-in, which would otherwise wait four minutes for a person.
+        stop_open_sign_in(self.control)
+        self.came = True
+
+
+def _why_no_page_opens(control: RcloneCalls) -> Exception | None:
+    """Let rclone open its page once and close it; give its error when no page opened."""
+    visitor = _Visitor(control)
+    sign_in = RcloneSignIn(
+        control, visitor, MonotonicStopwatch(), pause=lambda _: time.sleep(_LOOK_SECONDS)
+    )
+    client = {"client_id": WEB_CLIENT.client_id, "client_secret": str(WEB_CLIENT.secret)}
+    # The visitor stops this sign-in, so it ends with an error after an open page too.
+    with (
+        pytest.raises((CloudStoreError, SignInRefusedError)) as ended,
+        sign_in.trial("drive", client, frozenset()),
+    ):
+        pass
+    return None if visitor.came else ended.value
+
+
+def _listens(port: int) -> bool:
+    """Tell whether a program listens at the port, and not only connects from it."""
+    # The system could give the very port in question to a socket that has none yet, and the
+    # socket would then connect to itself.
+    with bind_loopback_socket() as probe:
+        return probe.connect_ex((LOOPBACK_HOST, port)) == 0
 
 
 def token_text(token: str) -> str:
@@ -121,6 +221,8 @@ class SignInRclone(RcloneCalls):  # pylint: disable=too-many-instance-attributes
         failure: rclone's words for a sign-in that ends without a token; empty when it succeeds.
         answered: Whether the person finished the storage's page; the fake browser sets it.
         looks_before_page: How many times «config/oauthstatus» still answers without a page.
+        page: The address of rclone's own page.
+        port_taken: How many sign-ins still find the page's port taken by another program.
         asks: The setting for which rclone asks first; None when it asks for none.
         silent_on: The command that rclone stops answering.
         odd: Answers in a form that rclone does not document, each in place of its command's own.
@@ -133,6 +235,8 @@ class SignInRclone(RcloneCalls):  # pylint: disable=too-many-instance-attributes
     failure: str = ""
     answered: bool = False
     looks_before_page: int = 1
+    page: str = PAGE
+    port_taken: int = 0
     asks: str | None = "config_is_local"
     silent_on: str = ""
     odd: Mapping[str, dict[str, object]] = field(default_factory=dict)
@@ -157,11 +261,14 @@ class SignInRclone(RcloneCalls):  # pylint: disable=too-many-instance-attributes
             case "config/oauthstatus":
                 self.looks_before_page -= 1
                 waits = self.looks_before_page < 0
-                return {"status": "running", "authUrl": PAGE} if waits else {"status": "stopped"}
+                return (
+                    {"status": "running", "authUrl": self.page} if waits else {"status": "stopped"}
+                )
             case "job/status":
                 return self._job()
-            case "config/get":
-                return dict(self.remotes.get(name, {}))
+            case "config/get" | "config/listremotes":
+                kept: dict[str, object] = {"remotes": sorted(self.remotes) or None}
+                return kept if command == "config/listremotes" else dict(self.remotes.get(name, {}))
             case "config/delete":
                 self.remotes.pop(name, None)
             case "backend/command":
@@ -207,13 +314,18 @@ class SignInRclone(RcloneCalls):  # pylint: disable=too-many-instance-attributes
         return {"State": "*oauth-islocal,,,", "Option": option, "Error": ""}
 
     def _job(self) -> dict[str, object]:
+        if self.port_taken > 0:
+            self.port_taken -= 1
+            return {"finished": True, "success": False, "error": _PORT_TAKEN}
         finished = self.answered or "config/oauthstop" in self.calls
-        if finished and not self.failure:
+        # Only a page that the person finished gives a token, so a stopped sign-in fails.
+        failure = self.failure or ("" if self.answered else STOPPED)
+        if finished and not failure:
             self.remotes["pacha-sign-in"]["token"] = token_text(TOKEN)
         return {
             "finished": finished,
-            "success": finished and not self.failure,
-            "error": self.failure if finished else "",
+            "success": finished and not failure,
+            "error": failure if finished else "",
         }
 
 

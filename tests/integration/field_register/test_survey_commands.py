@@ -261,6 +261,22 @@ def test_her_change_after_the_expert_s_is_refused_and_changes_nothing(tmp_path: 
         assert (row.name, row.sampling_design) == ("Monitoring 2026", SamplingDesign.TARGETED.value)
 
 
+def test_her_change_after_the_expert_s_goes_through_once_she_opened_the_survey_by_its_name(
+    tmp_path: Path,
+) -> None:
+    with RegisterWorld.open(tmp_path) as world:
+        survey = scene(world).survey
+        design = changes(design=SamplingDesign.TARGETED)
+        world.service.get_survey(COORDINATOR, survey)
+        world.service.update_survey(EXPERT, survey, design, warning_confirmed=False)
+
+        world.service.get_survey_by_name(COORDINATOR, "Monitoring 2026")
+        renamed = changes(name="Monitoring 2026 b")
+        world.service.update_survey(COORDINATOR, survey, renamed, warning_confirmed=False)
+
+        assert survey_row(world, survey).name == "Monitoring 2026 b"
+
+
 def test_each_change_supersedes_the_record_that_wrote_the_survey_before(tmp_path: Path) -> None:
     with RegisterWorld.open(tmp_path) as world:
         arranged = scene(world)

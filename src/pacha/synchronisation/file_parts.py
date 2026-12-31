@@ -22,6 +22,7 @@ from pacha.shared_kernel.values import Fingerprint, SentFile
 # each is and in which order they went up.
 RECORDS_FOLDER: Final = "records"
 FILE_SUFFIX: Final = ".jsonl"
+_UPLOAD_DAY: Final = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _KEY_PREFIX: Final = 16
 _MINIMUM_LINES: Final = 3
 # The upload's time, the start of the key and the file's number, as ``store_path`` writes them.
@@ -188,6 +189,18 @@ def store_path(first: FirstLine, uploaded_at: dt.datetime) -> str:
         f"{first.folder}/{RECORDS_FOLDER}/{moment:%Y-%m-%d}/"
         f"{moment:%H%M%S}-{first.key[:_KEY_PREFIX]}-{first.number:04d}{FILE_SUFFIX}"
     )
+
+
+def names_an_upload_day(folder: str) -> bool:
+    """Tell whether a folder inside «records» carries the name of an upload day (D-582).
+
+    Args:
+        folder: The folder's name, without its path.
+
+    Returns:
+        True for a name such as «2030-01-07», the form that ``store_path`` writes.
+    """
+    return _UPLOAD_DAY.fullmatch(folder) is not None
 
 
 def store_name_matches(path: str, folder: str, key: str, number: int) -> bool:

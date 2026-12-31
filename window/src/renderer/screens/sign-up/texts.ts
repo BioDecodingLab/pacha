@@ -184,6 +184,7 @@ export const SIGN_UP_TEXTS = {
     sharedBy: 'La compartió',
     where: 'Dónde está',
     place: (storage: string) => `«Compartidos conmigo», en tu ${storage}`,
+    ownPlace: (storage: string) => `En tu ${storage}`,
     otherCode: 'Pegar otro código',
   },
 
@@ -193,6 +194,7 @@ export const SIGN_UP_TEXTS = {
       'Ninguna carpeta compartida contigo tiene un registro de fundación que coincida con tu código. PACHA no abrió ni guardó nada.',
     listLabel: 'Carpetas con registro de fundación compartidas contigo:',
     sharedBy: (name: string) => `La compartió ${name} · no coincide con tu código`,
+    notShared: 'No coincide con tu código',
     advice: 'La coordinación de tu organización debe compartirte la carpeta y enviarte el código.',
   },
 

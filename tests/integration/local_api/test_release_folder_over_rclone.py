@@ -19,6 +19,7 @@ from pacha.shared_kernel.enumerations import TaskState
 from pacha.synchronisation.adapters.network_drives import store_path
 from pacha.synchronisation.adapters.rclone import RcloneDaemon
 from pacha.synchronisation.adapters.signed_in_store import SignedInStore
+from pacha.synchronisation.folder_paths import WholeFolder
 from pacha.synchronisation.ports import CloudStoreError
 from tests.support.desktop_shell import shell_in
 from tests.support.network_drive import FakeNetworkDrives
@@ -66,7 +67,7 @@ def drive(tmp_path: Path) -> Iterator[_Drive]:
     releases.mkdir(parents=True)
     with RcloneDaemon(Path(rclone), tmp_path / "rclone.conf") as control:
         store = SignedInStore(control, FakeNetworkDrives([office]))
-        files = StoreReleaseFiles(store, lambda: store_path(organisation))
+        files = StoreReleaseFiles(store, lambda: WholeFolder(store_path(organisation)))
         yield _Drive(store, files, releases)
 
 

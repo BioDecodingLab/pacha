@@ -27,3 +27,11 @@ class ExactCoordinateFound(ContractError):
 
     The coordinator chose a package without the exact places, so nothing leaves PACHA (UC-11 E8).
     """
+
+
+class CloudStoreNotSynchronised(ConnectionError):
+    """A package for publication needs this computer synchronised with the cloud store (UC-11 E7).
+
+    It is a boundary failure and no exception of the contract, so the local API answers it as a
+    cloud store that is unavailable (B2 of ``export_package``).
+    """
