@@ -34,7 +34,7 @@ export interface SidebarProps {
   readonly activeId?: ScreenId | undefined;
   /** Opens the screen of the entry that the person picked. */
   readonly onNavigate: (id: ScreenId) => void;
-  /** What the full sidebar shows at its foot, such as the person's card. */
+  /** What the sidebar shows at its foot, such as the person's card. */
   readonly footer?: ReactNode;
 }
 
@@ -152,8 +152,9 @@ export function Sidebar({ form, groups, activeId, onNavigate, footer }: SidebarP
             onNavigate={onNavigate}
           />
         ))}
+        {/* Inside the provider, so a button of the rail's foot has its tooltip too. */}
+        {footer === undefined ? null : <div className="sidebar__footer">{footer}</div>}
       </Tooltip.Provider>
-      {full && footer !== undefined ? <div className="sidebar__footer">{footer}</div> : null}
     </nav>
   );
 }

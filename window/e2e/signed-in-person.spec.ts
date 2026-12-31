@@ -1,6 +1,7 @@
 /**
- * The journey of the person who uses PACHA: the window reads who she is from a running core,
- * founds an organisation through it, and then acts for her (UC-46, UC-50 V3.1, D-1119).
+ * The journey of the person who uses PACHA: the window reads from a running core that it knows
+ * nobody, opens the sign-up, founds an organisation from it, and then acts for the founder
+ * (UC-44 V3, UC-46, UC-50 V3.1, D-1119).
  *
  * The core is the program of `tests/support/journey_core.py`: the core that task S18 gave its
  * storage, with a network drive in the journey's folder, two notaries that OpenSSL runs and a
@@ -20,6 +21,7 @@ import { _electron as electron, expect, test } from '@playwright/test';
 import {
   CORE_READY_MS,
   foundWithTheKeyboard,
+  press,
   startAtTheTop,
   startCore,
   tabTo,
@@ -42,7 +44,7 @@ test.skip(
   'The journey needs uv, rclone and openssl on the PATH to run the core from the source.',
 );
 
-test('the window learns the founder from the core and acts for her, with the keyboard alone', async ({}, testInfo) => {
+test('a computer that knows nobody founds from the first screen, with the keyboard alone', async ({}, testInfo) => {
   const world = testInfo.outputPath('world');
   await mkdir(world, { recursive: true });
   const key = randomBytes(32).toString('base64url');
@@ -57,9 +59,25 @@ test('the window learns the founder from the core and acts for her, with the key
     await page.setViewportSize({ width: 1440, height: 900 });
     await relayToCore(application, core.origin, key);
 
-    // The core knows nobody on a computer that has founded nothing, so the start screen asks.
-    await expect(page.getByText('Falta saber quién eres')).toBeVisible({ timeout: CORE_READY_MS });
-    await expect(page.getByRole('button', { name: /Lo que PACHA está haciendo/u })).toHaveCount(0);
+    // The core knows nobody on a computer that has founded nothing, so the sign-up is the first
+    // screen. It offers the founding once she asks to sign in with no join code (UC-44 V3).
+    await expect(
+      page.getByRole('heading', {
+        level: 1,
+        name: 'Entra con la cuenta a la que llegó la invitación',
+      }),
+    ).toBeVisible({ timeout: CORE_READY_MS });
+    await expect(page.getByRole('navigation', { name: 'Navegación principal' })).toHaveCount(0);
+    await expectNoViolation(page);
+    await page.bringToFront();
+    const signIn = page.getByRole('button', { name: /^Entrar con/u });
+    await press(page, signIn);
+    const found = page.getByRole('button', { name: 'Fundar una organización' });
+    await expect(found).toBeVisible();
+    await startAtTheTop(page);
+    await tabTo(page, found);
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('heading', { level: 1, name: 'Empieza con PACHA' })).toBeVisible();
 
     await foundWithTheKeyboard(page);
 
@@ -75,7 +93,10 @@ test('the window learns the founder from the core and acts for her, with the key
       page.getByRole('list', { name: 'Trabajo por etapa' }).getByText('Lotes abiertos'),
     ).toBeVisible();
     await expect(page.getByText('Falta saber quién eres')).toHaveCount(0);
-    await expect(page.getByRole('navigation', { name: 'Navegación principal' })).toBeVisible();
+    // The founder's card ends the sidebar, and a founder coordinates.
+    const navigation = page.getByRole('navigation', { name: 'Navegación principal' });
+    await expect(navigation.getByText('Marta', { exact: true })).toBeVisible();
+    await expect(navigation.getByText('Coordinadora')).toBeVisible();
     await expectNoViolation(page);
     // Parallel journeys share one display, so the window takes the focus of the system first.
     await page.bringToFront();

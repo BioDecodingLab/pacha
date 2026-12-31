@@ -180,7 +180,7 @@ const figmaMenuArgs = {
   groups: figmaGroups,
   activeId: screenId('lotes'),
   topBar: <p className="story-breadcrumb">Lotes</p>,
-  sidebarFooter: <PersonCard />,
+  sidebarFooter: () => <PersonCard />,
 };
 
 /**

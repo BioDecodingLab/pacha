@@ -4,7 +4,7 @@
 
 ## Overview
 
-The people screen is «Personas», at the address `#/personas` of the group «Coordinar». A coordinator lists, invites, changes, sets inactive, anonymises and deletes people, gives and removes their roles, and revokes a computer, as [UC-36](../use-cases/UC-36.md) describes. Any person disconnects her own computers and chooses her language in «Tu registro» ([D-600](../decisions.md#phase-2-requirements-september-to-november-2026)). The screen follows its Figma frames ([D-1117](../decisions.md#how-the-coding-runs)), and the refinements below record where it departs.
+The people screen is «Personas», at the address `#/personas` of the group «Coordinar»; «Tu registro» also opens at `#/tu-registro`. A coordinator lists, invites, changes, sets inactive, anonymises and deletes people, gives and removes their roles, and revokes a computer, as [UC-36](../use-cases/UC-36.md) describes. Any person disconnects her own computers and chooses her language in «Tu registro» ([D-600](../decisions.md#phase-2-requirements-september-to-november-2026)). The screen follows its Figma frames ([D-1117](../decisions.md#how-the-coding-runs)), and the refinements below record where it departs.
 
 ## Background
 
@@ -59,7 +59,7 @@ The following table records each departure from the frames and its reason:
 | --- | --- |
 | The column reads «Última sincronización», not «Última actividad». | No read gives a person's last activity; her computers give their last synchronisation. |
 | Each row shows the count of open assignments, and the header the holders of the coordinators' folder. | UC-36 Retrieve asks for both. |
-| «Tu registro» is a button of the header, and a person who is no coordinator sees only that page. | The Figma opens it from her name, and the sidebar's card has no link yet. |
+| The header holds a button «Tu registro», and a person who is no coordinator sees only that page at `#/personas`. | The Figma opens the page from her name, which the sidebar's card does at `#/tu-registro` ([application frame](application-frame.md)). The button is a second way from the listing. |
 | A role reads in one form, such as «Anotador». | PACHA records no gender. |
 | The dialogs say «código de unión» and «cuenta de almacenamiento», not «código de ingreso» and «cuenta de Google». The revocation names no computer to disconnect from. | The glossary names the join code, and the organisation may use another storage ([D-812](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | The invitation offers no «Especialista». | UC-36 grants that role later, with an end date. |

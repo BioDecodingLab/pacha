@@ -36,7 +36,8 @@ import { HOME_LABEL } from '../screens/home/texts.ts';
 import { DatasetVersionsScreen } from '../screens/dataset-versions/DatasetVersions.tsx';
 import { IndividualsScreen } from '../screens/individuals/Individuals.tsx';
 import { ModelsScreen } from '../screens/models/Models.tsx';
-import { People } from '../screens/people/People.tsx';
+import { OwnRecordScreen, People } from '../screens/people/People.tsx';
+import { TEXTS as PEOPLE_TEXTS } from '../screens/people/texts.ts';
 import { ReviewScreen } from '../screens/review-field/ReviewScreen.tsx';
 import { ROUTE_TEXTS as REVIEW_ROUTE } from '../screens/review-field/review-texts.ts';
 import { RESUME_SCREEN } from '../screens/start-to-annotate/address.ts';
@@ -65,6 +66,12 @@ export const ScreenGroup = {
 export type ScreenGroup = (typeof ScreenGroup)[keyof typeof ScreenGroup];
 
 const GROUP_ORDER: readonly ScreenGroup[] = Object.values(ScreenGroup);
+
+/**
+ * The address of «Tu registro», `#/tu-registro`, which the person's card opens. It is a screen of
+ * every person, the coordinator among them, whom `#/personas` shows the listing (UC-36 V6, V8).
+ */
+export const OWN_RECORD_SCREEN = screenId('tu-registro');
 
 /** One screen of the window and its entry in the sidebar. */
 export interface ScreenRoute {
@@ -125,6 +132,16 @@ export const ROUTES: readonly ScreenRoute[] = [
     label: CONVERSATION.title,
     icon: <Glyph name="chat" />,
     Screen: Conversations,
+  },
+  // The person's card opens her record, so the sidebar holds no entry for it. The route sits in
+  // «Mi trabajo» because `trailOf` names no group there, and the page belongs to every person.
+  {
+    id: OWN_RECORD_SCREEN,
+    group: ScreenGroup.MyWork,
+    label: PEOPLE_TEXTS.ownTitle,
+    icon: null,
+    Screen: OwnRecordScreen,
+    listed: false,
   },
   {
     id: screenId('lotes'),

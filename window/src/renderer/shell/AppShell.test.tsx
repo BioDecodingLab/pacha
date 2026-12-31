@@ -24,7 +24,7 @@ function shell(layout: WindowLayout, onNavigate = vi.fn()): ReactNode {
       groups={groups}
       activeId={screenId('inicio')}
       onNavigate={onNavigate}
-      sidebarFooter={<p>Tarjeta de la persona</p>}
+      sidebarFooter={() => <p>Tarjeta de la persona</p>}
     >
       <h1>Pantalla de prueba</h1>
     </AppShell>
@@ -98,7 +98,7 @@ describe('AppShell in the medium layout', () => {
     expect(screen.getByText('Mi trabajo')).toHaveClass('visually-hidden');
   });
 
-  it('shows no footer in the rail, which has no room for it', () => {
+  it('keeps the footer of the full sidebar out of the rail, which has no room for it', () => {
     renderShell(WindowLayout.Medium);
 
     expect(screen.queryByText('Tarjeta de la persona')).toBeNull();

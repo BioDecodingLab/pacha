@@ -4,7 +4,7 @@
 
 ## Overview
 
-The application frame surrounds every screen of the window: the forest sidebar, the top bar with the breadcrumbs and the search, and the screen that the page's address names. The frame takes one of three layouts by the window's width, as [D-403](../decisions.md#phase-2-requirements-september-to-november-2026) fixes: the full sidebar from 1440 px, the icon rail from 1024 to 1439 px, and one column with a menu button below 1024 px. A route table holds one row per screen that exists, so each screen task adds one line and the sidebar shows its entry ([C13 of D-1066](../decisions.md#rules-of-the-code)). The frame hands every screen a typed client of the local API, whose types come from the OpenAPI document ([D-1050](../decisions.md#technology-of-the-modules)); the main process adds the launch key (S9 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The window asks the core who uses PACHA when it opens, and the frame shows a wait or the news that no core answers in place of the screen until it knows ([D-1114](../decisions.md#how-the-coding-runs)). The frame follows its Figma frames ([D-1117](../decisions.md#how-the-coding-runs)) and meets WCAG 2.2 level AA ([D-1106](../decisions.md#rules-of-the-code)); seven refinements below record where the frame and the tray's menu depart.
+The application frame surrounds every screen of the window: the forest sidebar, the top bar with the breadcrumbs and the search, and the screen that the page's address names. The frame takes one of three layouts by the window's width, as [D-403](../decisions.md#phase-2-requirements-september-to-november-2026) fixes: the full sidebar from 1440 px, the icon rail from 1024 to 1439 px, and one column with a menu button below 1024 px. A route table holds one row per screen that exists, so each screen task adds one line and the sidebar shows its entry ([C13 of D-1066](../decisions.md#rules-of-the-code)). The frame hands every screen a typed client of the local API, whose types come from the OpenAPI document ([D-1050](../decisions.md#technology-of-the-modules)); the main process adds the launch key (S9 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The window asks the core who uses PACHA when it opens, and the frame shows a wait or the news that no core answers in place of the screen until it knows ([D-1114](../decisions.md#how-the-coding-runs)). The sidebar ends with the person's card, which opens «Tu registro», and shows the groups of her roles. The frame follows its Figma frames ([D-1117](../decisions.md#how-the-coding-runs)) and meets WCAG 2.2 level AA ([D-1106](../decisions.md#rules-of-the-code)); thirteen refinements below record where the frame and the tray's menu depart.
 
 ## Background
 
@@ -12,6 +12,8 @@ The following table defines each term that this page relies on, with one example
 
 | Term | Definition | Example |
 | --- | --- | --- |
+| role | What an organisation grants a person, which sets what she may do: annotator, expert, specialist, coordinator or ML practitioner. | Nora Salcedo holds the roles coordinator and expert. |
+| sidebar group | A labelled set of entries of one kind of work. | «Coordinar» holds «Lotes» and «Personas». |
 | route | One row of the route table: a screen's identifier, its sidebar group, its label, its icon and its component. | `{ id: 'lotes', group: 'Coordinar', label: 'Lotes', … }` opens at `#/lotes`. |
 | hash address | The part of the page's address after «#», which names the screen on view without reloading the page. | `#/personas` opens «Personas», and the page stays loaded. |
 | breadcrumbs | The line of levels in the top bar, from the widest to the current place; a level with a screen of its own is a button. | «Coordinar › Lotes», where «Coordinar» is text, since a group has no screen. |
@@ -40,34 +42,56 @@ The frame calls no operation of the catalog itself. Each screen reaches the core
 | Route table | `shell/routes.tsx` | «Sistema de diseño · Navegación» [73:450] | Orders the screens in the five groups «Mi trabajo», «Coordinar», «Analizar», «Modelos» and «Organización», drops empty groups and refuses two rows with one identifier. A row may set `crumb`, the last crumb of the top bar when it differs from the label, as «Modelos › Registro», and `shownUnder`, the entry that the sidebar marks for a screen without one, as `#/seguir` marks «Anotar». |
 | Rows for stories and tests | `shell/story-rows.ts`, `shell/navigation-rules.ts` | «Sistema de diseño · Navegación» [73:450] | `story-rows.ts` picks the sidebar rows of a screen's stories. `navigation-rules.ts` holds the sixteen entries of the frame for the coordinator's stories and for the test of the route table. |
 | Address | `shell/screen-route.ts` | none | Reads the screen from `#/<id>`, which one record may follow, as in `#/conversaciones/<sequence>`; an address that names no screen opens the sidebar's first screen. The skip link moves the focus to the content without changing the address. |
-| Frame | `shell/ApplicationFrame.tsx`, `App.tsx` | «Inicio · compacta 1280 × 720» [153:15532] | Draws the shell, the top bar and the screen, and names the window «Lotes · PACHA» after the screen on view. |
+| Frame | `shell/ApplicationFrame.tsx`, `App.tsx` | «Inicio · compacta 1280 × 720» [153:15532] | Draws the shell, the top bar and the screen, and names the window «Lotes · PACHA» after the screen on view. On a computer that knows nobody, `App.tsx` opens the [sign-up](sign-up.md) in its place ([UC-44](../use-cases/UC-44.md) main.1, [D-1114](../decisions.md#how-the-coding-runs)). |
 | Top bar | `shell/TopBar.tsx`, `styles/shell.css` | «Navegación/Barra superior» [395:689] | Shows the breadcrumbs of the screen's group and label, the search box, the synchronisation pill ([page](synchronisation.md)), the pill of the background work and the notices bell ([page](background-work-and-notices.md)); below 1024 px the screen's name takes the place of the breadcrumbs. Ctrl K opens the search everywhere, and a screen with controls of its own, such as the annotation canvas, has no search box, as frames [46:841] and [50:1784] draw ([D-1117](../decisions.md#how-the-coding-runs)). |
 | Screen's bar | `shell/screen-bar.tsx` | «Tipo=Anotación» of [395:689] | `useScreenBar` lets a screen add crumbs below its route, a status after the crumbs, a detail line below 1024 px and its own controls after the window's tools. The annotation canvas adds its batch, its sequence, the paws and the button «Atajos». |
-| Breadcrumbs, search, person's card | `components/Breadcrumbs.tsx`, `SearchBox.tsx`, `PersonCard.tsx` | «Navegación/Migas» [395:690], «Navegación/Buscar» [368:43778], «Navegación/Persona» [379:78676] | Draw the three parts of the Figma's navigation components. |
+| Breadcrumbs, search, person's card | `components/Breadcrumbs.tsx`, `SearchBox.tsx`, `PersonCard.tsx` | «Navegación/Migas» [395:690], «Navegación/Buscar» [368:43778], «Navegación/Persona» [379:78676] | Draw the three parts of the Figma's navigation components. The person's card is a button, and the icon rail draws her avatar as one. |
 | Client of the local API | `api/local-api.ts`, `api/LocalApiContext.tsx`, `api/fake-local-api.ts`, `shared/api/shell-lists.ts` | none | Calls an operation and gives a result by outcome: done, refused with its status, no core, or not sent. `useListChanges` reads a list again when the core announces it. |
+| Roles in the sidebar | `shell/sidebar-roles.ts`, `shell/role-texts.ts` | «Navegación/Barra lateral» [395:687], «Navegación/Persona» [379:78676] | Keeps the groups of the person's roles and writes the words of her card. |
 | Sign-in | `api/sign-in.tsx`, `api/sign-in-fixtures.ts`, `App.tsx` | none | Asks `get_signed_in_person` when PACHA opens and again when a founding ends, through the one function `useRefreshSignIn`. A known person reaches `CurrentPersonProvider`, and `useSignedInPerson` gives her organisation, name, roles and computer key. |
 | Hold | `shell/SignInHold.tsx` | none | Takes the screen's place while the first answer is awaited, «Buscando quién usa PACHA», while PACHA checks the computer at its opening ([page](background-work-and-notices.md)), and while no core answers, «PACHA todavía no responde». Until the core answers, the window asks again two seconds after each failed answer and never cancels a call that still runs, since the core may start after the window (S9 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). |
 
 The sidebar, the rail and the narrow menu existed before this page; `shell/AppShell.tsx` and `shell/Sidebar.tsx` hold them.
 
+## The sidebar shows each person the groups of her roles
+
+Frame «Sistema de diseño · Navegación» [73:450] gives each role its own groups only, and the variants of «Navegación/Barra lateral» [395:687] show which groups each role has. The following table gives, for each role, the word on the person's card and the groups that the sidebar shows:
+
+| Role | Word on the card | Groups |
+| --- | --- | --- |
+| annotator | «Anotadora» | «Mi trabajo» |
+| expert | «Experta» | «Mi trabajo», «Analizar», «Modelos», «Organización» |
+| specialist | «Especialista» | «Mi trabajo» |
+| coordinator | «Coordinadora» | All five groups |
+| ML practitioner | «Especialista en aprendizaje automático» | «Mi trabajo», «Analizar», «Modelos» |
+| none yet | «Espera un rol» | The entry «Inicio» alone ([UC-44](../use-cases/UC-44.md) E2) |
+
+A person with several roles sees the groups of each. Her card lists the roles with the coordinator first, as in «Coordinadora · experta». A screen of a hidden group still opens at its address, because hiding an entry protects nothing: the core's one enforcement point refuses an act outside her roles ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026)). The icon rail holds the same groups, and the narrow menu holds the groups and the card.
+
+Any person opens «Tu registro» from her name, whatever her roles ([UC-36](../use-cases/UC-36.md) V6 and V8). Her card therefore opens it at `#/tu-registro`, a route that the sidebar lists in no group, and so does her avatar at the foot of the icon rail. The page is the one that [People](people.md) describes, and its top bar reads «Tu registro» alone.
+
+The card writes each role in the feminine form that the Figma writes, such as «Anotadora», because no result of the core tells a person's gender. The sign-up and «Personas» call the same person «anotador».
+
 ## How a screen adds its crumbs
 
 A screen calls `useScreenBar` with the levels below its own crumb, from the widest to the one on view, and builds that bar with `useMemo`. The route gives the crumbs down to the screen's own, such as «Anotar», so the screen of [take-a-batch.md](take-a-batch.md) adds only «Tomar un lote» and, on «Lote tomado», the batch's code. The bar leaves when the screen goes away, so a screen that hands none keeps the trail of its route. Below 1024 px the bar shows the last crumb alone, as the screen's name.
 
-## The frame has nine states
+## The frame has eleven states
 
 The following table lists the states, each shown by a story of `ApplicationFrame.stories.tsx`, `AppShell.stories.tsx`, `SignIn.stories.tsx` or `Opening.stories.tsx`:
 
 | State | What the person sees |
 | --- | --- |
 | Wide, from 1440 px | The 248 px sidebar with the group labels, the entries and the person's card; the breadcrumbs and the search box in the top bar. |
-| Medium, from 1024 to 1439 px | The 72 px rail with the mark and one icon per entry; the same top bar. |
+| Medium, from 1024 to 1439 px | The 72 px rail with the mark, one icon per entry and the person's avatar at its foot; the same top bar. |
 | Narrow, below 1024 px | The menu button, the screen's name and the search's glass; the menu opens the full sidebar over a veil. |
 | Home of the person's own work | «Inicio» alone in the breadcrumbs, with no group before it. |
 | No screen yet | The sidebar with its logo only, no top bar and an empty screen, as the window ships before the screen tasks; the window's name is «PACHA». |
 | Waiting for the person | The sidebar and the top bar, and «Buscando quién usa PACHA» in place of the screen. |
 | Checking the computer | The sidebar and the top bar, and «PACHA revisa esta computadora» in place of the screen. |
 | Warning of the opening | An amber band with «Entendido» under the top bar, above the screen or above «PACHA revisa esta computadora». |
+| A person with a role | The groups of her roles, and her card with her initials, display name and roles. |
+| A member without a role | «Inicio» alone, and her card with «Espera un rol», as frame 961:187317 draws it. |
 | No core answers | The sidebar and the top bar, and «PACHA todavía no responde» in place of the screen, until the core answers. |
 
 ## Refinements depart from the Figma where it lacks a state or conflicts with a decision
@@ -82,11 +106,17 @@ The following table lists the states, each shown by a story of `ApplicationFrame
 | The narrow bar's detail line takes 12 px and «Neutros/tinta 2». | The Figma draws it at 11 px in «Neutros/tinta 3», under the smallest text and under 4.5 to 1. |
 | The page never scrolls: the screen scrolls inside the frame, and the sidebar scrolls on its own when its entries outgrow the window. | The Figma's frames show no window shorter than the sidebar; sixteen entries need about 900 px, and the window may be 560 px high ([D-403](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | While the window waits for the person or no core answers, an empty state with a level 1 title takes the screen's place. | The Figma draws neither state, and a screen's own «Falta saber quién eres» would say that nobody is known while the core only starts. |
+| The card leaves out the qualifiers of the frames, such as «voluntaria», «bióloga» and «invitada». | No result of the core carries them. |
+| An ML practitioner's card reads «Especialista en aprendizaje automático», where frame 395:687 draws «Practicante de ML». | The card takes each role's word from the [glossary](../glossary.md). The home and «Personas» still write «Practicante de ML», an [open point](#open-points). |
+| The icon rail ends with the person's avatar, a button that opens «Tu registro», where «Navegación/Barra lateral plegada» [395:688] draws no card. | From 1024 to 1439 px, no other control would lead a person to «Tu registro» ([UC-36](../use-cases/UC-36.md) V6 and V8). |
+| A member without a role sees «Inicio» alone, a case that the rules of frame 73:450 do not name. | She holds no role, so no group is hers ([UC-44](../use-cases/UC-44.md) E2); frame 961:187317 draws the same sidebar. |
+| A role sees every entry of its groups, though the variants of 395:687 draw fewer: the annotator's has no «Revisar». | Frame 73:450 gives each role its groups, and the variants list entries that the window lacks, such as «Respuestas a mis dudas». Hiding an entry would protect nothing ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| While the window does not know the person, the sidebar shows «Inicio» alone and no card. | No role is known yet, and showing every group would take entries away once the answer arrives. |
 | The tray icon's menu holds «Abrir PACHA» above «Salir de PACHA», with a separator between them. | The Figma draws no tray menu, and [D-1060](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) names only «Salir de PACHA». A person who closed the window needs a way back to it while the core keeps working. |
 
 ## A new screen redraws its own visual baselines alone
 
-The stories of a screen take their sidebar rows from `storyRows` in `shell/story-rows.ts`, so the row of a new screen changes no visual baseline of another screen ([D-1114](../decisions.md#rules-of-the-code)). The function gives the story's own entry, the entries of a fixed list and the rows that the sidebar never shows. The fixed list holds the entries that the sidebar showed when the list arrived. The lint refuses an import of the live table in a story or in a screen's folder, except in a test ([D-1119](../decisions.md#rules-of-the-code)).
+The stories of a screen take their sidebar rows from `storyRows` in `shell/story-rows.ts`, so the row of a new screen changes no visual baseline of another screen ([D-1114](../decisions.md#rules-of-the-code)). The function gives the story's own entry, the entries of a fixed list and the rows that the sidebar never shows. A screen's story passes no roles to the frame, so its sidebar shows the group of every entry. The fixed list holds the entries that the sidebar showed when the list arrived. The lint refuses an import of the live table in a story or in a screen's folder, except in a test ([D-1119](../decisions.md#rules-of-the-code)).
 
 A task that adds a screen follows these rules:
 
@@ -101,8 +131,10 @@ A task that adds a screen follows these rules:
 The following points wait for other tasks:
 
 - Some entries of frame 73:450 have no row yet, and each arrives with its screen task. The first row of «Mi trabajo» is «Inicio», the window's start screen ([Home and search](home.md)).
-- The search box and Ctrl K show once a person has entered ([Home and search](home.md)). The person's card waits for task W-CARD ([#543](https://github.com/BioDecodingLab/pacha/issues/543)), which reads the name and roles from `useSignedInPerson`.
-- Every person sees every group of the sidebar. The rules of frame 73:450 show each role only its own groups: an annotator sees «Mi trabajo», and a coordinator sees all five. Task W-CARD ([#543](https://github.com/BioDecodingLab/pacha/issues/543)) filters the groups by the roles that `useSignedInPerson` gives.
+- The window reads the roles when PACHA opens and after a founding or a sign-up. A role that a coordinator grants later therefore shows at the next start.
+- The home's cards and «Personas» call an ML practitioner «Practicante de ML», while the sidebar's card takes the glossary's word.
+- Many visual baselines of other screens at 1024 px still show the icon rail without the person's avatar, because the difference stays under the 0.1% tolerance. Such a baseline would not notice a missing avatar, and a later small change could fail it. A task that redraws the 1024 px baselines of every story that passes a person would close the gap.
+- Every role may consult cameras ([UC-12](../use-cases/UC-12.md)), an expert changes a survey's design and the other roles consult surveys ([UC-35](../use-cases/UC-35.md), [D-791](../decisions.md#phase-2-requirements-september-to-november-2026)). Those screens sit in «Coordinar», so a person who is no coordinator reaches «Cámaras» only through a camera found in the search, and «Campañas y despliegues» only through a deployment found there. The planner may decide where these roles enter.
 - The narrow frames show a group «Datos», while the navigation rules of frame 73:450 name «Analizar» and «Modelos»; the code follows the rules frame, for the Figma's reconciliation.
 
 ## Tests check the frame in jsdom, in Storybook and in the real window
@@ -110,10 +142,14 @@ The following points wait for other tasks:
 The following tests cover the frame:
 
 - Unit and component tests with Vitest: the route table, with a property test that every screen shows once; the address; the client's outcomes; the core's list names against the core's own enumeration; the top bar's shortcut; and the frame with a fake client in each layout.
+- Tests of the roles in `shell/sidebar-roles.test.ts`: a property test that each set of roles shows exactly the union of its groups, a property test of the card's words, and the sidebar of a member without a role.
+- Tests in `App.test.tsx`: the sign-up as the first screen of a computer that knows nobody, an annotator's card and group, and «Inicio» alone while no core answers.
+- Tests in `App.test.tsx` of «Tu registro»: the card opens it by the keyboard alone in each layout, also for a coordinator and a member without a role. The top bar of the page names no group, and a screen of a hidden group still opens at its address.
+- A test of the rail's avatar in `components/Navigation.test.tsx`: the button is named after the page and the person, and its tooltip shows the page.
 - Tests of the stories' rows in `shell/story-rows.test.tsx`: a property test that a new row leaves the rows of every other screen unchanged, an example of the rows that a story gets, and the error for an entry without a row.
 - A test in `shell/routes.test.tsx` that holds each row that frame 73:450 names to the frame's identifier, label, group and order. The sixteen entries stand in `shell/navigation-rules.ts`, and the coordinator's stories of the frame draw them too.
 - Tests of the sign-in in `api/sign-in.test.tsx`, `App.test.tsx` and `App.founding.test.tsx`: the four states of the reading, a property test that a failed reading never drops a known person, the retry two seconds after each failed answer, a core that answers a retry late, a late answer dropped, and the new reading when a founding ends.
-- Stories `Shell/SignIn` with a clean axe scan: waiting, no core and a known person in both modes, and no person in the light mode.
-- Stories, each with a clean axe scan: the coordinator's frame in both modes, the home screen, the frame with no screen, and the gallery of the navigation components.
-- Playwright journey in `e2e/signed-in-person.spec.ts`: the window reads no person from a running core, founds an invented organisation on a network drive with the keyboard alone, and then shows the import steps and the pill beside the bell, with axe on each screen and on the open dialog.
-- Playwright journeys in `e2e/application-frame.spec.ts`: axe at 1440, 1024 and 640 px in both modes, the layout at each edge of [D-403](../decisions.md#phase-2-requirements-september-to-november-2026), one keyboard-only path per layout, and four visual baselines. `e2e/smoke.spec.ts` checks the three layouts in the real Electron window once its page has drawn, because the page holds a second resize until its first paint. PACHA shows its window at that paint, so the journey waits for the window's «show».
+- Stories `Shell/SignIn` with a clean axe scan: waiting, no core and a known person in both modes, and the sign-up of a computer that knows nobody in the light mode.
+- Stories, each with a clean axe scan: the coordinator's frame in both modes, the home screen, the frame with no screen, one frame for each role and for a member without a role, and the gallery of the navigation components.
+- Playwright journey in `e2e/signed-in-person.spec.ts`: a running core knows nobody, so the window opens the sign-up. The journey founds an invented organisation from it on a network drive with the keyboard alone. It then checks the founder's card, the import steps and the pill beside the bell, with axe on each screen and on the open dialog.
+- Playwright journeys in `e2e/application-frame.spec.ts`: axe at 1440, 1024 and 640 px in both modes, the layout at each edge of [D-403](../decisions.md#phase-2-requirements-september-to-november-2026), one keyboard-only path per layout, one through an annotator's sidebar and card, and ten visual baselines. `e2e/smoke.spec.ts` checks the three layouts in the real Electron window once its page has drawn, because the page holds a second resize until its first paint. PACHA shows its window at that paint, so the journey waits for the window's «show».

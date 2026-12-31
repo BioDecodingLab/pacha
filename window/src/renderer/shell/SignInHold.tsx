@@ -34,8 +34,8 @@ export const HOLD = {
  * Chooses what takes the screen's place.
  *
  * @param state - What the window knows of the person.
- * @returns The wait or the news that no core answers; none for a known person or no person,
- *     whom the screens handle themselves.
+ * @returns The wait or the news that no core answers; none for a known person, or for no
+ *     person, whom the application sends to the sign-up.
  */
 export function holdFor(state: SignInState): ReactNode {
   switch (state.kind) {

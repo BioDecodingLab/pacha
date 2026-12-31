@@ -79,6 +79,11 @@
   background: var(--color-marca-bosque);
 }
 
+/* The icon rail is as narrow as its buttons, so the avatar's green box takes their width. */
+.forest-gallery--rail {
+  width: auto;
+}
+
 /* The stand-in screen of the frame's stories, which names the screen on view. */
 .frame-story__screen {
   margin: 0;

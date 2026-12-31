@@ -7,7 +7,14 @@ import { App } from './App.tsx';
 import { FakeLocalApi } from './api/fake-local-api.ts';
 import { CallOutcome } from './api/local-api.ts';
 import { RETRY_AFTER_MS, type Role } from './api/sign-in.tsx';
-import { DeferredSignIn, done, NORA, openedCore, SIGNED_IN_PATH } from './api/sign-in-fixtures.ts';
+import {
+  DeferredSignIn,
+  done,
+  MARIO,
+  NORA,
+  openedCore,
+  SIGNED_IN_PATH,
+} from './api/sign-in-fixtures.ts';
 import { MAIN_TASKS } from './screens/background-work/fixtures.ts';
 
 // The preload script hands the real window its bridge; here a double stands in for a core that
@@ -148,19 +155,61 @@ describe('App, the four states of the reading of the person', () => {
     expect(screen.queryByText('Buscando quién usa PACHA')).not.toBeInTheDocument();
   });
 
-  it('shows the start that a computer with no person has, and hides the pill', async () => {
+  it('opens the sign-up as the first screen of a computer that knows nobody', async () => {
     const api = new FakeLocalApi().answer(SIGNED_IN_PATH, done(null));
 
     render(<App api={api} onHeavyWorkChange={vi.fn()} />);
     await settle();
+    // jsdom announces a changed hash in a task of its own, after the effect that changes it.
+    await settle();
 
-    const main = within(screen.getByRole('main'));
-    expect(main.getByRole('heading', { level: 1, name: 'Falta saber quién eres' })).toBeVisible();
-    expect(screen.getByRole('link', { name: 'Avisos' })).toBeVisible();
+    expect(window.location.hash).toBe('#/registrarse');
     expect(
-      screen.queryByRole('button', { name: /Lo que PACHA está haciendo/u }),
-    ).not.toBeInTheDocument();
-    expect(api.calls.map((call) => call.path)).toEqual([SIGNED_IN_PATH]);
+      screen.getByRole('heading', {
+        level: 1,
+        name: 'Entra con la cuenta a la que llegó la invitación',
+      }),
+    ).toBeVisible();
+    expect(screen.queryByRole('navigation', { name: 'Navegación principal' })).toBeNull();
+    expect(document.title).toBe('Registrarse · PACHA');
+  });
+
+  it('keeps the card that replaces the client open on a computer that knows nobody', async () => {
+    window.location.hash = '#/reemplazar-cliente';
+    const api = new FakeLocalApi().answer(SIGNED_IN_PATH, done(null));
+
+    render(<App api={api} onHeavyWorkChange={vi.fn()} />);
+    await settle();
+    await settle();
+
+    expect(window.location.hash).toBe('#/reemplazar-cliente');
+  });
+
+  it('shows a known person her card and only the groups of her roles', async () => {
+    vi.stubGlobal('innerWidth', 1600);
+    const api = openedCore().answer(SIGNED_IN_PATH, done(MARIO));
+
+    render(<App api={api} onHeavyWorkChange={vi.fn()} />);
+    await settle();
+
+    const navigation = within(screen.getByRole('navigation', { name: 'Navegación principal' }));
+    expect(navigation.getAllByRole('list')).toHaveLength(1);
+    expect(navigation.getByRole('list', { name: 'Mi trabajo' })).toBeVisible();
+    expect(navigation.getByText('Mario Cevallos')).toBeVisible();
+    expect(navigation.getByText('Anotadora')).toBeVisible();
+  });
+
+  it('shows «Inicio» alone and no card while the window does not know the person', async () => {
+    vi.stubGlobal('innerWidth', 1600);
+
+    render(<App api={new FakeLocalApi()} onHeavyWorkChange={vi.fn()} />);
+    await settle();
+
+    const navigation = within(screen.getByRole('navigation', { name: 'Navegación principal' }));
+    expect(navigation.getAllByRole('button').map((button) => button.textContent)).toEqual([
+      'Inicio',
+    ]);
+    expect(navigation.queryByText('Espera un rol')).toBeNull();
   });
 
   it('acts for the person: the import shows its steps and the pill sits beside the bell', async () => {
@@ -240,6 +289,78 @@ describe('App, the four states of the reading of the person', () => {
       screen.getByRole('heading', { level: 1, name: 'Reemplazar el cliente de la organización' }),
     ).toBeVisible();
     expect(screen.queryByText('Falta saber quién eres')).not.toBeInTheDocument();
+  });
+});
+
+// Presses Tab until the control holds the focus. The bound ends the walk of a control that the
+// keyboard cannot reach.
+async function tabTo(
+  user: ReturnType<typeof userEvent.setup>,
+  control: HTMLElement,
+): Promise<void> {
+  for (let stop = 0; stop < 40 && document.activeElement !== control; stop += 1) {
+    await user.tab();
+  }
+  expect(control).toHaveFocus();
+}
+
+describe('App, «Tu registro»', () => {
+  // UC-36 V6 and V8 give «Tu registro» to any person, so the card opens it for every role, and
+  // each layout needs its own way there (D-403).
+  it.each([
+    { layout: 'wide', width: 1600, who: 'an annotator', person: MARIO },
+    { layout: 'medium', width: 1280, who: 'an annotator', person: MARIO },
+    { layout: 'narrow', width: 800, who: 'an annotator', person: MARIO },
+    { layout: 'wide', width: 1600, who: 'a coordinator', person: NORA },
+    { layout: 'wide', width: 1600, who: 'a member with no role', person: { ...MARIO, roles: [] } },
+  ])(
+    'opens from the card by the keyboard alone, for $who in the $layout layout',
+    async ({ width, person }) => {
+      vi.stubGlobal('innerWidth', width);
+      const user = userEvent.setup();
+      const api = openedCore().answer(SIGNED_IN_PATH, done(person));
+      render(<App api={api} onHeavyWorkChange={vi.fn()} />);
+      if (width < 1024) {
+        await tabTo(user, await screen.findByRole('button', { name: 'Abrir el menú' }));
+        await user.keyboard('{Enter}');
+      }
+
+      await tabTo(user, await screen.findByRole('button', { name: /Tu registro/u }));
+      await user.keyboard('{Enter}');
+
+      expect(await screen.findByRole('heading', { level: 1, name: 'Tu registro' })).toBeVisible();
+      expect(screen.queryByRole('dialog', { name: 'Menú' })).toBeNull();
+      expect(document.title).toBe('Tu registro · PACHA');
+      // The page reads her own computers, from the computer that she uses.
+      expect(api.calls).toContainEqual({
+        path: '/synchronisation/list_connected_devices',
+        input: { person: person.person, this_computer: person.this_computer },
+      });
+    },
+  );
+
+  // The page belongs to the person, so its trail names no group that her sidebar may hide.
+  it('names no group in its top bar', async () => {
+    vi.stubGlobal('innerWidth', 1600);
+    window.location.hash = '#/tu-registro';
+    const api = openedCore().answer(SIGNED_IN_PATH, done(MARIO));
+
+    render(<App api={api} onHeavyWorkChange={vi.fn()} />);
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Tu registro' })).toBeVisible();
+    const trail = screen.getByRole('navigation', { name: 'Migas de pan' });
+    expect(within(trail).getByRole('list')).toHaveTextContent(/^Tu registro$/u);
+  });
+
+  // Hiding a group protects nothing, so the address of its screen still opens it (D-190).
+  it('keeps a screen of a hidden group open at its address', async () => {
+    window.location.hash = '#/personas';
+    const api = openedCore().answer(SIGNED_IN_PATH, done(MARIO));
+
+    render(<App api={api} onHeavyWorkChange={vi.fn()} />);
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Tu registro' })).toBeVisible();
+    expect(document.title).toBe('Personas · PACHA');
   });
 });
 
