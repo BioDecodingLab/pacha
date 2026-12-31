@@ -35,6 +35,7 @@ import {
   realTimeOf,
   takingVisit,
   typedSeconds,
+  isRepeatedImport,
 } from './import-flow.ts';
 import {
   type ChartPoint,
@@ -202,6 +203,19 @@ describe('interval chart', () => {
 });
 
 describe('import flow', () => {
+  it.each([
+    [37, 0, true],
+    [0, 12, true],
+    [0, 0, false],
+  ])(
+    'takes %i replaced and %i added files as a repeated import: %s',
+    (replaced, added, repeated) => {
+      const result = resultOf({ replaced_files: replaced, added_files: added });
+
+      expect(isRepeatedImport(result)).toBe(repeated);
+    },
+  );
+
   it('asks with the folder, the default interval and no answer yet', () => {
     expect(previewRequest(firstChoices('  E:\\DCIM\\ST03_R4 ', false))).toEqual({
       card_folder: 'E:\\DCIM\\ST03_R4',

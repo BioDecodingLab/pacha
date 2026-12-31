@@ -433,14 +433,18 @@ describe('ImportCardScreen, step 3 (UC-14 main.3, main.4 and E3)', () => {
       '48',
     );
     await user.click(screen.getByRole('button', { name: 'Cancelar la importación' }));
+    fake.answer('/desktop_shell/get_background_task', done(importTaskOf('Cancelled')));
     await act(async () => {
       api.release();
       await Promise.resolve();
     });
 
-    expect(await screen.findByRole('status')).toHaveTextContent(
-      'Importación de ST03_R4 cancelada: PACHA descartó la tarjeta entera y nada llegó a la nube.',
-    );
+    expect(
+      await screen.findByRole('heading', { name: 'Importación de ST03_R4 cancelada' }),
+    ).toHaveFocus();
+    expect(screen.getByText('Cancelada en el archivo 1 150 de 2 412.')).toBeVisible();
+    expect(screen.getByText(/PACHA quitó los 1 150 archivos copiados/)).toBeVisible();
+    expect(screen.getByText(/El despliegue de ST03 y sus visitas/)).toBeVisible();
     expect(inputsOf(fake, '/desktop_shell/cancel_task')).toEqual([
       { member: COORDINATOR, task: resultOf().import_task },
     ]);
@@ -608,9 +612,9 @@ describe('ImportCardScreen, step 3 (UC-14 main.3, main.4 and E3)', () => {
 
     await user.click(screen.getByRole('button', { name: 'Importar y verificar' }));
 
-    expect(await screen.findByRole('status')).toHaveTextContent(
-      'Importación de ST03_R4 cancelada: PACHA descartó la tarjeta entera y nada llegó a la nube.',
-    );
+    expect(
+      await screen.findByRole('heading', { name: 'PACHA descartó la tarjeta entera' }),
+    ).toBeVisible();
   });
 
   it('cancels a copy whose answer was lost through the task it last read (V15)', async () => {
@@ -635,9 +639,10 @@ describe('ImportCardScreen, step 3 (UC-14 main.3, main.4 and E3)', () => {
       api.announce(ShellList.BackgroundTasks);
     });
 
-    expect(await screen.findByRole('status')).toHaveTextContent(
-      'Importación de ST03_R4 cancelada: PACHA descartó la tarjeta entera y nada llegó a la nube.',
-    );
+    expect(
+      await screen.findByRole('heading', { name: 'Importación de ST03_R4 cancelada' }),
+    ).toBeVisible();
+    expect(screen.getByText('Cancelada en el archivo 2 412 de 2 412.')).toBeVisible();
     expect(inputsOf(api, '/desktop_shell/cancel_task')).toEqual([
       { member: COORDINATOR, task: resultOf().import_task },
     ]);

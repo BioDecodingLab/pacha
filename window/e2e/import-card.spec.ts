@@ -1,9 +1,9 @@
 /**
  * The journeys of the screen «Tarjetas y medios» (UC-14): Playwright opens the screen's stories
- * in the built Storybook, checks every state with axe, walks the main flow, E16 and the choice
- * of the folder's station with the keyboard alone, and compares sixteen states with their visual
- * baselines at 1440, 1024 and 640 px wide (D-403, D-1106, D-1117, D-1119). Each baseline holds
- * the screen's whole content, from the page's header to its last button.
+ * in the built Storybook, checks every state with axe, walks the main flow, V1, V6, V13, V15,
+ * E16 and the choice of the folder's station with the keyboard alone, and compares twenty-one
+ * states with their baselines at 1440, 1024 and 640 px wide (D-403, D-1106, D-1117, D-1119). Each
+ * baseline holds the screen's whole content, from the page's header to its last button.
  *
  * The stories put the screen in its application frame with a fake core, so each state is the
  * one the window shows for the invented card of `fixtures.ts`.
@@ -31,7 +31,11 @@ const STATES = [
   ['copying', 'Importando ST03_R4'],
   ['imported', 'Tarjeta ST03_R4 importada'],
   ['copy-cut', 'Se cortó la copia de ST03_R4'],
-  ['cancelled', 'Elegir la tarjeta'],
+  ['cancelled', 'Importación de ST03_R4 cancelada'],
+  ['review-again', 'Archivos que fallaron o faltan'],
+  ['imported-again', 'Secuencias que cambiaron'],
+  ['models-running', 'Los modelos clasifican la tarjeta'],
+  ['models-read', 'Sin resultado del modelo'],
   ['no-person', 'Falta saber quién eres'],
   ['without-time', 'Archivos sin hora legible'],
   ['unreadable', 'Tarjeta ST03_R4 importada'],
@@ -63,8 +67,8 @@ const LAST_TEXTS: Readonly<Partial<Record<string, string>>> = {
   'another-visit': 'La tarjeta salió en la visita del 31 oct 2025: una recogida.',
   copying: '1 206 / 2 412',
   'recorded-elsewhere': '1 206 / 2 412',
-  cancelled:
-    'Importación de ST03_R4 cancelada: PACHA descartó la tarjeta entera y nada llegó a la nube.',
+  cancelled: 'Cancelada en el archivo 1 150 de 2 412.',
+  'review-again': 'y 2 más',
   'without-time':
     'PACHA los deja en la tarjeta, no registra ninguno y sigue con los demás. Salen en el resultado de la importación.',
   'other-deployment': 'Se quedan en su despliegue y PACHA no las registra otra vez.',
@@ -86,6 +90,76 @@ async function openState(
     await expect(page.getByText(last, { exact: true }).first()).toBeVisible();
   }
 }
+
+// One keyboard path per flow of the card given again, withdrawn or left to the models: where it
+// starts, the buttons it presses in turn and the heading that each press reaches.
+const PATHS = [
+  {
+    flow: 'V1, a card given again',
+    story: 'review-again',
+    heading: 'Archivos que fallaron o faltan',
+    presses: [['Importar y verificar', 'Tarjeta ST03_R4 importada otra vez']],
+  },
+  {
+    flow: 'V6, a cancel before the copy',
+    story: 'review',
+    heading: 'Lo que PACHA leyó antes de copiar',
+    presses: [['Cancelar la importación', 'Elegir la tarjeta']],
+  },
+  {
+    flow: 'V13, a card left to the models',
+    story: 'imported',
+    heading: 'Tarjeta ST03_R4 importada',
+    presses: [
+      ['Analizar solo con los modelos', 'Los modelos clasifican la tarjeta'],
+      ['Volver al resultado', 'Resultado de la importación'],
+    ],
+  },
+  {
+    flow: 'V13, the proposals of the models',
+    story: 'models-read',
+    heading: 'Sin resultado del modelo',
+    presses: [
+      ['Volver al resultado', 'Resultado de la importación'],
+      ['Analizar solo con los modelos', 'Sin resultado del modelo'],
+    ],
+  },
+  {
+    flow: 'V15, a cancel during the copy',
+    story: 'copying',
+    heading: 'Importando ST03_R4',
+    presses: [
+      ['Cancelar la importación', 'Importación de ST03_R4 cancelada'],
+      ['Importar otra tarjeta', 'Elegir la tarjeta'],
+    ],
+  },
+] as const;
+
+for (const { flow, story, heading, presses } of PATHS) {
+  test(`the keyboard alone walks ${flow}, with no WCAG 2.2 AA violation`, async ({
+    page,
+    origin,
+    storyIds,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openState(page, origin, storyIds, story, heading);
+    for (const [button, reached] of presses) {
+      await tabTo(page, page.getByRole('button', { name: button, exact: true }));
+      await page.keyboard.press('Enter');
+      await expect(page.getByRole('heading', { name: reached, exact: true })).toBeVisible();
+      const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+      expect(results.violations).toEqual([]);
+    }
+  });
+}
+
+// Frame 886:115989 greys the words of the cancelled stage, where a copy that passed reads green.
+// The words are too few pixels for a baseline to tell the two colours apart.
+test('the cancelled stage reads grey', async ({ page, origin, storyIds }) => {
+  await openState(page, origin, storyIds, 'cancelled', 'Importación de ST03_R4 cancelada');
+
+  await expect(page.getByText(/^cancelada en el archivo/u)).toHaveCSS('color', 'rgb(74, 90, 80)');
+});
 
 for (const [story, heading] of STATES) {
   for (const mode of MODES) {
@@ -334,6 +408,11 @@ for (const [story, heading] of [
   ['deployment-deleted', 'Qué hacer con el despliegue'],
   ['dates-changed', 'Qué hacer con el despliegue'],
   ['arrival-photo', '¿Esta foto muestra al equipo llegando?'],
+  ['cancelled', 'Importación de ST03_R4 cancelada'],
+  ['review-again', 'Archivos que fallaron o faltan'],
+  ['imported-again', 'Secuencias que cambiaron'],
+  ['models-running', 'Los modelos clasifican la tarjeta'],
+  ['models-read', 'Sin resultado del modelo'],
 ] as const) {
   for (const width of WIDTHS) {
     test(`the state «${story}» at ${String(width)} px wide matches its baseline`, async ({

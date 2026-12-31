@@ -284,6 +284,16 @@ export const IN_OTHER_DEPLOYMENT: readonly Schemas['FileInOtherDeployment'][] = 
   }),
 );
 
+/** A file that an earlier import of this card recorded under its own deployment (UC-14 V1). */
+export const RECORDED_HERE: readonly Schemas['FileInOtherDeployment'][] = [
+  {
+    file: fileOf('09190001.JPG', null, '2025-09-19T09:00:00-05:00'),
+    deployment: RETRIEVAL.deployment,
+    code: 'ST03',
+    survey_name: 'Campaña de prueba 2026',
+  },
+];
+
 /** 1 200 files that the same coordinator recorded from another computer (UC-14 E16). */
 export const RECORDED_ELSEWHERE: readonly Schemas['FileAlreadyRecorded'][] = Array.from(
   { length: 1200 },
@@ -416,6 +426,64 @@ export function done<P extends OperationPath>(answer: unknown): OperationResult<
   return { outcome: CallOutcome.Done, answer } as OperationResult<P>;
 }
 
+/** Two files whose copy failed its check and five never copied (UC-14 V1.1). */
+export const FILES_TO_COPY: readonly Schemas['FileToCopy'][] = Array.from(
+  { length: 7 },
+  (_, index) => ({
+    file: fileOf(`0600000${String(index + 1)}.JPG`, null, '2025-09-04T07:00:00-05:00'),
+    problem: index < 2 ? 'FailedCheck' : 'NeverCopied',
+  }),
+);
+
+/** The invented annotator whose answers a changed sequence carries. */
+export const AUTHOR = '9c8d7e6f-5a4b-4c3d-8e2f-1a0b9c8d7e6f';
+
+/** Two sequences that gained photos, one of them answered, and a new one (UC-14 V1.4). */
+export const CHANGED_SEQUENCES: readonly Schemas['ChangedSequence'][] = [
+  {
+    sequence: '11111111-1111-4111-8111-111111111111',
+    gained_or_changed_photos: true,
+    is_new: false,
+    carries_answers: true,
+    authors: [AUTHOR],
+  },
+  {
+    sequence: '22222222-2222-4222-8222-222222222222',
+    gained_or_changed_photos: true,
+    is_new: false,
+    carries_answers: false,
+    authors: [],
+  },
+  {
+    sequence: '33333333-3333-4333-8333-333333333333',
+    gained_or_changed_photos: true,
+    is_new: true,
+    carries_answers: false,
+    authors: [],
+  },
+];
+
+/** What a repeated import of the invented card created: 37 files replaced and 12 added. */
+export const REPEATED_RESULT = resultOf({ replaced_files: 37, added_files: 12 });
+
+/** The models' proposals for the invented card: none counts by itself (UC-14 V13). */
+export const MODEL_RESULT: Schemas['CardModelResult'] = {
+  labelled_sequences: [],
+  listed_apart: [
+    {
+      sequence: '11111111-1111-4111-8111-111111111111',
+      model: resultOf().classification.models[1]?.model ?? '',
+      scientific_name: 'Tapirus pinchaque',
+      probability: 0.92,
+    },
+  ].map((label) => ({ ...label, automated: false })),
+  detector_found_nothing: [
+    '44444444-4444-4444-8444-444444444444',
+    '55555555-5555-4555-8555-555555555555',
+  ],
+  without_result: ['66666666-6666-4666-8666-666666666666'],
+};
+
 /**
  * Gives a fake core that answers the main flow of the invented card.
  *
@@ -445,7 +513,14 @@ export function mainFlowApi(
     .answer('/media/list_files_recorded_by_other_import', done([]))
     .answer('/media/get_arrival_photo_question', done(ARRIVAL_QUESTION))
     .answer('/field_register/get_deployment_status', done(DELETED_DEPLOYMENT))
-    .answer('/field_register/restore_deployment', done(undefined));
+    .answer('/field_register/restore_deployment', done(undefined))
+    .answer('/media/list_files_to_copy_again', done(FILES_TO_COPY))
+    .answer('/media/list_changed_sequences', done(CHANGED_SEQUENCES))
+    .answer('/models/get_card_model_result', done(MODEL_RESULT))
+    .answer(
+      '/synchronisation/get_person',
+      done({ display_name: 'Nadia', full_name: 'Nadia Vera' }),
+    );
 }
 
 /**

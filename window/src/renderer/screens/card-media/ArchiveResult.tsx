@@ -1,17 +1,21 @@
 /**
- * The result of an archive import (UC-14 V9.4 and V10.2, Figma frame 791:106368): the figures of
- * all its cards, what each card brought, the models that run and the cards that wait for her.
+ * The result of an archive import (UC-14 V9.4 and V10.2): the figures of all its cards, what each
+ * card brought, the models that run and the cards that wait for her, as frame 791:106368 draws
+ * them. A cancelled import shows the cards that stay and the card that PACHA discarded in place of
+ * the figures, as frame 886:115741 draws it (D-1117).
  */
 
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect, useRef } from 'react';
 
 import type { components } from '../../../shared/api/schema.ts';
 import { Badge, BadgeTone } from '../../components/Badge.tsx';
 import { Banner, BannerTone } from '../../components/Banner.tsx';
 import { Button, ButtonVariant } from '../../components/Button.tsx';
+import { CardHeader } from '../../components/CardHeader.tsx';
 import { DataTable } from '../../components/DataTable.tsx';
 import { Glyph } from '../../components/icons.tsx';
 import { TileTone } from '../../components/IconTile.tsx';
+import { ProgressBar } from '../../components/ProgressBar.tsx';
 import { StatCard } from '../../components/StatCard.tsx';
 import { countLabel, shareLabel } from '../import-card/format.ts';
 import { RESULT } from '../import-card/texts.ts';
@@ -62,53 +66,53 @@ export function ArchiveResult(props: ArchiveResultProps): ReactNode {
       cards.flatMap((card) => card.classification.models).map((model) => [model.model, model]),
     ).values(),
   ];
+  const cancelled = ending === Ending.Cancelled;
   return (
     <div className="archive-proposal">
-      <section className="import-card" aria-labelledby="archive-ended">
-        <h2 id="archive-ended" className="import-card__title">
-          {ending === Ending.Stopped ? TEXTS.stoppedTitle : TEXTS.doneTitle}
-        </h2>
-        {ending === Ending.Cancelled ? (
-          <Banner tone={BannerTone.Warning} icon={<Glyph name="warning" />} role="status">
-            {TEXTS.cancelled(result.discarded_card, result.removed_files)}
-          </Banner>
-        ) : null}
-        <div className="archive-proposal__figures">
-          <StatCard
-            label={TEXTS.media}
-            icon={<Glyph name="stack" />}
-            tone={TileTone.Info}
-            value={countLabel(media)}
-            detail={TEXTS.mediaDetail(cards.length, result.waiting_cards.length)}
-          />
-          <StatCard
-            label={TEXTS.sequences}
-            icon={<Glyph name="film" />}
-            tone={TileTone.Info}
-            value={countLabel(total((card) => card.sequence_count))}
-            detail={TEXTS.sequencesDetail}
-          />
-          <StatCard
-            label={TEXTS.night}
-            icon={<Glyph name="moon" />}
-            tone={TileTone.Info}
-            value={shareLabel(night)}
-            detail={TEXTS.nightDetail}
-          />
-          <StatCard
-            label={TEXTS.unverified}
-            icon={<Glyph name="check" />}
-            tone={unverified === 0 ? TileTone.Success : TileTone.Warning}
-            value={countLabel(unverified)}
-            detail={TEXTS.unverifiedDetail(unverified)}
-          />
-        </div>
-        <div>
-          <Button variant={ButtonVariant.Soft} onClick={onAgain}>
-            {TEXTS.again}
-          </Button>
-        </div>
-      </section>
+      {cancelled ? (
+        <CancelledArchive job={job} result={result} onAgain={onAgain} />
+      ) : (
+        <section className="import-card" aria-labelledby="archive-ended">
+          <h2 id="archive-ended" className="import-card__title">
+            {ending === Ending.Stopped ? TEXTS.stoppedTitle : TEXTS.doneTitle}
+          </h2>
+          <div className="archive-proposal__figures">
+            <StatCard
+              label={TEXTS.media}
+              icon={<Glyph name="stack" />}
+              tone={TileTone.Info}
+              value={countLabel(media)}
+              detail={TEXTS.mediaDetail(cards.length, result.waiting_cards.length)}
+            />
+            <StatCard
+              label={TEXTS.sequences}
+              icon={<Glyph name="film" />}
+              tone={TileTone.Info}
+              value={countLabel(total((card) => card.sequence_count))}
+              detail={TEXTS.sequencesDetail}
+            />
+            <StatCard
+              label={TEXTS.night}
+              icon={<Glyph name="moon" />}
+              tone={TileTone.Info}
+              value={shareLabel(night)}
+              detail={TEXTS.nightDetail}
+            />
+            <StatCard
+              label={TEXTS.unverified}
+              icon={<Glyph name="check" />}
+              tone={unverified === 0 ? TileTone.Success : TileTone.Warning}
+              value={countLabel(unverified)}
+              detail={TEXTS.unverifiedDetail(unverified)}
+            />
+          </div>
+          <div>
+            <Button variant={ButtonVariant.Soft} onClick={onAgain}>
+              {TEXTS.again}
+            </Button>
+          </div>
+        </section>
+      )}
       {cards.length === 0 ? null : (
         <DataTable<Card>
           title={TEXTS.byCardTitle}
@@ -188,6 +192,106 @@ export function ArchiveResult(props: ArchiveResultProps): ReactNode {
         />
       )}
     </div>
+  );
+}
+
+// The ending of a cancelled archive, as frame 886:115741 draws it (UC-14 V10.2, D-574). The
+// cards that finished stay, the card in progress goes whole, and the proposal hides the folders
+// already imported (UC-14 V10.2).
+function CancelledArchive({
+  job,
+  result,
+  onAgain,
+}: Pick<ArchiveResultProps, 'job' | 'result' | 'onAgain'>): ReactNode {
+  // The folder's own name, since the whole path would not fit a title.
+  const archive =
+    job.source.top_folder
+      .split(/[\\/]/)
+      .filter((part) => part !== '')
+      .at(-1) ?? '';
+  const finished = result.imported_cards.length;
+  const { discarded_card: discarded, removed_files: removed } = result;
+  const heading = useRef<HTMLHeadingElement>(null);
+  // The button that cancelled the import is gone, so the focus moves to the heading that says how
+  // it ended (WCAG 2.2, 2.4.3 and 4.1.3, D-1106).
+  useEffect(() => {
+    heading.current?.focus();
+  }, []);
+  return (
+    <>
+      <div>
+        <h2 id="archive-ended" className="import-card__title" ref={heading} tabIndex={-1}>
+          {TEXTS.cancelledTitle(archive)}
+        </h2>
+        <p className="import-card__subtitle">{TEXTS.cancelledAt(discarded)}</p>
+      </div>
+      <div className="import-result">
+        <section className="import-card" aria-label={TEXTS.archiveCards}>
+          <CardHeader
+            title={TEXTS.archiveCards}
+            subtitle={TEXTS.archiveSize(archive, job.total)}
+            icon={<Glyph name="check-circle" />}
+            iconTone={TileTone.Warning}
+            headingLevel={3}
+          />
+          <ul className="import-stages">
+            {finished === 0 ? null : (
+              <CardsStage
+                label={TEXTS.finishedCards(finished)}
+                state={TEXTS.stay(finished)}
+                done={finished}
+              />
+            )}
+            {discarded === null ? null : (
+              <CardsStage label={TEXTS.discardedName(discarded)} state={TEXTS.discarded} done={0} />
+            )}
+          </ul>
+        </section>
+        {discarded === null ? null : (
+          <section className="import-card" aria-label={TEXTS.removedTitle(discarded)}>
+            <CardHeader
+              title={TEXTS.removedTitle(discarded)}
+              icon={<Glyph name="x-circle" />}
+              iconTone={TileTone.Warning}
+              headingLevel={3}
+            />
+            <p className="import-card__text">{TEXTS.removedFiles(discarded, removed)}</p>
+          </section>
+        )}
+      </div>
+      {finished === 0 ? null : (
+        <Banner tone={BannerTone.Info} icon={<Glyph name="eye-slash" />}>
+          {TEXTS.hidden(finished)}
+        </Banner>
+      )}
+      <div>
+        <Button variant={ButtonVariant.Soft} onClick={onAgain}>
+          {TEXTS.again}
+        </Button>
+      </div>
+    </>
+  );
+}
+
+// One row of the archive's cards: full for the finished ones, and empty and red for the
+// discarded one, which has no card done.
+function CardsStage({
+  label,
+  state,
+  done,
+}: {
+  readonly label: string;
+  readonly state: string;
+  readonly done: number;
+}): ReactNode {
+  return (
+    <li className={done === 0 ? 'import-stage import-stage--discarded' : 'import-stage'}>
+      <p className="import-stage__head">
+        <span className="import-stage__label">{label}</span>
+        <span className="import-stage__state">{state}</span>
+      </p>
+      <ProgressBar label={label} done={done} total={Math.max(done, 1)} />
+    </li>
   );
 }
 

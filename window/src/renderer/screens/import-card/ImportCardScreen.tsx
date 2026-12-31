@@ -9,6 +9,10 @@
  * (D-1117). The files that the import sets apart, and a deployment that another computer changes
  * meanwhile, take the cards of `SetApartCards.tsx` (UC-14 E5 to E19).
  *
+ * A card given again names the files that PACHA copies again and the sequences that changed
+ * (UC-14 V1, frame 237:34873), and a cancelled copy says what PACHA removed or kept (V15, frame
+ * 886:115989). The result also opens the card as the models alone read it (V13, `ModelsOnly.tsx`).
+ *
  * The copy and its result also show the files that another computer's import of the same card
  * recorded meanwhile (UC-14 E16, frame 886:117080). The screen asks the core at each change of the
  * background work and once more with the result, and the cards follow each answer. An empty
@@ -51,7 +55,9 @@ import {
   filesInOtherDeployment,
   firstChoices,
   forAnotherDeployment,
+  givenAgain,
   type ImportChoices,
+  isRepeatedImport,
   leftFilesBehind,
   otherCameraVisits,
   previewRequest,
@@ -60,7 +66,16 @@ import {
   stationOptions,
   takingVisit,
 } from './import-flow.ts';
-import { CopyCard, ResultCards, StoppedCard } from './ImportStep.tsx';
+import {
+  type Cancellation,
+  CancelledCard,
+  type CancelledCopy,
+  CopyCard,
+  ResultCards,
+  StoppedCard,
+} from './ImportStep.tsx';
+import { ModelsOnly } from './ModelsOnly.tsx';
+import { ChangedSequencesCard, ToCopyCard } from './RepeatCards.tsx';
 import {
   cardName,
   ClockCard,
@@ -80,12 +95,15 @@ import {
   WithoutTimeCard,
 } from './SetApartCards.tsx';
 import {
+  AGAIN,
+  CANCELLED,
   CHANGED,
   CHOOSE,
   CLOCK,
   CONFIRM,
   COPY,
   ELSEWHERE,
+  MODELS_ONLY,
   PAGE,
   PROBLEMS,
   RESULT,
@@ -114,6 +132,14 @@ export interface Review {
   readonly visits: readonly Schemas['CardVisit'][];
   /** The files that PACHA set apart, and the question on an arrival photo (UC-14 E5 to E19). */
   readonly lists: CardLists;
+}
+
+/** What the readings of one copy told, which the end of that copy asks about. */
+interface CopyReadings {
+  /** The import's task, which alone says how it ended once the core discarded its card. */
+  task?: string;
+  /** The files copied at the last reading that counted any, which the cancelled card shows. */
+  copied?: number;
 }
 
 /** Where the import stands, which decides what the screen shows. */
@@ -149,6 +175,8 @@ type Stage =
       readonly kind: 'imported';
       readonly review: Review;
       readonly result: Schemas['CardImportResult'];
+      /** Whether she reads the card with the models' proposals alone (UC-14 V13). */
+      readonly modelsOnly?: boolean;
     }
   | {
       /** Another computer deleted the deployment or changed its dates (UC-14 E17). */
@@ -163,7 +191,7 @@ type Stage =
       readonly review: Review;
       readonly result: Schemas['CardImportResult'];
     }
-  | { readonly kind: 'cancelled'; readonly card: string };
+  | { readonly kind: 'cancelled'; readonly cancelled: CancelledCopy };
 
 /** The stage that asks for the folder's station. */
 type StationStage = Extract<Stage, { readonly kind: 'station' }>;
@@ -318,27 +346,29 @@ function ImportFlow({
   // to a newer one, so the cards never return to a count that the core already replaced.
   const [elsewhere, setElsewhere] = useState<readonly FileAlreadyRecorded[]>([]);
   const elsewhereAsked = useRef(0);
-  // The cancellation is noted outside React's state, because the import's call reads it after
-  // its long await, when the state it closed over is old.
-  const cancelled = useRef(false);
+  // The readings of the copy in hand, kept outside React's state because the import's call
+  // reads them after its long await. Each copy takes a new record, so a reading that ends after
+  // the next copy began writes only into its own.
+  const inHand = useRef<CopyReadings>({});
   const screen = useRef<HTMLDivElement>(null);
-  const wasCancelled = (): boolean => cancelled.current;
 
   // Each later step, the way back to step 1 included, moves the focus to the page's heading, so
   // a screen reader announces where the import stands and the keyboard starts from the top of the
   // step (WCAG 2.2, 2.4.3, D-1106). The step that opens the screen leaves the focus where it was.
-  const focusedStep = useRef(stage.kind);
+  // A card left to the models takes a view of its own, although its stage stays the same.
+  const view = stage.kind === 'imported' && stage.modelsOnly === true ? 'models' : stage.kind;
+  const focusedStep = useRef(view);
   useEffect(() => {
-    if (stage.kind === focusedStep.current) {
+    if (view === focusedStep.current) {
       return;
     }
-    focusedStep.current = stage.kind;
+    focusedStep.current = view;
     const heading = screen.current?.querySelector('h1');
     if (heading !== null && heading !== undefined) {
       heading.tabIndex = -1;
       heading.focus();
     }
-  }, [stage.kind]);
+  }, [view]);
 
   async function readCard(choices: ImportChoices, before?: Review): Promise<Reading<Review>> {
     const request = previewRequest(choices, before);
@@ -433,6 +463,16 @@ function ImportFlow({
     if (!arrival.ok) {
       return arrival;
     }
+    // Only a card given again has copies to repeat: the core would name every file of a new card
+    // as never copied (UC-14 V1.1). A list once read holds for the card's folder.
+    const toCopyAgain = !givenAgain(otherDeployment.answer, deployment)
+      ? { ok: true as const, answer: [] }
+      : kept !== undefined && kept.toCopyAgain.length > 0
+        ? { ok: true as const, answer: kept.toCopyAgain }
+        : answerOf(await api.call('/media/list_files_to_copy_again', folder));
+    if (!toCopyAgain.ok) {
+      return toCopyAgain;
+    }
     return {
       ok: true,
       answer: {
@@ -441,6 +481,7 @@ function ImportFlow({
         otherDeployment: otherDeployment.answer,
         otherCamera: otherCamera.answer,
         arrival: arrival.answer,
+        toCopyAgain: toCopyAgain.answer,
       },
     };
   }
@@ -531,16 +572,22 @@ function ImportFlow({
 
   // Asks which files of the card another computer recorded. A failed call leaves the cards as the
   // last answer drew them, because it says nothing new about the other import.
-  async function readElsewhere(review: Review): Promise<void> {
+  async function readElsewhere(
+    review: Review,
+  ): Promise<readonly FileAlreadyRecorded[] | undefined> {
     elsewhereAsked.current += 1;
     const asked = elsewhereAsked.current;
     const files = await api.call('/media/list_files_recorded_by_other_import', {
       coordinator: person,
       card_label: review.preview.card_label,
     });
-    if (files.outcome === CallOutcome.Done && asked === elsewhereAsked.current) {
+    if (files.outcome !== CallOutcome.Done) {
+      return undefined;
+    }
+    if (asked === elsewhereAsked.current) {
       setElsewhere(files.answer);
     }
+    return files.answer;
   }
 
   async function readTaskState(task: string): Promise<Schemas['TaskState'] | undefined> {
@@ -548,31 +595,69 @@ function ImportFlow({
     return read.outcome === CallOutcome.Done ? read.answer.state : undefined;
   }
 
+  // Reads what a cancel left (UC-14 V15.2). A repeated import keeps its new files when the cancel
+  // came while it copied the failed ones again, so the screen asks what the card holds. A first
+  // import discards the card whole only if no other computer recorded files of it (E16.1).
+  async function readCancellation(review: Review, readings: CopyReadings): Promise<Cancellation> {
+    const { deployment } = takingVisit(review.choices, review.preview);
+    if (givenAgain(review.lists.otherDeployment, deployment)) {
+      const read = await readResult(review);
+      return { kind: 'repeated', added: read.ok ? read.answer.added_files : undefined };
+    }
+    const others = await readElsewhere(review);
+    return others?.length === 0 ? { kind: 'whole', copied: readings.copied } : { kind: 'shared' };
+  }
+
+  // Shows the cancelled copy. The screen reads only once the copy stopped, because the core
+  // removes the files of a cancelled import then.
+  async function showCancelled(review: Review, readings: CopyReadings): Promise<void> {
+    const left = await readCancellation(review, readings);
+    const cancelledCopy: Stage = {
+      kind: 'cancelled',
+      cancelled: {
+        card: cardName(review.preview.card_label),
+        fileCount: review.preview.file_count,
+        station: takingVisit(review.choices, review.preview).station,
+        left,
+      },
+    };
+    setStage((now) => (now.kind === 'copying' && now.review === review ? cancelledCopy : now));
+  }
+
   // Gives the stage that a copy reaches once the screen knows how it stands.
   function stageAfterCopy(review: Review, stand: CopyStand, result?: CardImportResult): Stage {
-    const card = cardName(review.preview.card_label);
     if (stand === CopyStand.Imported && result !== undefined) {
       return { kind: 'imported', review, result };
     }
     if (stand === CopyStand.Cut && result !== undefined) {
       return { kind: 'stopped', review, result };
     }
-    if (stand === CopyStand.Cancelled) {
-      return { kind: 'cancelled', card };
-    }
     return { kind: 'review', review, busy: false, problem: PROBLEMS.fault };
   }
 
   // Reads the import's figures again; once the answer of import_card was lost, it also reads the
   // import's task, which alone says whether the copy still runs, ended, stopped or was cancelled.
-  async function follow(review: Review, lost: boolean, knownTask?: string): Promise<void> {
+  async function follow(review: Review, lost: boolean): Promise<void> {
+    const readings = inHand.current;
     // Each step of the copy may also meet files that another computer recorded meanwhile, so the
     // screen asks for them beside the figures (UC-14 main.4, E16.1).
     const [read] = await Promise.all([readResult(review), readElsewhere(review)]);
     const result = read.ok ? read.answer : undefined;
-    const task = result?.import_task ?? knownTask;
-    const state = lost && task !== undefined ? await readTaskState(task) : undefined;
+    if (result !== undefined) {
+      readings.task = result.import_task;
+      // A reading after a cancel may show a card that the core already discards, with no file,
+      // so only a reading with files counts.
+      if (result.media_copied > 0) {
+        readings.copied = result.media_copied;
+      }
+    }
+    const state =
+      lost && readings.task !== undefined ? await readTaskState(readings.task) : undefined;
     const stand = lost ? copyStand(state, result) : CopyStand.Copying;
+    if (stand === CopyStand.Cancelled) {
+      await showCancelled(review, readings);
+      return;
+    }
     setStage((now) => {
       // A reading that ends after the screen moved on, such as to another card's copy, belongs
       // to a copy that the screen no longer shows.
@@ -586,7 +671,8 @@ function ImportFlow({
   }
 
   async function importCard(review: Review): Promise<void> {
-    cancelled.current = false;
+    const readings: CopyReadings = {};
+    inHand.current = readings;
     // A new copy starts with no files of another computer, and a late answer about an earlier
     // card no longer counts.
     elsewhereAsked.current += 1;
@@ -596,12 +682,6 @@ function ImportFlow({
       coordinator: person,
       confirmation: confirmationOf(review.choices, review.preview, review.outside, review.lists),
     });
-    // The flag changes while the call awaits, which a direct read of it would hide from the
-    // type checker, so a function reads it.
-    if (wasCancelled()) {
-      setStage({ kind: 'cancelled', card: cardName(review.preview.card_label) });
-      return;
-    }
     // import_card answers only when the copy ends, and the window's connection to the core may
     // give up first while the core goes on copying. The screen then keeps following the copy
     // through its task, so a long copy never shows as cut (UC-14 E3, UC-50).
@@ -610,6 +690,14 @@ function ImportFlow({
         now.kind === 'copying' && now.review === review ? { ...now, lost: true } : now,
       );
       await follow(review, true);
+      return;
+    }
+    // She may have cancelled the copy, here or in the background work (UC-50). A cancel that
+    // arrives after the last file discards nothing (UC-14 V15), so only the task's state says
+    // whether the card was cancelled.
+    const { task } = readings;
+    if (task !== undefined && (await readTaskState(task)) === 'Cancelled') {
+      await showCancelled(review, readings);
       return;
     }
     // The core answers a copy that the disk or the card cut with a fault (500), after it marked
@@ -677,7 +765,7 @@ function ImportFlow({
   // the screen reads the import's figures again only then, without a timer of its own.
   useListChanges(ShellList.BackgroundTasks, () => {
     if (stage.kind === 'copying') {
-      void follow(stage.review, stage.lost, stage.progress?.import_task);
+      void follow(stage.review, stage.lost);
     }
   });
 
@@ -723,10 +811,8 @@ function ImportFlow({
               if (task === undefined) {
                 return;
               }
-              cancelled.current = true;
               void cancelTask(task).then((problem) => {
                 if (problem !== undefined) {
-                  cancelled.current = false;
                   setStage((now) =>
                     now.kind === 'copying' ? { ...now, problem: PROBLEMS.cancelFailed } : now,
                   );
@@ -744,19 +830,50 @@ function ImportFlow({
   if (stage.kind === 'imported') {
     const { review, result } = stage;
     const card = cardName(review.preview.card_label);
+    const repeated = isRepeatedImport(result);
+    if (stage.modelsOnly === true) {
+      return (
+        <div className="import-screen" ref={screen}>
+          <ModelsOnly
+            person={person}
+            card={card}
+            result={result}
+            onBack={() => {
+              setStage({ kind: 'imported', review, result });
+            }}
+          />
+        </div>
+      );
+    }
     return (
       <div className="import-screen" ref={screen}>
         <PageHeader
-          title={RESULT.title(card)}
-          description={RESULT.subtitle(result.media_copied, result.files_left_out.length)}
+          title={repeated ? AGAIN.title(card) : RESULT.title(card)}
+          description={
+            repeated
+              ? AGAIN.subtitle(result.replaced_files, result.added_files)
+              : RESULT.subtitle(result.media_copied, result.files_left_out.length)
+          }
           actions={
-            <Button
-              variant={ButtonVariant.Primary}
-              icon={<Glyph name="plus" />}
-              onClick={startAgain}
-            >
-              {RESULT.another}
-            </Button>
+            <>
+              {result.classification.models.length === 0 ? null : (
+                <Button
+                  variant={ButtonVariant.Soft}
+                  onClick={() => {
+                    setStage({ kind: 'imported', review, result, modelsOnly: true });
+                  }}
+                >
+                  {MODELS_ONLY.start}
+                </Button>
+              )}
+              <Button
+                variant={ButtonVariant.Primary}
+                icon={<Glyph name="plus" />}
+                onClick={startAgain}
+              >
+                {RESULT.another}
+              </Button>
+            </>
           }
         />
         <Banner tone={BannerTone.Info} icon={<Glyph name="arrows-clockwise" />}>
@@ -764,7 +881,19 @@ function ImportFlow({
         </Banner>
         <Steps current={4} />
         <RecordedElsewhereCards files={elsewhere} review={review} person={person} />
-        <CopyCard fileCount={review.preview.file_count} progress={result} finished />
+        {repeated ? (
+          // Frame 237:34873 sets the two cards side by side.
+          <div className="import-result">
+            <CopyCard fileCount={review.preview.file_count} progress={result} finished />
+            <ChangedSequencesCard
+              person={person}
+              folder={review.preview.card_label}
+              result={result}
+            />
+          </div>
+        ) : (
+          <CopyCard fileCount={review.preview.file_count} progress={result} finished />
+        )}
         <ResultCards result={result} card={card} carriesGps={review.preview.carries_gps} />
       </div>
     );
@@ -802,6 +931,29 @@ function ImportFlow({
     );
   }
 
+  if (stage.kind === 'cancelled') {
+    const { card, fileCount, left } = stage.cancelled;
+    const copied = left.kind === 'whole' ? left.copied : undefined;
+    return (
+      <div className="import-screen" ref={screen}>
+        <PageHeader
+          title={CANCELLED.title(card)}
+          description={CANCELLED.subtitle(copied, fileCount)}
+          actions={
+            <Button
+              variant={ButtonVariant.Primary}
+              icon={<Glyph name="plus" />}
+              onClick={startAgain}
+            >
+              {CANCELLED.again}
+            </Button>
+          }
+        />
+        <CancelledCard cancelled={stage.cancelled} />
+      </div>
+    );
+  }
+
   if (stage.kind === 'stopped') {
     const card = cardName(stage.review.preview.card_label);
     return (
@@ -827,21 +979,13 @@ function ImportFlow({
   }
 
   const review = stage.kind === 'review' ? stage : undefined;
-  const busy = stage.kind === 'review' || stage.kind === 'choose' ? stage.busy : false;
-  const problem =
-    stage.kind === 'review' || stage.kind === 'choose' || stage.kind === 'station'
-      ? stage.problem
-      : undefined;
+  const busy = stage.kind === 'station' ? false : stage.busy;
+  const { problem } = stage;
   const folderMissing = folder.trim() === '';
   return (
     <div className="import-screen" ref={screen}>
       <PageHeader title={PAGE.title} description={PAGE.description} />
       {review === undefined ? tabs : null}
-      {stage.kind === 'cancelled' ? (
-        <Banner tone={BannerTone.Success} icon={<Glyph name="check" />} role="status">
-          {STOPPED.cancelled(stage.card)}
-        </Banner>
-      ) : null}
       {review === undefined ? null : (
         <Banner tone={BannerTone.Info} icon={<Glyph name="arrows-clockwise" />}>
           {PAGE.background}
@@ -987,6 +1131,7 @@ function ReviewCards({
   return (
     <>
       <ReadCard preview={preview} />
+      {lists.toCopyAgain.length === 0 ? null : <ToCopyCard files={lists.toCopyAgain} card={card} />}
       <VisitCard
         preview={preview}
         visits={visits}
@@ -1070,9 +1215,11 @@ function ReviewCards({
           {CONFIRM.title}
         </h2>
         <p className="import-card__subtitle">
-          {choices.timeLapse
-            ? CONFIRM.summaryTimeLapse(preview.file_count)
-            : CONFIRM.summary(preview.file_count, preview.sequence_count)}
+          {lists.toCopyAgain.length > 0
+            ? AGAIN.summary
+            : choices.timeLapse
+              ? CONFIRM.summaryTimeLapse(preview.file_count)
+              : CONFIRM.summary(preview.file_count, preview.sequence_count)}
         </p>
         {stopping.map((blocker) => (
           <p key={blocker} className="import-blocker" id={`import-blocker-${blocker}`}>

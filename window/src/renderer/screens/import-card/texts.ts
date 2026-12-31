@@ -255,6 +255,9 @@ export const RESULT = {
   timestamps: (count: number): string => `${countLabel(count)} archivos con problemas de hora`,
   leftOut: (count: number): string => `${countLabel(count)} archivos dejados fuera`,
   models: 'Los modelos clasifican las secuencias en esta computadora',
+  // A repeated import gives the count beside the changed sequences, so this card gives none.
+  modelsAgain: 'Los modelos vuelven a clasificar las secuencias que cambiaron',
+  modelsAgainSubtitle: 'En esta computadora.',
   modelsSubtitle: (sequences: number): string =>
     `${countLabel(sequences)} secuencias. Puedes seguir la tarea y cancelarla.`,
   untested: 'sin probar',
@@ -277,7 +280,102 @@ export const TIMESTAMP_ISSUES: Readonly<Record<string, string>> = {
   TimeUnrecoverable: 'hora no recuperable',
 };
 
-/** The texts of the cut copy (UC-14 E3) and of a cancelled import. */
+// Joins names as a Spanish sentence writes them.
+const listed = (names: readonly string[]): string => new Intl.ListFormat('es').format(names);
+
+// No added file joins two sequences into one (UC-14 V1.3).
+const UNJOINED = 'PACHA no une ninguna secuencia con otra.';
+
+/** The texts of a card that PACHA already holds, given again (UC-14 V1). */
+export const AGAIN = {
+  card: 'Archivos que fallaron o faltan',
+  cardSubtitle: (card: string, files: number): string => `${card} · ${filesLabel(files)}`,
+  failed: 'Fallaron su verificación',
+  never: 'Nunca se copiaron',
+  summary:
+    'PACHA copia solo lo que falta o falló, comprueba cada archivo con su huella y no duplica ningún registro.',
+  title: (card: string): string => `Tarjeta ${card} importada otra vez`,
+  subtitle: (replaced: number, added: number): string =>
+    `${filesLabel(replaced)} ${replaced === 1 ? 'reemplazado' : 'reemplazados'} y ${countLabel(added)} ${added === 1 ? 'añadido' : 'añadidos'}; ningún registro se duplicó.`,
+  sequences: 'Secuencias que cambiaron',
+  modelsAgain: (sequences: number): string =>
+    sequences === 1
+      ? 'Los modelos vuelven a clasificar 1 secuencia'
+      : `Los modelos vuelven a clasificar ${countLabel(sequences)} secuencias`,
+  counts: (changed: number, made: number): string => {
+    const gained =
+      changed === 1
+        ? '1 secuencia ganó o cambió fotos'
+        : `${countLabel(changed)} secuencias ganaron o cambiaron fotos`;
+    if (made === 0) {
+      return `${gained}. ${UNJOINED}`;
+    }
+    if (changed === 0) {
+      const opened =
+        made === 1 ? '1 secuencia es nueva' : `${countLabel(made)} secuencias son nuevas`;
+      return `${opened}. ${UNJOINED}`;
+    }
+    return `${gained} y ${made === 1 ? '1 es nueva' : `${countLabel(made)} son nuevas`}. ${UNJOINED}`;
+  },
+  answered: (count: number, authors: string): string =>
+    `${count === 1 ? 'La que tiene respuestas pasa' : `Las ${countLabel(count)} que tienen respuestas pasan`} a las personas expertas, o a la lista «necesita otro experto o un especialista» si la organización no tiene ninguna. PACHA avisa a ${authors} y a la coordinación.`,
+  authorsUnknown: (count: number): string => (count === 1 ? 'quien respondió' : 'sus autores'),
+  authors: (names: readonly string[]): string =>
+    `${names.length === 1 ? 'quien respondió' : 'sus autores'} (${listed(names)})`,
+  sequence: (number: number): string => `Secuencia ${countLabel(number)}`,
+  made: 'nueva',
+  changed: 'ganó o cambió fotos',
+  withAnswers: 'con respuestas',
+  unread: 'PACHA no pudo leer las secuencias que cambiaron.',
+} as const;
+
+/** The texts of a card that nobody will annotate, read with the models alone (UC-14 V13). */
+export const MODELS_ONLY = {
+  start: 'Analizar solo con los modelos',
+  back: 'Volver al resultado',
+  subtitle: 'Nadie la anotará: se analiza con las propuestas de los modelos.',
+  level: 'Solo modelos',
+  running: 'Los modelos clasifican la tarjeta',
+  runningSubtitle: 'En esta computadora. Puedes seguir la tarea y cancelarla.',
+  // No article before the count: the run after a second import covers only the new sequences.
+  runningText: (models: readonly string[], sequences: number): string =>
+    `${listed(models)} ${models.length === 1 ? 'clasifica' : 'clasifican'} ${sequences === 1 ? '1 secuencia' : `${countLabel(sequences)} secuencias`} de la tarjeta, solo con sus fotos y videos. La tarea sigue en la lista de trabajo en segundo plano.`,
+  cancel: 'Cancelar la ejecución',
+  cancelFailed: 'PACHA no pudo cancelar la ejecución. Vuelve a intentarlo.',
+  later: 'Cuando termine',
+  laterText:
+    'PACHA muestra aquí lo que propusieron los modelos, sin que nadie lo revise. Aparta para una persona las etiquetas de las categorías que un modelo no automatiza, las secuencias donde el detector no encontró nada y las que no tienen resultado.',
+  laterWarning:
+    'Si cancelas la ejecución, no se escribe nada: las secuencias quedan sin resultado del modelo.',
+  method: (models: readonly string[]): string =>
+    `Estas etiquetas las ${models.length === 1 ? 'propuso' : 'propusieron'} ${listed(models)} solo a partir de las fotos y los videos. Nadie las revisó.`,
+  cancelled: 'La ejecución se canceló y no escribió ningún resultado.',
+  failed: 'La ejecución no terminó, así que puede faltar el resultado de algunas secuencias.',
+  counted: 'Cuentan solas',
+  noneCounted: 'Ninguna etiqueta cuenta sola.',
+  apart: 'Para una persona',
+  noneApart: 'Ninguna etiqueta queda aparte.',
+  nothing: (count: number): string =>
+    count === 1
+      ? '1 secuencia donde el detector no encontró nada. PACHA nunca la cuenta como vacía.'
+      : `${countLabel(count)} secuencias donde el detector no encontró nada. PACHA nunca las cuenta como vacías.`,
+  nothingTitle: 'El detector no encontró nada',
+  without: 'Sin resultado del modelo',
+  withoutText: (count: number): string =>
+    count === 1
+      ? '1 secuencia sin resultado del modelo.'
+      : `${countLabel(count)} secuencias sin resultado del modelo.`,
+  species: 'Especie propuesta',
+  model: 'Modelo',
+  probability: 'Confianza',
+  sequence: 'Secuencia',
+  open: (number: number): string => `Ver la secuencia ${countLabel(number)}`,
+  unknownModel: 'Modelo de la ejecución',
+  unreadTask: 'PACHA no pudo leer cómo va la ejecución.',
+  unread: 'PACHA no pudo leer lo que propusieron los modelos.',
+} as const;
+
+/** The texts of the cut copy (UC-14 E3). */
 export const STOPPED = {
   title: (card: string): string => `Se cortó la copia de ${card}`,
   subtitle: 'El disco o la carpeta de origen dejó de responder. La importación falló.',
@@ -290,8 +388,62 @@ export const STOPPED = {
   resume: (unchecked: number, missing: number): string =>
     `Si das la tarjeta otra vez, PACHA copia solo los ${countLabel(unchecked)} y los ${countLabel(missing)}.`,
   again: 'Volver a dar la tarjeta',
-  cancelled: (card: string): string =>
-    `Importación de ${card} cancelada: PACHA descartó la tarjeta entera y nada llegó a la nube.`,
+} as const;
+
+// Names the files that a cancel removed, with their count when a reading of the copy gave one.
+function removedLabel(copied: number | undefined): string {
+  if (copied === undefined) {
+    return 'los archivos copiados';
+  }
+  return copied === 1 ? 'el archivo copiado' : `los ${countLabel(copied)} archivos copiados`;
+}
+
+// Says what became of the new files of a cancelled repeated import. The count is what the card
+// still holds of this import, or undefined when PACHA could not read it.
+function newFilesLeft(added: number | undefined): string {
+  if (added === undefined) {
+    return 'PACHA no pudo comprobar si quedan archivos nuevos de esta vez.';
+  }
+  if (added === 0) {
+    return 'La tarjeta no conserva ningún archivo nuevo de esta importación.';
+  }
+  return added === 1
+    ? 'La tarjeta conserva 1 archivo nuevo, registrado durante esta importación.'
+    : `La tarjeta conserva ${countLabel(added)} archivos nuevos, registrados durante esta importación.`;
+}
+
+// Says that the files of the earlier imports stay. A card that keeps new files was cancelled
+// after all of them arrived, so PACHA had begun to copy failed files again, and they stay too.
+function earlierFilesKept(added: number | undefined): string {
+  const stay = 'Los archivos de las importaciones anteriores se quedan';
+  return added !== undefined && added > 0
+    ? `${stay}, también los que PACHA volvió a copiar ahora.`
+    : `${stay}.`;
+}
+
+/** The texts of a card whose import was cancelled while it copied (UC-14 V15, 886:115989). */
+export const CANCELLED = {
+  title: (card: string): string => `Importación de ${card} cancelada`,
+  subtitle: (copied: number | undefined, files: number): string =>
+    copied === undefined
+      ? 'Cancelada durante la copia.'
+      : `Cancelada en el archivo ${countLabel(copied)} de ${countLabel(files)}.`,
+  card: 'PACHA descartó la tarjeta entera',
+  sharedCard: 'PACHA quitó lo que copió esta computadora',
+  keptCard: 'PACHA conserva lo importado antes',
+  cardSubtitle: (card: string, files: number): string => `${card} · ${filesLabel(files)}`,
+  stage: 'Copiar a esta computadora',
+  stageState: (copied: number): string => `cancelada en el archivo ${countLabel(copied)}`,
+  removed: (copied: number | undefined): string =>
+    `PACHA quitó ${removedLabel(copied)} y sus registros. De la tarjeta no llegó nada a la nube.`,
+  next: (station: string): string =>
+    `El despliegue de ${station} y sus visitas siguen como estaban. Si das la tarjeta otra vez, PACHA la copia desde el principio.`,
+  sharedRemoved:
+    'PACHA quitó los archivos que copió esta computadora y sus registros. Lo que otra computadora haya registrado de la tarjeta se queda.',
+  keptRemoved: (added: number | undefined): string =>
+    `${newFilesLeft(added)} ${earlierFilesKept(added)}`,
+  keptNext: 'Si das la tarjeta otra vez, PACHA copia lo que falte o haya fallado.',
+  again: 'Importar otra tarjeta',
 } as const;
 
 /** The texts shared by the cards of the files that an import sets apart. */

@@ -27,7 +27,7 @@ const PAGE_STATES = [
   ['archive-copying', '1 de 2 tarjetas listas'],
   ['archive-done', 'Tarjetas por resolver (1)'],
   ['waiting-card', '3 archivos en la carpeta de la tarjeta.'],
-  ['archive-cancelled', 'Importación cancelada'],
+  ['archive-cancelled', 'Tarjetas del archivo'],
   ['archive-stopped', 'La importación se detuvo'],
   ['blank-none', 'No quedan vacías por repasar'],
   ['blank', 'Lo que el detector propuso'],
@@ -169,6 +169,29 @@ test('the keyboard alone reads an archive and imports it', async ({ page, origin
   await page.keyboard.press('Enter');
 
   await expect(page.getByRole('heading', { name: 'Archivo importado' })).toBeVisible();
+});
+
+test('the keyboard alone cancels an archive and reads what stays', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openState(page, origin, storyIds, 'archive-copying', '1 de 2 tarjetas listas');
+  await startAtTheTop(page);
+  await tabTo(page, page.getByRole('button', { name: 'Cancelar la importación' }));
+  await page.keyboard.press('Enter');
+
+  await expect(page.getByRole('heading', { name: /cancelada$/ })).toBeFocused();
+  await expect(page.getByRole('region', { name: 'Tarjetas del archivo' })).toBeVisible();
+  // Frame 886:115741 paints the discarded card's words red, and the finished cards' green. The
+  // words are too few pixels for a baseline to tell the two colours apart.
+  await expect(page.getByText('descartada entera')).toHaveCSS('color', 'rgb(154, 47, 26)');
+  const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+  expect(results.violations).toEqual([]);
+  await tabTo(page, page.getByRole('button', { name: 'Importar otro archivo' }));
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Elegir el origen').first()).toBeVisible();
 });
 
 test('the keyboard alone answers a blank', async ({ page, origin, storyIds }) => {
