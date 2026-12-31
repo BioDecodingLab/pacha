@@ -7795,6 +7795,14 @@ class TargetSetting(FrozenModel):
     value: float
 
 
+class TaxonomicGroupListItem(FrozenModel):
+    """One class, order or family of the species list, which list_taxonomic_groups returns."""
+
+    group: TaxonomicGroupId
+    name: str
+    rank: TaxonRank
+
+
 class ThreatCategoryProposalView(FrozenModel):
     """One item of what list_threat_category_proposals returns."""
 

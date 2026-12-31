@@ -12,7 +12,7 @@ from collections import defaultdict
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 
-from pacha.annotation.distribution import AnswerKey
+from pacha.annotation.distribution import AnswerKey, time_per_answer
 from pacha.annotation.domain import BatchAssignment, wording_from_json
 from pacha.shared_kernel.dtos import HeldOffBatch
 from pacha.shared_kernel.enumerations import (
@@ -440,3 +440,41 @@ class DistributionReads:
             (AssignmentState.ISSUED.value, AssignmentState.BEING_WORKED.value),
         ).fetchall()
         return {PersonId(_uuid(holder)): int(str(count)) for holder, count in rows}
+
+
+class KeptAnswerTime:
+    """Keeps the organisation's median time of one answer until the module's file changes.
+
+    The median reads every timed answer of the organisation, about 3 s for 300,000 of them, and
+    the screens of the batches ask for the summary of one batch at a time. The core runs its calls
+    one by one, so a median read again for each batch would hold up every other call (QA-6).
+    """
+
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        """Start with no median kept.
+
+        Args:
+            connection: The connection that the module writes its own file through.
+        """
+        self._connection = connection
+        self._kept: tuple[int, dt.timedelta] | None = None
+
+    def current(self) -> dt.timedelta:
+        """Give the median time of one answer in the file as it is now.
+
+        Returns:
+            The time that ``time_per_answer`` gives, zero while no answer carries its time.
+        """
+        if self._connection.in_transaction:
+            # A rollback brings the rows back and leaves the count of changed rows, so a median
+            # read before the commit would outlive the answers that it read.
+            return self._read()
+        # Annotation alone writes this file, through this one connection (D-1057), so the
+        # connection's count of changed rows moves with each answer that arrives or is discarded.
+        changed_rows = self._connection.total_changes
+        if self._kept is None or self._kept[0] != changed_rows:
+            self._kept = (changed_rows, self._read())
+        return self._kept[1]
+
+    def _read(self) -> dt.timedelta:
+        return time_per_answer(DistributionReads(self._connection).answer_times())

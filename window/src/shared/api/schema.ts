@@ -3824,6 +3824,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/annotation/list_taxonomic_groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Lists the classes, orders and families from which people take their specialties.
+         * @description Describe the input for the OpenAPI document; the route's own handler answers.
+         */
+        post: operations["list_taxonomic_groups"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/annotation/list_threat_category_proposals": {
         parameters: {
             query?: never;
@@ -29149,6 +29169,14 @@ export interface components {
              */
             ml_practitioner: string;
         };
+        /** ListTaxonomicGroupsInput */
+        ListTaxonomicGroupsInput: {
+            /**
+             * Member
+             * Format: uuid
+             */
+            member: string;
+        };
         /** ListThreatCategoryProposalsInput */
         ListThreatCategoryProposalsInput: {
             /**
@@ -36227,6 +36255,20 @@ export interface components {
          * @enum {string}
          */
         TaxonRank: "species" | "genus" | "family" | "order" | "class";
+        /**
+         * TaxonomicGroupListItem
+         * @description One class, order or family of the species list, which list_taxonomic_groups returns.
+         */
+        TaxonomicGroupListItem: {
+            /**
+             * Group
+             * Format: uuid
+             */
+            group: string;
+            /** Name */
+            name: string;
+            rank: components["schemas"]["TaxonRank"];
+        };
         /**
          * TestsRan
          * @description The values that EvaluationRow.tests_ran takes.
@@ -53454,6 +53496,84 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TargetFieldOffer"][];
+                };
+            };
+            /** @description The act is outside a role. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleRefusal"];
+                };
+            };
+            /** @description The input names nothing. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnknownIdentifierRefusal"];
+                };
+            };
+            /** @description The input is not valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InputRefusal"];
+                };
+            };
+            /** @description The result broke its type. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoreFault"];
+                };
+            };
+            /** @description No task built it yet. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotBuiltRefusal"];
+                };
+            };
+            /** @description The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+        };
+    };
+    list_taxonomic_groups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ListTaxonomicGroupsInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaxonomicGroupListItem"][];
                 };
             };
             /** @description The act is outside a role. */

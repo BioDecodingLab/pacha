@@ -33893,6 +33893,21 @@
         "title": "ListTargetFieldsInput",
         "type": "object"
       },
+      "ListTaxonomicGroupsInput": {
+        "additionalProperties": false,
+        "properties": {
+          "member": {
+            "format": "uuid",
+            "title": "Member",
+            "type": "string"
+          }
+        },
+        "required": [
+          "member"
+        ],
+        "title": "ListTaxonomicGroupsInput",
+        "type": "object"
+      },
       "ListThreatCategoryProposalsInput": {
         "additionalProperties": false,
         "properties": {
@@ -50263,6 +50278,31 @@
         ],
         "title": "TaxonRank",
         "type": "string"
+      },
+      "TaxonomicGroupListItem": {
+        "additionalProperties": false,
+        "description": "One class, order or family of the species list, which list_taxonomic_groups returns.",
+        "properties": {
+          "group": {
+            "format": "uuid",
+            "title": "Group",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "rank": {
+            "$ref": "#/components/schemas/TaxonRank"
+          }
+        },
+        "required": [
+          "group",
+          "name",
+          "rank"
+        ],
+        "title": "TaxonomicGroupListItem",
+        "type": "object"
       },
       "TestsRan": {
         "description": "The values that EvaluationRow.tests_ran takes.",
@@ -72671,6 +72711,102 @@
           }
         },
         "summary": "Lists the observation fields that a retraining may target.",
+        "tags": [
+          "annotation"
+        ]
+      }
+    },
+    "/annotation/list_taxonomic_groups": {
+      "post": {
+        "description": "Describe the input for the OpenAPI document; the route's own handler answers.",
+        "operationId": "list_taxonomic_groups",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListTaxonomicGroupsInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TaxonomicGroupListItem"
+                  },
+                  "title": "Response List Taxonomic Groups",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleRefusal"
+                }
+              }
+            },
+            "description": "The act is outside a role."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnknownIdentifierRefusal"
+                }
+              }
+            },
+            "description": "The input names nothing."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InputRefusal"
+                }
+              }
+            },
+            "description": "The input is not valid."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoreFault"
+                }
+              }
+            },
+            "description": "The result broke its type."
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotBuiltRefusal"
+                }
+              }
+            },
+            "description": "No task built it yet."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableRefusal"
+                }
+              }
+            },
+            "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          }
+        },
+        "summary": "Lists the classes, orders and families from which people take their specialties.",
         "tags": [
           "annotation"
         ]
