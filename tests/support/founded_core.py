@@ -1,0 +1,382 @@
+"""A composed core whose founder has founded, over a cloud store in memory.
+
+The core runs in the test's process, behind the local API and on a thread of its own. The world's
+fake clock moves the time (D-371), and the store loses its connection when a test says so. The core
+reads the founder's key from a secure store that the test provides, as an installed PACHA does, so
+the enforcement point also finds what the last exchange learned of the store (CE-4).
+"""
+
+import datetime as dt
+import json
+import threading
+import uuid
+from collections.abc import Callable, Iterator
+from contextlib import closing, contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Final
+
+import keyring
+import pytest
+from fastapi.testclient import TestClient
+from httpx2 import Response
+
+from pacha.local_api.app import create_app
+from pacha.local_api.changes import ChangeFeed
+from pacha.local_api.core import Core, KernelPorts, SignedInParts
+from pacha.local_api.core_thread import CoreThread
+from pacha.local_api.key_in_force import NO_COMPUTER_KEY
+from pacha.local_api.launch_key import LaunchKey
+from pacha.shared_kernel.dtos import PersonChanges, SharedFolder
+from pacha.shared_kernel.enumerations import Role
+from pacha.shared_kernel.files import Module, OwnFile, own_file_path
+from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId
+from pacha.shared_kernel.own_lock import open_file
+from pacha.shared_kernel.records import make_record
+from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
+from pacha.synchronisation.adapters import ADAPTERS
+from pacha.synchronisation.adapters.rclone import RcloneStorageProvider
+from pacha.synchronisation.domain import SHARED_FOLDER, folder_name_of
+from pacha.synchronisation.exchange_sources import ThisComputersKey
+from pacha.synchronisation.ports import StoredFile
+from pacha.synchronisation.records import PERSON, PersonBody
+from tests.support.core_founding import found_on_network_drive, world_services
+from tests.support.exchange_world import HalfWritingStore, World, world_in
+from tests.support.field_update_contract import change, text
+from tests.support.people import grant_of, no_changes
+from tests.support.synchronisation import InMemoryKeyring
+
+_LAUNCH: Final = "a-key-made-by-the-window-at-launch-for-the-founder"
+_HEADERS: Final = {"Authorization": f"Bearer {_LAUNCH}"}
+_NAME: Final = "Invented Ridge Group"
+_PLACE: Final = "Shared drive"
+_SHARED: Final = SharedFolder(
+    folder=f"{_PLACE}/{folder_name_of(_NAME)}/{SHARED_FOLDER}", shared_by="the founder"
+)
+MINUTE: Final = dt.timedelta(minutes=1)
+"""The step of a test's clock, as the core's own clock ticks (D-583)."""
+
+
+class ThreadNotingStore(HalfWritingStore):
+    """A cloud store in memory that notes the thread of each listing, which every exchange makes.
+
+    Attributes:
+        threads: The name of each listing's thread, in order.
+        listed: Set once a listing has come.
+    """
+
+    def __init__(self) -> None:
+        """Start with no listing."""
+        super().__init__()
+        self.threads: list[str] = []
+        self.listed = threading.Event()
+
+    def list_files(self, folder: str) -> list[StoredFile]:
+        """List a folder's files, and note the thread that asks.
+
+        Args:
+            folder: The folder.
+
+        Returns:
+            Its files.
+        """
+        self.threads.append(threading.current_thread().name)
+        self.listed.set()
+        return super().list_files(folder)
+
+
+@dataclass(frozen=True)
+class LoggedExchange:
+    """One row of the exchange log.
+
+    Attributes:
+        trigger: What started the exchange.
+        started: When it started, at the trusted time.
+        files: How many files it sent.
+    """
+
+    trigger: str
+    started: dt.datetime
+    files: int
+
+
+@dataclass(frozen=True)
+class FoundedCore:
+    """A composed core whose founder has founded, with its world and its store.
+
+    Attributes:
+        core: The core on its thread.
+        client: The test client of its local API.
+        data: Its data folder.
+        world: The test's clock, notaries and registry of keys.
+        store: The cloud store.
+        founder: The founder's identifier.
+    """
+
+    core: CoreThread
+    client: TestClient
+    data: Path
+    world: World
+    store: ThreadNotingStore
+    founder: str
+
+    def log(self) -> list[LoggedExchange]:
+        """Read the exchange log, the oldest exchange first."""
+        query = "SELECT trigger, started_at, sent_files FROM exchange_log ORDER BY rowid"
+        rows = self.rows(Module.SYNCHRONISATION, query)
+        return [
+            LoggedExchange(row[0], dt.datetime.fromisoformat(row[1]), int(row[2])) for row in rows
+        ]
+
+    def rows(self, module: Module, query: str) -> list[tuple[str, ...]]:
+        """Read rows of a module's file, each value as text."""
+        return _rows(own_file_path(self.data, module), query)
+
+    def waiting(self) -> int:
+        """Count the records that wait in the outbox."""
+        return int(_rows(self.data / OUTBOX_FILE, "SELECT COUNT(*) FROM outbox_records")[0][0])
+
+    def undecided(self) -> int:
+        """Count the records of the acts that the store has neither confirmed nor missed."""
+        rows = _rows(self.data / OUTBOX_FILE, "SELECT COUNT(*) FROM outbox_store_acts")
+        return int(rows[0][0])
+
+    def call(self, address: str, **body: object) -> Response:
+        """Call one operation by its address and give the whole response."""
+        return self.client.post(address, json=body, headers=_HEADERS)
+
+    def ask(self, operation: str, **arguments: object) -> Response:
+        """Call an operation of the Field register for the founder, who is a coordinator."""
+        return self.call(f"/field_register/{operation}", coordinator=self.founder, **arguments)
+
+    def rename(self, name: str) -> tuple[int, object]:
+        """Give the founder another display name, and tell the answer's status and body.
+
+        The act is no urgent act of the table, yet it needs the cloud store (CE-4).
+        """
+        response = self.call(
+            "/synchronisation/change_display_name", person=self.founder, display_name=name
+        )
+        return response.status_code, response.json() if response.content else None
+
+    def name(self) -> str:
+        """Read the founder's display name."""
+        return self.rows(Module.SYNCHRONISATION, "SELECT display_name FROM person")[0][0]
+
+    def leave_waiting(self) -> None:
+        """Leave one record in the outbox for the next send.
+
+        Only an answer, a flag or a message waits for the next send, and this world has no batch
+        to answer. One record of the founder stands for them, since the outbox marks no record
+        of an act that waits (CE-4, D-583).
+        """
+        person, organisation = self.rows(
+            Module.SYNCHRONISATION, "SELECT id, organisation FROM person"
+        )[0]
+        body = PersonBody.model_validate_json(
+            json.dumps({"person": person, "organisation": organisation, "display_name": _NAME})
+        )
+        ((key,),) = self.rows(Module.SYNCHRONISATION, "SELECT computer_key FROM computer_key")
+        record = make_record(
+            self.world.clock,
+            record_type=PERSON,
+            version=1,
+            author=PersonId(uuid.UUID(person)),
+            key=ComputerKeyId(key),
+            body=body.model_dump(mode="json", exclude_none=True),
+        )
+        with RecordOutbox(self.data / OUTBOX_FILE, OneFolder(_SHARED)) as outbox:
+            outbox.append(record)
+
+    def record_person(self) -> None:
+        """Record an annotator, whose role is an urgent act (UC-10 V1)."""
+        person = {
+            "full_name": "Invented Annotator",
+            "contact": "annotator@example.org",
+            "roles": ["annotator"],
+            "specialty": [],
+        }
+        response = self.call(
+            "/synchronisation/create_person", coordinator=self.founder, person=person
+        )
+        assert response.status_code == 204, response.text
+
+    def annotator(self) -> str:
+        """Find the person of ``record_person``, the only one beside the founder."""
+        people = self.rows(Module.SYNCHRONISATION, "SELECT id FROM person")
+        (person,) = {identifier for (identifier,) in people} - {self.founder}
+        return person
+
+    def tick_at(self, minutes: int) -> bool:
+        """Move the clock to so many minutes after the founding's exchange, and tick there."""
+        self.world.clock.advance(self.start + minutes * MINUTE - self.world.clock.current)
+        return self.core.tick()
+
+    @property
+    def start(self) -> dt.datetime:
+        """When the founding's exchange started."""
+        return self.log()[0].started
+
+
+def _rows(path: Path, query: str) -> list[tuple[str, ...]]:
+    with closing(open_file(path, read_only=True)) as connection:
+        return [tuple(str(value) for value in row) for row in connection.execute(query)]
+
+
+type Change = Callable[[FoundedCore, str], Response]
+"""The founder's change of one object on a core, which gives it a text and returns the answer."""
+
+
+def camera_change(founded: FoundedCore) -> Change:
+    """Create a camera, and give the change of its comment.
+
+    Args:
+        founded: The core that creates the camera.
+
+    Returns:
+        The change.
+    """
+    camera = {
+        "identifier": "CAM 212",
+        "camera_make": None,
+        "camera_model": None,
+        "owner": None,
+        "serial_number": None,
+        "comment": None,
+    }
+    created = founded.ask("create_camera", details=camera)
+    assert created.status_code == 204, created.text
+    held = founded.ask("get_camera_holding_identifier", identifier="CAM 212").json()["camera"]
+    return lambda core, comment: core.ask(
+        "update_camera", camera=held, details={**camera, "comment": comment}
+    )
+
+
+def role_change(founded: FoundedCore) -> Change:
+    """Record a person, and give the grant of a second role to her, which carries no text.
+
+    Args:
+        founded: The core that records the person.
+
+    Returns:
+        The change.
+    """
+    founded.record_person()
+    person = founded.annotator()
+    grant = grant_of(Role.ML_PRACTITIONER)
+    changes = PersonChanges.model_validate({**no_changes(), "roles_to_grant": (grant,)})
+    return lambda core, _: core.call(
+        "/synchronisation/update_person",
+        coordinator=core.founder,
+        person=person,
+        changes=changes.model_dump(mode="json"),
+    )
+
+
+def field_change(founded: FoundedCore) -> Change:
+    """Find the fixed field «Sexo», and give the change of its description.
+
+    Args:
+        founded: The core that lists the fields.
+
+    Returns:
+        The change.
+    """
+    listed = founded.call("/annotation/list_observation_fields", member=founded.founder).json()
+    (sex,) = [each["field"] for each in listed if each["name"] == "Sexo"]
+    return lambda core, description: core.call(
+        "/annotation/update_observation_field",
+        member=core.founder,
+        field=sex,
+        changes=change(texts=(text("description", description),)).model_dump(mode="json"),
+    )
+
+
+@contextmanager
+def founding_world(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[tuple[World, ThreadNotingStore]]:
+    """Give a world and a store for cores that share one secure store of the test's own.
+
+    The node's keyring refuses every key, and every part of an installed core reads the one secure
+    store of its computer.
+
+    Args:
+        tmp_path: The test's folder.
+        monkeypatch: Puts the secure store in the keyring's place.
+
+    Yields:
+        The world and its cloud store.
+    """
+    secure_store = InMemoryKeyring()
+    monkeypatch.setattr(keyring, "get_keyring", lambda: secure_store)
+    store = ThreadNotingStore()
+    with world_in(tmp_path / "world", store) as world:
+        yield world, store
+
+
+@contextmanager
+def core_over(
+    world: World, store: ThreadNotingStore, data: Path, ticks: dt.timedelta | None = None
+) -> Iterator[tuple[CoreThread, TestClient]]:
+    """Run a core on a data folder, with the world's store, notaries and clock.
+
+    Args:
+        world: The world.
+        store: Its cloud store.
+        data: The data folder.
+        ticks: How often the core's own clock ticks; None lets the test tick.
+
+    Yields:
+        The core on its thread, and the test client of its local API.
+    """
+
+    def parts_of(own: OwnFile) -> SignedInParts:
+        services = world_services(world, store, _SHARED)
+        secrets = ADAPTERS.secret_store()
+        storage = RcloneStorageProvider(services.cloud, (), drives=ADAPTERS.network_drives())
+        ports = KernelPorts(None, None, OneFolder(_SHARED), world.clock, NO_COMPUTER_KEY)
+        return SignedInParts(ports, services, ThisComputersKey(own, secrets), storage, secrets)
+
+    feed = ChangeFeed()
+    with (
+        CoreThread(lambda: Core.compose(data, feed, parts_of), ticks) as core,
+        TestClient(create_app(LaunchKey(_LAUNCH), core, feed)) as client,
+    ):
+        yield core, client
+
+
+@contextmanager
+def founded_core(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ticks: dt.timedelta | None = None
+) -> Iterator[FoundedCore]:
+    """Run a core on a fresh data folder and found the organisation on it.
+
+    Args:
+        tmp_path: The test's folder.
+        monkeypatch: Puts the test's secure store in the keyring's place.
+        ticks: How often the core's own clock ticks; None lets the test tick.
+
+    Yields:
+        The founded core.
+    """
+    data = tmp_path / "pacha"
+    with (
+        founding_world(tmp_path, monkeypatch) as (world, store),
+        core_over(world, store, data, ticks) as (core, client),
+    ):
+        yield FoundedCore(core, client, data, world, store, found_in(client, data))
+
+
+def found_in(client: TestClient, data: Path) -> str:
+    """Found the organisation through a core's local API.
+
+    Args:
+        client: The test client of the core.
+        data: The core's data folder.
+
+    Returns:
+        The founder's identifier.
+    """
+    found_on_network_drive(client, _HEADERS, _NAME, _PLACE)
+    return _rows(own_file_path(data, Module.SYNCHRONISATION), "SELECT id FROM person")[0][0]

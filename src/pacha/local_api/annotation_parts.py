@@ -48,6 +48,7 @@ def annotation_wiring(parts: ComposedModule) -> Annotation:
         heartbeats=LockMarkFiles(parts.exchange.cloud, parts.exchange.folders),
         # The unsaved work lives in Annotation's own file, where no replay clears it (D-1050).
         work=LocalWorkTables(parts.own),
+        fields_read=parts.seen.fields,
         people=parts.people,
         # A read of a waiting undoing waives an absent expert with the same experts as the
         # subscriber, so both judge a field alike (D-273, D-947).

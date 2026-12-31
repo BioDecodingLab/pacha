@@ -559,6 +559,25 @@ def assignment_of(member: Member, kind: enumerations.AssignmentKind) -> Assignme
     return view.assignment
 
 
+def answer_of_the_expert(value: str) -> dtos.Answer:
+    """Give the answer of an expert who chooses a value of a list field and adds nothing (UC-16).
+
+    Args:
+        value: The value.
+
+    Returns:
+        The answer.
+    """
+    return dtos.Answer(
+        kind=enumerations.AnswerKind.VALUE,
+        value=value,
+        rank=None,
+        count=None,
+        comment=None,
+        tracks=(),
+    )
+
+
 def review_the_doubtful_field(expert: Member, value: str) -> FieldOfASequenceId:
     """Take the review batch and answer its doubtful field (UC-16).
 
@@ -590,14 +609,7 @@ def review_the_doubtful_field(expert: Member, value: str) -> FieldOfASequenceId:
         "record_answer",
         member=expert.person,
         field_of_a_sequence=flagged.field,
-        answer=dtos.Answer(
-            kind=enumerations.AnswerKind.VALUE,
-            value=value,
-            rank=None,
-            count=None,
-            comment=None,
-            tracks=(),
-        ),
+        answer=answer_of_the_expert(value),
     )
     expert.synchronise()
     return flagged.field

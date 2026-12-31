@@ -35,6 +35,7 @@ from pacha.shared_kernel.identifiers import (
 from tests.acceptance.steps.scenario import Step
 from tests.support.annotation import wording_of
 from tests.support.calibration_contract import CalibrationScene
+from tests.support.consensus import land_waiting
 from tests.support.consult_scene import DEPLOYMENT
 from tests.support.conversation import ConversationScene
 from tests.support.take import COORDINATOR
@@ -429,6 +430,7 @@ class ConversationFlows:  # pylint: disable=too-many-instance-attributes  # What
             ((self.scene.sequence, self._field("sex")),), ReviewReason.FLAG
         )
         world.service.take_batch(irene, offer.batch)
+        land_waiting(world)
         answer = Answer(
             kind=AnswerKind.VALUE,
             value=str(female),

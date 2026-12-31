@@ -393,10 +393,10 @@ def _follow(connection: sqlite3.Connection, task: TaskId) -> None:
     )
 
 
-def _counts_or_waits(record: Record, arrival: ArrivalKey | None) -> bool:
-    # A record lists its run while it waits, so the run shows at once (QA-9); once it arrives
-    # only its verdict decides (D-370).
-    return arrival is None or record.verdict is Verdict.COUNTS
+def _counts_or_waits(record: Record) -> bool:
+    # A record lists its run while it waits, so the run shows at once (QA-9). Only a record that
+    # arrived not counted, or that PACHA took back before it left, lists none (D-370, UC-01 E6).
+    return record.verdict is not Verdict.NOT_COUNTED
 
 
 class RunListing:
@@ -426,8 +426,9 @@ class RunListing:
             record: A record of a run.
             arrival: The record's arrival key, or None while the record waits.
         """
+        del arrival  # The verdict alone tells whether the record lists its run.
         connection = self._own.connection
-        if not _counts_or_waits(record, arrival):
+        if not _counts_or_waits(record):
             forgotten = _forget_row(connection, record)
             if forgotten is not None:
                 _follow(connection, forgotten)
@@ -483,8 +484,9 @@ class RunRemoval:
             record: A withdrawal of a run.
             arrival: The record's arrival key, or None while the record waits.
         """
+        del arrival  # The verdict alone tells whether the record lists its run.
         connection = self._own.connection
-        if not _counts_or_waits(record, arrival):
+        if not _counts_or_waits(record):
             forgotten = _forget_row(connection, record)
             if forgotten is not None:
                 _follow(connection, forgotten)
@@ -534,10 +536,11 @@ class TrainingPackNeed:
             record: A record of a run.
             arrival: The record's arrival key, or None while the record waits.
         """
+        del arrival  # The verdict alone tells whether the record lists its run.
         source = self._parts.training_pack
         if source is None or not self._parts.made_here(record):
             return
-        if not _counts_or_waits(record, arrival):
+        if not _counts_or_waits(record):
             return
         body = read_body(RunBody, record)
         if body is None or not self._type.needs_pack(body) or source.is_installed():

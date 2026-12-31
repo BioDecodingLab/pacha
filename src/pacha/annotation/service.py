@@ -647,6 +647,7 @@ from pacha.shared_kernel.identifiers import (
     TrackId,
 )
 from pacha.shared_kernel.records import Record, new_record_id, with_random_value
+from pacha.shared_kernel.seen_versions import SeenVersions
 from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.values import Interval, MultilingualText, PersonReading, Schedule
 from pacha.shared_kernel.views import HELD_SEQUENCES, identifier_list
@@ -1322,6 +1323,7 @@ class Annotation:
         reads: PartitionReads,
         heartbeats: LockHeartbeats,
         work: LocalWorkStore,
+        fields_read: SeenVersions[ObservationFieldId, RecordId],
         consult: ConsultReads | None = None,
         people: PeopleReads | None = None,
         media: MediaReads | None = None,
@@ -1355,6 +1357,9 @@ class Annotation:
             reads: The reads of the other modules' data.
             heartbeats: The marks that keep a partition lock alive.
             work: This computer's unsaved work.
+            fields_read: The record of the field's version that each person last saw, so that
+                update_observation_field can tell that someone else saved the field since (UC-43
+                E4). The contract gives the operation no argument that carries the version.
             consult: The sequences, places and models that Consult sequences reads from the other
                 modules.
             people: The standing and roles of a person, read through the people view.
@@ -1390,12 +1395,7 @@ class Annotation:
         self._experts = experts
         self._field_uses = field_uses
         self._stations = stations
-        # The record of the field's version that each person read last, so that
-        # update_observation_field can tell that someone else saved the field since (UC-43 E4).
-        # The contract gives the operation no argument that carries the version, so the service
-        # keeps it per person and field, as Synchronisation does for a person's record. The core
-        # keeps it in memory, since a read that no change follows leaves nothing to record.
-        self._fields_read: dict[tuple[PersonId, ObservationFieldId], RecordId] = {}
+        self._fields_read = fields_read
         # The last list or table that each person gave each field, which the screen reads right
         # after add_field_values. The refused rows exist on the computer that read the table
         # alone, so no record carries them, and the core keeps them in memory (UC-43 V2.2, E1.2).
@@ -1412,8 +1412,7 @@ class Annotation:
     def _note_field_read(self, member: PersonId, field: ObservationFieldId) -> RecordId:
         """Remember the version of a field that a person sees, and give it.
 
-        The page of a field calls it when a person opens the field, and
-        ``update_observation_field`` calls it after her own change, so that her next change
+        The page of a field calls it when a person opens the field, so that her next change
         compares with what she saw (UC-43 E4).
 
         Args:
@@ -1424,8 +1423,26 @@ class Annotation:
             The record of the version in force.
         """
         version = self._find_observation_field(field).record
-        self._fields_read[(member, field)] = version
+        self._fields_read.note_read(member, field, version)
         return version
+
+    def _note_own_version(
+        self, member: PersonId, a_field: ObservationField, version: RecordId
+    ) -> None:
+        """Remember the version of a field that a person's own act wrote.
+
+        She knows what she wrote, so her next change of the field is no «meanwhile» (UC-43 E4).
+        When PACHA takes the act back, her note returns to the version that she last read, or to
+        the one that the act replaced when she had read none (UC-01 E6).
+
+        Args:
+            member: The person who made the act.
+            a_field: The field as the act found it.
+            version: The record of the version that the act wrote.
+        """
+        self._fields_read.note_change(
+            member, a_field.id, over=a_field.record, version=version, by=version
+        )
 
     def _record_of(
         self,
@@ -2452,7 +2469,7 @@ class Annotation:
         now = self._clock.now()
         changed = a_field.change_readers(readers, made_at=now)
         self._outbox.append(self._version_record(changed, coordinator, now))
-        self._fields_read[(coordinator, field)] = changed.record
+        self._note_own_version(coordinator, a_field, changed.record)
 
     def clear_proposals(self, annotator: PersonId, sequence: SequenceId) -> None:
         """Removes every track of the sequence from the annotator's work at once.
@@ -7692,7 +7709,7 @@ class Annotation:
         now = self._clock.now()
         lifted = a_field.change_readers(FieldReaders.EVERY_MEMBER, made_at=now)
         self._outbox.append(self._version_record(lifted, coordinator, now))
-        self._fields_read[(coordinator, field)] = lifted.record
+        self._note_own_version(coordinator, a_field, lifted.record)
 
     def lift_not_public_mark(self, coordinator: PersonId, medium: MediaId) -> None:
         """Lifts the mark not public from a medium that shows no person or vehicle.
@@ -11531,7 +11548,7 @@ class Annotation:
             self._own_record(setting, coordinator, now),
             *(self._version_record(each, coordinator, now) for each in blankings),
         )
-        self._fields_read[(coordinator, field)] = restricted.record
+        self._note_own_version(coordinator, a_field, restricted.record)
 
     def return_to_calibration(self, coordinator: PersonId, target: CalibrationId | None) -> None:
         """Creates a new calibration from earlier or starting values.
@@ -12338,8 +12355,7 @@ class Annotation:
             # A change that leaves every part as it is writes no act, since an empty act would
             # carry no record for the cloud to count (UC-43 main-update.3).
             self._outbox.append(*records)
-        # She wrote what she sees now, so her next change is no «meanwhile» (UC-43 E4).
-        self._fields_read[(member, field)] = versions.field_record(a_field.record)
+        self._note_own_version(member, a_field, versions.field_record(a_field.record))
 
     def write_message(self, author: PersonId, draft: MessageDraft) -> None:
         """Creates a message on a field of a sequence, as a doubt, a reply or a comment.
@@ -16049,7 +16065,8 @@ class Annotation:
 
         An assignment holds a field when its review batch holds a doubt on that sequence and
         field now, or when it is an escalation of that field. A closed assignment still names the
-        field, which tells her act that her hold closed (UC-16 E8).
+        field, which tells her act that her hold closed (UC-16 E8). A take whose record has not
+        arrived holds nothing yet.
 
         Steps that call it: record_answer 5 and set_aside_field 2; and keep_partial_work, whose
         contract has no sequence diagram.
@@ -16061,13 +16078,16 @@ class Annotation:
         Returns:
             Her review assignments and escalations that hold the field, in any state.
         """
+        # PACHA may still take back a take whose record has not arrived, and an answer given
+        # through such a take would never count (UC-01 E9). So she gives none through it.
         rows = self._own.connection.execute(
             "SELECT a.id, a.kind FROM assignment a WHERE a.holder = ? AND ("
             " EXISTS (SELECT 1 FROM batch_assignment b JOIN held_field h"
             "  ON h.review_batch = b.batch JOIN field_of_a_sequence held"
             "  ON held.id = h.field_of_a_sequence JOIN field_of_a_sequence asked"
             "  ON asked.sequence = held.sequence AND asked.field = held.field"
-            "  WHERE b.id = a.id AND h.held = 1 AND asked.id = ?)"
+            "  WHERE b.id = a.id AND h.held = 1 AND asked.id = ?"
+            "  AND json_extract(b.covered_sequences, '$.arrival') IS NOT NULL)"
             " OR EXISTS (SELECT 1 FROM escalation_escalated_fields e"
             "  WHERE e.escalation = a.id AND e.field_of_a_sequence = ?))",
             (str(member), str(field_of_a_sequence), str(field_of_a_sequence)),
@@ -18675,7 +18695,7 @@ class Annotation:
         Raises:
             FieldChangedMeanwhile: The version in force is not the one she read.
         """
-        read = self._fields_read.get((member, a_field.id))
+        read = self._fields_read.last_seen(member, a_field.id)
         if read is not None and a_field.has_changed_since(read):
             message = f"the field «{a_field.name.original}» changed after the version she read"
             raise FieldChangedMeanwhile(message)

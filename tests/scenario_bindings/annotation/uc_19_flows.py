@@ -28,7 +28,7 @@ from pacha.shared_kernel.identifiers import (
 from tests.acceptance.steps.scenario import Step
 from tests.support.annotation import PartitionWorld
 from tests.support.answers import give_facts
-from tests.support.consensus import queue_as_disagreeing
+from tests.support.consensus import land_waiting, queue_as_disagreeing
 from tests.support.review_answers import ReviewScene
 from tests.support.review_votes import seed_vote
 from tests.support.store_connection import StoreConnection
@@ -219,6 +219,7 @@ class EscalationFlowSteps:  # pylint: disable=too-many-instance-attributes  # Ea
         )
         world.media.sizes[offer.batch] = 1_000
         world.service.take_batch(expert, offer.batch)
+        land_waiting(world)
         give_facts(world, (sequence,))
         self._sequence = sequence
         self._species = self._row(sequence, species)
@@ -233,6 +234,7 @@ class EscalationFlowSteps:  # pylint: disable=too-many-instance-attributes  # Ea
         world.media.sizes[offer.batch] = 1_000
         give_facts(world, offer.sequences)
         world.service.take_batch(self._person("Henrik"), offer.batch)
+        land_waiting(world)
         rows = world.rows(
             "SELECT id FROM field_of_a_sequence WHERE sequence = ?", str(offer.sequences[0])
         )

@@ -13,6 +13,7 @@ from pacha.shared_kernel.files import database_digest
 from pacha.shared_kernel.records import Record
 from tests.support.annotation import PartitionWorld
 from tests.support.annotation_records import replayed_digest, write_and_check
+from tests.support.consensus import land_waiting
 from tests.support.record_check import FileVerdict
 from tests.support.records import signer_for_test
 from tests.support.review_answers import ReviewScene
@@ -89,11 +90,10 @@ def test_a_replay_of_the_arrived_records_rebuilds_the_same_file(tmp_path: Path) 
     with PartitionWorld.open(tmp_path / "world") as world:
         scene = ReviewScene.take(world)
         _review(scene)
-        arrived = _written(scene)
-        world.arrive(*arrived)
+        land_waiting(world)
         digest = database_digest(world.own.connection)
 
-        assert replayed_digest(tmp_path / "replay", arrived, live=world) == digest
+        assert replayed_digest(tmp_path / "replay", _written(scene), live=world) == digest
 
 
 def test_a_second_handing_of_every_record_leaves_the_same_rows(tmp_path: Path) -> None:

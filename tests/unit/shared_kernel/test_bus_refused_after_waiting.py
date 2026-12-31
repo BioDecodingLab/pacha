@@ -19,14 +19,13 @@ from pacha.shared_kernel.bus import (
     Subscriber,
     WaitingRecord,
 )
-from pacha.shared_kernel.files import ColumnValue, Module, OwnFile, TablesOutcome
+from pacha.shared_kernel.files import ColumnValue, Module, OwnFile
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey
 from tests.support.bus import (
     MEMBER,
     MEMBER_NAME,
     MEMBER_REBUILT,
-    MEMBER_STATEMENT,
     NO_STATUS,
     CutSwitch,
     History,
@@ -34,10 +33,9 @@ from tests.support.bus import (
     PowerCutError,
     StatusKeeper,
     Waiting,
-    add_member,
     arrival,
     kept,
-    ledger_tables,
+    member_file,
     member_rows,
 )
 from tests.support.records import sample_record
@@ -45,11 +43,7 @@ from tests.support.records import sample_record
 
 @pytest.fixture
 def own() -> Iterator[OwnFile]:
-    connection = sqlite3.connect(":memory:")
-    for statement in (*ledger_tables(Module.SYNCHRONISATION).statements, MEMBER_STATEMENT):
-        connection.execute(statement)
-    add_member(connection)
-    with OwnFile(connection, TablesOutcome.CREATED) as file:
+    with member_file() as file:
         yield file
 
 
