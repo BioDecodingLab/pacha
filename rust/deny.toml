@@ -1,5 +1,6 @@
 # cargo-deny checks every crate that the Rust loops depend on: known flaws, licences, banned
-# crates and sources (ADR-0011, D-1047). scripts/check.sh runs it on every pull request.
+# crates and sources (ADR-0011, D-1047). scripts/check.sh runs it on a branch that changes one of
+# the check's inputs, such as this file, and scripts/nightly.sh runs it every night (D-1114).
 
 [graph]
 # The wheel ships the Python binding, so its crates count as much as the loops' own.

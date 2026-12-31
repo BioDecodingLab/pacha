@@ -153,14 +153,6 @@
       "lapses": "2027-01-21"
     },
     {
-      "advisory": "GHSA-rwwr-mcmf-whxp",
-      "package": "plist",
-      "reason": "Only development tools require plist, through app-builder-lib, @electron/osx-sign and @electron/universal. The latest release of each accepts only plist 3, while the fix exists only from plist 5.0.1. plist 3.1.0 reads XML alone and holds no parser of binary property lists, which the advisory flags. No shipped package requires plist.",
-      "issue": 900,
-      "added": "2026-12-22",
-      "lapses": "2027-01-21"
-    },
-    {
       "advisory": "GHSA-wpwg-r92p-fjjh",
       "package": "tar",
       "reason": "Only development tools require tar, through app-builder-lib, node-gyp 12 and pacote. The latest app-builder-lib and pacote accept only tar 7, while the fixes exist only in tar 8. node-gyp 13.2.0 accepts tar 8, but the latest @electron/rebuild and the arborist release that license-checker-rseidelsohn pins keep node-gyp at 12. No shipped package requires tar.",

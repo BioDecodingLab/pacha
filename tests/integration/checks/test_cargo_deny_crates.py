@@ -1,15 +1,15 @@
-"""Tests that the check «cargo-deny» of scripts/check.sh reads each crate that keeps rules.
+"""Tests that the check «cargo-deny» and the nightly audit read each crate that keeps rules.
 
-The check «pre-commit» leaves the hook «cargo-deny» out, since the check «cargo-deny» covers it
-(D-1114). At a commit, the hook reads a crate only when the commit changes its Cargo files or its
-deny.toml. The script's own check must therefore read every crate on every run, or a new flaw or a
-yanked version among the fuzz crate's dependencies would pass every check (D-1047, D-1119).
-A failed audit of either crate must fail the check: pyo3 and proptest sit only in the lock
-file of the loops, so a flaw in one of them fails that audit alone. Each audit waits for its
-turn in the queue of scripts/lib/advisories.sh, since every check run on the node shares
-cargo-deny's advisory database. The tests run the script's function with the real queue, in a
-CARGO_HOME of their own, and a fake cargo that records its arguments and whether the queue was
-held.
+The check «pre-commit» leaves the hook «cargo-deny» out, since the check «cargo-deny» of
+scripts/check.sh covers it (D-1114). That check skips a branch that changes none of its inputs,
+which test_dependency_checks_on_change.py beside this file tests. When it runs, it must read every
+crate, and so must the step «rust-audit» of scripts/nightly.sh every night, or a new flaw or a
+yanked version among the fuzz crate's dependencies would pass every check (D-1047, D-1119). A
+failed audit of either crate must fail both: pyo3 and proptest sit only in the lock file of the
+loops, so a flaw in one of them fails that audit alone. Each audit holds a turn in the queue of
+scripts/lib/advisories.sh, since every check run on the node shares cargo-deny's advisory database.
+The tests run the functions of both scripts with the real queue, in a CARGO_HOME of their own, and
+a fake cargo that records its arguments and whether the queue was held.
 """
 
 import os
@@ -18,12 +18,14 @@ import shlex
 import shutil
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
+from tests.support.check_scripts import functions_of
+
 REPOSITORY = Path(__file__).resolve().parents[3]
-CHECK_SCRIPT = REPOSITORY / "scripts" / "check.sh"
 ADVISORIES_LIBRARY = REPOSITORY / "scripts" / "lib" / "advisories.sh"
 BASH = shutil.which("bash") or "bash"
 FLOCK = shutil.which("flock")
@@ -50,25 +52,71 @@ pytestmark = [
 ]
 
 
-def _check_cargo_deny(script: str) -> str:
-    """Give the queue, the manifest variables and the function check_cargo_deny of a script.
+@dataclass(frozen=True)
+class Audit:
+    """A function of one of the two scripts that runs cargo-deny on both crates.
 
-    The variables name a Cargo.toml at the first column, and the function opens with
-    `check_cargo_deny() {` and closes with `}`, both at the first column.
+    Attributes:
+        script: The script's path from the root of the repository.
+        start: The line by which the script starts the audit.
+        functions: The functions that the audit needs, itself last.
+        audited_after_a_finding_in_the_loops: The manifests that the audit reads when the loops'
+            own audit fails.
     """
-    variables = re.findall(r"^[A-Z_]+=\S+/Cargo\.toml$", script, re.MULTILINE)
-    function = re.search(r"^check_cargo_deny\(\) \{\n.*?^\}$", script, re.MULTILINE | re.DOTALL)
-    assert function, "scripts/check.sh defines no function check_cargo_deny"
-    queue = f". {shlex.quote(str(ADVISORIES_LIBRARY))}"
-    return "\n".join([queue, *variables, function[0], "check_cargo_deny"])
+
+    script: str
+    start: str
+    functions: tuple[str, ...]
+    audited_after_a_finding_in_the_loops: tuple[str, ...]
 
 
-def _run_check_cargo_deny(
-    folder: Path, failing_manifest: str | None
+CHECK = Audit(
+    script="scripts/check.sh",
+    start="start cargo-deny check_cargo_deny",
+    functions=("check_cargo_deny",),
+    audited_after_a_finding_in_the_loops=(LOOPS,),
+)
+# One night names the faults of both crates, since the next run of this step is a day away.
+NIGHT = Audit(
+    script="scripts/nightly.sh",
+    start="step rust-audit rust_audit",
+    functions=("deny_both_crates", "rust_audit"),
+    audited_after_a_finding_in_the_loops=(LOOPS, FUZZ),
+)
+EACH_AUDIT = pytest.mark.parametrize(
+    "audit", [pytest.param(CHECK, id="check"), pytest.param(NIGHT, id="night")]
+)
+
+
+def _program(audit: Audit) -> str:
+    """Give a bash program that runs an audit as its script defines it, on a branch that needs it.
+
+    The program sources the queue and takes from the script the variables that name a Cargo.toml
+    at the first column, then the audit's functions. Its own skip_when_unchanged says that the
+    branch changes an input, so the check runs in full.
+    """
+    script = (REPOSITORY / audit.script).read_text(encoding="utf-8")
+    defined = functions_of(script)
+    return "\n".join(
+        [
+            "set -uo pipefail",
+            f". {shlex.quote(str(ADVISORIES_LIBRARY))}",
+            *re.findall(r"^[A-Z_]+=\S+/Cargo\.toml$", script, re.MULTILINE),
+            "RUST_DEPENDENCY_INPUTS=(rust/Cargo.lock)",
+            "skip_when_unchanged() { return 1; }",
+            *(f"{name}() {{\n{defined[name]}}}" for name in audit.functions),
+            audit.functions[-1],
+        ]
+    )
+
+
+def _run_audit(
+    audit: Audit, folder: Path, failing_manifest: str | None
 ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
-    """Run check_cargo_deny with the fake cargo, and give its result and cargo's calls.
+    """Run an audit with the fake cargo, and give its result and cargo's calls.
 
     Args:
+        audit: The audit to run.
         folder: The test's own folder, which holds the fake cargo, its log of calls and
             CARGO_HOME.
         failing_manifest: The manifest on which the fake cargo fails, or None for a run
@@ -96,7 +144,7 @@ def _run_check_cargo_deny(
         environment["CARGO_FAILS"] = failing_manifest
 
     result = subprocess.run(  # noqa: S603 -- the test runs bash over the repository's own script.
-        [BASH, "-c", _check_cargo_deny(CHECK_SCRIPT.read_text(encoding="utf-8"))],
+        [BASH, "-c", _program(audit)],
         cwd=REPOSITORY,
         env=environment,
         capture_output=True,
@@ -106,32 +154,38 @@ def _run_check_cargo_deny(
     return result, calls.read_text(encoding="utf-8").splitlines()
 
 
-def test_the_check_runs_cargo_deny_on_each_crate_that_keeps_rules(tmp_path: Path) -> None:
-    script = CHECK_SCRIPT.read_text(encoding="utf-8")
+@EACH_AUDIT
+def test_the_audit_runs_the_whole_of_cargo_deny_on_each_crate_that_keeps_rules(
+    tmp_path: Path, audit: Audit
+) -> None:
+    lines = (REPOSITORY / audit.script).read_text(encoding="utf-8").splitlines()
     crates = sorted(
         rules.parent.relative_to(REPOSITORY).joinpath("Cargo.toml").as_posix()
         for rules in [*REPOSITORY.glob("rust/deny.toml"), *REPOSITORY.glob("rust/*/deny.toml")]
     )
 
-    result, calls = _run_check_cargo_deny(tmp_path, failing_manifest=None)
+    result, calls = _run_audit(audit, tmp_path, failing_manifest=None)
 
     assert result.returncode == 0, result.stderr
-    assert re.search(r"^start cargo-deny check_cargo_deny$", script, re.MULTILINE)
+    assert audit.start in lines
     assert crates == [LOOPS, FUZZ]
     assert calls == [f"deny --manifest-path {crate} check queue=held" for crate in crates]
 
 
-@pytest.mark.parametrize(
-    ("failing_manifest", "audited"),
-    [
-        pytest.param(LOOPS, [LOOPS], id="loops-crate-fails"),
-        pytest.param(FUZZ, [LOOPS, FUZZ], id="fuzz-crate-fails"),
-    ],
-)
-def test_the_check_fails_when_the_audit_of_either_crate_fails(
-    tmp_path: Path, failing_manifest: str, audited: list[str]
-) -> None:
-    result, calls = _run_check_cargo_deny(tmp_path, failing_manifest)
+@EACH_AUDIT
+def test_a_finding_in_the_loops_fails_the_audit(tmp_path: Path, audit: Audit) -> None:
+    result, calls = _run_audit(audit, tmp_path, failing_manifest=LOOPS)
 
     assert result.returncode == 1, result.stderr
-    assert calls == [f"deny --manifest-path {crate} check queue=held" for crate in audited]
+    assert calls == [
+        f"deny --manifest-path {crate} check queue=held"
+        for crate in audit.audited_after_a_finding_in_the_loops
+    ]
+
+
+@EACH_AUDIT
+def test_a_finding_in_the_fuzz_crate_fails_the_audit(tmp_path: Path, audit: Audit) -> None:
+    result, calls = _run_audit(audit, tmp_path, failing_manifest=FUZZ)
+
+    assert result.returncode == 1, result.stderr
+    assert calls == [f"deny --manifest-path {crate} check queue=held" for crate in (LOOPS, FUZZ)]

@@ -249,6 +249,18 @@ def test_the_nightly_audit_judges_the_python_packages_as_the_check_does() -> Non
     assert "run pip-audit" not in nightly
 
 
+def test_the_nightly_run_audits_what_the_checks_of_dependencies_skip_on_a_branch() -> None:
+    # A flaw that is published after a branch left main shows only here (D-1114). Both scripts
+    # call the one function commitlint_audit, so the night audits commitlint's packages as the
+    # check commitlint-packages does. test_cargo_deny_crates.py runs the step rust-audit, and the
+    # test above holds pip-audit.
+    lines = NIGHTLY_SCRIPT.read_text(encoding="utf-8").splitlines()
+
+    assert "step rust-audit rust_audit" in lines
+    assert 'step npm-audit window_audit "$OUT"' in lines
+    assert "step commitlint-audit commitlint_audit" in lines
+
+
 def test_the_installer_keeps_mutmut_in_the_project_environment() -> None:
     # A sync of the project's own environment without --inexact would remove the nightly group,
     # mutmut included, from under the mutation step that runs beside the installer. A sync that
