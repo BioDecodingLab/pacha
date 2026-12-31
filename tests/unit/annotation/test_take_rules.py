@@ -16,6 +16,7 @@ from pacha.annotation.domain import (
     ROOM_FLOOR_BYTES,
     Batch,
     BatchAssignment,
+    DiskReading,
     OpenField,
     may_answer,
     room_check,
@@ -61,6 +62,11 @@ def _open(
     return OpenField(_SEQUENCE, _FIELD, readers, answered_by)
 
 
+def _disk(free: int) -> DiskReading:
+    # The room rules read only the free bytes; the name and size pass through to the result.
+    return DiskReading(name="/", size=10**13, free=free)
+
+
 @pytest.mark.parametrize(
     ("free", "media", "fits"),
     [
@@ -79,7 +85,7 @@ def _open(
 def test_the_room_check_counts_only_what_lies_above_the_two_gigabyte_floor(
     *, free: int, media: int, fits: bool
 ) -> None:
-    checked = room_check(media, free)
+    checked = room_check(media, _disk(free))
 
     assert (checked.media_size <= checked.free_above_floor) is fits
     assert checked.media_size == media
@@ -92,10 +98,11 @@ def test_the_room_check_counts_only_what_lies_above_the_two_gigabyte_floor(
 def test_the_room_above_the_floor_is_the_free_space_less_the_floor_and_never_negative(
     media: int, free: int
 ) -> None:
-    checked = room_check(media, free)
+    checked = room_check(media, _disk(free))
 
     assert checked.free_above_floor == max(0, free - ROOM_FLOOR_BYTES)
     assert checked.free_above_floor >= 0
+    assert (checked.disk_name, checked.disk_size, checked.free_room) == ("/", 10**13, free)
 
 
 @pytest.mark.parametrize(

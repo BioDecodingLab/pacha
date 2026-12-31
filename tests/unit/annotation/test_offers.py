@@ -3,6 +3,7 @@
 import datetime as dt
 import uuid
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -13,8 +14,10 @@ from pacha.annotation.offers import (
     Recommendation,
     SequenceTimes,
     TimedSequence,
+    duration_terms,
     expected_duration,
     held_here,
+    in_recommendation_order,
     is_batch_with_proposals,
     is_night_batch,
     matches,
@@ -23,6 +26,7 @@ from pacha.annotation.offers import (
     recommend,
     sort_alphabetically,
 )
+from pacha.shared_kernel.dtos import DurationTerm
 from pacha.shared_kernel.enumerations import BatchFilter, RecommendationCriterion
 from pacha.shared_kernel.identifiers import BatchCode, BatchId, PersonId
 
@@ -78,9 +82,66 @@ def test_an_even_count_takes_the_midpoint_rounded_to_the_microsecond() -> None:
 
 def test_the_expected_duration_multiplies_each_kind_by_its_median() -> None:
     times = OfferTimes(mine=SequenceTimes(_seconds(*([44.0] * 31)), _seconds(*([50.0] * 31))))
-    assert expected_duration(88, 0, times) == dt.timedelta(seconds=3872)
-    assert expected_duration(0, 24, times) == dt.timedelta(minutes=20)
-    assert expected_duration(1, 1, times) == dt.timedelta(seconds=94)
+    assert expected_duration(duration_terms(88, 0, times)) == dt.timedelta(seconds=3872)
+    assert expected_duration(duration_terms(0, 24, times)) == dt.timedelta(minutes=20)
+    assert expected_duration(duration_terms(1, 1, times)) == dt.timedelta(seconds=94)
+
+
+def test_the_terms_hold_her_sequences_and_median_apart_for_each_kind() -> None:
+    times = OfferTimes(mine=SequenceTimes(with_proposals=_seconds(*([44.0] * 30))))
+
+    terms = duration_terms(88, 0, times)
+
+    assert terms.with_proposals == DurationTerm(
+        sequences=88, median_time=dt.timedelta(seconds=44), own_median=True
+    )
+    assert terms.without_proposals == DurationTerm(sequences=0, median_time=None, own_median=False)
+    assert expected_duration(terms) == dt.timedelta(hours=1, minutes=4, seconds=32)
+
+
+@pytest.mark.parametrize(("answered", "median", "hers"), [(29, 90, False), (30, 44, True)])
+def test_a_term_takes_her_median_from_her_thirtieth_sequence_of_the_kind(
+    answered: int, median: int, *, hers: bool
+) -> None:
+    mine = SequenceTimes(without_proposals=_seconds(*([44.0] * answered)))
+    everyone = SequenceTimes(without_proposals=_seconds(*([90.0] * 100)))
+
+    term = duration_terms(0, 5, OfferTimes(mine=mine, organisation=everyone)).without_proposals
+
+    assert term == DurationTerm(
+        sequences=5, median_time=dt.timedelta(seconds=median), own_median=hers
+    )
+
+
+def test_a_kind_that_nobody_timed_has_no_median_and_adds_no_time() -> None:
+    terms = duration_terms(3, 4, OfferTimes())
+
+    assert (terms.with_proposals.median_time, terms.without_proposals.median_time) == (None, None)
+    assert expected_duration(terms) == dt.timedelta(0)
+
+
+def test_the_offer_orders_a_ranked_batch_first_then_rank_one_before_rank_two() -> None:
+    unranked, second, first = (
+        _candidate("A", minutes=1),
+        _candidate("B", priority=2, minutes=1),
+        _candidate("C", priority=1, minutes=60),
+    )
+
+    ordered = in_recommendation_order([unranked, second, first], KindScores())
+
+    assert ordered == [first, second, unranked]
+
+
+def test_within_one_rank_the_best_kind_comes_first_then_the_shorter_time_then_the_code() -> None:
+    scores = KindScores(day=0.7, night=0.9, day_count=30, night_count=30)
+    short_day = _candidate("D", minutes=1)
+    night_later = _candidate("C", night=True, minutes=9)
+    night_first = _candidate("A", night=True, minutes=5)
+    night_tie = _candidate("B", night=True, minutes=5)
+
+    ordered = in_recommendation_order([short_day, night_later, night_tie, night_first], scores)
+
+    assert ordered == [night_first, night_tie, night_later, short_day]
 
 
 def test_her_times_are_hers_and_the_organisations_hold_everyones() -> None:
@@ -172,6 +233,7 @@ def test_the_pick_never_loses_an_earlier_criterion_and_ignores_the_order_given(
     picked = recommend(batches, scores)
     assert picked is not None
     assert recommend([*reversed(batches)], scores) == picked
+    assert picked.batch == in_recommendation_order(batches, scores)[0].batch
     chosen = next(c for c in batches if c.batch == picked.batch)
     priorities = [c.priority for c in batches if c.priority is not None]
     top = min(priorities) if priorities else None

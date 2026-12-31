@@ -3,8 +3,9 @@
 Each adapter serves one port of ports.py, and a test plugs a fake in behind the same port (C12 of
 D-1066). The following adapters exist:
 
-- ``LocalStoreDisk`` reads the free bytes of the disk for ``LocalStore``: a take compares the size
-  of a batch's media with the room above the 2 GB that PACHA keeps free (UC-01 E5, D-593).
+- ``LocalStoreDisk`` reads the name, size and free bytes of the disk for ``LocalStore``: a take
+  compares the size of a batch's media with the room above the 2 GB that PACHA keeps free
+  (UC-01 E5, D-593).
 - ``MessageTexts`` drops a message's text from Annotation's own file for ``LocalStore``, and
   ``AnnotationLocalStore`` joins the two methods of the port (UC-45 V7.3, D-957).
 - ``ErasedTextNotes`` serves ``BackupPort``: the erasure's own row is the note that each backup
@@ -20,16 +21,17 @@ D-1066). The following adapters exist:
 """
 
 import datetime as dt
+import os
 import shutil
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Final, Self
 from uuid import UUID
 
 from pacha.annotation.consensus.experts import ExpertsOnHand
 from pacha.annotation.consulting import MediumDescription, SequenceDescription
-from pacha.annotation.domain import MediumFacts, SequenceFacts
+from pacha.annotation.domain import DiskReading, MediumFacts, SequenceFacts
 from pacha.annotation.ports import BackupPort, LocalStore
 from pacha.annotation.prioritising import released_sequences
 from pacha.shared_kernel.dtos import (
@@ -83,10 +85,11 @@ _ANSWERED_BY: Final = (
 
 
 class LocalStoreDisk:
-    """Reads the free room of the disk that holds this computer's local store of media.
+    """Reads the disk that holds this computer's local store of media.
 
-    It serves ``LocalStore.free_bytes``. The port's other method drops a message's text, which
-    ``MessageTexts`` serves, and ``AnnotationLocalStore`` joins the two.
+    It serves ``LocalStore.free_bytes`` and ``LocalStore.read_disk``. The port's other method
+    drops a message's text, which ``MessageTexts`` serves, and ``AnnotationLocalStore`` joins
+    the two.
     """
 
     def __init__(self, folder: Path) -> None:
@@ -100,7 +103,7 @@ class LocalStoreDisk:
     def free_bytes(self) -> int:
         """Give the free bytes of the disk that holds the folder.
 
-        Steps that call it: get_room_check 4, through take_batch 6.
+        Steps that call it: list_room_warnings and the refusal of answers without room.
 
         Returns:
             The bytes that this computer's user may still write on that disk, as the system
@@ -110,6 +113,42 @@ class LocalStoreDisk:
             OSError: When the folder no longer exists or cannot be read.
         """
         return shutil.disk_usage(self._folder).free
+
+    def read_disk(self) -> DiskReading:
+        """Give the name, size and free bytes of the disk that holds the folder.
+
+        Steps that call it: get_room_check 4, through take_batch 6.
+
+        Returns:
+            What the system reports of that disk, from one call for the size and the free bytes.
+
+        Raises:
+            OSError: When the folder no longer exists or cannot be read.
+        """
+        usage = shutil.disk_usage(self._folder)
+        folder = self._folder.resolve()
+        return DiskReading(
+            name=disk_name_of(folder, os.path.ismount), size=usage.total, free=usage.free
+        )
+
+
+def disk_name_of(folder: PurePath, is_mount: Callable[[PurePath], bool]) -> str:
+    """Name the disk of a folder the way the person's system names it.
+
+    Windows names a disk by its drive, such as «C:». macOS and Linux name it by the folder where
+    it is mounted, such as «/». The name is therefore the folder itself or the nearest folder
+    above it that is a mount point.
+
+    Args:
+        folder: The folder, as the system resolves it.
+        is_mount: Tells whether a folder is a mount point.
+
+    Returns:
+        The drive on Windows, else the nearest mount point.
+    """
+    if folder.drive:
+        return folder.drive
+    return str(next((p for p in (folder, *folder.parents) if is_mount(p)), folder.anchor))
 
 
 class MessageTexts:
@@ -160,6 +199,14 @@ class AnnotationLocalStore:
             The bytes that this computer's user may still write there.
         """
         return self.disk.free_bytes()
+
+    def read_disk(self) -> DiskReading:
+        """Give the name, size and free bytes of the local store's disk.
+
+        Returns:
+            What the system reports of that disk.
+        """
+        return self.disk.read_disk()
 
     def drop_text(self, message: MessageId) -> None:
         """Drop the text of a message from this computer's store.

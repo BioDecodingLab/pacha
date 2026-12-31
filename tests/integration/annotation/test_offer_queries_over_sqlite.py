@@ -178,9 +178,10 @@ def test_the_answers_that_arrive_give_her_the_scores_that_pick_the_day_batch(
         # Act.
         shown = world.service.list_offered_batches(ada, BatchFilter.ALL)
         final = world.rows("SELECT count(*) FROM field_of_a_sequence WHERE state = 'Final'")
-    # Assert: the day batch wins by the kind she answers best, against the shorter night batch.
+    # Assert: the day batch wins by the kind she answers best and comes first in the list,
+    # although the night batch takes her less time.
     assert final == [(2 * _PER_KIND,)]
-    assert {o.batch: o.recommended_by for o in shown} == {
-        day.batch: RecommendationCriterion.BEST_KIND,
-        batch.offer.batch: None,
-    }
+    assert [(o.batch, o.recommended_by) for o in shown] == [
+        (day.batch, RecommendationCriterion.BEST_KIND),
+        (batch.offer.batch, None),
+    ]

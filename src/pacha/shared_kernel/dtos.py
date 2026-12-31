@@ -1816,6 +1816,29 @@ class BatchNeed(FrozenModel):
     more_people_allowed: int
 
 
+class DurationTerm(FrozenModel):
+    """Holds one product of a batch's time estimate, for one kind of sequence (UC-01 main.2).
+
+    The sequences left times the median time are the kind's part of the expected duration
+    (D-414).
+    """
+
+    sequences: int
+    # Empty only while nobody in the organisation has timed a sequence of the kind, so no figure
+    # exists to multiply (D-414).
+    median_time: dt.timedelta | None
+    # Tells the screen to write «tu mediana», since the organisation's median stands in until she
+    # has timed 30 sequences of the kind (UC-01 main.2, D-414).
+    own_median: bool
+
+
+class DurationTerms(FrozenModel):
+    """Holds the two products of a batch's time estimate, one for each kind of sequence."""
+
+    with_proposals: DurationTerm
+    without_proposals: DurationTerm
+
+
 class BatchOffer(FrozenModel):
     """Holds one batch offer, an item of what list_offered_batches returns."""
 
@@ -1835,6 +1858,10 @@ class BatchOffer(FrozenModel):
     difficulty: float
     expected_duration: dt.timedelta
     recommended_by: RecommendationCriterion | None
+    # An annotator may not call list_observation_fields, so the offer carries the names of the
+    # fields that the batch asks her, in the order of the annotation screen (A92, D-955).
+    asked_fields: tuple[str, ...]
+    duration_terms: DurationTerms
 
 
 class BatchOption(FrozenModel):
@@ -7140,11 +7167,15 @@ class RolePermissions(FrozenModel):
 class RoomCheck(FrozenModel):
     """Holds the room check that get_room_check returns.
 
-    The sizes are in bytes.
+    The sizes are in bytes. The last three describe the disk that holds the local store, so that
+    the take screen can name it (D-593).
     """
 
     media_size: int
     free_above_floor: int
+    disk_name: str
+    disk_size: int
+    free_room: int
 
 
 class RoomForRun(FrozenModel):

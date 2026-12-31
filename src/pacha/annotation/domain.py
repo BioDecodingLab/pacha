@@ -629,22 +629,59 @@ _MAY_ANSWER: Final[Mapping[FieldReaders, frozenset[Role] | None]] = MappingProxy
 )
 
 
-def room_check(media_size: int, free_bytes: int) -> RoomCheck:
-    """Compare the size of a batch's media with the room free above the 2 GB floor (D-593).
+@dataclass(frozen=True, slots=True)
+class DiskReading:
+    """What the system reports of the disk that holds the local store, at one moment.
 
-    A computer below the floor has no room at all, whatever the batch needs, so the room never
-    goes below zero (UC-01 E5.1).
+    One reading gives the three figures together, so that the free room that the screen shows and
+    the room above the floor never differ.
+
+    Attributes:
+        name: The drive on Windows, such as «C:», or the mount point on macOS and Linux, such
+            as «/».
+        size: The total bytes of the disk.
+        free: The bytes that this computer's user may still write there.
+    """
+
+    name: str
+    size: int
+    free: int
+
+
+def room_above_floor(free_bytes: int) -> int:
+    """Give the room that is free above the 2 GB floor of the local store (D-593).
+
+    A computer below the floor has no room at all, so the room never goes below zero
+    (UC-01 E5.1).
+
+    Args:
+        free_bytes: The free space of the local store, in bytes.
+
+    Returns:
+        The bytes above the floor.
+    """
+    return max(0, free_bytes - ROOM_FLOOR_BYTES)
+
+
+def room_check(media_size: int, disk: DiskReading) -> RoomCheck:
+    """Compare the size of a batch's media with the room free above the 2 GB floor (D-593).
 
     Example: media of 1.8 GB on a disk with 3.0 GB free leave 1.0 GB of room, 0.8 GB short.
 
     Args:
         media_size: The total size of the batch's media, in bytes.
-        free_bytes: The free space of the local store, in bytes.
+        disk: What the system reports of the local store's disk.
 
     Returns:
-        The media size and the room above the floor.
+        The media size, the room above the floor and the disk's name, size and free space.
     """
-    return RoomCheck(media_size=media_size, free_above_floor=max(0, free_bytes - ROOM_FLOOR_BYTES))
+    return RoomCheck(
+        media_size=media_size,
+        free_above_floor=room_above_floor(disk.free),
+        disk_name=disk.name,
+        disk_size=disk.size,
+        free_room=disk.free,
+    )
 
 
 def _names(proposal: "Proposal", text: str) -> bool:

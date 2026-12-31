@@ -19,7 +19,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from pacha.annotation import adapters
-from pacha.annotation.domain import ROOM_FLOOR_BYTES
+from pacha.annotation.domain import ROOM_FLOOR_BYTES, DiskReading
 from pacha.local_api.app import create_app
 from pacha.local_api.changes import ChangeFeed
 from pacha.local_api.core import Core, CoreThread, KernelPorts
@@ -95,6 +95,10 @@ class _FixedDisk:
     def free_bytes(self) -> int:
         """Give the free room that the test set."""
         return self.free
+
+    def read_disk(self) -> DiskReading:
+        """Give a disk of 500 GB with the free room that the test set."""
+        return DiskReading(name="/", size=500 * 1024**3, free=self.free)
 
 
 @pytest.fixture
