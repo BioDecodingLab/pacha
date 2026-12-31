@@ -50,7 +50,14 @@ from tests.support.exchange_world import (
     World,
     world_in,
 )
-from tests.support.founding import DETAILS, PLACE, FakeActivity, FakeOpenAssignments, access
+from tests.support.founding import (
+    DETAILS,
+    PLACE,
+    FakeActivity,
+    FakeLateWork,
+    FakeOpenAssignments,
+    access,
+)
 from tests.support.media_upload import FakeMediaFiles, StoreHashes, note_cards
 from tests.support.moved_answers import FieldRows
 from tests.support.secret_stores import FakeComputerKeyStore
@@ -198,6 +205,7 @@ def founded_uploader[S: FakeCloudStore](  # noqa: PLR0913  # pylint: disable=too
                 exchange=FoundedExchange(parts),
                 activity=FakeActivity(),
                 waiting=ThisComputersWaiting(own, outbox, folders),
+                annotation=FakeLateWork(),
                 people_read=SeenVersions.following(bus),
             ),
         )

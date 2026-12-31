@@ -24,6 +24,7 @@ from pacha.shared_kernel.bus import Arrival
 from pacha.shared_kernel.enumerations import (
     FieldReaders,
     FolderKind,
+    LateActsChoice,
     PersonStatus,
     RefusedActReason,
     Role,
@@ -198,6 +199,8 @@ _STEPS: Final = {
 
 # The step that ends the last role that Olga gave Iker, so it names no record of its own.
 _ROLE_REMOVAL: Final = "olga removes iker's last role"
+# The step by which Olga counts every act of Iker so far, whether or not one is late (CE-7).
+_LATE_COUNT: Final = "olga counts iker's late acts"
 # The steps that each replace the last version of one field, by their author and new readers.
 _FIELD_CHANGES: Final = {
     "olga restricts the field": (_OLGA, FieldReaders.COORDINATORS_ONLY),
@@ -205,6 +208,14 @@ _FIELD_CHANGES: Final = {
     "iker renames the restricted field": (_IKER, FieldReaders.COORDINATORS_ONLY),
     "iker opens the field": (_IKER, FieldReaders.EVERY_MEMBER),
 }
+
+
+def _count_of(*acts: RecordId) -> Record:
+    body = records.LateActsDecisionBody(
+        records=acts, choice=LateActsChoice.COUNT, folder=FolderKind.SHARED_FOLDER
+    )
+    kind = records.LATE_ACTS_DECISION
+    return _record(kind, _OLGA, _OLGA_KEY.key, body.model_dump(mode="json"))
 
 
 def _made(history: list[tuple[str, int]]) -> list[tuple[Record, int]]:
@@ -216,6 +227,9 @@ def _made(history: list[tuple[str, int]]) -> list[tuple[Record, int]]:
             changed = _field_version(*_FIELD_CHANGES[step], version)
             version = changed.identifier
             made.append((changed, minute))
+        elif step == _LATE_COUNT:
+            named = [record.identifier for record, _ in made if record.author == _IKER]
+            made += [(_count_of(*named), minute)] if named else []
         elif step != _ROLE_REMOVAL:
             record = _STEPS[step]()
             made.append((record, minute))
@@ -229,7 +243,7 @@ def _made(history: list[tuple[str, int]]) -> list[tuple[Record, int]]:
 # Steps with the minute at which each one's file arrives, in any order of arrival.
 _HISTORIES: Final = st.lists(
     st.tuples(
-        st.sampled_from([*sorted(_STEPS), *sorted(_FIELD_CHANGES), _ROLE_REMOVAL]),
+        st.sampled_from([*sorted(_STEPS), *sorted(_FIELD_CHANGES), _ROLE_REMOVAL, _LATE_COUNT]),
         st.integers(1, 6),
     ),
     max_size=12,
@@ -989,6 +1003,140 @@ def test_a_blanking_of_records_counts_only_from_a_coordinator(role: Role) -> Non
     assert reasons[-1] == (None if role is Role.COORDINATOR else refused)
 
 
+@pytest.mark.parametrize("role", sorted(Role))
+def test_a_decision_on_late_acts_counts_only_from_a_coordinator(role: Role) -> None:
+    decision = _count_of(RecordId(uuid.uuid4()))
+
+    reasons = _reasons(_act_by_iker(role, records.LATE_ACTS_DECISION, decision.body))
+
+    assert reasons[-1] == (None if role is Role.COORDINATOR else _NO_ROLE)
+
+
+def test_a_decision_that_pacha_cannot_read_stops_no_later_act() -> None:
+    decision = _count_of(RecordId(uuid.uuid4()))
+    unreadable = decision.model_copy(update={"body": {**decision.body, "choice": "Perhaps"}})
+    acts = [(unreadable, 1), (_STEPS["iker signs up"](), 2)]
+
+    refused, signed_up = _judged([], _arrivals([*_founded(), *acts]))[-2:]
+
+    assert isinstance(refused, ActRefusal)
+    assert (refused.reason, refused.coordinator_may_count) == (RefusedActReason.UNREADABLE, False)
+    assert signed_up is None
+
+
+def _nadias_answers(
+    ending: Record,
+    coordinator: Record,
+    *,
+    decided_first: bool,
+    choice: LateActsChoice = LateActsChoice.COUNT,
+) -> list[bool]:
+    """Tell whether Nadia's answer of minute 5 counts, and her answer of minute 7.
+
+    Iker stops being a coordinator, or loses his key, with ``ending``. His grant to Nadia arrives
+    later, at minute 4 or 6, and Olga's decision on it at the other of the two minutes.
+    """
+    grant = _grant(_IKER, _IKER_KEY.key, _NADIA, Role.EXPERT)
+    grant_at, decision_at = (6, 4) if decided_first else (4, 6)
+    decision = _count_of(grant.identifier)
+    decision = decision.model_copy(update={"body": {**decision.body, "choice": choice.value}})
+    before, after = (_record("Answer", _NADIA, _NADIA_KEY.key, {"n": n}) for n in (1, 2))
+    acts = [
+        (_STEPS["iker signs up"](), 1),
+        (_nadia_signs_up(), 1),
+        (coordinator, 2),
+        (ending, 3),
+        (grant, grant_at),
+        (before, 5),
+        (decision, decision_at),
+        (after, 7),
+    ]
+    arrivals = _arrivals([*_founded(), *acts])
+    named = [act.arrival.record.identifier for act in arrivals]
+    reasons = dict(zip(named, _reasons(arrivals), strict=True))
+    return [reasons[answer.identifier] is None for answer in (before, after)]
+
+
+@pytest.mark.parametrize("decided_first", [True, False])
+def test_a_late_grant_that_a_coordinator_counts_admits_the_person_from_then_on(
+    *, decided_first: bool
+) -> None:
+    coordinator = _grant_to_iker(Role.COORDINATOR)
+
+    counts = _nadias_answers(_removal(coordinator), coordinator, decided_first=decided_first)
+
+    assert counts == [False, True]
+
+
+def test_a_second_decision_brings_back_no_grant_that_a_coordinator_removed() -> None:
+    # Olga counts Iker's late grant to Nadia, removes it, and a second decision names it again.
+    coordinator = _grant_to_iker(Role.COORDINATOR)
+    grant = _grant(_IKER, _IKER_KEY.key, _NADIA, Role.EXPERT)
+    acts = [
+        (_STEPS["iker signs up"](), 1),
+        (_nadia_signs_up(), 1),
+        (coordinator, 1),
+        (_removal(coordinator), 2),
+        (grant, 3),
+        (_count_of(grant.identifier), 4),
+        (_record("Answer", _NADIA, _NADIA_KEY.key, {"n": 1}), 5),
+        (_removal(grant), 6),
+        (_count_of(grant.identifier), 7),
+        (_record("Answer", _NADIA, _NADIA_KEY.key, {"n": 2}), 8),
+    ]
+
+    reasons = _reasons(_arrivals([*_founded(), *acts]))
+
+    assert (reasons[-4], reasons[-1] is None) == (None, False)
+
+
+def test_a_late_removal_that_a_coordinator_counts_ends_the_role_from_then_on() -> None:
+    # Nadia's role starts at minute 4, between Iker's late removal of it and Olga's decision. The
+    # removal therefore ends a role that Nadia held, and her answer is a late act. A removal that
+    # held from minute 3 would leave her without any role before.
+    coordinator = _grant_to_iker(Role.COORDINATOR)
+    grant = _grant(_OLGA, _OLGA_KEY.key, _NADIA, Role.EXPERT, START + dt.timedelta(minutes=4))
+    removal = _record(records.ROLE_GRANT, _IKER, _IKER_KEY.key, _removal(grant).body)
+    removal = removal.model_copy(update={"superseded_record": grant.identifier})
+    acts = [
+        (_STEPS["iker signs up"](), 1),
+        (_nadia_signs_up(), 1),
+        (coordinator, 1),
+        (grant, 1),
+        (_removal(coordinator), 2),
+        (removal, 3),
+        (_count_of(removal.identifier), 5),
+        (_record("Answer", _NADIA, _NADIA_KEY.key, {"n": 1}), 7),
+    ]
+
+    refusal = _judged([], _arrivals([*_founded(), *acts]))[-1]
+
+    assert isinstance(refusal, ActRefusal)
+    assert refusal.coordinator_may_count
+
+
+@pytest.mark.parametrize("decided_first", [True, False])
+def test_no_decision_counts_the_grant_of_a_revoked_key(*, decided_first: bool) -> None:
+    revocation = _STEPS["olga revokes iker's key"]()
+
+    counts = _nadias_answers(
+        revocation, _grant_to_iker(Role.COORDINATOR), decided_first=decided_first
+    )
+
+    # UC-10 E18: a stolen key lets nobody in, whatever a coordinator counts.
+    assert counts == [False, False]
+
+
+def test_a_late_grant_that_a_coordinator_leaves_admits_nobody() -> None:
+    coordinator = _grant_to_iker(Role.COORDINATOR)
+
+    counts = _nadias_answers(
+        _removal(coordinator), coordinator, decided_first=False, choice=LateActsChoice.LEAVE
+    )
+
+    assert counts == [False, False]
+
+
 def test_an_answer_copy_without_its_body_is_no_false_copy() -> None:
     # A blanking takes the body, and the record keeps its place in the history (D-953).
     assert _reasons(_act_by_iker(Role.COORDINATOR, "AnswerCopy", {}))[-1] is None
@@ -1025,6 +1173,18 @@ def test_a_commitment_counts_only_when_a_coordinator_wrote_it(role: Role) -> Non
     assert reasons[-1] == (None if role is Role.COORDINATOR else _NO_ROLE)
 
 
+# Iker, a coordinator for two minutes, renames the field too late. Olga counts his version before
+# the pass starts, so his next version replaces one that counts.
+@example(
+    history=[
+        ("iker signs up", 1),
+        ("olga makes iker an expert for two minutes", 1),
+        ("iker renames the restricted field", 3),
+        ("olga counts iker's late acts", 4),
+        ("olga lifts the restriction", 5),
+    ],
+    split=5,
+)
 # Iker's change of the name counts only while the check remembers the readers that Olga left.
 @example(
     history=[
@@ -1066,7 +1226,7 @@ def test_judging_from_a_later_arrival_gives_the_verdicts_of_one_pass_over_the_wh
         _with_verdict(act, judgement)
         for act, judgement in zip(arrivals[:cut], whole[:cut], strict=True)
         if act.arrival.record.type == OBSERVATION_FIELD
-        or (judgement is None and act.arrival.record.type in MembershipCheck().types)
+        or (_may_count(judgement) and act.arrival.record.type in MembershipCheck().types)
     ]
 
     later = _judged(earlier, arrivals[cut:])
@@ -1091,7 +1251,15 @@ def _start_of_pass(arrivals: list[ArrivedAct], since: dt.datetime) -> int:
 def _with_verdict(act: ArrivedAct, judgement: Judgement) -> ArrivedAct:
     verdict = Verdict.COUNTS if judgement is None else Verdict.NOT_COUNTED
     record = act.arrival.record.model_copy(update={"verdict": verdict})
-    return replace(act, arrival=replace(act.arrival, record=record))
+    late = judgement is not None and _may_count(judgement)
+    return replace(act, arrival=replace(act.arrival, record=record), coordinator_may_count=late)
+
+
+def _may_count(judgement: Judgement) -> bool:
+    """Tell whether an act counts, or would once a coordinator counts it."""
+    return judgement is None or (
+        isinstance(judgement, ActRefusal) and judgement.coordinator_may_count
+    )
 
 
 # Iker's change of the name waits at minute 2 for the restriction, which arrives at minute 3.

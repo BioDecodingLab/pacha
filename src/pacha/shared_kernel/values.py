@@ -685,6 +685,9 @@ class UncountedAnswer(FrozenModel):
     Attributes:
         answer: The record of the answer.
         author: The person who gave it.
+        sequence: The sequence that it answers.
+        field: The observation field that it answers, or None while the record that makes the field
+            of that sequence has not arrived.
         batch: The code of the batch in which she gave it, or None for an answer without one.
         reason: Why Annotation does not count it, or None when the arrival check refused its
             record, since the verdict carries no reason (D-370).
@@ -696,6 +699,8 @@ class UncountedAnswer(FrozenModel):
 
     answer: RecordId
     author: PersonId
+    sequence: SequenceId
+    field: ObservationFieldId | None
     batch: BatchCode | None
     reason: NotCountedReason | None
     replaced_by: RecordId | None

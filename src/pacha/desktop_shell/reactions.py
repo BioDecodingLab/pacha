@@ -3,10 +3,13 @@
 Each reaction reads one record type of another module and lists notices in the shell's own file
 (D-1056, D-1059). A reaction handles only a record that arrived and counts, because every
 computer judges a record alike and a record that fails the check tells only its author
-(D-370). Several commands write some record types, so the writer puts the name of its command in
-the body key ``act``, and a reaction answers only the commands whose design row names it. The
-notice's identifier comes from the record, the person and what the notice names, so a second
-handing adds nothing (C52 of D-1079).
+(D-370). A take of a batch is the one exception. It may move the fields of the answers that came
+before it although it does not count, so the people of those fields are told as well (CE-7).
+
+Several commands write some record types, so the writer puts the name of its command in the body
+key ``act``, and a reaction answers only the commands whose design row names it. The notice's
+identifier comes from the record, the person and what the notice names, so a second handing adds
+nothing (C52 of D-1079).
 
 The commands of the Field register, Media and Synchronisation that start long work have no
 reaction here: they list their task through ``BackgroundWork.start`` of the shared kernel, and
@@ -43,8 +46,11 @@ from pacha.shared_kernel.identifiers import (
     PersonId,
     SequenceId,
 )
-from pacha.shared_kernel.records import KeyFingerprint, Record
+from pacha.shared_kernel.records import KeyFingerprint, Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey
+
+_TAKE: Final = "BatchAssignment"
+"""The type of the record by which a person takes a batch, by the text it carries."""
 
 
 class GiveBackBody(Reading):
@@ -329,10 +335,11 @@ class ReassignmentNotice:
                 )
 
 
-class TimeLimitNotice:
+class TimeRanOutNotice:
     """Tells the holder that her time limit passed and her work went back (UC-16 E8.1).
 
-    The expert who escalated the fields is told too (UC-19 E5.1).
+    The expert who escalated the fields is told too (UC-19 E5.1). A review batch has no such expert,
+    so its hand-back tells the coordinators, who may name another person (UC-05 V4, D-511).
 
     An escalated field's notice names the field and no assignment, since it returns to the review
     queue. A holder's own hand-back tells nobody here.
@@ -349,7 +356,7 @@ class TimeLimitNotice:
         self._audience = audience
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
-        """List the notices of the holder and of the escalating expert, once.
+        """List the notices of the holder and of the escalating expert or the coordinators, once.
 
         Args:
             record: A HandBack record.
@@ -363,9 +370,13 @@ class TimeLimitNotice:
         closed = self._audience.closed_by(record.identifier)
         if closed is None:
             return
-        told = [each for each in (closed.holder, closed.escalating_expert) if each is not None]
+        others = (
+            self._audience.coordinators(arrival)
+            if closed.escalating_expert is None
+            else {closed.escalating_expert}
+        )
         for field in closed.fields or (None,):
-            for person in told:
+            for person in sorted({closed.holder, *others}):
                 self._board.tell(
                     record,
                     arrival,
@@ -375,6 +386,22 @@ class TimeLimitNotice:
                     field=field,
                     assignment=None if field else closed.assignment,
                 )
+
+
+def _may_move_fields(record: Record) -> bool:
+    """Tell whether an arrived record may have changed the state of a field.
+
+    A coordinator's decision may count the answers of a take before the take arrives. The take then
+    shows in which role they vote, whether or not it counts itself, so its arrival may finish their
+    fields or take one out of Final (CE-7). No other record that does not count changes a field.
+
+    Args:
+        record: The record, which arrived.
+
+    Returns:
+        True for a record that counts, and for every take.
+    """
+    return record.verdict is Verdict.COUNTS or record.type == _TAKE
 
 
 class SettledEscalationNotice:
@@ -394,10 +421,11 @@ class SettledEscalationNotice:
         """List the notices of each escalation that the record completed, once.
 
         Args:
-            record: A record that changes a field's state, an escalation or a replacement.
+            record: A record that changes a field's state, an escalation or a replacement. A take
+                may do so although it does not count.
             arrival: The record's arrival key, or None while the record waits.
         """
-        if arrival is None or not counted(record, arrival):
+        if arrival is None or not _may_move_fields(record):
             return
         for closed in self._audience.settled_escalations(arrival):
             for person in (closed.holder, closed.escalating_expert):
@@ -456,9 +484,10 @@ class _FieldsReopened:
 class LateAnswerNotice(_FieldsReopened):
     """Tells of the fields that a late answer, a match or a new rule took out of Final (D-943).
 
-    One more answer may disagree with the final value (UC-19 E7.1). A track, a box, the record of
-    a field or a removal may change which tracks show one animal, whose answers count together. A
-    new version of the consensus rule judges every field again (UC-37 main.4). The authors of the
+    One more answer may disagree with the final value (UC-19 E7.1). A coordinator's decision may
+    count such an answer later, and a take may give it its vote (CE-7). A track, a box, the record
+    of a field or a removal may change which tracks show one animal, whose answers count together.
+    A new version of the consensus rule judges every field again (UC-37 main.4). The authors of the
     answers on such a field check them again, and the coordinators read how many fields left Final.
     """
 
@@ -466,10 +495,11 @@ class LateAnswerNotice(_FieldsReopened):
         """List a notice for each author of an answer on a reopened field, and for each coordinator.
 
         Args:
-            record: A record of one of the types that the class names, such as Answer or Track.
+            record: A record of one of the types that the class names, such as Answer or Track. A
+                take tells of its fields whether or not it counts.
             arrival: The record's arrival key, or None while the record waits.
         """
-        if arrival is None or not counted(record, arrival):
+        if arrival is None or not _may_move_fields(record):
             return
         self.tell_coordinators(record, arrival, self.tell_authors(record, arrival))
 
@@ -919,10 +949,15 @@ type ReactionMaker = Callable[[OwnFile, NoticeAudience], RecordHandler]
 REACTIONS: Final[Mapping[str, tuple[ReactionMaker, ...]]] = MappingProxyType(
     {
         "Answer": (LateAnswerNotice, SettledEscalationNotice),
+        # A decision that counts late answers moves their fields as the answers would (CE-7).
+        "LateActsDecision": (LateAnswerNotice, SettledEscalationNotice),
+        # A take that comes after its answers gives them their votes, so it moves their fields as
+        # the answers would, even when the take itself does not count (CE-7).
+        "BatchAssignment": (LateAnswerNotice, SettledEscalationNotice),
         "Cancellation": (CancellationNotice,),
         # A replacement issues an escalation, which may have nothing left to answer (UC-19 E7.1).
         "Reassignment": (ReassignmentNotice, SettledEscalationNotice),
-        "HandBack": (TimeLimitNotice,),
+        "HandBack": (TimeRanOutNotice,),
         "RoleGrant": (RoleRemovedNotice,),
         # A new version of the rule, or a record that changes which tracks show one animal, may take
         # a field out of Final (D-943) or complete an escalation (UC-19 E7.1).

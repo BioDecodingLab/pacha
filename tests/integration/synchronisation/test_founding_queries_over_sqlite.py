@@ -37,6 +37,7 @@ from tests.support.founding import (
     PLACE,
     SHARED,
     FakeActivity,
+    FakeLateWork,
     FakeOpenAssignments,
     NoExchange,
     access,
@@ -122,6 +123,7 @@ def _service(folder: Path, secrets: FakeComputerKeyStore) -> Iterator[Synchronis
             exchange=NoExchange(),
             activity=FakeActivity(),
             waiting=ThisComputersWaiting(own, out, FolderList((SHARED,))),
+            annotation=FakeLateWork(),
             people_read=SeenVersions.following(bus),
         )
         yield Synchronisation(own, collaborators)

@@ -30,49 +30,53 @@ from pacha.shared_kernel.identifiers import (
     PersonId,
     RecordId,
 )
+from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.values import ArrivalKey
 
 type JudgedBefore = Callable[[FieldOfASequenceId, ArrivalKey], FieldJudgement | None]
 """Judges a field with only the records that had arrived before one arrival."""
 
 
-def holds_expert_role(
-    experts: ExpertsInForce | None, person: PersonId, arrival: ArrivalKey
-) -> bool:
-    """Tell whether a person was an active expert when a record arrived.
+def holds_expert_role(experts: ExpertsInForce | None, record: Record, arrival: ArrivalKey) -> bool:
+    """Tell whether the author of a correction, or of its box, held the role that it needs.
 
     Args:
         experts: Reads the experts at an arrival, or None where no reader is wired. The record's
             own arrival verdict then decides alone.
-        person: The author of the record.
-        arrival: The record's arrival key.
+        record: The record of the correction or of its box.
+        arrival: The arrival from which the record counts.
 
     Returns:
-        True when the person was an active expert, or no reader can tell.
+        True when its author was an active expert then, or no reader can tell. Once a coordinator's
+        decision counts the record, it is enough that she had been an expert by then (UC-18 E6).
     """
     if experts is None:
         return True
-    organisation = experts.organisation_of(person)
+    if record.counted_by_decision:
+        return experts.was_expert_at_or_before(record.author, arrival)
+    organisation = experts.organisation_of(record.author)
     return (
         organisation is not None
-        and person in experts.active_experts_at(organisation, arrival).experts
+        and record.author in experts.active_experts_at(organisation, arrival).experts
     )
 
 
 # An answer that names an individual of a species its animal left gives no vote (D-865), so every
-# read below leaves it out: it corrects nothing, checks nothing and bars nobody from answering.
+# read below leaves it out: it corrects nothing, checks nothing and bars nobody from answering. A
+# late answer counts from the decision that counted it, and corrects or checks from there (CE-7).
 _COUNTS: Final = f" AND a.counted = 1 AND NOT {NAMES_ANOTHER_SPECIES}"
 # Each correction that counts on the field, with the kind and the number that it gave.
 _CORRECTIONS: Final = (
     "SELECT o.id,"  # noqa: S608  # nosec B608  # The joined parts are module constants.
-    " a.classified_by, o.arrived_at, a.answer_kind, o.number_value"
+    " a.classified_by, COALESCE(a.counted_later_at, o.arrived_at), a.answer_kind, o.number_value"
     " FROM observation o JOIN answer a ON a.id = o.id"
     " WHERE o.field_of_a_sequence = ? AND a.assignment IS NULL AND a.author_role = 'expert'"
     " AND o.arrived_at IS NOT NULL" + _COUNTS
 )
 _CHECKS: Final = (
     "SELECT a.classified_by,"  # noqa: S608  # nosec B608  # The joined parts are module constants.
-    " o.arrived_at, o.id FROM observation o JOIN answer a ON a.id = o.id"
+    " COALESCE(a.counted_later_at, o.arrived_at), o.id"
+    " FROM observation o JOIN answer a ON a.id = o.id"
     " WHERE o.field_of_a_sequence = ? AND o.arrived_at IS NOT NULL"
     " AND a.author_role IN (SELECT value FROM json_each(?))" + _COUNTS
 )

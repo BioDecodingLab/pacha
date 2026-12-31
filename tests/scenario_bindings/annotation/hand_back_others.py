@@ -3,9 +3,9 @@
 One world wires the real service over a file. People take batches through the commands, and the
 world lands each act's records as one file that reaches the module, as the cloud store hands a file
 back (D-370). The flows read the hand-back's facts through the queries of UC-05; the notice of the
-Desktop shell that tells the coordinators has no reaction to a hand-back record yet, so the steps
-that tell them read what the record carries and whether it counted, which is what that notice
-reads (D-1056).
+Desktop shell that tells the coordinators has no reaction to a person's own hand-back yet, so the
+steps that tell them read what the record carries and whether it counted, which is what that
+notice reads (D-1056).
 """
 
 # pylint: disable=duplicate-code  # Every binding reads its steps in the same shape.

@@ -3,15 +3,14 @@
 While no notary answers, an expert's file goes up without its stamps. Her next file may get its
 stamps first, since an exchange sends a new file before it asks for the stamps of an earlier one.
 The first tests play that outage with whole exchanges. The last one lands and moves files in any
-order, straight in ``ExchangeStore``. Olga is the coordinator, Iker is an expert, and Rita reads
-(the people are invented).
+order, straight in ``ExchangeStore`` (``StoreReading``). Olga is the coordinator, Iker is an
+expert, and Rita reads (the people are invented).
 """
 
-import sqlite3
 import tempfile
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
@@ -21,7 +20,6 @@ from hypothesis import strategies as st
 
 from pacha.desktop_shell.subscriber import DesktopShellSubscriber
 from pacha.desktop_shell.tables import open_own_file as open_shell_file
-from pacha.shared_kernel.bus import Subscriber
 from pacha.shared_kernel.enumerations import (
     FieldReaders,
     NoticeKind,
@@ -31,21 +29,14 @@ from pacha.shared_kernel.enumerations import (
 )
 from pacha.shared_kernel.files import Module, OwnFile
 from pacha.shared_kernel.identifiers import RecordId
-from pacha.shared_kernel.records import Record, Verdict, encode_record, fingerprint_of
+from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.views import OwnerFile, RefusedActView
 from pacha.synchronisation.act_check import MembershipCheck
-from pacha.synchronisation.exchange_store import (
-    ArrivalHistory,
-    ExchangeStore,
-    ReadRecord,
-    ReceivedFile,
-)
 from pacha.synchronisation.restricted_fields import OBSERVATION_FIELD
-from pacha.synchronisation.tables import open_own_file
-from tests.support.bus import REBUILT, History, Ledger, Waiting, ledger_tables, stamp_at
-from tests.support.exchange_world import SHARED, Computer, World, waiting_file, world_in
+from tests.support.exchange_world import SHARED, Computer, World, world_in
 from tests.support.membership import found, grant, person_of, sign_up
 from tests.support.notice_audience import FakeAudience
+from tests.support.store_reading import StoreReading
 
 if TYPE_CHECKING:
     from pydantic import JsonValue
@@ -196,72 +187,6 @@ def test_an_experts_open_version_that_overtakes_a_restriction_is_refused_once_it
         assert marks.fetchall() == [(str(opened.identifier), 0)]
 
 
-class _Reading:
-    """One computer that admitted the members, with a module that hears the field's versions."""
-
-    def __init__(self, folder: Path, stack: ExitStack, people: Sequence[Sequence[Record]]) -> None:
-        folder.mkdir()
-        self._own = stack.enter_context(open_own_file(folder))
-        self._store = ExchangeStore(self._own)
-        module = stack.enter_context(
-            OwnFile.prepare(sqlite3.connect(folder / "heard"), ledger_tables(Module.ANNOTATION))
-        )
-        for own in (self._own, module):
-            # The test checks the order of the arrivals, not their durability, so no commit waits
-            # for the disk, which keeps the many examples fast.
-            own.connection.execute("PRAGMA synchronous = OFF")
-        self.ledger = Ledger(module.connection)
-        self._module = Subscriber(
-            Module.ANNOTATION, module, {OBSERVATION_FIELD: self.ledger}, rebuilt=REBUILT
-        )
-        for minute, records in enumerate(people):
-            self.land(f"people-{minute}", minute, records)
-        self.hear()
-
-    def land(self, name: str, minute: int, records: Sequence[Record]) -> None:
-        """Accept a file of one author's records at a stamp."""
-        lines = [encode_record(record) for record in records]
-        content = b"\n".join((b"{}", *lines, b"{}")) + b"\n"
-        file = replace(
-            waiting_file(name, fingerprint_of(content)),
-            key=records[0].key,
-            folder=SHARED.folder,
-            number=1,
-            content=content,
-        )
-        self._store.settle(file, [ReadRecord.read(line) for line in lines], stamp_at(minute))
-
-    def file(self, name: str) -> ReceivedFile:
-        """Give the row of a file that landed."""
-        row = self._store.file_at(waiting_file(name, "0").path)
-        assert row is not None
-        return row
-
-    def withdraw(self, name: str) -> None:
-        """Reject a file that failed the rule of its series (UC-10 E14.2)."""
-        self._store.withdraw(self.file(name), "its predecessor names another file")
-
-    def move(self, name: str, minute: int, records: Sequence[Record]) -> None:
-        """Count a file from another arrival, as a witness or a second stamp does (D-908)."""
-        file = self.file(name)
-        read = [ReadRecord.read(encode_record(record)) for record in records]
-        self._store.move(file, replace(file, arrived_at=stamp_at(minute)), read)
-
-    def hear(self) -> None:
-        """Judge the acts and hand them to the module, as an exchange does."""
-        self._store.judge_acts(MembershipCheck(), {})
-        history = ArrivalHistory(self._own)
-        self._module.catch_up(history, Waiting(History()))
-
-    def verdicts(self) -> list[tuple[object, ...]]:
-        """List every record's state with the coordinators' mark, in arrival order."""
-        return self._own.connection.execute(
-            "SELECT record.id, record.arrived_at, record.verdict, record.reason,"
-            " refused_act.coordinator_may_count FROM record"
-            " LEFT JOIN refused_act ON refused_act.id = record.id ORDER BY arrived_at, record.id"
-        ).fetchall()
-
-
 @dataclass(frozen=True)
 class _Drawn:
     """A version as Hypothesis draws it.
@@ -376,7 +301,8 @@ def test_files_that_land_move_and_leave_in_any_order_end_as_one_reading_of_what_
     minutes = {n: each.minute for n, each in enumerate(versions) if each.minute is not None}
     with tempfile.TemporaryDirectory() as folder, ExitStack() as stack:
         any_order, at_once = (
-            _Reading(Path(folder) / name, stack, members.files) for name in ("any", "once")
+            StoreReading(Path(folder) / name, stack, members.files, hears=(OBSERVATION_FIELD,))
+            for name in ("any", "once")
         )
 
         for n in order:

@@ -105,7 +105,7 @@ from pacha.synchronisation.witnesses import (
     Witnessing,
 )
 from tests.support.clock import START, FakeClock
-from tests.support.founding import FakeActivity, FakeOpenAssignments
+from tests.support.founding import FakeActivity, FakeLateWork, FakeOpenAssignments
 from tests.support.moved_answers import FieldMoves
 from tests.support.records import signer_for_test
 from tests.support.secret_stores import FakeComputerKeyStore
@@ -966,6 +966,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
                     exchange=exchange,
                     activity=FakeActivity(),
                     waiting=waiting,
+                    annotation=FakeLateWork(),
                     people_read=SeenVersions.following(bus),
                 ),
             ),
@@ -1052,6 +1053,10 @@ class FixedCoordinators(CoordinatorRoles):
         """
         first = self.since.get(person)
         return first is not None and at >= first
+
+    def was_coordinator(self, person: PersonId, by: dt.datetime) -> bool:
+        """Tell whether the person held the role by the instant, which no role of a test ends."""
+        return self.is_coordinator(person, by)
 
 
 @dataclass(frozen=True)

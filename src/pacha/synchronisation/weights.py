@@ -7,8 +7,9 @@ hold, and ``weight_files`` moves the files accordingly (S6 of D-1061).
 
 Every computer judges a deletion when its record arrives, against the roles that its author
 held at the record's arrival stamp, and a deletion outside those roles counts for nothing here
-(D-370). A deletion that still waits for its arrival removes nothing, because a weights file
-disappears only after the cloud store accepts the deletion (D-853).
+(D-370). A deletion that a coordinator's decision counts needs a role that its author had held by
+the arrival of the decision (CE-7). A deletion that still waits for its arrival removes nothing,
+because a weights file disappears only after the cloud store accepts the deletion (D-853).
 """
 
 import sqlite3
@@ -174,7 +175,8 @@ class WeightsHandler:
 
         A waiting record changes nothing, since the cloud store has not accepted it yet (D-853).
         A record that failed the arrival check, whose author held none of the operation's roles
-        at the arrival stamp, or whose body does not read changes nothing either (D-370).
+        at the arrival stamp, or whose body does not read changes nothing either (D-370). A record
+        that a coordinator's decision counts needs a role that its author had held by then (CE-7).
 
         Args:
             record: The record; its verdict is None while it waits.
@@ -189,8 +191,11 @@ class WeightsHandler:
             return
         operation = self._reaction.operation
         if operation is not None:
-            held = MembershipRows(self._own.connection).roles_in_force(record.author, arrival.stamp)
-            if not ROLE_MATRIX.admits(operation, held):
+            rows = MembershipRows(self._own.connection)
+            # A decision counts an act that came after its author's role had ended, so a role that
+            # she had held is enough (CE-7).
+            read = rows.roles_given_by if record.counted_by_decision else rows.roles_in_force
+            if not ROLE_MATRIX.admits(operation, read(record.author, arrival.stamp)):
                 return
         WeightsRows(self._own.connection).mark(model, self._reaction.flag)
 

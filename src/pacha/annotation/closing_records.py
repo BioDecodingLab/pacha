@@ -378,13 +378,13 @@ class Replacements(Protocol):
     """
 
     def issue(
-        self, replacement: AssignmentId, *, issued_by: PersonId, batch: BatchId, at: ArrivalKey
+        self, replacement: AssignmentId, *, reassignment: Record, batch: BatchId, at: ArrivalKey
     ) -> None:
         """Issue the new assignment that waits, if the reassignment's author issued it.
 
         Args:
             replacement: The new assignment, as the counted reassignment names it.
-            issued_by: The author of the reassignment, who must have issued the assignment too.
+            reassignment: The reassignment's record, whose author must have issued the assignment.
             batch: The batch of the assignment that the reassignment closed.
             at: The reassignment's arrival, where the new assignment counts.
         """
@@ -458,7 +458,7 @@ class ReassignmentHandler:
         if batch is None:
             self._escalations.issue_replacement(record)
             return
-        self._replacements.issue(body.replacement, issued_by=record.author, batch=batch, at=arrival)
+        self._replacements.issue(body.replacement, reassignment=record, batch=batch, at=arrival)
 
 
 def _batch_of(connection: sqlite3.Connection, assignment: AssignmentId) -> BatchId | None:

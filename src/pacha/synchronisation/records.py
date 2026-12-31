@@ -24,6 +24,7 @@ from pacha.shared_kernel.enumerations import (
     ClientAudience,
     FolderKind,
     InterfaceLanguage,
+    LateActsChoice,
     PersonStatus,
     Role,
 )
@@ -88,6 +89,9 @@ UPLOAD_FAILURE: Final = "UploadFailure"
 # The type of the record that a coordinator's computer signs on a day when it has nothing else to
 # send, so every member can tell that such a computer still synchronises (UC-10 E28, D-908).
 COORDINATOR_DAY: Final = "CoordinatorDay"
+# The type of the record that decide_late_acts writes: a coordinator's decision to count a group of
+# late acts or to leave it out (CE-7, D-370).
+LATE_ACTS_DECISION: Final = "LateActsDecision"
 # The type of the record that remove_misplaced_copy writes (UC-10 E22, D-970). The record names a
 # copy of a record file that a coordinator's computer removed from a folder where the copy must not
 # stay.
@@ -288,6 +292,24 @@ class RegistrationRejectionBody(FrozenModel):
     computer_key: KeyFingerprint
     signed_by: KeyFingerprint
     reason: Annotated[str, Field(min_length=1)]
+
+
+class LateActsDecisionBody(FrozenModel):
+    """The body of a LateActsDecision record: what a coordinator decided on a group of late acts.
+
+    The record travels in the folder that holds the acts, so whoever reads the acts reads the
+    decision too (D-955). The body names that folder, because the outbox files a record by what
+    the record says (``restricted_fields.AnswerFolderRule``).
+
+    Attributes:
+        records: The acts of the group that lie in the folder.
+        choice: Whether they count from now on or stay out (CE-7).
+        folder: The folder that holds them.
+    """
+
+    records: Annotated[tuple[RecordId, ...], Field(min_length=1)]
+    choice: LateActsChoice
+    folder: FolderKind
 
 
 class ComputerKeyRevocationBody(FrozenModel):

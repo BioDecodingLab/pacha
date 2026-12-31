@@ -14,13 +14,16 @@ from pathlib import Path
 
 import pytest
 
-from pacha.annotation.answer_records import AnswerHandler
+from pacha.annotation.answer_records import ANSWER, AnswerHandler
 from pacha.annotation.consensus.field_states import FieldJudge, answered_field
 from pacha.shared_kernel.enumerations import AssignmentKind, BoxKind, ClassificationMethod, Role
+from pacha.shared_kernel.identifiers import PersonId
+from pacha.shared_kernel.records import new_record_id
 from tests.support.annotation import PartitionWorld
 from tests.support.annotation_records import check_every_landing
 from tests.support.clock import START
 from tests.support.consensus import FakeExperts, FoundedBatch, Voter, VoteScene
+from tests.support.take import Scene
 
 _COLUMNS = (
     "state",
@@ -150,6 +153,37 @@ def test_annotators_make_a_flagged_field_final_while_no_expert_is_active(
     _answer(scene, voters)
 
     assert _row(scene) == ("Final", 0, 1, 0, 0, 0)
+
+
+def test_a_take_that_arrives_after_its_answer_keeps_the_waiver_of_the_field(
+    scene: VoteScene,
+) -> None:
+    # The take judges the field of the earlier answer again, and no expert is active then either.
+    world, voters = scene.world, _voters(scene, 4)
+    scene.flag(scene.annotator())
+    person = world.people.give(PersonId(uuid.uuid4()), Role.ANNOTATOR)
+    take = Scene(world).foreign_take(person, scene.answers.offer)
+    with world.outbox.held() as written:
+        scene.answer(voters[0])
+    hers = {"classified_by": str(person), "assignment": str(take.identifier)}
+    early = [
+        each.model_copy(
+            update={
+                "identifier": new_record_id(each.time),
+                "author": person,
+                "body": {**each.body, **hers},
+            }
+        )
+        for each in list(written)  # pylint: disable=not-an-iterable  # held() yields a list.
+        if each.type == ANSWER
+    ]
+    _answer(scene, voters)
+    world.arrive(*early)
+    before = _row(scene)
+
+    world.arrive(take)
+
+    assert before == _row(scene) == ("Final", 0, 1, 0, 0, 0)
 
 
 def test_a_flagged_field_waits_while_an_expert_is_active(

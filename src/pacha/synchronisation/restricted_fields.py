@@ -1,13 +1,15 @@
-"""Where each new answer to a restricted field goes, and which computer makes the third folder.
+"""Where each act on a restricted field goes, and which computer makes the third folder.
 
 A coordinator may keep a field's answers to the coordinators, or to the coordinators, experts and
 specialists (D-360, D-955). Each answer that this computer saves from then on waits in the outbox
 for the folder that the field's readers admit (UC-43 V5.2, V7.4). Annotation keeps the readers of
-each field, and this module reads them through Annotation's ``FieldView`` (D-1038, D-1057). The
-following parts make the rule:
+each field, and this module reads them through Annotation's ``FieldView`` (D-1038, D-1057). A
+message about a restricted field follows the same readers, because its text can give away an answer
+(UC-45 V9). The following parts make the rule:
 
-- ``AnswerFolderRule`` files an answer by its field's readers and hands every other record to the
-  rule of record types (C11 and C17 of D-1066).
+- ``AnswerFolderRule`` files an answer or a message by its field's readers and a decision on late
+  acts by the folder that it names, and hands every other record to the rule of record types (C11
+  and C17 of D-1066).
 - ``every_member_reads`` tells whether this computer knows that every member may read an answer or
   a behaviour span. The file of a person's unsent answers locks every other one (rule 25 of D-993,
   ``unsent_answers``).
@@ -44,6 +46,12 @@ from pacha.shared_kernel.services import FolderRule, KeyMemory
 from pacha.shared_kernel.values import ArrivalKey
 from pacha.synchronisation.domain import ORGANISATION_FOLDER, THIRD_FOLDER
 from pacha.synchronisation.ports import CloudStore
+from pacha.synchronisation.records import (
+    LATE_ACTS_DECISION,
+    MESSAGE,
+    LateActsDecisionBody,
+    read_body,
+)
 
 ANSWER: Final = "Answer"
 """The type of Annotation's record of a person's answer, whose body names its field in «field»."""
@@ -118,7 +126,7 @@ class FieldVersionsSource(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class AnswerFolderRule:
-    """Sends each answer to the folder that its field's readers admit, at the moment it is saved.
+    """Sends each answer and message to the folder that its field's readers admit, once saved.
 
     The rule reads the readers that this computer holds when the outbox takes the answer. Another
     computer's mark counts here once it arrives, so an answer saved before that goes to the
@@ -130,10 +138,16 @@ class AnswerFolderRule:
     names the folder of every record of an act before it hands any of them to Annotation, so a
     restriction's own blankings meet the field still open.
 
+    A message names the field of its conversation, as an answer names its own, so its folder never
+    waits for a row that the same act creates (UC-45 V9). A message whose field or readers this
+    computer cannot tell goes to the coordinators' folder, since its text may give away an answer
+    of a restricted field. A decision on late acts names the folder that holds the acts, so
+    whoever reads the acts reads the decision too (D-955).
+
     Attributes:
         folders: The organisation's three folders by kind.
         fields: The readers of each field, from Annotation's file.
-        others: The rule that files every record that is no answer, such as ``TypeFolderRule``.
+        others: The rule that files every other record, such as ``TypeFolderRule``.
     """
 
     folders: Mapping[FolderKind, SharedFolder]
@@ -157,20 +171,28 @@ class AnswerFolderRule:
             raise ValueError(message)
 
     def folder_of(self, record: Record) -> SharedFolder:
-        """Name the folder of an answer by its field's readers, and of any other record by type.
+        """Name the folder whose record file will carry a record.
 
         Args:
             record: The record to file.
 
         Returns:
-            The folder whose record file will carry it.
+            The folder that the field's readers admit for an answer or a message, the folder that
+            a decision on late acts names, and the folder of its type for any other record.
         """
-        field = _field_of(record) if record.type == ANSWER else None
-        if field is None:
-            return self.others.folder_of(record)
-        readers = self.fields.readers_of(field)
-        kind = FolderKind.SHARED_FOLDER if readers is None else FOLDER_OF_READERS[readers]
-        return self.folders[kind]
+        if record.type == LATE_ACTS_DECISION:
+            return self.folders[read_body(LateActsDecisionBody, record).folder]
+        if record.type == MESSAGE:
+            return self.folders[self._folder_of_readers(record, FolderKind.COORDINATORS_FOLDER)]
+        if record.type == ANSWER and _field_of(record) is not None:
+            return self.folders[self._folder_of_readers(record, FolderKind.SHARED_FOLDER)]
+        return self.others.folder_of(record)
+
+    def _folder_of_readers(self, record: Record, unknown: FolderKind) -> FolderKind:
+        """Name the folder of the readers of a record's field, or the one given if none is known."""
+        field = _field_of(record)
+        readers = None if field is None else self.fields.readers_of(field)
+        return unknown if readers is None else FOLDER_OF_READERS[readers]
 
 
 def every_member_reads(given: Record, fields: AnsweredFieldsSource) -> bool:
@@ -198,13 +220,12 @@ def _field_of_span(span: Record, fields: AnsweredFieldsSource) -> ObservationFie
     return None if answer is None else fields.field_of(ObservationId(answer))
 
 
-def _field_of(answer: Record) -> ObservationFieldId | None:
-    """Read the field that an answer names, or None when its body holds no field identifier.
+def _field_of(record: Record) -> ObservationFieldId | None:
+    """Read the field that an answer or a message names, or None when its body holds none.
 
-    Annotation always writes the field, so only a damaged body names none; the rule of record
-    types then files it, since no field's readers can apply to it.
+    Annotation always writes the field, so only a damaged body names none.
     """
-    field = _identifier_in(answer, "field")
+    field = _identifier_in(record, "field")
     return None if field is None else ObservationFieldId(field)
 
 

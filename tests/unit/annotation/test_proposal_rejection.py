@@ -36,7 +36,8 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.records import Record, Verdict, new_record_id
 from tests.support.annotation import PartitionWorld
 from tests.support.annotation_founding import founding_record
-from tests.support.bus import arrival
+from tests.support.bus import arrival, by_decision
+from tests.support.records import sample_record
 from tests.support.rule_contract import RuleScene, proposal_record_of
 
 _REASON: Final = "The national list gives the species as Near Threatened"
@@ -227,6 +228,24 @@ def test_the_rejection_that_arrived_shows_its_reason_over_one_that_waits(tmp_pat
 
         assert waiting.identifier < other.identifier
         assert world.rows(_STATE) == [("Rejected", "Listed already", None)]
+
+
+@pytest.mark.parametrize("was_coordinator", [True, False])
+def test_a_rejection_that_a_decision_counts_needs_an_author_who_was_a_coordinator(
+    tmp_path: Path, *, was_coordinator: bool
+) -> None:
+    with PartitionWorld.open(tmp_path) as world:
+        scene = RuleScene.found(world)
+        rejection = _experts_rejection(scene)
+        if was_coordinator:
+            removal = arrival(sample_record(), 1).key
+            world.people.removals[rejection.author, Role.COORDINATOR] = removal
+
+        world.arrive(by_decision(rejection))
+
+        (state, _, _) = world.rows(_STATE)[0]
+
+    assert state == ("Rejected" if was_coordinator else "Pending")
 
 
 def _experts_rejection(scene: RuleScene) -> Record:

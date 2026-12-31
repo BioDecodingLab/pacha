@@ -47,6 +47,9 @@ LANDED: Final = START + dt.timedelta(hours=2)
 """When the grants' records arrive, two hours after the coordinator gave them."""
 
 NOBODY: Final = ExpertsOnHand(frozenset(), frozenset())
+_OLMO: Final = NUNO.model_copy(
+    update={"full_name": "Olmo Vega", "contact": "olmo.vega@example.org"}
+)
 
 
 def _changes(**fields: object) -> PersonChanges:

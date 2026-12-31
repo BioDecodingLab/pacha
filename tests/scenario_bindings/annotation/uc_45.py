@@ -34,14 +34,12 @@ from tests.support.media_world import MediaWorld, burst, local
 
 _REFERENCE_FLOWS: Final = frozenset({"V5", "E4"})
 _CONVERSATION_FLOWS: Final = frozenset(
-    {"main", "V2", "V3", "V4", "V6", "V8", "E1", "E3", "E5", "E6"}
+    {"main", "V2", "V3", "V4", "V6", "V8", "V9", "E1", "E2", "E3", "E5", "E6"}
 )
 
 _WAITS: Final[Mapping[str, str]] = {
     "V1": "a task that lists a person's unread messages and tells the person that a message names",
     "V7": "a task that backs up the record files and drops an erased text from them",
-    "V9": "a task that files a message on a restricted field in the third folder",
-    "E2": "a task that counts a record from the list of records not counted",
 }
 """What the flows wait for that need an operation or a rule that no merged task has built."""
 
@@ -242,4 +240,6 @@ def open_world(folder: Path) -> Iterator[Uc45World]:
         PartitionWorld.open(folder / "annotation") as world,
     ):
         scene = ConversationScene.open(world)
-        yield Uc45World(ReferenceWorld(media, scene), ConversationFlows(scene))
+        flows = ConversationFlows(scene)
+        with flows.beside:
+            yield Uc45World(ReferenceWorld(media, scene), flows)

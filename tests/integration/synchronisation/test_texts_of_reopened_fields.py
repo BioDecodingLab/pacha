@@ -32,6 +32,7 @@ from pacha.synchronisation.ports import CloudStoreUnreachableError
 from pacha.synchronisation.records import MISPLACED_COPY_REMOVAL
 from tests.support.blanked_records import (
     FIELD,
+    OPEN_FIELD,
     FieldModule,
     FieldWorld,
     RefusesSome,
@@ -78,7 +79,8 @@ class _RestrictedField:
     def in_world(cls, world: World) -> Self:
         """Send the answer, restrict the field with an act on it, and exchange on every computer."""
         fields = FieldWorld(world)
-        nadia = fields.computer("nadia", rows=FieldRows({FIELD: FieldReaders.EVERY_MEMBER}))
+        everyone = dict.fromkeys((FIELD, OPEN_FIELD), FieldReaders.EVERY_MEMBER)
+        nadia = fields.computer("nadia", rows=FieldRows(everyone))
         greta = fields.computer("greta", coordinator=True)
         modules = {"lena": FieldModule(), "iker": FieldModule()}
         learners = [
@@ -110,7 +112,11 @@ class _RestrictedField:
     def send_again(self) -> str:
         """Send the answer beside a message in Nadia's second file, and give the file's path."""
         nadia = self.world.computers["nadia"]
-        save(nadia, self.answer, nadia.record("Message", text="the batteries are flat"))
+        save(
+            nadia,
+            self.answer,
+            nadia.record("Message", field=str(OPEN_FIELD), text="the batteries are flat"),
+        )
         exchange(self.world, nadia)
         (path,) = places_with(self.world, _HOUSE)
         return path

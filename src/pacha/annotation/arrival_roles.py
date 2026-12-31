@@ -7,17 +7,22 @@ module show which work a record belongs to, so its handlers also ask whether the
 the arrival, a role that this work needs (CE-7, D-1114).
 
 A role counts by the grants and removals that had arrived before the record, so a later grant or
-removal changes no verdict, and a replay gives the same rows (D-694, D-1091).
+removal changes no verdict, and a replay gives the same rows (D-694, D-1091). A coordinator may
+count an act that came after its author's role had ended. The role that she had held is then
+enough, and a role that she never held stays wanting (CE-7, UC-10 E23).
 """
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from functools import partial
 from types import MappingProxyType
 from typing import Final
 
 from pacha.annotation.domain import HOLDING_ROLES, NEEDED_ROLE
 from pacha.annotation.ports import RolesOnArrival
+from pacha.shared_kernel.author_roles import author_held_one_of
 from pacha.shared_kernel.enumerations import AssignmentKind, BatchKind, Role
-from pacha.shared_kernel.identifiers import PersonId
+from pacha.shared_kernel.identifiers import OrganisationId, PersonId
+from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.values import ArrivalKey
 
 ANSWERING_ROLES: Final[Mapping[AssignmentKind, frozenset[Role]]] = MappingProxyType(
@@ -55,35 +60,91 @@ class RolesHeld:
         Returns:
             True when she held one of the roles that the kind needs.
         """
-        return self._held_one_of(person, ANSWERING_ROLES[kind], arrival)
+        people = self._people
+        return people is None or _held_one_of(
+            person, ANSWERING_ROLES[kind], arrival, people, people.with_role_on_arrival
+        )
 
-    def may_take(self, person: PersonId, kind: BatchKind, arrival: ArrivalKey) -> bool:
-        """Tell whether the person may hold a batch of this kind by her own record.
+    def ever_qualified(self, person: PersonId, kind: AssignmentKind, arrival: ArrivalKey) -> bool:
+        """Tell whether the person held a role for this kind of work at an arrival or earlier.
+
+        A coordinator may count an answer that came too late, but never one of a person who was
+        never allowed to do its work (CE-7, UC-10 E23).
+
+        Args:
+            person: The author of an answer, or the holder that a take names.
+            kind: The kind of the work: of the answer's assignment, or of the take.
+            arrival: The arrival key of that answer or take, or of the decision that would count
+                the answer.
+
+        Returns:
+            True when she had held one of the roles that the kind needs.
+        """
+        people = self._people
+        return people is None or _held_one_of(
+            person, ANSWERING_ROLES[kind], arrival, people, people.with_role_on_arrival_or_before
+        )
+
+    def ever_expert(self, person: PersonId, arrival: ArrivalKey) -> bool:
+        """Tell whether the person was an expert at an arrival or earlier.
+
+        A correction names no assignment, so only the expert role gives its author the right to
+        make it (I-19, UC-18 E6).
+
+        Args:
+            person: The author of the correction.
+            arrival: The arrival key of the decision that would count it.
+
+        Returns:
+            True when she had held the expert role.
+        """
+        people = self._people
+        return people is None or _held_one_of(
+            person, frozenset({Role.EXPERT}), arrival, people, people.with_role_on_arrival_or_before
+        )
+
+    def may_take(self, act: Record, kind: BatchKind, arrival: ArrivalKey) -> bool:
+        """Tell whether the author of an act may hold a batch of this kind by it.
 
         A take needs the role of the batch's kind (UC-01 V1, E4). A coordinator may also name
         herself, as she names anyone else, when she holds a role that a holder may have (UC-07).
 
         Args:
-            person: The author of the record, who is also the holder that it names.
+            act: The take, or the reassignment that issues the new assignment, whose author is
+                also the holder. An act that a decision counts needs a role that she had held.
             kind: The kind of the batch.
-            arrival: The position at which the record counts.
+            arrival: The position at which the act counts.
 
         Returns:
-            True when she held the role then.
+            True when she held the role that the act needs.
         """
-        if self._held_one_of(person, frozenset({NEEDED_ROLE[kind]}), arrival):
-            return True
-        return self._held_one_of(
-            person, frozenset({Role.COORDINATOR}), arrival
-        ) and self._held_one_of(person, HOLDING_ROLES[kind], arrival)
-
-    def _held_one_of(self, person: PersonId, roles: frozenset[Role], arrival: ArrivalKey) -> bool:
         if self._people is None:
             return True
-        # Her deletion takes her row away and leaves her records, so a replay after the deletion
-        # still finds the organisation in which she held the role (D-228, C52 of D-1079).
-        organisation = self._people.organisation_on_record(person)
-        return organisation is not None and any(
-            person in self._people.with_role_on_arrival(organisation, role, arrival)
-            for role in sorted(roles)
+        organisation = self._people.organisation_on_record(act.author)
+        if organisation is None:
+            return False
+        held_one_of = partial(
+            author_held_one_of,
+            act,
+            arrival=arrival,
+            organisation=organisation,
+            people=self._people,
         )
+        return held_one_of({NEEDED_ROLE[kind]}) or (
+            held_one_of({Role.COORDINATOR}) and held_one_of(HOLDING_ROLES[kind])
+        )
+
+
+def _held_one_of(
+    person: PersonId,
+    roles: frozenset[Role],
+    arrival: ArrivalKey,
+    people: RolesOnArrival,
+    holders: Callable[[OrganisationId, Role, ArrivalKey], frozenset[PersonId]],
+) -> bool:
+    # Her deletion takes her row away and leaves her records, so a replay after the deletion
+    # still finds the organisation in which she held the role (D-228, C52 of D-1079).
+    organisation = people.organisation_on_record(person)
+    return organisation is not None and any(
+        person in holders(organisation, role, arrival) for role in sorted(roles)
+    )

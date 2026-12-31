@@ -358,7 +358,7 @@ class BoundingBoxHandler:
         # A correction's box names no assignment, so its author's role decides (UC-18 E6).
         if assignment is None:
             return record.verdict is not Verdict.NOT_COUNTED and holds_expert_role(
-                self._experts, record.author, arrival
+                self._experts, record, arrival
             )
         return _counts(self._own, record, str(assignment))
 

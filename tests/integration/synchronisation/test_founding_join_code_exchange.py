@@ -68,7 +68,15 @@ from tests.support.exchange_world import (
     World,
     world_in,
 )
-from tests.support.founding import CLIENT, DETAILS, PLACE, FakeActivity, FakeOpenAssignments, access
+from tests.support.founding import (
+    CLIENT,
+    DETAILS,
+    PLACE,
+    FakeActivity,
+    FakeLateWork,
+    FakeOpenAssignments,
+    access,
+)
 from tests.support.moved_answers import FieldRows
 from tests.support.secret_stores import FakeComputerKeyStore
 from tests.support.storage_console import ConsoleScript, ScriptedStorage
@@ -164,6 +172,7 @@ def _founder_computer(
             exchange=FoundedExchange(parts),
             activity=FakeActivity(),
             waiting=waiting,
+            annotation=FakeLateWork(),
             people_read=SeenVersions.following(bus),
         )
         yield _Founder(own, secrets, Synchronisation(own, collaborators))
@@ -186,6 +195,7 @@ def _join_code_of(computer: Computer, world: World, member: PersonId, secret: st
         exchange=computer.exchange,
         activity=FakeActivity(),
         waiting=computer.waiting_records,
+        annotation=FakeLateWork(),
         people_read=SeenVersions.following(computer.bus),
     )
     return Synchronisation(computer.own, collaborators).get_join_code(member)

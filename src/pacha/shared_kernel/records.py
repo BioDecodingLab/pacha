@@ -103,6 +103,10 @@ class Record(FrozenModel):
     arrived nowhere yet, so its verdict and reason stay empty. A record is the event between
     modules (D-1056).
 
+    ``counted_by_decision`` tells that a coordinator's decision counts a record that did not count
+    (CE-7). A computer may hold such an answer only as a copy in another folder, without the
+    decision, so the mark travels beside the verdict (UC-10 V7).
+
     The body holds JSON values only, and no float that JSON cannot write, so a record read back
     from its line equals the record written. The design types the body as a dictionary of any
     object; the narrower type keeps that promise.
@@ -118,6 +122,7 @@ class Record(FrozenModel):
     body: dict[str, JsonValue]
     verdict: Verdict | None = None
     reason: str | None = None
+    counted_by_decision: bool = False
 
     @field_validator("identifier", "superseded_record")
     @classmethod
@@ -167,6 +172,9 @@ class Record(FrozenModel):
         if (self.reason is not None) != (self.verdict is Verdict.NOT_COUNTED):
             message = "a record has a reason exactly when its verdict is «not counted»"
             raise ValueError(message)
+        if self.counted_by_decision and self.verdict is not Verdict.COUNTS:
+            message = "a record that a decision counts has the verdict «counts»"
+            raise ValueError(message)
         return self
 
 
@@ -213,7 +221,7 @@ def encode_record(record: Record) -> bytes:
     (D-580, D-581). The same record always gives the same bytes.
 
     Args:
-        record: The record to write; its verdict and reason stay out of the line.
+        record: The record to write; what its arrival gave it stays out of the line.
 
     Returns:
         The line, in UTF-8.

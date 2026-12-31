@@ -156,6 +156,20 @@ def arrival(record: Record, minute: int, verdict: Verdict = Verdict.COUNTS) -> A
     return Arrival(key, judged, fingerprint_of(encode_record(record)))
 
 
+def by_decision(record: Record) -> Record:
+    """Mark a record as the history hands it once a coordinator's decision counts it (CE-7).
+
+    Args:
+        record: The record as its author made it.
+
+    Returns:
+        The record, counted and with the mark.
+    """
+    return record.model_copy(
+        update={"verdict": Verdict.COUNTS, "reason": None, "counted_by_decision": True}
+    )
+
+
 @dataclass
 class History:
     """A fake of the arrived records: a set of arrivals, read in arrival order.

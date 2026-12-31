@@ -21,7 +21,7 @@ from pacha.annotation.consensus.limits import ConsensusLimits
 from pacha.annotation.sequence_fields import read_sequence_field
 from pacha.annotation.subscriber import AnnotationSubscriber
 from pacha.annotation.tables import open_own_file
-from pacha.shared_kernel.bus import RecordBus, Subscriber
+from pacha.shared_kernel.bus import ArrivedRecords, RecordBus, Subscriber
 from pacha.shared_kernel.files import OwnFile, database_digest
 from pacha.shared_kernel.identifiers import (
     FieldOfASequenceId,
@@ -181,6 +181,26 @@ def replayed_digest(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # A
         for position in landing or ():
             history.land(arrivals[position])
             bus.catch_up()
+        bus.catch_up()
+        return database_digest(rebuilt.connection)
+
+
+def digest_from_empty(folder: Path, arrived: ArrivedRecords, live: PartitionWorld) -> str:
+    """Hear a whole history into a fresh file, as a new computer does, and digest that file.
+
+    Args:
+        folder: A folder that does not exist yet, for the fresh file.
+        arrived: The history, which may join the acts of several stores.
+        live: The world whose seeded rows and readers the fresh file takes.
+
+    Returns:
+        The digest of the fresh file, which equals the live file's when both hold one state.
+    """
+    folder.mkdir()
+    with open_own_file(folder) as rebuilt:
+        copy_seeded_rows(live.own, rebuilt)
+        bus = RecordBus(arrived, Waiting(live.history))
+        bus.subscribe(_subscriber(rebuilt, live))
         bus.catch_up()
         return database_digest(rebuilt.connection)
 

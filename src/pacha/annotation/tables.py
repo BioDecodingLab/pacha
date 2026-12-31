@@ -84,7 +84,9 @@ TABLES: Final = Tables(
             '  "classified_by" TEXT NOT NULL, -- PersonId\n'
             '  "picked_views" TEXT NOT NULL, -- frozenset[MediaId]\n'
             '  "assignment" TEXT, -- A85: Assignment\n'
-            '  "accepted_from" TEXT NOT NULL -- frozenset[ModelId]: the models she accepted\n'
+            '  "accepted_from" TEXT NOT NULL, -- frozenset[ModelId]: the models she accepted\n'
+            "  -- Optional[bool]: whether the arrival check refused its record\n"
+            '  "refused_on_arrival" INTEGER\n'
             ") STRICT"
         ),
         (
@@ -130,6 +132,15 @@ TABLES: Final = Tables(
             '  "medium" TEXT NOT NULL, -- MediaId: the view\n'
             '  "flank" TEXT NOT NULL, -- Flank: the flank that the view shows\n'
             '  PRIMARY KEY ("answer", "medium")\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "arrived_take" (\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY, -- AssignmentId: the take, counted or refused\n'
+            '  "holder" TEXT NOT NULL, -- PersonId\n'
+            '  "kind" TEXT NOT NULL, -- AssignmentKind: the work of its batch\n'
+            "  -- bool: the holder held a role for that work at the take's arrival or earlier\n"
+            '  "qualified" INTEGER NOT NULL\n'
             ") STRICT"
         ),
         (
@@ -602,6 +613,13 @@ TABLES: Final = Tables(
             '  "kind" TEXT NOT NULL, -- BatchKind\n'
             '  "size" INTEGER NOT NULL, -- int: the size of her last accepted request\n'
             '  PRIMARY KEY ("coordinator", "kind")\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "late_answer_decision" (\n'
+            '  "record" TEXT NOT NULL, -- RecordId: the decision to count\n'
+            '  "answer" TEXT NOT NULL, -- ObservationId: an answer that it names\n'
+            '  PRIMARY KEY ("record", "answer")\n'
             ") STRICT"
         ),
         (

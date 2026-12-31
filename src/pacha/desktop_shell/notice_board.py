@@ -59,7 +59,10 @@ def read_body[B: Reading](reading: type[B], record: Record) -> B | None:
 
 
 def counted(record: Record, arrival: ArrivalKey | None) -> bool:
-    """Tell whether a record arrived and counts, the only kind a reaction lists a notice for.
+    """Tell whether a record arrived and counts, as most reactions need before they list a notice.
+
+    The two reactions to a field that a take moved ask the wider question instead, because a take
+    may move a field although it does not count (pacha.desktop_shell.reactions).
 
     Args:
         record: The record; its verdict is None while it waits.

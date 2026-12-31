@@ -33,7 +33,9 @@ from pacha.shared_kernel.records import Record, Verdict, new_record_id
 from pacha.shared_kernel.values import ArrivalKey
 from tests.support.annotation_founding import founding_record
 from tests.support.annotation_records import replayed_digest
+from tests.support.bus import by_decision
 from tests.support.clock import FakeClock
+from tests.support.coordinators import FakeCoordinators
 from tests.support.field_delete_contract import annotate, use_field
 from tests.support.field_restriction_contract import (
     answer_the_field,
@@ -334,6 +336,24 @@ def test_a_restriction_signed_by_an_expert_does_not_count_and_a_coordinator_s_do
         scene.world.arrive(by_coordinator)
 
         assert (refused, _readers(scene, field)) == (FieldReaders.EVERY_MEMBER, _ONLY)
+
+
+def test_a_restriction_or_a_blanking_that_a_decision_counts_needs_a_former_coordinator(
+    tmp_path: Path,
+) -> None:
+    former = PersonId(uuid.uuid4())
+    with FieldScene.open(tmp_path) as scene:
+        assert isinstance(scene.world.coordinators, FakeCoordinators)
+        scene.world.coordinators.former.add(former)
+        field = create_burrow(scene)
+        answer = answer_the_field(scene, field)
+        readings = []
+        for author in (EXPERT, former):
+            scene.world.arrive(by_decision(_restricted_version(scene, field, author=author)))
+            scene.world.arrive(by_decision(_blanking(scene, answer, by=author)))
+            readings.append((_readers(scene, field), _blanked(scene, answer)))
+
+    assert readings == [(FieldReaders.EVERY_MEMBER, 0), (_ONLY, 1)]
 
 
 def test_a_restriction_that_waits_shows_on_its_authors_computer_until_the_arrival_refuses_it(

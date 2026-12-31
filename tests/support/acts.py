@@ -265,6 +265,7 @@ def _message(writer: PersonId, flagged: ObservationId | None = None) -> Body:
         points_to=None,
         id=MessageId(new_record_id(START)),
         field_of_a_sequence=FieldOfASequenceId(uuid.uuid4()),
+        field=ObservationFieldId(uuid.uuid4()),
         flagged_answer=flagged,
         replies_to=None,
         escalation=None,

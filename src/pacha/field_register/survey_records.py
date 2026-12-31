@@ -2,8 +2,8 @@
 
 Two roles change a survey: a coordinator changes any part of it, and an expert its sampling design
 alone (UC-35, D-606). Both sign the same type of record, which carries the whole survey, so the
-handler of this module asks who was a coordinator when the record arrived. The other types of the
-Field register need no such question, and ``pacha.field_register.records`` applies them.
+handler of this module asks whether a coordinator made the record. The other types of the Field
+register need no such question, and ``pacha.field_register.records`` applies them.
 """
 
 from typing import TYPE_CHECKING, Final
@@ -46,7 +46,8 @@ class SurveyHandler:
     another name or period there, which the arrival check compares with nothing (CE-7, D-1114).
     The record of a person who was no coordinator at its arrival therefore changes the design and
     the columns that name the last record. It makes no survey, and her record for coordinators
-    changes nothing, since it holds the area.
+    changes nothing, since it holds the area. A record that a coordinator's decision counts changes
+    the whole survey if its author had been a coordinator by then (CE-7).
 
     A coordinator may lose the role while her record waits. Her own computer then shows a name
     that no other computer takes, so the handler notes each waiting record that changed more than
@@ -59,7 +60,7 @@ class SurveyHandler:
 
         Args:
             own: The module's own file, inside whose transaction the subscriber calls handle.
-            coordinators: Tells who was a coordinator at an arrival, or None when no reader is
+            coordinators: Tells whether a coordinator made a record, or None when no reader is
                 wired; every record then writes the whole row.
         """
         self._rows = RowHandler(own)
@@ -94,8 +95,8 @@ class SurveyHandler:
             arrival: The record's arrival key.
 
         Returns:
-            True when its author was no coordinator at the arrival, and the record changed more
-            than the design here while it waited.
+            True when its author may change the design alone, and the record changed more than the
+            design here while it waited.
         """
         noted = SurveyBeyondDesignRow.record == str(record.identifier)
         return (
@@ -104,7 +105,7 @@ class SurveyHandler:
         )
 
     def _may_change_all(self, record: Record, arrival: ArrivalKey) -> bool:
-        return self._coordinators is None or self._coordinators.held_by(record.author, arrival)
+        return self._coordinators is None or self._coordinators.made(record, arrival)
 
     def _show_waiting(self, record: Record) -> None:
         survey = str(record.body["id"])

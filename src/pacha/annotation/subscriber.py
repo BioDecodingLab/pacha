@@ -125,6 +125,7 @@ from pacha.annotation.consensus.field_states import (
     ExpertsLeft,
     FieldJudge,
     RoleAtArrival,
+    RoleOfLateAnswers,
     TouchedFields,
     answered_field,
     ended_fields,
@@ -198,6 +199,15 @@ from pacha.annotation.field_records import (
     ObservationFieldHandler,
     SettingHandler,
 )
+from pacha.annotation.late_answers import (
+    LATE_ACTS_DECISION,
+    LateActsDecisionHandler,
+    decided_answers,
+    decided_fields,
+    leave_out_of_take,
+    taken_answers,
+    taken_fields,
+)
 from pacha.annotation.media_records import (
     CARD_MEDIUM,
     MEDIA_TABLES,
@@ -223,7 +233,13 @@ from pacha.annotation.shown_records import (
     set_locks_of_the_assignment,
 )
 from pacha.annotation.value_records import TaxonomicGroupHandler, ThreatCategoryProposalHandler
-from pacha.shared_kernel.bus import EVERY_ROW, DerivedRows, HandlerFactory, Subscriber
+from pacha.shared_kernel.bus import (
+    EVERY_ROW,
+    DerivedRows,
+    HandlerFactory,
+    RecordHandler,
+    Subscriber,
+)
 from pacha.shared_kernel.coordinators import CoordinatorsInForce, CoordinatorsInForceView
 from pacha.shared_kernel.enumerations import (
     AssignmentState,
@@ -1142,6 +1158,13 @@ class BatchAssignmentHandler:
     take fills none (D-901). It reads the grants that counted at the arrival, so a replay keeps the
     same takes. An assignment that a coordinator gives to someone else follows her choice of
     people (UC-07). A take that the arrival check marks not counted loses its rows all the same.
+    A take that a coordinator's decision counts needs a role that its author had held (CE-7).
+
+    Each take that arrives also leaves a row in ``arrived_take``, whether or not it counts. A
+    coordinator may count the answers of a take that keeps no assignment, and the row then tells
+    in which role they vote (``consensus.field_states.AnswerRoles``). An answer may come before its
+    take, so the take that arrives first leaves out the earlier answers that no decision may count
+    (``late_answers.leave_out_of_take``).
 
     A take that counts covers the sequences of its record that no counted freeing took from the
     batch before its arrival, and it becomes Complete at its own stamp when nothing is left for
@@ -1206,6 +1229,8 @@ class BatchAssignmentHandler:
             arrival: The record's arrival key, or None while the record waits.
         """
         identifier = AssignmentId(record.identifier)
+        if arrival is not None:
+            self._keep_arrived(record, arrival)
         if record.verdict is Verdict.NOT_COUNTED:
             self._forget(identifier)
             return
@@ -1216,13 +1241,13 @@ class BatchAssignmentHandler:
             counts_at = self._position_of_replacement(record, identifier, batch, arrival)
             if counts_at is None:
                 return
-        if counts_at is not None and self._lacks_the_role(record.author, body, batch, counts_at):
+        if counts_at is not None and self._lacks_the_role(record, body, batch, counts_at):
             self._forget(identifier)
             return
         self._judge_and_keep(body, identifier, batch, counts_at)
 
     def issue(
-        self, replacement: AssignmentId, *, issued_by: PersonId, batch: BatchId, at: ArrivalKey
+        self, replacement: AssignmentId, *, reassignment: Record, batch: BatchId, at: ArrivalKey
     ) -> None:
         """Issue the new assignment that waited, if the reassignment's author issued it.
 
@@ -1233,7 +1258,7 @@ class BatchAssignmentHandler:
 
         Args:
             replacement: The new assignment, as the reassignment names it.
-            issued_by: The author of the reassignment.
+            reassignment: The reassignment's record.
             batch: The batch of the assignment that the reassignment closed.
             at: The reassignment's arrival.
         """
@@ -1241,9 +1266,9 @@ class BatchAssignmentHandler:
         if waiting is None:
             return
         if (
-            waiting["assigned_by"] != str(issued_by)
+            waiting["assigned_by"] != str(reassignment.author)
             or waiting["batch"] != str(batch)
-            or self._lacks_the_role(issued_by, waiting, batch, at)
+            or self._lacks_the_role(reassignment, waiting, batch, at)
         ):
             self._forget(replacement)
             return
@@ -1267,6 +1292,30 @@ class BatchAssignmentHandler:
         mark = ReassignmentJudge.mark_in(waiting)
         if mark is not None and mark.reassignment == reassignment:
             self._forget(replacement)
+
+    def _keep_arrived(self, take: Record, arrival: ArrivalKey) -> None:
+        # Nothing checked the body of a refused take, so one that names no batch or no person
+        # leaves no row, and neither does a take of a batch that this file does not hold.
+        try:
+            batch, holder = BatchId(_uuid(take.body, "batch")), PersonId(_uuid(take.body, "holder"))
+        except (KeyError, ValueError):
+            return
+        work = self._kind_of(batch)
+        if work is None:
+            return
+        kind = ASSIGNMENT_KIND[work]
+        kept = self._connection.execute(
+            "INSERT OR IGNORE INTO arrived_take (id, holder, kind, qualified) VALUES (?, ?, ?, ?)",
+            (
+                str(take.identifier),
+                str(holder),
+                kind.value,
+                int(self._roles.ever_qualified(holder, kind, arrival)),
+            ),
+        )
+        # A second handing finds answers that came after the take, which their own arrival judged.
+        if kept.rowcount:
+            leave_out_of_take(self._connection, AssignmentId(take.identifier))
 
     def _waiting_body(self, take: AssignmentId) -> dict[str, object] | None:
         row = self._connection.execute(
@@ -1405,15 +1454,16 @@ class BatchAssignmentHandler:
         return BatchPeople.of(placed)
 
     def _lacks_the_role(
-        self, author: PersonId, body: Mapping[str, object], batch: BatchId, at: ArrivalKey
+        self, act: Record, body: Mapping[str, object], batch: BatchId, at: ArrivalKey
     ) -> bool:
-        # The record's author says who made the take. The body's «assigned_by» does not, since a
-        # changed copy of PACHA can write a coordinator's name there. The holder compares as an
-        # identifier, since a text in capitals names the same person.
-        if author != _uuid(body, "holder"):
+        # The act is the take, or the reassignment that issues it, and its author says who made
+        # the take. The body's «assigned_by» does not, since a changed copy of PACHA can write a
+        # coordinator's name there. The holder compares as an identifier, since a text in capitals
+        # names the same person.
+        if act.author != _uuid(body, "holder"):
             return False
         kind = self._kind_of(batch)
-        return kind is not None and not self._roles.may_take(author, kind, at)
+        return kind is not None and not self._roles.may_take(act, kind, at)
 
     def _kind_of(self, batch: BatchId) -> BatchKind | None:
         if (
@@ -1504,6 +1554,21 @@ def assignment_handler(
         The handler.
     """
     return AssignmentRecordHandler(own, BatchAssignmentHandler(own, limits, people))
+
+
+def _judged_assignment_handler(
+    own: OwnFile,
+    *,
+    limits: BatchLimits | None,
+    people: RolesOnArrival | None,
+    experts: ExpertsInForce | None,
+    models: ModelReads | None,
+) -> FieldJudge:
+    # A decision may count an answer before the take of its batch arrives. The take then shows in
+    # which role the answer votes, so its field is judged again (CE-7). The work of a batch gives
+    # that role by itself, and only an escalation's needs the reader of the experts.
+    voting = RoleOfLateAnswers(assignment_handler(own, limits, people), own, taken_answers)
+    return FieldJudge(voting, own, taken_fields, experts, models)
 
 
 class OrganisationSettingsHandler:
@@ -1618,6 +1683,11 @@ def _answer_handler(
         partial(AnswerHandler, coordinators=coordinators, experts=experts, people=people),
         experts=experts,
     )
+
+
+def _decision_handler(own: OwnFile, *, experts: ExpertsInForce | None = None) -> RecordHandler:
+    # A counted escalated answer votes in a role, which only the readers of the experts tell.
+    return RoleOfLateAnswers(LateActsDecisionHandler(own), own, decided_answers, experts)
 
 
 def ended_holding_rows(
@@ -1748,7 +1818,9 @@ def awaited_rows(
 # judge of pacha.annotation.consensus.field_states, which derives those fields' states again and
 # draws their sequences. A track's removal takes the track's rows out of the draw (D-1085). A
 # version of the rule rules from its arrival and judges every field of its organisation again
-# (D-371, D-694, D-1095).
+# (D-371, D-694, D-1095). A take of a batch is judged too, but its handler needs the reader of the
+# roles, so ``AnnotationSubscriber`` composes it (``_judged_assignment_handler``) and ``HANDLERS``
+# holds the plain handler.
 JUDGED: Final[Mapping[str, tuple[HandlerFactory[OwnFile], TouchedFields]]] = MappingProxyType(
     {
         FOUNDING_RECORD: (FoundingRecordHandler, ruled_fields),
@@ -1769,6 +1841,8 @@ JUDGED: Final[Mapping[str, tuple[HandlerFactory[OwnFile], TouchedFields]]] = Map
         # after the restriction's, so its arrival judges the rows of its field again (D-370,
         # D-1091).
         FIELD_CONSENSUS_SETTING: (SettingHandler, fields_of_the_setting),
+        # A coordinator counts late or discarded answers, whose fields are judged again (CE-7).
+        LATE_ACTS_DECISION: (LateActsDecisionHandler, decided_fields),
         # A merge, and its undoing, send the answers that name the absorbed code to the code kept
         # and back, so the individual fields they vote on are judged again (UC-49 V1.1, V5.2).
         MERGE: (MergeHandler, merged_fields),
@@ -1809,17 +1883,19 @@ def judged_handlers(
     Returns:
         One factory per record type of ``JUDGED``.
     """
-    # The answer, the field row and the version of a field read a role at an arrival, so they get
-    # their readers here (C12 of D-1066). A change of readers and a blanking of answers count from
-    # an author who was a coordinator at the arrival (UC-43 V5, V7, QA-5, D-190). The arrival check
-    # refuses them from anyone else first, and the handlers are a second guard. A doubt that names
-    # nobody passes its field on, and may arrive after the end of its author's holding, so a
-    # message's arrival marks the field again (UC-19 V4, D-941, D-1091). The box of a correction
-    # counts only from an active expert (UC-18 E6). Every other entry comes from the table as it is.
+    # The answer, the field row, the version of a field and the decision on late answers read a
+    # role at an arrival, so they get their readers here (C12 of D-1066). A change of readers and a
+    # blanking of answers count from an author who was a coordinator at the arrival (UC-43 V5, V7,
+    # QA-5, D-190). The arrival check refuses them from anyone else first, and the handlers are a
+    # second guard. A doubt that names nobody passes its field on, and may arrive after the end of
+    # its author's holding, so a message's arrival marks the field again (UC-19 V4, D-941, D-1091).
+    # The box of a correction counts only from an active expert (UC-18 E6). Every other entry comes
+    # from the table as it is.
     factories = {kind: factory for kind, (factory, _) in JUDGED.items()}
     factories[ANSWER] = _answer_handler(coordinators, people, experts)
     factories[FIELD_OF_A_SEQUENCE] = partial(FieldOfASequenceHandler, people=people)
     factories[OBSERVATION_FIELD] = partial(ObservationFieldHandler, coordinators=coordinators)
+    factories[LATE_ACTS_DECISION] = partial(_decision_handler, experts=experts)
     factories[MESSAGE] = partial(ExpertsLeft.over, MessageHandler, message_rows, experts=experts)
     factories[BOUNDING_BOX] = partial(BoundingBoxHandler, experts=experts)
     return {
@@ -1977,6 +2053,8 @@ REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
                 "freeing",
                 "discard",
                 "discard_discarded_answers",
+                "late_answer_decision",
+                "arrived_take",
                 "organisation_settings",
                 # Every field of a sequence comes from a record (D-1114). The judge writes the state
                 # of each field again as its answers replay.
@@ -2072,7 +2150,13 @@ class AnnotationSubscriber:
             **judged_handlers(experts, coordinators, people, models),
             **expert_handlers(experts),
             **closing_handlers(experts),
-            BatchAssignment.record_type: partial(assignment_handler, limits=limits, people=people),
+            BatchAssignment.record_type: partial(
+                _judged_assignment_handler,
+                limits=limits,
+                people=people,
+                experts=experts,
+                models=models,
+            ),
             REASSIGNMENT: partial(
                 ExpertsLeft.over,
                 partial(reassignment_handler, limits=limits, people=people),

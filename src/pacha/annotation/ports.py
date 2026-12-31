@@ -12,6 +12,7 @@ from typing import Protocol
 from pacha.annotation.consulting import SequenceDescription
 from pacha.annotation.domain import BatchPeople, DiskReading, LocalWork, SequenceFacts
 from pacha.shared_kernel import dtos
+from pacha.shared_kernel.author_roles import RoleReads
 from pacha.shared_kernel.dtos import (
     AgreementScope,
     ConsultScope,
@@ -52,7 +53,7 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.model_results import RunSettings
 from pacha.shared_kernel.records import Record
-from pacha.shared_kernel.values import ActivePerson, ArrivalKey, PersonReading, RoleHolder
+from pacha.shared_kernel.values import ActivePerson, PersonReading, RoleHolder
 from pacha.shared_kernel.views import CoveringRun
 
 
@@ -569,13 +570,34 @@ class LockHeartbeats(Protocol):
         """
 
 
-class PeopleReads(Protocol):
+class RolesOnArrival(RoleReads, Protocol):
+    """Reads a person's organisation, and who held a role there when a record arrived.
+
+    The read-only people view serves it, and each method keeps the signature of the same method of
+    ``PeopleView`` (D-1038, D-1057). Example: the handler of a threat category proposal counts a
+    rejection only when its author was a coordinator at its arrival (UC-37 P1).
+    """
+
+    def organisation_on_record(self, person: PersonId) -> OrganisationId | None:
+        """Give the organisation that a person's arrived records name, even after her deletion.
+
+        Args:
+            person: The person.
+
+        Returns:
+            Her organisation, or None when no record of hers arrived and counts.
+        """
+
+
+class PeopleReads(RolesOnArrival, Protocol):
     """Reads a person's standing, roles and display name from Synchronisation and membership.
 
     The read-only people view serves it, and its methods keep the signatures that the class
     diagrams give ``PeopleView.get_person``, ``PeopleView.organisation_of`` and
     ``PeopleView.display_name_of`` (D-1038, D-1057).
-    ``person_of`` keeps the signature of ``ComputerView.person_of``, which the view reads.
+    ``person_of`` keeps the signature of ``ComputerView.person_of``, which the view reads. The
+    preview of a decision on late acts reads the roles as the arrival of the decision does, so
+    the port also gives the reads of ``RolesOnArrival`` (CE-7).
     """
 
     def get_person(self, person: PersonId) -> PersonReading:
@@ -671,10 +693,10 @@ class TimeLimitReads(Protocol):
 
 
 class StationReads(Protocol):
-    """Reads the stations that a sensitive species would protect, for the rule page's preview.
+    """Reads the stations that a sensitive species would protect, for a coordinator's previews.
 
-    The Field register's read-only station view serves it, and its method keeps the signature that
-    the class diagram gives ``StationView.positions_under`` (D-1038, D-1057).
+    The Field register's read-only station view serves it, and ``positions_under`` keeps the
+    signature that the class diagram gives it (D-1038, D-1057).
     """
 
     def positions_under(self, species: SpeciesId) -> list[StationPositionChange]:
@@ -688,37 +710,19 @@ class StationReads(Protocol):
             under the mark.
         """
 
-
-class RolesOnArrival(Protocol):
-    """Reads who held a role in an organisation when a record arrived.
-
-    The read-only people view serves it, and each method keeps the signature of the same method of
-    ``PeopleView`` (D-1038, D-1057). Example: the handler of a threat category proposal counts a
-    rejection only when its author was a coordinator at its arrival (UC-37 P1).
-    """
-
-    def organisation_on_record(self, person: PersonId) -> OrganisationId | None:
-        """Give the organisation that a person's arrived records name, even after her deletion.
+    def positions_if_named(
+        self, species: SpeciesId, sequence: SequenceId, named_at: dt.datetime
+    ) -> list[StationPositionChange]:
+        """List the stations that a late answer would protect if a coordinator counted it (CE-7).
 
         Args:
-            person: The person.
+            species: The species that the answer names.
+            sequence: The sequence that it answers.
+            named_at: When its author gave it.
 
         Returns:
-            Her organisation, or None when no record of hers arrived and counts.
-        """
-
-    def with_role_on_arrival(
-        self, organisation: OrganisationId, role: Role, arrival: ArrivalKey
-    ) -> frozenset[PersonId]:
-        """Give the people of an organisation whose grant of a role counted at an arrival.
-
-        Args:
-            organisation: The organisation.
-            role: The role, such as coordinator.
-            arrival: The record's arrival key (D-1091).
-
-        Returns:
-            The people who held the role then.
+            Each station that nothing protects yet, by its code, with the precision of its position
+            now and once the answer counts.
         """
 
 

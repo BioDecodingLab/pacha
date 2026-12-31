@@ -19,16 +19,18 @@ from pacha.shared_kernel.enumerations import (
     FieldState,
     NotCountedReason,
     NoticeKind,
+    ReviewReason,
     Role,
     TrackKind,
 )
 from pacha.shared_kernel.identifiers import ObservationId, TrackId
-from pacha.shared_kernel.records import Record, Verdict
+from pacha.shared_kernel.records import Record, Verdict, new_record_id
 from pacha.shared_kernel.values import ArrivalKey
 from tests.scenario_bindings.annotation.uc_18_flows import CorrectionScene
 from tests.support.bus import stamp_at
 from tests.support.correction_scenes import correction_scene
 from tests.support.drawn_boxes import placed_box
+from tests.support.late_desk import LateDesk
 from tests.support.records import sample_record
 
 _DEER = 3
@@ -70,6 +72,27 @@ def _correction_signed_by_ivo(scene: CorrectionScene) -> list[Record]:
         )
         for each in written
     ]
+
+
+def _unsent_correction(
+    scene: CorrectionScene, name: str, value: str, *, boxed: bool = False
+) -> list[Record]:
+    """Make the records of an expert's correction, which wait to be sent."""
+    with scene.queue.world.outbox.held() as written:
+        scene.save(name, value=value, tracks=(_boxed_animal(scene),) if boxed else ())
+    return list(written)
+
+
+def _once_more(scene: CorrectionScene, correction: list[Record], value: str) -> Record:
+    """Make a second answer of the same expert, which the service refuses to her (UC-18 E5)."""
+    [answer] = [record for record in correction if record.type == "Answer"]
+    values = [str(scene.row_values[scene.field_of(None)][value])]
+    return answer.model_copy(
+        update={
+            "identifier": new_record_id(answer.time),
+            "body": {**answer.body, "values": values},
+        }
+    )
 
 
 def _verdicts(scene: CorrectionScene, name: str) -> list[tuple[object, ...]]:
@@ -240,6 +263,69 @@ def test_the_correction_of_a_person_who_never_was_an_expert_keeps_no_reason(
         # With a reason, the late acts that a coordinator may count would list it (UC-10 E23.1).
         assert _verdicts(scene, "Ivo") == [(0, None)]
         assert scene.state() is FieldState.FINAL
+
+
+@pytest.mark.parametrize("cause", ["role ended", "key revoked", "never an expert"])
+def test_a_decision_counts_only_the_late_correction_of_an_expert_with_a_good_key(
+    tmp_path: Path, cause: str
+) -> None:
+    with _scene(tmp_path) as scene, LateDesk.beside(scene.queue.world) as desk:
+        if cause == "never an expert":
+            name, records = "Ivo", _correction_signed_by_ivo(scene)
+        else:
+            name, records = "Greta", _unsent_correction(scene, "Greta", "juvenile", boxed=True)
+            # The decision reads the removal of her role from the experts, and the preview reads it
+            # from the people (CE-7).
+            removed = scene.experts.grants[0][3]
+            scene.experts.removals[scene.people["Greta"]] = removed
+            scene.queue.world.people.removals[scene.people["Greta"], Role.EXPERT] = removed
+        for record in records:
+            desk.arrive(record, refused=True)
+        acts = [act.record for group in desk.listed() for act in group.acts]
+        decision = desk.decide(*acts)
+        if cause == "key revoked":
+            # The revocation lands here after the coordinator decided on another computer.
+            desk.refuse_for_key(*acts)
+        listed = [act.record for group in desk.listed() for act in group.acts]
+        coordinator = scene.person("Olga", Role.COORDINATOR)
+        effect = scene.queue.world.service.get_late_acts_effect(coordinator, set(listed))
+
+        desk.arrive(decision)
+
+        counts = cause == "role ended"
+        assert sorted(acts) == sorted(record.identifier for record in records)
+        assert listed == ([] if cause == "key revoked" else acts)
+        assert [row[0] for row in _verdicts(scene, name)] == [int(counts)]
+        assert scene.state() is (FieldState.OPEN if counts else FieldState.FINAL)
+        assert len(effect.leaving_final) == int(counts)
+        assert len(_boxes(scene, name)) == int(counts)
+
+
+@pytest.mark.parametrize("late", ["the correction", "the check"])
+def test_a_late_correction_waits_and_a_late_check_ends_a_wait_from_the_decision_on(
+    tmp_path: Path, late: str
+) -> None:
+    # Each expert answers a field once, so the second answer of one of them counts only by the
+    # decision of a coordinator (UC-18 E5, CE-7).
+    with _scene(tmp_path) as scene, LateDesk.beside(scene.queue.world) as desk:
+        answered_twice, other = (
+            ("Greta", "Henrik") if late == "the correction" else ("Henrik", "Greta")
+        )
+        given = "juvenile" if late == "the correction" else "adult"
+        # A third expert can still answer, so a wait stands in the review queue.
+        scene.person("Irma", Role.EXPERT)
+        first = _unsent_correction(scene, answered_twice, "adult")
+        second = _once_more(scene, first, given)
+        between = _unsent_correction(scene, other, "adult" if given == "juvenile" else "juvenile")
+        for record in [*first, second, *between]:
+            desk.arrive(record)
+        before = scene.waiting()
+
+        desk.arrive(desk.decide(second.identifier))
+
+        disagree = [ReviewReason.ANSWERS_DISAGREE.value]
+        expected = ([], disagree) if late == "the correction" else (disagree, [])
+        assert (before, scene.waiting()) == expected
 
 
 def _henrik_escalates_the_field_on(scene: CorrectionScene) -> None:

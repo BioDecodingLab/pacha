@@ -13,6 +13,7 @@ import pytest
 from pacha.shared_kernel.enumerations import FieldReaders
 from pacha.synchronisation.records import FILE_STAMPS
 from tests.support.blanked_records import (
+    FIELD,
     FieldModule,
     FieldWorld,
     StationWorld,
@@ -58,7 +59,7 @@ def test_a_restriction_takes_the_text_from_a_members_computer_and_from_the_share
     exchange(world, *[greta, nadia] * 5)
 
     assert (texts_in(world, _DEN)[1:], held_texts(nadia, _DEN)) == ([], 0)
-    assert set(module.rows.readers.values()) == {FieldReaders.COORDINATORS_ONLY}
+    assert module.rows.readers[FIELD] is FieldReaders.COORDINATORS_ONLY
     # The answer that takes no text waits for room, and the setting went up with the restriction.
     assert _kinds_waiting(greta) == ["Answer"]
 

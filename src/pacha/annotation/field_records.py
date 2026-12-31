@@ -1246,8 +1246,9 @@ class ObservationFieldHandler:
     """Derives a field's rows from the records of its versions (UC-43 Create, E1.1).
 
     A version that changes who may read the field counts only when its author was a coordinator
-    when it arrived (UC-43 V5, V7, QA-5, D-190). The arrival check refuses such a version first,
-    and this handler is a second guard.
+    when it arrived, or had been one when a coordinator's decision counts it (UC-43 V5, V7, CE-7,
+    QA-5, D-190). The arrival check refuses such a version first, and this handler is a second
+    guard.
     """
 
     def __init__(self, own: OwnFile, coordinators: CoordinatorsInForce | None = None) -> None:
@@ -1335,7 +1336,7 @@ class ObservationFieldHandler:
             before = before if found[0] is None else str(found[0])
         if str(record.body.get("readers", before)) == before:
             return False
-        return self._coordinators is None or not self._coordinators.held_by(record.author, arrival)
+        return self._coordinators is None or not self._coordinators.made(record, arrival)
 
 
 class FieldValueHandler:
