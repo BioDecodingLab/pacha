@@ -11,6 +11,8 @@ import react from '@vitejs/plugin-react';
 import { playwright } from '@vitest/browser-playwright';
 import { defineConfig } from 'vitest/config';
 
+import { textTwins } from './scripts/text-twins.ts';
+
 // The whole of one component test may take 20 s, because the node's parallel checks run a test
 // from two to more than ten times slower than alone. vitest's default of 5 s therefore cut correct
 // tests that take under 1 s alone. The limit of a wait stays Testing Library's 1 s, unless the
@@ -19,7 +21,7 @@ import { defineConfig } from 'vitest/config';
 const COMPONENT_TEST_LIMIT_MS = 20_000;
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [textTwins(), react()],
   test: {
     // Each test file runs in a worker of its own, and the strategy gives the window's suites
     // four workers on the node (D-1119). vitest reads VITEST_MAX_WORKERS itself, and a value
@@ -35,12 +37,13 @@ export default defineConfig({
         '**/*.test.{ts,tsx}',
         // Generated from the local API's OpenAPI document; it holds types only.
         'src/shared/api/schema.ts',
-        // These four entries run only inside Electron or as a command, where the smoke
-        // journey and the token check in scripts/check.sh run them.
+        // These five entries run only inside Electron or as a command, where the smoke
+        // journey, the token check and the check of the texts in scripts/check.sh run them.
         'src/main/index.ts',
         'src/preload/index.ts',
         'src/renderer/main.tsx',
         'scripts/generate-tokens.ts',
+        'scripts/check-texts.ts',
         // Declarations hold no statement to run.
         '**/*.d.ts',
       ],

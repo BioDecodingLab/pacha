@@ -11,10 +11,11 @@ Its roots are the spec itself with its folder of screenshot baselines, plus the 
 
 - A spec that imports e2e/storybook.ts reads the built Storybook: every file of .storybook/
   and each story file whose ID prefix the spec names, or every story file when it names none.
-- A spec that drives Electron reads the built window: the three entries of electron-vite and
-  the page's public folder.
+- A spec that drives Electron reads the built window: the three entries of electron-vite, its
+  settings with the plugins that they import, and the page's public folder.
 
-From each root, the graph follows the relative imports of scripts, style sheets and pages. It
+From each root, the graph follows the relative imports of scripts, style sheets and pages. A
+text file with an English twin also leads to the twin, as LANGUAGE_FILE explains. The graph
 follows the route table's import of a screen only into a screen that the spec opens, as the
 comment of ROUTE_TABLE explains. A changed file decides as follows:
 
@@ -55,6 +56,14 @@ ELECTRON_ENTRIES: Final = (
     WindowPath("src/preload/index.ts"),
     WindowPath("src/renderer/index.html"),
 )
+# The build of the window reads its plugins through these settings, so a change to a plugin, such as
+# the one that picks the language of the texts, can change what every Electron journey sees.
+ELECTRON_SETTINGS: Final = WindowPath("electron.vite.config.ts")
+# The plugin of window/scripts/text-twins.ts answers an import of a text file, such as
+# «home/texts.ts», with that file, its English twin «home/texts.en.ts» and this file, which reads
+# the language of the page. No import names the last two, yet a fault in either breaks the page in
+# both languages, since the page loads all three (ADR-0046).
+LANGUAGE_FILE: Final = WindowPath("src/renderer/language.ts")
 # The route table imports every screen so that the sidebar can list it, and every application
 # frame loads the table, yet a frame renders only the screen that its address or a click opens.
 # The walk therefore follows the table's import of a screen, a file that the table imports only
@@ -69,15 +78,22 @@ SCREENS_FOLDER: Final = "src/renderer/screens/"
 # Vite copies the page's public folder into the build without any import.
 PAGE_PUBLIC_FOLDER: Final = "src/renderer/public"
 # The window files that only the lint, the format, the unit tests, npm audit's filter, the token
-# generator, the installer or a story that no spec opens read. Neither the build of the window,
-# nor Playwright, nor a story that a spec opens reads one, so a change to one alone runs no
-# journey. Once a spec opens a story that imports one, that spec's walk reaches it (D-1119).
+# generator, the check of the texts, the installer or a story that no spec opens read. Neither the
+# build of the window, nor Playwright, nor a story that a spec opens reads one, so a change to one
+# alone runs no journey. Once a spec opens a story that imports one, that spec's walk reaches it
+# (D-1119).
 _READ_BY_OTHER_STEPS: Final = frozenset(
     {
         "audit-exceptions.json",
+        "scripts/check-texts.ts",
         "scripts/contrast.ts",
         "scripts/fast-check-seed.ts",
+        "scripts/loose-texts.ts",
+        "scripts/text-faults.ts",
+        "scripts/text-values.ts",
+        "scripts/texts-waiting.json",
         "scripts/tokens.ts",
+        "scripts/twin-differences.ts",
         "eslint.config.js",
         ".prettierrc.json",
         ".prettierignore",
@@ -278,12 +294,19 @@ class ImportGraph:
             path: A file of the window; one that does not exist or is no text imports nothing.
 
         Returns:
-            The files of the window that its relative imports name and that exist.
+            The files of the window that its relative imports name and that exist, and for a text
+            file with a twin the two files that the plugin adds.
         """
         if path not in self._imports:
             text = _text(self._window / path)
-            self._imports[path] = tuple(target for _, target in self._references(path, text))
+            named = tuple(target for _, target in self._references(path, text))
+            self._imports[path] = named + self._added_by_text_twins(path)
         return self._imports[path]
+
+    def _added_by_text_twins(self, path: WindowPath) -> tuple[WindowPath, ...]:
+        """Give the files that load with a text file although no import names them."""
+        twin = WindowPath(f"{path.removesuffix('.ts')}.en.ts")
+        return (twin, LANGUAGE_FILE) if (self._window / twin).is_file() else ()
 
     def _references(
         self, path: WindowPath, text: str
@@ -361,7 +384,7 @@ class _Window:
             if missing:
                 msg = f"the window lacks electron-vite's entry {missing[0]}"
                 raise JourneyScopeError(msg)
-            roots += [*ELECTRON_ENTRIES, *self.page_public_files]
+            roots += [*ELECTRON_ENTRIES, ELECTRON_SETTINGS, *self.page_public_files]
             opened = EVERY_SCREEN
         return graph.walk(roots, opened)
 

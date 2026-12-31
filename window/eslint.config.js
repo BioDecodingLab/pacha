@@ -68,6 +68,16 @@ export default defineConfig(
     },
   },
   {
+    files: ['src/renderer/**/*texts.en.ts'],
+    rules: {
+      // Spanish grammar needs values that English does not, such as the gender of a noun. The
+      // twin names such a parameter with a leading underscore, which tells the check
+      // window-texts that the value is left out on purpose (ADR-0046). Any other parameter that a
+      // twin leaves unread is still an error.
+      '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
+    },
+  },
+  {
     files: ['src/shared/api/schema.ts'],
     rules: {
       // openapi-typescript writes a response's headers as an index signature, and the check

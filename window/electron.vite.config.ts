@@ -6,6 +6,8 @@
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'electron-vite';
 
+import { textTwins } from './scripts/text-twins.ts';
+
 export default defineConfig({
   main: {},
   preload: {
@@ -17,6 +19,6 @@ export default defineConfig({
     },
   },
   renderer: {
-    plugins: [react()],
+    plugins: [textTwins(), react()],
   },
 });

@@ -43,6 +43,8 @@ WINDOW_FILES: Mapping[str, str] = {
     "vitest.config.ts": "export default {};\n",
     "scripts/generate-tokens.ts": "export {};\n",
     "scripts/tokens.test.ts": "export {};\n",
+    "scripts/text-twins.ts": "export {};\n",
+    "electron.vite.config.ts": "import { textTwins } from './scripts/text-twins.ts';\n",
     "design/tokens.json": "{}\n",
     ".storybook/preview.tsx": "import '../src/renderer/styles/base.css';\n",
     "src/renderer/styles/base.css": (
@@ -206,6 +208,8 @@ def _running(window: Path, *changed: str) -> set[str]:
         pytest.param("scripts/tokens.test.ts", set(), id="unit-test-outside-src"),
         pytest.param("scripts/tokens.ts", set(), id="read-by-a-story-that-no-spec-opens"),
         pytest.param("src/renderer/screens/cameras/Gone.test.tsx", set(), id="deleted-unit-test"),
+        pytest.param("electron.vite.config.ts", {"e2e/smoke.spec.ts"}, id="settings-of-the-build"),
+        pytest.param("scripts/text-twins.ts", {"e2e/smoke.spec.ts"}, id="plugin-of-the-build"),
         pytest.param("package.json", EVERY_SPEC),
         pytest.param("scripts/generate-tokens.ts", EVERY_SPEC, id="no-import-outside-src"),
         pytest.param("tsconfig.web.json", EVERY_SPEC, id="deleted-file-outside-src"),
@@ -230,6 +234,27 @@ def test_a_change_of_several_files_runs_every_spec_that_reaches_one(tmp_path: Pa
     )
 
     assert running == {"e2e/faults.spec.ts", "e2e/surveys.spec.ts", "e2e/smoke.spec.ts"}
+
+
+@pytest.mark.parametrize(
+    "changed", ["src/renderer/screens/surveys/act-texts.en.ts", "src/renderer/language.ts"]
+)
+def test_a_twin_and_the_language_of_the_page_run_the_specs_of_the_spanish_texts(
+    tmp_path: Path, changed: str
+) -> None:
+    window = _window(
+        tmp_path,
+        {
+            "src/renderer/language.ts": "export {};\n",
+            "src/renderer/screens/surveys/Surveys.tsx": "import { ACTS } from './act-texts.ts';\n",
+            "src/renderer/screens/surveys/act-texts.ts": "export {};\n",
+            "src/renderer/screens/surveys/act-texts.en.ts": "export {};\n",
+        },
+    )
+
+    running = _running(window, changed)
+
+    assert running == {"e2e/surveys.spec.ts", "e2e/smoke.spec.ts"}
 
 
 def test_a_story_spec_that_names_no_story_reads_every_story(tmp_path: Path) -> None:

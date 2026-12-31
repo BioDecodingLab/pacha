@@ -1162,7 +1162,7 @@ The following table names what each pending step waits for:
 
 | Steps | Waits for |
 |---|---|
-| The start in Spanish with its language switch (main) | English screen texts and the switch, which no task on the board builds ([D-775](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| The start in Spanish with its language switch (main) | The switch of issue #1186, which comes once every screen text has its English twin ([D-775](../decisions.md#phase-2-requirements-september-to-november-2026), [ADR-0046](../adr/0046-put-an-english-twin-beside-each-text-file.md)). |
 | The two sentences on the log of record files, and the sentence on what other members read (main) | A step that reads the window. The component test of the [sign-up screens](../screens/sign-up.md) proves them, and no operation of the core carries these texts. |
 | Google's warning for a client that Google has not verified (main) | A Google test account (choice 6 of the test strategy). No fake plays Google's consent screen. |
 | Her review batch arrives at the first synchronisation (V4) | The first exchange of a computer that a member adds, which `register_computer_key` does not run; no task on the board builds it. |

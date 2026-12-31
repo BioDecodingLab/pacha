@@ -23,6 +23,7 @@
     "e2e": "playwright test",
     "tokens": "node scripts/generate-tokens.ts",
     "tokens:check": "node scripts/generate-tokens.ts --check",
+    "texts:check": "node scripts/check-texts.ts",
     "api:types": "openapi-typescript src/shared/api/openapi.json -o src/shared/api/schema.ts",
     "api:check": "openapi-typescript src/shared/api/openapi.json -o src/shared/api/schema.ts --check"
   },

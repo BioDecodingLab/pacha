@@ -74,6 +74,12 @@ window_generated() {
   npm --prefix "$WINDOW" run --silent tokens:check
 }
 
+# Each screen text must have its English beside it, and no Spanish may stand outside the Spanish
+# text files, so that every screen can follow the language of its page (D-466, ADR-0046).
+window_texts() {
+  npm --prefix "$WINDOW" run --silent texts:check
+}
+
 # Unit, component and story tests, with the coverage floor of 80% of lines and of branches
 # (D-1119). The stories run in headless Chromium with the accessibility add-on.
 window_tests() {

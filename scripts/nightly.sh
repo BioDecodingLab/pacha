@@ -224,6 +224,7 @@ step rust-fuzz rust_fuzz
 step rust-mutation rust_mutation
 step rust-audit rust_audit
 step window-install window_install
+step window-texts window_texts
 # The window's properties draw from the night's first seed, where the pull-request checks keep
 # one fixed seed, so each night draws other values and a failure prints its seed (D-1119).
 # The steps that start Chromium or Electron wait for their turn in the queue of

@@ -96,7 +96,7 @@ Each departure keeps the design system ([D-1117](../decisions.md#how-the-coding-
 | Departure | Reason |
 | --- | --- |
 | The tagline names no organisation, and the panel has no photo. | [D-1082](../decisions.md#repository-release-and-documents) and [D-1113](../decisions.md#repository-release-and-documents). |
-| No «Español / English» switch. | PACHA's screens have Spanish texts only, so a switch would change nothing (point 4 below). |
+| No «Español / English» switch. | The texts of this screen have no English twin yet, so a switch would change nothing (point 4 below). |
 | «Añadir el código de otra organización» on the first card. | The frame has one field, and V5 needs two codes. |
 | «La carpeta de mi organización está en una unidad de red» on the first card. | No frame leads to the card of the network drive (E3). |
 | The sign-in names Microsoft for an Azure client, carries no brand icon and warns only for Google. | Version 1.0 works with Google Drive and OneDrive, and the icon set holds no brand. |
@@ -129,7 +129,7 @@ The following points need the planner or a later task:
 1. No operation reads a join code, so the window reads it as the core writes it and takes the storage from the form of the client's identifier.
 2. The core gives no signal for a full client (E14) and alerts no coordinator from this screen.
 3. No operation says whether a member signed up before. `register_computer_key` also accepts a person whom a coordinator recorded and who never signed up, so the button of V4 relies on her answer and could skip the commitment.
-4. [UC-44](../use-cases/UC-44.md) asks for English and a language switch on the first screen ([D-775](../decisions.md#phase-2-requirements-september-to-november-2026)). PACHA has no English screen texts yet.
+4. [UC-44](../use-cases/UC-44.md) asks for English and a language switch on the first screen ([D-775](../decisions.md#phase-2-requirements-september-to-november-2026)). This screen has neither yet: its texts wait for their English twin ([ADR-0046](../adr/0046-put-an-english-twin-beside-each-text-file.md)), and issue #1186 builds the switch.
 5. On a network drive the core's `register_computer_key` refuses every person, since no record keeps her PACHA user name. The button of V4 therefore ends in a refusal there, as the [design of the module](../design/synchronisation-and-membership.md) records.
 6. Each local store holds one organisation until issue #545. The second organisation of V5 and the offer of V6 therefore end in a refusal.
 7. A dialog is drawn outside the part of the window that a start-up question hides. A dialog that she opened before a late question therefore stays over the card.
