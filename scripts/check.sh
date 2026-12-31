@@ -777,6 +777,7 @@ start window-types window_types
 start window-eslint window_lint
 start window-prettier window_format
 start window-generated window_generated
+start window-texts window_texts
 start window-tests in_browser_queue window_tests "$OUT"
 start storybook window_storybook "$OUT"
 STORYBOOK=$!

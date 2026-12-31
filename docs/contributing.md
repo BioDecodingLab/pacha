@@ -6,6 +6,8 @@
 
 This guide tells a contributor how a change enters PACHA. The change goes on its own branch, through a pull request, past the tools of [D-1105](decisions.md#rules-of-the-code). Its text follows channel 2, its page of `docs/` changes with it, and it keeps to the points C1 to C26. [D-1084](decisions.md#repository-release-and-documents) puts every change on a branch and keeps every branch, because the branches are the project's history. [D-1105](decisions.md#rules-of-the-code) lints and formats every file before it is committed. [D-1063](decisions.md#rules-of-the-code) makes channel 2 of the writing directive mandatory and has every comment state its reason, so a developer who reads only the code understands why it does what it does. [D-1063](decisions.md#rules-of-the-code) sets C1 to C6 and [D-1066](decisions.md#rules-of-the-code) sets C7 to C26, each point of [D-1066](decisions.md#rules-of-the-code) reopenable by its number. A version tag builds the three systems' installers on GitHub's machines ([D-1104](decisions.md#repository-release-and-documents)). Until 1 June 2027, only the repository's collaborators take part, under the code of conduct and the security policy at the repository's root (C25 of [D-1066](decisions.md#rules-of-the-code)). A release tag also signs each installer's version record with PACHA's release key, as [the section on the release key](#the-release-key-signs-each-installers-version-record-at-a-release-tag) says. The testing strategy has its own page: [testing.md](testing.md).
 
+PACHA ships in Spanish and English ([D-466](decisions.md#phase-2-requirements-september-to-november-2026)), so each new screen text comes with its English in the same pull request. [The section on the twins](#each-screen-text-has-an-english-twin-beside-its-spanish-file) shows how.
+
 ## Background
 
 The following table defines each term the guide relies on. Tool and practice names that the glossaries lack take their definition from the decision that adopts them.
@@ -33,6 +35,8 @@ The following table defines each term the guide relies on. Tool and practice nam
 | AppImage, disk image and ad hoc signature | An AppImage is a Linux program in one file that runs without an install. A disk image is the file through which macOS hands out a program; an ad hoc signature signs it with no paid Apple identity. | `PACHA-1.0.0-arm64.dmg` holds `PACHA.app`, which a person drags out and approves once in System Settings. |
 | architecture decision record (ADR) | A short record of one decision of the architecture, with its context, the decision and its consequences. | Every comment in PACHA's code states its reason in words and cites the ADR that keeps the decision ([D-1063](decisions.md#rules-of-the-code)). |
 | docstring in Google's format | The docstring that every public module, class and function carries (C4 of [D-1063](decisions.md#rules-of-the-code)). | A docstring that restates the signature fails review. |
+| text file and twin | A text file holds the Spanish texts of one screen of the window. Its twin holds the same texts in English, in the same folder ([ADR-0046](adr/0046-put-an-english-twin-beside-each-text-file.md)). | `home/texts.ts` is a text file, and `home/texts.en.ts` is the name of its twin. |
+| page of the window | The document that the Electron window loads. It keeps one language until it loads again, and an English page shows the English texts. | The address of an English page says `?language=en`. |
 | NewType | A Python type that gives a base type a new name, so a type checker refuses one kind of identifier where another belongs (Robust Python, Ch. 4). | BatchId = NewType("BatchId", str) keeps a batch's identifier out of a parameter that takes a PersonId. |
 | enumeration | A type whose values form a closed list, written in Python as an Enum (Robust Python, Ch. 8). | DeploymentState holds the four states of a deployment: Active, Ended, Ingested and Archived. |
 | data class | A Python class, marked @dataclass, that holds a record of named fields (Robust Python, Ch. 9). | DatasetRequest holds the dataset request that get_dataset_preview receives. |
@@ -239,6 +243,54 @@ Before you commit, run the following checklist over every sentence you wrote:
 8. Lists and tables introduced and parallel, terms consistent, pronouns clear.
 9. Grammar and spelling checked.
 
+## Each screen text has an English twin beside its Spanish file
+
+The texts of a screen stand in a text file, and their English stands in its twin ([ADR-0046](adr/0046-put-an-english-twin-beside-each-text-file.md)). The following invented text file holds a title and two texts that show a number:
+
+```ts
+// window/src/renderer/screens/example/texts.ts
+export const WORK = {
+  title: 'Trabajo pendiente',
+  progress: (done: number, total: number) => `${String(done)} de ${String(total)} secuencias`,
+  others: (count: number, feminine: boolean) =>
+    `${feminine ? 'las otras' : 'los otros'} ${String(count)}`,
+} as const;
+```
+
+The following twin gives the same texts in English:
+
+```ts
+// window/src/renderer/screens/example/texts.en.ts
+/**
+ * The English twin of `texts.ts`: an English page shows these texts in place of the Spanish
+ * ones, and the two files stand side by side so that a change of one shows the other (D-466).
+ */
+
+import type { TwinOf } from '../../text/text-twin.ts';
+import type * as Spanish from './texts.ts';
+
+export const WORK: TwinOf<typeof Spanish.WORK> = {
+  title: 'Pending work',
+  progress: (done, total) => `${String(done)} of ${String(total)} sequences`,
+  others: (count, _feminine) => `the other ${String(count)}`,
+};
+```
+
+A component imports `./texts.ts` and never names the twin. The plugin of `window/scripts/text-twins.ts` answers that import with the English texts on an English page and with the Spanish ones otherwise. `window/src/renderer/language.ts` alone reads the language from the address. Node scripts and Playwright specs run without the plugin, so they read the Spanish texts.
+
+A new text needs the following steps, all in one pull request:
+
+1. Write the Spanish text in the text file of its screen. A new text file is named `texts.ts`, or with a name that ends in `-texts.ts`.
+2. Write the English text under the same name in the twin, with the terms of the [glossary](glossary.md) and British spelling. A new twin opens with one comment that names its Spanish file and says why it stands beside it; every other comment stays in the Spanish file.
+3. Give each export of the twin the type `TwinOf<typeof Spanish.NAME>`, so that `tsc` refuses a parameter of another type.
+4. Show in English every value that the Spanish text shows, in each of its forms. The check of step 6 reads the forms together, so it passes a plural that says only `photos` while the singular shows the number. Where only Spanish grammar needs a parameter, start its name in the twin with an underscore, as in `_feminine`.
+5. In a component, write a date, a number or a list with `pageLocale('es-EC')` of `language.ts`, never with a fixed Spanish locale. An English page then writes with `en-GB`.
+6. Run `npm --prefix window run texts:check`, which names each fault with its file and its line ([checks.md](checks.md#each-check-fails-on-one-kind-of-fault)).
+
+A twin may import from its own Spanish file a value that has no language, such as a list of codes, and the check refuses a Spanish text that the twin takes from there. The check knows Spanish by its letters and by the words of `window/scripts/loose-texts.ts`. When it passes a Spanish text, add one of the text's words there.
+
+The list `window/scripts/texts-waiting.json` excuses the texts that had no English when the check reached main. No task adds to that list, and the task that adds the switch of the language deletes it.
+
 ## The page of docs/ changes with the code
 
 [D-1067](decisions.md#repository-release-and-documents) puts the important deliverables in `docs/`, extremely concise and clear, and the coding agents update them as they code. The following rules govern a page:
@@ -273,7 +325,7 @@ C1 to C26 number the points of the coding talk only ([D-1063](decisions.md#rules
 
 | Point | Rule | Reason or source |
 | --- | --- | --- |
-| C1 | Write code, names, comments and commit messages in English, with Spanish only in the screen-text files. | [D-1063](decisions.md#rules-of-the-code) |
+| C1 | Write code, names, comments and commit messages in English. Spanish stands only in the Spanish text files of the window, each with [its English twin](#each-screen-text-has-an-english-twin-beside-its-spanish-file). | [D-1063](decisions.md#rules-of-the-code) sets the rule, and [D-466](decisions.md#phase-2-requirements-september-to-november-2026) ships PACHA in both languages. |
 | C2 | Take names from the conceptual model, under the rules of intent of Robust Python (Ch. 1, 3, 4, 8, 9 and 10). | [D-1053](decisions.md#the-model-and-how-it-is-reviewed) asks for clear attributes, so the model and the code communicate with their future maintainers. |
 | C3 | Declare a type for every value, with mypy and Pydantic 2 in strict mode and immutable data classes inside the modules. | [D-1063](decisions.md#rules-of-the-code) |
 | C4 | Write comments that say why and what must stay true, and a docstring in Google's format for every public module, class and function. | [D-1063](decisions.md#rules-of-the-code): a developer who reads only the code understands why it does what it does. |

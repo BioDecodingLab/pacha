@@ -4,12 +4,16 @@
  */
 
 import type { StorybookConfig } from '@storybook/react-vite';
+import { mergeConfig } from 'vite';
+
+import { textTwins } from '../scripts/text-twins.ts';
 
 const config: StorybookConfig = {
   stories: ['../src/renderer/**/*.stories.tsx'],
   addons: ['@storybook/addon-a11y', '@storybook/addon-vitest'],
   framework: '@storybook/react-vite',
   core: { disableTelemetry: true },
+  viteFinal: (settings) => mergeConfig(settings, { plugins: [textTwins()] }),
 };
 
 export default config;
