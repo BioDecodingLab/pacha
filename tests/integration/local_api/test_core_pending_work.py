@@ -101,7 +101,7 @@ def test_the_home_of_a_coordinator_lists_the_member_who_awaits_a_role(
     coordinator = work.person("Beatriz Lozano", Role.COORDINATOR)
     member = work.person("Celso Rivas")
     # Her own Person record is the first about her, so no coordinator recorded her.
-    WaitingMembership(work).arrived(PERSON, member, 1, person=str(member))
+    WaitingMembership(work).arrived(PERSON, member, 1, person=str(member), language="Spanish")
 
     role = _home_of(coordinator, module_files.folder, History())
 

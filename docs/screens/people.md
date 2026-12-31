@@ -39,6 +39,8 @@ A refused act shows the reason in words, and E6 names the coordinator who must a
 
 No record carries a full name ([D-770](../decisions.md#phase-2-requirements-september-to-november-2026)), so a computer learns the full name that another computer typed from the person's file, at its next exchange. Until then, the screen names her by her display name, which it reads with `get_person`. A person with neither name reads «Persona sin nombre», or «Persona anonimizada» once she is inactive.
 
+On a network drive, a person who signed up waits in the list with «Espera un rol» as soon as a coordinator's exchange brings her file. The coordinator then gives her a role or deletes her, as with any other person ([D-1003](../decisions.md#phase-2-requirements-september-to-november-2026), [the sign-ups that wait](../design/synchronisation-and-membership.md#how-a-new-computer-key-comes-to-be-trusted)).
+
 ## States
 
 The stories of the screen show the following states:

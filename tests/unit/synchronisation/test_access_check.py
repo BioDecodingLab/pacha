@@ -16,17 +16,23 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from pacha.shared_kernel.bus import WaitingRecord
 from pacha.shared_kernel.enumerations import (
     FolderKind,
+    InterfaceLanguage,
     NoticeKind,
     PersonStatus,
     Role,
     RoleGrantState,
 )
 from pacha.shared_kernel.files import OwnFile, to_column
-from pacha.shared_kernel.identifiers import PersonId, StorageAccountId
+from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId, StorageAccountId
 from pacha.shared_kernel.records import Record, Verdict
-from pacha.synchronisation.access_check import AccessVerdict, access_verdict
+from pacha.synchronisation.access_check import (
+    AccessVerdict,
+    access_verdict,
+    first_waiting_authors,
+)
 from pacha.synchronisation.ports import CloudStoreFullError
 from pacha.synchronisation.records import (
     FOLDER_ACCESS_REMOVAL,
@@ -34,11 +40,12 @@ from pacha.synchronisation.records import (
     Audience,
     FolderAccessRemovalBody,
     PersonBody,
+    RecordMaker,
     RemovedAccess,
     read_body,
 )
 from pacha.synchronisation.store import MembershipRows
-from tests.support.clock import START
+from tests.support.clock import START, FakeClock
 from tests.support.exchange_world import ORGANISATION
 from tests.support.exchange_world import PERSON as GRETAS_PERSON
 from tests.support.folder_access import (
@@ -275,6 +282,19 @@ def test_a_coordinators_later_change_of_her_details_keeps_her_in_the_report(
         assert _awaiting(scene) == [{"members": [str(nadia)]}]
 
 
+def test_the_first_waiting_record_with_a_language_names_who_made_a_person_known() -> None:
+    # Greta records Nadia, who later changes the language of her screens in a record of her own.
+    maker = RecordMaker(FakeClock(), ComputerKeyId("5a" * 32))
+    nadia = PersonId(uuid.uuid4())
+    body = PersonBody(person=nadia, organisation=ORGANISATION, language=InterfaceLanguage.SPANISH)
+    waiting = [
+        WaitingRecord.stored(maker.make(PERSON, body, author=author))
+        for author in (GRETAS_PERSON, nadia)
+    ]
+
+    assert first_waiting_authors(waiting) == {nadia: GRETAS_PERSON}
+
+
 def test_a_storage_that_does_not_answer_leaves_the_check_for_the_next_exchange(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -463,7 +483,8 @@ def _removal(scene: AccessScene) -> FolderAccessRemovalBody:
 
 def _waiting_person_record(scene: AccessScene, *, about: PersonId) -> Record:
     """Put a Person record of Greta's about a person in her outbox, as ``create_person`` does."""
-    body = PersonBody(person=about, organisation=ORGANISATION)
+    # The command writes the language of the computer, which makes the person known (UC-36 V8).
+    body = PersonBody(person=about, organisation=ORGANISATION, language=InterfaceLanguage.SPANISH)
     record = scene.greta.record(PERSON, **body.model_dump(mode="json", exclude_none=True))
     scene.greta.outbox.append(record)
     return record
@@ -491,7 +512,7 @@ def _person_record(
                 PERSON,
                 str(author),
                 arrived,
-                json.dumps({"person": str(about)}),
+                json.dumps({"person": str(about), "language": InterfaceLanguage.SPANISH}),
                 verdict.value,
                 arrived,
             ),

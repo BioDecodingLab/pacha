@@ -9,6 +9,10 @@ and the registration inside them is the one that a coordinator's computer reads 
 A key's holder is the person whom the record that made the key trusted names: the founding
 record for the founder's first key, and the countersignature for every other key. A key's own
 registration never names its holder, since the person who holds the key writes it.
+
+On a network drive nothing shows who wrote a file, so a coordinator confirms each first sign-up
+before her computer countersigns its key (UC-44 E2.4, D-1003). ``waiting_sign_ups`` gives the
+sign-ups that she can confirm, each with the one key that counts as the person's first (D-1114).
 """
 
 import contextlib
@@ -16,24 +20,33 @@ import datetime as dt
 import json
 import sqlite3
 import uuid
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Final, Self
 
+from pacha.shared_kernel.bus import WaitingRecord
 from pacha.shared_kernel.enumerations import Role
 from pacha.shared_kernel.files import OwnFile, to_column
 from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId
 from pacha.shared_kernel.record_files import computer_key_of
-from pacha.shared_kernel.records import Record, Verdict, decode_record
+from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import Fingerprint
 from pacha.synchronisation import records
 from pacha.synchronisation.act_check import KeyHolders
 from pacha.synchronisation.arrival_check import FORMAT_READERS, FileCheck
-from pacha.synchronisation.domain import ComputerKey, SpareKey, spare_signature_holds
+from pacha.synchronisation.domain import (
+    ComputerKey,
+    SpareKey,
+    points_beyond_sign_up,
+    spare_signature_holds,
+)
 from pacha.synchronisation.exchange_parts import SigningKeys
-from pacha.synchronisation.exchange_store import ExchangeStore, FileState
-from pacha.synchronisation.file_parts import record_lines_of
+from pacha.synchronisation.exchange_store import ExchangeStore, FileState, ReadRecord
+from pacha.synchronisation.file_parts import SHORTEST_RECORD_LINE, last_line_of, record_lines_of
+from pacha.synchronisation.ports import StampChecker
+from pacha.synchronisation.stamps import arrival_of
 from pacha.synchronisation.store import MembershipRows
 
 
@@ -56,6 +69,21 @@ class WaitingRegistration:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class WaitingSignUp:
+    """A first sign-up on a network drive, whose file waits for the stamp of its key.
+
+    Attributes:
+        person: The person who signed up.
+        key: The key of the computer that she signed up on, by its full fingerprint.
+        record: The ``Person`` record that she wrote, with the fingerprint of its line.
+    """
+
+    person: PersonId
+    key: ComputerKeyId
+    record: WaitingRecord
+
+
 def waiting_registrations(
     own: OwnFile, check: FileCheck = FORMAT_READERS.check
 ) -> Mapping[ComputerKeyId, WaitingRegistration]:
@@ -63,9 +91,10 @@ def waiting_registrations(
 
     The commands that answer a registration take it from this list (P2 of the contract of
     countersign_key_registration). A registration counts as waiting when a file of its own key
-    carries it and the file checks against the public part that the registration gives. Such a
-    file proves only that its writer holds the key; whose key it is stays for the countersigning
-    check (UC-10 E15).
+    carries it and the file checks against the public part that the registration gives. A line
+    that someone changed in a copy of the file gives none (UC-10 E13). Such a file proves only
+    that its writer holds the key; whose key it is stays for the countersigning check (UC-10
+    E15).
 
     Args:
         own: The module's own file.
@@ -74,17 +103,69 @@ def waiting_registrations(
     Returns:
         Each waiting registration under its key's fingerprint.
     """
-    found: dict[ComputerKeyId, WaitingRegistration] = {}
-    for key, content, record in _waiting_records(own):
-        if record.type != records.COMPUTER_KEY_REGISTRATION:
-            continue
-        body = _body_or_none(records.ComputerKeyRegistrationBody, record)
-        if body is None or body.computer_key != key:
-            continue
-        public_key = bytes.fromhex(body.public_key)
-        if computer_key_of(public_key) == key and check(content, public_key, None).accepted:
-            found[key] = WaitingRegistration(record, body)
-    return found
+    return _listed(_new_key_files(own, check))
+
+
+def waiting_sign_ups(
+    own: OwnFile, stamps: StampChecker, check: FileCheck = FORMAT_READERS.check
+) -> Sequence[WaitingSignUp]:
+    """List the first sign-ups that wait on this computer, at most one for each person (D-1114).
+
+    A file holds a sign-up when it carries the registration of its own key beside the ``Person``
+    record that the same person wrote about herself. A command that adds a computer names itself
+    in the registration, so its key is a later one and gives no sign-up. Neither does a key that
+    a coordinator refused (UC-10 E15), nor a file that claims a person whom this computer knows:
+    a sign-up on a network drive always takes a new identifier, so that file is a forgery.
+
+    When two keys claim one person, one of the two files is a forgery, whose author read her
+    identifier in her file. PACHA gets a file's stamps before it sends the file, so the forgery
+    arrived later, and the sign-up that arrived first is given. While one of the files lacks two
+    valid stamps, nothing proves the order, so neither is given.
+
+    Args:
+        own: The module's own file.
+        stamps: The check of a notary's stamp, which gives the arrival of a file (D-371).
+        check: The arrival check of a record file, whatever its format (D-1046, D-1093).
+
+    Returns:
+        The sign-ups, in the order of their files' paths.
+    """
+    files = list(_new_key_files(own, check))
+    listed = _listed(files)
+    found = [
+        (file, sign_up)
+        for file in files
+        if (sign_up := _sign_up_in(file, listed[file.key])) is not None
+    ]
+    # The chain of trust and the people take a read of the record table each, which an exchange
+    # without a waiting sign-up saves (QA-4).
+    if not found:
+        return ()
+    refused_keys = _Chain.read(own.connection).refused
+    known = _known_people(own)
+    claims: dict[PersonId, list[tuple[_NewKeyFile, WaitingSignUp]]] = {}
+    for file, sign_up in found:
+        if sign_up.key not in refused_keys and sign_up.person not in known:
+            claims.setdefault(sign_up.person, []).append((file, sign_up))
+    firsts = (_first_to_arrive(rivals, stamps) for rivals in claims.values())
+    return tuple(sign_up for sign_up in firsts if sign_up is not None)
+
+
+def waiting_person_records(own: OwnFile) -> Sequence[WaitingRecord]:
+    """List every ``Person`` record of the files that wait for their key, whoever wrote it.
+
+    Args:
+        own: The module's own file.
+
+    Returns:
+        The records, each with the fingerprint of its line. No check has passed them, so they
+        serve only to name what a module may have applied before (D-370).
+    """
+    return [
+        WaitingRecord(read.record, read.fingerprint)
+        for read in _records_in(own, FileState.WAITING_FOR_KEY)
+        if read.record.type == records.PERSON
+    ]
 
 
 class TrustedKeys(SigningKeys):
@@ -210,6 +291,161 @@ def spare_keys(own: OwnFile) -> Mapping[ComputerKeyId, SpareKey]:
         the founding record arrives.
     """
     return _Chain.read(own.connection).spares
+
+
+@dataclass(frozen=True, slots=True)
+class _NewKeyFile:
+    """A file that waits for its key and passes its check with the key that it registers.
+
+    Attributes:
+        key: The key that signed the file.
+        fingerprint: The file's fingerprint, which the notaries stamped.
+        stamps: The stamps of the file's last line.
+        records: The records of the file, without a line that someone changed after its author
+            signed the file (UC-10 E13).
+        registrations: The registrations of the key among those records, one at least.
+    """
+
+    key: ComputerKeyId
+    fingerprint: Fingerprint
+    stamps: Sequence[str]
+    records: Sequence[ReadRecord]
+    registrations: Sequence[WaitingRegistration]
+
+
+def _new_key_files(own: OwnFile, check: FileCheck) -> Iterator[_NewKeyFile]:
+    for key, content in _files_in(own, FileState.WAITING_FOR_KEY):
+        lines = _read_lines(content)
+        named = _registrations_of(key, [read for read in lines if read is not None])
+        if not named:
+            continue
+        checked = check(content, bytes.fromhex(named[0].body.public_key), None)
+        if not checked.accepted or checked.fingerprint is None:
+            continue
+        # The signature covers the list of the lines' fingerprints, so a file with a changed line
+        # still passes, and only the comparison of each line shows the change (D-581, D-953).
+        signed = [
+            read
+            for read, matches in zip(lines, checked.records_match, strict=True)
+            if matches and read is not None
+        ]
+        registrations = _registrations_of(key, signed)
+        if registrations:
+            stamps = last_line_of(content).stamps
+            yield _NewKeyFile(key, checked.fingerprint, stamps, signed, registrations)
+
+
+def _registrations_of(
+    key: ComputerKeyId, reads: Sequence[ReadRecord]
+) -> Sequence[WaitingRegistration]:
+    """Give the registrations among a file's records that name the key and its public part."""
+    found: list[WaitingRegistration] = []
+    for read in reads:
+        if read.record.type != records.COMPUTER_KEY_REGISTRATION:
+            continue
+        body = _body_or_none(records.ComputerKeyRegistrationBody, read.record)
+        if (
+            body is not None
+            and body.computer_key == key
+            and computer_key_of(bytes.fromhex(body.public_key)) == key
+        ):
+            found.append(WaitingRegistration(read.record, body))
+    return found
+
+
+def _listed(files: Iterable[_NewKeyFile]) -> Mapping[ComputerKeyId, WaitingRegistration]:
+    # A key has one registration here, so a coordinator's answer to the key always concerns the
+    # person of that registration (P2 of the contract of countersign_key_registration).
+    return {file.key: file.registrations[-1] for file in files}
+
+
+def _sign_up_in(file: _NewKeyFile, listed: WaitingRegistration) -> WaitingSignUp | None:
+    """Give the sign-up that a file holds, or None when it holds none.
+
+    ``listed`` is the one registration under which a coordinator's computer answers the file's
+    key. The holder of a key can register two people with it, in two files. A file that carries
+    another registration than the listed one therefore gives nothing, or the coordinator would
+    confirm one person and her computer would countersign the key for the other (D-954).
+    """
+    person = listed.body.person
+    if listed.body.act is not None or listed not in file.registrations:
+        return None
+    for read in file.records:
+        record = read.record
+        if (
+            record.type == records.PERSON
+            and record.author == person
+            # The record must be about herself. The arrival check also refuses a person without a
+            # role who sets more than her display name and her language, such as a specialty, so
+            # no list shows her here (D-370).
+            and not points_beyond_sign_up(record, person)
+            and _body_or_none(records.PersonBody, record) is not None
+        ):
+            return WaitingSignUp(person, file.key, WaitingRecord(record, read.fingerprint))
+    return None
+
+
+def _first_to_arrive(
+    rivals: Sequence[tuple[_NewKeyFile, WaitingSignUp]], stamps: StampChecker
+) -> WaitingSignUp | None:
+    """Give the sign-up of the key whose file arrived first among those that claim one person."""
+    sign_ups = {sign_up.key: sign_up for _, sign_up in rivals}
+    if len(sign_ups) == 1:
+        return next(iter(sign_ups.values()))
+    arrivals: dict[ComputerKeyId, dt.datetime] = {}
+    for file, sign_up in rivals:
+        # Only the stamps inside the file count. Those that her next file may carry are later
+        # than her file, and a forger can stamp his own file before she gets them (D-597).
+        arrival = arrival_of(stamps, file.fingerprint, file.stamps)
+        if arrival is not None:
+            # Anyone may put a copy of a file beside it, without its stamps or with later ones,
+            # so a key's earliest arrival counts and a copy never delays it (UC-10 E17).
+            arrivals[sign_up.key] = min(arrival, arrivals.get(sign_up.key, arrival))
+    if arrivals.keys() != sign_ups.keys():
+        return None
+    first = min(arrivals.values())
+    earliest = [key for key, arrival in arrivals.items() if arrival == first]
+    # Two files stamped at one instant prove no order either.
+    return sign_ups[earliest[0]] if len(earliest) == 1 else None
+
+
+type _NamingBody = records.PersonBody | records.PersonRemovalBody
+
+_NAMING_BODIES: Final[Mapping[str, type[_NamingBody]]] = MappingProxyType(
+    {records.PERSON: records.PersonBody, records.PERSON_REMOVAL: records.PersonRemovalBody}
+)
+
+
+def _known_people(own: OwnFile) -> frozenset[PersonId]:
+    """List the people whom a record creates or removes, so that no sign-up may claim them.
+
+    The record that creates a person always names a language. A coordinator's later change names
+    none, so the specialty that she gives a sign-up leaves the sign-up to stand until her stamp.
+    A record counts here too while its file waits only for its notary stamps, since its key is
+    already trusted and a forger can read the file (D-597).
+    """
+    bodies: list[_NamingBody | None] = [
+        _read_or_none(records.PersonBody, str(body))
+        for (body,) in own.connection.execute(
+            'SELECT "body" FROM "record" WHERE "verdict" = ? AND "type" = ?',
+            (to_column(Verdict.COUNTS), records.PERSON),
+        ).fetchall()
+    ]
+    bodies += [
+        _body_or_none(_NAMING_BODIES[read.record.type], read.record)
+        for read in _records_in(own, FileState.WAITING_FOR_STAMPS)
+        if read.record.type in _NAMING_BODIES
+    ]
+    named = {
+        body.person
+        for body in bodies
+        if isinstance(body, records.PersonRemovalBody)
+        or (body is not None and body.language is not None)
+    }
+    # The table holds each removal that counts. It also holds the one that a coordinator just made
+    # here, whose record still waits in the outbox (D-1091).
+    removed = own.connection.execute('SELECT "id" FROM "person_removal"').fetchall()
+    return frozenset(named | {PersonId(uuid.UUID(str(person))) for (person,) in removed})
 
 
 _TRUST_RECORDS: Final = (
@@ -418,10 +654,10 @@ def _vouched_while_waiting(
 ) -> bytes | None:
     # A coordinator's new computer is not trusted yet, so the spare key's countersignature waits
     # inside her new key's own file. The spare's signature proves it on its own (D-1004).
-    for _, _, record in _waiting_records(own):
-        if record.type != records.COUNTERSIGNATURE:
+    for read in _records_in(own, FileState.WAITING_FOR_KEY):
+        if read.record.type != records.COUNTERSIGNATURE:
             continue
-        countersignature = _body_or_none(records.CountersignatureBody, record)
+        countersignature = _body_or_none(records.CountersignatureBody, read.record)
         if countersignature is not None and _spare_signed(spares, countersignature):
             named = _named_public_key(countersignature, key)
             if named is not None:
@@ -489,16 +725,36 @@ def _file_keys(
     return {Fingerprint(str(file)): ComputerKeyId(str(key)) for file, key in rows}
 
 
-def _waiting_records(own: OwnFile) -> Iterator[tuple[ComputerKeyId, bytes, Record]]:
-    for waiting in ExchangeStore(own).files_in(FileState.WAITING_FOR_KEY):
-        if waiting.key is None or waiting.content is None:
-            continue
-        for line in record_lines_of(waiting.content):
-            try:
-                record = decode_record(line)
-            except ValueError:
-                continue
-            yield waiting.key, waiting.content, record
+def _records_in(own: OwnFile, state: FileState) -> Iterator[ReadRecord]:
+    for _, content in _files_in(own, state):
+        yield from (read for read in _read_lines(content) if read is not None)
+
+
+def _files_in(own: OwnFile, state: FileState) -> Iterator[tuple[ComputerKeyId, bytes]]:
+    for file in ExchangeStore(own).files_in(state):
+        if file.key is not None and file.content is not None:
+            yield file.key, file.content
+
+
+def _read_lines(content: bytes) -> Sequence[ReadRecord | None]:
+    """Read each record line of a file, with None in the place of a line that is no record.
+
+    The file's check answers for each line by its place. A line left out here would therefore stop
+    the comparison in ``_new_key_files``, and one member's file with such a line would empty the
+    list of every coordinator (UC-44 E2.4).
+    """
+    return [_read_line(line) for line in record_lines_of(content)]
+
+
+def _read_line(line: bytes) -> ReadRecord | None:
+    # Each exchange reads a file that waits for its key once for each module, so a file of
+    # millions of lines too short for a record must cost no call to the reader (RF-5 in
+    # docs/security/threat-model.md).
+    if len(line) < SHORTEST_RECORD_LINE:
+        return None
+    with contextlib.suppress(ValueError):
+        return ReadRecord.read(line)
+    return None
 
 
 def _read_or_none[B: FrozenModel](model: type[B], body: str) -> B | None:

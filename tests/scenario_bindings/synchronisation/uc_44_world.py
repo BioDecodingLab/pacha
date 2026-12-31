@@ -75,6 +75,7 @@ from tests.scenario_bindings.synchronisation.uc_44_exchange import (
     notices_of_waiting_keys,
 )
 from tests.support.computers import arrive
+from tests.support.exchange_world import FakeStampChecker
 from tests.support.founder_files import FounderFiles
 from tests.support.founding import CLIENT, PLACE, SHARED, FoundingWorld, founding_world
 from tests.support.key_registrations import keep_arrived_in_file, keep_waiting_records
@@ -875,6 +876,7 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
                 console=console,
                 clock=None if beside is None else beside.clock,
                 exchange=exchange,
+                stamps=FakeStampChecker(),
             )
         )
         self._computers[name], self._exchanges[name] = opened, exchange

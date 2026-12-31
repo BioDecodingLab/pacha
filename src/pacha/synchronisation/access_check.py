@@ -360,15 +360,18 @@ def _contacts(rows: MembershipRows, now: dt.datetime) -> dict[str, _Contact]:
 
 
 def first_waiting_authors(waiting: Iterable[WaitingRecord]) -> dict[PersonId, PersonId]:
-    """Give the author of the first waiting Person record about each person, by the person.
+    """Give who wrote the waiting Person record that made each person known, by the person.
 
-    A coordinator who records a person writes the first Person record about her (UC-36
-    main-create). That record waits while this computer is offline, and its file waits for its
-    stamps while no notary answers (D-597). The person's row exists at once, so the report of the
-    access check and the coordinators' home read the waiting record too.
+    The record that creates a person always names a language, so the first one that names a
+    language created her. A coordinator's later change names none, and it leaves a member who
+    signed up among those who await a role (UC-44 E2.4). A coordinator who records a person
+    writes the record that creates that person herself (UC-36 main-create). That record waits
+    while this computer is offline, and its file waits for its stamps while no notary answers
+    (D-597). The person's row exists at once, so the report of the access check and the
+    coordinators' home read the waiting record too.
 
     Args:
-        waiting: The records that this computer made and that have not arrived.
+        waiting: The records that wait on this computer.
 
     Returns:
         The author by the person, as ``MembershipRows.awaiting_role`` takes them.
@@ -376,8 +379,9 @@ def first_waiting_authors(waiting: Iterable[WaitingRecord]) -> dict[PersonId, Pe
     authors: dict[PersonId, PersonId] = {}
     for item in waiting:
         if item.record.type == PERSON:
-            about = read_body(PersonBody, item.record).person
-            authors.setdefault(about, item.record.author)
+            body = read_body(PersonBody, item.record)
+            if body.language is not None:
+                authors.setdefault(body.person, item.record.author)
     return authors
 
 

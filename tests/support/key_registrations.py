@@ -12,7 +12,7 @@ from collections.abc import Sequence
 from typing import Final
 
 from pacha.shared_kernel.files import OwnFile, to_column
-from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId
+from pacha.shared_kernel.identifiers import ComputerKeyId, OrganisationId, PersonId
 from pacha.shared_kernel.record_files import Ed25519Signer, WrittenRecordFile, write_record_file
 from pacha.shared_kernel.records import Record, Verdict, encode_record
 from pacha.shared_kernel.services import TrustedClock
@@ -25,7 +25,7 @@ from pacha.synchronisation.exchange_store import (
     ReceivedFile,
 )
 from pacha.synchronisation.records import RecordMaker
-from tests.support.record_check import first_line_for
+from tests.support.record_check import ORGANISATION, first_line_for
 
 _CHANGED: Final = "its line no longer matches the fingerprint that its author signed"
 
@@ -48,23 +48,38 @@ def new_key_file(
     return key, record_file_of(key, [registration, *more])
 
 
-def record_file_of(key: ComputerKey, records: Sequence[Record]) -> WrittenRecordFile:
+def record_file_of(
+    key: ComputerKey,
+    records: Sequence[Record],
+    *,
+    organisation: OrganisationId = ORGANISATION,
+    folder: str = "shared-folder",
+) -> WrittenRecordFile:
     """Write a key's first record file with the records given, in their order.
 
     Args:
         key: The key that signs the file, with its private part.
         records: The file's records.
+        organisation: The organisation that the file's first line names.
+        folder: The folder that the first line names.
 
     Returns:
         The file.
     """
     signer = Ed25519Signer(key.private)
     lines = [encode_record(record) for record in records]
-    return write_record_file(first_line_for(signer, 1, None), lines, signer)
+    first = first_line_for(signer, 1, None, folder)
+    named = first.model_copy(update={"organisation": organisation})
+    return write_record_file(named, lines, signer)
 
 
 def keep_waiting(
-    own: OwnFile, key: ComputerKey, file: WrittenRecordFile, clock: TrustedClock
+    own: OwnFile,
+    key: ComputerKey,
+    file: WrittenRecordFile,
+    clock: TrustedClock,
+    *,
+    name: str | None = None,
 ) -> str:
     """Keep a file in a computer's exchange rows as a file that waits for its key (UC-10 V6).
 
@@ -73,11 +88,13 @@ def keep_waiting(
         key: The key that signed the file.
         file: The file.
         clock: The trusted clock, which dates the sight of the file.
+        name: The file's name, by which the computer orders the files that wait; None for a name
+            that starts with the key.
 
     Returns:
         The file's path in the store.
     """
-    path = f"shared-folder/records/{key.computer_key[:16]}-0001.jsonl"
+    path = f"shared-folder/records/{name or key.computer_key[:16]}-0001.jsonl"
     ExchangeStore(own).note_file(
         ReceivedFile(
             path=path,
