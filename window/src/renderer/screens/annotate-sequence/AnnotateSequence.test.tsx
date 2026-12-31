@@ -480,7 +480,7 @@ describe('the fixed footer shows the acts that its handlers give', () => {
       within(footer)
         .getAllByRole('button')
         .map((button) => button.textContent),
-    ).toEqual([`${TEXTS.blank}${FOOTER_KEYS.blank}`]);
+    ).toEqual([`${TEXTS.blank}${FOOTER_KEYS.blank}`, TEXTS.later]);
   });
 
   it('shows «Listo, siguiente», «Duda» and «No hay animal» and no act that the screen does not give', async () => {
@@ -495,12 +495,13 @@ describe('the fixed footer shows the acts that its handlers give', () => {
       `${TEXTS.done}${FOOTER_KEYS.done}`,
       `${TEXTS.doubt}${FOOTER_KEYS.doubt}`,
       `${TEXTS.blank}${FOOTER_KEYS.blank}`,
+      TEXTS.later,
     ]);
     expect(footer).toHaveTextContent('Falta: Especie, Cuántos, Qué hace, Sexo');
   });
 
   it('shows her fields and each act, and the key D asks which fields she doubts', async () => {
-    await arrange(sequenceCore(CONTENTS), { onLater: vi.fn(), onHandBack: vi.fn() });
+    await arrange(sequenceCore(CONTENTS), { onHandBack: vi.fn() });
     expect(screen.getByRole('region', { name: 'Especie' })).toBeVisible();
 
     focusTheCanvas();

@@ -7460,6 +7460,20 @@ class TrackView(FrozenModel):
     following_progress: float | None
 
 
+class KeptMarks(FrozenModel):
+    """Holds what her kept work carries besides her answers on the tracks.
+
+    Her tracks show the kept answers, but no track holds these four values. Without them, a
+    sequence that comes back would lose her comment and start its screen time again (UC-02 V11
+    and E2).
+    """
+
+    comment: str | None
+    marked_camera_setup: bool
+    raised_counts: tuple[RaisedCount, ...]
+    time_on_screen: dt.timedelta
+
+
 class SequenceToAnswer(FrozenModel):
     """Holds the sequence to answer that get_next_sequence returns."""
 
@@ -7471,6 +7485,9 @@ class SequenceToAnswer(FrozenModel):
     fields: tuple[FieldStatus, ...]
     sequences_left: int
     blind: bool
+    # None while she has kept no work on the sequence, which is the case of a sequence that she
+    # has not opened before.
+    kept: KeptMarks | None = None
 
 
 class UnsavedWork(FrozenModel):

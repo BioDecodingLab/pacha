@@ -19,6 +19,7 @@ const STORY = 'screens-annotatesequence--';
 // Every state of the canvas, as the stories name them.
 const STATES = [
   'sequence',
+  'recovered',
   'brightness',
   'clip',
   'does-not-open',
@@ -116,6 +117,7 @@ const STATES = [
 // of their own, so their baselines record what the docs page says of them.
 const BASELINES = [
   'sequence',
+  'recovered',
   'brightness',
   'answering',
   'flagged-species',
@@ -271,6 +273,7 @@ async function settled(page: Page, state: string): Promise<void> {
     return;
   }
   const ready: Record<string, string> = {
+    recovered: 'Recuperamos tu trabajo sin guardar',
     // The mark of the hole stands on the animal's bar, under the first photo.
     'box-gone': 'ya no se ve foto',
     'box-split': 'Dividiste la pista',
@@ -1007,4 +1010,79 @@ test('an annotator of a blind batch draws a box and takes it back with the keybo
   await expect(page.getByText(/^Dibujaste la caja/u)).toBeVisible();
   await page.keyboard.press('Control+z');
   await expect(page.getByText('Deshiciste el último cambio.')).toBeVisible();
+});
+
+// She marks the three animals and names them, which the fake core of the story keeps, so the
+// footer then waits only for what she did not answer.
+async function answerTheSpecies(page: Page): Promise<void> {
+  await startAtTheTop(page);
+  await tabTo(page, page.getByRole('button', { name: 'Marcar todas' }));
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('/');
+  await page.keyboard.type('puma');
+  const results = page.getByRole('radiogroup', { name: 'Resultados de la búsqueda' });
+  await tabTo(page, results.getByRole('radio', { name: /Puma/ }));
+  await page.keyboard.press('Space');
+  await expect(footerOf(page)).toContainText('Falta: Qué hace, Sexo');
+}
+
+// A footer inside the panel is no landmark in a browser, so the class names it.
+const footerOf = (page: Page): Locator => page.locator('.annotate-footer');
+
+test('an annotator sets a sequence aside and finds it again with her work, with the keyboard alone (UC-02 V11)', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await openStory(page, origin, storyIds, `${STORY}keeping`);
+  await settled(page, 'sequence');
+  await answerTheSpecies(page);
+  const later = page.getByRole('button', { name: 'Luego', exact: true });
+
+  await tabTo(page, later);
+  await page.keyboard.press('Enter');
+
+  // The next sequence holds one animal and none of her answers, and it takes the focus.
+  await expect(page.getByRole('checkbox', { name: /Animal 2/ })).toHaveCount(0);
+  await expect(footerOf(page)).toContainText('Falta: Especie');
+  await expect(page.getByRole('region', { name: 'Anotar una secuencia' })).toBeFocused();
+  expect(await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()).toHaveProperty(
+    'violations',
+    [],
+  );
+
+  await tabTo(page, later);
+  await page.keyboard.press('Enter');
+
+  await expect(page.getByRole('checkbox', { name: /Animal 2/ })).toBeVisible();
+  await expect(footerOf(page)).toContainText('Falta: Qué hace, Sexo');
+  await expect(page.getByText('Recuperamos tu trabajo sin guardar')).toHaveCount(0);
+});
+
+test('an annotator closes the window in the middle of an answer and opens it again with her work (UC-02 E2)', async ({
+  context,
+  page,
+  origin,
+  storyIds,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await openStory(page, origin, storyIds, `${STORY}keeping`);
+  await settled(page, 'sequence');
+  await answerTheSpecies(page);
+  await page.close();
+
+  const again = await context.newPage();
+  await again.setViewportSize({ width: 1440, height: 960 });
+  await openStory(again, origin, storyIds, `${STORY}keeping`);
+  await settled(again, 'sequence');
+
+  await expect(
+    again.getByRole('status').filter({ hasText: 'Recuperamos tu trabajo' }),
+  ).toBeVisible();
+  await expect(footerOf(again)).toContainText('Falta: Qué hace, Sexo');
+  expect(await new AxeBuilder({ page: again }).withTags(WCAG_TAGS).analyze()).toHaveProperty(
+    'violations',
+    [],
+  );
 });

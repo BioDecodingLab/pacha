@@ -13,9 +13,10 @@ import sqlite3
 import uuid
 from typing import Final
 
+from pacha.annotation.answering import COUNT_COLUMN
 from pacha.annotation.domain import may_answer
 from pacha.annotation.ports import RolesOnArrival
-from pacha.shared_kernel.dtos import TrackView
+from pacha.shared_kernel.dtos import RaisedCount, TrackView
 from pacha.shared_kernel.enumerations import FieldReaders, NotCountedReason, Role
 from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import (
@@ -67,6 +68,9 @@ _READERS_AND_VALUES: Final = (
     " LEFT JOIN field_value v ON v.field = f.id"
 )
 
+# The number field that holds the count of a species (D-083).
+_COUNT_FIELDS: Final = "SELECT id FROM observation_field WHERE camtrap_column = ?"
+
 
 def lost_a_field_at(
     connection: sqlite3.Connection,
@@ -117,13 +121,7 @@ def without_restricted_answers(
     Returns:
         The tracks without her answers and behaviour spans on such a field.
     """
-    fields: set[ObservationFieldId] = set()
-    values: set[str] = set()
-    for field, readers, value in connection.execute(_READERS_AND_VALUES):
-        if not may_answer(FieldReaders(str(readers)), roles):
-            fields.add(ObservationFieldId(uuid.UUID(str(field))))
-            if value is not None:
-                values.add(str(value))
+    fields, values = _restricted_from(connection, roles)
     return tuple(
         track.model_copy(
             update={
@@ -135,6 +133,46 @@ def without_restricted_answers(
         )
         for track in tracks
     )
+
+
+def without_restricted_counts(
+    connection: sqlite3.Connection, raised: tuple[RaisedCount, ...], roles: frozenset[Role]
+) -> tuple[RaisedCount, ...]:
+    """Leave out the raised counts that show a value of a restricted field (UC-02 E15.1).
+
+    A raised count names a species and holds a value of the count field, so she reads it only
+    while she may answer both fields.
+
+    Args:
+        connection: The connection to Annotation's own file.
+        raised: The raised counts of her kept work.
+        roles: The roles that she holds now.
+
+    Returns:
+        The raised counts that she may still read.
+    """
+    fields, values = _restricted_from(connection, roles)
+    counts = {
+        ObservationFieldId(uuid.UUID(str(field)))
+        for (field,) in connection.execute(_COUNT_FIELDS, (COUNT_COLUMN,))
+    }
+    if counts & fields:
+        return ()
+    return tuple(one for one in raised if one.species not in values)
+
+
+def _restricted_from(
+    connection: sqlite3.Connection, roles: frozenset[Role]
+) -> tuple[set[ObservationFieldId], set[str]]:
+    """Give the fields that a person with these roles may not answer, and their values."""
+    fields: set[ObservationFieldId] = set()
+    values: set[str] = set()
+    for field, readers, value in connection.execute(_READERS_AND_VALUES):
+        if not may_answer(FieldReaders(str(readers)), roles):
+            fields.add(ObservationFieldId(uuid.UUID(str(field))))
+            if value is not None:
+                values.add(str(value))
+    return fields, values
 
 
 def refuse_restricted_answers(

@@ -21,10 +21,11 @@ export interface ScreenTime {
  *
  * @param now - The moment, in milliseconds on a clock that never steps back.
  * @param visible - Whether the sequence is in front of her at that moment.
+ * @param counted - The milliseconds that an earlier session kept for the sequence (UC-02 E2).
  * @returns The count, which runs only while the sequence is in front of her.
  */
-export function startTime(now: number, visible: boolean): ScreenTime {
-  return { elapsed: 0, runningSince: visible ? now : undefined };
+export function startTime(now: number, visible: boolean, counted = 0): ScreenTime {
+  return { elapsed: counted, runningSince: visible ? now : undefined };
 }
 
 /**

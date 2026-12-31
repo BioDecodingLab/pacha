@@ -9,13 +9,14 @@ import json
 import uuid
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Literal
 
 import pytest
 
 from pacha.annotation.restricted_answers import refuse_restricted_answers
 from pacha.annotation.subscriber import judged_handlers
 from pacha.shared_kernel.bus import reaction_name
-from pacha.shared_kernel.dtos import BehaviourSpanView, TrackAnswer, TrackView
+from pacha.shared_kernel.dtos import BehaviourSpanView, RaisedCount, TrackAnswer, TrackView
 from pacha.shared_kernel.enumerations import (
     AnswerDisposition,
     FieldReaders,
@@ -467,6 +468,54 @@ def test_the_work_that_she_set_aside_shows_no_value_of_the_restricted_field(
 
     assert shown is not None
     assert _shown(shown.tracks) == ([scene.number], [])
+
+
+@pytest.mark.parametrize(
+    "kept_to_coordinators",
+    [
+        pytest.param("listed", id="the species field"),
+        pytest.param("number", id="the count field"),
+    ],
+)
+def test_the_work_that_she_set_aside_shows_no_raised_count_of_a_restricted_field(
+    restricting: _Restricting, kept_to_coordinators: Literal["listed", "number"]
+) -> None:
+    # UC-02 E15.1: a raised count names a species and holds a value of the count field.
+    scene, service = restricting.scene, restricting.world.service
+    with restricting.world.own.transaction() as connection:
+        connection.execute(
+            "UPDATE observation_field SET camtrap_column = 'count' WHERE id = ?",
+            (str(scene.number),),
+        )
+    partial = scene.answer_tracks({}).model_copy(
+        update={"raised_counts": (RaisedCount(species=str(scene.values[0]), count=4),)}
+    )
+    service.set_aside_sequence(scene.holder, scene.assignment, scene.sequence, partial)
+    field = scene.listed if kept_to_coordinators == "listed" else scene.number
+    _keep_to_coordinators(restricting.world, field)
+
+    shown = service.get_next_sequence(scene.holder, scene.assignment)
+
+    assert shown is not None
+    assert shown.kept is not None
+    assert shown.kept.raised_counts == ()
+
+
+def test_the_work_that_she_set_aside_keeps_its_raised_count_under_another_restriction(
+    restricting: _Restricting,
+) -> None:
+    # UC-02 E15.1 drops only her values for the restricted field, here one that no count names.
+    scene, service = restricting.scene, restricting.world.service
+    raised = (RaisedCount(species=str(scene.values[0]), count=4),)
+    partial = scene.answer_tracks({}).model_copy(update={"raised_counts": raised})
+    service.set_aside_sequence(scene.holder, scene.assignment, scene.sequence, partial)
+    _keep_to_coordinators(restricting.world, scene.number)
+
+    shown = service.get_next_sequence(scene.holder, scene.assignment)
+
+    assert shown is not None
+    assert shown.kept is not None
+    assert shown.kept.raised_counts == raised
 
 
 def test_the_tracks_of_the_open_sequence_show_no_value_of_the_restricted_field(

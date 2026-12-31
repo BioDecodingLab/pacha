@@ -332,7 +332,10 @@ from pacha.annotation.ports import (
     TimeLimitReads,
 )
 from pacha.annotation.private_data import refusal_for
-from pacha.annotation.restricted_answers import without_restricted_answers
+from pacha.annotation.restricted_answers import (
+    without_restricted_answers,
+    without_restricted_counts,
+)
 from pacha.annotation.review_reads import ReviewReads
 from pacha.annotation.reviewing import AnswerRow, HeldRow, MessageRow, ProposalRow
 from pacha.annotation.rule_effect import RuleEffects
@@ -470,6 +473,7 @@ from pacha.shared_kernel.dtos import (
     IndividualView,
     InferenceRequest,
     JobValue,
+    KeptMarks,
     LastAnswer,
     LeftOutGroup,
     LockConflict,
@@ -505,6 +509,7 @@ from pacha.shared_kernel.dtos import (
     ProposalAdjustment,
     ProposalView,
     ProposedBatch,
+    RaisedCount,
     RangeViolation,
     RankingCriterion,
     ReadingBarrier,
@@ -704,6 +709,22 @@ _READY_REPLIES: Final = (
 def _assignment_of(value: object) -> AssignmentId | None:
     """Read the assignment of an answer, which an expert's correction lacks (I-19)."""
     return None if value is None else AssignmentId(UUID(str(value)))
+
+
+def _kept_marks(kept: SequenceAnswer | None, raised: tuple[RaisedCount, ...]) -> KeptMarks | None:
+    """Picks from her kept work what no track of the sequence holds (UC-02 V11.2 and E2.1).
+
+    The caller passes the raised counts that she may still read, since a restriction of a field
+    also hides the counts that show its values (E15.1).
+    """
+    if kept is None:
+        return None
+    return KeptMarks(
+        comment=kept.comment,
+        marked_camera_setup=kept.marked_camera_setup,
+        raised_counts=raised,
+        time_on_screen=kept.time_on_screen,
+    )
 
 
 def _line_of(listed: Listed) -> SequenceLine:
@@ -6069,6 +6090,8 @@ class Annotation:
             fields: the fields the batch asks for, with progress and choices (A92, A65).
             sequences_left: a.batch.countSequencesLeft(annotator), computed.
             blind: C52.blind of the batch (UC-02 V17).
+            kept: the comment, camera-setup mark, raised counts and time on screen of the work that
+                her computer keeps on the sequence, or None without kept work (UC-02 V11.2, E2.1).
         """
         a_assignment = self._find_assignment(assignment)
         left = self._left_for(a_assignment, annotator)
@@ -13651,6 +13674,8 @@ class Annotation:
             unsaved=sequence in work.answers,
         )
         shown = {each.track for each in tracks}
+        kept = work.answers.get(sequence)
+        raised = () if kept is None else kept.raised_counts
         return SequenceToAnswer(
             sequence=sequence,
             media=media,
@@ -13669,6 +13694,7 @@ class Annotation:
             fields=self._field_statuses(a_assignment, annotator, sequence, roles, given),
             sequences_left=left,
             blind=bool(blind),
+            kept=_kept_marks(kept, without_restricted_counts(self._own.connection, raised, roles)),
         )
 
     def _her_track_answers(

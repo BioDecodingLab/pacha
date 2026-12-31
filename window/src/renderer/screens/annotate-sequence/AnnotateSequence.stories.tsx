@@ -35,10 +35,12 @@ import {
   required,
   savingCore,
   SEQUENCE,
+  SPECIES_CHOICES,
   sequenceCore,
   TRACKS,
   VEHICLE_TRACK,
 } from './fixtures.ts';
+import { keepingCore } from './kept-fixtures.ts';
 import {
   assignmentIn,
   changesCore,
@@ -122,7 +124,6 @@ const meta = {
   args: {
     api: sequenceCore(CONTENTS),
     batch: BATCH,
-    onLater: fn(),
     onHandBack: fn(),
   },
   beforeEach: () => {
@@ -136,6 +137,49 @@ type Story = StoryObj<typeof meta>;
 
 /** The first photo of the next sequence, with the batch's progress and the footer (UC-02 step 2). */
 export const Sequence: Story = {};
+
+/**
+ * The first sequence of a session with work that she did not save, and the line of frame
+ * 183:16443 that says PACHA recovered it (UC-02 E2).
+ */
+export const Recovered: Story = {
+  args: {
+    api: sequenceCore(CONTENTS, {
+      ...SEQUENCE,
+      tracks: SEQUENCE.tracks.map((track, index) =>
+        index === 0
+          ? {
+              ...track,
+              field_answers: [
+                {
+                  field: FIELD_IDS.species,
+                  kind: 'value',
+                  value: required(SPECIES_CHOICES[0]).value,
+                  doubt: null,
+                  origin: 'ChosenByAnnotator',
+                  model: null,
+                },
+              ],
+            }
+          : track,
+      ),
+      kept: {
+        comment: null,
+        marked_camera_setup: false,
+        raised_counts: [],
+        time_on_screen: 'PT42S',
+      },
+    }),
+  },
+};
+
+/**
+ * A canvas whose fake core keeps her work as PACHA's core does, so a journey can press «Luego»
+ * and close the window in the middle of an answer (UC-02 V11 and E2).
+ */
+export const Keeping: Story = {
+  args: { api: keepingCore(CONTENTS) },
+};
 
 /**
  * The third photo, taken at night, as frame 47:2461 draws it: the card «Brillo y contraste» at
@@ -589,7 +633,7 @@ export const MovingOn: Story = {
     );
     await expect(canvas.queryByRole('button', { name: /^Listo, siguiente/ })).toBeNull();
     await expect(canvas.queryByRole('button', { name: /^No hay animal/ })).toBeNull();
-    await expect(canvas.getByRole('button', { name: /^Luego/ })).toBeVisible();
+    await expect(canvas.queryByRole('button', { name: /^Luego/ })).toBeNull();
     await expect(canvas.getByRole('button', { name: /^Devolver el lote/ })).toBeVisible();
   },
 };

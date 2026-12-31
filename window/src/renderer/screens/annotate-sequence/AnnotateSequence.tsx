@@ -7,8 +7,10 @@
  * The screen calls get_next_sequence for the sequence, count_sequences_left for the progress and
  * get_medium for each medium it shows. Every tool changes only her view. «Listo, siguiente» and
  * «No hay animal» save her answer with record_sequence_answers and then show the next sequence
- * (UC-02 steps 3 and 4); the other acts of the footer come from the screen that opens it. The
- * tool «Recalcular propuestas» asks for the proposals again, which a blind batch never offers
+ * (UC-02 steps 3 and 4). «Luego» sets the sequence aside, and PACHA keeps her work after each
+ * change, so an interrupted session goes on where it stopped (UC-02 V11 and E2). The hand-back
+ * comes from the screen that opens this one. The tool «Recalcular propuestas» asks for the
+ * proposals again, which a blind batch never offers
  * (UC-02 V16 and V17). When get_next_sequence gives none, nothing is left to answer, so the
  * canvas asks whether she ends the batch (UC-02 V12).
  *
@@ -34,7 +36,7 @@ import { choiceName, EMPTY_DRAFT } from './answer-draft.ts';
 import { BatchPaws } from './BatchPaws.tsx';
 import { NOTICE_TEXTS, OFFLINE_TEXTS, REPAIR_TEXTS } from './changes-texts.ts';
 import { NoticeDialog, noticeWords } from './NoticeDialog.tsx';
-import { answerOfDraft, blankAnswer, type SequenceAnswer } from './save-answer.ts';
+import type { SequenceAnswer } from './save-answer.ts';
 import { type ChangeNotice, noticeKey, useChanges } from './use-changes.ts';
 import { useOpenSequenceCheck } from './use-open-sequence.ts';
 import { type OtherBatch, useOtherBatch } from './use-other-batch.ts';
@@ -66,8 +68,11 @@ import type { OpenWork } from '../hand-back/hand-back-view.ts';
 import { SHORTCUT_TEXTS, TEXTS } from './texts.ts';
 import { useGuide } from './use-guide.ts';
 import { useNextSequence } from './use-next-sequence.ts';
+import { useRecoveredWork } from './use-recovered-work.ts';
 import { useRecompute } from './use-recompute.ts';
 import { useShownSequence } from './use-shown-sequence.ts';
+import { RecoveredNotice } from './RecoveredNotice.tsx';
+import { workOfSequence } from './kept-work.ts';
 import { RECOMPUTE_KEY, type RecomputeTool } from './ViewTools.tsx';
 
 import './annotate-sequence.css';
@@ -83,12 +88,12 @@ export interface BatchOfAssignment {
 }
 
 /**
- * What the screen needs; it owns the acts «Listo, siguiente», «Duda» and «No hay animal», which
- * change her answer.
+ * What the screen needs; it owns the acts «Listo, siguiente», «Duda», «No hay animal» and
+ * «Luego», which change her answer or keep it.
  */
 export interface AnnotateSequenceProps extends Omit<
   SequenceActions,
-  'onDone' | 'onDoubt' | 'onBlank' | 'onHandBack'
+  'onDone' | 'onDoubt' | 'onBlank' | 'onLater' | 'onHandBack'
 > {
   /**
    * Opens the hand-back of her batch (UC-05) with the sequence she has open, whose work is
@@ -149,6 +154,7 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
   const { annotator, assignment } = props;
   const api = useLocalApi();
   const { sequence, askAgain } = useNextSequence(annotator, assignment);
+  const recovery = useRecoveredWork(annotator, sequence);
   const sequenceKey = sequence.kind === 'ready' ? (sequence.value?.sequence ?? 'none') : '';
   const changes = useChanges(annotator, assignment, sequenceKey);
   const left = useLoaded<number>(
@@ -348,6 +354,10 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
       setAwaited(undefined);
     }
   }
+  const showNext = (): void => {
+    movedOn.current = true;
+    askAgain();
+  };
   // Her answer so far on the sequence on the canvas, which a repair and a check of her batch keep.
   const unsaved = (): SequenceAnswer | undefined => {
     // Until the fields are read she has marked nothing here, and an answer with no track would
@@ -355,19 +365,7 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
     if (shown === null || marked?.sequence !== shown.sequence) {
       return undefined;
     }
-    const time = marked.timeOnScreen();
-    // A sequence with no animal gives no answer from its draft, and the core then keeps one with
-    // no track, which is no blank of hers.
-    const answer = answerOfDraft(
-      shown,
-      marked.fields,
-      marked.draft,
-      time,
-      marked.raised,
-      marked.accepted,
-      marked.spans,
-    ) ?? { ...blankAnswer(shown, time), blank: false };
-    return { ...answer, comment: marked.comment, marked_camera_setup: marked.cameraSetup };
+    return workOfSequence(shown, marked, marked.timeOnScreen());
   };
   // A medium that did not open twice sends its sequence to repair with her unsaved work, and
   // the next sequence shows; a refused call leaves the sequence on the canvas (UC-02 E1).
@@ -398,6 +396,9 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
     const marks = unsaved()?.track_answers.filter(
       (track) => track.field_answers.length > 0 || track.behaviour_spans.length > 0,
     );
+    // A keep that arrived after the repair would mark the sequence as left open, and it would
+    // then come first instead of at the end of the batch (UC-02 E1.2).
+    await answer.current?.keeping.settle();
     const result = await api.call('/media/send_sequence_to_repair', {
       member: annotator,
       sequence: shown.sequence,
@@ -409,6 +410,7 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
     if (result.outcome !== CallOutcome.Done) {
       // A refused repair may be asked again when the medium fails anew.
       repairing.current.delete(shown.sequence);
+      answer.current?.keeping.resume();
       // The store may have stopped answering since the last exchange, and the core then refuses
       // the repair, so a file that is not here waits for it too (UC-02 E3 step 2).
       if (
@@ -422,8 +424,7 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
       return;
     }
     setRepaired(REPAIR_TEXTS.sent(broken.kind, alike.indexOf(broken) + 1, alike.length));
-    movedOn.current = true;
-    askAgain();
+    showNext();
   };
   const waits = changes.wait;
   // The stage of the wait takes the canvas only when her first file is missing and she changed
@@ -470,10 +471,7 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
     // A restriction takes one field away and leaves her assignment open (UC-02 E15).
     false,
   );
-  const showNext = (): void => {
-    movedOn.current = true;
-    askAgain();
-  };
+
   // The question of the media that do not fit opens once for the canvas (UC-02 E11), and waits
   // for the other dialogs to close.
   const [roomSeen, setRoomSeen] = useState(false);
@@ -581,13 +579,15 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
           onPick={work.select}
           tracksTab={shown === null ? undefined : <TracksPanel editing={work} />}
           handle={answer}
+          opened={sequence.kind === 'ready' ? (sequence.value ?? undefined) : undefined}
+          boxActs={work.acts}
           scope={scope}
           noticeSlot={noticeSlot}
+          // After a save or «Luego» the same sequence may return at once, with no line.
           onNext={() => {
-            movedOn.current = true;
-            askAgain();
+            recovery.forget();
+            showNext();
           }}
-          onLater={closing === undefined ? props.onLater : undefined}
           onHandBack={
             closing !== undefined || props.onHandBack === undefined
               ? undefined
@@ -598,6 +598,7 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
         />
       </aside>
       {preparing && noticeSlot !== null ? createPortal(<PreparingBand />, noticeSlot) : null}
+      {recovery.found && noticeSlot !== null ? createPortal(<RecoveredNotice />, noticeSlot) : null}
       <ShortcutsDialog
         open={shortcutsOpen}
         onOpenChange={setShortcutsOpen}

@@ -8,15 +8,21 @@ keeps it in the real file.
 
 import datetime as dt
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
 
-from pacha.shared_kernel.dtos import ProposalAcceptance, SequenceAnswer
+from pacha.annotation.service import Annotation
+from pacha.shared_kernel.dtos import (
+    KeptMarks,
+    ProposalAcceptance,
+    RaisedCount,
+    SequenceAnswer,
+)
 from pacha.shared_kernel.enumerations import AcceptanceScope
 from pacha.shared_kernel.errors import InvalidInputError
-from pacha.shared_kernel.identifiers import ModelId, SequenceId
+from pacha.shared_kernel.identifiers import AssignmentId, ModelId, PersonId, SequenceId
 from pacha.shared_kernel.records import Record
 from tests.support.annotation import PartitionWorld
 from tests.support.answers import AnswerScene, accepted_value
@@ -159,3 +165,44 @@ def test_the_hand_back_preview_names_the_sequences_left_open_before_those_set_as
         preview = world.service.get_hand_back_preview(scene.holder, scene.assignment)
 
     assert (preview.open_sequence, preview.set_aside) == (latest, (earlier, aside))
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        pytest.param(Annotation.keep_partial_answer, id="the sequence left open (E2.1)"),
+        pytest.param(Annotation.set_aside_sequence, id="the sequence set aside (V11.2)"),
+    ],
+)
+def test_the_next_sequence_carries_what_no_track_holds_of_her_kept_work(
+    scene: AnswerScene,
+    command: Callable[[Annotation, PersonId, AssignmentId, SequenceId, SequenceAnswer], None],
+) -> None:
+    # One sequence only, so the set-aside sequence is the next one again.
+    scene.record()
+    second = scene.offer.sequences[1]
+    partial = scene.answer_tracks({}, sequence=second, comment="a tail at the edge").model_copy(
+        update={
+            "marked_camera_setup": True,
+            "raised_counts": (RaisedCount(species="species-1", count=4),),
+            "time_on_screen": dt.timedelta(seconds=42),
+        }
+    )
+
+    command(scene.world.service, scene.holder, scene.assignment, second, partial)
+
+    shown = scene.world.service.get_next_sequence(scene.holder, scene.assignment)
+    assert shown is not None
+    assert shown.kept == KeptMarks(
+        comment="a tail at the edge",
+        marked_camera_setup=True,
+        raised_counts=(RaisedCount(species="species-1", count=4),),
+        time_on_screen=dt.timedelta(seconds=42),
+    )
+
+
+def test_a_sequence_without_kept_work_carries_no_kept_marks(scene: AnswerScene) -> None:
+    shown = scene.world.service.get_next_sequence(scene.holder, scene.assignment)
+
+    assert shown is not None
+    assert shown.kept is None
