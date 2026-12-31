@@ -85,6 +85,12 @@ export function offerOf(
     difficulty: 1 / 6,
     expected_duration: 'PT20M',
     recommended_by: null,
+    asked_fields: ['Especie'],
+    // The screens show the terms from task W3-FRAMES on, so these only complete the type.
+    duration_terms: {
+      with_proposals: { sequences: 24, median_time: 'PT50S', own_median: false },
+      without_proposals: { sequences: 0, median_time: null, own_median: false },
+    },
     ...fields,
   };
 }
@@ -482,6 +488,9 @@ export class BatchesCore implements LocalApi {
         return done({
           media_size: setup.mediaSizes[batch] ?? DEFAULT_MEDIA,
           free_above_floor: setup.freeAboveFloor,
+          disk_name: '/',
+          disk_size: 500 * 1024 ** 3,
+          free_room: setup.freeAboveFloor + 2 * 1024 ** 3,
         });
       }
       case '/annotation/take_batch': {

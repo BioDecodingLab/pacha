@@ -13,7 +13,7 @@ from typing import Final
 
 from pacha.annotation.consensus.ranks import FinalRank, agrees_with
 from pacha.annotation.consensus.taxa import SpeciesList
-from pacha.shared_kernel.dtos import BatchOffer
+from pacha.shared_kernel.dtos import BatchOffer, DurationTerm, DurationTerms
 from pacha.shared_kernel.enumerations import (
     AnswerKind,
     BatchFilter,
@@ -196,7 +196,7 @@ def _times_of(timed: list[TimedSequence]) -> SequenceTimes:
 
 
 def median_time(own: Sequence[dt.timedelta], organisation: Sequence[dt.timedelta]) -> dt.timedelta:
-    """Give the time per sequence of one kind that the expected duration multiplies.
+    """Give the time per sequence of one kind, as the offer and the distribution multiply it.
 
     Her own median counts once she has answered 30 sequences of the kind, and the organisation's
     median stands in before that (UC-01 main.2). A kind that nobody has timed yet takes no time,
@@ -209,22 +209,37 @@ def median_time(own: Sequence[dt.timedelta], organisation: Sequence[dt.timedelta
         organisation: Everyone's times on sequences of the kind, hers included.
 
     Returns:
-        The median time per sequence.
+        The median time per sequence, zero when nobody has timed the kind.
     """
-    chosen = own if len(own) >= OWN_MEDIAN_FROM else organisation
-    if not chosen:
-        return dt.timedelta(0)
+    timed, _ = _times_that_count(own, organisation)
+    return _median_of(timed) or dt.timedelta(0)
+
+
+def _times_that_count(
+    own: Sequence[dt.timedelta], organisation: Sequence[dt.timedelta]
+) -> tuple[Sequence[dt.timedelta], bool]:
+    # The median and the word on whose it is come from one choice, so the offer never calls the
+    # organisation's median hers (UC-01 main.2, D-414).
+    hers = len(own) >= OWN_MEDIAN_FROM
+    return (own if hers else organisation), hers
+
+
+def _median_of(timed: Sequence[dt.timedelta]) -> dt.timedelta | None:
+    if not timed:
+        return None
     # The median of an even count lies halfway between two times, so it may hold a half
     # microsecond, which a duration cannot; it rounds to the nearest microsecond.
-    middle = statistics.median(t // dt.timedelta(microseconds=1) for t in chosen)
+    middle = statistics.median(t // dt.timedelta(microseconds=1) for t in timed)
     return dt.timedelta(microseconds=round(middle))
 
 
-def expected_duration(left_with: int, left_without: int, times: OfferTimes) -> dt.timedelta:
-    """Give how long a batch should take her: each kind of sequence left times its median.
+def duration_terms(left_with: int, left_without: int, times: OfferTimes) -> DurationTerms:
+    """Give the two products that make a batch's expected time, one for each kind of sequence.
 
-    Example: 88 sequences with proposals at her median of 44 seconds take 3,872 seconds, about
-    1 hour 5 minutes (UC-01 main.2).
+    The screen shows the products apart, so that she sees how PACHA made the estimate (D-414).
+
+    Example: 88 sequences with proposals at her median of 44 seconds give one term of 88 times
+    44 seconds, and no sequence without proposals gives an empty second term.
 
     Args:
         left_with: Her sequences left that carry a proposal.
@@ -232,12 +247,47 @@ def expected_duration(left_with: int, left_without: int, times: OfferTimes) -> d
         times: Her times and the organisation's.
 
     Returns:
-        The expected duration.
+        The term of each kind: her sequences left, the median that multiplies them and whether
+        the median is hers. A kind that nobody has timed has no median.
     """
     mine, organisation = times.mine, times.organisation
-    per_with = median_time(mine.with_proposals, organisation.with_proposals)
-    per_without = median_time(mine.without_proposals, organisation.without_proposals)
-    return left_with * per_with + left_without * per_without
+    return DurationTerms(
+        with_proposals=_duration_term(left_with, mine.with_proposals, organisation.with_proposals),
+        without_proposals=_duration_term(
+            left_without, mine.without_proposals, organisation.without_proposals
+        ),
+    )
+
+
+def _duration_term(
+    sequences: int, own: Sequence[dt.timedelta], organisation: Sequence[dt.timedelta]
+) -> DurationTerm:
+    timed, hers = _times_that_count(own, organisation)
+    return DurationTerm(sequences=sequences, median_time=_median_of(timed), own_median=hers)
+
+
+def expected_duration(terms: DurationTerms) -> dt.timedelta:
+    """Give how long a batch should take her: the sum of the two products of its terms.
+
+    A kind that nobody has timed adds no time, since no figure exists to promise one.
+
+    Example: 88 sequences at 44 seconds take 3,872 seconds, about 1 hour 5 minutes
+    (UC-01 main.2).
+
+    Args:
+        terms: The sequences and the median time of each kind.
+
+    Returns:
+        The expected duration.
+    """
+    return sum(
+        (
+            term.sequences * term.median_time
+            for term in (terms.with_proposals, terms.without_proposals)
+            if term.median_time is not None
+        ),
+        dt.timedelta(0),
+    )
 
 
 @dataclass(frozen=True)
@@ -439,14 +489,77 @@ class UnfinishedAssignment:
     counted: bool
 
 
+@dataclass(frozen=True, order=True)
+class RecommendationRank:
+    """Where one batch stands against another; the lower rank comes first in the offer.
+
+    The fields stand in the order of the criteria, and the data class compares them in that
+    order (UC-01 main.2, D-414). The code comes last, so that two batches never tie and every
+    computer lists them alike.
+
+    Attributes:
+        unranked: Whether the experts gave the batch no priority, so a ranked batch comes first.
+        priority: The rank the experts set, 1 for the highest; 0 for an unranked batch.
+        other_kind: Whether the batch is of the kind she does not answer best, once one is known.
+        expected: How long the batch should take her.
+        code: The batch's readable code.
+    """
+
+    unranked: bool
+    priority: int
+    other_kind: bool
+    expected: dt.timedelta
+    code: BatchCode
+
+
+def recommendation_rank(candidate: Candidate, *, best_night: bool | None) -> RecommendationRank:
+    """Rank a batch for the order of the offer and for the pick of the recommended one.
+
+    The list and the recommendation both read this rank, so the recommended batch is always
+    first (D-1114).
+
+    Args:
+        candidate: The batch as the recommendation compares it.
+        best_night: The kind she answers best, True for night and False for day, or None while
+            no kind is known to be her best.
+
+    Returns:
+        The batch's rank.
+    """
+    return RecommendationRank(
+        unranked=candidate.priority is None,
+        priority=candidate.priority or 0,
+        other_kind=best_night is not None and candidate.night is not best_night,
+        expected=candidate.expected,
+        code=candidate.code,
+    )
+
+
+def in_recommendation_order(candidates: Iterable[Candidate], scores: KindScores) -> list[Candidate]:
+    """Put the offered batches in the order of the recommendation, the recommended one first.
+
+    Batches come by priority, rank 1 before rank 2 and an unranked batch after every ranked one,
+    then by the kind she answers best, once known, then by the shorter time, then by code.
+
+    Args:
+        candidates: The offered batches.
+        scores: How well she answers day and night sequences.
+
+    Returns:
+        The batches in that order.
+    """
+    best_night = scores.best_kind_is_night()
+    return sorted(candidates, key=lambda each: recommendation_rank(each, best_night=best_night))
+
+
 def recommend(candidates: Sequence[Candidate], scores: KindScores) -> Recommendation | None:
     """Pick the batch that PACHA recommends, and the criterion that picked it.
 
     The criteria apply in order: the highest priority, then the kind she answers best, then the
-    shortest expected time (UC-01 main.2, D-414). Each criterion keeps the best batches of those
-    left. The criterion named is the first that keeps exactly one of several batches; when none
-    does, the shortest time names it, since the pick always takes her no longer than the others.
-    A tie after all three goes to the first code, so every computer recommends the same batch.
+    shortest expected time (UC-01 main.2, D-414). The pick is the first batch of the order of the
+    offer, and the criterion named is the one that sets it apart from the second. A tie after all
+    three goes to the first code, and the shortest time names it, since the pick takes her no
+    longer than the others.
 
     Example: two batches of the same priority, while she has too few answers on Final fields,
     leave the shortest time to decide: 20 minutes beats 1 hour 5 minutes.
@@ -460,18 +573,14 @@ def recommend(candidates: Sequence[Candidate], scores: KindScores) -> Recommenda
     """
     if not candidates:
         return None
-    left = sorted(candidates, key=lambda c: c.code)
-    top = min((c.priority for c in left if c.priority is not None), default=None)
-    kept = [c for c in left if c.priority == top]
-    if len(kept) == 1 < len(left):
-        return Recommendation(kept[0].batch, RecommendationCriterion.HIGHEST_PRIORITY)
-    left = kept
+    ordered = in_recommendation_order(candidates, scores)
     best_night = scores.best_kind_is_night()
-    kept = [c for c in left if c.night is best_night]
-    if best_night is not None and kept:
-        if len(kept) == 1 < len(left):
-            return Recommendation(kept[0].batch, RecommendationCriterion.BEST_KIND)
-        left = kept
-    # min keeps the first of equal times, and the list is in code order.
-    shortest = min(left, key=lambda c: c.expected)
-    return Recommendation(shortest.batch, RecommendationCriterion.SHORTEST_TIME)
+    first, *others = [recommendation_rank(each, best_night=best_night) for each in ordered]
+    criterion = RecommendationCriterion.SHORTEST_TIME
+    if others:
+        second = others[0]
+        if (first.unranked, first.priority) != (second.unranked, second.priority):
+            criterion = RecommendationCriterion.HIGHEST_PRIORITY
+        elif first.other_kind is not second.other_kind:
+            criterion = RecommendationCriterion.BEST_KIND
+    return Recommendation(ordered[0].batch, criterion)

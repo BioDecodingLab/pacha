@@ -4345,6 +4345,13 @@
         "additionalProperties": false,
         "description": "Holds one batch offer, an item of what list_offered_batches returns.",
         "properties": {
+          "asked_fields": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Asked Fields",
+            "type": "array"
+          },
           "batch": {
             "format": "uuid",
             "title": "Batch",
@@ -4386,6 +4393,9 @@
           "difficulty": {
             "title": "Difficulty",
             "type": "number"
+          },
+          "duration_terms": {
+            "$ref": "#/components/schemas/DurationTerms"
           },
           "expected_duration": {
             "format": "duration",
@@ -4437,7 +4447,9 @@
           "night_share",
           "difficulty",
           "expected_duration",
-          "recommended_by"
+          "recommended_by",
+          "asked_fields",
+          "duration_terms"
         ],
         "title": "BatchOffer",
         "type": "object"
@@ -15036,6 +15048,57 @@
           "password"
         ],
         "title": "DriveCredentials",
+        "type": "object"
+      },
+      "DurationTerm": {
+        "additionalProperties": false,
+        "description": "Holds one product of a batch's time estimate, for one kind of sequence (UC-01 main.2).\n\nThe sequences left times the median time are the kind's part of the expected duration\n(D-414).",
+        "properties": {
+          "median_time": {
+            "anyOf": [
+              {
+                "format": "duration",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Time"
+          },
+          "own_median": {
+            "title": "Own Median",
+            "type": "boolean"
+          },
+          "sequences": {
+            "title": "Sequences",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sequences",
+          "median_time",
+          "own_median"
+        ],
+        "title": "DurationTerm",
+        "type": "object"
+      },
+      "DurationTerms": {
+        "additionalProperties": false,
+        "description": "Holds the two products of a batch's time estimate, one for each kind of sequence.",
+        "properties": {
+          "with_proposals": {
+            "$ref": "#/components/schemas/DurationTerm"
+          },
+          "without_proposals": {
+            "$ref": "#/components/schemas/DurationTerm"
+          }
+        },
+        "required": [
+          "with_proposals",
+          "without_proposals"
+        ],
+        "title": "DurationTerms",
         "type": "object"
       },
       "EarlierAnswer": {
@@ -44813,10 +44876,22 @@
       },
       "RoomCheck": {
         "additionalProperties": false,
-        "description": "Holds the room check that get_room_check returns.\n\nThe sizes are in bytes.",
+        "description": "Holds the room check that get_room_check returns.\n\nThe sizes are in bytes. The last three describe the disk that holds the local store, so that\nthe take screen can name it (D-593).",
         "properties": {
+          "disk_name": {
+            "title": "Disk Name",
+            "type": "string"
+          },
+          "disk_size": {
+            "title": "Disk Size",
+            "type": "integer"
+          },
           "free_above_floor": {
             "title": "Free Above Floor",
+            "type": "integer"
+          },
+          "free_room": {
+            "title": "Free Room",
             "type": "integer"
           },
           "media_size": {
@@ -44826,7 +44901,10 @@
         },
         "required": [
           "media_size",
-          "free_above_floor"
+          "free_above_floor",
+          "disk_name",
+          "disk_size",
+          "free_room"
         ],
         "title": "RoomCheck",
         "type": "object"

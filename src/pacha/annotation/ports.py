@@ -10,7 +10,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import Protocol
 
 from pacha.annotation.consulting import SequenceDescription
-from pacha.annotation.domain import BatchPeople, LocalWork, SequenceFacts
+from pacha.annotation.domain import BatchPeople, DiskReading, LocalWork, SequenceFacts
 from pacha.shared_kernel import dtos
 from pacha.shared_kernel.dtos import (
     AgreementScope,
@@ -71,7 +71,13 @@ class LocalStore(Protocol):
     def free_bytes(self) -> int:
         """Asks this service for data and changes nothing.
 
-        Steps that call it: get_room_check 4.
+        Steps that call it: list_room_warnings and the refusal of answers without room.
+        """
+
+    def read_disk(self) -> DiskReading:
+        """Gives the name, size and free space of the disk that holds the local store.
+
+        Steps that call it: get_room_check 4, through take_batch 6.
         """
 
 

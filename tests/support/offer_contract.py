@@ -201,6 +201,9 @@ class OfferBinding:  # pylint: disable=too-many-instance-attributes  # One world
                 == RoomCheck(
                     media_size=MEDIA_BYTES,
                     free_above_floor=self.world.store.free - ROOM_FLOOR_BYTES,
+                    disk_name=self.world.store.name,
+                    disk_size=self.world.store.size,
+                    free_room=self.world.store.free,
                 )
             ),
             "get_open_assignment": self._summary,

@@ -196,6 +196,7 @@ from pacha.annotation.domain import (
     refuse_annotation_choices,
     refuse_unfit_merge,
     refuse_unjudgeable_filters,
+    room_above_floor,
     room_check,
 )
 from pacha.annotation.doubt_reads import DoubtKey, DoubtRows, FieldRows
@@ -301,8 +302,10 @@ from pacha.annotation.offers import (
     TimedSequence,
     UnfinishedAssignment,
     answer_matches,
+    duration_terms,
     expected_duration,
     held_here,
+    in_recommendation_order,
     is_batch_with_proposals,
     is_night_batch,
     matches,
@@ -814,6 +817,21 @@ class _FieldRow(NamedTuple):
         # A field that is Final, or that waits in the review queue for the experts, needs no more
         # answers from annotators (UC-06 main.2, D-692, D-731).
         return self.state is FieldState.FINAL or self.waiting
+
+
+@dataclass(frozen=True, slots=True)
+class _ScreenField:
+    """One field that she is asked, as the annotation screen and the offer read it.
+
+    Attributes:
+        field: The field.
+        wording: Its name as its author wrote it, with its translations.
+        depends_on: Every field that it depends on, in the order of their identifiers (A66).
+    """
+
+    field: ObservationFieldId
+    wording: MultilingualText
+    depends_on: tuple[ObservationFieldId, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -6679,6 +6697,10 @@ class Annotation:
             media_size: MediaView.totalSize(a_batch), in bytes (BC5 view).
             free_above_floor: the free disk space of the local store minus its 2 GB floor, in bytes;
                 storage data outside the conceptual model.
+            disk_name: the disk of the local store's folder: its drive on Windows, its mount point
+                on macOS and Linux.
+            disk_size: the total bytes of that disk.
+            free_room: the free bytes of that disk.
 
         Raises:
             shared_kernel.errors.UnknownIdentifierError: When Annotation's store holds no batch
@@ -8911,15 +8933,10 @@ class Annotation:
         """
         a_assignment = self._find_assignment(assignment)
         roles = self._need(self._people, "the people view").get_person(annotator).roles_in_force
-        fields = [
-            self._field_to_answer(annotator, field)
-            for field in self._answerable_fields(a_assignment, frozenset(roles))
+        return [
+            self._field_to_answer(annotator, placed)
+            for placed in self._fields_in_screen_order(a_assignment.asked_fields, frozenset(roles))
         ]
-        placed = fields_in_order(
-            FieldToPlace(each.field, each.name, frozenset(each.depends_on)) for each in fields
-        )
-        by_field = {each.field: each for each in fields}
-        return [by_field[field] for field in placed]
 
     def list_finality_warnings(
         self, coordinator: PersonId, naming: BatchNaming
@@ -9350,7 +9367,9 @@ class Annotation:
     ) -> list[BatchOffer]:
         """Lists the batches that hold sequences the annotator can still answer.
 
-        The filter, when she gives one, narrows the list.
+        The filter, when she gives one, narrows the list. The list comes in the order of the
+        recommendation, the recommended batch first: by priority, then by the kind she answers
+        best, then by the shorter expected duration, then by code (UC-01 main.2, D-414, D-1114).
 
         Use-case steps: UC-01 main.1, UC-01 V3.1.
 
@@ -9384,6 +9403,10 @@ class Annotation:
                 for each kind, or the organisation's median before 30 answers.
             recommended_by: the criterion, among the three of UC-01 main.2, by which PACHA
                 recommends this batch; empty for the others (UC-01 V3.2).
+            asked_fields: the name of each field of b.askedFields whose readers include one of her
+                roles, in the order of list_fields_to_answer (A92, D-955).
+            duration_terms: for each kind, her sequences left, the median time that multiplies them
+                and whether it is hers; expected_duration is the sum of the two products (D-414).
 
         Raises:
             AssignmentStillOpen: The person holds an unfinished assignment of this kind, Issued or
@@ -9391,8 +9414,8 @@ class Annotation:
         """
         self._refuse_open_assignment(annotator, AssignmentKind.ANNOTATION)
         times = self._sequence_times(annotator)
-        shown = [
-            offered
+        shown = {
+            offered.candidate.batch: offered
             for offered in (
                 self._summarise_offer(b, annotator, times)
                 for b in self._find_offered_batches(annotator, BatchKind.ANNOTATION)
@@ -9402,13 +9425,17 @@ class Annotation:
                 night=offered.candidate.night,
                 with_proposals=offered.offer.carries_proposals,
             )
-        ]
-        picked = recommend([offered.candidate for offered in shown], self._kind_scores(annotator))
+        }
+        scores = self._kind_scores(annotator)
+        candidates = [offered.candidate for offered in shown.values()]
+        picked = recommend(candidates, scores)
+        if picked is None:
+            return []
         return [
-            offered.offer.model_copy(update={"recommended_by": picked.criterion})
-            if picked is not None and offered.offer.batch == picked.batch
-            else offered.offer
-            for offered in shown
+            shown[each.batch].offer.model_copy(update={"recommended_by": picked.criterion})
+            if each.batch == picked.batch
+            else shown[each.batch].offer
+            for each in in_recommendation_order(candidates, scores)
         ]
 
     def list_offered_review_batches(
@@ -9800,15 +9827,15 @@ class Annotation:
             size = media.total_size(naming.batch)
             for named in sorted(naming.people, key=lambda each: str(each.person)):
                 people.get_person(named.person)
-                room = room_check(size, free)
-                if named.person == here and room.free_above_floor < size:
+                above_floor = room_above_floor(free)
+                if named.person == here and above_floor < size:
                     warnings.append(
                         RoomWarning(
                             person=named.person,
                             batch=naming.batch,
                             media_size=size,
                             free_room=free,
-                            room_above_floor=room.free_above_floor,
+                            room_above_floor=above_floor,
                         )
                     )
         return warnings
@@ -12839,12 +12866,13 @@ class Annotation:
             batch: The batch's identifier.
 
         Returns:
-            The media size and the free room above the 2 GB the store keeps free, in bytes.
+            The media size and the free room above the 2 GB the store keeps free, in bytes, with
+            the local store's disk.
         """
         del holder  # The disk is the computer's own, so the person changes nothing.
         media = self._need(self._media, "the media view")
         store = self._need(self._store, "the local store")
-        return room_check(media.total_size(batch), store.free_bytes())
+        return room_check(media.total_size(batch), store.read_disk())
 
     def _refuse_full_batch(self, holder: PersonId, a_batch: Batch) -> None:
         # The batch may have as many people as its consensus rule needs; a take that would add
@@ -13290,7 +13318,7 @@ class Annotation:
         proposed = {s for s, f in facts.items() if f.confidence is not None and not blind}
         left = {f.sequence for f in a_batch.open_fields if f.waits_for(annotator, roles)}
         night = night_share(facts.values())
-        expected = expected_duration(len(left & proposed), len(left - proposed), times)
+        terms = duration_terms(len(left & proposed), len(left - proposed), times)
         listed = [*facts.values()]
         offer = BatchOffer(
             batch=a_batch.id,
@@ -13307,17 +13335,42 @@ class Annotation:
             difficulty=_DIFFICULTY_OF_CLASS[
                 a_batch.difficulty_override or a_batch.computed_difficulty
             ],
-            expected_duration=expected,
+            expected_duration=expected_duration(terms),
             recommended_by=None,
+            asked_fields=self._asked_names(a_batch.id, frozenset(roles)),
+            duration_terms=terms,
         )
         candidate = Candidate(
             a_batch.id,
             a_batch.code,
             None if priority is None else int(priority),
             is_night_batch(night),
-            expected,
+            offer.expected_duration,
         )
         return OfferedBatch(offer, candidate)
+
+    def _asked_names(self, batch: BatchId, roles: frozenset[Role]) -> tuple[str, ...]:
+        """Name the fields that the batch asks her, in the order of the annotation screen.
+
+        A field that a coordinator restricted from her roles stays out (D-955).
+
+        Steps that call it: list_offered_batches 3 and get_offer_counts 3.
+        """
+        asked = self._asked_readers(batch)
+        # The record of a field may arrive after the record of the batch that asks it, so a field
+        # without a row is left unnamed, and one such field never fails the whole list
+        # (C52 of D-1079).
+        held = {
+            ObservationFieldId(UUID(str(found[0])))
+            for found in self._own.connection.execute(
+                "SELECT id FROM observation_field WHERE id IN (SELECT value FROM json_each(?))",
+                (identifier_list(asked),),
+            )
+        }
+        placed = self._fields_in_screen_order(
+            {field: readers for field, readers in asked.items() if field in held}, roles
+        )
+        return tuple(each.wording.original for each in placed)
 
     def _deployment_codes(self, deployments: Iterable[DeploymentId]) -> tuple[str, ...]:
         """Read the code of each deployment once and put the codes in alphabetical order.
@@ -13797,19 +13850,53 @@ class Annotation:
         )
 
     def _answerable_fields(
-        self, a_assignment: BatchAssignment, roles: frozenset[Role]
+        self, asked: Mapping[ObservationFieldId, FieldReaders], roles: frozenset[Role]
     ) -> list[ObservationFieldId]:
-        """Pick the fields that the batch asks of her roles, in the order of their identifiers.
+        """Pick the fields that a batch asks of her roles, in the order of their identifiers.
 
         A field that a coordinator restricted from her roles stays out (UC-02 E15, D-955).
-        get_next_sequence and list_fields_to_answer both pick through this method, so the two
-        queries never disagree on which fields she answers (A92).
+        get_next_sequence, list_fields_to_answer and list_offered_batches all pick through this
+        method, so the three queries never disagree on which fields she answers (A92).
         """
-        return [
-            field
-            for field in sorted(a_assignment.asked_fields, key=str)
-            if may_answer(a_assignment.asked_fields[field], roles)
-        ]
+        return [field for field in sorted(asked, key=str) if may_answer(asked[field], roles)]
+
+    def _fields_in_screen_order(
+        self, asked: Mapping[ObservationFieldId, FieldReaders], roles: frozenset[Role]
+    ) -> list[_ScreenField]:
+        """Read the fields she is asked, in the order of the annotation screen (A66, D-805).
+
+        list_fields_to_answer and list_offered_batches both order through this method, so the
+        offer names the fields as the annotation screen will show them.
+
+        Raises:
+            UnknownIdentifierError: When the file holds no such field, though the batch asks it.
+        """
+        named = {
+            field: self._screen_field(field) for field in self._answerable_fields(asked, roles)
+        }
+        placed = fields_in_order(
+            FieldToPlace(each.field, each.wording.original, frozenset(each.depends_on))
+            for each in named.values()
+        )
+        return [named[field] for field in placed]
+
+    def _screen_field(self, field: ObservationFieldId) -> _ScreenField:
+        connection = self._own.connection
+        row = connection.execute(
+            "SELECT name FROM observation_field WHERE id = ?", (str(field),)
+        ).fetchone()
+        if row is None:
+            message = f"no observation field {field} exists, though its batch asks it"
+            raise UnknownIdentifierError(message)
+        depends_on = tuple(
+            ObservationFieldId(UUID(str(found[0])))
+            for found in connection.execute(
+                "SELECT depends_on FROM observation_field_dependents WHERE dependents = ?"
+                " ORDER BY depends_on",
+                (str(field),),
+            )
+        )
+        return _ScreenField(field, _wording_of(row[0]), depends_on)
 
     def _offered_values(
         self, annotator: PersonId, field: ObservationFieldId
@@ -13871,7 +13958,7 @@ class Annotation:
         connection = self._own.connection
         answered = {g.field for t in given.values() for g in t.field_answers}
         statuses: list[FieldStatus] = []
-        for field in self._answerable_fields(a_assignment, roles):
+        for field in self._answerable_fields(a_assignment.asked_fields, roles):
             # The rows of an ended track wait for no answer, so they leave the field's progress
             # as they leave her standings (UC-02 V7.4).
             states = [
@@ -13894,42 +13981,26 @@ class Annotation:
             statuses.append(FieldStatus(field=field, progress=progress, choices=choices))
         return tuple(statuses)
 
-    def _field_to_answer(self, annotator: PersonId, field: ObservationFieldId) -> FieldToAnswer:
-        """Build what the annotation screen names of one field she answers (UC-02 main.1, V10.1).
-
-        Raises:
-            UnknownIdentifierError: When the file holds no such field, though the batch asks it.
-        """
-        connection = self._own.connection
-        row = connection.execute(
-            "SELECT f.name, f.kind, f.several_values, f.answer_granularity, n.unit"
+    def _field_to_answer(self, annotator: PersonId, placed: _ScreenField) -> FieldToAnswer:
+        """Build what the annotation screen names of one field she answers (UC-02 main.1, V10.1)."""
+        field, name = placed.field, placed.wording
+        row = self._own.connection.execute(
+            "SELECT f.kind, f.several_values, f.answer_granularity, n.unit"
             " FROM observation_field f LEFT JOIN number_field n ON n.id = f.id WHERE f.id = ?",
             (str(field),),
         ).fetchone()
-        if row is None:
-            message = f"no observation field {field} exists, though its batch asks it"
-            raise UnknownIdentifierError(message)
-        name = _wording_of(row[0])
-        kind = FieldKind(str(row[1]))
+        kind = FieldKind(str(row[0]))
         is_number = kind is FieldKind.NUMBER
-        depends_on = tuple(
-            ObservationFieldId(UUID(str(found[0])))
-            for found in connection.execute(
-                "SELECT depends_on FROM observation_field_dependents WHERE dependents = ?"
-                " ORDER BY depends_on",
-                (str(field),),
-            )
-        )
         return FieldToAnswer(
             field=field,
             name=name.original,
             name_translations=translations_of(name),
             kind=kind,
-            several_values=bool(row[2]),
-            answer_granularity=AnswerGranularity(str(row[3])),
-            unit=str(row[4]) if is_number and row[4] is not None else None,
+            several_values=bool(row[1]),
+            answer_granularity=AnswerGranularity(str(row[2])),
+            unit=str(row[3]) if is_number and row[3] is not None else None,
             range=self._range_in_force(field) if is_number else None,
-            depends_on=depends_on,
+            depends_on=placed.depends_on,
             choices=tuple(
                 _choice_view(offered) for offered in self._offered_values(annotator, field)
             ),
@@ -14093,10 +14164,20 @@ class Annotation:
         found.completed_at = None if row[6] is None else dt.datetime.fromisoformat(str(row[6]))
         found.state = AssignmentState(str(row[7]))
         found.still_held = BatchActReads(connection).held_sequences(batch)
-        found.asked_fields = MappingProxyType(
+        found.asked_fields = self._asked_readers(batch)
+        state = connection.execute("SELECT state FROM batch WHERE id = ?", (str(batch),)).fetchone()
+        found.batch_cancelled = state is not None and state[0] == BatchState.CANCELLED.value
+        return found
+
+    def _asked_readers(self, batch: BatchId) -> Mapping[ObservationFieldId, FieldReaders]:
+        """Read the fields that a batch asks, each with who may read and answer it (A92, D-955).
+
+        Steps that call it: _find_assignment and list_offered_batches 3.
+        """
+        return MappingProxyType(
             {
                 ObservationFieldId(UUID(str(asked))): FieldReaders(str(readers))
-                for asked, readers in connection.execute(
+                for asked, readers in self._own.connection.execute(
                     "SELECT f.observation_field, COALESCE(o.readers, ?)"
                     " FROM annotation_batch_asked_fields f"
                     " LEFT JOIN observation_field o ON o.id = f.observation_field"
@@ -14105,9 +14186,6 @@ class Annotation:
                 )
             }
         )
-        state = connection.execute("SELECT state FROM batch WHERE id = ?", (str(batch),)).fetchone()
-        found.batch_cancelled = state is not None and state[0] == BatchState.CANCELLED.value
-        return found
 
     def _find_field_of(
         self, sequence: SequenceId, field: ObservationFieldId, track: TrackId | None = None

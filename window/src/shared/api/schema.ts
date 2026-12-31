@@ -15505,6 +15505,8 @@ export interface components {
          * @description Holds one batch offer, an item of what list_offered_batches returns.
          */
         BatchOffer: {
+            /** Asked Fields */
+            asked_fields: string[];
             /**
              * Batch
              * Format: uuid
@@ -15522,6 +15524,7 @@ export interface components {
             deployments: string[];
             /** Difficulty */
             difficulty: number;
+            duration_terms: components["schemas"]["DurationTerms"];
             /**
              * Expected Duration
              * Format: duration
@@ -20109,6 +20112,29 @@ export interface components {
             password: string;
             /** User Name */
             user_name: string;
+        };
+        /**
+         * DurationTerm
+         * @description Holds one product of a batch's time estimate, for one kind of sequence (UC-01 main.2).
+         *
+         *     The sequences left times the median time are the kind's part of the expected duration
+         *     (D-414).
+         */
+        DurationTerm: {
+            /** Median Time */
+            median_time: string | null;
+            /** Own Median */
+            own_median: boolean;
+            /** Sequences */
+            sequences: number;
+        };
+        /**
+         * DurationTerms
+         * @description Holds the two products of a batch's time estimate, one for each kind of sequence.
+         */
+        DurationTerms: {
+            with_proposals: components["schemas"]["DurationTerm"];
+            without_proposals: components["schemas"]["DurationTerm"];
         };
         /**
          * EarlierAnswer
@@ -33887,11 +33913,18 @@ export interface components {
          * RoomCheck
          * @description Holds the room check that get_room_check returns.
          *
-         *     The sizes are in bytes.
+         *     The sizes are in bytes. The last three describe the disk that holds the local store, so that
+         *     the take screen can name it (D-593).
          */
         RoomCheck: {
+            /** Disk Name */
+            disk_name: string;
+            /** Disk Size */
+            disk_size: number;
             /** Free Above Floor */
             free_above_floor: number;
+            /** Free Room */
+            free_room: number;
             /** Media Size */
             media_size: number;
         };

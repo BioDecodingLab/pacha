@@ -20,7 +20,13 @@ from typing import Final, Self
 
 from pacha.annotation.consensus.experts import ExpertsInForce
 from pacha.annotation.consensus.limits import ConsensusLimits
-from pacha.annotation.domain import BatchPeople, LocalWork, PartitionLock, SequenceFacts
+from pacha.annotation.domain import (
+    BatchPeople,
+    DiskReading,
+    LocalWork,
+    PartitionLock,
+    SequenceFacts,
+)
 from pacha.annotation.ports import (
     BackupPort,
     BatchLimits,
@@ -636,9 +642,13 @@ class FakeStore(LocalStore):
     Attributes:
         free: The free bytes the disk reports; ample until a test lowers it.
         dropped: The messages whose text the service asked the store to drop, in order.
+        name: The disk's name, as the system would give it.
+        size: The disk's total bytes.
     """
 
     free: int = 100 * 1024**3
+    name: str = "/"
+    size: int = 500 * 1024**3
     dropped: list[MessageId] = field(default_factory=list)
 
     def free_bytes(self) -> int:
@@ -648,6 +658,14 @@ class FakeStore(LocalStore):
             The free bytes.
         """
         return self.free
+
+    def read_disk(self) -> DiskReading:
+        """Give the disk that the test describes.
+
+        Returns:
+            Its name, size and free bytes.
+        """
+        return DiskReading(name=self.name, size=self.size, free=self.free)
 
     def drop_text(self, message: MessageId) -> None:
         """Keep the message whose text the service asked the store to drop.
