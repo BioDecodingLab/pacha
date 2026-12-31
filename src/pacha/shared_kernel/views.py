@@ -32,6 +32,12 @@ from uuid import UUID
 
 from pacha.shared_kernel import dtos
 from pacha.shared_kernel.bus import ArrivedRecords
+from pacha.shared_kernel.clock_spans import (
+    CardFileTime,
+    CardStay,
+    TimeStatus,
+    unrecoverable_stretches,
+)
 from pacha.shared_kernel.copied_tables import CopiedTables, copying_tables
 from pacha.shared_kernel.dtos import (
     AgreementScope,
@@ -1966,6 +1972,62 @@ class DeploymentView(ReadOnlyView):
             raise UnknownIdentifierError(_no_deployment(deployment))
         return copy_of(Deployment, rows[0])
 
+    def moment_card_left(
+        self,
+        deployment: DeploymentId,
+        card: CardId,
+        visit: VisitId | None,
+        *,
+        after: dt.datetime,
+    ) -> dt.datetime | None:
+        """Give the moment of the visit that took a card out of a deployment.
+
+        The visit that the card's row in Media names gives it, when it is a visit of the
+        deployment. Else the earliest visit of the deployment that names the card gives it.
+
+        A move can leave neither. The row then names no visit, or a visit of another
+        deployment, and no visit names the card (MC4 and MV6 in docs/design/media.md). A visit
+        of the deployment after ``after`` then gives the moment, since the nights run from the
+        last confirmed time to the next visit (D-981). The placement and the relocation that
+        started the deployment took no card out of it, so neither gives one (row FRC-1 of
+        docs/design/field-register.md), but a starting visit retyped as a retrieval or a swap
+        does (D-649). Each visit takes one card (D-651), so the earliest visit that names no
+        card comes first. A visit that names another card gives the moment only when no other
+        fits, as when two cards were swapped and only one has moved back. The class diagrams
+        lack the method; the task of the stretches' days added it (D-1114).
+
+        Args:
+            deployment: The deployment that holds the card's media.
+            card: The card.
+            visit: The visit that the card's row names, or None.
+            after: The card's last confirmed time in the deployment, or the deployment's start
+                when the card has none.
+
+        Returns:
+            The visit's moment as the register holds it now, or None when no visit of the
+            deployment fits.
+        """
+        # IS answers 0 for an empty column, where = answers NULL. With =, a visit that names no
+        # card would sort last, and a deployment without a starting visit would lose its
+        # relocations.
+        rows = self._owner_file.rows(
+            'SELECT "moment" FROM "visit" WHERE "deployment" = ?1'
+            ' AND ("id" IS ?2 OR "card_taken_out" IS ?3'
+            ' OR ("moment" > ?4 AND "action" <> ?5 AND NOT ("action" = ?6 AND "id" IS'
+            ' (SELECT "starting_visit" FROM "deployment" WHERE "id" = ?1))))'
+            ' ORDER BY "id" IS ?2 DESC, "card_taken_out" IS ?3 DESC,'
+            ' "card_taken_out" IS NULL DESC, "moment", "id" LIMIT 1',
+            (
+                to_column(deployment),
+                None if visit is None else to_column(visit),
+                to_column(card),
+                to_column(after),
+                to_column(VisitAction.PLACEMENT),
+                to_column(VisitAction.RELOCATION),
+            ),
+        )
+        return None if not rows else dt.datetime.fromisoformat(str(rows[0][0]))
+
     def get_state(self, deployment: DeploymentId) -> DeploymentState:
         """Reads data that another module offers through this read-only view.
 
@@ -2921,7 +2983,8 @@ class MediaView(ReadOnlyView):
             batches: Annotation's view of its batches, which tells the sequences each batch
                 holds, since only Annotation's file keeps them (D-1057).
             deployments: The Field register's view of its deployments, which tells the
-                deployments of each camera, since only the register's file keeps them (D-1057).
+                deployments of each camera and the visit that took a card out, since only the
+                register's file keeps them (D-1057).
             local_store: The folder of Media's local store on this computer, which holds the
                 file of each medium at the path that its import recorded (TC-11).
         """
@@ -3822,12 +3885,101 @@ class MediaView(ReadOnlyView):
     def unrecoverable_spans(
         self, deployment: DeploymentId, period: Interval[dt.datetime] | None
     ) -> list[Period]:
-        """Reads data that another module offers through this read-only view.
+        """Give the days of each stretch of a deployment whose times the import could not rebuild.
 
-        Steps that call it: list_deployments_with_issues 3.1, get_camera_operation_matrix 3.1 and
+        The import marks «hora no recuperable» the files after a failure of the camera's clock at
+        an unknown moment, and the nights of each stretch stay out of the effort (D-981).
+        ``clock_spans.unrecoverable_stretches`` states where a stretch opens and closes. The view
+        counts every file, whatever its state, since an erased file keeps its record (D-956).
+
+        Steps that call it: get_import_preview 4, list_import_doubts 2,
+        list_deployments_with_issues 3.1, get_camera_operation_matrix 3.1 and
         list_timestamp_issue_deployments 3.1.
+
+        Args:
+            deployment: The deployment, which the Field register holds.
+            period: The period that cuts the stretches, or None for the whole deployment.
+
+        Returns:
+            The first and the last day of each stretch at the deployment's place, in the order
+            of time. A stretch within one day holds no night, so none is given.
+
+        Raises:
+            UnknownIdentifierError: When a file is marked and the register holds no such
+                deployment.
         """
-        raise NotImplementedError
+        found = unrecoverable_stretches(self._card_stays(deployment))
+        if not found:
+            return []
+        offset = dt.timezone(self._deployments.find_deployment(deployment).utc_offset)
+        lower = None if period is None else period.start
+        upper = None if period is None else period.end
+        spans: list[Period] = []
+        for stretch in found:
+            start = stretch.start if lower is None else max(stretch.start, lower)
+            end = stretch.end if upper is None else min(stretch.end, upper)
+            first, last = start.astimezone(offset).date(), end.astimezone(offset).date()
+            # A stretch within one day, or wholly outside the period, holds no night.
+            if last > first:
+                spans.append(Period(start=first, end=last))
+        return spans
+
+    def _card_stays(self, deployment: DeploymentId) -> list[CardStay]:
+        """Give each card of a deployment as a stay, once one of its cards holds a marked file.
+
+        The dates of each card come from the register's file. The period in a card's row is the one
+        of its import, which a later move of the card or a corrected visit leaves wrong.
+        """
+        cards = self._files_by_card(deployment)
+        if not cards:
+            return []
+        placed = self._deployments.find_deployment(deployment).period.start
+        stays: list[CardStay] = []
+        for card, (visit, files) in cards.items():
+            confirmed_times = (file.time for file in files if file.status is TimeStatus.CONFIRMED)
+            left = self._deployments.moment_card_left(
+                deployment, card, visit, after=max(confirmed_times, default=placed)
+            )
+            stays.append(CardStay(period=Interval(placed, left), files=tuple(files)))
+        return stays
+
+    def _files_by_card(
+        self, deployment: DeploymentId
+    ) -> dict[CardId, tuple[VisitId | None, list[CardFileTime]]]:
+        """Read the files of each card of a deployment that holds a file marked unrecoverable.
+
+        A card with no marked file still tells the last confirmed time before the next card, so
+        the read gives every card of the deployment once one card holds a mark. Each card comes
+        with the visit that its row names.
+        """
+        rows = self._owner_file.rows(
+            'SELECT m."card", c."taken_out_at", m."store_path", m."camera_timestamp",'
+            ' m."timestamp", m."time_confirmed", m."time_unrecoverable"'
+            ' FROM "card_medium" m JOIN "card" c ON c."id" = m."card"'
+            ' WHERE m."deployment" = ?1 AND EXISTS (SELECT 1 FROM "card_medium" x'
+            ' WHERE x."deployment" = ?1 AND x."time_unrecoverable" = 1)'
+            ' ORDER BY m."timestamp", m."id"',
+            (to_column(deployment),),
+        )
+        cards: dict[CardId, tuple[VisitId | None, list[CardFileTime]]] = {}
+        for card_text, visit, path, camera_time, time, confirmed, unrecoverable in rows:
+            if unrecoverable:
+                status = TimeStatus.UNRECOVERABLE
+            elif confirmed:
+                status = TimeStatus.CONFIRMED
+            else:
+                status = TimeStatus.UNCONFIRMED
+            named = None if visit is None else VisitId(UUID(str(visit)))
+            _, files = cards.setdefault(CardId(UUID(str(card_text))), (named, []))
+            files.append(
+                CardFileTime(
+                    path=str(path),
+                    camera_time=dt.datetime.fromisoformat(str(camera_time)),
+                    time=dt.datetime.fromisoformat(str(time)),
+                    status=status,
+                )
+            )
+        return cards
 
     def nights_in_recycle_bin(self, deployment: DeploymentId) -> int:
         """Reads data that another module offers through this read-only view.

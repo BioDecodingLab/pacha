@@ -24,7 +24,7 @@ from pacha.field_register.entries import entry_order, shown_deployment, visit_mo
 from pacha.field_register.import_views import StationJoinLimits, place_at_station
 from pacha.field_register.imports import PLAN_NAMESPACE, PlannedDeployment, planned_id
 from pacha.field_register.rules import distance_km
-from pacha.shared_kernel.dtos import Position
+from pacha.shared_kernel.dtos import Period, Position
 from pacha.shared_kernel.enumerations import DoubtKind, VisitAction
 from pacha.shared_kernel.identifiers import DeploymentId, ImportDoubtId, StationId
 
@@ -124,6 +124,22 @@ def entry_doubt_id(kind: DoubtKind, deployment: DeploymentId, entry: str | None)
         A UUID that the same entries always give.
     """
     return ImportDoubtId(uuid.uuid5(PLAN_NAMESPACE, f"{kind.value}|{deployment}|{entry or ''}"))
+
+
+def stretch_doubt_id(deployment: DeploymentId, stretch: Period) -> ImportDoubtId:
+    """Give the identifier of the doubt of a stretch whose times cannot be rebuilt.
+
+    A deployment may hold several stretches, so the days of the stretch name the doubt.
+
+    Args:
+        deployment: The deployment that holds the stretch.
+        stretch: The first and the last day of the stretch.
+
+    Returns:
+        A UUID that the same stretch always gives.
+    """
+    name = f"{DoubtKind.UNRECOVERABLE_TIMES.value}|{deployment}|{stretch.start}|{stretch.end}"
+    return ImportDoubtId(uuid.uuid5(PLAN_NAMESPACE, name))
 
 
 def walk_import(
