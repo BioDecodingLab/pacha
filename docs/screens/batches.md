@@ -13,11 +13,6 @@ to V11, and the exceptions E1 to E6. The screen also words the sentence of V3,
 the prioritised set, and offers it only to a coordinator who released the set as
 an expert.
 
-Against today's core, the partition cannot start. The core has not built
-`list_observation_fields`, which gives the names of the fields, so the page
-«Partir en lotes» shows that reason and a retry button. The list of batches
-works, and it names each field by the first letters of its identifier.
-
 ## Background
 
 The following table defines each term that this page relies on, with one example from the screen:
@@ -166,6 +161,15 @@ screen takes a new one, while a change of size or of fields keeps it. The screen
 releases the reservation when the coordinator leaves the page and when nothing
 can enter (E1). A size above what the level holds reserves nothing, and
 `get_batch_size_range` gives the range that fits (E4).
+
+The window makes the identifier of each reservation, both for a partition and
+for the dialog of a change. The identifier is a UUID version 7, which starts with
+the time of its making. The core writes the reservation as a record under that
+identifier and refuses any other version, because
+[D-580](../decisions.md#records-and-trust) asks version 7 of every record
+identifier. The time in the identifier comes from the coordinator's computer and
+decides nothing, because the core judges two reservations by their arrival
+([D-371](../decisions.md#records-and-trust)).
 
 A level where nothing can enter offers no field, so no proposal exists. The
 screen then reads the counts from `list_left_out_groups`, as it does for a size

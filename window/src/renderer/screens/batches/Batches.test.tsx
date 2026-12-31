@@ -13,6 +13,7 @@ import {
   type OperationResult,
 } from '../../api/local-api.ts';
 import { renderWithAnswers } from '../../testing/render-with-answers.ts';
+import { UUID_VERSION_7 } from '../../testing/uuid-version-7.ts';
 import { Batches, type BatchesProps } from './Batches.tsx';
 import { handOverPartition } from './handover.ts';
 import {
@@ -253,6 +254,15 @@ describe('the proposal (UC-06 main)', () => {
     expect(screen.getByText(/15 de 214 ya son Final/)).toBeInTheDocument();
     expect(screen.getByRole('checkbox', { name: /Nido/ })).toBeDisabled();
     expect(screen.getAllByText('pide Especie, Conteo, Comportamiento')).toHaveLength(4);
+  });
+
+  it('names the lock with a UUID version 7, which the core asks of a record (D-580)', async () => {
+    const api = partitionApi();
+
+    await partition(api);
+    await proposal();
+
+    expect(inputsOf<Lock>(api, '/annotation/lock_partition')[0]?.lock).toMatch(UUID_VERSION_7);
   });
 
   it('waits for a field before it locks anything', async () => {

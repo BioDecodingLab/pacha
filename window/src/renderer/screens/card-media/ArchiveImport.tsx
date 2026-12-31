@@ -15,6 +15,7 @@ import type { components } from '../../../shared/api/schema.ts';
 import { type Loaded, useLoaded } from '../../api/loaded.ts';
 import { CallOutcome } from '../../api/local-api.ts';
 import { useListChanges, useLocalApi } from '../../api/LocalApiContext.tsx';
+import { newRecordId } from '../../api/record-id.ts';
 import { Banner, BannerTone } from '../../components/Banner.tsx';
 import { Button, ButtonVariant } from '../../components/Button.tsx';
 import { DataTable } from '../../components/DataTable.tsx';
@@ -382,7 +383,9 @@ export function ArchiveImport({ person, shown, onOpenCard }: ArchiveImportProps)
     const { source } = proposed;
     const cards = confirmed.flatMap((each) => each.cards);
     const job: ArchiveJob = {
-      id: crypto.randomUUID(),
+      // Only the window keeps this identifier. It takes the form of a record's all the same, so
+      // that the window makes its identifiers in one way (D-580).
+      id: newRecordId(),
       source,
       total: cards.length,
       cards: Object.fromEntries(

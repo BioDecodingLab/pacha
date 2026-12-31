@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { LocalApiProvider } from '../../api/LocalApiContext.tsx';
 import type { OperationInput, OperationPath } from '../../api/local-api.ts';
+import { UUID_VERSION_7 } from '../../testing/uuid-version-7.ts';
 import { Batches } from './Batches.tsx';
 import { assignmentOf, batchOf, FollowCore, FOLLOWED } from './follow-fixtures.ts';
 import {
@@ -395,6 +396,15 @@ describe('changing a batch that nobody holds (UC-06 V9)', () => {
       expect(inputsOf(core, '/annotation/abandon_partition')).toEqual([
         { coordinator: COORDINATOR, lock: lock?.lock },
       ]);
+    });
+  });
+
+  it('names the lock of a change with a UUID version 7 too (D-580)', async () => {
+    const core = show();
+    await open(3, 'Cambiar');
+
+    await waitFor(() => {
+      expect(inputsOf(core, '/annotation/lock_partition')[0]?.lock).toMatch(UUID_VERSION_7);
     });
   });
 

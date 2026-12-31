@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { PersonId } from '../../api/current-person.tsx';
 import { CallOutcome, type LocalApi } from '../../api/local-api.ts';
 import { useLocalApi } from '../../api/LocalApiContext.tsx';
+import { newRecordId } from '../../api/record-id.ts';
 import type { components } from '../../../shared/api/schema.ts';
 import type { Loaded } from '../../api/loaded.ts';
 import { failureText } from './calls.ts';
@@ -108,7 +109,7 @@ export function useChangeLock(
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const key = [...batches].sort().join(' ');
   useEffect(() => {
-    const lock = crypto.randomUUID();
+    const lock = newRecordId();
     const scope: Schemas['PartitionScope'] = {
       kind,
       level: 'Batches',
