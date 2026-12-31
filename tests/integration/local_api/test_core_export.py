@@ -12,7 +12,7 @@ answers a cancel while it runs and the cancel stops it (UC-50 E2; D-1055, D-1059
 import json
 import queue
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Final
@@ -35,7 +35,7 @@ from pacha.local_api.publication_parts import (
 )
 from pacha.media.adapters import MEDIA_STORE_FOLDER
 from pacha.publication import service
-from pacha.publication.destination import FolderDestination
+from pacha.publication.destination import FolderDestination, PackageLock
 from pacha.publication.records import RecordType
 from pacha.publication.staging import FileCopy
 from pacha.shared_kernel.dtos import BackgroundTask as ListedTask
@@ -44,6 +44,7 @@ from pacha.shared_kernel.enumerations import (
     EvidenceLevel,
     ExportPurpose,
     MediaContent,
+    RestartReason,
     TaskState,
 )
 from pacha.shared_kernel.files import Module
@@ -309,10 +310,14 @@ def _held_write(monkeypatch: pytest.MonkeyPatch) -> tuple[threading.Event, threa
     reached, release = threading.Event(), threading.Event()
     written = FolderDestination.write_package
 
-    def held(destination: FolderDestination, request: ExportRequest) -> None:
+    def held(
+        destination: FolderDestination,
+        request: ExportRequest,
+        locks: Sequence[PackageLock] | None = None,
+    ) -> None:
         reached.set()
         assert release.wait(_PATIENCE), "the test never let the write go"
-        written(destination, request)
+        written(destination, request, locks)
 
     monkeypatch.setattr(FolderDestination, "write_package", held)
     return reached, release
@@ -373,3 +378,108 @@ def test_quitting_the_core_during_the_write_leaves_the_package_together_with_its
     assert _waiting_records(files) == [(RecordType.PACKAGE, KEY), (RecordType.RELEASE, KEY)]
     assert _kept_rows(files, "SELECT version_number FROM published_package") == [("1.0",)]
     assert _the_task(files).state is TaskState.FINISHED
+
+
+def _publish(client: TestClient, request: ExportRequest) -> tuple[int, str]:
+    answer = client.post(
+        "/publication/export_package",
+        json={
+            "coordinator": str(SEASON_COORDINATOR),
+            "request": json.loads(request.model_dump_json()),
+        },
+        headers=HEADERS,
+    )
+    return answer.status_code, answer.text
+
+
+@pytest.mark.parametrize(
+    "exchanges",
+    ['UPDATE "exchange_log" SET "outcome" = \'unreachable\'', 'DELETE FROM "exchange_log"'],
+    ids=["the last one failed", "none yet"],
+)
+def test_the_core_refuses_a_publication_without_a_completed_exchange(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, exchanges: str
+) -> None:
+    monkeypatch.setattr(keyring, "get_keyring", InMemoryKeyring)
+    files = arrange_season_folder(tmp_path / "pacha-data")
+    with closing(open_file(files.path(Module.SYNCHRONISATION))) as own:
+        own.execute(exchanges)
+        own.commit()
+    request = plain_request(tmp_path / "destination").model_copy(
+        update={"purpose": ExportPurpose.PUBLICATION}
+    )
+
+    with _running_core(files) as client:
+        status, answer = _publish(client, request)
+
+    assert status == 503
+    assert "CloudStoreUnavailable" in answer
+    assert not (tmp_path / "destination").exists()
+
+
+def test_the_core_refuses_a_second_publication_while_the_first_one_s_records_wait(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(keyring, "get_keyring", InMemoryKeyring)
+    files = arrange_season_folder(tmp_path / "pacha-data")
+    request = plain_request(tmp_path / "destination").model_copy(
+        update={"purpose": ExportPurpose.PUBLICATION}
+    )
+
+    with _running_core(files) as client:
+        first, _ = _publish(client, request)
+        _wait_for(client, lambda item: item.state is TaskState.FINISHED)
+        second, answer = _publish(client, request)
+
+    assert (first, second) == (204, 503)
+    assert "CloudStoreUnavailable" in answer
+
+
+def test_the_core_goes_on_with_a_failed_export_and_says_why_it_starts_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(keyring, "get_keyring", InMemoryKeyring)
+    files = arrange_season_folder(tmp_path / "pacha-data")
+    destination = tmp_path / "destination"
+    # A file where the folder should be, so the write of the package fails.
+    destination.write_bytes(b"")
+
+    with _running_core(files) as client:
+        assert _post_export(client, plain_request(destination)) == 204
+        task = _wait_for(client, lambda item: item.state is TaskState.FAILED)
+        destination.unlink()
+        with closing(open_file(files.path(Module.SYNCHRONISATION))) as own:
+            own.execute('UPDATE "organisation" SET "includes_people_media" = 1')
+            own.commit()
+        retried = client.post(
+            "/desktop_shell/retry_task",
+            json={"member": str(SEASON_COORDINATOR), "task": str(task.task)},
+            headers=HEADERS,
+        )
+        _wait_for(client, lambda item: item.state is TaskState.FINISHED)
+
+    assert retried.status_code == 204
+    assert _the_task(files).restart_reason is RestartReason.PEOPLE_MEDIA_CHOICE_CHANGED
+    (package,) = destination.iterdir()
+    assert (package / "datapackage.json").is_file()
+    assert not list((files.folder / STAGING_FOLDER).rglob("*.locked"))
+
+
+def test_the_core_clears_at_its_opening_what_a_power_cut_left_in_the_staging_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(keyring, "get_keyring", InMemoryKeyring)
+    files = arrange_season_folder(tmp_path / "pacha-data")
+    left = files.folder / STAGING_FOLDER / "a-stopped-export"
+    left.mkdir(parents=True)
+    (left / "deployments.csv").write_bytes(b"an invented table")
+
+    with _running_core(files):
+        # The core's thread runs the opening's starts after the server is up, and the test makes
+        # no call, so only the opening can clear the folder.
+        waiting = threading.Event()
+        for _ in range(int(10 / 0.05)):
+            if not left.exists():
+                break
+            waiting.wait(0.05)
+        assert not left.exists()

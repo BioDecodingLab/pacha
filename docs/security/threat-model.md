@@ -196,13 +196,14 @@ A thief who takes a coordinator's laptop, or copies its data folder, needs neith
 | Way to the files | What answers it | Test |
 | --- | --- | --- |
 | The thief reads the files from the disk or from a copy of the data folder. | SQLCipher encrypts each SQLite file and its journal, and AES-GCM encrypts each record file that waits to go up. The operating system's secure store keeps the key and opens with the person's login. | The lock step of [UC-44](../use-cases/UC-44.md) V7, and `tests/integration/shared_kernel/test_own_lock.py` |
+| The thief reads what a stopped export kept in `export-staging/kept/`. | AES-GCM encrypts, under the data folder's key, the finished files, the kept request with its exact places, and the key of each locked package. | `test_no_kept_file_opens_without_the_key_and_none_holds_the_password` in `tests/integration/publication/test_export_retry.py` |
 | The thief searches the disk for the temporary files of a query. | `open_file` sets SQLCipher to keep its temporary tables in memory. DuckDB gets no folder for temporary files, so a query that outgrows its memory fails. | `test_own_lock.py` for SQLCipher, and `tests/integration/shared_kernel/test_copied_tables.py` for DuckDB |
 | Someone searches PACHA's log or an error report for the key. | No error and no log line holds the key, and the printed form of `FileKey` leaves it out (QA-0). | `test_own_lock.py`, and `tests/integration/local_api/test_start.py` over a started core |
 | A program changes a byte of a record file that waits to go up. | AES-GCM refuses the file. PACHA deletes it and packs its records again from the outbox. | `tests/integration/synchronisation/test_waiting_file_locked.py` |
 | A program that runs with the person's own rights asks the secure store for the key. | Nothing in PACHA stops that program, because the store answers every program of her login. | None |
 | The thief copies `rclone.conf`, which lies in the data folder too. | Nothing yet: the file holds the storage sign-in in the clear, outside PACHA's own lock. The thief reaches the folders online until the person withdraws PACHA's access in her storage account. | None |
 
-Files that PACHA writes for a person to open stay in the clear, such as a finished export in `export-staging/kept/`.
+Files that PACHA writes for a person to open stay in the clear, such as a package without a lock at its destination. The staging folder of a running export stays in the clear too, until the export ends or, after a power cut, until the next opening locks what it finished.
 
 ## Other surfaces need threat models of their own
 

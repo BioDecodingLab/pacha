@@ -1043,6 +1043,7 @@ TABLES: Final = Tables(
         ),
         ('CREATE INDEX "answer_blanking_by_answer"\n  ON "answer_blanking" ("answer")'),
         ('CREATE INDEX "answer_by_assignment"\n  ON "answer" ("assignment")'),
+        ('CREATE INDEX "answer_by_id"\n  ON "answer" ("id")\n  WHERE "blanked" = 1'),
         (
             'CREATE INDEX "answer_by_not_counted_reason"\n'
             '  ON "answer" ("not_counted_reason")\n'
