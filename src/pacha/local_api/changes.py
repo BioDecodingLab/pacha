@@ -1,9 +1,10 @@
 """The WebSocket that pushes each change of the Desktop shell's lists to the window (D-1059).
 
 The window opens the socket ``/changes`` with the launch key, and the core sends one message per
-changed list, such as ``{"list": "notices"}``. The window then reads that list again through its
-address. The message names the list only, so it never carries a person's data, and changes that
-come close together reach the window as one message per list.
+changed list, such as ``{"list": "notices"}``, or ``{"list": "exchange"}`` for the exchange. The
+window then reads that list, or the exchange's standing, again through its address. The message
+carries the name only, so it never carries a person's data, and changes that come close together
+reach the window as one message per name.
 """
 
 import asyncio
@@ -22,17 +23,17 @@ CHANGES_PATH: Final = "/changes"
 
 
 class ListChanged(FrozenModel):
-    """The message that tells the window which list to read again.
+    """The message that tells the window which list, or the exchange, to read again.
 
     Attributes:
-        list: The list that changed.
+        list: The shell's list that changed, or ``EXCHANGE``.
     """
 
     list: ShellList
 
 
 class Subscription:
-    """The lists that changed since one window last read its socket's messages.
+    """The names that changed since one window last read its socket's messages.
 
     The core announces changes from its own thread, and the socket reads them on the event loop,
     so each change crosses to the loop through ``call_soon_threadsafe``.
@@ -52,7 +53,7 @@ class Subscription:
         """Hand a change to the socket's loop, from any thread.
 
         Args:
-            changed: The list that changed.
+            changed: The shell's list that changed, or ``EXCHANGE``.
         """
         self._loop.call_soon_threadsafe(self._add, changed)
 
@@ -61,10 +62,10 @@ class Subscription:
         self._ready.set()
 
     async def changed_lists(self) -> list[ShellList]:
-        """Wait for at least one change, then give every list that changed, once each.
+        """Wait for at least one change, then give every name that changed, once each.
 
         Returns:
-            The changed lists, in the order of ShellList.
+            The changed names, in the order of ShellList.
         """
         await self._ready.wait()
         self._ready.clear()
@@ -82,10 +83,10 @@ class ChangeFeed:
         self._subscriptions: set[Subscription] = set()
 
     def announce(self, changed: ShellList) -> None:
-        """Tell every open socket that a list changed.
+        """Tell every open socket that a list or the exchange changed.
 
         Args:
-            changed: The list that changed.
+            changed: The shell's list that changed, or ``EXCHANGE``.
         """
         with self._lock:
             subscriptions = tuple(self._subscriptions)

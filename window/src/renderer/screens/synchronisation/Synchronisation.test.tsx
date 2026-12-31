@@ -14,6 +14,7 @@ import {
   AFTER_NEW_KEY,
   ANNOTATOR_ROLES,
   aReport,
+  aStatus,
   COMPUTER_KEY,
   COORDINATOR_ROLES,
   ExchangeCore,
@@ -231,6 +232,22 @@ describe('the pill of the synchronisation', () => {
     expect(within(dialog).getByText(/PACHA todavía no responde/u)).toBeInTheDocument();
     expect(within(dialog).queryByRole('button', { name: 'Sincronizar ahora' })).toBeNull();
     expect(within(dialog).queryByRole('button', { name: 'Ver los seis pasos' })).toBeNull();
+  });
+
+  it('counts an answer that could not leave as soon as the core names the exchange', async () => {
+    const core = new ExchangeCore(SYNCHRONISED);
+    render(withCore(core));
+    await screen.findByRole('button', { name: 'Sincronizado. Ver la sincronización' });
+
+    core.moveTo({ ...SYNCHRONISED, status: aStatus('Succeeded', 1) });
+    await flushAfter(() => {
+      core.announce(ShellList.Exchange);
+    });
+
+    // The dialog stays closed, so only the announcement can have made the pill read again.
+    expect(
+      screen.getByRole('button', { name: 'Por enviar: 1. Ver la sincronización' }),
+    ).toBeInTheDocument();
   });
 
   it('reads again when the core announces a change of the background work and not of another list', async () => {

@@ -36,7 +36,7 @@ The screen has no route of its own. The pill sits in the top bar's `tools` of th
 
 ## The operations the screen calls
 
-Every call names the person who acts. The first four and `list_notices` run together at the start, at each `background_tasks` message of the socket, after each request and each time the dialog opens ([D-1059](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The outbox summary runs only for the roles that the core admits, and `list_notices` only for a coordinator. `list_open_assignments` follows a report that lists a shortfall. The following table gives each call:
+Every call names the person who acts. The first four and `list_notices` run together at the start, at each `exchange` or `background_tasks` message of the socket, after each request and each time the dialog opens ([D-1059](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The outbox summary runs only for the roles that the core admits, and `list_notices` only for a coordinator. `list_open_assignments` follows a report that lists a shortfall. The following table gives each call:
 
 | Operation | Gives | Used for |
 |---|---|---|
@@ -49,6 +49,8 @@ Every call names the person who acts. The first four and `list_notices` run toge
 | `list_notices` | The person's unread notices. | The row «Sin sellos» of a coordinator (E11). |
 | `list_open_assignments` | Her open assignments, each with its batch and readable code. The core admits annotators, experts, specialists and coordinators. | The batch that each line of «No cupieron» names by its code ([D-348](../decisions.md#phase-2-requirements-september-to-november-2026), E7). |
 | `make_computer_key` | Nothing. | «Crear una llave nueva», then `synchronise` with records and media ([D-601](../decisions.md#phase-2-requirements-september-to-november-2026), E12). |
+
+The core names `exchange` on the socket when new records enter the outbox and when an exchange starts or ends ([D-1114](../decisions.md#how-the-coding-runs), reopenable). The message carries the name alone, as each list's does, so it holds no data of a person. The pill therefore counts an answer that could not leave as soon as PACHA saves it, with the dialog closed. A name that fails to leave is logged and never undoes the act.
 
 ## The states the screen shows
 
@@ -119,14 +121,14 @@ The following points stay open:
 - A window that restarts while the core still asks for a new key offers one again, since the core asks until its next exchange ends.
 - A shortfall of a batch that is not among her open assignments names no batch.
 - UC-10 V2 says that only after the first exchange can she start working. The window offers no such gate yet.
-- The core announces no list for exchanges. The pill reads again at each `background_tasks` message and each time the dialog opens, so an exchange that adds no task shows at the next opening.
 
 ## Tests
 
 The following tests cover the part:
 
 - Unit tests in `sync-view.test.ts`, `texts.test.ts`, `dialog-content.test.ts` and `unstamped-files.test.ts`: each outcome maps to its standing, each standing offers or hides the request and the switch, each role is admitted to the outbox summary or refused, durations read back, each row and pill reads in the singular and the plural, and the article of the hour changes at 0:30 and 1:05. A time of today reads alone, and a time of an earlier day names its day, with the year when the day is from an earlier year. A fixed present replaces the clock. The unit tests also cover the sentences of a missing file, of a shortfall and of a file without stamps, the reading of the notices, the codes of the batches, the colour of the button, and the pill and the rows before and after a new key.
-- Component tests in `Synchronisation.test.tsx` against a fake core that moves from one exchange to the next: the four reads name the person, a socket message and an opening reread them, a status read that the core refuses with a 403 or a 500 leaves the pill at «Sincronización» and reads no plan, a coordinator's pill never asks for the outbox summary, the request sends the right scope, the switch counts only where it shows, a busy request sends once, a refusal and a silent core show a band, and the six steps open in order. No test waits on a timer: `act` flushes the pending work before each absence is asserted.
+- Integration tests of the running core: a saved answer names `exchange` once on the socket, a failed naming leaves the answers saved, and an exchange names it at its start and at its end, also when it breaks (`test_core_silent_store.py`, `test_core_exchange_announcements.py`). A test of the outbox checks that it calls its listener once, after the commit, only when new records entered.
+- Component tests in `Synchronisation.test.tsx` against a fake core that moves from one exchange to the next: the four reads name the person, a socket message and an opening reread them, a saved answer turns «Sincronizado» into «Por enviar: 1» with the dialog closed, a status read that the core refuses with a 403 or a 500 leaves the pill at «Sincronización» and reads no plan, a coordinator's pill never asks for the outbox summary, the request sends the right scope, the switch counts only where it shows, a busy request sends once, a refusal and a silent core show a band, and the six steps open in order. No test waits on a timer: `act` flushes the pending work before each absence is asserted.
 - Component tests of the exceptions in the same file. A new key calls `make_computer_key` then `synchronise`, is made once, is offered again only when the core asks again, and sends no exchange when the core refuses or does not answer. A shortfall reads her open assignments, only a coordinator is asked for notices, and the outbox of a stopped exchange comes from the summary or, for a coordinator, from the status.
 - Stories in `Synchronisation.stories.tsx`, one per state, with the accessibility add-on.
 - Playwright in `e2e/synchronisation.spec.ts`: axe on each state's story in both modes, keyboard-only paths from the pill to the six steps and from the restored computer to its new key, and baselines at 1440, 1024 and 640 px for a reviewer to approve against frames 51:2790, 755:103675, 62:8867, 756:104529, 754:102443, 754:103150 and 754:104260 and the cards of E2 and E7. The state after a key whose exchange got no answer has no frame.

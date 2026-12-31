@@ -8,7 +8,9 @@
  */
 
 import type { components } from '../../../shared/api/schema.ts';
+import type { Role } from '../../api/sign-in.tsx';
 import type { GlyphName } from '../../components/icons.tsx';
+import { ROLE_WORDS } from '../../shell/role-texts.ts';
 import { calendarDayOf } from '../../text/calendar-day.ts';
 import { readKeys } from './notice-view.ts';
 import {
@@ -28,6 +30,7 @@ import {
   type KeptCause,
   momentText,
   newKeyText,
+  roleEndedText,
   type AccessWords,
   type NoticeText,
   silentCoordinatorsText,
@@ -238,8 +241,26 @@ function grantOf(
   return grantText(phrase, granter, at === null ? null : momentOf(new Date(at), context.now));
 }
 
-// The same kind tells a member that her own role left a folder, whose text names a role alone,
-// so only an alert that names accesses or folders reads as the check's (UC-10 E10).
+function isRole(value: unknown): value is Role {
+  return typeof value === 'string' && Object.hasOwn(ROLE_WORDS, value);
+}
+
+// The same kind tells a person that a coordinator removed one of their roles, whose text names
+// the role alone (UC-16 E7.1). The core writes the role by its value in the schema.
+function roleEnded(role: unknown): NoticeWords | undefined {
+  if (!isRole(role)) {
+    return undefined;
+  }
+  return {
+    ...roleEndedText(ROLE_WORDS[role]),
+    glyph: 'user',
+    tone: 'warning',
+    act: NoticeAct.MarkRead,
+    card: false,
+  };
+}
+
+// An alert of the access check names accesses or folders (UC-10 E10).
 function folderAccess(notice: Notice, context: WordsContext): NoticeWords | undefined {
   const keys = readKeys(notice.text);
   const accesses = listOf(keys?.['accesses']).flatMap(
@@ -249,7 +270,7 @@ function folderAccess(notice: Notice, context: WordsContext): NoticeWords | unde
     typeof kind === 'string' ? (folderName(kind) ?? []) : [],
   );
   if (accesses.length === 0 && sharingOff.length === 0) {
-    return undefined;
+    return roleEnded(keys?.['role']);
   }
   const grants = accesses.flatMap((access) => access.grant ?? []);
   return {

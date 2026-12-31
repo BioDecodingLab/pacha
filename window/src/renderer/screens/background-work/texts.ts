@@ -854,6 +854,20 @@ function accessTitle(removed: number, left: number): string {
 }
 
 /**
+ * Words the notice that tells a person that a coordinator removed one of their roles
+ * (UC-16 E7.1). No frame draws it.
+ *
+ * @param role - The role in Spanish, as the person's card writes it.
+ * @returns The title and the sentence.
+ */
+export function roleEndedText(role: string): NoticeText {
+  return {
+    title: `Tu rol de ${role} terminó`,
+    detail: `Una coordinadora quitó tu rol de ${role}.`,
+  };
+}
+
+/**
  * Words the notice of members who wait for a role that no coordinator invited (UC-10 E10.1).
  *
  * @param names - Their names, at least one.

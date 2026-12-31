@@ -37,6 +37,7 @@ The following table gives each call and when the window makes it:
 | `get_pending_work` | The home opens, and again when the core announces new notices or background tasks. |
 | `list_notices`, filter `Unread` | With the same moments. |
 | `get_last_synchronisation` | With the same moments; a figure that may be out of date brings up the offline band. |
+| `get_person` | A coordinator's home shows a notice whose words name a person, once for each person; the core admits coordinators alone ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | `get_open_assignment` | The work holds a batch to annotate, and again when the held batches or their counts change. The card and «Seguir anotando» speak of that batch, and «Devolver el lote» closes it ([UC-05](../use-cases/UC-05.md)). |
 | `get_what_to_start` | Nothing awaits an annotator or an expert, who may take a batch or a review batch ([D-414](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | `get_register_erasure_preview` | A coordinator answers «No» to the yearly line. |
@@ -53,7 +54,7 @@ The following table gives what the person meets in each flow:
 |---|---|
 | Main | Draws the frame of their roles from `get_pending_work`, and names the next thing of an annotator whatever its kind. Opening the home records nothing. |
 | V1 | A pending item, or its button, opens the screen of its use case, and the held batch opens at `#/seguir` on its canvas. An item whose use case has no screen yet has no control. |
-| V2 | The home shows two unread notices and leads to «Avisos», where the person filters and marks them. |
+| V2 | The home shows two unread notices, each with the title that «Avisos» gives it, and leads to «Avisos». There the person filters and marks them. |
 | V3 | Ctrl K or the box of the top bar opens the search. A match opens the screen of its kind, and one without a screen says «Todavía sin pantalla». |
 | V4 | A card says «No te espera nada» and counts the batches on offer, with PACHA's recommendation only when the core sends one. An annotator's greeting then says «No tienes trabajo pendiente.» |
 | V5 | The card of a member awaiting a role. |
@@ -148,6 +149,7 @@ The screens of the matches have no address for one item yet, and no issue names 
 The following files hold the tests of the screen:
 
 - `screens/home/Home.test.tsx` and `Search.test.tsx` run each flow against a fake core, and «Devolver el lote» against that of the hand-back.
+- `Home.test.tsx` also shows each notice that the window words on the home and on «Avisos», with no brace and no identifier.
 - `screens/home/home-view.test.ts` checks the pure rules.
 - `screens/start-to-annotate/StartToAnnotate.test.tsx` checks that `#/seguir` opens the held batch.
 - The story `SearchScrolls` checks in a browser that the list follows the active row.

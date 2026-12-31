@@ -5,6 +5,7 @@
 
 import { type ReactNode, useState } from 'react';
 
+import type { SignedInPerson } from '../../api/sign-in.tsx';
 import { Button, ButtonVariant } from '../../components/Button.tsx';
 import { CardHeader } from '../../components/CardHeader.tsx';
 import { Glyph } from '../../components/icons.tsx';
@@ -15,7 +16,9 @@ import { type ScreenId, screenId } from '../../shell/navigation.ts';
 import { hashOf } from '../../shell/screen-route.ts';
 import { BackgroundWorkDialog } from '../background-work/BackgroundWorkDialog.tsx';
 import { WorkGlyph } from '../background-work/glyphs.tsx';
+import { noticeWords, peopleNamedIn, type WordsContext } from '../background-work/notice-kinds.ts';
 import { noticeTitle } from '../background-work/notice-view.ts';
+import { usePeopleNames } from '../background-work/use-people-names.ts';
 import { TASK_DOING } from '../background-work/texts.ts';
 import { useBackgroundWork } from '../background-work/use-background-work.ts';
 import { agoText, detailOf, type PendingItem, screenOfItem, titleOf, verbOf } from './home-view.ts';
@@ -210,19 +213,31 @@ function noticeIcon(kind: Notice['kind']): ReactNode {
  *
  * The frames draw two notices; the rest stay on the screen «Avisos». Frame 48:1489 gives each
  * one an icon and a dot under a subtitle that counts them, while frame 52:2415 counts them in
- * the title and writes plain lines.
+ * the title and writes plain lines. A notice that the window words shows those words, and any
+ * other keeps the title of `noticeTitle`, as on «Avisos», which can be the core's own text
+ * (UC-10 E10, UC-44 E2).
  *
- * @param props - The unread notices, or undefined while the core does not list them, and
- *     whether the card draws them as the annotator's frame does.
+ * @param props - The unread notices, or undefined while the core does not list them; the person
+ *     who reads them, whose role of coordinator lets the window name the people in them; the
+ *     present; and whether the card draws the notices as the annotator's frame does.
  * @returns The card.
  */
 export function NoticesCard({
   unread,
+  person,
+  now,
   marked = false,
 }: {
   readonly unread: readonly Notice[] | undefined;
+  readonly person: SignedInPerson;
+  readonly now: Date;
   readonly marked?: boolean | undefined;
 }): ReactNode {
+  const shown = unread?.slice(0, 2) ?? [];
+  // Only a coordinator may read a person's name (D-190), and only of the notices that show.
+  const coordinator = person.roles.includes('coordinator') ? person.person : undefined;
+  const nameOf = usePeopleNames(coordinator, peopleNamedIn(shown));
+  const context: WordsContext = { now, nameOf };
   const count = unread?.length ?? 0;
   const counted = count === 0 || marked ? HOME.notices : HOME_PHRASES.unreadNotices(count);
   return (
@@ -234,14 +249,14 @@ export function NoticesCard({
       {unread === undefined ? <p className="home-note">{HOME.noticesUnavailable}</p> : null}
       {unread?.length === 0 ? <p className="home-note">{HOME.noUnread}</p> : null}
       <ul className="home-lines">
-        {unread?.slice(0, 2).map((notice, index) => (
+        {shown.map((notice, index) => (
           <li key={notice.notice ?? String(index)} className={marked ? 'home-notice' : undefined}>
             {marked ? (
               <span className="home-notice__icon" aria-hidden="true">
                 {noticeIcon(notice.kind)}
               </span>
             ) : null}
-            <span>{noticeTitle(notice)}</span>
+            <span>{noticeWords(notice, context)?.title ?? noticeTitle(notice)}</span>
             {marked ? <span className="home-notice__dot" aria-hidden="true" /> : null}
           </li>
         ))}

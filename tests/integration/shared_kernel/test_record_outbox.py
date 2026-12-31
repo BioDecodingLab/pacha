@@ -127,6 +127,26 @@ def test_appending_the_same_record_again_changes_nothing(tmp_path: Path) -> None
         assert outbox.records_for(_SHARED) == [record]
 
 
+def test_new_records_tell_the_listener_once_per_append_after_the_commit(tmp_path: Path) -> None:
+    database = tmp_path / OUTBOX_FILE
+    signer = signer_for_test()
+    first, second, third = (sample_record(signer.key, number=number) for number in range(3))
+    seen: list[int] = []
+
+    def count_the_records_on_disk() -> None:
+        # Another connection sees only committed rows, so a call before the commit counts none.
+        with closing(open_file(database)) as reader:
+            seen.append(reader.execute("SELECT COUNT(*) FROM outbox_records").fetchone()[0])
+
+    with RecordOutbox(database, OneFolder(_SHARED), count_the_records_on_disk) as outbox:
+        outbox.append(first, second)
+        # Nothing new enters here, since the outbox holds both records already.
+        outbox.append(first, second)
+        outbox.append_to(_COORDINATORS, third)
+
+    assert seen == [2, 3]
+
+
 def test_a_failed_append_writes_none_of_its_records(tmp_path: Path) -> None:
     kept = sample_record()
     clash = kept.model_copy(update={"version": kept.version + 1})

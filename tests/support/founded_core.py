@@ -346,7 +346,11 @@ def founding_world(
 
 @contextmanager
 def core_over(
-    world: World, store: ThreadNotingStore, data: Path, ticks: dt.timedelta | None = None
+    world: World,
+    store: ThreadNotingStore,
+    data: Path,
+    ticks: dt.timedelta | None = None,
+    feed: ChangeFeed | None = None,
 ) -> Iterator[tuple[CoreThread, TestClient]]:
     """Run a core on a data folder, with the world's store, notaries and clock.
 
@@ -355,6 +359,7 @@ def core_over(
         store: Its cloud store.
         data: The data folder.
         ticks: How often the core's own clock ticks; None lets the test tick.
+        feed: The feed that names what changed to each window; None makes one.
 
     Yields:
         The core on its thread, and the test client of its local API.
@@ -367,10 +372,10 @@ def core_over(
         ports = KernelPorts(None, None, OneFolder(_SHARED), world.clock, NO_COMPUTER_KEY)
         return SignedInParts(ports, services, ThisComputersKey(own, secrets), storage, secrets)
 
-    feed = ChangeFeed()
+    changes = ChangeFeed() if feed is None else feed
     with (
-        CoreThread(lambda: Core.compose(data, feed, parts_of), ticks) as core,
-        TestClient(create_app(LaunchKey(_LAUNCH), core, feed)) as client,
+        CoreThread(lambda: Core.compose(data, changes, parts_of), ticks) as core,
+        TestClient(create_app(LaunchKey(_LAUNCH), core, changes)) as client,
     ):
         yield core, client
 
