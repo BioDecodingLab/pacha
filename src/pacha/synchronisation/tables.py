@@ -336,7 +336,11 @@ TABLES: Final = Tables(
             '  "awaiting_role" INTEGER NOT NULL\n'
             '    CHECK ("awaiting_role" IN (0, 1)), -- bool\n'
             '  "specialties" TEXT NOT NULL, -- frozenset[TaxonomicGroupId]\n'
-            '  "organisation" TEXT NOT NULL -- A29: Organisation\n'
+            '  "organisation" TEXT NOT NULL, -- A29: Organisation\n'
+            "  -- Optional[str]: the version read of her file in the shared folder\n"
+            '  "names_version" TEXT,\n'
+            "  -- Optional[str]: the version read of her file in the coordinators' folder\n"
+            '  "contact_version" TEXT\n'
             ") STRICT"
         ),
         (

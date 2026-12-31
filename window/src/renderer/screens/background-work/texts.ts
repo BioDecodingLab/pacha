@@ -727,6 +727,8 @@ export interface AccessWords {
   readonly phrase: string;
   /** Whether the storage removed the access. */
   readonly removed: boolean;
+  /** The folder of an access whose holder PACHA could not tell, or null for any other access. */
+  readonly unknownIn: string | null;
   /** Who granted it and when, as `grantText` words them, or null when nothing is reported. */
   readonly grant: string | null;
 }
@@ -748,13 +750,16 @@ export function folderName(kind: string): string | null {
   return FOLDERS[kind] ?? null;
 }
 
+const UNKNOWN_ACCOUNT = 'una cuenta desconocida';
+
 /**
  * Words one access to a folder.
  *
  * @param kind - The folder's kind.
  * @param audience - «Account», «Group» or «Anyone», as the core names it.
  * @param holder - The name of the person who holds the access, or null.
- * @param account - The account or the group's address when no person holds it, or null.
+ * @param account - The account or the group's address when no person holds it. Null for an
+ *   account that may be a member's whose contact this computer lacks (D-770).
  * @returns The phrase, such as «el enlace de la carpeta compartida abierto a cualquiera».
  */
 export function accessPhrase(
@@ -768,7 +773,7 @@ export function accessPhrase(
     return `el enlace de ${folder ?? 'una carpeta'} abierto a cualquiera`;
   }
   const group = account === null ? 'de un grupo' : `del grupo ${account}`;
-  const who = audience === 'Group' ? group : `de ${holder ?? account ?? COORDINATOR.aPerson}`;
+  const who = audience === 'Group' ? group : `de ${holder ?? account ?? UNKNOWN_ACCOUNT}`;
   return folder === null ? `el acceso ${who}` : `el acceso ${who} a ${folder}`;
 }
 
@@ -796,6 +801,9 @@ export function grantText(
 /**
  * Words the alert of the access check, as the Figma's row of UC-10 E10 does (128:13338).
  *
+ * An access of an unknown account may be a coordinator's, so its words ask her to look before
+ * she removes it, and claim neither that it is extra nor that PACHA tried to remove it.
+ *
  * @param accesses - Each access met, with whether the storage removed it.
  * @param sharingOff - The folders whose «los editores pueden compartir» PACHA turned off.
  * @returns The title and the sentences.
@@ -804,8 +812,11 @@ export function folderAccessText(
   accesses: readonly AccessWords[],
   sharingOff: readonly string[],
 ): NoticeText {
+  const known = accesses.filter((access) => access.unknownIn === null);
   const phrases = (removed: boolean): readonly string[] =>
-    accesses.filter((access) => access.removed === removed).map((access) => access.phrase);
+    known.filter((access) => access.removed === removed).map((access) => access.phrase);
+  // One folder may hold many unknown accounts, and the sentence names the folder once.
+  const unknownIn = [...new Set(accesses.flatMap((access) => access.unknownIn ?? []))];
   const removed = phrases(true);
   const left = phrases(false);
   const off =
@@ -817,13 +828,19 @@ export function folderAccessText(
   ];
   // A check that only turned a setting off met no access, so there is none to remove by hand.
   const advice =
-    accesses.length === 0
-      ? []
-      : ['Lo que no puede quitar, quítalo en la nube: el aviso se repite.'];
+    known.length === 0 ? [] : ['Lo que no puede quitar, quítalo en la nube: el aviso se repite.'];
+  const unknown = unknownIn.length === 0 ? [] : [unknownAccountsText(unknownIn)];
   return {
-    title: accessTitle(removed.length, left.length),
-    detail: [...sentences.map((sentence) => `${sentence}.`), ...advice].join(' '),
+    title:
+      known.length === 0 && unknownIn.length > 0
+        ? 'Una cuenta que PACHA no reconoce puede abrir una carpeta'
+        : accessTitle(removed.length, left.length),
+    detail: [...sentences.map((sentence) => `${sentence}.`), ...advice, ...unknown].join(' '),
   };
+}
+
+function unknownAccountsText(folders: readonly string[]): string {
+  return `PACHA no pudo leer todos los contactos del equipo, así que no quitó las cuentas que no reconoce en ${joined(folders)}. Antes de quitar una, comprueba en la nube de quién es.`;
 }
 
 // The frame's title says that PACHA removed an access, which holds only when it removed one.

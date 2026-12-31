@@ -61,6 +61,7 @@ from pacha.synchronisation.listings import KeptListings
 from pacha.synchronisation.media_upload import MediaUpload, OutboxCardUploads, UploadParts
 from pacha.synchronisation.misplaced_copies import CopyRemoval, folder_kinds
 from pacha.synchronisation.outgoing import Outgoing
+from pacha.synchronisation.person_files import PersonFileReading
 from pacha.synchronisation.ports import (
     CloudStore,
     CloudStoreError,
@@ -521,8 +522,9 @@ class ExchangeServices:  # pylint: disable=too-many-instance-attributes  # One f
         sharing: The storage that reports and removes the accesses of each folder (D-595);
             None for a core that runs no access check.
         changes: The storage's whole listings and lists of changes, so each exchange asks only
-            for what changed since the last listing (UC-10 main.2); None lists each folder whole
-            at every exchange.
+            for what changed since the last listing (UC-10 main.2). None lists each folder whole
+            at every exchange and reads no person file, since only this listing tells which files
+            changed.
     """
 
     cloud: CloudStore
@@ -732,6 +734,7 @@ class FoundedExchange(ExchangeRun):
                 notices=parts.notices,
             ),
             erased=self._erased_person_files(),
+            people=self._person_file_reading(),
         ).run(member, trigger, scope)
         if carries_media(scope, store.last_outcome(computer.key)):
             self._upload_media(member, computer)
@@ -850,6 +853,14 @@ class FoundedExchange(ExchangeRun):
         """Give the removal of erased person files, which removes none where no folder is kept."""
         parts = self._parts
         return ErasedPersonFiles(parts.own, parts.services.cloud, self._folder_names(), parts.clock)
+
+    def _person_file_reading(self) -> PersonFileReading | None:
+        """Give the reading of the person files, or None over a store that lists no changes."""
+        parts = self._parts
+        services = parts.services
+        if services.changes is None:
+            return None
+        return PersonFileReading(parts.own, services.cloud, services.changes, services.folders)
 
     def _third_folder(self) -> ThirdFolderMaker | None:
         """Give the making of the third folder, or None on a computer that cannot make it.

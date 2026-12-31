@@ -791,7 +791,10 @@ class Organisation:
 
 
 def _refuse_blank_full_name(full_name: str) -> None:
-    """Refuse an empty full name or one of spaces; a first name and a surname are enough (D-811).
+    """Refuse a blank full name; a first name and a surname are enough (D-811).
+
+    The reading of a person file follows the same rule, ``records.is_blank``, so no name that an
+    exchange keeps is one that a person refuses here (``person_files``).
 
     Args:
         full_name: The full name that a person starts with or takes.
@@ -799,7 +802,7 @@ def _refuse_blank_full_name(full_name: str) -> None:
     Raises:
         ValueError: When the full name is blank.
     """
-    if not full_name.strip():
+    if record_bodies.is_blank(full_name):
         message = "a person needs a full name (D-811)"
         raise ValueError(message)
 
@@ -1388,9 +1391,9 @@ class Person:
             facts: Her assignments, computers and counts, which the service reads for her.
 
         Returns:
-            Her record as a coordinator opens it. Her full name stays empty when she was
-            anonymised (UC-36 main-update.2) or when another computer typed it, since only her
-            person file and that computer's rows hold it (D-770). Her folders follow the roles
+            Her record as a coordinator opens it. Her full name is empty once she was anonymised
+            (UC-36 main-update.2). It is also empty when another computer typed it, until an
+            exchange of this computer reads her person file (D-770). Her folders follow the roles
             she holds at the instant (D-354, D-955). An inactive person keeps her roles and holds
             no folder.
         """

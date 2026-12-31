@@ -36,8 +36,8 @@ export type Named = Pick<PersonListItem, 'full_name' | 'status'> & {
  * Tells whether a coordinator anonymised the person, as far as this computer can know.
  *
  * Anonymising erases her full name and her display name, and she stays inactive (UC-36 E7,
- * E13). Her full name alone is also empty when another computer typed it, since no record
- * carries it (D-770), so a display name shows that she is not anonymised.
+ * E13). Her full name alone is also empty until an exchange reads her person file, since no
+ * record carries it (D-770), so a display name shows that she is not anonymised.
  *
  * @param one - The person's names as the core gives them, and her status.
  * @returns True for an inactive person who has neither name.

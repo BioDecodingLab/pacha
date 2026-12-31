@@ -66,6 +66,41 @@ describe('the words of the access check (UC-10 E10)', () => {
     );
   });
 
+  it('asks her to look first at an account that may be a coordinator', () => {
+    const unknown = { ...access, account: null, granter: 'x' };
+    const shared = { ...unknown, folder: 'SharedFolder' };
+
+    const words = noticeWords(accessNotice([unknown, unknown, shared]), CONTEXT);
+
+    expect(words?.title).toBe('Una cuenta que PACHA no reconoce puede abrir una carpeta');
+    expect(words?.detail).toBe(
+      'PACHA no pudo leer todos los contactos del equipo, así que no quitó las cuentas que no reconoce en la tercera carpeta y la carpeta compartida. Antes de quitar una, comprueba en la nube de quién es.',
+    );
+    expect(words?.more).toContain(
+      'El acceso de una cuenta desconocida a la carpeta compartida: lo dio Tania Rosero.',
+    );
+  });
+
+  it('warns of an unknown account in a folder of a kind without words', () => {
+    const unknown = { ...access, folder: 'ANewFolder', account: null };
+
+    const words = noticeWords(accessNotice([unknown]), CONTEXT);
+
+    expect(words?.detail).toContain('las cuentas que no reconoce en una carpeta.');
+  });
+
+  it('tells a removed link apart from an account that it does not know', () => {
+    const link = { ...access, audience: 'Anyone', account: null, removed: true };
+
+    const words = noticeWords(accessNotice([link, { ...access, account: null }]), CONTEXT);
+
+    expect(words?.title).toBe('PACHA quitó un acceso que no debería existir');
+    expect(words?.detail).toMatch(
+      /^Quitó el enlace de la tercera carpeta abierto a cualquiera\. Lo que no puede quitar, quítalo en la nube: el aviso se repite\. PACHA no pudo leer/u,
+    );
+    expect(words?.detail).not.toContain('No pudo quitar');
+  });
+
   it('claims no removed access when it only turned a setting off', () => {
     const words = noticeWords(accessNotice([], ['SharedFolder']), CONTEXT);
 

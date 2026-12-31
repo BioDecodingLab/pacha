@@ -418,9 +418,8 @@ def paths_of(
 def changed_paths(before: Mapping[str, ListedItem], after: Mapping[str, ListedItem]) -> set[str]:
     """Name the paths that both listings hold with other content.
 
-    A path holds other content when another item lies there, or when its size or its time of
-    change differs. A path that only one listing holds was added or removed, which the receiving
-    turn and the repair already see.
+    ``content_of`` tells one content from another. A path that only one listing holds was added or
+    removed, which the receiving turn and the repair already see.
 
     Args:
         before: The files of the earlier listing, by path.
@@ -432,11 +431,20 @@ def changed_paths(before: Mapping[str, ListedItem], after: Mapping[str, ListedIt
     return {
         path
         for path, item in after.items()
-        if path in before and _content(before[path]) != _content(item)
+        if path in before and content_of(before[path]) != content_of(item)
     }
 
 
-def _content(item: ListedItem) -> tuple[StoreItemId, int, str]:
+def content_of(item: ListedItem) -> tuple[StoreItemId, int, str]:
+    """Give what tells one content of a listed file from another without a download.
+
+    Args:
+        item: The file as the storage lists it.
+
+    Returns:
+        Its identifier, its size and its time of change. A path holds other content once one of
+        the three differs.
+    """
     return (item.item, item.size, item.modified)
 
 
