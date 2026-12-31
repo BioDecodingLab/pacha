@@ -87,10 +87,12 @@ _PERSON_BY_CONTACT: Final = _PERSON_COLUMNS + ' WHERE "contact" = ? ORDER BY "id
 _PERSON_BY_FULL_NAME: Final = _PERSON_COLUMNS + ' WHERE "full_name" = ? ORDER BY "id" LIMIT 1'
 # Of the people who hold a display name, the one whose record of it comes first in the record
 # series counts (D-933). A person's place is the arrival key of her latest Person record that gave
-# a display name and was not refused (D-1091). A record that waits for its stamp has no place yet,
-# nor has a refused one, so its author comes after every person whose record arrived. Two people
-# without a place keep a fixed order that no rule needs, since a computer holds no other person's
-# record before it arrives. A NULL person to leave out leaves nobody out.
+# a display name and was not refused (D-1091). A record that waits has no place yet, nor has a
+# refused one, so its author comes after every person whose record arrived. Two people without a
+# place can hold one name, since a coordinator's computer on a network drive shows a newcomer whose
+# record waits (UC-44 E2.4). Nothing tells whose record will come first, so the order between them
+# means nothing, and a clash asks for arrived records alone. A NULL person to leave out leaves
+# nobody out.
 _PERSON_BY_DISPLAY_NAME: Final = """\
 WITH "name_place" AS (
   SELECT "person", "arrived_at", "record", ROW_NUMBER() OVER (
@@ -103,6 +105,7 @@ SELECT "person"."id", "full_name", "contact", "display_name", "language", "speci
 FROM "person" LEFT JOIN "name_place"
   ON "name_place"."person" = "person"."id" AND "name_place"."latest" = 1
 WHERE "display_name" = :display_name AND "person"."id" IS NOT :other_than
+  AND ("name_place"."arrived_at" IS NOT NULL OR NOT :arrived_only)
 ORDER BY "name_place"."arrived_at" IS NULL, "name_place"."arrived_at", "name_place"."record",
   "person"."id"
 LIMIT 1
@@ -124,13 +127,17 @@ ORDER BY "arrived_at" DESC, "identifier" DESC LIMIT 1
 """
 
 # The active people whom no grant ever names, each with the author of the first counted Person
-# record about her, by arrival, or NULL when none counts. A grant later withdrawn still shows
-# that a coordinator accepted her, and a record that does not count changes nothing (D-370).
+# record that names a language, by arrival, or NULL when none counts. The record that creates a
+# person always names one, so the first such record created her. A coordinator's later change names
+# none, and it can count while the sign-up itself still waits on a network drive (UC-44 E2.4). A
+# grant later withdrawn still shows that a coordinator accepted her, and a record that does not
+# count changes nothing (D-370).
 _UNGRANTED_PEOPLE: Final = """\
 SELECT "person"."id", (
   SELECT "author" FROM "record"
   WHERE "verdict" = :counts AND "type" = :person_type
     AND json_extract("body", '$.person') = "person"."id"
+    AND json_extract("body", '$.language') IS NOT NULL
   ORDER BY "arrived_at", "identifier" LIMIT 1
 ) FROM "person"
 WHERE "status" = :active
@@ -533,7 +540,7 @@ class MembershipRows:
         return self._read_one(_PERSON_BY_CONTACT, (contact,))
 
     def person_with_display_name(
-        self, display_name: str, *, other_than: PersonId | None = None
+        self, display_name: str, *, other_than: PersonId | None = None, arrived_only: bool = False
     ) -> Person | None:
         """Read the person who uses a display name and whose record of it counts first, or None.
 
@@ -544,10 +551,12 @@ class MembershipRows:
             display_name: The display name as it was written.
             other_than: A person to leave out, such as the one who asks for the name; None leaves
                 nobody out.
+            arrived_only: Whether to leave out each person whose record of the name still waits.
         """
         other = None if other_than is None else to_column(other_than)
         return self._read_one(
-            _PERSON_BY_DISPLAY_NAME, {"display_name": display_name, "other_than": other}
+            _PERSON_BY_DISPLAY_NAME,
+            {"display_name": display_name, "other_than": other, "arrived_only": arrived_only},
         )
 
     def is_removed(self, person: PersonId) -> bool:
@@ -633,17 +642,16 @@ class MembershipRows:
     def awaiting_role(self, waiting_authors: Mapping[PersonId, PersonId]) -> list[PersonId]:
         """List the active members who await a role and whom no coordinator invited (UC-44 E2).
 
-        Such a member signed up through the shared folder alone, so the first Person record about
-        her is her own, and no grant has named her since. A coordinator who records a person
-        writes that first record herself (UC-36 main-create). The counted records come first, by
-        arrival. This computer's records that still wait follow, since each arrives later, so a
-        person recorded here stays out of the report while her record waits (D-597). A member
-        with neither record awaits a role too, since nothing shows that a coordinator recorded
-        her.
+        Such a member signed up through the shared folder alone, so the Person record that made
+        her known is her own, and no grant has named her since. A coordinator who records a
+        person writes that record herself (UC-36 main-create). The counted records come first, by
+        arrival. The records that still wait follow, since each arrives later, so a person
+        recorded here stays out of the report while her record waits (D-597). A member with
+        neither record awaits a role too, since nothing shows that a coordinator recorded her.
 
         Args:
-            waiting_authors: The author of the first Person record about each person among the
-                records that this computer made and that still wait, by the person.
+            waiting_authors: The author of the Person record that made each person known among the
+                records that still wait on this computer, by the person.
 
         Returns:
             Each such member, in the order of her identifier.

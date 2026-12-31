@@ -23,6 +23,7 @@ from pacha.shared_kernel.seen_versions import SeenVersions
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
 from pacha.shared_kernel.work import WorkApart
 from pacha.synchronisation.adapters.notaries import NotaryList
+from pacha.synchronisation.adapters.organisation_folder import KeptOrganisationFolder
 from pacha.synchronisation.clock_rule import ClockErrorCheck
 from pacha.synchronisation.domain import LocalSettings
 from pacha.synchronisation.exchange_sources import (
@@ -40,6 +41,7 @@ from pacha.synchronisation.room_ports import StoreRoom
 from pacha.synchronisation.service import Collaborators, Synchronisation
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
 from pacha.synchronisation.tables import open_own_file
+from pacha.synchronisation.waiting_keys import SignUpsToConfirm
 from tests.support.clock import FakeClock
 from tests.support.exchange_world import (
     SHARED,
@@ -52,7 +54,7 @@ from tests.support.founding import DETAILS, PLACE, FakeActivity, FakeOpenAssignm
 from tests.support.media_upload import FakeMediaFiles, StoreHashes, note_cards
 from tests.support.moved_answers import FieldRows
 from tests.support.secret_stores import FakeComputerKeyStore
-from tests.support.storage_console import ConsoleScript, ScriptedStorage
+from tests.support.storage_console import NETWORK_FOLDER, ConsoleScript, ScriptedStorage
 from tests.support.synchronisation import (
     FakeCloudStore,
     FakeDiskLock,
@@ -118,6 +120,7 @@ def founded_uploader[S: FakeCloudStore](  # noqa: PLR0913  # pylint: disable=too
     *,
     room: StoreRoom | None = None,
     clock_error: ClockErrorCheck | None = None,
+    on_drive: bool = False,
 ) -> Iterator[FoundedUploader[S]]:
     """Found an organisation on a computer whose exchange uploads the fake's finished cards.
 
@@ -130,6 +133,8 @@ def founded_uploader[S: FakeCloudStore](  # noqa: PLR0913  # pylint: disable=too
             writes alone tell that it is full.
         clock_error: The check of the computer's clock, with which the founder, a coordinator,
             witnesses the files that wait for their stamps (D-908); None witnesses none.
+        on_drive: Whether the founder picks a network drive, on which she confirms each sign-up
+            that waits (UC-44 E2.4); a storage with accounts otherwise.
 
     Yields:
         The founder's computer, once its founding is saved.
@@ -144,7 +149,9 @@ def founded_uploader[S: FakeCloudStore](  # noqa: PLR0913  # pylint: disable=too
         open_own_file(folder) as own,
         RecordOutbox(folder / OUTBOX_FILE, OneFolder(SHARED)) as outbox,
     ):
-        bus = RecordBus(ArrivalHistory(own), ThisComputersWaiting(own, outbox, folders))
+        sign_ups = SignUpsToConfirm(own, outbox, world.clock, FakeStampChecker())
+        waiting = ThisComputersWaiting(own, outbox, folders, sign_ups)
+        bus = RecordBus(ArrivalHistory(own), waiting)
         bus.subscribe(SynchronisationSubscriber(own).subscriber)
         # Media's records of the card's files would note the card, as in the composed core.
         note_cards(own, media)
@@ -178,7 +185,9 @@ def founded_uploader[S: FakeCloudStore](  # noqa: PLR0913  # pylint: disable=too
         service = Synchronisation(
             own,
             Collaborators(
-                storage=ScriptedStorage(FakeCloudStore(), ConsoleScript()),
+                storage=ScriptedStorage(
+                    FakeCloudStore(), ConsoleScript(), kept=KeptOrganisationFolder(own)
+                ),
                 secrets=secrets,
                 clock=world.clock,
                 settings=LocalSettings(FakeInterfaceLocale("en_US")),
@@ -192,7 +201,8 @@ def founded_uploader[S: FakeCloudStore](  # noqa: PLR0913  # pylint: disable=too
                 people_read=SeenVersions.following(bus),
             ),
         )
-        service.found_organisation(access(), PLACE, DETAILS)
+        place = NETWORK_FOLDER.place if on_drive else PLACE
+        service.found_organisation(access(with_client=not on_drive), place, DETAILS)
         yield FoundedUploader(
             own, kept, service, store, work, outbox, world, world.clock, hashes, bus, secrets
         )

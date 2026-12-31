@@ -1,4 +1,4 @@
-"""When an exchange runs and when it sends: the schedule, apart from the exchange itself.
+"""When an exchange runs, sends and goes on to the media: the schedule, apart from the exchange.
 
 A computer receives every five minutes and sends at most every fifteen, and only when its outbox
 holds something. An urgent act, a request, quitting PACHA and a returning connection send at
@@ -14,7 +14,11 @@ from types import MappingProxyType
 from typing import Final
 
 from pacha.shared_kernel.bus import ActListener
-from pacha.shared_kernel.enumerations import PersonStatus, SynchronisationTrigger
+from pacha.shared_kernel.enumerations import (
+    PersonStatus,
+    SynchronisationScope,
+    SynchronisationTrigger,
+)
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.services import TrustedClock
 from pacha.synchronisation.card_changes import CARD_MEDIUM, erases_medium
@@ -131,6 +135,24 @@ def clock_trigger(last: ExchangeOutcome | None) -> SynchronisationTrigger:
     if last in _CONNECTION_LOST:
         return SynchronisationTrigger.CONNECTION_RETURNED
     return SynchronisationTrigger.CLOCK
+
+
+def carries_media(scope: SynchronisationScope, outcome: ExchangeOutcome | None) -> bool:
+    """Tell whether an exchange goes on to upload the card files that wait.
+
+    A person who asks for the records alone leaves the media for later (UC-10 V3). An exchange
+    that did not reach the store uploads nothing, so an offline clock exchange lists no failed
+    upload every five minutes (D-583). An exchange that ends while only the reserve is left logs
+    ``full``, so no card file goes into the reserve (D-891).
+
+    Args:
+        scope: Whether the exchange carries media too, or the records only.
+        outcome: How the exchange's records went, or None when it logged nothing.
+
+    Returns:
+        True for an exchange of records and media whose records went up and came down.
+    """
+    return scope is SynchronisationScope.RECORDS_AND_MEDIA and outcome is ExchangeOutcome.COMPLETED
 
 
 def _every_record(record: Record) -> bool:

@@ -51,9 +51,13 @@ _LATE_ACTS: Final = (
     "SELECT record.id, record.author, record.arrived_at FROM refused_act"
     " JOIN record ON record.id = refused_act.id WHERE refused_act.coordinator_may_count = 1"
 )
+# The record that creates a person always names a language, so the first one that names a language
+# created her. A coordinator's later change names none, and it never gives its own date to a
+# sign-up that still waits on a network drive (UC-44 E2.4).
 _SIGNED_UP_AT: Final = (
     'SELECT MIN("arrived_at") FROM "record" WHERE "type" = ? AND "verdict" = ?'
     """ AND json_extract("body", '$.person') = ?"""
+    """ AND json_extract("body", '$.language') IS NOT NULL"""
 )
 _ARRIVALS_OF: Final = (
     'SELECT "id", "arrived_at" FROM "record" WHERE "id" IN (SELECT "value" FROM json_each(?))'

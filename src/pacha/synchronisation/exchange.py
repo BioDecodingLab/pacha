@@ -106,7 +106,7 @@ from pacha.synchronisation.schedule import ExchangePolicy
 from pacha.synchronisation.shared_folder_watch import SharedFolderWatch
 from pacha.synchronisation.store_silence import StoreSilence, is_silence
 from pacha.synchronisation.unsent_acts import UnsentActs
-from pacha.synchronisation.waiting_keys import WaitingKeyNotices
+from pacha.synchronisation.waiting_keys import SignUpsToConfirm, WaitingKeyNotices
 from pacha.synchronisation.witnesses import Witnessing
 
 _KEY_PREFIX = 16
@@ -174,6 +174,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         days: CoordinatorDays | None = None,
         erased: ErasedPersonFiles | None = None,
         people: PersonFileReading | None = None,
+        sign_ups: SignUpsToConfirm | None = None,
     ) -> None:
         """Set the exchange over its two halves and the services it shares with them.
 
@@ -220,6 +221,8 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             erased: The removal of erased person files; None removes none (UC-36 E7).
             people: The reading of the person files, which gives each member's full name and
                 contact; None reads none (D-770).
+            sign_ups: The sign-ups that a coordinator confirms on a network drive; None lets no
+                module drop one (D-1114).
         """
         self._computer = computer
         self._store = store
@@ -260,6 +263,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         self._days = days
         self._erased = erased
         self._people = people
+        self._sign_ups = sign_ups
 
     def run(
         self, member: PersonId, trigger: SynchronisationTrigger, scope: SynchronisationScope
@@ -821,6 +825,13 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         """Hand the arrived records to the modules, in arrival order (D-694)."""
         try:
             self._bus.catch_up()
+            # The modules apply a sign-up while its file still waits, and its record may never
+            # arrive. They drop one that stands no more, so the list keeps nobody whom a replay
+            # would leave out (D-694). The step follows the catch-up, whose records decide who
+            # coordinates and whom a coordinator removed.
+            lapsed = () if self._sign_ups is None else self._sign_ups.lapsed()
+            if lapsed:
+                self._bus.take_back(lapsed)
         # The records stay stored and the next catch-up goes on from each checkpoint, so a
         # module that failed delays only itself (D-1056, C52 of D-1079).
         except ExceptionGroup as failures:

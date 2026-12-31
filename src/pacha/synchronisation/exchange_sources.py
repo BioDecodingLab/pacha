@@ -9,7 +9,7 @@ and the core composes the exchange once, at its start.
 
 import contextlib
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
@@ -47,11 +47,7 @@ from pacha.synchronisation.exchange_parts import (
     SigningKeys,
     ThisComputer,
 )
-from pacha.synchronisation.exchange_store import (
-    ExchangeOutcome,
-    ExchangeStore,
-    OwnWaitingRecords,
-)
+from pacha.synchronisation.exchange_store import ExchangeStore, OwnWaitingRecords
 from pacha.synchronisation.failed_uploads import FailedUploads, OutboxFailureReports
 from pacha.synchronisation.file_findings import FileFindings
 from pacha.synchronisation.folder_paths import WholeFolder
@@ -83,9 +79,10 @@ from pacha.synchronisation.restricted_fields import (
 )
 from pacha.synchronisation.room_ports import StoreNotices, StoreRoom
 from pacha.synchronisation.room_watch import RoomWatch
+from pacha.synchronisation.schedule import carries_media
 from pacha.synchronisation.shared_folder_watch import SharedFolderWatch
 from pacha.synchronisation.store_silence import StoreSilence
-from pacha.synchronisation.waiting_keys import WaitingKeyNotices
+from pacha.synchronisation.waiting_keys import SignUpsToConfirm, WaitingKeyNotices
 from pacha.synchronisation.witnesses import NotaryWatch, RoleRows, Witnessing
 
 
@@ -434,24 +431,6 @@ def this_computer(own: OwnFile, secrets: SecretStore) -> ThisComputer | None:
     return None
 
 
-def carries_media(scope: SynchronisationScope, outcome: ExchangeOutcome | None) -> bool:
-    """Tell whether an exchange goes on to upload the card files that wait.
-
-    A person who asks for the records alone leaves the media for later (UC-10 V3). An exchange
-    that did not reach the store uploads nothing, so an offline clock exchange lists no failed
-    upload every five minutes (D-583). An exchange that ends while only the reserve is left logs
-    ``full``, so no card file goes into the reserve (D-891).
-
-    Args:
-        scope: Whether the exchange carries media too, or the records only.
-        outcome: How the exchange's records went, or None when it logged nothing.
-
-    Returns:
-        True for an exchange of records and media whose records went up and came down.
-    """
-    return scope is SynchronisationScope.RECORDS_AND_MEDIA and outcome is ExchangeOutcome.COMPLETED
-
-
 class ExchangeRun(Protocol):
     """Runs one exchange, which ``synchronise`` asks for."""
 
@@ -735,6 +714,7 @@ class FoundedExchange(ExchangeRun):
             ),
             erased=self._erased_person_files(),
             people=self._person_file_reading(),
+            sign_ups=SignUpsToConfirm(parts.own, parts.outbox, parts.clock, services.stamps),
         ).run(member, trigger, scope)
         if carries_media(scope, store.last_outcome(computer.key)):
             self._upload_media(member, computer)
@@ -968,28 +948,43 @@ class ThisComputersWaiting(WaitingRecords):
     """This computer's records that have not arrived, with its folders read anew at every call.
 
     A founding or a role opens folders while the core runs, so the bus asks the plan each time.
+    On a coordinator's computer, the sign-ups that she can confirm follow them (UC-44 E2.4).
     """
 
-    def __init__(self, own: OwnFile, outbox: RecordOutbox, folders: FolderPlan) -> None:
+    def __init__(
+        self,
+        own: OwnFile,
+        outbox: RecordOutbox,
+        folders: FolderPlan,
+        sign_ups: SignUpsToConfirm | None = None,
+    ) -> None:
         """Keep where the waiting records lie.
 
         Args:
             own: The module's own file.
             outbox: The outbox, which holds the records not yet sent.
             folders: The folders that this computer writes.
+            sign_ups: The sign-ups that a coordinator can confirm; None for a reader that asks
+                only for what this computer made.
         """
         self._own = own
         self._outbox = outbox
         self._folders = folders
+        self._sign_ups = sign_ups
 
-    def waiting(self) -> list[WaitingRecord]:
-        """List the waiting records, in the order this computer made them.
+    def waiting(self) -> Iterator[WaitingRecord]:
+        """List the waiting records, in the order this computer made them, then the sign-ups.
 
-        Returns:
+        Yields:
             The records in the outbox and in this computer's files that wait for their stamps,
-            each with the fingerprint of its stored line.
+            each with the fingerprint of its stored line. The ``Person`` record of each sign-up
+            that a coordinator can confirm follows.
         """
-        return list(self._in_the_folders().waiting())
+        yield from self._in_the_folders().waiting()
+        # The bus applies each record before it asks for the next. After a replay has cleared the
+        # rows, the sign-ups therefore read the roles and the removals that still wait above.
+        if self._sign_ups is not None:
+            yield from self._sign_ups.records()
 
     def completes_history(self) -> bool:
         """Tell whether the waiting list and the history together hold every record."""

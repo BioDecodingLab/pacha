@@ -16,14 +16,17 @@ from typing import Final
 
 from pacha.shared_kernel.records import Record, decode_record, encode_record, fingerprint_of
 from pacha.shared_kernel.values import Fingerprint
-from pacha.synchronisation.file_parts import last_line_of, lines_of, record_lines_of
+from pacha.synchronisation.file_parts import (
+    SHORTEST_RECORD_LINE,
+    last_line_of,
+    lines_of,
+    record_lines_of,
+)
 
 _LINE_END: Final = b"\n"
-# The shortest line that ``decode_record`` reads has 235 bytes, so a line under 200 bytes holds no
-# text that an act took. A file that no check has passed may hold millions of empty lines, and a
-# call for each of them would slow every exchange of each computer that reads its folder (RF-5 in
-# docs/security/threat-model.md). The pattern therefore finds the long lines alone.
-_RECORD_LINE: Final = re.compile(rb"^.{200,}", re.MULTILINE)
+# A line too short for a record holds no text that an act took, so the pattern finds the long
+# lines alone and no call goes to the others (RF-5 in docs/security/threat-model.md).
+_RECORD_LINE: Final = re.compile(rb"^.{%d,}" % SHORTEST_RECORD_LINE, re.MULTILINE)
 
 
 @dataclass(frozen=True, slots=True)

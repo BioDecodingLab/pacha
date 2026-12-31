@@ -125,6 +125,7 @@ from pacha.synchronisation.schedule import UrgentActs
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
 from pacha.synchronisation.tables import open_own_file as open_synchronisation_file
 from pacha.synchronisation.unsent_acts import ActSends, drop_lines_taken_back
+from pacha.synchronisation.waiting_keys import SignUpsToConfirm
 
 if TYPE_CHECKING:
     from pacha.annotation.service import Annotation
@@ -331,7 +332,8 @@ def _bus_of(
     arrived = ArrivalHistory(own) if ports.arrived is None else ports.arrived
     waiting = ports.waiting
     if waiting is None:
-        waiting = ThisComputersWaiting(own, outbox, exchange.folders)
+        sign_ups = SignUpsToConfirm(own, outbox, ports.clock, exchange.stamps)
+        waiting = ThisComputersWaiting(own, outbox, exchange.folders, sign_ups)
     return RecordBus(arrived, waiting)
 
 

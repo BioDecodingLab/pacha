@@ -3,8 +3,8 @@
 import pytest
 
 from pacha.shared_kernel.enumerations import SynchronisationScope
-from pacha.synchronisation.exchange_sources import carries_media
 from pacha.synchronisation.exchange_store import ExchangeOutcome
+from pacha.synchronisation.schedule import carries_media
 
 
 def test_an_exchange_of_records_and_media_that_completed_uploads_the_media() -> None:

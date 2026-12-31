@@ -49,6 +49,8 @@ counted only takes its line out.
 An act that needs the cloud store and never reached it leaves the outbox again (UC-01 E6). The
 subscriber then drops what the act's records gave in the same way, through ``take_back``. No other
 computer holds such a record and no history keeps it, so no handler of refusals hears it (D-370).
+A sign-up that a coordinator's computer showed while its file waits for its key goes the same way
+once she may no longer confirm it, for example because a coordinator refused the key (UC-44 E2.4).
 
 Beside the checkpoint, the module's file keeps the declaration of the subscriber's reactions:
 the handler of each record type and the derived rows of each table. A later version of PACHA
@@ -284,12 +286,15 @@ class Arrival:
 
 @dataclass(frozen=True, slots=True)
 class WaitingRecord:
-    """A record of this computer that has not arrived yet, with the fingerprint of its line.
+    """A record that this computer shows before it arrives, with the fingerprint of its line.
+
+    This computer made the record, or a newcomer signed up with it on a network drive and its file
+    waits here for her key (UC-44 E2.4).
 
     Attributes:
         record: The record, without a verdict.
-        fingerprint: The SHA-256 of the line that the outbox stored for the record, which its
-            record file carries byte for byte (D-1092).
+        fingerprint: The SHA-256 of the line that the record's file carries: for a record of this
+            computer, the line that the outbox stored, byte for byte (D-1092).
     """
 
     record: Record
@@ -379,16 +384,18 @@ class ArrivedRecords(Protocol):
 
 
 class WaitingRecords(Protocol):
-    """The records made on this computer that have not arrived yet.
+    """The records that this computer shows before they arrive.
 
-    They wait in the outbox, or they went out in a file that still waits for its stamp (D-597).
+    The records made here wait in the outbox, or they went out in a file that still waits for its
+    stamp (D-597). On a coordinator's computer in an organisation on a network drive, the Person
+    record of each sign-up whose file waits for its key follows them (UC-44 E2.4).
     """
 
     def waiting(self) -> Iterable[WaitingRecord]:
-        """List the waiting records, in the order this computer made them.
+        """List the waiting records: those of this computer in the order made, then the sign-ups.
 
         Returns:
-            The records, each without a verdict and with the fingerprint of its stored line.
+            The records, each without a verdict and with the fingerprint of its line.
         """
 
     def completes_history(self) -> bool:
@@ -943,16 +950,17 @@ class Subscriber:
     def take_back(
         self, records: Sequence[WaitingRecord], arrived: ArrivedRecords, waiting: WaitingRecords
     ) -> None:
-        """Drop what records that the outbox took back gave, then handle every other one again.
+        """Drop the rows of records that left the waiting list, then handle every other one again.
 
-        The records never left this computer, so no history holds them. Their handlers hear a
-        record that does not count and that has no arrival key, which no notice names (D-370). A
-        subscriber that applied none of them does nothing, so a second call changes nothing.
+        The outbox took the records back, or they are sign-ups that no coordinator may confirm any
+        more, so no history here holds them. Their handlers hear a record that does not count and
+        that has no arrival key, which no notice names (D-370). A subscriber that applied none of
+        them does nothing, so a second call changes nothing.
 
         Args:
-            records: The records taken back, each with the fingerprint of its stored line.
+            records: The records taken back, each with the fingerprint of its line.
             arrived: The records that arrived on this computer.
-            waiting: The records of this computer that still wait.
+            waiting: The records that still wait on this computer.
         """
         with self._file.transaction() as connection:
             applied = {str(line) for (line,) in connection.execute(_APPLIED_LINES)}
@@ -1254,10 +1262,11 @@ class RecordBus:
             )
 
     def take_back(self, records: Sequence[WaitingRecord]) -> None:
-        """Let every subscriber drop what records gave that the outbox took back.
+        """Let every subscriber drop the rows of records that left the waiting list.
 
         Args:
-            records: The records taken back, in the order they were made.
+            records: The records that the outbox took back, in the order they were made, or the
+                sign-ups that no coordinator may confirm any more (UC-44 E2.4).
 
         Raises:
             ExceptionGroup: When a subscriber failed; the others dropped their rows, and a second

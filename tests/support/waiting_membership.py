@@ -60,7 +60,9 @@ def person_record(about: PersonId, author: PersonId) -> Record:
     Returns:
         The record, without a verdict.
     """
-    return record_made(PERSON, author, 1, person=str(about), organisation=str(ORGANISATION))
+    return record_made(
+        PERSON, author, 1, person=str(about), organisation=str(ORGANISATION), language="Spanish"
+    )
 
 
 def record_made(record_type: str, author: PersonId, days: int, **body: JsonValue) -> Record:

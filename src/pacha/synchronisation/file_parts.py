@@ -25,6 +25,11 @@ FILE_SUFFIX: Final = ".jsonl"
 _UPLOAD_DAY: Final = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _KEY_PREFIX: Final = 16
 _MINIMUM_LINES: Final = 3
+# The shortest line that ``decode_record`` reads has 235 bytes, so a line under this limit holds
+# no record. A file that no check has passed may hold millions of them, and a call for each would
+# slow every exchange of each computer that reads its folder (RF-5 in
+# docs/security/threat-model.md).
+SHORTEST_RECORD_LINE: Final = 200
 # The upload's time, the start of the key and the file's number, as ``store_path`` writes them.
 _FILE_NAME: Final = re.compile(
     rf"\d{{6}}-(?P<key>[^/]{{{_KEY_PREFIX}}})-(?P<number>\d{{4,}}){re.escape(FILE_SUFFIX)}"

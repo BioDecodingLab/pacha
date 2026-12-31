@@ -31,7 +31,7 @@ from pacha.shared_kernel.enumerations import (
     Role,
     StorageKind,
 )
-from pacha.shared_kernel.identifiers import ComputerKeyId, OrganisationId
+from pacha.shared_kernel.identifiers import ComputerKeyId, OrganisationId, PersonId
 from pacha.shared_kernel.record_files import (
     FORMAT_VERSION,
     Ed25519Signer,
@@ -54,7 +54,6 @@ from pacha.synchronisation.folder_paths import WholeFolder
 from pacha.synchronisation.incoming import ActJudgement, Incoming
 from pacha.synchronisation.key_trust import TrustedKeys
 from pacha.synchronisation.records import (
-    COMPUTER_KEY_REGISTRATION,
     COUNTERSIGNATURE,
     FOUNDING_RECORD,
     REGISTRATION_REJECTION,
@@ -375,7 +374,7 @@ def _bruno_signed_up_as_lidia(world: SignUpWorld, found: re.Match[str]) -> None:
 )
 def _rut_removed_brunos_sign_up(world: SignUpWorld, found: re.Match[str]) -> None:
     rut = world.drive_office
-    rut.bus.hand_on_waiting(world.made_on(world.drive_computer(_BRUNO)))
+    _bring_sign_up(world, _BRUNO, world.signed_up_person(_BRUNO))
     with rut.own.transaction() as connection:
         rows = MembershipRows(connection)
         awaiting = rows.awaiting_role({})
@@ -454,7 +453,7 @@ def _lidia_signs_up(world: SignUpWorld, found: re.Match[str]) -> None:
     office.service.sign_up(None, _drive_request(world, found[1], _LIDIA_LOGIN))
     world.people[_LIDIA] = world.signed_up_person(_OFFICE)
     # Rut's computer receives her sign-up at its next exchange (UC-44 E2.3).
-    world.drive_office.bus.hand_on_waiting(world.made_on(office))
+    _bring_sign_up(world, _OFFICE, world.people[_LIDIA])
 
 
 @REFUSALS.step(Keyword.THEN, r"PACHA finds the disk locked and shows no warning")
@@ -520,10 +519,6 @@ def _rut_confirms_lidia(world: SignUpWorld, found: re.Match[str]) -> None:
     # Rut's computer then stamps the key that waited for the confirmation (D-1003).
     office = world.drive_computer(_OFFICE)
     held = key_of(office, world.people[_LIDIA])
-    registration = [
-        record for record in world.made_on(office) if record.type == COMPUTER_KEY_REGISTRATION
-    ]
-    keep_waiting_records(rut.own, held, registration, rut.clock)
     rut_key = key_of(rut, world.people[RUT]).computer_key
     rut.service.countersign_key_registration(rut_key, held.computer_key)
 
@@ -533,6 +528,22 @@ def _rut_stamps_lidias_key(world: SignUpWorld, found: re.Match[str]) -> None:
     del found
     (stamp,) = _naming(world.waiting(RUT), COUNTERSIGNATURE, _lidias_key(world))
     assert stamp.author == world.people[RUT]
+
+
+def _bring_sign_up(world: SignUpWorld, name: str, person: PersonId) -> None:
+    """Bring a sign-up on the drive to Rut's computer, as her next exchange does (UC-44 E2.3).
+
+    Her computer holds no registration of the new key, so the file waits for its key and only the
+    list of the sign-ups that wait shows the person (UC-44 E2.4).
+
+    Args:
+        world: The scenario's world.
+        name: The name under which the world keeps the computer where the person signed up.
+        person: The person who signed up.
+    """
+    rut, computer = world.drive_office, world.drive_computer(name)
+    keep_waiting_records(rut.own, key_of(computer, person), world.made_on(computer), rut.clock)
+    rut.bus.catch_up()
 
 
 def _drive_request(world: SignUpWorld, display_name: str, login: DriveCredentials) -> SignUpRequest:

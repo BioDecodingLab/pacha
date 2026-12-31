@@ -1082,8 +1082,12 @@ class Synchronisation:
         # Two computers may each let one member take a name before either hears of the other.
         # The member whose record of the name comes first in the record series counts, so only
         # she keeps it without a clash (D-933, UC-44 E13.1). Every computer orders the records
-        # alike, by the later notary stamp of their files (D-1091).
-        counted = self._find_person_with_display_name(mine)
+        # alike, by the later notary stamp of their files (D-1091). A record that waits has no
+        # place there yet, so a member whose record waits takes the name from nobody. She still
+        # hears of the clash herself once another member's record of the name has arrived, since
+        # her own will come later in the series. A coordinator's computer can hold a newcomer's
+        # waiting record beside the coordinator's own (UC-44 E2.4).
+        counted = self._find_person_with_display_name(mine, arrived_only=True)
         if counted is None or counted.id == person:
             return None
         return counted.display_name
@@ -3280,7 +3284,7 @@ class Synchronisation:
         )
 
     def _find_person_with_display_name(
-        self, display_name: str, *, other_than: PersonId | None = None
+        self, display_name: str, *, other_than: PersonId | None = None, arrived_only: bool = False
     ) -> Person | None:
         """Basic query: returns stored data and changes nothing.
 
@@ -3289,11 +3293,12 @@ class Synchronisation:
         Of two people who hold the name, it returns the one whose record of it comes first in
         the record series (D-933). The person who asks for the name may hold it already, as
         after a clash of two display names (UC-44 E13), so change_display_name leaves her out
-        and looks for another member.
+        and looks for another member. A name whose record still waits is in use for a person who
+        asks for it (UC-44 E6), while get_display_name_conflict compares arrived records alone.
         """
         with self._own.transaction() as connection:
             return MembershipRows(connection).person_with_display_name(
-                display_name, other_than=other_than
+                display_name, other_than=other_than, arrived_only=arrived_only
             )
 
     def _is_used_in_person_files(

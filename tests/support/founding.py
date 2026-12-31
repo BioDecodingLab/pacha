@@ -45,10 +45,12 @@ from pacha.synchronisation.assignments import OpenAssignments
 from pacha.synchronisation.domain import LocalSettings
 from pacha.synchronisation.exchange_sources import ExchangeRun, FolderList, ThisComputersWaiting
 from pacha.synchronisation.folder_paths import WholeFolder
+from pacha.synchronisation.ports import StampChecker
 from pacha.synchronisation.records import FOUNDING_RECORD
 from pacha.synchronisation.service import Collaborators, Synchronisation
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
 from pacha.synchronisation.tables import open_own_file
+from pacha.synchronisation.waiting_keys import SignUpsToConfirm
 from tests.support.bus import History
 from tests.support.clock import FakeClock
 from tests.support.secret_stores import FakeComputerKeyStore
@@ -330,6 +332,7 @@ def founding_world(  # noqa: PLR0913  # pylint: disable=too-many-arguments,too-m
     console: ConsoleScript | None = None,
     clock: FakeClock | None = None,
     exchange: ExchangeRun | None = None,
+    stamps: StampChecker | None = None,
 ) -> Iterator[FoundingWorld]:
     """Open a computer in a folder, and close its files when the block ends.
 
@@ -346,6 +349,9 @@ def founding_world(  # noqa: PLR0913  # pylint: disable=too-many-arguments,too-m
         clock: The trusted clock; the default starts at the clock's invented instant.
         exchange: The exchange that ``synchronise`` runs; the default fails the test, since most
             tests compose none.
+        stamps: The check of a notary's stamp, with which a coordinator's computer lists the
+            sign-ups that wait on a network drive, as the composed core does (UC-44 E2.4); None
+            for a computer that lists its own records alone.
 
     Yields:
         The world.
@@ -358,7 +364,8 @@ def founding_world(  # noqa: PLR0913  # pylint: disable=too-many-arguments,too-m
     activity = FakeActivity()
     with open_own_file(folder) as own, RecordOutbox(folder / OUTBOX_FILE, OneFolder(SHARED)) as out:
         arrivals = History()
-        kept = ThisComputersWaiting(own, out, FolderList((SHARED,)))
+        sign_ups = None if stamps is None else SignUpsToConfirm(own, out, clock, stamps)
+        kept = ThisComputersWaiting(own, out, FolderList((SHARED,)), sign_ups)
         bus = RecordBus(arrivals, _NotLanded(kept, arrivals))
         bus.subscribe(SynchronisationSubscriber(own).subscriber)
         collaborators = Collaborators(

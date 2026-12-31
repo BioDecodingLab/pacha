@@ -289,7 +289,7 @@ def test_the_refused_acts_wait_in_one_item_apart_from_the_late_ones(
 
 def _signed_up(membership: WaitingMembership, name: str, days: int) -> PersonId:
     member = membership.work.person(name)
-    membership.arrived(PERSON, member, days, person=str(member))
+    membership.arrived(PERSON, member, days, person=str(member), language="Spanish")
     return member
 
 
@@ -310,8 +310,10 @@ def test_each_member_awaiting_a_role_waits_since_she_signed_up(
     _signed_up(membership, "Noa Vidal", 12)
     member = _signed_up(membership, "Celso Rivas", 5)
     # A later change of her record and a refused one leave the day of her sign-up.
-    membership.arrived(PERSON, member, 1, person=str(member))
-    membership.arrived(PERSON, member, 9, verdict=Verdict.NOT_COUNTED, person=str(member))
+    membership.arrived(PERSON, member, 1, person=str(member), language="Spanish")
+    membership.arrived(
+        PERSON, member, 9, verdict=Verdict.NOT_COUNTED, person=str(member), language="Spanish"
+    )
 
     items = _of_kind(work, coordinator, PendingItemKind.MEMBER_AWAITING_ROLE)
 
@@ -335,7 +337,7 @@ def test_a_person_recorded_here_awaits_no_role_while_her_record_waits(
 ) -> None:
     # An earlier file of this computer was accepted and holds no lines any more, as on any computer
     # that has sent work. The home must not read it as a file that waits.
-    membership.arrived(PERSON, coordinator, 30, person=str(coordinator))
+    membership.arrived(PERSON, coordinator, 30, person=str(coordinator), language="Spanish")
     # The access check leaves her out in the same two cases, since a coordinator recorded her.
     record = person_record(work.person("Celso Rivas"), coordinator)
     if sent:

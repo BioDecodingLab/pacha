@@ -23,8 +23,6 @@ import json
 import logging
 import os
 import shutil
-import stat
-import sys
 from collections.abc import Iterator, Mapping
 from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass, replace
@@ -39,12 +37,8 @@ from cryptography.hazmat.primitives.serialization import Encoding
 
 from pacha.local_api.__main__ import RCLONE_CONFIG, STARTS
 from pacha.local_api.outside import OutsideServices
-from pacha.shared_kernel.dtos import Period, SurveyData
-from pacha.shared_kernel.enumerations import (
-    BackupPlaceKind,
-    SamplingDesign,
-    VisitAction,
-)
+from pacha.shared_kernel.dtos import Period, PersonChanges, SurveyData
+from pacha.shared_kernel.enumerations import BackupPlaceKind, Role, SamplingDesign, VisitAction
 from pacha.shared_kernel.files import Module, own_file_path
 from pacha.shared_kernel.identifiers import CameraId, SurveyId, VisitId
 from pacha.shared_kernel.own_lock import open_file
@@ -62,11 +56,13 @@ from pacha.synchronisation.domain import (
     folder_name_of,
 )
 from tests.support.core_lock import core_files_unlocked
+from tests.support.failing_rclone import failing_rclone
 from tests.support.field_register import camera_details, new_deployment, new_visit
 from tests.support.lone_folder import LONE_FOLDER, drives_with_a_lone_folder
 from tests.support.media_world import jpeg, plain_confirmation
 from tests.support.network_drive import FOUNDER_ACCESS, PASSWORD
 from tests.support.outside import ServedCore, served_core
+from tests.support.people import grant_of, no_changes
 from tests.support.plain_copies import contents_in_the_clear
 from tests.support.synchronisation import (
     FakeServerTime,
@@ -458,7 +454,7 @@ def test_a_core_whose_rclone_does_not_start_answers_a_founding_with_503(
     world: _World, tmp_path: Path, caplog: pytest.LogCaptureFixture, failure: str
 ) -> None:
     caplog.set_level(logging.DEBUG)
-    outside = replace(world.outside, rclone=_failing_rclone(tmp_path, failure))
+    outside = replace(world.outside, rclone=failing_rclone(tmp_path, failure, _TOKEN))
     body = {"founder": _FOUNDER, "place": world.place, "details": _DETAILS}
 
     with served_core(_LAUNCH, world.data, outside) as core:
@@ -473,23 +469,6 @@ def test_a_core_whose_rclone_does_not_start_answers_a_founding_with_503(
     assert starts[0].getMessage().startswith("rclone did not start")
     # The program's own log line holds a token, and no log line may repeat it (QA-0).
     assert _TOKEN not in caplog.text
-
-
-def _failing_rclone(folder: Path, failure: str) -> Path:
-    """Arrange a bundled rclone that an antivirus removed or blocked, or one that ends at once.
-
-    The program of «blocked» and «ends» writes a token on its log, as an rclone that fails to
-    read its file of sign-ins could; only «ends» may run.
-    """
-    program = folder / "bundled" / "rclone"
-    program.parent.mkdir()
-    if failure == "removed":
-        return program
-    lines = ("import sys", f"sys.stderr.write({_TOKEN!r} + '\\n')", "sys.exit(3)")
-    program.write_text("\n".join((f"#!{sys.executable}", *lines)) + "\n", encoding="utf-8")
-    if failure == "ends":
-        program.chmod(program.stat().st_mode | stat.S_IXUSR)
-    return program
 
 
 def _outbox(data: Path) -> list[tuple[str, str]]:
@@ -814,6 +793,19 @@ def test_a_recorded_member_joins_by_a_lone_folder_and_both_computers_hold_one_pe
     assert LONE_FOLDER not in shared
 
 
+def _confirm_newcomer(calls: _Calls, founder: str) -> None:
+    """Give the annotator's role to the one person whom «Personas» shows without a role."""
+    asked = {"coordinator": founder, "role": None, "status": None}
+    listing = calls.act("/synchronisation/get_people_listing", asked)
+    assert isinstance(listing, dict)
+    (lia,) = [one["person"] for one in listing["people"] if not one["roles"]]
+    changes = PersonChanges.model_validate(
+        {**no_changes(), "roles_to_grant": (grant_of(Role.ANNOTATOR),)}
+    )
+    made = {"coordinator": founder, "person": lia, "changes": changes.model_dump(mode="json")}
+    calls.act("/synchronisation/update_person", made)
+
+
 @pytest.mark.usefixtures("closed_folders")
 def test_a_person_joins_through_the_folder_that_she_opens_on_a_network_drive(
     world: _World, lias: _World, monkeypatch: pytest.MonkeyPatch
@@ -822,7 +814,8 @@ def test_a_person_joins_through_the_folder_that_she_opens_on_a_network_drive(
     with served_core(_LAUNCH, world.data, world.outside) as core:
         calls = _Calls(core, replies)
         _found(calls, world.place)
-        _synchronise(calls, _founder(world.data))
+        founder = _founder(world.data)
+        _synchronise(calls, founder)
 
     with (
         _at_the_computer_of(lias, monkeypatch),
@@ -840,7 +833,15 @@ def test_a_person_joins_through_the_folder_that_she_opens_on_a_network_drive(
             {"drive_folder": world.organisation_folder.as_posix()},
         )
         calls.act("/synchronisation/sign_up", request)
+    with served_core(_LAUNCH, world.data, _stating_the_present(world).outside) as core:
+        calls = _Calls(core, replies)
+        _synchronise(calls, founder)
+        # Her file waits for her key, and the founder still finds her and confirms her (D-1003).
+        _confirm_newcomer(calls, founder)
 
+    # The rows tell the role, since the two clocks of the core restart from the fake's one instant.
+    granted = _rows(world.data, Module.SYNCHRONISATION, "SELECT role FROM role_grant ORDER BY role")
+    assert granted == [("annotator",), ("coordinator",)]
     assert unopened.status_code == 404
     assert found == {"organisation": organisation, "name": _NAME, "shared_by": ""}
     # The founder's record came from the folder, and hers waits there for the founder's computer.
