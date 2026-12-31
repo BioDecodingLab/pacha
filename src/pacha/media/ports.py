@@ -1200,9 +1200,6 @@ class HeldCopyList(Protocol):
     update, or after an exchange that stopped or was cut off, files may be missing and a text of an
     erased message may still be there. A backup therefore copies only after an exchange that
     completed and before the next one starts (UC-15, D-957, S2 of D-1061).
-
-    One text stays even then: that of a record which a later file brought again after an act took
-    the text. No backup may copy the list until PACHA removes such a file (UC-10 E17.3).
     """
 
     def held_copies(self, folder: FolderKind) -> list[HeldCopy]:

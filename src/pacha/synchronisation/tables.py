@@ -420,6 +420,17 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "resent_record" (\n'
+            '  "line" TEXT NOT NULL, -- Fingerprint: the line as its author signed it\n'
+            '  "file" TEXT NOT NULL, -- Fingerprint: the file that holds the record again\n'
+            '  "identifier" TEXT NOT NULL, -- RecordId\n'
+            '  "type" TEXT NOT NULL, -- str\n'
+            '  "superseded_record" TEXT, -- Optional[RecordId]\n'
+            '  "field" TEXT, -- str: the field that an answer names, whatever it reads\n'
+            '  PRIMARY KEY ("line", "file")\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "reused_record" (\n'
             "  -- Fingerprint (D-1092): the SHA-256 of its line\n"
             '  "line" TEXT NOT NULL PRIMARY KEY,\n'

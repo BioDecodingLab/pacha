@@ -503,11 +503,13 @@ def test_a_backup_gets_no_text_of_a_second_file_that_brings_a_needed_answer_agai
     exchange(world, nadia, lena)
     (second,) = (entry for entry in _listed(lena) if entry != first)
     assert value.encode() in _read(lena, second)
+    needed = [held_texts(lena, text) for text in (_HOUSE, value)]
 
     fields.restrict(greta, fields.blanking(greta, answer))
     exchange(world, greta, lena)
 
-    assert held_texts(lena, _HOUSE) > 0
+    # Lena's computer keeps the answer in both files until a copy counts (BL4).
+    assert [held_texts(lena, text) for text in (_HOUSE, value)] == needed
     given = b"".join(_read(lena, entry) for entry in _listed(lena))
     assert _two_texts_in(given) == [False, False]
 

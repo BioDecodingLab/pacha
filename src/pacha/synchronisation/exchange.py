@@ -119,7 +119,9 @@ class _Tally:
 
     ``held_back`` names the records that the last send left in the outbox (``AnswerMover``), and
     ``blanked`` counts the records that lost their body before the modules ran (``Blankings``).
-    ``silent`` tells whether the store stopped answering (``StoreSilence``).
+    ``removals`` counts the removal records that the repair signed and that the exchange still has
+    to send (``StoreRepair``). ``silent`` tells whether the store stopped answering
+    (``StoreSilence``).
     """
 
     sent_files: int = 0
@@ -127,6 +129,7 @@ class _Tally:
     received: Received = field(default_factory=Received)
     held_back: frozenset[RecordId] = frozenset()
     blanked: int = 0
+    removals: int = 0
     silent: bool = False
 
     def add(self, sent: Sent) -> None:
@@ -237,7 +240,12 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         self._new_keys = new_keys
         self._blankings = blankings
         self._repair = StoreRepair(
-            store=store, cloud=cloud, folders=folders, clock=clock, blankings=blankings
+            store=store,
+            cloud=cloud,
+            folders=folders,
+            clock=clock,
+            blankings=blankings,
+            copies=copies,
         )
         self._unsent = UnsentActs(outbox=outbox, outgoing=outgoing, bus=bus)
         self._copies = copies
@@ -303,7 +311,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             # one did not complete, or it would copy the answer into a folder that more people read
             # (``_holds_every_file``, QA-0). The row therefore comes before the first download.
             self._store.log(begun)
-            self._drop_stored_records(tally)
+            self._drop_stored_records(member, tally)
             # The store answers now, so a file that lost its confirmation is looked for before this
             # send, which would otherwise carry its acts (UC-01 E9).
             tally.add(self._unsent.resolve_uploads())
@@ -339,9 +347,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             # leaves it marked for the next exchange (D-590, D-891, UC-10 E13).
             self._listing.settle(received.changed - still_altered)
         except CloudStoreError as error:
-            outcome, reason = _ended_by(error, tally, reached=reached)
-            # A later step may send again, so the acts that never left go before it (UC-01 E6).
-            tally.add(self._unsent.decide(error))
+            outcome, reason = self._stopped(member, error, tally, reached=reached)
         # A file judged here may change the arrival order without a new record: a copy that
         # reuses an identifier joins it, and an earlier copy vacates the place of a later one.
         # Every subscriber must hear of both (UC-10 E17.2, C52 of D-1079).
@@ -371,6 +377,27 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         self._read_people_then_check_access(member, outcome)
         outcome, reason = self._watch_bundles(member, tally, (outcome, reason))
         self._tell(member, progress, begun, tally, (outcome, reason))
+
+    def _stopped(
+        self, member: PersonId, error: CloudStoreError, tally: _Tally, *, reached: bool
+    ) -> tuple[ExchangeOutcome, str]:
+        """Close the steps that the store broke off, and give the exchange's outcome and reason."""
+        # The store may fail after this exchange accepted files and before ``_mend`` blanked them.
+        # The modules hear those files now or at PACHA's next start, so a text that an act took
+        # leaves first. A download that the store cut short gives ``tally`` no count of the files
+        # that it accepted, so the step asks only whether the exchange reached the store.
+        if reached:
+            self._blank_before_modules(member, tally)
+        # A later step may send again, so the acts that never left go before it (UC-01 E6). They go
+        # after the blanking, because a module that drops the rows of such an act catches up with
+        # the files of this exchange at once.
+        tally.add(self._unsent.decide(error))
+        return _ended_by(error, tally, reached=reached)
+
+    def _blank_before_modules(self, member: PersonId, tally: _Tally) -> None:
+        """Take out what the counted acts name, before a module hears the files that arrived."""
+        if self._blankings is not None:
+            tally.blanked += self._blankings.apply(member)
 
     def _read_people_then_check_access(self, member: PersonId, outcome: ExchangeOutcome) -> None:
         """Read the changed person files, and on a coordinator's computer check who has access."""
@@ -580,8 +607,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         # This computer blanks its own copies before the repair compares them with the store's,
         # so a coordinator's computer writes the blanked copies in the exchange that received
         # its act back, and never before the act (UC-10 V8.1, D-987).
-        if self._blankings is not None:
-            tally.blanked = self._blankings.apply(member)
+        self._blank_before_modules(member, tally)
         # The repair comes last, so a store that fails it still lets the exchange apply what
         # arrived and queue the stamps; the file stays named missing for the next exchange,
         # as a file left half sent goes up at the next one (D-590). The room's test holds a
@@ -591,9 +617,19 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             received.listed,
             _every_file if self._room is None else self._room.sends,
             received.changed,
-            rewrites=self._blankings is not None and self._blankings.is_coordinator(member),
+            coordinator=(
+                member
+                if self._blankings is not None and self._blankings.is_coordinator(member)
+                else None
+            ),
         )
-        tally.received = _sum(tally.received, self._incoming.judge_again(repaired.altered))
+        tally.removals = repaired.removals
+        judged = self._incoming.judge_again(repaired.altered)
+        tally.received = _sum(tally.received, judged)
+        # Someone may have written another file over an accepted one. That file arrives only here,
+        # so a text that it brings back leaves before the modules hear the file (UC-10 E17.3).
+        if judged.files:
+            self._blank_before_modules(member, tally)
         return repaired.still_altered
 
     def _blank(
@@ -626,6 +662,9 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
     ) -> tuple[ExchangeOutcome, str | None]:
         """Remove the erased person files and the misplaced copies found, then send the records.
 
+        The records of the repair go in the same send. Each one tells of a file that brought a text
+        back after an act and that this computer wrote again without it (UC-10 E17.3).
+
         The removal is an urgent act, so its record leaves at once, whatever started the
         exchange. While only the reserve is left, the record still goes up into it (UC-10 E3.1,
         D-891). When the store refuses every write, the copy still leaves, and its record waits
@@ -641,7 +680,8 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         # the person files to the next one that reaches the store (UC-10 V1.2, D-379).
         if self._erased is not None and ended[0] is not ExchangeOutcome.UNREACHABLE:
             self._erased.remove(member)
-        if self._copies is None or not self._copies.remove_found(member):
+        removed = self._copies is not None and self._copies.remove_found(member)
+        if not removed and not tally.removals:
             return ended
         return self._send_again(started, tally, ended)
 
@@ -662,7 +702,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             return _ended_by(error, tally, reached=True)
         return ended
 
-    def _drop_stored_records(self, tally: _Tally) -> None:
+    def _drop_stored_records(self, member: PersonId, tally: _Tally) -> None:
         """Receive first, then drop each waiting record of another key that already arrived.
 
         After ``make_computer_key``, a computer restored or copied before its last send still
@@ -680,6 +720,9 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         if not earlier:
             return
         tally.received = _sum(tally.received, self._incoming.receive())
+        # The exchange may next take back an act that never left, and each module that drops its
+        # rows then catches up with these files (UC-01 E9).
+        self._blank_before_modules(member, tally)
         stored = self._store.arrived_among([record.identifier for record in earlier])
         self._outbox.remove([record for record in earlier if record.identifier in stored])
 
