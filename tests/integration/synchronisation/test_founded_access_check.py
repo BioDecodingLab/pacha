@@ -616,6 +616,9 @@ def test_an_exchange_after_an_update_cleared_the_kept_folder_blanks_no_answer(
         # sends to the coordinators' folder (UC-10 V7).
         _restrict(founder, fields, field, FieldReaders.COORDINATORS_ONLY)
         _synchronise(founder)
+        # The copy took the stamps of that exchange, so the restriction arrives with the next one,
+        # and no answer leaves before the restriction of its field arrived (UC-10 E11).
+        _synchronise(founder)
         # The field is open again while her act on the answer arrives, so the act takes nothing
         # before the field is restricted once more.
         fields.readers[field] = FieldReaders.EVERY_MEMBER

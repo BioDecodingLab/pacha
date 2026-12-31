@@ -11,6 +11,10 @@ shows nothing new to anyone, so it stays, and its notice tells the coordinators 
 A further copy of a file that still holds a text which a coordinator's act took away leaves in the
 same way from any folder, its own included, and the blanked copy counts (UC-10 E17.3, D-987).
 ``StoreRepair`` finds such a copy, since only it reads the copies of the files that count.
+
+A second file, with a number of its own, may bring a record again after an act took the record's
+text. ``StoreRepair`` writes that file again without the text, so its other records go on counting,
+and the same record tells the coordinators (D-1114, the arbiter's ruling of 25 December 2026).
 """
 
 from collections.abc import Mapping, Sequence
@@ -202,6 +206,16 @@ class CopyRemoval:  # pylint: disable=too-many-instance-attributes  # One field 
             self._record(coordinator, misplaced_copy, found_in)
         if failure is not None:
             raise failure
+
+    def record_returned_text(self, coordinator: PersonId, file: RecordFileRef) -> None:
+        """Record that a file lost a text which it had brought back after an act (UC-10 E17.3).
+
+        Args:
+            coordinator: The coordinator whose computer wrote the file again without the text.
+            file: The accepted file, which stays in the folder that its first line names, one of
+                the organisation's.
+        """
+        self._record(coordinator, file, self._kinds[file.folder])
 
     def _found(self) -> list[MisplacedCopy]:
         return misplaced_copies(ExchangeStore(self._own), self._kinds)

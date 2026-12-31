@@ -28,6 +28,7 @@ from tests.support.blanked_records import (
     FieldModule,
     FieldWorld,
     RefusesSome,
+    RolesHere,
     StationWorld,
     blank_in_store,
     blanked_lines,
@@ -41,7 +42,7 @@ from tests.support.blanked_records import (
 )
 from tests.support.bundles import ReadingStore
 from tests.support.exchange_world import PERSON, Computer, World, world_in
-from tests.support.moved_answers import FOLDERS, FieldRows
+from tests.support.moved_answers import FOLDERS, FieldMoves, FieldRows, KindPlan
 from tests.support.store_room import grant_role
 
 if TYPE_CHECKING:
@@ -165,6 +166,32 @@ def test_an_answer_of_a_field_that_a_computer_does_not_know_keeps_its_body(
     nadia, greta = fields.computer("nadia", rows=FieldRows()), _greta(fields)
     answer = nadia.record("Answer", field=str(FIELD), value=_DEN)
     nadia.outbox.append_to(SHARED_WITH_ALL, answer)
+    exchange(world, nadia, greta)
+    act = fields.blanking(greta, answer)
+    fields.restrict(greta, act)
+
+    _send(world, [act], greta, nadia)
+
+    assert (_counts(nadia, act), held_texts(nadia, _DEN)) == (True, 2)
+
+
+def test_an_answer_in_a_folder_whose_kind_a_computer_does_not_know_keeps_its_body(
+    world: World, fields: FieldWorld
+) -> None:
+    folders = (FolderKind.SHARED_FOLDER, FolderKind.THIRD_FOLDER)
+    greta = fields.computer("greta", coordinator=True, reads=folders)
+    nadia = world.computer(
+        "nadia",
+        reacts=True,
+        plan=KindPlan(folders),
+        # Nadia's computer reads the third folder too and lacks only its kind.
+        kinds={SHARED_WITH_ALL.folder: FolderKind.SHARED_FOLDER},
+        moves=FieldMoves(fields.rows),
+        coordinators=RolesHere(),
+        blanks=True,
+    )
+    answer = nadia.record("Answer", field=str(FIELD), value=_DEN)
+    nadia.outbox.append_to(FOLDERS[FolderKind.THIRD_FOLDER], answer)
     exchange(world, nadia, greta)
     act = fields.blanking(greta, answer)
     fields.restrict(greta, act)

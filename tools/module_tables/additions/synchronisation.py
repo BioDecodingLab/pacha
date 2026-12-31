@@ -38,6 +38,12 @@ _BLANKING: Final = (
     "computer (D-953, D-957, D-987), and the design leaves the rows of the act to the code"
 )
 
+_TEXT_AGAIN: Final = (
+    "task S-TEXT-AGAIN, the arbiter's ruling of 25 December 2026 under D-1114: a text that an act "
+    "took leaves each file that brings the record again, judged by the file's own folder (UC-10 "
+    "E17.3)"
+)
+
 ADDITIONS: Final[tuple[Addition, ...]] = (
     Addition(
         "blanked_record",
@@ -385,6 +391,21 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
                 "bool: it only arrived after its author's access or role ended (CE-7)",
             ),
         ),
+    ),
+    # A record's row names one file. Each other accepted file that holds the record with a text has
+    # a row here, so an act on the record finds every file without reading one.
+    Addition(
+        "resent_record",
+        _TEXT_AGAIN,
+        (
+            required("line", "TEXT", "Fingerprint: the line as its author signed it"),
+            required("file", "TEXT", "Fingerprint: the file that holds the record again"),
+            required("identifier", "TEXT", "RecordId"),
+            required("type", "TEXT", "str"),
+            optional("superseded_record", "TEXT", "Optional[RecordId]"),
+            optional("field", "TEXT", "str: the field that an answer names, whatever it reads"),
+        ),
+        key=("line", "file"),
     ),
     # Of two records with one identifier and different content, the copy with the
     # earliest stamp counts; each other copy stays here, out of the record table that the
