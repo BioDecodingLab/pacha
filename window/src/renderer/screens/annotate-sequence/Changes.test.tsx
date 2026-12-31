@@ -41,6 +41,7 @@ import {
   AnnotationCore,
   ANNOTATOR,
   ASSIGNMENT,
+  BEHAVIOUR_CHOICES,
   FIELD_IDS,
   FIELDS,
   fileOf,
@@ -56,6 +57,8 @@ import {
 } from './fixtures.ts';
 import { ALL_PARTS, PROPOSED, proposalsCore, RUNNING_STAGES } from './proposal-fixtures.ts';
 import { blankAnswer } from './save-answer.ts';
+import { HER_TRACKS } from './track-fixtures.ts';
+import { TRACK_TEXTS } from './track-texts.ts';
 import type { SequenceToAnswer } from './sequence-view.ts';
 import { SAVE_TEXTS, SHORTCUT_TEXTS, TEXTS } from './texts.ts';
 
@@ -94,6 +97,33 @@ const tapir = () =>
 const doneAct = () => screen.getByRole('button', { name: /^Listo, siguiente/u });
 const blankAct = () => screen.getByRole('button', { name: new RegExp(`^${TEXTS.blank}`, 'u') });
 const chooseTapir = () => userEvent.click(tapir());
+
+// A sequence that comes with her saved «Come» from 0:00,1 to 0:00,2 of the clip.
+const EATS = required(BEHAVIOUR_CHOICES[2]).value;
+const savedEating: SequenceToAnswer = {
+  ...SEQUENCE,
+  tracks: [
+    {
+      ...required(HER_TRACKS[0]),
+      field_answers: [
+        {
+          field: FIELD_IDS.behaviour,
+          kind: 'value',
+          value: EATS,
+          doubt: null,
+          model: null,
+          origin: 'ChosenByAnnotator',
+        },
+      ],
+      behaviour_spans: [{ behaviour: EATS, start: 'PT3.1S', end: 'PT3.2S' }],
+    },
+  ],
+};
+const endOfEating = () =>
+  screen.findByRole('slider', { name: TRACK_TEXTS.spanEnd('Come', 'Animal 1') });
+const moveEnd = async (): Promise<void> => {
+  fireEvent.keyDown(await endOfEating(), { key: 'ArrowRight' });
+};
 
 describe('a changed assignment reaches her screen (UC-02 V19, E4, E9, E10, E13)', () => {
   it.each([
@@ -1111,6 +1141,15 @@ describe('the waits of a lost connection and of missing media (UC-02 E3, E11)', 
       () => userEvent.click(setupMark()),
       () => expect(setupMark()).toBeChecked(),
     ],
+    [
+      'moved the end of a saved stretch',
+      savedEating,
+      moveEnd,
+      () =>
+        expect(
+          screen.getByRole('slider', { name: TRACK_TEXTS.spanEnd('Come', 'Animal 1') }),
+        ).toHaveAttribute('aria-valuetext', '0:00,3'),
+    ],
   ] as const)(
     'keeps what she marked through a wait when she %s (UC-02 E3)',
     async (_, sequence, act, stillMarked) => {
@@ -1766,6 +1805,28 @@ describe('a photo that does not open sends its sequence to repair (UC-02 E1)', (
     });
     const [sent] = inputsOf(core, '/media/send_sequence_to_repair');
     expect(required(sent).unsaved_work?.track_answers[0]?.track).toBe(required(TRACKS[0]).track);
+  });
+
+  it('sends the stretches as she left them when a photo fails to decode', async () => {
+    const core = arrange(changesCore(CONTENTS, savedEating));
+    await panel();
+    await moveEnd();
+    const photo = () => screen.getByRole('img', { name: /^Foto 1/u });
+    const before = photo();
+    fireEvent.error(before);
+    await waitFor(() => {
+      expect(photo()).not.toBe(before);
+    });
+
+    fireEvent.error(photo());
+
+    await waitFor(() => {
+      expect(inputsOf(core, '/media/send_sequence_to_repair')).toHaveLength(1);
+    });
+    const [sent] = inputsOf(core, '/media/send_sequence_to_repair');
+    expect(required(sent).unsaved_work?.track_answers[0]?.behaviour_spans).toEqual([
+      { behaviour: EATS, start: 'PT3.1S', end: 'PT3.3S' },
+    ]);
   });
 });
 

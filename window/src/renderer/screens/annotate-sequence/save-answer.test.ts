@@ -353,7 +353,7 @@ describe('the answer that «Listo, siguiente» saves (UC-02 step 3)', () => {
           expect(
             given.field_answers.every((one) => FIELDS.some((f) => f.field === one.field)),
           ).toBe(true);
-          // The panel marks no stretch, so no track sends a span, whatever she marked.
+          // No stretch reaches this call, so no track sends a span, whatever else she marked.
           expect(given.behaviour_spans).toEqual([]);
         }
       }),
