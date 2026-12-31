@@ -252,6 +252,19 @@ export const WithHint: Story = {
   },
 };
 
+/** An icon before the value is decorative, so the label alone names the select. */
+export const SelectWithIcon: Story = {
+  render: () => (
+    <SelectField<Campaign>
+      label="Campaña"
+      icon={<Glyph name="map-pin" />}
+      options={CAMPAIGNS}
+      value="monitoreo-2025"
+      onValueChange={fn()}
+    />
+  ),
+};
+
 /** A select in error shows the icon and the message, and reads both after its hint. */
 export const SelectWithError: Story = {
   render: () => (

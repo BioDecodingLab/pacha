@@ -1,9 +1,9 @@
 /**
  * The journeys of the screen «Tarjetas y medios» (UC-14): Playwright opens the screen's stories
- * in the built Storybook, checks every state with axe, walks the main flow and E16 with the
- * keyboard alone, and compares thirteen states with their visual baselines at 1440, 1024 and
- * 640 px wide (D-403, D-1106, D-1117, D-1119). Each baseline holds the screen's whole content,
- * from the page's header to its last button.
+ * in the built Storybook, checks every state with axe, walks the main flow, E16 and the choice
+ * of the folder's station with the keyboard alone, and compares sixteen states with their visual
+ * baselines at 1440, 1024 and 640 px wide (D-403, D-1106, D-1117, D-1119). Each baseline holds
+ * the screen's whole content, from the page's header to its last button.
  *
  * The stories put the screen in its application frame with a fake core, so each state is the
  * one the window shows for the invented card of `fixtures.ts`.
@@ -19,6 +19,10 @@ const STORY = 'screens-import-a-card--';
 // Every state the screen shows, by the story that reaches it and the heading that proves it.
 const STATES = [
   ['choose', 'Elegir la tarjeta'],
+  ['station-choice', 'Origen y destino'],
+  ['station-none', 'Origen y destino'],
+  ['station-saving', 'Origen y destino'],
+  ['station-save-failed', 'Origen y destino'],
   ['review', 'Lo que PACHA leyó antes de copiar'],
   ['another-visit', 'Visita de la tarjeta'],
   ['time-lapse', 'Fotos de intervalo fijo'],
@@ -53,6 +57,9 @@ test.use({ reducedMotion: 'reduce' });
 // again, two announce a step of the copy, one cancels the copy, and two answer a set-apart card.
 // Their last text shows that the play ended.
 const LAST_TEXTS: Readonly<Partial<Record<string, string>>> = {
+  'station-saving': 'Guardando la estación…',
+  'station-save-failed':
+    'PACHA no responde en esta computadora. Espera un momento y vuelve a intentarlo.',
   'another-visit': 'La tarjeta salió en la visita del 31 oct 2025: una recogida.',
   copying: '1 206 / 2 412',
   'recorded-elsewhere': '1 206 / 2 412',
@@ -232,6 +239,48 @@ test('the keyboard alone imports a card that another computer recorded in part',
   expect(results.violations).toEqual([]);
 });
 
+// From the station choice the keyboard goes back to step 1, gives the folder again, picks the
+// folder's station from the list and reads the card there (UC-14 main.1).
+test('the keyboard alone maps a folder to its station and reads the card', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openState(page, origin, storyIds, 'station-choice', 'Origen y destino');
+  await page.evaluate(() => {
+    document.body.tabIndex = -1;
+    document.body.focus();
+    document.body.removeAttribute('tabindex');
+  });
+  await tabTo(page, page.getByRole('button', { name: 'Cambiar de carpeta' }));
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { level: 1, name: 'Tarjetas y medios' })).toBeFocused();
+  const folder = page.getByRole('textbox', { name: 'Carpeta de la tarjeta' });
+  await tabTo(page, folder);
+  await page.keyboard.press('Enter');
+
+  await expect(page.getByRole('heading', { level: 1, name: 'Tarjetas y medios' })).toBeFocused();
+  const choiceViolations = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+  expect(choiceViolations.violations).toEqual([]);
+  await tabTo(page, page.getByRole('combobox', { name: 'Estación' }));
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('option', { name: 'ST03' })).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  // The list moves the focus after the key press, so Enter waits for the option to hold it.
+  await expect(page.getByRole('option', { name: 'ST9 · Sendero del mirador' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('combobox', { name: 'Estación' })).toContainText('ST9');
+  await tabTo(page, page.getByRole('button', { name: 'Usar esta estación' }));
+  await page.keyboard.press('Enter');
+
+  await expect(
+    page.getByRole('heading', { name: 'Lo que PACHA leyó antes de copiar' }),
+  ).toBeVisible();
+  const reviewViolations = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+  expect(reviewViolations.violations).toEqual([]);
+});
+
 // Presses Tab until the control has the focus, at most 40 times.
 async function tabTo(page: Page, control: Locator): Promise<void> {
   for (
@@ -269,6 +318,9 @@ async function showWholeContent(page: Page, width: number): Promise<void> {
 }
 
 for (const [story, heading] of [
+  ['station-choice', 'Origen y destino'],
+  ['station-none', 'Origen y destino'],
+  ['station-save-failed', 'Origen y destino'],
   ['review', 'Lo que PACHA leyó antes de copiar'],
   ['another-visit', 'Visita de la tarjeta'],
   ['imported', 'Tarjeta ST03_R4 importada'],
