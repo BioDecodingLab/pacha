@@ -170,7 +170,72 @@ def test_that_suppresses_every_exception() -> None:
     with contextlib.suppress(Exception):
         points(3, 2)
 """
+# A run keeps its tests' files in the folder «tests» of its own folder, which lies beside those of
+# the other runs under way.
+TEST_THAT_NOTES_THE_FOLDERS: Final = """
+import os
+from pathlib import Path
+
+from scored.rule import points
+
+
+def test_the_points_are_a_number(tmp_path: Path) -> None:
+    own = tmp_path.parents[1]
+    others = len(list(own.parent.iterdir())) - 1
+    with Path(os.environ["EVENTS"]).open("a", encoding="utf-8") as events:
+        events.write(f"{own} beside {others}\\n")
+    assert isinstance(points(1, 2), int)
+"""
+# mutmut kills a mutant that still runs a second after its time limit. The test kills its own
+# process under one mutant, which leaves the same files behind.
+TEST_KILLED_UNDER_ONE_MUTANT: Final = """
+import os
+import signal
+from pathlib import Path
+
+from scored.rule import points
+
+
+def test_the_points_are_a_number(tmp_path: Path) -> None:
+    (tmp_path / "points").write_text(str(points(1, 2)), encoding="utf-8")
+    if os.environ["MUTANT_UNDER_TEST"] == "scored.rule.x_points__mutmut_1":
+        os.kill(os.getpid(), signal.SIGKILL)
+"""
+TEST_THAT_KILLS_NO_MUTANT: Final = """
+from scored.rule import points
+
+
+def test_the_points_are_a_number() -> None:
+    assert isinstance(points(1, 2), int)
+"""
+ERROR_AS_ONE_MUTANT_ENDS: Final = """
+import os
+
+
+def pytest_sessionfinish() -> None:
+    if os.environ["MUTANT_UNDER_TEST"] == "scored.rule.x_points__mutmut_1":
+        raise OSError("the run could not end")
+"""
+# A program that a test started may still write into the run's folder as the run ends, and the
+# system then refuses to delete the folder, as this stand-in does every time.
+TEST_WHOSE_FILES_STAY: Final = """
+import errno
+import os
+from pathlib import Path
+
+from scored.rule import points
+
+
+def _refuse(*_arguments: object, **_options: object) -> None:
+    raise OSError(errno.ENOTEMPTY, "the folder is not empty")
+
+
+def test_the_points_are_a_number(tmp_path: Path) -> None:
+    assert isinstance(points(1, 2), int)
+    os.rmdir = _refuse
+"""
 SURVIVED: Final = 0
+CAUGHT: Final = 1
 REACHED_BY_NO_TEST: Final = 33
 
 
@@ -411,3 +476,61 @@ def test_a_run_stops_when_no_test_fails_while_every_scored_function_does(tmp_pat
     assert ended.returncode == 1
     assert "Unable to force test failures" in ended.stdout
     assert set(_verdicts(project).values()) == {None}
+
+
+def test_each_run_keeps_its_files_in_a_folder_of_its_own_that_goes_as_the_run_ends(
+    tmp_path: Path,
+) -> None:
+    project = _project(tmp_path / "project", TEST_THAT_NOTES_THE_FOLDERS)
+
+    ended = _run(project, TOOL)
+
+    assert ended.returncode == 0, ended.stdout + ended.stderr
+    noted = [event.split(" beside ") for event in _events(project)]
+    # In one folder, a run deletes the files of the runs beside it, and a mutant whose tests lose
+    # their files counts as caught (D-1119). The seven runs are the timing, the clean run, the
+    # forced-fail run and those of the four mutants of points.
+    assert len({own for own, _ in noted}) == 7
+    # Two workers run, so a third folder would be one that an ended run left. A night tests
+    # thousands of mutants, and the files of one run can take more than 100 MB.
+    assert max(int(others) for _, others in noted) <= 1
+
+
+def test_the_tool_removes_the_files_of_a_mutant_that_was_killed(tmp_path: Path) -> None:
+    project = _project(tmp_path / "project", TEST_KILLED_UNDER_ONE_MUTANT)
+
+    ended = _run(project, TOOL)
+
+    assert ended.returncode == 0, ended.stdout + ended.stderr
+    assert _verdicts(project)["scored.rule.x_points__mutmut_1"] == -signal.SIGKILL
+    assert {entry.name for entry in project.iterdir()} == {
+        "mutants",
+        "pyproject.toml",
+        "src",
+        "tests",
+    }
+
+
+def test_an_error_in_the_run_of_one_mutant_leaves_the_folders_of_the_others(
+    tmp_path: Path,
+) -> None:
+    project = _project(tmp_path / "project", TEST_THAT_KILLS_NO_MUTANT)
+    (project / "tests" / "conftest.py").write_text(ERROR_AS_ONE_MUTANT_ENDS, encoding="utf-8")
+
+    ended = _run(project, TOOL)
+
+    # Without its folder, the run of a later mutant could not start, and the mutant would count
+    # as caught.
+    assert ended.returncode == 0, ended.stdout + ended.stderr
+    verdicts = _verdicts(project)
+    assert verdicts.pop("scored.rule.x_points__mutmut_1") == CAUGHT
+    assert set(verdicts.values()) == {SURVIVED, REACHED_BY_NO_TEST}
+
+
+def test_files_that_cannot_be_deleted_change_no_verdict(tmp_path: Path) -> None:
+    project = _project(tmp_path / "project", TEST_WHOSE_FILES_STAY)
+
+    ended = _run(project, TOOL)
+
+    assert ended.returncode == 0, ended.stdout + ended.stderr
+    assert set(_verdicts(project).values()) == {SURVIVED, REACHED_BY_NO_TEST}

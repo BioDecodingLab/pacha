@@ -18,6 +18,14 @@ test there. rayon, the library behind the media digests, starts its threads at t
 and a copy of the process has none of them. A test that computes a digest in the copy waits for
 ever, so its mutant would end at the time limit and count as caught, even when no test catches it.
 
+pytest by itself keeps the files of all runs of one user in one folder, and each run cleans up the
+folders of older runs there as it ends. When two runs clean up the same old folder, one can put its
+lock file into the folder while the other deletes it. The folder is then not empty, so pytest
+warns, and the project's settings turn the warning into an error. On 27 December 2026 such an error
+ended a share of the clean run, and the night tested no mutant. In the run of a mutant, the error
+would count the mutant as caught. Every pytest run of this tool, that of each mutant included,
+therefore keeps its tests' files in a folder of its own and removes the folder as it ends.
+
 The modules, the selection of tests, the time limits and the rule for each verdict stay mutmut's
 own, as [tool.mutmut] of pyproject.toml sets them. Run the tool from the repository's root::
 
@@ -27,10 +35,15 @@ own, as [tool.mutmut] of pyproject.toml sets them. Run the tool from the reposit
 import contextlib
 import io
 import multiprocessing
+import os
+import shutil
 import sys
+import tempfile
 from collections.abc import Callable, Collection, Iterable, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
+from functools import partial
+from pathlib import Path
 from typing import override
 
 # Only the nightly run installs mutmut, so Pylint cannot import it in the pull-request checks.
@@ -72,14 +85,44 @@ class ShareOutcome:
     callers_by_function: dict[str, set[str]]
 
 
-def _time_share(share: list[str]) -> ShareOutcome:
+class OwnFolderRunner(PytestRunner):
+    """mutmut's own runner of pytest, whose every run has a temporary folder of its own."""
+
+    def __init__(self, folder: Path) -> None:
+        """Set the place of the runs' folders.
+
+        Args:
+            folder: The folder that holds one folder for each run under way. The caller removes
+                it, since a mutant that mutmut stops at its time limit leaves its own there.
+        """
+        super().__init__()
+        self._folder = folder
+
+    @override
+    def execute_pytest(self, params: list[str], **kwargs: object) -> int:
+        """Run pytest with a temporary folder that no other run reads or deletes.
+
+        Args:
+            params: pytest's arguments, without the temporary folder.
+            **kwargs: What mutmut passes to ``pytest.main`` beside them, such as its plugins.
+
+        Returns:
+            pytest's exit code.
+        """
+        # A test may leave a file that cannot be deleted. The folder's name never comes back, so
+        # the file disturbs no later run and must not change this run's verdict.
+        with tempfile.TemporaryDirectory(dir=self._folder, ignore_cleanup_errors=True) as own:
+            return super().execute_pytest([*params, f"--basetemp={own}/tests"], **kwargs)
+
+
+def _time_share(runner: PytestRunner, share: list[str]) -> ShareOutcome:
     """Time a share's tests and note the scored functions that each one reaches."""
     # A worker runs several shares and mutmut's state keeps what each one taught, so an outcome
     # also repeats the worker's earlier shares. The merge adds the same facts again unchanged.
     learned = state()
     printed = io.StringIO()
     with contextlib.redirect_stdout(printed), contextlib.redirect_stderr(printed):
-        exit_code = PytestRunner().run_stats(tests=share)
+        exit_code = runner.run_stats(tests=share)
     return ShareOutcome(
         exit_code,
         printed.getvalue(),
@@ -89,11 +132,11 @@ def _time_share(share: list[str]) -> ShareOutcome:
     )
 
 
-def _prove_share_clean(share: list[str]) -> ShareOutcome:
+def _prove_share_clean(runner: PytestRunner, share: list[str]) -> ShareOutcome:
     """Run a share's tests without a mutant."""
     printed = io.StringIO()
     with contextlib.redirect_stdout(printed), contextlib.redirect_stderr(printed):
-        exit_code = PytestRunner().run_tests(mutant_name=None, tests=share)
+        exit_code = runner.run_tests(mutant_name=None, tests=share)
     return ShareOutcome(exit_code, printed.getvalue(), {}, {}, {})
 
 
@@ -162,13 +205,16 @@ class SharingRunner(ForkRunner):
         # process would lack.
         return run_in_fork(self.test_runner.run_forced_fail)
 
-    def _run_shares(self, run: Callable[[list[str]], ShareOutcome], tests: Collection[str]) -> int:
+    def _run_shares(
+        self, run: Callable[[PytestRunner, list[str]], ShareOutcome], tests: Collection[str]
+    ) -> int:
         """Run the tests in shares, as many at once as the step has workers."""
         failed = 0
         learned = state()
         # Each worker starts as a copy of this process, as mutmut starts the run of each mutant.
         with ProcessPoolExecutor(self.max_workers, multiprocessing.get_context("fork")) as pool:
-            for outcome in pool.map(run, split_into_shares(tests, self.max_workers)):
+            shares = split_into_shares(tests, self.max_workers)
+            for outcome in pool.map(partial(run, self.test_runner), shares):
                 learned.duration_by_test.update(outcome.durations)
                 for function, reached_by in outcome.tests_by_function.items():
                     learned.tests_by_mangled_function_name[function] |= reached_by
@@ -180,10 +226,6 @@ class SharingRunner(ForkRunner):
         return failed
 
 
-def _sharing_runner(max_workers: int) -> ForkRunner:
-    return SharingRunner(max_workers, PytestRunner())
-
-
 def main(arguments: Sequence[str]) -> None:
     """Run mutmut over the code that [tool.mutmut] names; mutmut ends the process itself.
 
@@ -191,8 +233,18 @@ def main(arguments: Sequence[str]) -> None:
         arguments: The number of workers, alone.
     """
     (workers,) = arguments
-    command.get_mutant_runner = _sharing_runner
-    command.cli.main(["run", "--max-children", workers], prog_name="mutmut")
+    folder = Path(tempfile.mkdtemp(prefix="mutation-"))
+    starter = os.getpid()
+    command.get_mutant_runner = lambda max_workers: SharingRunner(
+        max_workers, OwnFolderRunner(folder)
+    )
+    try:
+        command.cli.main(["run", "--max-children", workers], prog_name="mutmut")
+    finally:
+        # mutmut copies this process for each mutant, and an error in a copy climbs up to here
+        # too. A copy that removed the folder would take the files of the mutants under way.
+        if os.getpid() == starter:
+            shutil.rmtree(folder, ignore_errors=True)
 
 
 if __name__ == "__main__":
