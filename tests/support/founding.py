@@ -40,8 +40,9 @@ from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.seen_versions import SeenVersions
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
+from pacha.synchronisation.activity import PersonActivity
 from pacha.synchronisation.adapters.organisation_folder import KeptOrganisationFolder
-from pacha.synchronisation.assignments import OpenAssignments
+from pacha.synchronisation.assignments import AssignmentsOfAPerson
 from pacha.synchronisation.domain import LocalSettings
 from pacha.synchronisation.exchange_sources import ExchangeRun, FolderList, ThisComputersWaiting
 from pacha.synchronisation.folder_paths import WholeFolder
@@ -160,7 +161,7 @@ class NotedExchange(NoExchange):
 
 
 @dataclass
-class FakeOpenAssignments(OpenAssignments):
+class FakeOpenAssignments(AssignmentsOfAPerson):
     """Annotation's view of open assignments, with the people a test gives one.
 
     Attributes:
@@ -179,6 +180,17 @@ class FakeOpenAssignments(OpenAssignments):
             Her open assignments.
         """
         return [self.holders[person]] if person in self.holders else []
+
+    def held_by(self, person: PersonId) -> list[AssignmentSummary]:
+        """Give the same assignments, since the fake knows none that ended.
+
+        Args:
+            person: The person asked about.
+
+        Returns:
+            Her open assignments.
+        """
+        return self.open_of(person)
 
 
 @dataclass
@@ -325,7 +337,8 @@ def founding_world(  # noqa: PLR0913  # pylint: disable=too-many-arguments,too-m
     locale: str | None = "en_US",
     cloud: FakeCloudStore | None = None,
     secrets: FakeComputerKeyStore | None = None,
-    assignments: FakeOpenAssignments | None = None,
+    assignments: AssignmentsOfAPerson | None = None,
+    activity: PersonActivity | None = None,
     organisation_root: str | None = None,
     console: ConsoleScript | None = None,
     clock: FakeClock | None = None,
@@ -338,7 +351,9 @@ def founding_world(  # noqa: PLR0913  # pylint: disable=too-many-arguments,too-m
         locale: The locale that the computer reports, such as «es_EC»; None for no locale.
         cloud: A cloud store the test prepared, such as one that refuses a write.
         secrets: A secure store the test prepared.
-        assignments: The open assignments a test gave; none when it gave none.
+        assignments: The reader of a person's assignments; the default fake holds none.
+        activity: The reader of what a person imported, started and accepted, and of the backups;
+            the default is the world's ``FakeActivity``.
         organisation_root: The folder «PACHA · name» of an organisation that another computer
             founded, for a computer that joins it; None for a computer that founds its own.
         console: What the provider answers; the default script has no account, no folder and a
@@ -355,7 +370,7 @@ def founding_world(  # noqa: PLR0913  # pylint: disable=too-many-arguments,too-m
     clock = FakeClock() if clock is None else clock
     console = ConsoleScript() if console is None else console
     disk_lock = FakeDiskLock()
-    activity = FakeActivity()
+    fake_activity = FakeActivity()
     with open_own_file(folder) as own, RecordOutbox(folder / OUTBOX_FILE, OneFolder(SHARED)) as out:
         arrivals = History()
         kept = ThisComputersWaiting(own, out, FolderList((SHARED,)))
@@ -376,7 +391,7 @@ def founding_world(  # noqa: PLR0913  # pylint: disable=too-many-arguments,too-m
             assignments=FakeOpenAssignments() if assignments is None else assignments,
             disk_lock=disk_lock,
             exchange=NoExchange() if exchange is None else exchange,
-            activity=activity,
+            activity=fake_activity if activity is None else activity,
             # The queries read this computer's records that have not arrived from the outbox
             # and the module's file, as the composed core does (D-1091).
             waiting=kept,
@@ -394,7 +409,7 @@ def founding_world(  # noqa: PLR0913  # pylint: disable=too-many-arguments,too-m
             disk_lock,
             Synchronisation(own, collaborators),
             arrivals,
-            activity,
+            fake_activity,
         )
 
 

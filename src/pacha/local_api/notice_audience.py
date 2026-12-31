@@ -25,6 +25,7 @@ from pacha.shared_kernel.values import ArrivalKey, ClosedAssignment, ReopenedFie
 from pacha.shared_kernel.views import (
     AssignmentView,
     BackupView,
+    DeploymentView,
     FieldView,
     OrganisationView,
     OwnerFile,
@@ -59,7 +60,9 @@ class AudienceFromViews:
         self._assignments = AssignmentView(annotation)
         self._fields = FieldView(annotation)
         self._sequences = SequenceView(media)
-        self._backups = BackupView(media)
+        self._backups = BackupView(
+            media, people, DeploymentView(OwnerFile.of(folder, Module.FIELD_REGISTER))
+        )
 
     def coordinators(self, as_of: ArrivalKey) -> frozenset[PersonId]:
         """Name every person who held the coordinator role when a record arrived.

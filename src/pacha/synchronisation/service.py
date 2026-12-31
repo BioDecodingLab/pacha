@@ -98,7 +98,7 @@ from pacha.shared_kernel.seen_versions import SeenVersions
 from pacha.shared_kernel.services import RecordOutbox, TrustedClock
 from pacha.synchronisation import domain, errors, guide
 from pacha.synchronisation.activity import PersonActivity
-from pacha.synchronisation.assignments import OpenAssignments
+from pacha.synchronisation.assignments import AssignmentsOfAPerson
 from pacha.synchronisation.client_rows import ClientRows
 from pacha.synchronisation.commitments import CommitmentRows, ConfidentialityCommitment
 from pacha.synchronisation.domain import (
@@ -196,7 +196,7 @@ class Collaborators:
     settings: LocalSettings
     outbox: RecordOutbox
     bus: RecordBus
-    assignments: OpenAssignments
+    assignments: AssignmentsOfAPerson
     disk_lock: DiskLockPort
     exchange: ExchangeRun
     activity: PersonActivity
@@ -921,8 +921,9 @@ class Synchronisation:
                 her other organisations keeping her name, a return as a new person, copies on
                 computers that never connect again, backups keeping her person files, and no undo
                 (D-770, D-958).
-            backups_holding_files: the backups whose last run is older than the last version of her
-                person files (D-958; BC5 view).
+            backups_holding_files: the backups that a run reached, since each keeps her person
+                files until its next run after their erasure (UC-36 main-update.1a, D-958; BC5
+                view).
         """
         del coordinator  # The role matrix judged her (D-190).
         self._find_person(person)
@@ -1555,8 +1556,8 @@ class Synchronisation:
                 grant record's envelope (D-580).
             status: p.status (C9.status).
             specialty: the A68 taxonomic groups (C80) of the person.
-            assignments: AssignmentView.openOf(person): her assignments as AssignmentSummary (BC1
-                view).
+            assignments: every assignment that she holds or held, with its state, as
+                AssignmentSummary (UC-36 main-retrieve.2; BC1 view).
             devices: her ComputerKey items of strike S10, each as a ConnectedDevice (see
                 get_connected_device).
             imported: the media she imported (A27) and the Epicollect entries she imported (A193),
@@ -1573,7 +1574,7 @@ class Synchronisation:
         activity = self._collaborators.activity
         waiting = self._waiting_here()
         facts = PersonFacts(
-            assignments=tuple(self._collaborators.assignments.open_of(person)),
+            assignments=tuple(self._collaborators.assignments.held_by(person)),
             devices=tuple(self._list_devices(person, self._key_here_of(person), waiting)),
             imported=activity.imported_by(person),
             started=activity.started_by(person),
@@ -2943,8 +2944,8 @@ class Synchronisation:
 
         Her open load is the count of her Issued and Being worked assignments, which the view of
         open assignments returns (UC-36 main-list; BC1 view). The sequence diagrams call
-        ``AssignmentView.open_load``, which gives the same count. The module's port keeps only
-        ``open_of``, which ``get_person`` and ``update_person`` read too.
+        ``AssignmentView.open_load``, which gives the same count. The module's port has no
+        ``open_load``, because ``update_person`` reads ``open_of`` too and one read serves both.
         """
         open_load = len(self._collaborators.assignments.open_of(person.id))
         return person.summarise_item(open_load, at)

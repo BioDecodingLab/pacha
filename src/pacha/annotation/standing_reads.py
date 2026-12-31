@@ -1,9 +1,10 @@
 """The reads of Annotation's own file that tell where a sequence of a batch stands for its holder.
 
-The answering screen orders the sequences left for an annotator, and her home counts them (UC-02
-main.1, UC-51 main.2). Both read each sequence here, so a change to what counts as answered or as
-Final reaches the two at once. The module holds the SQL alone: ``answering.OwnStanding`` says what
-the facts mean, and nothing here writes (D-1057).
+The answering screen orders the sequences left for an annotator, her home counts them, and her
+record counts those that her assignment covers (UC-02 main.1, UC-51 main.2, UC-36
+main-retrieve.2). All three read each sequence here, so a change to what counts as answered or as
+Final reaches the three at once. The module holds the SQL alone: ``answering.OwnStanding`` says
+what the facts mean, and nothing here writes (D-1057).
 """
 
 import datetime as dt

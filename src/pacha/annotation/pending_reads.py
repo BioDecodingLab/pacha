@@ -26,17 +26,15 @@ from types import MappingProxyType
 from typing import Final, Protocol
 
 from pacha.annotation.assignment_reports import AssignmentReads
-from pacha.annotation.batch_reads import BatchActReads
 from pacha.annotation.consult_reads import ConsultRows
 from pacha.annotation.conversation_reads import ConversationRows
 from pacha.annotation.distribution import silent_since
 from pacha.annotation.distribution_reads import AssignmentReading, DistributionReads
 from pacha.annotation.domain import may_answer
 from pacha.annotation.doubt_reads import ENTRY_WAITS_FOR_AN_EXPERT
-from pacha.annotation.local_work import read_open_work
 from pacha.annotation.review_reads import ReviewReads
 from pacha.annotation.reviewing import HeldRow, end_of_limit, left_for_her
-from pacha.annotation.standing_reads import StandingReads
+from pacha.annotation.sequences_left import sequences_to_annotate
 from pacha.shared_kernel.dtos import PendingItem
 from pacha.shared_kernel.enumerations import (
     BatchState,
@@ -130,19 +128,15 @@ class PendingReads:
 
     def batches_to_annotate(self) -> list[PendingItem]:
         """Give each annotation batch she holds, with the sequences left for her (UC-02 main.1)."""
-        batches = BatchActReads(self._connection)
-        items: list[PendingItem] = []
-        for held in self._batches_held():
-            standings = StandingReads(
-                self._connection, self._reader.person, batches.asked_fields(held.batch)
+        return [
+            item
+            for held in self._batches_held()
+            for item in self._batch(
+                PendingItemKind.BATCH_SEQUENCES_LEFT,
+                held,
+                len(sequences_to_annotate(self._connection, held)),
             )
-            left_open = read_open_work(self._connection, held.assignment).left_open
-            left = sum(
-                standings.of(each).is_left(left_open=each in left_open)
-                for each in batches.held_sequences(held.batch)
-            )
-            items += self._batch(PendingItemKind.BATCH_SEQUENCES_LEFT, held, left)
-        return items
+        ]
 
     def answers_to_her_doubts(self) -> list[PendingItem]:
         """Give each sequence with replies to her doubts that she has not opened (UC-45 V3)."""
@@ -308,8 +302,7 @@ class PendingReads:
         # win over it (UC-01 main.4). The list holds her batches of both kinds: a review batch has
         # no sequence left to annotate and an annotation batch no doubt left, so each kind of item
         # drops the batches of the other.
-        unfinished = DistributionReads(self._connection).unfinished()
-        return [held for held in unfinished if held.holder == self._reader.person]
+        return DistributionReads(self._connection).unfinished(holder=self._reader.person)
 
     def _doubts_left(self) -> list[HeldRow]:
         # Where the media lie does not matter here: a doubt waits for her even when its photos

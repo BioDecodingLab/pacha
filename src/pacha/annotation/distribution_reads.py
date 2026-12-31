@@ -168,21 +168,23 @@ class DistributionReads:
             raise UnknownIdentifierError(message)
         return rows[0]
 
-    def unfinished(self, batches: Collection[BatchId] | None = None) -> list[AssignmentReading]:
+    def unfinished(
+        self, batches: Collection[BatchId] | None = None, *, holder: PersonId | None = None
+    ) -> list[AssignmentReading]:
         """Read the batch assignments that are Issued or Being worked and count, oldest first.
 
         Args:
             batches: The batches to keep, or None for every batch.
+            holder: The person whose assignments to keep, or None for those of every person.
 
         Returns:
             Their rows, in the order of their issue and identifier.
         """
-        working = {AssignmentState.ISSUED, AssignmentState.BEING_WORKED}
         wanted = None if batches is None else set(batches)
         return [
             row
-            for row in self._assignments(None)
-            if row.counted and row.state in working and (wanted is None or row.batch in wanted)
+            for row in self._assignments(holder=holder, only_unfinished=True)
+            if row.counted and (wanted is None or row.batch in wanted)
         ]
 
     def of_batches(self, batches: Collection[BatchId]) -> list[AssignmentReading]:
@@ -195,16 +197,32 @@ class DistributionReads:
             Their rows, in the order of their issue and identifier.
         """
         wanted = set(batches)
-        return [row for row in self._assignments(None) if row.counted and row.batch in wanted]
+        return [row for row in self._assignments() if row.counted and row.batch in wanted]
 
-    def _assignments(self, assignment: AssignmentId | None) -> list[AssignmentReading]:
-        text = None if assignment is None else str(assignment)
+    def _assignments(
+        self,
+        assignment: AssignmentId | None = None,
+        *,
+        holder: PersonId | None = None,
+        only_unfinished: bool = False,
+    ) -> list[AssignmentReading]:
+        # The statement drops the rows that the caller does not want, because reading one parses
+        # every sequence that it covers, and each season leaves more ended assignments.
         rows = self._connection.execute(
             "SELECT a.id, b.batch, a.holder, a.kind, a.state, a.issued_at, a.last_answer_at,"
             " b.covered_sequences, a.time_limit"
             " FROM assignment a JOIN batch_assignment b ON b.id = a.id"
-            " WHERE (? IS NULL OR a.id = ?) ORDER BY a.issued_at, a.id",
-            (text, text),
+            " WHERE (:assignment IS NULL OR a.id = :assignment)"
+            " AND (:holder IS NULL OR a.holder = :holder)"
+            " AND (NOT :only_unfinished OR a.state IN (:issued, :being_worked))"
+            " ORDER BY a.issued_at, a.id",
+            {
+                "assignment": None if assignment is None else str(assignment),
+                "holder": None if holder is None else str(holder),
+                "only_unfinished": only_unfinished,
+                "issued": AssignmentState.ISSUED.value,
+                "being_worked": AssignmentState.BEING_WORKED.value,
+            },
         ).fetchall()
         return [AssignmentReading.read(row) for row in rows]
 

@@ -127,7 +127,6 @@ from pacha.media.later_changes import outside_period as outside_period_count
 from pacha.media.ports import MediaPorts
 from pacha.media.restore_queries import (
     copy_plans,
-    holdings_text,
     reading_place,
     restore_result,
     unsent_by_card,
@@ -162,6 +161,7 @@ from pacha.media.rules import (
 from pacha.media.shared_copies import shared_copy_of
 from pacha.media.tables import CardFailureRow, CardMediumRow, CardRow, MediaRow, SequenceRow
 from pacha.media.wait_rows import STORE_FLOOR_BYTES, decodes
+from pacha.shared_kernel.backup_holdings import holdings_text
 from pacha.shared_kernel.dtos import (
     ArchiveCard,
     ArchiveConfirmation,
@@ -3109,7 +3109,7 @@ class MediaService:
             places = sorted(
                 self._find_places_kept_by(person), key=lambda found: (found.name, str(found.id))
             )
-            held = person_rows.find_deployments_held(found.id for found in places)
+            held = person_rows.find_deployments_held(self._own, (found.id for found in places))
         codes = {
             deployment: self._ports.visits.find_deployment(deployment).code
             for deployments in held.values()

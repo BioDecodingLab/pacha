@@ -3,7 +3,8 @@
 ``LocalWorkTables`` serves ``LocalWorkStore`` of ports.py. It keeps each person's unsaved work, each
 coordinator's last batch sizes and the people who closed the guide in tables of Annotation's own
 file that no replay clears, since none of them is a record (D-1050, UC-02 E2). ``read_open_work``
-reads the unsaved work of one assignment, for the answering screen and for her home alike.
+reads the unsaved work of one assignment for the answering screen, her home and her record.
+Another computer, such as a coordinator's, holds none of that work.
 """
 
 import datetime as dt

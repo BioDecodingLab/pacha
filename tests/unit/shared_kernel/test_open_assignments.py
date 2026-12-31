@@ -1,4 +1,4 @@
-"""Unit tests of the view that lists the assignments a person holds open (UC-36 E3).
+"""Unit tests of the view that lists a person's assignments: those open, and all of them (UC-36).
 
 Each test arranges Annotation's rows in its own data folder, as Annotation's subscriber writes
 them, and reads them through the kernel's read-only view (D-1038, D-1057). An assignment is open
@@ -362,3 +362,32 @@ def test_an_escalation_whose_field_no_review_batch_held_is_left_out(
     _escalate(module_files, never_held)
 
     assert _open_of(module_files) == []
+
+
+def test_every_assignment_of_a_person_is_listed_with_its_state_newest_issue_first(
+    module_files: ModuleFiles,
+) -> None:
+    states = tuple(AssignmentState)
+    held = [
+        _assign(module_files, state=state, issued_at=_day(number), number=number)
+        for number, state in enumerate(states, start=1)
+    ]
+    _assign(module_files, holder=_COORDINATOR, number=len(states) + 1)
+
+    listed = AssignmentView(module_files.owner_file(Module.ANNOTATION)).held_by(_HOLDER)
+
+    assert [(summary.assignment, summary.batch, summary.state) for summary in listed] == [
+        (assignment.id, assignment.batch, state)
+        for assignment, state in reversed(list(zip(held, states, strict=True)))
+    ]
+
+
+def test_of_two_assignments_issued_at_one_instant_the_later_identifier_comes_first(
+    module_files: ModuleFiles,
+) -> None:
+    # Two reads of one record must give one order, so the identifier breaks the tie.
+    first, second = (_assign(module_files, number=number) for number in (1, 2))
+
+    listed = AssignmentView(module_files.owner_file(Module.ANNOTATION)).held_by(_HOLDER)
+
+    assert [summary.assignment for summary in listed] == [second.id, first.id]

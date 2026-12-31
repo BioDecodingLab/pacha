@@ -154,18 +154,6 @@ def restore_result(
     )
 
 
-def holdings_text(codes: Iterable[str]) -> str:
-    """Say what a backup place holds, as the codes of the deployments with a copy on it.
-
-    Args:
-        codes: The code of each such deployment, such as «CAM03».
-
-    Returns:
-        The codes in order, each once, separated by a comma and a space; empty when none.
-    """
-    return ", ".join(sorted(set(codes)))
-
-
 def unsent_by_card(
     media: Iterable[tuple[MediaId, str]], held: AbstractSet[MediaId]
 ) -> list[UnsentMedia]:
