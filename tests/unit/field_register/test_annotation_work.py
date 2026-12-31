@@ -1,56 +1,64 @@
-"""Tests of the register's reading of Annotation's counts for a deployment (UC-13 Retrieve, E3)."""
+"""Tests of a deployment's annotation work, joined from two modules' files (UC-13 Retrieve, E3)."""
 
 import uuid
 from typing import Final
 
 from pacha.field_register.adapters import AnnotationWork
 from pacha.shared_kernel.dtos import OpenBatchHold, SequenceStateCount
-from pacha.shared_kernel.enumerations import SequenceState
+from pacha.shared_kernel.enumerations import AnswerState, BatchState, FieldState, SequenceState
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import BatchCode, DeploymentId
-from pacha.shared_kernel.views import AnswerView, BatchView, SequenceView
+from pacha.shared_kernel.views import AnswerView, BatchView, FieldOfASequenceView, SequenceView
+from tests.support.clock import START
 from tests.support.module_files import ModuleFiles
 
 DEPLOYMENT: Final = DeploymentId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f600204"))
-_COUNTS: Final = [SequenceStateCount(state=SequenceState.OPEN, count=4)]
-_HOLDS: Final = [OpenBatchHold(batch=BatchCode("B-0007"), sequence_count=3)]
+ELSEWHERE: Final = DeploymentId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f600205"))
 
 
-# pylint: disable=abstract-method  # Each stand-in gives the one method that the register reads.
+def _annotated_sequence(files: ModuleFiles, deployment: DeploymentId, batch: str) -> None:
+    """Write a sequence of two photos that a batch holds, with one answer to one open field."""
+    [sequence] = files.arrange(Module.MEDIA, "sequence", {})
+    photo = {"sequence": sequence, "deployment": deployment}
+    files.arrange(Module.MEDIA, "card_medium", photo, photo)
+    [field] = files.arrange(
+        Module.ANNOTATION,
+        "field_of_a_sequence",
+        {
+            "sequence": sequence,
+            "field": uuid.uuid4(),
+            "state": FieldState.OPEN,
+            "arrived_at": START,
+        },
+    )
+    [answer] = files.arrange(
+        Module.ANNOTATION, "observation", {"field_of_a_sequence": field, "arrived_at": START}
+    )
+    given = {"id": answer, "state": AnswerState.CURRENT, "counted": True}
+    files.arrange(Module.ANNOTATION, "answer", given)
+    stay = {"batch": batch, "sequence": sequence, "held": True}
+    files.arrange(Module.ANNOTATION, "batch_membership", stay)
 
 
-class _Sequences(SequenceView):
-    """The view of sequences, with the one count that the test gives."""
-
-    def state_counts(self, deployment: DeploymentId) -> list[SequenceStateCount]:
-        """Give the counts of the deployment that the test names, and none for another."""
-        return _COUNTS if deployment == DEPLOYMENT else []
-
-
-class _Answers(AnswerView):
-    """The view of answers, with the one count that the test gives."""
-
-    def answer_count(self, deployment: DeploymentId) -> int:
-        """Give 9 answers for the deployment that the test names, and none for another."""
-        return 9 if deployment == DEPLOYMENT else 0
-
-
-class _Batches(BatchView):
-    """The view of batches, with the one hold that the test gives."""
-
-    def open_batch_holds(self, deployment: DeploymentId) -> list[OpenBatchHold]:
-        """Give the hold of the deployment that the test names, and none for another."""
-        return _HOLDS if deployment == DEPLOYMENT else []
-
-
-def test_each_count_comes_from_the_view_that_gives_it(module_files: ModuleFiles) -> None:
+def test_each_count_reads_the_sequences_whose_photos_lie_in_the_deployment(
+    module_files: ModuleFiles,
+) -> None:
+    open_batch = {"code": "B26-0903-4f2a", "state": BatchState.OPEN}
+    [batch] = module_files.arrange(Module.ANNOTATION, "batch", open_batch)
+    for deployment in (DEPLOYMENT, DEPLOYMENT, ELSEWHERE):
+        _annotated_sequence(module_files, deployment, batch)
     annotation = module_files.owner_file(Module.ANNOTATION)
-    work = AnnotationWork(_Sequences(annotation), _Answers(annotation), _Batches(annotation))
-
-    read = (
-        work.sequence_counts(DEPLOYMENT),
-        work.answer_count(DEPLOYMENT),
-        work.open_batch_holds(DEPLOYMENT),
+    work = AnnotationWork(
+        sequences=SequenceView(module_files.owner_file(Module.MEDIA)),
+        fields=FieldOfASequenceView(annotation),
+        answers=AnswerView(annotation),
+        batches=BatchView(annotation),
     )
 
-    assert read == (_COUNTS, 9, _HOLDS)
+    assert work.sequence_counts(DEPLOYMENT) == [
+        SequenceStateCount(state=SequenceState.OPEN, count=2)
+    ]
+    assert work.answer_count(DEPLOYMENT) == 2
+    assert work.open_batch_holds(DEPLOYMENT) == [
+        OpenBatchHold(batch=BatchCode("B26-0903-4f2a"), sequence_count=2)
+    ]

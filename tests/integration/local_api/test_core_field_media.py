@@ -43,6 +43,8 @@ from pacha.shared_kernel.dtos import (
     SurveyData,
 )
 from pacha.shared_kernel.enumerations import (
+    AnswerState,
+    BatchState,
     DeploymentState,
     FieldKind,
     FieldState,
@@ -296,6 +298,96 @@ def test_a_deployment_that_holds_photos_is_deleted_only_once_she_confirms_the_wa
     assert (refused.status_code, refused.json()) == (409, {"exception": "WarningNotConfirmed"})
     assert not deleted_unconfirmed
     assert (confirmed.status_code, _is_deleted(journey, deployment)) == (204, True)
+
+
+def _annotate_the_sequence(files: ModuleFiles, batch: str) -> None:
+    """Write one open field of the card's only sequence, with its answer.
+
+    An open batch holds the sequence and asks no field of it.
+    """
+    ((sequence,),) = files.owner_file(Module.MEDIA).rows("SELECT id FROM sequence")
+    field, answer, holder = uuid4(), uuid4(), uuid4()
+    rows: list[tuple[str, dict[str, object]]] = [
+        (
+            "field_of_a_sequence",
+            {
+                "id": field,
+                "sequence": sequence,
+                "field": uuid4(),
+                "state": FieldState.OPEN,
+                "arrived_at": START,
+            },
+        ),
+        ("observation", {"id": answer, "field_of_a_sequence": field, "arrived_at": START}),
+        ("answer", {"id": answer, "state": AnswerState.CURRENT, "counted": True}),
+        ("batch", {"id": holder, "code": batch, "state": BatchState.OPEN}),
+        ("batch_membership", {"batch": holder, "sequence": sequence, "held": True}),
+    ]
+    for table, row in rows:
+        files.arrange(Module.ANNOTATION, table, row)
+
+
+def test_the_warning_before_a_deletion_counts_the_answers_and_names_the_open_batches(
+    journey: Journey,
+) -> None:
+    deployment = _import_three_photos(journey)
+    _annotate_the_sequence(journey.files, "B26-0903-4f2a")
+
+    warning = journey.ask(
+        "/field_register/get_deployment_deletion_warning", deployment=str(deployment)
+    )
+
+    # The core joins the photos and their sequence from Media's file with the answer and the
+    # batch from Annotation's (UC-13 E3.1, D-1057).
+    assert warning.status_code == 200
+    assert warning.json() == {
+        "photo_count": 3,
+        "video_count": 0,
+        "answer_count": 1,
+        "open_batch_holds": [{"batch": "B26-0903-4f2a", "sequence_count": 1}],
+    }
+
+
+def test_a_deployment_opens_with_its_sequences_by_state_before_and_after_a_restore(
+    journey: Journey,
+) -> None:
+    deployment = _import_three_photos(journey)
+    _annotate_the_sequence(journey.files, "B26-0903-4f2a")
+    shown = journey.client.post(
+        "/field_register/get_deployment",
+        json={"member": str(COORDINATOR), "deployment": str(deployment)},
+        headers=HEADERS,
+    )
+    _delete(journey, deployment, confirmed=True)
+    journey.act("/field_register/restore_deployment", deployment=str(deployment), fixes=None)
+
+    outcome = journey.ask("/field_register/get_restore_outcome", deployment=str(deployment))
+
+    assert (shown.status_code, outcome.status_code) == (200, 200)
+    one_open = [{"state": "Open", "count": 1}]
+    assert shown.json()["sequence_counts"] == one_open
+    assert outcome.json()["deployment"]["sequence_counts"] == one_open
+
+
+def test_a_camera_shows_the_deployment_that_it_stands_in_before_any_card_is_imported(
+    journey: Journey,
+) -> None:
+    _register_the_retrieval(journey)
+    ((survey,),) = journey.register("SELECT id FROM survey")
+    ((camera,),) = journey.register("SELECT id FROM camera")
+    placement = new_deployment(
+        CameraId(UUID(str(camera))),
+        frozenset({SurveyId(UUID(str(survey)))}),
+        start=RETRIEVED + dt.timedelta(days=1),
+    )
+    placed = journey.act(
+        "/field_register/create_deployment", new_deployment=placement.model_dump(mode="json")
+    )
+
+    active = journey.ask("/field_register/get_active_deployment", camera=str(camera))
+
+    assert (placed, active.status_code) == (204, 200)
+    assert (active.json()["state"], active.json()["sequence_counts"]) == ("Active", [])
 
 
 def test_a_deployment_that_holds_no_medium_is_deleted_without_a_warning(journey: Journey) -> None:

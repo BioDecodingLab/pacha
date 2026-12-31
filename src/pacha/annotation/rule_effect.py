@@ -33,7 +33,6 @@ from functools import partial
 from typing import Final
 
 from pacha.annotation.answering import field_state
-from pacha.annotation.batch_fields import is_complete
 from pacha.annotation.batch_records import ASKED_FIELDS, answered_by
 from pacha.annotation.batch_recount import STATES_OF_SEQUENCE
 from pacha.annotation.consensus.calibrated import LAST_RECORD, Weights
@@ -80,6 +79,7 @@ from pacha.shared_kernel.identifiers import (
     SequenceId,
     SpeciesId,
 )
+from pacha.shared_kernel.sequence_states import is_complete
 from pacha.shared_kernel.values import ActivePerson, ArrivalKey
 
 _FIELDS: Final = (

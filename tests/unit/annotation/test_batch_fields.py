@@ -13,9 +13,10 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from pacha.annotation.batch_fields import FieldHistory, HistoryOf, asked_fields, is_complete
+from pacha.annotation.batch_fields import FieldHistory, HistoryOf, asked_fields
 from pacha.shared_kernel.enumerations import FieldState
 from pacha.shared_kernel.identifiers import ObservationFieldId
+from pacha.shared_kernel.sequence_states import is_complete
 
 SPECIES = ObservationFieldId(uuid.UUID(int=1))
 TAIL = ObservationFieldId(uuid.UUID(int=2))
@@ -141,32 +142,6 @@ def test_thirty_of_a_hundred_sequences_are_complete_once_the_field_leaves() -> N
     complete = [is_complete(asked, states) for states in species_final]
 
     assert (asked, complete.count(True), complete.count(False)) == (frozenset({SPECIES}), 30, 70)
-
-
-def test_a_sequence_is_not_complete_while_an_asked_field_has_no_answer() -> None:
-    states = {SPECIES: [FieldState.FINAL]}
-
-    assert [is_complete({SPECIES, TAIL}, states), is_complete({SPECIES}, states)] == [False, True]
-
-
-@pytest.mark.parametrize(
-    ("rows", "complete"),
-    [
-        ([FieldState.FINAL, FieldState.FINAL], True),
-        ([FieldState.FINAL, FieldState.OPEN], False),
-        ([FieldState.UNANNOTATED], False),
-        ([], False),
-    ],
-    ids=["every track Final", "one track Open", "unannotated", "no row"],
-)
-def test_a_field_answered_per_animal_is_final_only_when_every_track_is(
-    rows: list[FieldState], *, complete: bool
-) -> None:
-    assert is_complete({SPECIES}, {SPECIES: rows}) is complete
-
-
-def test_a_batch_that_asks_no_field_has_only_complete_sequences() -> None:
-    assert is_complete(frozenset(), {})
 
 
 # Any dependencies, any end: no ended field is asked, and every asked field was recorded or is a

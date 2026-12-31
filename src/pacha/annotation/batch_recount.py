@@ -14,7 +14,7 @@ import uuid
 from collections.abc import Iterable
 from typing import Final
 
-from pacha.annotation.batch_fields import FieldHistory, HistoryOf, asked_fields, is_complete
+from pacha.annotation.batch_fields import FieldHistory, HistoryOf, asked_fields
 from pacha.annotation.batch_records import refresh_sequences
 from pacha.annotation.consensus.review_queue import sequences_of
 from pacha.shared_kernel.enumerations import BatchState, FieldState, MembershipEnd
@@ -26,6 +26,7 @@ from pacha.shared_kernel.identifiers import (
     RecordId,
     SequenceId,
 )
+from pacha.shared_kernel.sequence_states import is_complete
 from pacha.shared_kernel.values import ArrivalKey
 
 # A batch that is cancelled or deleted keeps the fields that its answers were given to (UC-43

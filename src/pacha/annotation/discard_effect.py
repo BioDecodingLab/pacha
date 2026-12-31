@@ -24,7 +24,7 @@ from typing import Final
 from pacha.annotation.consensus.experts import ExpertsInForce
 from pacha.annotation.consensus.field_states import FieldStates
 from pacha.annotation.consensus.judgement import FieldJudgement
-from pacha.annotation.consensus.limits import ROW_COUNTS, SEQUENCE_OPENS
+from pacha.annotation.consensus.limits import SEQUENCE_OPENS
 from pacha.shared_kernel.enumerations import (
     FieldReaders,
     FieldState,
@@ -37,7 +37,7 @@ from pacha.shared_kernel.identifiers import (
     ObservationId,
     SequenceId,
 )
-from pacha.shared_kernel.views import identifier_list
+from pacha.shared_kernel.views import FIELD_IN_FORCE, identifier_list
 
 # Each field that loses an answer, once for each of its animals, or once with no row when no animal
 # is left. A sequence that the batch freed as complete is read too, since the batch holds it again
@@ -49,7 +49,7 @@ _FIELDS_LOSING_AN_ANSWER: Final = (
     " JOIN field_of_a_sequence given ON given.id = o.field_of_a_sequence"
     " JOIN observation_field v ON v.id = given.field"
     " LEFT JOIN field_of_a_sequence f"
-    f" ON f.sequence = given.sequence AND f.field = given.field AND {ROW_COUNTS}"
+    f" ON f.sequence = given.sequence AND f.field = given.field AND {FIELD_IN_FORCE}"
     " WHERE o.id IN (SELECT value FROM json_each(:discarded))"
     " AND EXISTS (SELECT 1 FROM batch_membership m"
     "  WHERE m.batch = :batch AND m.sequence = given.sequence"
