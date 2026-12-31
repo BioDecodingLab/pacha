@@ -12,6 +12,7 @@ import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import type { PersonId } from '../../api/current-person.tsx';
 import { CallOutcome, type LocalApi } from '../../api/local-api.ts';
 import { useLocalApi } from '../../api/LocalApiContext.tsx';
+import { newRecordId } from '../../api/record-id.ts';
 import type { components } from '../../../shared/api/schema.ts';
 import { failureText } from './calls.ts';
 import {
@@ -243,7 +244,7 @@ export function usePartition(
       await dropLock();
     }
     // Locking again with the same identifier only marks the lock alive.
-    const held = lock.current ?? { id: crypto.randomUUID(), scope };
+    const held = lock.current ?? { id: newRecordId(), scope };
     lock.current = held;
     const locked = await api.call('/annotation/lock_partition', {
       coordinator,

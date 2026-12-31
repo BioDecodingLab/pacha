@@ -43,6 +43,23 @@ export default defineConfig(
   },
   storybook.configs['flat/recommended'],
   {
+    // The core writes some records under an identifier that the window chose, and it refuses one
+    // that is not a UUID version 7 (D-580). randomUUID makes version 4, so the rule refuses it on
+    // crypto, window.crypto and globalThis.crypto alike.
+    files: ['src/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-properties': [
+        'error',
+        {
+          property: 'randomUUID',
+          message:
+            'randomUUID makes a UUID version 4, which the core refuses as a record identifier. ' +
+            'Take newRecordId of renderer/api/record-id.ts, which makes version 7 (D-580).',
+        },
+      ],
+    },
+  },
+  {
     // The stories of a screen, and the frames that they share, draw the sidebar in the screen's
     // pictures. The live route table would put the row of each new screen into the pictures of
     // every other screen, so they take their rows from storyRows (D-1114, D-1119). The block
