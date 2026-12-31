@@ -182,6 +182,17 @@ class HeldApi implements RecordingApi {
   }
 }
 
+// Releases a held answer and returns once the screen has handled it. A test that expects neither
+// a card nor a failure sees nothing to wait for, and another call that answers meanwhile can end
+// the button's busy state first. React's act returns after the promises that the answer wakes
+// have run and the screen has drawn the result.
+async function deliver(api: HeldApi, index: number): Promise<void> {
+  await act(async () => {
+    api.release(index);
+    await Promise.resolve();
+  });
+}
+
 // The core answers the place's advice by the kind of place, so the fake takes the warnings of
 // the kind asked.
 function heldAdvice(): HeldApi {
@@ -1547,5 +1558,78 @@ describe('FoundOrganisation, an answer of the core that arrives late', WALK, () 
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Continuar' })).not.toHaveAttribute('aria-busy');
     });
+  });
+
+  it.each([
+    { answers: 'lists the steps', prepare: undefined },
+    {
+      answers: 'fails',
+      prepare: (fake: ReturnType<typeof foundingApi>) => {
+        fake.answer('/synchronisation/list_client_guide_steps', {
+          outcome: CallOutcome.CoreUnavailable,
+        });
+      },
+    },
+  ])(
+    'opens no guide and shows no failure when the core $answers for a storage that she left',
+    async ({ prepare }) => {
+      const api = new HeldApi('/synchronisation/list_client_guide_steps', prepare);
+      const { user } = arrange(api);
+
+      await user.click(screen.getByRole('button', { name: 'Crear el cliente con la guía' }));
+      await user.click(screen.getByRole('radio', { name: 'OneDrive' }));
+      await deliver(api, 0);
+
+      expect(heading('Empieza con PACHA')).toBeVisible();
+      expect(screen.getByRole('radio', { name: 'OneDrive' })).toBeChecked();
+      expect(screen.queryByRole('textbox', { name: 'ID del cliente' })).toBeNull();
+      expect(screen.queryByRole('alert')).toBeNull();
+    },
+  );
+
+  it.each([
+    {
+      changed: 'kind of account',
+      // No audience is chosen on either side, so the kind of account alone differs.
+      choose: () => Promise.resolve(),
+      ask: 'Crear el cliente con la guía',
+      change: WORKSPACE,
+    },
+    {
+      changed: 'audience of a Workspace account',
+      choose: async (user: UserEvent) => {
+        await user.click(screen.getByRole('radio', { name: WORKSPACE }));
+        await user.click(await screen.findByRole('radio', { name: /^Externo/u }));
+      },
+      ask: 'Continuar',
+      change: /^Interno/u,
+    },
+  ])(
+    'opens no guide when the core answers for the $changed that she left',
+    async ({ choose, ask, change }) => {
+      const api = new HeldApi('/synchronisation/list_client_guide_steps');
+      const { user } = arrange(api);
+      await choose(user);
+
+      await user.click(screen.getByRole('button', { name: ask }));
+      await user.click(screen.getByRole('radio', { name: change }));
+      await deliver(api, 0);
+
+      expect(heading('Empieza con PACHA')).toBeVisible();
+      expect(screen.getByRole('radio', { name: change })).toBeChecked();
+      expect(screen.queryByRole('textbox', { name: 'ID del cliente' })).toBeNull();
+    },
+  );
+
+  it('opens the guide when she picks the storage of the request again before the answer', async () => {
+    const api = new HeldApi('/synchronisation/list_client_guide_steps');
+    const { user } = arrange(api);
+
+    await user.click(screen.getByRole('button', { name: 'Crear el cliente con la guía' }));
+    await user.click(screen.getByRole('radio', { name: 'OneDrive' }));
+    await user.click(screen.getByRole('radio', { name: 'Google Drive' }));
+    api.release(0);
+
+    expect(await screen.findByRole('textbox', { name: 'ID del cliente' })).toBeVisible();
   });
 });

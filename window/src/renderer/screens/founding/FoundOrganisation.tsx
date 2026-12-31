@@ -7,7 +7,7 @@
  * operation of the catalog (S1 of D-1061), and nothing is recorded before `found_organisation`.
  */
 
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { useLocalApi } from '../../api/LocalApiContext.tsx';
 import {
@@ -32,6 +32,8 @@ import {
   factsTitle,
   folderNameOf,
   FoundingStep,
+  type GuideChoice,
+  guideKeyOf,
   isDeclinedAccess,
   type FoundingSummary,
   missingDetails,
@@ -91,8 +93,9 @@ export function FoundOrganisation({ onDone, onFounded }: FoundOrganisationProps)
   );
 }
 
-// A call that did not go through, which the flow already worded as a failure.
-const FAILED = Symbol('failed');
+// The result of a call that the act cannot use: the call failed, and the flow worded the failure,
+// or its answer is no longer wanted.
+const NO_ANSWER = Symbol('no answer');
 
 function FoundingFlow({ onDone, onFounded }: FoundOrganisationProps): ReactNode {
   const api = useLocalApi();
@@ -155,14 +158,30 @@ function FoundingFlow({ onDone, onFounded }: FoundOrganisationProps): ReactNode 
     }
   }, [missing]);
 
+  // The guide and the client carry the audience she picked, and only a Workspace account picks
+  // one (P1 of list_client_guide_steps, UC-46 V4.2).
+  const guideChoice: GuideChoice = {
+    storage,
+    account_kind: accountKind,
+    audience: needsAudience(storage, accountKind) ? (audience ?? null) : null,
+  };
   const client: StorageClient = {
     client_id: clientId.trim(),
     ...secretParts(storage, secret, secretExpiry),
-    // The guide and the client carry the audience she picked, and only a Workspace account
-    // picks one (P1 of list_client_guide_steps, UC-46 V4.2).
-    audience: needsAudience(storage, accountKind) ? (audience ?? null) : null,
+    audience: guideChoice.audience,
     published_confirmed: publishedConfirmed(guideSteps, publishConfirmed),
   };
+  // She can change these three choices while the core lists the guide's steps. Only the answer
+  // for the choices still made reaches the card, so Google's guide never opens under OneDrive
+  // (planner's ruling under D-1114, which the project lead may reopen). The effect follows the
+  // choices themselves, so no setter can forget the reference. A layout effect writes it, because
+  // React runs that effect in the step that draws the new choice, before any answer can arrive.
+  const guideKey = guideKeyOf(guideChoice);
+  const chosenGuide = useRef(guideKey);
+  useLayoutEffect(() => {
+    chosenGuide.current = guideKey;
+  }, [guideKey]);
+
   const network = storage === 'NetworkDrive';
   const access: StorageAccess = {
     storage,
@@ -178,22 +197,27 @@ function FoundingFlow({ onDone, onFounded }: FoundOrganisationProps): ReactNode 
   };
 
   // Calls one operation and words every way it can fail, so each act below reads only the
-  // answer of a call that went through.
+  // answer of a call that went through. An answer that is no longer wanted is dropped whole: the
+  // card shows neither what it lists nor why it failed.
   async function attempt<P extends OperationPath>(
     path: P,
     input: OperationInput<P>,
-  ): Promise<OperationAnswer<P> | typeof FAILED> {
+    wanted: () => boolean = () => true,
+  ): Promise<OperationAnswer<P> | typeof NO_ANSWER> {
     const result = await api.call(path, input);
+    if (!wanted()) {
+      return NO_ANSWER;
+    }
     switch (result.outcome) {
       case CallOutcome.Done:
         return result.answer;
       case CallOutcome.CoreUnavailable:
       case CallOutcome.NotSent:
         setFailure({ kind: 'message', text: FOUNDING_TEXTS.failure.noCore });
-        return FAILED;
+        return NO_ANSWER;
       case CallOutcome.Refused:
         await explainRefusal(result.refusal);
-        return FAILED;
+        return NO_ANSWER;
     }
   }
 
@@ -238,7 +262,7 @@ function FoundingFlow({ onDone, onFounded }: FoundOrganisationProps): ReactNode 
         storage: nextStorage,
         account_kind: nextKind,
       });
-      if (options !== FAILED) {
+      if (options !== NO_ANSWER) {
         setAudiences(options);
       }
     });
@@ -264,12 +288,12 @@ function FoundingFlow({ onDone, onFounded }: FoundOrganisationProps): ReactNode 
       }
     }
     void busyWhile(async () => {
-      const steps = await attempt('/synchronisation/list_client_guide_steps', {
-        storage,
-        account_kind: accountKind,
-        audience: client.audience,
-      });
-      if (steps !== FAILED) {
+      const steps = await attempt(
+        '/synchronisation/list_client_guide_steps',
+        guideChoice,
+        () => chosenGuide.current === guideKey,
+      );
+      if (steps !== NO_ANSWER) {
         setGuideSteps(steps);
         open(FoundingStep.Guide);
       }
@@ -281,7 +305,7 @@ function FoundingFlow({ onDone, onFounded }: FoundOrganisationProps): ReactNode 
       storage,
       account_kind: accountKind,
     });
-    if (answer !== FAILED) {
+    if (answer !== NO_ANSWER) {
       setFacts(answer);
       open(FoundingStep.Facts);
     }
@@ -302,7 +326,7 @@ function FoundingFlow({ onDone, onFounded }: FoundOrganisationProps): ReactNode 
     }
     void busyWhile(async () => {
       const check = await attempt('/synchronisation/get_client_check', { storage, client });
-      if (check === FAILED) {
+      if (check === NO_ANSWER) {
         return;
       }
       setProblems(check.problems);
@@ -319,7 +343,7 @@ function FoundingFlow({ onDone, onFounded }: FoundOrganisationProps): ReactNode 
 
   const readPlaces = async (signedIn: StorageAccess): Promise<void> => {
     const answer = await attempt('/synchronisation/list_storage_places', { access: signedIn });
-    if (answer !== FAILED) {
+    if (answer !== NO_ANSWER) {
       setPlaces(answer);
       setChosenPlace(undefined);
       adviceFor.current = undefined;
@@ -380,7 +404,7 @@ function FoundingFlow({ onDone, onFounded }: FoundOrganisationProps): ReactNode 
     }
     void (async () => {
       const answer = await attempt('/synchronisation/get_place_advice', { place_kind: kind.kind });
-      if (answer !== FAILED && adviceFor.current === chosen) {
+      if (answer !== NO_ANSWER && adviceFor.current === chosen) {
         setAdvice(answer.warnings.map((key) => PLACE_WARNINGS[key]?.(kind.name) ?? key));
       }
     })();
@@ -417,7 +441,7 @@ function FoundingFlow({ onDone, onFounded }: FoundOrganisationProps): ReactNode 
         place: place.place,
         organisation_name: organisationName,
       });
-      if (check === FAILED) {
+      if (check === NO_ANSWER) {
         return;
       }
       if (check.state !== 'Free') {

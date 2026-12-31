@@ -12,6 +12,7 @@ import {
   type AccountKind,
   type ClientAudience,
   type ClientGuideStep,
+  type GuideChoice,
   needsAudience,
   publishedConfirmed,
   requiresSecret,
@@ -48,13 +49,6 @@ export interface ReplaceDraft {
   readonly publishConfirmed: boolean;
   readonly clientId: string;
   readonly secret: string;
-}
-
-/** The choice that the guide and the check take: the storage, the account and the audience. */
-export interface GuideChoice {
-  readonly storage: StorageKind;
-  readonly account_kind: AccountKind;
-  readonly audience: ClientAudience | null;
 }
 
 /**

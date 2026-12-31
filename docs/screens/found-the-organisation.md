@@ -93,6 +93,8 @@ The following table lists the states, each shown by a story of `FoundOrganisatio
 | Commitment saving | main.4 | «Guardar el compromiso» shows its spinner and ignores clicks, and Escape, a click outside and both close buttons wait for the core. |
 | Commitment refused | main.4 | The reason above the buttons, such as «Solo una coordinadora puede escribir el compromiso. No se guardó nada.», with the text kept. |
 
+The guide opens only for the storage, kind of account and audience that the founder still has chosen when `list_client_guide_steps` answers. An answer for an earlier choice opens nothing and shows no failure. The planner decided this rule under [D-1114](../decisions.md#how-the-coding-runs), and the project lead may reopen it.
+
 The founder who goes back from the form withdraws (V2): no call reaches the core, and a brief notice says «No se fundó la organización: no se guardó nada.».
 
 The guide and the replacing card ask for the secret on Google Drive and on OneDrive. Google Drive requires it, because Google's token service refuses a client without its secret (the arbiter's ruling of 27 December 2026 under [D-1114](../decisions.md#how-the-coding-runs)). OneDrive leaves it optional, because nobody has verified whether Microsoft needs it ([D-899](../decisions.md#phase-2-requirements-september-to-november-2026)). The secret travels without the spaces around it with every call that carries the client, and a new choice of storage empties it and its day. Only OneDrive has a day of expiry, since Google gives none, and the sign-up asks for no secret, since it takes the client from the join code.
