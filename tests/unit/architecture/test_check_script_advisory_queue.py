@@ -12,15 +12,41 @@ check runs failed on 17 December 2026 when cargo-deny could not download its adv
 from github.com; test_advisory_fetch_retries.py beside test_advisory_queue.py runs that retry.
 """
 
+import re
+
 import pytest
 
-from tests.support.check_scripts import SCRIPTS, commands_of, hook_settings, left_out_hooks
+from tests.support.check_scripts import (
+    SCRIPTS,
+    commands_of,
+    functions_of,
+    hook_settings,
+    left_out_hooks,
+)
 
 QUEUE = "in_advisory_queue"
 RETRIED_IN_THE_QUEUE = "in_advisory_queue with_fetch_retries "
 # A command runs cargo-deny itself, or through the hook of that id.
 CARGO_DENY_RUNS = ("cargo deny", "pre-commit run cargo-deny")
 SOURCE_LINE = ". scripts/lib/advisories.sh"
+
+
+def _cargo_deny_runs(script: str) -> list[str]:
+    """Give each command of a script that runs cargo-deny and must therefore hold the queue.
+
+    A function that runs cargo-deny outside the queue relies on its caller's turn, as
+    `deny_both_crates` of scripts/nightly.sh does for two crates. Each call of such a function
+    counts in place of the commands in its body.
+
+    Args:
+        script: The text of one of the check scripts.
+    """
+    names = [re.escape(run) for run in CARGO_DENY_RUNS]
+    for name, body in functions_of(script).items():
+        if any("cargo deny" in line and QUEUE not in line for line in commands_of(body)):
+            script = script.replace(f"{name}() {{\n{body}}}\n", "")
+            names.append(rf"\b{name}\b")
+    return [command for command in commands_of(script) if re.search("|".join(names), command)]
 
 
 def _advisory_hooks() -> list[str]:
@@ -30,12 +56,12 @@ def _advisory_hooks() -> list[str]:
 
 @pytest.mark.parametrize("script", ["check.sh", "nightly.sh"])
 def test_every_cargo_deny_of_the_script_waits_in_the_queue(script: str) -> None:
-    commands = commands_of((SCRIPTS / script).read_text(encoding="utf-8"))
+    text = (SCRIPTS / script).read_text(encoding="utf-8")
 
-    deny_runs = [command for command in commands if "cargo deny" in command]
+    deny_runs = _cargo_deny_runs(text)
     unqueued = [command for command in deny_runs if QUEUE not in command]
 
-    assert SOURCE_LINE in commands
+    assert SOURCE_LINE in commands_of(text)
     assert deny_runs
     assert unqueued == []
 
@@ -44,9 +70,8 @@ def test_every_cargo_deny_of_the_script_waits_in_the_queue(script: str) -> None:
 def test_every_cargo_deny_of_the_script_retries_a_failed_download_within_its_turn(
     script: str,
 ) -> None:
-    commands = commands_of((SCRIPTS / script).read_text(encoding="utf-8"))
+    deny_runs = _cargo_deny_runs((SCRIPTS / script).read_text(encoding="utf-8"))
 
-    deny_runs = [command for command in commands if any(run in command for run in CARGO_DENY_RUNS)]
     unretried = [command for command in deny_runs if RETRIED_IN_THE_QUEUE not in command]
 
     assert deny_runs

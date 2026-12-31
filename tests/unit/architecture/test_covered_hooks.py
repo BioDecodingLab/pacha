@@ -5,7 +5,8 @@ run reads at least the files that the hook would read, by the same rules (D-1114
 run itself would show a pair that no longer holds. Each row below therefore states what the pair
 rests on: the hook's settings, every command of its check, and the files that the check reads. A
 test fails when one of them changes, and a person then judges the pair again: the row takes the
-new text while the check still covers the hook, and otherwise the pair leaves the table.
+new text while the check still covers the hook, and otherwise the pair leaves the table. A covering
+check may skip only a branch that changes no file that the hook would read.
 """
 
 import re
@@ -33,6 +34,8 @@ from tools.run_in_project import NoProjectError, project_of
 
 GIT = shutil.which("git") or "git"
 START_LINE = re.compile(r"^start (?P<check>\S+) (?P<command>.+)$")
+# The command by which a check skips a branch that changes none of the files of an array.
+SKIP = re.compile(r'^if skip_when_unchanged "\$\{(?P<inputs>\w+)\[@\]\}"; then$')
 NPM_SCRIPT = re.compile(r'^npm --prefix "\$WINDOW" run --silent (?P<name>\S+)$')
 # The settings that name, install or schedule a hook and change nothing that it reads or reports. A
 # test of its own keeps the pinned version of markdownlint-cli2 equal in the hook and the check.
@@ -304,6 +307,9 @@ cargo fmt --manifest-path "$FUZZ" --check
         },
         commands=r"""
 check_cargo_deny
+if skip_when_unchanged "${RUST_DEPENDENCY_INPUTS[@]}"; then
+return 0
+fi
 in_advisory_queue with_fetch_retries cargo deny --manifest-path "$RUST" check || return 1
 in_advisory_queue with_fetch_retries cargo deny --manifest-path "$FUZZ" check
 """,
@@ -449,8 +455,8 @@ def _spelt_out(command: str, functions: Mapping[str, str]) -> list[str]:
 
     Args:
         command: One command of a check.
-        functions: The body of each function of the check scripts, by its name. `run` is not
-            among them, since a test of its own says what it does.
+        functions: The body of each function of the check scripts, by its name. `run` and
+            `skip_when_unchanged` are not among them, since tests of their own say what they do.
     """
     commands = [command]
     npm_script = NPM_SCRIPT.match(command)
@@ -467,8 +473,16 @@ def _commands_of_the_check(check: str) -> list[str]:
     script = CHECK_SCRIPT.read_text(encoding="utf-8")
     # The script loads the library before it defines its own functions, so its own ones win.
     functions = functions_of(WINDOW_LIBRARY.read_text(encoding="utf-8")) | functions_of(script)
-    del functions["run"]
+    del functions["run"], functions["skip_when_unchanged"]
     return _spelt_out(_start_commands(script)[check], functions)
+
+
+def _inputs(array: str) -> set[str]:
+    """Give the files that an array of inputs of scripts/check.sh names."""
+    script = CHECK_SCRIPT.read_text(encoding="utf-8")
+    found = re.search(rf"^{array}=\((?P<files>[^()]*)\)$", script, re.MULTILINE)
+    assert found, f"scripts/check.sh holds no array {array}"
+    return set(found["files"].split())
 
 
 def _npm_scripts() -> dict[str, str]:
@@ -516,12 +530,20 @@ def test_run_starts_a_tool_of_the_project_and_ends_with_its_status() -> None:
 
 
 @EACH_PAIR
-def test_no_covering_check_may_skip_its_work(pair: CoveredHook) -> None:
+def test_a_covering_check_skips_only_a_branch_that_changes_no_file_of_its_hook(
+    pair: CoveredHook,
+) -> None:
     # A check that skips calls skip_when_unchanged, or writes the file of a skip, whose name ends
-    # in .skipped.
-    commands = _commands_of_the_check(pair.check)
+    # in .skipped. test_dependency_checks_on_change.py runs the first way, and a check that skips
+    # by the second way names no inputs, so nothing would show which branches it skips.
+    read_by_the_hook = {path for path in _tracked_files() if _hook_reads(pair.settings, path, ROOT)}
+    skips = [command for command in _commands_of_the_check(pair.check) if "skip" in command]
 
-    assert [command for command in commands if "skip" in command] == []
+    calls = [SKIP.match(command) for command in skips]
+    missed = [read_by_the_hook - _inputs(call["inputs"]) for call in calls if call]
+
+    assert None not in calls
+    assert missed == [set() for _ in skips]
 
 
 @EACH_PAIR

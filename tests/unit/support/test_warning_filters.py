@@ -1,7 +1,9 @@
 """Tests of the warning filters that pyproject.toml sets for every test.
 
-Every warning fails its test, so a misuse of a library shows at once (D-1119). One warning of
-PyTorch is the exception: it describes the Mac that runs the suite and never PACHA's code.
+Every warning fails its test, so a misuse of a library shows at once (D-1119). Two warnings are
+the exceptions, because neither names a fault of PACHA. PyTorch's describes the Mac that runs the
+suite, and the tests below hold it. pytest's «(rm_rf) error removing» names an old folder that
+another run deletes too, and tests/integration/checks/test_old_folders_race.py holds it (D-1114).
 """
 
 import warnings

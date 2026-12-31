@@ -8,7 +8,7 @@
 # The program on the node runs this script on every pull request, and every agent runs it before
 # opening one (D-1119, D-1103). Each check writes its log under build/checks/, and the script exits
 # 1 when any check fails or writes no status. On a branch that changes none of their inputs, the
-# four checks of dependencies write «skipped», which fails nothing. mypy and the Rust checks keep
+# six checks of dependencies write «skipped», which fails nothing. mypy and the Rust checks keep
 # lasting caches, which scripts/lib/caches.sh describes. When a signal stops the run, the log names
 # it and the trap of scripts/lib/stop.sh stops the checks. The Rust checks need cargo;
 # scripts/install-rust-tools.sh adds the cargo subcommands they use. The check «pre-commit» leaves
@@ -323,15 +323,28 @@ check_clippy() {
   cargo clippy --manifest-path "$FUZZ" --all-targets -- -D warnings
 }
 
+# The files that decide the verdict of cargo-deny: the Cargo files and the deny.toml of both
+# crates, the script that pins the version of cargo-deny, the one that holds its queue and its
+# retries, and this script, which holds the check.
+RUST_DEPENDENCY_INPUTS=(
+  rust/Cargo.toml rust/Cargo.lock rust/deny.toml
+  rust/fuzz/Cargo.toml rust/fuzz/Cargo.lock rust/fuzz/deny.toml
+  scripts/install-rust-tools.sh scripts/lib/advisories.sh scripts/check.sh
+)
+
 # cargo-deny reads the crate of the loops and the fuzz crate, each with the deny.toml beside
 # its manifest (D-1047). The fuzz crate never ships, but its own crates, such as
-# libfuzzer-sys, build on the node. At a commit, the hook «cargo-deny» reads a crate only when the
-# commit changes its Cargo files or its deny.toml. This check reads both crates on every run, so a
-# new flaw or a yanked version still fails the pull request (D-1119). Each call waits for its own
-# turn in the queue of scripts/lib/advisories.sh, because every check run on the node shares
+# libfuzzer-sys, build on the node. A branch that changes none of the inputs skips the check, so a
+# newly published flaw or a yanked version never holds the merge of such a branch. The step
+# rust-audit of scripts/nightly.sh runs the same check on both crates every night, so the flaw still
+# shows (D-1114). The skip comes first, so a skipped check waits for no turn. Each call waits for
+# its own turn in the queue of scripts/lib/advisories.sh, because every check run on the node shares
 # cargo-deny's advisory database. Within its turn, a call whose download of that database fails
 # runs again. A failed audit of the loops ends the check before the fuzz crate's turn.
 check_cargo_deny() {
+  if skip_when_unchanged "${RUST_DEPENDENCY_INPUTS[@]}"; then
+    return 0
+  fi
   in_advisory_queue with_fetch_retries cargo deny --manifest-path "$RUST" check || return 1
   in_advisory_queue with_fetch_retries cargo deny --manifest-path "$FUZZ" check
 }
@@ -550,13 +563,29 @@ check_flow_coverage() {
     run python -m tools.flow_coverage --jobs "$(((JOBS + 1) / 2))" --named-in "$text"
 }
 
+# The files that decide the verdict of commitlint-packages: commitlint's package file and lock
+# file, those of the window, which pin the licence checker, scripts/lib/window.sh, which holds the
+# licence list for tools, scripts/lib/advisories.sh, which holds the audit, and this script.
+COMMITLINT_DEPENDENCY_INPUTS=(
+  tools/commitlint/package.json tools/commitlint/package-lock.json
+  window/package.json window/package-lock.json
+  scripts/lib/window.sh scripts/lib/advisories.sh scripts/check.sh
+)
+
 # commitlint's package never ships, so its locked packages meet the window's rules for tools:
 # npm audit fails on a known flaw of high or critical severity, and license-checker-rseidelsohn
 # fails on a licence outside the window's list for tools (D-1119, TC-2). The licence checker
-# runs from the window's packages, because commitlint's package holds commitlint alone.
+# runs from the window's packages, because commitlint's package holds commitlint alone. On 30
+# December 2026, one new flaw of js-yaml in this package failed eleven checks of the merge queue,
+# although none of the branches had brought it. A branch that changes none of the inputs therefore
+# skips the check, and the step commitlint-audit of scripts/nightly.sh runs the same audit every
+# night (D-1114).
 check_commitlint_packages() {
+  if skip_when_unchanged "${COMMITLINT_DEPENDENCY_INPUTS[@]}"; then
+    return 0
+  fi
+  commitlint_audit || return 1
   local IFS=';'
-  npm --prefix "$COMMITLINT" audit --audit-level=high || return 1
   (
     cd "$WINDOW" &&
       npx --no-install license-checker-rseidelsohn --start "../$COMMITLINT" \
@@ -567,7 +596,8 @@ check_commitlint_packages() {
 # Each hook that a check of this run covers, followed by that check, which reads at least the files
 # that the hook would read, by the same rules. The check «pre-commit» leaves these hooks out, since
 # they would run their tools a second time: in seven checks of the merge queue on 24 December 2026
-# it took 460 to 1,241 s (D-1114). tests/unit/architecture/test_covered_hooks.py holds a row for
+# it took 460 to 1,241 s (D-1114). The check «cargo-deny» may skip, yet only on a branch that
+# changes no file that its hook reads. tests/unit/architecture/test_covered_hooks.py holds a row for
 # each pair and fails when the hook or its check changes, so a person then judges the pair again.
 # gitleaks has no pair, because that hook alone reads the text that git has staged.
 COVERED_HOOKS=(

@@ -1,12 +1,13 @@
-"""Run the four checks of dependencies of scripts/check.sh on throwaway branches and on main.
+"""Run the six checks of dependencies of scripts/check.sh on throwaway branches and on main.
 
-pip-audit, pip-licenses, npm-audit and npm-licences read only their inputs: the lock files,
-the package files, the lists of licences and exceptions, and the scripts that hold the checks.
-On a branch that changes none of a check's inputs, the check writes «skipped» and fails
-nothing; on main, and whenever the base is unknown, all four run in full (D-1119). Each test
+pip-audit, pip-licenses, npm-audit, npm-licences, cargo-deny and commitlint-packages read only
+their inputs: the lock files, the package files, the lists of licences and exceptions, and the
+scripts that hold the checks. On a branch that changes none of a check's inputs, the check writes
+«skipped» and fails nothing, so a newly published flaw never holds the merge of such a branch
+(D-1114). On main, and whenever the base is unknown, all six run in full (D-1119). Each test
 arranges a throwaway repository with a main, an origin/main and often a branch. It then runs the
 checks' functions, with start and the summary, as check.sh defines them, and stand-ins that log
-each tool that a check calls in place of uv, pip-audit, pip-licenses, npm and npx.
+each tool that a check calls in place of uv, pip-audit, pip-licenses, npm, npx and cargo.
 """
 
 import re
@@ -29,14 +30,23 @@ BASH = shutil.which("bash") or "bash"
 GIT = shutil.which("git") or "git"
 PYTHON_CHECKS = ("pip-audit", "pip-licenses")
 WINDOW_CHECKS = ("npm-audit", "npm-licences")
-EVERY_CHECK = PYTHON_CHECKS + WINDOW_CHECKS
-# Main holds one invented file per input of the four checks, and a page of docs/ beside them.
+# commitlint-packages takes its licence checker and the licence list for tools from the window.
+WINDOW_AND_COMMITLINT_CHECKS = (*WINDOW_CHECKS, "commitlint-packages")
+EVERY_CHECK = (*PYTHON_CHECKS, *WINDOW_AND_COMMITLINT_CHECKS, "cargo-deny")
+# Main holds one invented file per input of the six checks, and a page of docs/ beside them.
 MAIN_FILES = (
     "uv.lock",
     "pyproject.toml",
     "audit-exceptions.json",
     "rust/pyproject.toml",
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    "rust/deny.toml",
+    "rust/fuzz/Cargo.toml",
+    "rust/fuzz/Cargo.lock",
+    "rust/fuzz/deny.toml",
     "scripts/check.sh",
+    "scripts/install-rust-tools.sh",
     "scripts/lib/advisories.sh",
     "scripts/lib/licences.sh",
     "scripts/lib/window.sh",
@@ -44,6 +54,8 @@ MAIN_FILES = (
     "tools/npm_audit_exceptions.py",
     "tools/npm_lock.py",
     "tools/npm_registry.py",
+    "tools/commitlint/package-lock.json",
+    "tools/commitlint/package.json",
     "window/package-lock.json",
     "window/package.json",
     "window/audit-exceptions.json",
@@ -52,24 +64,23 @@ MAIN_FILES = (
 # Each stand-in logs the check that called it and its words, joined by spaces, since
 # window_licences joins its own words with «;». `run python -c` prints every text that
 # check_licences looks for, since the metadata of some packages names no licence and the check
-# reads their licence files instead. A call through `run` or `uv` fails when its words hold the
-# text of FAILING, as the printing of an unreadable exceptions file would.
+# reads their licence files instead. A call fails when its words hold the text of FAILING, as the
+# printing of an unreadable exceptions file would.
 STAND_INS = """
+log_call() {
+  local IFS=' '
+  echo "$CHECK_NAME $*" >>"$TOOL_LOG"
+  if [ -n "$FAILING" ] && [[ "$*" == *"$FAILING"* ]]; then return 1; fi
+  return 0
+}
 run() {
-  local IFS=' '
-  echo "$CHECK_NAME run $*" >>"$TOOL_LOG"
   if [ "$1 ${2-}" = "python -c" ]; then printf '%s\n' "${UNNAMED_TEXTS[@]}"; fi
-  if [ -n "$FAILING" ] && [[ "$*" == *"$FAILING"* ]]; then return 1; fi
-  return 0
+  log_call run "$@"
 }
-uv() {
-  local IFS=' '
-  echo "$CHECK_NAME uv $*" >>"$TOOL_LOG"
-  if [ -n "$FAILING" ] && [[ "$*" == *"$FAILING"* ]]; then return 1; fi
-  return 0
-}
-npm() { local IFS=' '; echo "$CHECK_NAME npm $*" >>"$TOOL_LOG"; }
-npx() { local IFS=' '; echo "$CHECK_NAME npx $*" >>"$TOOL_LOG"; }
+uv() { log_call uv "$@"; }
+npm() { log_call npm "$@"; }
+npx() { log_call npx "$@"; }
+cargo() { log_call cargo "$@"; }
 """
 # The tool that each check runs in full; a skipped check never calls it.
 FULL_RUN_TOOL = {
@@ -77,6 +88,8 @@ FULL_RUN_TOOL = {
     "pip-licenses": "run pip-licenses",
     "npm-audit": "npm --prefix window audit",
     "npm-licences": "npx --no-install license-checker-rseidelsohn",
+    "commitlint-packages": "npm --prefix tools/commitlint audit --audit-level=high",
+    "cargo-deny": "cargo deny --manifest-path rust/Cargo.toml check",
 }
 # The function of check.sh that runs each check.
 CHECK_FUNCTIONS = {
@@ -84,6 +97,8 @@ CHECK_FUNCTIONS = {
     "pip-licenses": "check_licences",
     "npm-audit": "check_npm_audit",
     "npm-licences": "check_npm_licences",
+    "commitlint-packages": "check_commitlint_packages",
+    "cargo-deny": "check_cargo_deny",
 }
 # The command with which each skipped audit prints the record of its exceptions.
 RECORD_COMMANDS = {
@@ -99,7 +114,7 @@ pytestmark = pytest.mark.skipif(
 
 @dataclass(frozen=True)
 class ChecksRun:
-    """What one run of the four checks left behind.
+    """What one run of the six checks left behind.
 
     Attributes:
         exit_status: The status of the summary: 0 when no check failed.
@@ -123,27 +138,22 @@ class ChecksRun:
 
 
 def _definitions(script: str) -> str:
-    """Give the parts of check.sh that the four checks need, in the script's order.
+    """Give the parts of check.sh that the six checks need.
 
-    The parts are the functions start, skip_when_unchanged, the four checks and the summary,
-    and the four arrays of inputs. Each opens at the first column and closes with a line that
-    holds only `}` or `)`.
+    The parts are the paths of both crates and of commitlint's package, the six arrays of inputs,
+    and the functions start, skip_when_unchanged, the six checks and the summary. A path stands on
+    a line of its own. An array or a function opens at the first column and closes with a line
+    that holds only `)` or `}`.
     """
-    names = (
-        "start",
-        "skip_when_unchanged",
-        "check_audit",
-        "check_licences",
-        "check_npm_audit",
-        "check_npm_licences",
-        "summarise_checks",
-    )
-    parts = []
+    names = ("start", "skip_when_unchanged", *CHECK_FUNCTIONS.values(), "summarise_checks")
+    parts = re.findall(r"^(?:RUST|FUZZ|COMMITLINT)=\S+$", script, re.MULTILINE)
     for array in (
         "PYTHON_DEPENDENCY_INPUTS",
         "PYTHON_AUDIT_INPUTS",
         "PYTHON_LICENCE_INPUTS",
         "WINDOW_DEPENDENCY_INPUTS",
+        "RUST_DEPENDENCY_INPUTS",
+        "COMMITLINT_DEPENDENCY_INPUTS",
     ):
         found = re.search(rf"^{array}=\(.*?\)$", script, re.MULTILINE | re.DOTALL)
         assert found, f"scripts/check.sh sets no array {array}"
@@ -211,7 +221,7 @@ class Throwaway:
         self.commit(changes, "feat: a branch")
 
     def run_checks(self, *, failing: str = "") -> ChecksRun:
-        """Run the four checks at once as check.sh starts them, then the summary.
+        """Run the six checks at once as check.sh starts them, then the summary.
 
         Args:
             failing: Words of the tool calls that fail; without them, every call succeeds.
@@ -243,6 +253,8 @@ class Throwaway:
         environment = dict(self.environment) | {
             "TOOL_LOG": str(tool_log),
             "FAILING": failing,
+            # cargo-deny's queue keeps its lock here, apart from the one that the node's runs share.
+            "CARGO_HOME": str(self.folder / "cargo-home"),
         }
         result = subprocess.run(  # noqa: S603 -- the test runs bash on check.sh's own functions.
             [BASH, "-uo", "pipefail", "-c", program],
@@ -275,8 +287,16 @@ class Throwaway:
             ("pip-licenses",),
             id="loops-project-file",
         ),
-        pytest.param({"window/package-lock.json": "{}\n"}, WINDOW_CHECKS, id="window-lock-file"),
-        pytest.param({"window/package.json": "{}\n"}, WINDOW_CHECKS, id="window-package-file"),
+        pytest.param(
+            {"window/package-lock.json": "{}\n"},
+            WINDOW_AND_COMMITLINT_CHECKS,
+            id="window-lock-file",
+        ),
+        pytest.param(
+            {"window/package.json": "{}\n"},
+            WINDOW_AND_COMMITLINT_CHECKS,
+            id="window-package-file",
+        ),
         pytest.param({"window/audit-exceptions.json": None}, WINDOW_CHECKS, id="exceptions-gone"),
         # pip-audit's filter reads its entries with npm audit's filter.
         pytest.param(
@@ -291,13 +311,39 @@ class Throwaway:
             id="python-exceptions-filter",
         ),
         pytest.param(
-            {"scripts/lib/advisories.sh": "true\n"}, ("pip-audit",), id="python-audit-script"
+            {"scripts/lib/advisories.sh": "true\n"},
+            ("pip-audit", "commitlint-packages", "cargo-deny"),
+            id="shared-audits",
         ),
         pytest.param({"tools/npm_lock.py": "x = 1\n"}, WINDOW_CHECKS, id="filter-lock-module"),
         pytest.param(
             {"tools/npm_registry.py": "x = 1\n"}, WINDOW_CHECKS, id="filter-registry-module"
         ),
-        pytest.param({"scripts/lib/window.sh": "true\n"}, WINDOW_CHECKS, id="window-checks"),
+        pytest.param(
+            {"scripts/lib/window.sh": "true\n"}, WINDOW_AND_COMMITLINT_CHECKS, id="window-checks"
+        ),
+        pytest.param(
+            {"tools/commitlint/package.json": "{}\n"},
+            ("commitlint-packages",),
+            id="commitlint-package-file",
+        ),
+        pytest.param(
+            {"tools/commitlint/package-lock.json": "{}\n"},
+            ("commitlint-packages",),
+            id="commitlint-lock-file",
+        ),
+        pytest.param({"rust/Cargo.toml": "[package]\n"}, ("cargo-deny",), id="loops-manifest"),
+        pytest.param({"rust/Cargo.lock": "a new lock\n"}, ("cargo-deny",), id="loops-lock-file"),
+        pytest.param({"rust/deny.toml": "[bans]\n"}, ("cargo-deny",), id="loops-rules"),
+        pytest.param({"rust/fuzz/Cargo.toml": "[package]\n"}, ("cargo-deny",), id="fuzz-manifest"),
+        pytest.param(
+            {"rust/fuzz/Cargo.lock": "a new lock\n"}, ("cargo-deny",), id="fuzz-lock-file"
+        ),
+        pytest.param({"rust/fuzz/deny.toml": "[bans]\n"}, ("cargo-deny",), id="fuzz-rules"),
+        # The script pins the version of cargo-deny.
+        pytest.param(
+            {"scripts/install-rust-tools.sh": "true\n"}, ("cargo-deny",), id="cargo-deny-version"
+        ),
         pytest.param({"scripts/check.sh": "true\n"}, EVERY_CHECK, id="check-script"),
         pytest.param({"docs/guide.md": "a new page\n"}, (), id="docs-only"),
     ],
@@ -317,7 +363,7 @@ def test_a_branch_runs_the_checks_whose_inputs_it_changes_and_skips_the_others(
     }
 
 
-def test_main_runs_all_four_checks_after_a_merge_that_changed_only_docs(tmp_path: Path) -> None:
+def test_main_runs_all_six_checks_after_a_merge_that_changed_only_docs(tmp_path: Path) -> None:
     throwaway = Throwaway(tmp_path)
     throwaway.commit({"docs/guide.md": "a new page\n"}, "docs: a merge on main")
     throwaway.git("update-ref", "refs/remotes/origin/main", "HEAD")
@@ -339,7 +385,7 @@ def test_a_change_that_is_not_committed_yet_runs_the_checks_of_its_input(tmp_pat
     assert run.ran_in_full() == set(PYTHON_CHECKS)
 
 
-def test_a_branch_without_origin_main_runs_all_four_checks(tmp_path: Path) -> None:
+def test_a_branch_without_origin_main_runs_all_six_checks(tmp_path: Path) -> None:
     throwaway = Throwaway(tmp_path)
     throwaway.branch({"docs/guide.md": "a new page\n"})
     throwaway.git("update-ref", "-d", "refs/remotes/origin/main")
@@ -404,6 +450,24 @@ def test_the_filter_alone_gives_the_verdict_of_pip_audit(
     run = throwaway.run_checks(failing=failing)
 
     assert run.statuses["pip-audit"] == status
+
+
+@pytest.mark.parametrize(
+    "failing",
+    [
+        pytest.param("tools/commitlint audit", id="a-flaw"),
+        pytest.param("--start ../tools/commitlint", id="a-licence-off-the-list"),
+    ],
+)
+def test_a_flaw_or_a_licence_of_commitlints_packages_fails_their_check(
+    tmp_path: Path, failing: str
+) -> None:
+    throwaway = Throwaway(tmp_path)
+    throwaway.branch({"tools/commitlint/package-lock.json": "{}\n"})
+
+    run = throwaway.run_checks(failing=failing)
+
+    assert run.statuses["commitlint-packages"] == "failed"
 
 
 def test_pip_audit_fails_without_an_audit_when_uv_exports_no_list_of_packages(

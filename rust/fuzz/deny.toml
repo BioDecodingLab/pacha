@@ -1,6 +1,7 @@
 # cargo-deny checks the crates of the fuzz targets: the check «cargo-deny» of scripts/check.sh
-# reads this crate beside the loops on every run, and the hook «cargo-deny» of
-# .pre-commit-config.yaml reads it whenever a commit changes its Cargo files or this file
+# reads this crate beside the loops on a branch that changes one of the check's inputs, such as
+# this file, and scripts/nightly.sh reads both every night (D-1114). The hook «cargo-deny» of
+# .pre-commit-config.yaml reads this crate whenever a commit changes its Cargo files or this file
 # (ADR-0011, D-1047). The fuzz crate never ships: cargo-fuzz runs it on the node at night
 # (D-1046, D-1119). The fuzz crate builds the loops into each target, so every crate of the
 # loops sits in its graph too. This file therefore repeats every licence and every ban of

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The audits of the dependencies' published flaws that scripts/check.sh and scripts/nightly.sh
-# share: the queue in front of cargo-deny's advisory database, and python_audit, which runs
-# pip-audit and judges its report.
+# share: the queue in front of cargo-deny's advisory database, python_audit, which runs pip-audit
+# and judges its report, and commitlint_audit, which runs npm audit on commitlint's packages.
 #
 # cargo-deny keeps the database of known flaws in $CARGO_HOME/advisory-dbs, one copy that every
 # worktree on the computer shares. Each run locks that copy for its whole check, and a run that
@@ -13,13 +13,13 @@
 # the database and checks every crate; only its start waits.
 
 # A turn holds the queue for one command. The check «cargo-deny» takes one turn for rust/ and
-# then one for rust/fuzz/, and the nightly audit one for rust/. The hook cargo-deny runs only when
-# scripts/lib/hooks.sh tries every hook, and it checks both crates in one turn. In 633 check runs
-# logged on the node, the check «cargo-deny», which then read rust/ alone, took 6 s at the median,
-# 13 s at the 90th percentile and 136 s at most, cargo-deny's own wait for its lock included. A
-# turn of one crate thus lasts about 13 s at that percentile and 136 s at worst, and a turn of the
-# hook over both crates about 26 s and 270 s. A wait of 30 minutes therefore leaves room for about
-# 70 turns of two crates ahead, or 6 of the slowest.
+# then one for rust/fuzz/, and the nightly audit reads both crates in one turn. The hook cargo-deny
+# runs only when scripts/lib/hooks.sh tries every hook, and it also checks both crates in one turn.
+# In 633 check runs logged on the node, the check «cargo-deny», which then read rust/ alone, took
+# 6 s at the median, 13 s at the 90th percentile and 136 s at most, cargo-deny's own wait for its
+# lock included. A turn of one crate thus lasts about 13 s at that percentile and 136 s at worst,
+# and a turn over both crates about 26 s and 270 s. A wait of 30 minutes therefore leaves room for
+# about 70 turns of two crates ahead, or 6 of the slowest.
 ADVISORY_QUEUE_SECONDS=${ADVISORY_QUEUE_SECONDS:-1800}
 
 # Run a command, such as `cargo deny check`, while it holds the queue, and return its status.
@@ -53,10 +53,10 @@ in_advisory_queue() {
 #
 # A retried command passes only through an attempt that downloads the database and finds
 # nothing in the crates it reads, so a retry never turns a finding into a pass (D-1119). The
-# hook cargo-deny reads both crates in one attempt, so a failed download for rust/fuzz/ also
-# repeats the check of rust/. A check that passed hides no failure when it
-# runs again. While github.com stays out of reach, a turn of one crate lasts about 7.5 minutes,
-# three attempts of 130 s and two pauses, and a turn of the hook over both crates about 14.
+# hook cargo-deny and the nightly audit read both crates in one attempt, so a failed download for
+# rust/fuzz/ also repeats the check of rust/. A check that passed hides no failure when it runs
+# again. While github.com stays out of reach, a turn of one crate lasts about 7.5 minutes, three
+# attempts of 130 s and two pauses, and a turn over both crates about 14.
 ADVISORY_FETCH_ATTEMPTS=${ADVISORY_FETCH_ATTEMPTS:-3}
 ADVISORY_FETCH_PAUSE_SECONDS=${ADVISORY_FETCH_PAUSE_SECONDS:-30}
 # cargo-deny 0.20.2 prints this text when git cannot download the database, and then checks
@@ -107,4 +107,11 @@ python_audit() {
   run pip-audit -r "$out/requirements.txt" --disable-pip --require-hashes \
     --progress-spinner off --format json --output "$out/pip-audit.json"
   run python -m tools.pip_audit_exceptions audit-exceptions.json "$out/pip-audit.json"
+}
+
+# Audit the locked packages of commitlint, which never ship: npm audit fails on a known flaw of
+# high or critical severity, as the window's rule for tools asks (D-1119). npm reads the lock file
+# alone, so the nightly run needs no install of these packages.
+commitlint_audit() {
+  npm --prefix tools/commitlint audit --audit-level=high
 }

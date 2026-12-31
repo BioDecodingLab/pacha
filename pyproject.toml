@@ -309,6 +309,11 @@ filterwarnings = [
   # graphics, so the warning names no fault of PACHA. As an error, it failed whichever test of
   # the process trained first on macOS (D-1047, D-1119).
   'ignore:Skipping device .* that does not support Metal 2\.0:UserWarning',
+  # All runs of pytest on one computer share a root for their temporary folders, and each run
+  # deletes the older folders at its end. The warning names an old folder that another run is
+  # deleting too, never a fault of PACHA. As an error, it ended runs whose tests had all passed
+  # with exit code 1 (D-1114, D-1119).
+  'ignore:\(rm_rf\) error removing:pytest.PytestWarning',
 ]
 bdd_features_base_dir = "tests/acceptance/features/"
 markers = [
