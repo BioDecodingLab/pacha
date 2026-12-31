@@ -4,7 +4,7 @@
 
 ## Overview
 
-The founding screens let the first coordinator create her organisation in PACHA (UC-46). She picks her storage and kind of account, creates the organisation's client with PACHA's guide, signs in, picks the place of the folder, gives the organisation's name and her names, and founds it. The screens cover the main flow and the flows V1, V2, V4, E2, E3, E4 and E9 to E13 of UC-46, and they record nothing before the last act, `found_organisation`. The ready card then lets the founder write the organisation's confidentiality commitment from the first step of its checklist ([D-959](../decisions.md#phase-2-requirements-september-to-november-2026), [D-992](../decisions.md#phase-2-requirements-september-to-november-2026)). A card at its own address replaces the organisation's client later (V3): the coordinator creates the new client or secret with the same guide, pastes what the console gives, and reads the new join code. The screens follow the Figma frames of «Fundar la organización» ([D-1117](../decisions.md#how-the-coding-runs)), meet WCAG 2.2 level AA ([D-1106](../decisions.md#rules-of-the-code)), and keep the brand panel plain «Marca/bosque» until the organisation grants the tapir photo in writing ([D-1082](../decisions.md#repository-release-and-documents), [D-1113](../decisions.md#repository-release-and-documents)). The founding records twenty-four refinements and the card of V3 fourteen, where they depart from the Figma.
+The founding screens let the first coordinator create her organisation in PACHA (UC-46). She picks her storage and kind of account, creates the organisation's client with PACHA's guide, signs in, picks the place of the folder, gives the organisation's name and her names, and founds it. The screens cover the main flow and the flows V1, V2, V4, E2, E3, E4 and E9 to E13 of UC-46, and they record nothing before the last act, `found_organisation`. The ready card then lets the founder write the organisation's confidentiality commitment from the first step of its checklist ([D-959](../decisions.md#phase-2-requirements-september-to-november-2026), [D-992](../decisions.md#phase-2-requirements-september-to-november-2026)). A card at its own address replaces the organisation's client later (V3): the coordinator creates the new client or secret with the same guide, pastes what the console gives, and reads the new join code. The screens follow the Figma frames of «Fundar la organización» ([D-1117](../decisions.md#how-the-coding-runs)), meet WCAG 2.2 level AA ([D-1106](../decisions.md#rules-of-the-code)), and keep the brand panel plain «Marca/bosque» until the organisation grants the tapir photo in writing ([D-1082](../decisions.md#repository-release-and-documents), [D-1113](../decisions.md#repository-release-and-documents)). The founding records twenty-seven refinements and the card of V3 seventeen, where they depart from the Figma.
 
 ## Background
 
@@ -14,6 +14,7 @@ The following table defines each term that this page relies on, with one example
 | --- | --- | --- |
 | client | The organisation's registration with the storage's console, which lets PACHA reach the storage for every member ([D-772](../decisions.md#phase-2-requirements-september-to-november-2026)). | A Google «Desktop app» client with its identifier, published. |
 | guide | The list of console pages, in order, that creates the client; each page opens in the founder's browser. | «Activa la interfaz de Drive para programas.», with a link to Google Cloud Console. |
+| client secret | The part of the client that works like a password, which the console gives beside the public identifier (UC-46 main.1). | Google shows a secret once, when the founder creates it. |
 | place | Where the organisation's folder goes: her own drive, a shared drive or a folder of a network drive ([D-779](../decisions.md#phase-2-requirements-september-to-november-2026)). | The shared drive «Fauna». |
 | join code | The code that members paste at sign-up; it carries the client and the fingerprint of the founding record. | `pacha-union-2f9c-81ad-77e0`, invented. |
 | recovery code | The founder's spare key, printed once for her to keep on paper ([D-1004](../decisions.md#phase-2-requirements-september-to-november-2026)). | `TAPIR-4821-…`, invented. |
@@ -36,7 +37,7 @@ The window shows the founding screens at the address `#/fundar`, without the sid
 | Commitment | `CommitmentDialog.tsx`, `commitment.ts`, `ReadyStep.tsx` | Write the commitment from the checklist's first step: the dialog with its field, the rules apart from React (a blank text, the words of each refusal), and the join of card and dialog that marks the step. |
 | Rules | `founding.ts` | Gives each step's stage, what the form lacks, the folder's name and the facts of the account, apart from React. |
 | Screen texts | `texts.ts` | Holds every Spanish text, and the words of each key that the core returns for a guide step, a place warning or a checklist step. |
-| Console pages | `main/console-pages.ts`, `main/index.ts` | Opens a page of Google Cloud Console or the Azure portal in the system's browser; the window still opens no other page. |
+| Console pages | `main/console-pages.ts`, `main/index.ts` | Opens a page of Google Cloud Console, on either of Google's two console hosts, or of the Azure portal in the system's browser. The window still opens no other page. |
 | Shared parts | `CardFrame.tsx`, `ClientParts.tsx` | Hold what the founding and the replacing card both draw: the card's section and failure banner, the chips, the audience choice, the guide's pages, the confirmation of the publishing, the client's fields, the check's problems and the join code with its copy button. |
 | Replacing card | `ReplaceClient.tsx`, `ReplaceClientCard.tsx`, `replace-client.ts` | Keep the flow of V3, draw its card, and give its rules apart from React: the missing facts, the reminder's day and the line on the new expiry. |
 | Address | `renderer/App.tsx` | Draws the founding screens at `#/fundar`, the replacing card at `#/reemplazar-cliente` and the frame elsewhere. |
@@ -61,7 +62,7 @@ Every call goes to one address of the local API (S1 of [D-1061](../decisions.md#
 | `write_confidentiality_commitment` | «Guardar el compromiso» in the dialog of the checklist's first step | Saves the text, without the white space around it, for the person whom `get_signed_in_person` names, and marks the step once the core answers 204. A refusal shows its reason in the dialog and keeps the text. |
 | `get_connection_state` | When the cloud store does not answer | Shows whether the network and the storage answer (E3). The issue did not list it; UC-46 E3.1 calls it. |
 
-## The screens have twenty-three states
+## The screens have twenty-four states
 
 The following table lists the states, each shown by a story of `FoundOrganisation.stories.tsx`:
 
@@ -71,7 +72,8 @@ The following table lists the states, each shown by a story of `FoundOrganisatio
 | Start, Workspace | V4 | «¿Qué cliente crea la guía?» with «Interno» and «Externo», each with what Google shows and whom it admits; «Continuar» waits for a choice. |
 | Login in use | E13 | «Cada persona necesita su propio usuario de la computadora…» and «Entendido», which closes the notice; no guide and no sign-in. |
 | Network drive | E2 | No account chips; the drive needs no client and no join code, and only its own permissions close the coordinators' folder. |
-| Guide | main.1 | The numbered console pages, the confirmation of the publishing and the client's identifier, each marked «Falta.» when missing. |
+| Guide | main.1 | The numbered console pages, the confirmation of the publishing, the identifier and the secret; OneDrive adds the day of expiry. Each missing part that the check needs is marked «Falta.». |
+| Guide, secret missing | main.1 | A Google guide whose empty secret is marked «Falta. Pega el secreto que da la consola.», above the hint on how to get a new one. |
 | Client problems | E11 | «PACHA comprobó el cliente que pegaste.», what the check found, «Abrir esa página de la consola», and «Volver a la guía» with the client kept. |
 | Access declined | E9 | «PACHA necesita acceso a tu Drive», «Rechazaste en Google…» or «El administrador de tu organización bloquea este acceso.», what the access reaches, and «Entrar otra vez» with the client kept. |
 | Facts | main.1 | 15 GB shared with Gmail and Photos, at most 100 people, and a shared drive's 500 000 items, with the alert at 80 %. |
@@ -92,6 +94,8 @@ The following table lists the states, each shown by a story of `FoundOrganisatio
 | Commitment refused | main.4 | The reason above the buttons, such as «Solo una coordinadora puede escribir el compromiso. No se guardó nada.», with the text kept. |
 
 The founder who goes back from the form withdraws (V2): no call reaches the core, and a brief notice says «No se fundó la organización: no se guardó nada.».
+
+The guide and the replacing card ask for the secret on Google Drive and on OneDrive. Google Drive requires it, because Google's token service refuses a client without its secret (the arbiter's ruling of 27 December 2026 under [D-1114](../decisions.md#how-the-coding-runs)). OneDrive leaves it optional, because nobody has verified whether Microsoft needs it ([D-899](../decisions.md#phase-2-requirements-september-to-november-2026)). The secret travels without the spaces around it with every call that carries the client, and a new choice of storage empties it and its day. Only OneDrive has a day of expiry, since Google gives none, and the sign-up asks for no secret, since it takes the client from the join code.
 
 The story «Journey» runs the whole flow against a fake core, for the keyboard path, which also opens the dialog of the commitment from the checklist and saves it by keyboard alone. Five more journeys refuse as E4, E9, E11, E12 and E13 do, and `window/e2e/found-the-organisation.spec.ts` walks each one with axe on every card it reaches.
 
@@ -130,23 +134,25 @@ A coordinator replaces the client or its secret later, when the reminder comes o
 
 The coordinator is `useCurrentPerson` of `renderer/api/current-person.tsx`, which `get_signed_in_person` fills. A computer with no person makes the card say so and offer only «Volver», as the import screen does.
 
-The card has eleven states, each shown by a story of `ReplaceClient.stories.tsx`:
+The card has thirteen states, each shown by a story of `ReplaceClient.stories.tsx`:
 
 | State | What the coordinator sees |
 | --- | --- |
 | Start | The notice with the reminder's day, no storage and no kind of account chosen, and no secret field. |
 | Start without reminder | The notice keeps «Crea uno nuevo con la guía y pega lo que da la consola.». |
 | OneDrive | The Azure guide, the identifier, «Secreto nuevo del cliente», the day it expires and the line «El secreto nuevo vence el 2 oct 2030, en 24 meses.». |
-| Google Drive | The Google guide, the confirmation of the publishing and the identifier; no secret. |
+| Google Drive | The Google guide, the confirmation of the publishing, the identifier and «Secreto nuevo del cliente» with its hint. No day of expiry. |
+| Secret missing | A Google client whose empty secret is marked «Falta. Pega el secreto que da la consola.», with the focus on the field and nothing sent. |
 | Google Workspace | «¿Qué cliente crea la guía?» with «Interno» and «Externo»; the guide follows the choice (V4). |
-| Fact missing | The storage, the kind of account, the audience, the confirmation or the identifier marked as missing, with the focus on the first. Nothing is sent. |
+| Fact missing | The storage, the kind of account, the audience, the confirmation, the identifier or the Google secret marked as missing, with the focus on the first. Nothing is sent. |
 | Check found problems | What PACHA found wrong, the console page that fixes it and «No se guarda nada hasta que pase la comprobación.» (E11). Any edit drops the problems and asks for a new check. |
 | Replaced | «PACHA firmó el registro del nuevo cliente. El registro de fundación no cambia.», the new code with «Copiar el código» and both outcomes of V3.3. The form stays, locked, and only «Volver» remains. |
+| Replaced, Google Drive | As «Replaced», and the closing text says that nobody signs in again while the old secret stays active in the console. After the coordinator disables it, each person signs in again with the new code. |
 | Code not read | The record is signed and the code is not read; «Leer el código otra vez». No text says that nothing was recorded. |
 | Store does not answer | «No se puede llegar a OneDrive. No se guardó nada.» above the form, which stays editable. |
 | No person | «Falta saber quién eres», and «Volver». |
 
-The card sends `replace_storage_client` only after `get_client_check` found no problem for the same storage and client, and it locks the form while the check and the command run. The secret and its day are optional, as at the founding, and travel for OneDrive only.
+The card sends `replace_storage_client` only after `get_client_check` found no problem for the same storage and client, and it locks the form while the check and the command run. The secret is required on Google Drive and optional on OneDrive, as at the founding, and the day it expires travels for OneDrive only.
 
 The story `JourneyReplace` runs the replacement against a fake core, two more journeys run E11 and the code that is read late, and `window/e2e/replace-client.spec.ts` walks them with axe on every state it reaches and one keyboard-only path.
 
@@ -161,7 +167,7 @@ The story `JourneyReplace` runs the replacement against a fake core, two more jo
 | The card adds the field «ID del cliente», also when only the secret is new. | `replace_storage_client` needs the identifier beside a secret (P3), and the card does not read the client in force yet. |
 | The card adds the field «Vence el secreto nuevo», a date, beside «Secreto nuevo del cliente». | The client record carries the day the secret expires (UC-46 V3.2), and the frame's line restates a day that nobody gave. The line counts whole months from today; a day under a month says «en menos de un mes», and today or a past day gets the day alone. |
 | The notice names «la consola» until she picks her storage, then «Google Cloud Console» or «el portal de Azure», and opens with the expiry day only when her items hold the reminder. | The frame names the Azure portal and the day because it presumes both. Without the reminder, a day would be a guess. |
-| The closing text gives both outcomes of V3.3: a new secret for the same client needs no new sign-in, and a client with another identifier makes each person sign in again at the next start. | The card cannot tell whether the identifier changed. The frame says only «nadie vuelve a entrar». |
+| The closing text gives both outcomes of V3.3: a client that keeps its identifier, and one with another identifier, which makes each person sign in again at the next start. | The card cannot tell whether the identifier changed. The frame says only «nadie vuelve a entrar». |
 | The card lists the guide's pages, each opening in her browser, and the confirmation of the publishing for a Google client. | UC-46 V3.1 creates the client «as in step 1 of the main flow», and the frame draws no guide. A new choice of storage, account or audience clears the confirmation, which concerned another client. |
 | A check that finds problems shows them on the card, with the console page and «No se guarda nada hasta que pase la comprobación.». | The frame draws no state of E11, which V3.2 applies. |
 | The block after the replacement shows the join code's text beside «Copiar el código». | UC-46 V3.2 asks PACHA to show the code, and a copy that fails reads «selecciónalo y cópialo a mano», which needs the code on the card. |
@@ -170,6 +176,9 @@ The story `JourneyReplace` runs the replacement against a fake core, two more jo
 | A cloud store that does not answer shows the failure banner of E3 without the connection state, above the form. | The frame draws no state of B1, and the card calls only the six operations above. |
 | Without a person the card says so, as the import screen does, and offers only «Volver». | No frame draws the state. A computer has a person only once a founding or a sign-up has happened. |
 | The brand panel shows no list of stages. | The frame draws none, since the card is no step of the founding. |
+| On Google Drive, the card shows «Secreto nuevo del cliente», the hint «Si ya no tienes el secreto, abre el cliente en la consola y agrega uno nuevo.» under it, and no day. | The frame draws the field for OneDrive. Google's console shows a secret only when it creates it, and gives no day of expiry (the ruling of 27 December 2026 under [D-1114](../decisions.md#how-the-coding-runs)). |
+| An empty secret on Google Drive is marked «Falta. Pega el secreto que da la consola.», and nothing is sent. | No frame draws the state, and Google refuses a client without its secret. The mark follows the identifier's. |
+| On Google Drive the closing text says that nobody signs in again while the old secret stays active, and that each person signs in again with the new code after the coordinator disables it. | No record carries the new secret, so each other computer goes on with the old one, which Google accepts until the coordinator disables it. |
 
 ## Refinements depart from the Figma where it lacks a state or conflicts with a decision
 
@@ -198,6 +207,9 @@ The story `JourneyReplace` runs the replacement against a fake core, two more jo
 | The button underlines the step's label and sets it in «Marca/bosque texto», as the card's other links do; the six other rows keep the frame's look. | A control must differ from a row that only informs, and colour alone must not carry it ([D-1106](../decisions.md#rules-of-the-code)). |
 | The dialog's field shows six lines, with the line, the radius and the focus line of the form's field (frame 72:510). | A commitment takes more than one line, and the design system has no field of several lines. |
 | A saved step stays a button, and the dialog then says that a new text replaces the saved one. | The focus must return to a control that still exists, and the core keeps the latest text for the people who register afterwards (Q2 of the contract). |
+| The guide's card asks for «Secreto del cliente» under the identifier on Google Drive too. | No frame draws the guide's fields, and Google refuses a client without its secret (the ruling of 27 December 2026 under [D-1114](../decisions.md#how-the-coding-runs)). |
+| The hint «Si ya no tienes el secreto, abre el cliente en la consola y agrega uno nuevo.» sits under that field on Google Drive. | Google shows a secret only when it creates it, so a founder who closed the notice needs another way. No frame draws it. |
+| An empty secret on Google Drive is marked «Falta. Pega el secreto que da la consola.», and nothing is sent. | No frame draws the state. The mark follows the identifier's. |
 | The card of a founding whose summary failed takes the ready card's stage, with a «Leer el resumen otra vez» button. | No frame draws the state, which the planner's ruling of 25 November 2026 under [D-1114](../decisions.md#how-the-coding-runs) requires. |
 | «Cómo contactarte» carries the mark «opcional». | E10 and precondition P3 of `found_organisation` require only the organisation's name, the full name and the display name; frame 49:1782 marks no field. |
 | The place card shows only the warnings of the chosen kind of place; frame 179:15228 also shows the own drive's warnings as quiet text below a shared drive's advice. | `get_place_advice` answers for one kind of place, so the card shows each warning when she chooses the place it concerns: the own drive's warnings on «Mi unidad» ([D-779](../decisions.md#phase-2-requirements-september-to-november-2026)). |

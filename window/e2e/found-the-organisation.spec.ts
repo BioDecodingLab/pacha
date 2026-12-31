@@ -15,6 +15,10 @@ import { openStory, test, WCAG_TAGS, WIDTHS } from './storybook.ts';
 
 const STORY = 'screens-foundorganisation';
 
+// The client that the journeys paste: invented, and not in the form of a real secret.
+const CLIENT_ID = '1234-abcd.apps.googleusercontent.com';
+const CLIENT_SECRET = 'secreto-de-google-inventado';
+
 test.skip(
   process.env['PACHA_STORYBOOK_DIR'] === undefined,
   'PACHA_STORYBOOK_DIR names no built Storybook.',
@@ -41,6 +45,7 @@ const CASE_CARDS = [
   'start-network-drive',
   'network-login',
   'guide',
+  'guide-secret-missing',
   'details-missing',
   'unreachable',
   'folder-taken',
@@ -196,7 +201,10 @@ test('the keyboard alone founds the organisation, with no violation on any card'
   await page.keyboard.press('Space');
   await page.keyboard.press('Tab');
   await expect(page.getByRole('textbox', { name: 'ID del cliente' })).toBeFocused();
-  await page.keyboard.type('1234-abcd.apps.googleusercontent.com');
+  await page.keyboard.type(CLIENT_ID);
+  await page.keyboard.press('Tab');
+  await expect(page.getByLabel('Secreto del cliente')).toBeFocused();
+  await page.keyboard.type(CLIENT_SECRET);
   await tabTo(page, 'Comprobar el cliente');
   await page.keyboard.press('Enter');
 
@@ -319,16 +327,15 @@ test('the keyboard alone hears what is missing and lands on the first missing fi
   await expectNoViolation(page);
 });
 
-const CLIENT_ID = '1234-abcd.apps.googleusercontent.com';
-
 // Walks the Google guide with the pointer: she ticks the publishing, pastes the client's
-// identifier and asks for the check.
+// identifier and its secret, and asks for the check.
 async function passTheGuide(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Crear el cliente con la guía' }).click();
   await page
     .getByRole('checkbox', { name: 'Confirmo que publiqué el cliente en la consola.' })
     .click();
   await page.getByRole('textbox', { name: 'ID del cliente' }).fill(CLIENT_ID);
+  await page.getByLabel('Secreto del cliente').fill(CLIENT_SECRET);
   await page.getByRole('button', { name: 'Comprobar el cliente' }).click();
 }
 
@@ -370,6 +377,7 @@ test.describe('the journeys of the exceptions', () => {
     await expectNoViolation(page);
     await page.getByRole('button', { name: 'Volver a la guía' }).click();
     await expect(page.getByRole('textbox', { name: 'ID del cliente' })).toHaveValue(CLIENT_ID);
+    await expect(page.getByLabel('Secreto del cliente')).toHaveValue(CLIENT_SECRET);
     await expectNoViolation(page);
     await page.getByRole('button', { name: 'Comprobar el cliente' }).click();
 

@@ -14,6 +14,7 @@ import {
   type ClientGuideStep,
   needsAudience,
   publishedConfirmed,
+  requiresSecret,
   type StorageKind,
 } from './founding.ts';
 import { REPLACE_TEXTS } from './texts.ts';
@@ -32,6 +33,8 @@ export const ReplaceFact = {
   Publishing: 'publishing',
   /** The client's identifier, which the check and the command both need (P3). */
   ClientId: 'client-id',
+  /** The secret of a client that its storage refuses without it (D-1114). */
+  ClientSecret: 'client-secret',
 } as const;
 
 /** One fact that the coordinator owes. */
@@ -44,6 +47,7 @@ export interface ReplaceDraft {
   readonly audience?: ClientAudience | undefined;
   readonly publishConfirmed: boolean;
   readonly clientId: string;
+  readonly secret: string;
 }
 
 /** The choice that the guide and the check take: the storage, the account and the audience. */
@@ -83,7 +87,8 @@ export function guideChoiceOf(
  *
  * The audience counts only for a Google Workspace account, and the publishing only when the
  * guide holds the step that publishes a client. A guide that was not read has no such step to
- * show, so the caller reads it before it asks this question (UC-46 main.1, V4).
+ * show, so the caller reads it before it asks this question (UC-46 main.1, V4). The secret
+ * counts only for a storage that refuses a client without it.
  *
  * @param draft - What she gave.
  * @param steps - The pages of the guide for her choice, or undefined while it is not read.
@@ -113,6 +118,9 @@ export function missingFacts(
   }
   if (draft.clientId.trim() === '') {
     missing.push(ReplaceFact.ClientId);
+  }
+  if (draft.storage !== undefined && requiresSecret(draft.storage) && draft.secret.trim() === '') {
+    missing.push(ReplaceFact.ClientSecret);
   }
   return missing;
 }

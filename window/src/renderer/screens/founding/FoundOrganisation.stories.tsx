@@ -325,18 +325,25 @@ export const LoginInUse: Story = {
   },
 };
 
-/** The guide that creates the Google client, with its publishing confirmed (D-772). */
-export const Guide: Story = {
-  render: () => (
+// The guide of the Google client, with the client pasted as the given secret says.
+function GoogleGuide({
+  secret,
+  secretMissing,
+}: {
+  readonly secret: string;
+  readonly secretMissing: boolean;
+}): ReactNode {
+  return (
     <Screen stage={0}>
       <GuideCard
         storage="GoogleDrive"
         steps={GOOGLE_GUIDE}
         publishConfirmed
         clientId="1234-abcd.apps.googleusercontent.com"
-        secret=""
+        secret={secret}
         secretExpiry=""
         clientIdMissing={false}
+        secretMissing={secretMissing}
         publishMissing={false}
         busy={false}
         onPublishConfirmedChange={act}
@@ -347,7 +354,17 @@ export const Guide: Story = {
         onCheck={act}
       />
     </Screen>
-  ),
+  );
+}
+
+/** The guide that creates the Google client, with its publishing confirmed (D-772). */
+export const Guide: Story = {
+  render: () => <GoogleGuide secret="secreto-de-google-inventado" secretMissing={false} />,
+};
+
+/** She asked for the check without the secret, which Google requires (D-1114). */
+export const GuideSecretMissing: Story = {
+  render: () => <GoogleGuide secret="" secretMissing />,
 };
 
 /** The check found Drive's interface for programs switched off, with its console page (E11). */

@@ -204,6 +204,15 @@ def test_a_workspace_account_that_has_not_picked_yet_gets_the_longer_external_gu
     )
 
 
+def test_the_step_that_creates_a_google_client_opens_the_page_that_also_adds_a_secret() -> None:
+    steps = guide.client_guide_steps(GOOGLE, PERSONAL, None)
+
+    pages = {step.instruction: step.page for step in steps}
+    assert pages[GuideInstruction.GOOGLE_CREATE_DESKTOP_CLIENT] == (
+        "https://console.developers.google.com/auth/clients"
+    )
+
+
 def test_onedrive_follows_the_azure_portal_and_ends_with_the_secret_to_renew() -> None:
     steps = guide.client_guide_steps(ONE_DRIVE, PERSONAL, None)
 

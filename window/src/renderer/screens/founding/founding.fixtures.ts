@@ -96,7 +96,7 @@ export const GOOGLE_GUIDE: readonly ClientGuideStep[] = [
     'GoogleSwitchOnDriveInterface',
   ],
   ['https://console.cloud.google.com/apis/credentials/consent', 'GoogleSetUpExternalConsentScreen'],
-  ['https://console.cloud.google.com/apis/credentials/oauthclient', 'GoogleCreateDesktopClient'],
+  ['https://console.developers.google.com/auth/clients', 'GoogleCreateDesktopClient'],
   ['https://console.cloud.google.com/apis/credentials/consent', 'GooglePublishClient'],
 ].map(([page = '', instruction = '']) => ({ page, instruction, confirmed_by_founder: false }));
 

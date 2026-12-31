@@ -18,6 +18,7 @@ import {
   NUMBER_SPACE,
   publishedConfirmed,
   RequiredDetail,
+  secretParts,
   stageOf,
   type StorageFacts,
 } from './founding.ts';
@@ -123,6 +124,17 @@ describe('publishedConfirmed', () => {
     expect(publishedConfirmed([create, publish], true)).toBe(true);
     expect(publishedConfirmed([create], false)).toBe(true);
   });
+});
+
+describe('secretParts', () => {
+  // The cards empty the day when she changes her storage, so this test alone holds the rule that
+  // no other storage carries one (D-899).
+  it.each(['GoogleDrive', 'NetworkDrive'] as const)(
+    'gives %s no day of expiry, even when a day is at hand',
+    (storage) => {
+      expect(secretParts(storage, 'secreto', '2027-05-31').secret_expiry).toBeNull();
+    },
+  );
 });
 
 describe('groupDigits', () => {

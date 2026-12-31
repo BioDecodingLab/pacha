@@ -103,7 +103,9 @@ class ChecklistStep(StrEnum):
 _GOOGLE_PROJECT: Final = "https://console.cloud.google.com/projectcreate"
 _GOOGLE_DRIVE_API: Final = "https://console.cloud.google.com/apis/library/drive.googleapis.com"
 _GOOGLE_CONSENT: Final = "https://console.cloud.google.com/apis/credentials/consent"
-_GOOGLE_CLIENT: Final = "https://console.cloud.google.com/apis/credentials/oauthclient"
+# Google's help starts on the Clients page both to create a client and to add a secret to one,
+# which the founder needs when she lost hers (D-1114).
+_GOOGLE_CLIENT: Final = "https://console.developers.google.com/auth/clients"
 _AZURE_PORTAL: Final = "https://portal.azure.com/"
 _AZURE_APPLICATIONS: Final = (
     "https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade"

@@ -65,6 +65,22 @@ function inputOf(api: RecordingApi, path: OperationPath): unknown {
   return api.calls.find((call) => call.path === path)?.input;
 }
 
+// The secret and its day in each call that carries the client, oldest first. A call takes the
+// client itself, or an access or a founder that holds it.
+function clientsSent(api: RecordingApi): readonly (readonly unknown[])[] {
+  type Client = OperationInput<'/synchronisation/get_client_check'>['client'];
+  interface Holder {
+    readonly client?: Client | null;
+  }
+  return api.calls.flatMap((call) => {
+    const input = call.input as Holder & { readonly access?: Holder; readonly founder?: Holder };
+    const client = input.client ?? input.access?.client ?? input.founder?.client;
+    return client === undefined || client === null
+      ? []
+      : [[call.path, client.secret, client.secret_expiry]];
+  });
+}
+
 const heading = (name: string): HTMLElement => screen.getByRole('heading', { level: 1, name });
 
 // A test that walks the founding types and clicks through up to seven cards, about 1.5 s alone
@@ -73,6 +89,7 @@ const heading = (name: string): HTMLElement => screen.getByRole('heading', { lev
 const WALK = { timeout: 20_000 };
 
 const PUBLISHED = 'Confirmo que publiqué el cliente en la consola.';
+const SECRET = 'secreto-de-google-inventado';
 
 // Presses «Crear el cliente con la guía» and waits for the guide. The screen opens the guide only
 // after the core answers list_client_guide_steps, which can take longer than the click, so the
@@ -83,10 +100,11 @@ async function openTheGuide(user: UserEvent): Promise<void> {
 }
 
 // Fills the open Google guide as a founder who did every step: she ticks the publishing, pastes
-// the client's identifier and asks for the check.
+// the client's identifier and its secret, and asks for the check.
 async function fillTheGuide(user: UserEvent, clientId: string): Promise<void> {
   await user.click(await screen.findByRole('checkbox', { name: PUBLISHED }));
   await user.type(screen.getByRole('textbox', { name: 'ID del cliente' }), clientId);
+  await user.type(screen.getByLabelText('Secreto del cliente'), SECRET);
   await user.click(screen.getByRole('button', { name: 'Comprobar el cliente' }));
 }
 
@@ -219,7 +237,7 @@ describe('FoundOrganisation, main flow', WALK, () => {
       storage: 'GoogleDrive',
       client: {
         client_id: '1234-abcd.apps.example',
-        secret: null,
+        secret: SECRET,
         secret_expiry: null,
         audience: null,
         published_confirmed: true,
@@ -257,6 +275,32 @@ describe('FoundOrganisation, main flow', WALK, () => {
 
     await user.click(screen.getByRole('button', { name: 'Ir al inicio' }));
     expect(onDone).toHaveBeenCalledOnce();
+  });
+
+  it('sends the pasted secret without its spaces, and no day of expiry, in each call that carries the client (UC-46 main.1)', async () => {
+    const { api, user } = arrange();
+
+    await openTheGuide(user);
+    await user.click(screen.getByRole('checkbox', { name: PUBLISHED }));
+    await user.type(screen.getByRole('textbox', { name: 'ID del cliente' }), '1234-abcd');
+    await user.type(screen.getByLabelText('Secreto del cliente'), `  ${SECRET}  `);
+    await user.click(screen.getByRole('button', { name: 'Comprobar el cliente' }));
+    await user.click(await screen.findByRole('button', { name: 'Entrar con Google' }));
+    await user.click(await screen.findByRole('radio', { name: /Fauna/u }));
+    await user.click(screen.getByRole('button', { name: 'Usar este lugar' }));
+    await fillTheForm(user);
+    await user.click(screen.getByRole('button', { name: 'Fundar la organización' }));
+    await screen.findByRole('heading', { name: 'Tu organización está lista' });
+
+    const sent = [SECRET, null];
+    expect(clientsSent(api)).toEqual([
+      ['/synchronisation/get_client_check', ...sent],
+      ['/synchronisation/get_storage_account', ...sent],
+      ['/synchronisation/list_storage_places', ...sent],
+      ['/synchronisation/get_folder_check', ...sent],
+      ['/synchronisation/found_organisation', ...sent],
+      ['/synchronisation/get_founding_summary', ...sent],
+    ]);
   });
 
   it('tells the window that the organisation exists only once the core wrote it', async () => {
@@ -331,6 +375,7 @@ describe('FoundOrganisation, main flow', WALK, () => {
 
     await openTheGuide(user);
     await user.type(screen.getByRole('textbox', { name: 'ID del cliente' }), 'id');
+    await user.type(screen.getByLabelText('Secreto del cliente'), SECRET);
     await user.click(screen.getByRole('button', { name: 'Comprobar el cliente' }));
 
     const confirmation = screen.getByRole('checkbox', { name: PUBLISHED });
@@ -427,10 +472,85 @@ describe('FoundOrganisation, main flow', WALK, () => {
     const { api, user } = arrange();
 
     await openTheGuide(user);
+    await user.click(screen.getByRole('checkbox', { name: PUBLISHED }));
+    await user.type(screen.getByLabelText('Secreto del cliente'), SECRET);
     await user.click(screen.getByRole('button', { name: 'Comprobar el cliente' }));
 
-    expect(screen.getByRole('textbox', { name: 'ID del cliente' })).toBeInvalid();
+    expect(screen.getByRole('textbox', { name: 'ID del cliente' })).toHaveAttribute(
+      'aria-invalid',
+      'true',
+    );
     expect(paths(api)).not.toContain('/synchronisation/get_client_check');
+  });
+
+  it.each([
+    { pasted: 'nothing', secret: '' },
+    { pasted: 'spaces only', secret: '   ' },
+  ])(
+    'marks the secret of a Google client and checks nothing when she pasted $pasted (UC-46 main.1)',
+    async (row) => {
+      const { api, user } = arrange();
+      await openTheGuide(user);
+      await user.click(screen.getByRole('checkbox', { name: PUBLISHED }));
+      await user.type(screen.getByRole('textbox', { name: 'ID del cliente' }), 'id');
+      const secret = screen.getByLabelText('Secreto del cliente');
+      if (row.secret !== '') {
+        await user.type(secret, row.secret);
+      }
+
+      await user.click(screen.getByRole('button', { name: 'Comprobar el cliente' }));
+
+      expect(secret).toHaveAttribute('aria-invalid', 'true');
+      expect(secret).toHaveAccessibleDescription(
+        'Si ya no tienes el secreto, abre el cliente en la consola y agrega uno nuevo. Falta. Pega el secreto que da la consola.',
+      );
+      expect(paths(api)).not.toContain('/synchronisation/get_client_check');
+    },
+  );
+
+  it('checks a Microsoft client that has no secret, which nobody knows it needs (D-899)', async () => {
+    const { api, user } = arrange(oneDriveApi());
+    await user.click(screen.getByRole('radio', { name: 'OneDrive' }));
+    await openTheGuide(user);
+    await user.type(screen.getByRole('textbox', { name: 'ID del cliente' }), 'app-5e1d-azure');
+    expect(screen.queryByText(/abre el cliente en la consola/u)).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Comprobar el cliente' }));
+
+    expect(inputOf(api, '/synchronisation/get_client_check')).toMatchObject({
+      client: { secret: null, secret_expiry: null },
+    });
+  });
+
+  it('drops the mark of the secret when the founder picks another storage', async () => {
+    const { user } = arrange();
+    await openTheGuide(user);
+    await user.click(screen.getByRole('button', { name: 'Comprobar el cliente' }));
+    expect(screen.getByText('Falta. Pega el secreto que da la consola.')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Volver' }));
+
+    await user.click(screen.getByRole('radio', { name: 'OneDrive' }));
+    await openTheGuide(user);
+
+    expect(screen.queryByText('Falta. Pega el secreto que da la consola.')).toBeNull();
+  });
+
+  it('empties the secret and its day when the founder picks another storage', async () => {
+    const { user } = arrange();
+    await user.click(screen.getByRole('radio', { name: 'OneDrive' }));
+    await openTheGuide(user);
+    await user.type(screen.getByLabelText('Secreto del cliente'), 'secreto-de-azure');
+    await user.type(screen.getByLabelText('Vence el secreto'), '2027-05-31');
+    await user.click(screen.getByRole('button', { name: 'Volver' }));
+
+    await user.click(screen.getByRole('radio', { name: 'Google Drive' }));
+    await openTheGuide(user);
+    expect(screen.getByLabelText('Secreto del cliente')).toHaveValue('');
+    await user.click(screen.getByRole('button', { name: 'Volver' }));
+
+    await user.click(screen.getByRole('radio', { name: 'OneDrive' }));
+    await openTheGuide(user);
+    expect(screen.getByLabelText('Vence el secreto')).toHaveValue('');
   });
 
   it('opens each page of the guide in the browser, never inside the window', async () => {

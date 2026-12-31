@@ -6,6 +6,7 @@ import { CONSOLE_HOSTS, isConsolePage } from './console-pages.ts';
 describe('isConsolePage', () => {
   it('admits the pages of the founding guide on both consoles', () => {
     expect(isConsolePage('https://console.cloud.google.com/apis/credentials/consent')).toBe(true);
+    expect(isConsolePage('https://console.developers.google.com/auth/clients')).toBe(true);
     expect(
       isConsolePage(
         'https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade',
