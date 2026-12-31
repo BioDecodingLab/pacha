@@ -2,6 +2,9 @@
  * The rules of the import screen that need no React: what the screen asks the core, and what
  * still stops the coordinator from importing.
  *
+ * Before the first reading, the screen asks the core which station the folder's name stands for,
+ * and it asks the coordinator for the station when the name matches none (UC-14 main.1).
+ *
  * The screen reads the card twice or more before it copies anything: once with what she gave
  * at step 1, then again each time she changes the grouping interval, picks another visit or
  * corrects the clock, because the core alone counts the sequences and the period (UC-14 main.2,
@@ -10,7 +13,9 @@
  */
 
 import type { components } from '../../../shared/api/schema.ts';
+import type { SelectOption } from '../../components/SelectField.tsx';
 import { CallOutcome, type OperationPath, type OperationResult } from '../../api/local-api.ts';
+import { pageLocale } from '../../language.ts';
 import { isoDuration } from './format.ts';
 
 type Schemas = components['schemas'];
@@ -24,6 +29,11 @@ export interface ImportChoices {
   readonly folder: string;
   /** Whether the files are time-lapse photos, each a sequence of its own (UC-14 V4, D-680). */
   readonly timeLapse: boolean;
+  /**
+   * The station of the card's folder, which the core found or she picked, so a preview reads
+   * the visits at that station (UC-14 main.1, main.2). It is undefined until PACHA knows it.
+   */
+  readonly folderStation: string | undefined;
   /** The grouping interval in seconds, more than 0. */
   readonly intervalSeconds: number;
   /** The visit she chose in place of the one PACHA found, if any (UC-14 main.3). */
@@ -86,6 +96,7 @@ export function firstChoices(folder: string, timeLapse: boolean): ImportChoices 
   return {
     folder: folder.trim(),
     timeLapse,
+    folderStation: undefined,
     intervalSeconds: DEFAULT_INTERVAL_SECONDS,
     visit: undefined,
     outsideHere: false,
@@ -96,6 +107,37 @@ export function firstChoices(folder: string, timeLapse: boolean): ImportChoices 
     otherDeploymentLeftOut: false,
     arrivalAnswers: [],
   };
+}
+
+/**
+ * Gives the stations that a card folder may come from, one option per station.
+ *
+ * A station holds several deployments, so list_deployments may name it several times. The
+ * options follow the station's code, its numbers compared as numbers, so ST9 precedes ST10
+ * (UC-14 main.1, D-1114).
+ *
+ * @param deployments - Every deployment that no coordinator deleted.
+ * @returns The options, each with the station's code and, when its place gives one, its
+ *   location name.
+ */
+export function stationOptions(
+  deployments: readonly Schemas['DeploymentSummary'][],
+): readonly SelectOption<string>[] {
+  const places = new Map<string, Schemas['StationPlace']>();
+  for (const { station, place } of deployments) {
+    // The list gives a coordinator the place of every station (D-354), so the check for a
+    // missing place only satisfies the type and hides no station from her.
+    if (place !== null) {
+      places.set(station, place);
+    }
+  }
+  const byCode = new Intl.Collator(pageLocale('es'), { numeric: true });
+  return [...places]
+    .sort(([, one], [, other]) => byCode.compare(one.code, other.code))
+    .map(([station, place]) => ({
+      value: station,
+      label: place.location_name === null ? place.code : `${place.code} · ${place.location_name}`,
+    }));
 }
 
 /**
@@ -381,7 +423,7 @@ export function previewRequest(
 ): Schemas['CardImportRequest'] {
   return {
     card_folder: choices.folder,
-    folder_station: null,
+    folder_station: choices.folderStation ?? null,
     deployment: choices.visit?.deployment ?? null,
     time_lapse: choices.timeLapse,
     grouping_interval: choices.timeLapse ? null : isoDuration(choices.intervalSeconds),

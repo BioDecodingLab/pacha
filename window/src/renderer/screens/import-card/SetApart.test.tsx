@@ -17,7 +17,7 @@ import {
   anotherVisitPreview,
   ARRIVAL_QUESTION,
   COORDINATOR,
-  CopyingLocalApi,
+  HoldingLocalApi,
   DELETED_DEPLOYMENT,
   done,
   FOLDER,
@@ -616,11 +616,11 @@ function expectNoElsewhereCards(): void {
 // A copy that holds the answer of the first question about another computer's files until the
 // test lets it end, as a core under load answers late.
 class LateFirstElsewhere implements LocalApi {
-  readonly #copying: CopyingLocalApi;
+  readonly #copying: HoldingLocalApi;
   #first: Promise<unknown> | undefined;
   #release: (() => void) | undefined;
 
-  constructor(copying: CopyingLocalApi) {
+  constructor(copying: HoldingLocalApi) {
     this.#copying = copying;
   }
 
@@ -679,7 +679,7 @@ describe('the card imported meanwhile from another computer (E16)', () => {
   });
 
   it('asks for the card in hand at each change of the background work and with the result', async () => {
-    const copying = new CopyingLocalApi(mainFlowApi());
+    const copying = new HoldingLocalApi(mainFlowApi());
     const user = show(copying);
     await readTheCard(user);
     await user.click(importButton());
@@ -702,7 +702,7 @@ describe('the card imported meanwhile from another computer (E16)', () => {
 
   // An ordinary import meets no file of another computer, so it reads as main.4 describes.
   it('shows no band and no card while the answer is empty', async () => {
-    const copying = new CopyingLocalApi(mainFlowApi());
+    const copying = new HoldingLocalApi(mainFlowApi());
     const user = show(copying);
     await readTheCard(user);
     await user.click(importButton());
@@ -720,7 +720,7 @@ describe('the card imported meanwhile from another computer (E16)', () => {
   });
 
   it('shows the cards during the copy once the answer holds files, and again with the result', async () => {
-    const copying = new CopyingLocalApi(
+    const copying = new HoldingLocalApi(
       mainFlowApi().answer(ELSEWHERE_PATH, done(RECORDED_ELSEWHERE)),
     );
     const user = show(copying);
@@ -749,7 +749,7 @@ describe('the card imported meanwhile from another computer (E16)', () => {
 
   // When the other import is cancelled, its files leave the answer (V15), and the cards follow.
   it('follows a second answer that holds fewer files, then one that holds none', async () => {
-    const copying = new CopyingLocalApi(
+    const copying = new HoldingLocalApi(
       mainFlowApi().answer(ELSEWHERE_PATH, done(RECORDED_ELSEWHERE)),
     );
     const user = show(copying);
@@ -779,7 +779,7 @@ describe('the card imported meanwhile from another computer (E16)', () => {
 
   // A failed question says nothing new about the other import.
   it('keeps the last answer when a later question fails', async () => {
-    const copying = new CopyingLocalApi(
+    const copying = new HoldingLocalApi(
       mainFlowApi().answer(ELSEWHERE_PATH, done(RECORDED_ELSEWHERE)),
     );
     const user = show(copying);
@@ -798,7 +798,7 @@ describe('the card imported meanwhile from another computer (E16)', () => {
 
   it('lets a late answer give way to the newer one', async () => {
     const api = new LateFirstElsewhere(
-      new CopyingLocalApi(mainFlowApi().answer(ELSEWHERE_PATH, done(RECORDED_ELSEWHERE))),
+      new HoldingLocalApi(mainFlowApi().answer(ELSEWHERE_PATH, done(RECORDED_ELSEWHERE))),
     );
     const user = show(api);
     await readTheCard(user);
@@ -822,7 +822,7 @@ describe('the card imported meanwhile from another computer (E16)', () => {
   });
 
   it('starts the copy of another card without the files of the card before', async () => {
-    const copying = new CopyingLocalApi(
+    const copying = new HoldingLocalApi(
       mainFlowApi().answer(ELSEWHERE_PATH, done(RECORDED_ELSEWHERE)),
     );
     const user = show(copying);

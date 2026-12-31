@@ -25,6 +25,55 @@ export const COORDINATOR = personId('0b7f2a54-3c1e-4d8a-9f6b-2e5d8c1a7b90');
 /** The folder of the invented card. */
 export const FOLDER = 'E:\\DCIM\\ST03_R4';
 
+/** The folder of a camera's first card, whose name matches no station. */
+export const UNMATCHED_FOLDER = 'E:\\DCIM\\CAM22_R1';
+
+/** The station that the folder of the invented card names. */
+export const ST03_STATION = '1f0c2b3a-4d5e-4f60-8a9b-0c1d2e3f4a5b';
+/** Another station of the organisation, whose code sorts before ST10. */
+export const ST9_STATION = '2a1d3c4b-5e6f-4071-9bac-1d2e3f4a5b6c';
+/** A third station of the organisation. */
+export const ST10_STATION = '3b2e4d5c-6f70-4182-acbd-2e3f4a5b6c7d';
+
+// One row of list_deployments at a station; the screen reads the station and its place alone.
+function deploymentAt(
+  deployment: string,
+  station: string,
+  code: string,
+  locationName: string | null,
+): Schemas['DeploymentSummary'] {
+  return {
+    deployment,
+    code: null,
+    camera: null,
+    station,
+    place: {
+      code,
+      location_name: locationName,
+      habitat: null,
+      height: null,
+      height_band: null,
+      exact_coordinates: null,
+      generalised_position: null,
+    },
+    start: '2025-03-03T09:00:00-05:00',
+    end: null,
+    state: 'Active',
+    trap_nights: null,
+  };
+}
+
+/**
+ * The deployments of three stations, out of their code's order. ST9 holds two deployments, and
+ * ST03 names no location.
+ */
+export const STATION_DEPLOYMENTS: readonly Schemas['DeploymentSummary'][] = [
+  deploymentAt('d0000000-0000-4000-8000-000000000001', ST10_STATION, 'ST10', 'Quebrada honda'),
+  deploymentAt('d0000000-0000-4000-8000-000000000002', ST9_STATION, 'ST9', 'Sendero del mirador'),
+  deploymentAt('d0000000-0000-4000-8000-000000000003', ST9_STATION, 'ST9', 'Sendero del mirador'),
+  deploymentAt('d0000000-0000-4000-8000-000000000004', ST03_STATION, 'ST03', null),
+];
+
 /** The retrieval that ended the invented deployment on 31 oct 2025, the card's last photo. */
 export const RETRIEVAL: Schemas['CardVisit'] = {
   visit: '6a1c3f0e-2b4d-4e8f-8a7b-1c9d0e2f3a4b',
@@ -379,6 +428,9 @@ export function mainFlowApi(
   clock: Schemas['ClockCheck'] = STEADY_CLOCK,
 ): FakeLocalApi {
   return new FakeLocalApi()
+    .answer('/media/get_folder_station', done({ station: ST03_STATION, folder_name: 'ST03' }))
+    .answer('/field_register/list_deployments', done(STATION_DEPLOYMENTS))
+    .answer('/media/save_folder_mapping', done(undefined))
     .answer('/media/get_card_import_preview', done(preview))
     .answer('/media/get_clock_check', done(clock))
     .answer('/media/list_files_outside_period', done(OUTSIDE_FILES))
@@ -397,30 +449,47 @@ export function mainFlowApi(
 }
 
 /**
- * A core whose import keeps copying until the test lets it end, as a long copy does.
+ * Gives a fake core for a card folder whose name matches no station, so the screen asks for its
+ * station (UC-14 main.1).
  *
- * The fake answers every other operation at once, so a story shows the copy under way.
+ * @returns The fake, which answers the folder's station with none and then the main flow.
  */
-export class CopyingLocalApi implements LocalApi {
+export function mappingApi(): FakeLocalApi {
+  return mainFlowApi().answer(
+    '/media/get_folder_station',
+    done({ station: null, folder_name: 'CAM22' }),
+  );
+}
+
+/**
+ * A core that holds one operation's answer until the test lets it end, as a long copy does.
+ *
+ * The fake answers every other operation at once, so a story shows the copy under way, or the
+ * save of the folder's station.
+ */
+export class HoldingLocalApi implements LocalApi {
   readonly #fake: FakeLocalApi;
   readonly #held: (() => void)[] = [];
+  readonly #heldPath: OperationPath;
 
   /**
    * Wraps a fake core.
    *
    * @param fake - The fake that answers every operation.
+   * @param heldPath - The operation whose answer waits for release.
    */
-  constructor(fake: FakeLocalApi) {
+  constructor(fake: FakeLocalApi, heldPath: OperationPath = '/media/import_card') {
     this.#fake = fake;
+    this.#heldPath = heldPath;
   }
 
-  /** The fake behind the held import. */
+  /** The fake behind the held operation. */
   get fake(): FakeLocalApi {
     return this.#fake;
   }
 
   /**
-   * Calls the fake, holding import_card's answer until release.
+   * Calls the fake, holding the answer of the held operation until release.
    *
    * @param path - The operation's address.
    * @param input - The operation's input.
@@ -428,7 +497,7 @@ export class CopyingLocalApi implements LocalApi {
    */
   call<P extends OperationPath>(path: P, input: OperationInput<P>): Promise<OperationResult<P>> {
     const answer = this.#fake.call(path, input);
-    if (path !== '/media/import_card') {
+    if (path !== this.#heldPath) {
       return answer;
     }
     return new Promise((resolve) => {
@@ -448,7 +517,7 @@ export class CopyingLocalApi implements LocalApi {
     return this.#fake.onListChanged(listener);
   }
 
-  /** Lets every held import end. */
+  /** Lets every held call end. */
   release(): void {
     for (const resolve of this.#held.splice(0)) {
       resolve();

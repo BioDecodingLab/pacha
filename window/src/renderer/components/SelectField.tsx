@@ -38,6 +38,8 @@ export interface SelectFieldProps<Value extends string> {
   readonly optional?: boolean | undefined;
   /** A few words after the label that say what the field takes, as «se fija en la campaña» does. */
   readonly hint?: string | undefined;
+  /** An icon before the value, such as a map pin, which is decorative: the label names the field. */
+  readonly icon?: ReactNode;
   /** The outcome of the screen's check of the choice, if it ran. */
   readonly check?: FieldCheck | undefined;
   /** Whether the label stays out of sight and reaches only assistive tools. */
@@ -63,6 +65,7 @@ export function SelectField<Value extends string>({
   placeholder,
   optional = false,
   hint,
+  icon,
   check,
   labelHidden = false,
   disabled = false,
@@ -105,6 +108,11 @@ export function SelectField<Value extends string>({
           aria-invalid={check?.kind === 'error' || undefined}
           aria-describedby={descriptions.length === 0 ? undefined : descriptions.join(' ')}
         >
+          {icon === undefined ? null : (
+            <span className="field__icon" aria-hidden="true">
+              {icon}
+            </span>
+          )}
           <span className="field__value">
             <Select.Value placeholder={placeholder} />
           </span>
