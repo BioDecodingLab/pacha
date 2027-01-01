@@ -11,9 +11,6 @@ import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 import { type BrowserContext, expect, type Page, type Route, test as base } from '@playwright/test';
 
-/** WCAG 2.2 at level AA, and every level below it (D-1106). */
-export const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa'];
-
 /** The wide, medium and narrow windows of the layouts, as the Figma draws them. */
 export const WIDTHS = [1440, 1024, 640] as const;
 

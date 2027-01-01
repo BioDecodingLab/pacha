@@ -7,10 +7,10 @@
  * list to a confirmed change without a core.
  */
 
-import AxeBuilder from '@axe-core/playwright';
 import { expect, type Locator, type Page } from '@playwright/test';
 
-import { openStory, test, WCAG_TAGS, WIDTHS } from './storybook.ts';
+import { scanAccessibility } from './axe-scan.ts';
+import { openStory, test, WIDTHS } from './storybook.ts';
 
 const STORY = 'screens-surveys--';
 
@@ -140,7 +140,7 @@ for (const state of STATES) {
     await openStory(page, origin, storyIds, `${STORY}${state}`);
     await settled(page, state);
 
-    const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+    const results = await scanAccessibility(page);
 
     expect(results.violations).toEqual([]);
   });
@@ -156,7 +156,7 @@ for (const state of ['list', 'survey', 'add-by-dates'] as const) {
     await openStory(page, origin, storyIds, `${STORY}${state}`, 'oscuro');
     await settled(page, state);
 
-    const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+    const results = await scanAccessibility(page);
 
     expect(results.violations).toEqual([]);
   });
@@ -234,10 +234,7 @@ test('a coordinator adds deployments to a survey with the keyboard alone (UC-35 
   await expect(
     dialog.getByText('Monitoreo 2025 pasa de 2 055 a 2 247 noches-cámara.'),
   ).toBeVisible();
-  expect(await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()).toHaveProperty(
-    'violations',
-    [],
-  );
+  expect(await scanAccessibility(page)).toHaveProperty('violations', []);
   await expect(anyway).toBeFocused();
   await page.keyboard.press('Enter');
 
@@ -261,7 +258,7 @@ test('a coordinator creates a survey with a member’s account by the keyboard a
   await settled(page, 'list');
   await startAtTheTop(page);
   const axe = async (): Promise<void> => {
-    const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+    const results = await scanAccessibility(page);
     expect(results.violations).toEqual([]);
   };
   await axe();

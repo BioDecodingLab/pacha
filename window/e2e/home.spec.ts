@@ -4,10 +4,10 @@
  * (D-1106, D-1117).
  */
 
-import AxeBuilder from '@axe-core/playwright';
 import { expect, type Locator, type Page } from '@playwright/test';
 
-import { focusPage, openStory, test, WCAG_TAGS, WIDTHS } from './storybook.ts';
+import { scanAccessibility } from './axe-scan.ts';
+import { focusPage, openStory, test, WIDTHS } from './storybook.ts';
 
 const STORY = 'screens-home--';
 
@@ -80,7 +80,7 @@ for (const state of Object.keys(STATES) as State[]) {
   test(`the state «${state}» has no WCAG 2.2 AA violation`, async ({ page, origin, storyIds }) => {
     await open(page, origin, storyIds, state, 1440);
 
-    const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+    const results = await scanAccessibility(page);
 
     expect(results.violations).toEqual([]);
   });
@@ -94,7 +94,7 @@ for (const state of DARK) {
   }) => {
     await open(page, origin, storyIds, state, 1440, 'oscuro');
 
-    const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+    const results = await scanAccessibility(page);
 
     expect(results.violations).toEqual([]);
   });

@@ -6,10 +6,10 @@
  * frame (D-1117).
  */
 
-import AxeBuilder from '@axe-core/playwright';
 import { expect, type Locator, type Page } from '@playwright/test';
 
-import { MODES, openStory, test, WCAG_TAGS, WIDTHS } from './storybook.ts';
+import { scanAccessibility } from './axe-scan.ts';
+import { MODES, openStory, test, WIDTHS } from './storybook.ts';
 
 const TOP_BAR = 'screens-synchronisation--top-bar';
 const MAIN_FLOW = 'screens-synchronisation--synchronised';
@@ -121,7 +121,7 @@ async function startAtTheTop(page: Page): Promise<void> {
 }
 
 async function noViolations(page: Page): Promise<void> {
-  expect((await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()).violations).toEqual([]);
+  expect((await scanAccessibility(page)).violations).toEqual([]);
 }
 
 for (const mode of MODES) {

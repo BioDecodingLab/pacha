@@ -9,13 +9,10 @@
 import { existsSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 
-import AxeBuilder from '@axe-core/playwright';
 import { type ElectronApplication, expect, type Page } from '@playwright/test';
 
 import { BridgeChannel } from '../src/shared/bridge.ts';
-
-// WCAG 2.2 at level AA, and every level below it (D-1106).
-const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa'];
+import { scanAccessibility } from './axe-scan.ts';
 
 function onPath(program: string): boolean {
   const suffixes = process.platform === 'win32' ? ['', '.exe'] : [''];
@@ -92,8 +89,6 @@ export async function relayToCore(
 }
 
 export async function expectNoViolation(page: Page): Promise<void> {
-  // Electron opens no extra page for axe's last step, so axe runs in its legacy mode, inside the
-  // window's page itself, as smoke.spec.ts does.
-  const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).setLegacyMode(true).analyze();
+  const results = await scanAccessibility(page);
   expect(results.violations).toEqual([]);
 }

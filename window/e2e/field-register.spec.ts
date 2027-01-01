@@ -4,10 +4,10 @@
  * baselines at 1440, 1024 and 640 px wide (UC-13, D-402, D-403, D-1119).
  */
 
-import AxeBuilder from '@axe-core/playwright';
 import { expect, type Locator, type Page } from '@playwright/test';
 
-import { openStory, test, WCAG_TAGS, WIDTHS } from './storybook.ts';
+import { scanAccessibility } from './axe-scan.ts';
+import { openStory, test, WIDTHS } from './storybook.ts';
 
 const STORY = 'screens-field-register--';
 
@@ -98,7 +98,7 @@ for (const state of STATES.keys()) {
       await page.setViewportSize({ width: 1440, height: 900 });
       await open({ page, origin, storyIds }, state, mode);
 
-      const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+      const results = await scanAccessibility(page);
 
       expect(results.violations).toEqual([]);
     });

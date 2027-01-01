@@ -8,10 +8,10 @@
  * `smoke.spec.ts` checks the three layouts in the real window.
  */
 
-import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page } from '@playwright/test';
 
-import { MODES, openStory, test, WCAG_TAGS, WIDTHS } from './storybook.ts';
+import { scanAccessibility } from './axe-scan.ts';
+import { MODES, openStory, test, WIDTHS } from './storybook.ts';
 
 const FRAME = 'shell-applicationframe--coordinator';
 const ANNOTATOR = 'shell-applicationframe--annotator';
@@ -52,7 +52,7 @@ for (const mode of MODES) {
       await page.setViewportSize({ width, height: 900 });
       await openStory(page, origin, storyIds, FRAME, mode);
 
-      const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+      const results = await scanAccessibility(page);
 
       expect(results.violations).toEqual([]);
     });
@@ -104,7 +104,7 @@ test('the keyboard alone opens another screen from the full sidebar', async ({
   const crumbs = page.getByRole('navigation', { name: 'Migas de pan' });
   await expect(crumbs.getByRole('listitem')).toHaveText(['Coordinar', 'Personas']);
   await expect(page).toHaveTitle('Personas · PACHA');
-  expect((await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()).violations).toEqual([]);
+  expect((await scanAccessibility(page)).violations).toEqual([]);
 });
 
 test('the keyboard alone opens a screen from the icon rail, whose tooltip names the entry', async ({
@@ -142,7 +142,7 @@ test('the keyboard alone opens the narrow menu, picks a screen and returns to th
   await page.keyboard.press('Enter');
   const menu = page.getByRole('dialog', { name: 'Menú' });
   await expect(menu.getByRole('button', { name: 'Inicio' })).toBeFocused();
-  expect((await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()).violations).toEqual([]);
+  expect((await scanAccessibility(page)).violations).toEqual([]);
   await page.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
   await expect(opener).toBeFocused();
@@ -203,7 +203,7 @@ test('the keyboard walks an annotator’s sidebar, which holds «Mi trabajo» al
   await page.keyboard.press('Enter');
 
   await expect(page).toHaveTitle('Conversaciones · PACHA');
-  expect((await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()).violations).toEqual([]);
+  expect((await scanAccessibility(page)).violations).toEqual([]);
 });
 
 test.describe('visual baselines', () => {
