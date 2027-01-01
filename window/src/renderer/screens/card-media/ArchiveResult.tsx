@@ -5,7 +5,7 @@
  * the figures, as frame 886:115741 draws it (D-1117).
  */
 
-import { type ReactNode, useEffect, useRef } from 'react';
+import { type ReactNode, useLayoutEffect, useRef } from 'react';
 
 import type { components } from '../../../shared/api/schema.ts';
 import { Badge, BadgeTone } from '../../components/Badge.tsx';
@@ -213,8 +213,10 @@ function CancelledArchive({
   const { discarded_card: discarded, removed_files: removed } = result;
   const heading = useRef<HTMLHeadingElement>(null);
   // The button that cancelled the import is gone, so the focus moves to the heading that says how
-  // it ended (WCAG 2.2, 2.4.3 and 4.1.3, D-1106).
-  useEffect(() => {
+  // it ended (WCAG 2.2, 2.4.3 and 4.1.3, D-1106). It moves in the commit that draws the heading:
+  // an effect that runs later leaves a moment in which the heading shows and nothing holds the
+  // focus.
+  useLayoutEffect(() => {
     heading.current?.focus();
   }, []);
   return (

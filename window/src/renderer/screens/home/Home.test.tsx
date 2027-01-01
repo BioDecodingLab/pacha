@@ -11,7 +11,7 @@ import { LocalApiProvider } from '../../api/LocalApiContext.tsx';
 import type { FakeLocalApi } from '../../api/fake-local-api.ts';
 import { CallOutcome, type LocalApi } from '../../api/local-api.ts';
 import { SignInProvider } from '../../api/sign-in.tsx';
-import { done } from '../../api/sign-in-fixtures.ts';
+import { done, SIGNED_IN_PATH } from '../../api/sign-in-fixtures.ts';
 import type { components } from '../../../shared/api/schema.ts';
 import { ShellList } from '../../../shared/api/shell-lists.ts';
 import {
@@ -845,6 +845,27 @@ describe('a person with nothing or no role', () => {
     ).toBeVisible();
     expect(screen.getByText('Grupo Bosque Nublado')).toBeVisible();
     expect(api.calls.map((call) => call.path)).toEqual(['/synchronisation/get_signed_in_person']);
+  });
+
+  it('offers the work of a role that arrives while the home is open (V5; UC-36 Update)', async () => {
+    const api = homeCore(
+      WAITING,
+      pendingWork([{ role: 'annotator', next_thing: null, items: [] }]),
+    ).answer('/annotation/get_what_to_start', {
+      outcome: CallOutcome.Done,
+      answer: { batches_on_offer: 3, recommended: null },
+    });
+    await openHome(api, /^Buenos días, Darío$/u);
+
+    api.answer(SIGNED_IN_PATH, done({ ...WAITING, roles: ['annotator'] }));
+    act(() => {
+      api.announce(ShellList.BackgroundTasks);
+    });
+
+    expect(await screen.findAllByRole('button', { name: 'Tomar un lote' })).not.toHaveLength(0);
+    expect(
+      screen.queryByRole('heading', { name: 'Eres un miembro que espera un rol' }),
+    ).not.toBeInTheDocument();
   });
 });
 

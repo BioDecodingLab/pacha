@@ -15,6 +15,7 @@ import {
   openedCore,
   SIGNED_IN_PATH,
 } from './api/sign-in-fixtures.ts';
+import { ShellList } from '../shared/api/shell-lists.ts';
 import { MAIN_TASKS } from './screens/background-work/fixtures.ts';
 
 // The preload script hands the real window its bridge; here a double stands in for a core that
@@ -197,6 +198,24 @@ describe('App, the four states of the reading of the person', () => {
     expect(navigation.getByRole('list', { name: 'Mi trabajo' })).toBeVisible();
     expect(navigation.getByText('Mario Cevallos')).toBeVisible();
     expect(navigation.getByText('Anotadora')).toBeVisible();
+  });
+
+  it('drops from the menu the work of a role that a coordinator takes away (UC-36 Update)', async () => {
+    vi.stubGlobal('innerWidth', 1600);
+    const api = openedCore().answer(SIGNED_IN_PATH, done(MARIO));
+    render(<App api={api} onHeavyWorkChange={vi.fn()} />);
+    await settle();
+    const navigation = within(screen.getByRole('navigation', { name: 'Navegación principal' }));
+    expect(navigation.getByRole('button', { name: 'Anotar' })).toBeVisible();
+
+    api.answer(SIGNED_IN_PATH, done({ ...MARIO, roles: [] }));
+    act(() => {
+      api.announce(ShellList.BackgroundTasks);
+    });
+    await settle();
+
+    expect(navigation.queryByRole('button', { name: 'Anotar' })).not.toBeInTheDocument();
+    expect(navigation.getByText('Espera un rol')).toBeVisible();
   });
 
   it('shows «Inicio» alone and no card while the window does not know the person', async () => {

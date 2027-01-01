@@ -1,5 +1,5 @@
 /**
- * Tells every screen who uses PACHA on this computer, by asking the core once at the start.
+ * Tells every screen who uses PACHA on this computer, by asking the core.
  *
  * No operation of the catalog names the person who acts before the window knows her, so the
  * query `get_signed_in_person` takes no person (UC-50 V3.1). The window asks it when PACHA
@@ -8,6 +8,11 @@
  * result, her organisation, her name, her roles and this computer's key, through
  * `useSignedInPerson`. The core may still be starting when the window asks, so the provider asks
  * again by itself until the core answers (S9 of D-1061).
+ *
+ * A coordinator can give or take away a role while PACHA is open (UC-36 Update). The change
+ * reaches this computer in a synchronisation, which is a task of the background work and ends
+ * after the modules applied the records that arrived. While the window knows its person, it
+ * therefore reads that person again at each change of that list (D-1059; D-1114).
  */
 
 import {
@@ -17,10 +22,12 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 
 import type { components } from '../../shared/api/schema.ts';
+import { ShellList } from '../../shared/api/shell-lists.ts';
 import { CurrentPersonProvider, type PersonId, personId } from './current-person.tsx';
 import { CallOutcome, type LocalApi, type OperationResult } from './local-api.ts';
 
@@ -100,6 +107,28 @@ export function readSignedIn(result: OperationResult<typeof SIGNED_IN_PATH>): Si
   };
 }
 
+// Each field of the person has its comparison here, so the compiler asks for the comparison of a
+// field that a later change adds. A field without one would keep its old value on the screens
+// until the next start (D-1114).
+const IS_SAME_FIELD: Readonly<
+  Record<keyof SignedInPerson, (known: SignedInPerson, read: SignedInPerson) => boolean>
+> = {
+  person: (known, read) => known.person === read.person,
+  organisation: (known, read) => known.organisation === read.organisation,
+  organisationName: (known, read) => known.organisationName === read.organisationName,
+  displayName: (known, read) => known.displayName === read.displayName,
+  // The core builds the roles from a set, so two answers that list the same roles in another
+  // order name the same person.
+  roles: (known, read) =>
+    known.roles.length === read.roles.length &&
+    known.roles.every((role) => read.roles.includes(role)),
+  thisComputer: (known, read) => known.thisComputer === read.thisComputer,
+};
+
+function isSamePerson(known: SignedInPerson, read: SignedInPerson): boolean {
+  return Object.values(IS_SAME_FIELD).every((isSame) => isSame(known, read));
+}
+
 /**
  * Decides what the window knows once a reading ends.
  *
@@ -107,12 +136,21 @@ export function readSignedIn(result: OperationResult<typeof SIGNED_IN_PATH>): Si
  * as a lapsed storage sign-in changes neither (D-933). A core that does not answer therefore
  * never makes the person a stranger, and a failed reading keeps the person already known.
  *
+ * A reading that gives the person already known keeps the known object, so no screen draws again
+ * (D-1114).
+ *
  * @param current - What the window knew before the reading.
  * @param read - What the reading gave.
- * @returns The reading, or the known person when the reading failed.
+ * @returns The reading, or what the window knew when the reading failed or gave the same person.
  */
 export function stateAfterRead(current: SignInState, read: SignInState): SignInState {
-  return current.kind === SignInKind.Known && read.kind === SignInKind.Unavailable ? current : read;
+  if (current.kind !== SignInKind.Known) {
+    return read;
+  }
+  const unchanged =
+    read.kind === SignInKind.Unavailable ||
+    (read.kind === SignInKind.Known && isSamePerson(current.person, read.person));
+  return unchanged ? current : read;
 }
 
 interface SignIn {
@@ -129,21 +167,51 @@ function useSignIn(api: LocalApi): SignIn {
   // Each answer that arrives raises the count, so the wait before a retry starts when an answer
   // fails and never while a call is still running.
   const [answers, setAnswers] = useState(0);
+  // Whether a reading is under way, and whether the background work changed during it.
+  const reading = useRef(false);
+  const changedMeanwhile = useRef(false);
 
   useEffect(() => {
     // An answer that arrives after a newer reading started, or after the window closed, is
     // dropped, so a slow answer never replaces a fresher one.
     let current = true;
+    reading.current = true;
     void api.call(SIGNED_IN_PATH, {}).then((result) => {
       if (current) {
+        reading.current = false;
         setState((before) => stateAfterRead(before, readSignedIn(result)));
         setAnswers((count) => count + 1);
+        if (changedMeanwhile.current) {
+          changedMeanwhile.current = false;
+          setRevision((count) => count + 1);
+        }
       }
     });
     return () => {
       current = false;
     };
   }, [api, revision]);
+
+  // The provider stands outside the one that `useListChanges` needs, so it listens to the client
+  // itself. A run that reports unit by unit announces faster than a reading returns, and a new
+  // reading for each change would drop every answer before it arrived. One reading therefore runs
+  // at a time, and the changes heard during it ask for one more (D-1059).
+  const known = state.kind === SignInKind.Known;
+  useEffect(() => {
+    if (!known) {
+      return undefined;
+    }
+    return api.onListChanged((list) => {
+      if (list !== ShellList.BackgroundTasks) {
+        return;
+      }
+      if (reading.current) {
+        changedMeanwhile.current = true;
+      } else {
+        setRevision((count) => count + 1);
+      }
+    });
+  }, [api, known]);
 
   // The window opens while the core starts, and nothing tells the window when the core is up,
   // so a core that did not answer is asked again after a short wait (S9 of D-1061). The wait

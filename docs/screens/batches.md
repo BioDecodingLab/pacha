@@ -176,6 +176,15 @@ screen then reads the counts from `list_left_out_groups`, as it does for a size
 out of range. The counts do not depend on the size, so the screen asks for them
 with the smallest size, 1.
 
+In a review request the field is a filter
+([UC-06](../use-cases/UC-06.md) V5), so a request without one means every field.
+The screen therefore asks for the counts of such a level once, with the chosen
+fields or with none. A request with a field that the coordinator did not choose
+would count a doubt of another field under «Fuera por tus filtros», although no
+filter is set. An annotation request must name a field, and every
+field that it may ask gives the same counts, so the screen tries the
+organisation's fields until the core takes one.
+
 A reservation lapses when 10 minutes pass with no mark, for example while the
 computer sleeps ([D-904](../decisions.md#phase-2-requirements-september-to-november-2026)).
 The screen then creates no batch, takes a new reservation and proposes again. The

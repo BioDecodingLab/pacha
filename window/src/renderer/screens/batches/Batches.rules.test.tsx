@@ -42,6 +42,8 @@ import { REVIEW_PROPOSAL } from './follow-fixtures.ts';
 import { hourOf } from './locks.ts';
 import { NO_FILTERS, type PartitionDraft } from './partition-view.ts';
 import { type LockTiming, LOCK_TIMING } from './use-partition.ts';
+import { REVIEW } from './review-texts.ts';
+import { ENTERING, LEFT_OUT_LABELS } from './texts.ts';
 
 type Schemas = components['schemas'];
 
@@ -622,6 +624,39 @@ describe('a request with no proposal (UC-06 E1, E4)', () => {
     await waitFor(() => {
       expect(requests(api).at(-1)?.filters).toBeNull();
     });
+  });
+
+  // In a review request the field is a filter, so a request without one means every field, and a
+  // doubt that waits for a second expert must not read as left out by a filter (UC-06 E1).
+  it.each([
+    ['no field', [], [[]]],
+    ['the chosen field', [SPECIES], [[SPECIES]]],
+  ])('asks the counts of a shut level once, with %s', async (_case, fields, sent) => {
+    const api = new Scripted((path, input) => {
+      if (path === '/annotation/list_askable_fields') {
+        return refused(409);
+      }
+      if (path !== '/annotation/list_left_out_groups') {
+        return undefined;
+      }
+      const { request } = input as { request: Schemas['PartitionRequest'] };
+      const reason = request.fields.length === 0 ? 'OnCoordinatorsList' : 'FiltersLeaveOut';
+      return done([{ reason, count: 1 }]);
+    });
+
+    await partition(api, { kind: 'Review', fields });
+
+    const panel = within(await screen.findByRole('region', { name: ENTERING.title }));
+    const countOf = (label: string) => panel.getByText(label).nextSibling;
+    const [onList, filtered] = fields.length === 0 ? [1, 0] : [0, 1];
+    expect(countOf(REVIEW.onList)).toHaveTextContent(`− ${String(onList)}`);
+    expect(countOf(LEFT_OUT_LABELS.FiltersLeaveOut)).toHaveTextContent(`− ${String(filtered)}`);
+    expect(
+      inputsOf<{ request: Schemas['PartitionRequest'] }>(
+        api,
+        '/annotation/list_left_out_groups',
+      ).map((input) => input.request.fields),
+    ).toEqual(sent);
   });
 
   it('shows the card with no filter to take off when the level offers no field', async () => {

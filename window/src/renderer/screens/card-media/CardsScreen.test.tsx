@@ -151,7 +151,8 @@ async function openTab(user: User, name: string): Promise<void> {
 async function openCard(user: User): Promise<void> {
   await openTab(user, 'Importaciones hechas');
   await user.click(await screen.findByRole('button', { name: /^Ver medios/ }));
-  await screen.findByRole('button', { name: 'Ver Foto 14:12:18' });
+  // While the photo opens, the tile's name also holds the words that it shows.
+  await screen.findByRole('button', { name: /^Ver Foto 14:12:18(?: Abriendo…)?$/u });
 }
 
 async function chooseTarget(user: User): Promise<HTMLElement> {
@@ -453,6 +454,7 @@ describe('what the card view shows', () => {
 
     // Four tiles, the detail's picture and its row of state.
     expect(await screen.findAllByText(words)).toHaveLength(6);
+    expect(screen.getByRole('button', { name: `Ver Foto 14:12:18 ${words}` })).toBeVisible();
     expect(inputsOf(api, '/media/get_medium')).toEqual([]);
   });
 
@@ -481,7 +483,8 @@ describe('what the card view shows', () => {
     });
     await act(() => Promise.resolve());
 
-    expect(screen.getAllByText('Abriendo…').length).toBeGreaterThan(0);
+    // The name of a tile holds the words that stand in place of its picture (WCAG 2.5.3).
+    expect(screen.getByRole('button', { name: 'Ver Foto 14:12:18 Abriendo…' })).toBeVisible();
     expect(screen.queryByText('PACHA no pudo abrir este archivo.')).toBeNull();
   });
 
@@ -1124,6 +1127,23 @@ describe('importing an archive', () => {
         name: 'Importación del archivo «Archivo de prueba» cancelada',
       }),
     );
+  });
+
+  // A focus that moves after the draw leaves a moment in which the heading shows and the body
+  // still holds the focus, so this looks at the first draw that holds the heading.
+  it('holds the focus on the heading of a cancelled import from the moment it shows', async () => {
+    const focused: (Element | null)[] = [];
+    const observer = new MutationObserver(() => {
+      if (document.getElementById('archive-ended') !== null) {
+        focused.push(document.activeElement);
+      }
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+
+    await cancelArchive('D:\\M', { imported_cards: [], discarded_card: 'ST03_R1' });
+    observer.disconnect();
+
+    expect(focused[0]).toBe(document.getElementById('archive-ended'));
   });
 
   it.each(['Failed', 'Interrupted'])('says that a %s task stopped the import', async (state) => {
