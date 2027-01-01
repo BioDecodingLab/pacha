@@ -18,15 +18,12 @@ from pathlib import Path
 import duckdb
 import pytest
 
-from pacha.publication.levels import NO_AUTOMATION
 from pacha.publication.rows import ObservationRow, ObservationTag, ObservationType, PackageSources
-from pacha.publication.sources import read_packages
 from pacha.shared_kernel import copied_tables
 from pacha.shared_kernel.dtos import ExportScope, Period
 from pacha.shared_kernel.enumerations import (
     AnswerState,
     CaptureMethod,
-    EvidenceLevel,
     FieldState,
     FileState,
     FinalKind,
@@ -71,14 +68,7 @@ class Reading:
         scope = scope or ExportScope(
             surveys=frozenset({SurveyId(SEASON.survey)}), deployments=frozenset(), period=None
         )
-        designs = self.world.deployments().sampling_designs_of(scope)
-        return read_packages(
-            self.world.analysis_files(),
-            scope,
-            designs,
-            level=EvidenceLevel.FINAL_FIELDS,
-            automated=NO_AUTOMATION,
-        )
+        return self.world.packages_of(scope)
 
     def only(self, scope: ExportScope | None = None) -> PackageSources:
         """Read the one package of a scope that reaches one design."""
@@ -566,8 +556,11 @@ def test_the_package_from_locked_files_is_that_from_open_ones(
 ) -> None:
     locked = reading.only()
 
-    def open_in_the_clear(path: Path, *, read_only: bool) -> sqlite3.Connection:
-        with closing(open_file(path, read_only=read_only)) as own:
+    def open_in_the_clear(
+        path: Path, *, read_only: bool, check_same_thread: bool
+    ) -> sqlite3.Connection:
+        opened = open_file(path, read_only=read_only, check_same_thread=check_same_thread)
+        with closing(opened) as own:
             return plain_copy(own)
 
     monkeypatch.setattr(copied_tables, "open_file", open_in_the_clear)

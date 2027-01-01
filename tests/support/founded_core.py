@@ -30,20 +30,21 @@ from pacha.local_api.launch_key import LaunchKey
 from pacha.shared_kernel.dtos import PersonChanges, SharedFolder
 from pacha.shared_kernel.enumerations import Role
 from pacha.shared_kernel.files import Module, OwnFile, own_file_path
-from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId
+from pacha.shared_kernel.identifiers import ComputerKeyId, OrganisationId, PersonId
 from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.records import make_record
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
 from pacha.synchronisation.adapters import ADAPTERS
 from pacha.synchronisation.adapters.rclone import RcloneStorageProvider
 from pacha.synchronisation.domain import SHARED_FOLDER, folder_name_of
-from pacha.synchronisation.exchange_sources import ThisComputersKey
+from pacha.synchronisation.exchange_sources import FolderList, ThisComputersKey
 from pacha.synchronisation.ports import StoredFile
 from pacha.synchronisation.records import PERSON, PersonBody
 from tests.support.core_founding import found_on_network_drive, world_services
-from tests.support.exchange_world import HalfWritingStore, World, world_in
+from tests.support.exchange_world import Computer, HalfWritingStore, World, world_in
 from tests.support.field_update_contract import change, text
 from tests.support.people import grant_of, no_changes
+from tests.support.running_cores import call_operation
 from tests.support.synchronisation import InMemoryKeyring
 
 _LAUNCH: Final = "a-key-made-by-the-window-at-launch-for-the-founder"
@@ -100,6 +101,38 @@ class LoggedExchange:
     files: int
 
 
+@dataclass(frozen=True, slots=True)
+class FounderInProcess:
+    """The founder at a core of the test's own process, a ``Caller`` of the journey's steps.
+
+    Attributes:
+        person: The founder, who is a coordinator.
+        client: The test client of the core's local API, which takes each call in place of a port.
+    """
+
+    person: PersonId
+    client: TestClient
+
+    def call(self, operation: str, **arguments: object) -> object:
+        """Call an operation of the catalog through the test client and read its result.
+
+        Args:
+            operation: The catalog's name of the operation.
+            **arguments: Each parameter of the operation, as the service's own type.
+
+        Returns:
+            The operation's result as its declared type, or None for a command.
+
+        Raises:
+            Refused: When the local API answers with a status other than 200 and 204.
+        """
+
+        def post(path: str, body: object) -> Response:
+            return self.client.post(path, json=body, headers=_HEADERS)
+
+        return call_operation(operation, arguments, post)
+
+
 @dataclass(frozen=True)
 class FoundedCore:
     """A composed core whose founder has founded, with its world and its store.
@@ -141,8 +174,9 @@ class FoundedCore:
         transaction of its own (C52 of D-1079). A camera whose comment changed therefore stands
         for some milliseconds in the file as it was created. No call of the window sees that,
         since each one waits for the exchange on the core's thread. The read waits there too,
-        behind a query, which starts no exchange. An export reads the files from a thread of its
-        own, so it can still meet the earlier state.
+        behind a query, which starts no exchange. An export reads the files on a thread of its
+        own, but its call opens them on the core's thread, and SQLite goes on showing them to the
+        export as they stood then, so it never meets the earlier state either (UC-11 main.2).
 
         Args:
             module: The module.
@@ -191,6 +225,23 @@ class FoundedCore:
     def name(self) -> str:
         """Read the founder's display name."""
         return self.rows(Module.SYNCHRONISATION, "SELECT display_name FROM person")[0][0]
+
+    def caller(self) -> FounderInProcess:
+        """Give the founder as a caller who walks the steps of the main journey on this core."""
+        return FounderInProcess(PersonId(uuid.UUID(self.founder)), self.client)
+
+    def second_computer(self) -> Computer:
+        """Give the founder a second computer, whose record files reach the same shared folder.
+
+        Its key joins the world's registry, so what the founder signs there counts on this core.
+        """
+        organisation = self.rows(Module.SYNCHRONISATION, "SELECT organisation FROM person")[0][0]
+        return self.world.computer(
+            "laptop",
+            author=PersonId(uuid.UUID(self.founder)),
+            organisation=OrganisationId(uuid.UUID(organisation)),
+            plan=FolderList((_SHARED,)),
+        )
 
     def leave_waiting(self) -> None:
         """Leave one record in the outbox for the next send.

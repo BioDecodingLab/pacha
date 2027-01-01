@@ -17,6 +17,7 @@ from pacha.publication.facts import RestartFacts
 from pacha.publication.metadata import Contributor
 from pacha.publication.package import FilePlan, OrganisationChoices
 from pacha.publication.rows import PackageSources
+from pacha.shared_kernel.copied_tables import CopiedTables
 from pacha.shared_kernel.dtos import ExportRequest, Position
 from pacha.shared_kernel.enumerations import SamplingDesign
 from pacha.shared_kernel.identifiers import (
@@ -49,13 +50,22 @@ class PackagePlan:
     published: PublishedPackage | None
 
 
+type PlanSource = CopiedTables | tuple[PackagePlan, ...]
+"""What the export's thread takes its plans from.
+
+An export that starts, or starts again, plans from the rows of the session that its call opened. A
+retry that goes on has the plans that the stopped export kept, reads no row and opens no session
+(UC-11 E6.2)."""
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ExportJob:  # pylint: disable=too-many-instance-attributes  # One per fact that the thread apart needs from the core's thread.
     """What the export reads on the core's thread before its work goes apart.
 
     The thread apart reads no view of another module and no clock: every answer that it needs
     from them is here, so the work that runs apart only copies the rows that DuckDB
-    reads, builds the packages in the staging folder and writes the destination.
+    reads, builds the packages in the staging folder and writes the destination. The session that
+    shows it those rows is no part of the job, because PACHA keeps the job on disk for a retry.
 
     Attributes:
         coordinator: The person who exports, who signs the records.

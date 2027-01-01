@@ -14,12 +14,13 @@ from collections.abc import Callable
 from typing import Final, Protocol
 
 from pacha.publication.domain import checked_version
-from pacha.publication.export_run import EXPORT_WORK
+from pacha.publication.export_run import EXPORT_WORK, closing_session
 from pacha.publication.exporting import is_publication, showing_failure
-from pacha.publication.jobs import ExportJob, PackagePlan
+from pacha.publication.jobs import ExportJob, PackagePlan, PlanSource
 from pacha.publication.kept import KeptExports
 from pacha.publication.package import marks_of
 from pacha.publication.ports import PublicationPorts
+from pacha.shared_kernel.copied_tables import CopiedTables
 from pacha.shared_kernel.dtos import ExportRequest
 from pacha.shared_kernel.enumerations import Role, SamplingDesign, TaskKind
 from pacha.shared_kernel.errors import InvalidInputError
@@ -39,8 +40,8 @@ class Prepare(Protocol):
         coordinator: PersonId,
         request: ExportRequest,
         designs: dict[SamplingDesign, frozenset[SurveyId]],
-    ) -> ExportJob:
-        """Read the job of an export.
+    ) -> tuple[ExportJob, CopiedTables]:
+        """Read the job of an export, and open the session that shows its rows.
 
         Args:
             coordinator: The person who exports.
@@ -48,7 +49,7 @@ class Prepare(Protocol):
             designs: The surveys of each sampling design of the scope.
 
         Returns:
-            The job.
+            The job and the open session, which the caller closes unless the export's thread runs.
         """
 
 
@@ -59,15 +60,15 @@ class Build(Protocol):
         self,
         job: ExportJob,
         progress: TaskProgress,
-        plans: tuple[PackagePlan, ...] | None,
+        source: PlanSource,
         apart: ThreadApart,
     ) -> None:
-        """Build, check and write the packages.
+        """Build, check and write the packages, and close the session once its rows are read.
 
         Args:
             job: What the core's thread read.
             progress: The export's report in the list of background work.
-            plans: The plans that a stopped export kept, or None to read them.
+            source: The open session of a new start, or the plans that a stopped export kept.
             apart: The way back to the core's thread.
         """
 
@@ -77,7 +78,7 @@ class ExportSteps:
     """The two steps of an export that a retry runs again, and the check of publication.
 
     Attributes:
-        prepare: Reads the job of a new start.
+        prepare: Reads the job of a new start, and opens the session that shows its rows.
         build: Runs the long part apart.
         require_cloud: Refuses a package for publication while this computer is not
             synchronised.
@@ -167,15 +168,17 @@ class StoppedExports:
         """Go on with one retried export, or start it again."""
         progress = self._ports.work.resume(task)
         with showing_failure(progress):
-            job, plans = self._resumed(task)
-            # A closing core refuses the work, and the next opening lists the task interrupted.
+            job, source = self._resumed(task)
             build = self._steps.build
-            self._ports.apart.run_apart(
-                EXPORT_WORK, lambda apart: build(job, progress, plans, apart)
-            )
+            with closing_session(source) as closings:
+                # A closing core refuses the work, and the next opening lists the task interrupted.
+                if self._ports.apart.run_apart(
+                    EXPORT_WORK, lambda apart: build(job, progress, source, apart)
+                ):
+                    closings.pop_all()
 
-    def _resumed(self, task: TaskId) -> tuple[ExportJob, tuple[PackagePlan, ...] | None]:
-        """Give the job and the plans that the retry builds from; no plans means a new start.
+    def _resumed(self, task: TaskId) -> tuple[ExportJob, PlanSource]:
+        """Give the job that the retry builds from, with its kept plans or a new start's session.
 
         Raises:
             InvalidInputError: When the export kept nothing, or its person is no longer a
@@ -196,11 +199,11 @@ class StoppedExports:
         if is_publication(job.request):
             self._steps.require_cloud(job.request)
         if export.plans is None or self._ports.facts.read() != job.facts:
-            return self._started_again(task, job), None
+            return self._started_again(task, job)
         return job, self._renumbered(job, export.plans)
 
-    def _started_again(self, task: TaskId, job: ExportJob) -> ExportJob:
-        """Read the job of a retry that starts from the beginning.
+    def _started_again(self, task: TaskId, job: ExportJob) -> tuple[ExportJob, CopiedTables]:
+        """Read the job of a retry that starts from the beginning, and open its session.
 
         The files of the earlier start go before PACHA reads anything, and the request stays
         kept, so a stop during the reading still leaves a retry. PACHA keeps no password, so the
@@ -219,8 +222,8 @@ class StoppedExports:
                 " PACHA keeps no password; export the package again with its password"
             )
             raise InvalidInputError(_TASK_INPUT, problem)
-        again = self._steps.prepare(job.coordinator, job.request, designs)
-        return dataclasses.replace(again, locks=job.locks)
+        again, session = self._steps.prepare(job.coordinator, job.request, designs)
+        return dataclasses.replace(again, locks=job.locks), session
 
     def _renumbered(self, job: ExportJob, kept: tuple[PackagePlan, ...]) -> tuple[PackagePlan, ...]:
         """Give each package for publication the next number of its line as it stands now.
