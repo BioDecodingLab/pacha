@@ -25,7 +25,6 @@ from pacha.shared_kernel.files import database_digest
 from pacha.shared_kernel.identifiers import (
     FieldValueId,
     ObservationFieldId,
-    OrganisationId,
     PersonId,
     ThreatCategoryProposalId,
 )
@@ -878,7 +877,8 @@ def test_two_groups_of_one_name_give_each_new_species_the_one_that_came_first(
     with two_computers(tmp_path, _FOUNDING) as (first, second):
         # The second computer adds a minute later, so its group has the higher identifier. Its
         # spelling «Felidae» sorts before «felidae», so an order by name would pick the group that
-        # came second, where the order by identifier picks the one that came first (D-768).
+        # came second, where the order by identifier picks the one that came first (D-768). Its
+        # own group stands first in its file, so an order by arrival would differ there.
         second.world.clock.advance(dt.timedelta(minutes=1))
         written = [
             _add(
@@ -892,19 +892,18 @@ def test_two_groups_of_one_name_give_each_new_species_the_one_that_came_first(
         ]
         for scene in (first, second):
             scene.world.arrive(*(each for act in written for each in act))
-        organisation = first.world.rows("SELECT organisation FROM taxonomic_group")[0][0]
         lowest = min(str(row[0]) for row in first.world.rows("SELECT id FROM taxonomic_group"))
 
-        listed = FieldReads(first.world.own.connection).listed_groups(
-            OrganisationId(uuid.UUID(str(organisation)))
-        )
+        listed = [scene.world.service.list_taxonomic_groups(EXPERT) for scene in (first, second)]
         _add(
             first,
             _SPECIES,
             species_table(species_row("Ocelote", "Leopardus pardalis", family="Felidae")),
         )
 
-        assert [str(each) for each in listed.values()] == [lowest]
+        assert [[(str(each.group), each.name) for each in groups] for groups in listed] == [
+            [(lowest, "felidae")]
+        ] * 2
         assert first.world.rows("SELECT COUNT(*) FROM taxonomic_group") == [(2,)]
         assert first.world.rows(
             "SELECT s.taxonomic_group FROM species s JOIN field_value v ON v.id = s.id"

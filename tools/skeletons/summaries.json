@@ -491,6 +491,10 @@
   "Lists the checks that the declared model fails.",
   "A check fails on a file that PACHA cannot run, or on a category without a mapped value."
  ],
+ "Lists the classes, orders and families of the organisation's species list, from which experts and specialists take their specialties.": [
+  "Lists the classes, orders and families from which people take their specialties.",
+  "The organisation's species list gives them."
+ ],
  "Lists the consistency rules that the answer breaks, each with the part that breaks it and whether it blocks the save.": [
   "Lists the consistency rules that the answer breaks.",
   "Each rule comes with the part of the answer that breaks it and whether it blocks the save."

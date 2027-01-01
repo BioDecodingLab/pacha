@@ -18,9 +18,15 @@ import uuid
 from collections.abc import Collection
 from typing import Any, Final
 
-from pacha.annotation.domain import FieldValue, NumberField, ObservationField, wording_from_json
+from pacha.annotation.domain import (
+    FieldValue,
+    NumberField,
+    ObservationField,
+    TaxonomicGroup,
+    wording_from_json,
+)
 from pacha.annotation.field_records import REMOVED, VALUE_TYPES, FieldRows, listed_ids
-from pacha.annotation.field_rules import SpeciesName, holds_name, names_of
+from pacha.annotation.field_rules import GroupKey, SpeciesName, holds_name, names_of
 from pacha.annotation.job_values import Taxon
 from pacha.annotation.versions import CatalogueVersion, normal_wording
 from pacha.shared_kernel.enumerations import (
@@ -244,29 +250,41 @@ class FieldReads:
             and not self._rows.is_deleted(uuid.UUID(str(identifier)), waiting=True)
         )
 
-    def listed_groups(
-        self, organisation: OrganisationId
-    ) -> dict[tuple[TaxonRank, str], TaxonomicGroupId]:
+    def taxonomic_groups(self, organisation: OrganisationId) -> dict[GroupKey, TaxonomicGroup]:
         """Give the class, order and family groups that the organisation's species list holds.
 
         Args:
             organisation: The organisation whose list is read.
 
         Returns:
-            The identifier of each group by its rank and its compared name. Two groups that one
-            name gave on two computers at once keep the one that came first by identifier, so
-            every computer picks the same (D-768).
+            Each group by its rank and its compared name. Two groups that one name gave on two
+            computers at once keep the one that came first by identifier, so every computer picks
+            the same (D-768).
         """
-        listed: dict[tuple[TaxonRank, str], TaxonomicGroupId] = {}
+        listed: dict[GroupKey, TaxonomicGroup] = {}
         for identifier, name, rank in self._connection.execute(
             "SELECT id, name, rank FROM taxonomic_group WHERE organisation = ? ORDER BY id",
             (str(organisation),),
         ):
-            listed.setdefault(
-                (TaxonRank(str(rank)), normal_wording(str(name))),
-                TaxonomicGroupId(uuid.UUID(str(identifier))),
+            group = TaxonomicGroup(
+                id=TaxonomicGroupId(uuid.UUID(str(identifier))),
+                name=str(name),
+                rank=TaxonRank(str(rank)),
+                organisation=organisation,
             )
+            listed.setdefault((group.rank, normal_wording(group.name)), group)
         return listed
+
+    def listed_groups(self, organisation: OrganisationId) -> dict[GroupKey, TaxonomicGroupId]:
+        """Give the identifier of each group that ``taxonomic_groups`` gives.
+
+        Args:
+            organisation: The organisation whose list is read.
+
+        Returns:
+            The identifiers by rank and compared name, which a species joins its groups by.
+        """
+        return {key: group.id for key, group in self.taxonomic_groups(organisation).items()}
 
     def taxa_of(self, field: ObservationFieldId) -> dict[FieldValueId, Taxon]:
         """Give the scientific name and rank of each value of a field that is a species.
