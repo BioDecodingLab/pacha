@@ -73,6 +73,7 @@ from typing import Final
 
 from pacha.annotation.batch_fields import FieldHistory
 from pacha.annotation.batch_recount import AskedFieldRows, CompleteSequences
+from pacha.annotation.consensus.review_queue import ReviewQueue
 from pacha.annotation.defaults import DEFAULT_FIELDS
 from pacha.annotation.domain import (
     FieldConsensusSetting,
@@ -1314,6 +1315,10 @@ class ObservationFieldHandler:
         # nothing (C52 of D-1079).
         for batch in AskedFieldRows(self._connection, self._rows.history).follow_open_batches():
             CompleteSequences(self._connection).judge_batch(batch, arrival)
+            if arrival is not None:
+                # A sequence with a field that the batch asks no more may have nothing left to
+                # answer, and only then does the random check draw it (D-269, D-1085).
+                ReviewQueue(self._connection).draw_sequences_in(batch, arrival)
 
     def _is_unsigned_restriction(self, record: Record, arrival: ArrivalKey | None) -> bool:
         # A version that gives other readers than the version it replaces restricts, changes or

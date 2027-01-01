@@ -47,6 +47,17 @@ def test_a_late_expert_answer_that_reopens_a_final_field_sends_it_to_the_experts
     assert (waits.holds, waits.since) == (True, late.arrival)
 
 
+def test_a_field_that_an_expert_reopens_takes_one_more_expert_and_no_annotator() -> None:
+    final = [vote(DEER), vote(DEER), vote(DEER)]
+
+    judged = judge([*final, vote(GOAT, role=Role.EXPERT)], SPECIES, RULE)
+
+    # One more expert who names the deer makes the field Final, so no annotator's answer is asked
+    # for (D-943, D-541).
+    assert judged.state is FieldState.OPEN
+    assert (judged.more_annotators, judged.more_experts) == (0, 1)
+
+
 def test_an_expert_answer_on_a_field_that_was_never_final_reopens_nothing() -> None:
     answers = [vote(DEER), vote(GOAT, role=Role.SPECIALIST)]
 
@@ -55,6 +66,7 @@ def test_an_expert_answer_on_a_field_that_was_never_final_reopens_nothing() -> N
     waits = judged.history.disagreement
     assert judged.state is FieldState.OPEN
     assert waits is None or not waits.holds
+    assert judged.more_annotators > 0
 
 
 def test_a_field_that_is_final_again_is_no_longer_reopened() -> None:
@@ -68,6 +80,7 @@ def test_a_field_that_is_final_again_is_no_longer_reopened() -> None:
     waits = judged.history.disagreement
     assert judged.state is FieldState.OPEN
     assert waits is None or not waits.holds
+    assert judged.more_annotators > 0
 
 
 def test_annotators_who_take_a_field_out_of_final_send_it_to_no_expert() -> None:

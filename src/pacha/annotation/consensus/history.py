@@ -62,12 +62,16 @@ class FieldHistory:
             field becomes Final. Every spell ends too when a flag, an answer coarser than its own
             group accepts or a sensitive species gives the reason instead, since one reason is
             enough.
+        reopened_by_expert: Whether an answer of an expert or a specialist took the field out of
+            Final, which it has not reached again. Such a field waits for the other experts and
+            takes no annotator, whichever reason the queue gives (D-943).
     """
 
     final_since: ArrivalKey | None = None
     flag: Spell | None = None
     sensitive: Spell | None = None
     disagreement: Spell | None = None
+    reopened_by_expert: bool = False
 
 
 NO_HISTORY: Final = FieldHistory()

@@ -138,6 +138,34 @@ def test_a_batch_that_three_people_call_blank_takes_the_people_that_a_blank_need
     assert counted(batch.world, takes) == [True, True, False]
 
 
+def test_a_field_that_an_expert_reopens_gives_no_annotator_a_place(batch: FoundedBatch) -> None:
+    voters = three_people(batch)
+    track = add_animal(batch.world, batch.sequence, (batch.kinds[0],))
+    row = _row_of(batch.world, track, batch.kinds[0])
+    agreed, disputed = batch.kinds[1]["Animal"], batch.kinds[1]["Persona"]
+    # The seeded answers share a stamp, so their identifiers order them (D-1091). Three annotators
+    # make the type Final, and the expert then takes it out of Final.
+    for number, voter in enumerate(voters, start=1):
+        identifier = uuid.UUID(int=number)
+        seed_vote(
+            batch.world, voter.person, agreed, role=Role.ANNOTATOR, row=row, identifier=identifier
+        )
+    expert = PersonId(uuid.uuid4())
+    seed_vote(batch.world, expert, disputed, role=Role.EXPERT, row=row, identifier=uuid.UUID(int=4))
+    with batch.world.own.transaction() as connection:
+        connection.execute(
+            "DELETE FROM annotation_batch_asked_fields WHERE observation_field <> ?",
+            (str(batch.kinds[0]),),
+        )
+    allowed = people_still_allowed(batch)
+    takes = newcomers(batch.world, batch.offer, 1)
+
+    batch.world.arrive(*takes)
+
+    # The type waits for another expert, so the batch keeps its three people (D-943, UC-07 E7).
+    assert (allowed, counted(batch.world, takes)) == (0, [False])
+
+
 @pytest.mark.parametrize(("answers", "newcomer_counts"), [(True, False), (False, True)])
 def test_a_hand_back_frees_a_place_only_for_what_its_person_left_unanswered(
     batch: FoundedBatch, *, answers: bool, newcomer_counts: bool

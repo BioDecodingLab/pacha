@@ -624,6 +624,28 @@ def test_an_assignment_counts_her_sequences_left_and_its_media(scene: OfferScene
     assert service.get_assignment(ada, summary.assignment).state is AssignmentState.COMPLETE
 
 
+def test_a_sequence_whose_species_is_with_the_experts_still_counts_as_left_to_her(
+    scene: OfferScene,
+) -> None:
+    ada = _annotator(scene)
+    offer = scene.batch(sequences=3)
+    scene.take(ada, offer)
+    scene.queue_as_sensitive(offer.sequences[0], offer.fields[0])
+    service = scene.scene.world.service
+
+    held = service.get_open_assignment(ada, AssignmentKind.ANNOTATION)
+
+    # Her canvas and her home still show her the sequence, so every read gives their number. A take
+    # alone skips it, since three agreeing answers sent its species to the experts (D-944).
+    assert held is not None
+    assert held.sequences_left == 3
+    assert service.get_assignment(ada, held.assignment).sequences_left == 3
+    assert [each.sequences_left for each in service.list_open_assignments(ada, ada)] == [3]
+    assert service.count_sequences_left(ada, held.assignment) == 3
+    (offered,) = service.list_offered_batches(_annotator(scene, "Bea"), BatchFilter.ALL)
+    assert offered.sequences_left == 2
+
+
 def test_the_sequences_left_are_only_those_her_assignment_covers(scene: OfferScene) -> None:
     ada = _annotator(scene)
     offer = scene.batch(sequences=3)

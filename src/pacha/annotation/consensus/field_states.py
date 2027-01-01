@@ -1131,7 +1131,8 @@ class FieldStates:
             "UPDATE field_of_a_sequence SET state = ?, final_kind = ?, final_number = ?,"
             " lead = ?, answers_still_needed = ?, needs_another_expert = ?,"
             " final_under_waiver = ?, names_sensitive_species = ?, disputed_blank = ?,"
-            " final_stamp = ?, final_record = ?, final_blank = ?, number_ahead = ? WHERE id = ?",
+            " final_stamp = ?, final_record = ?, final_blank = ?, number_ahead = ?,"
+            " reopened_by_expert = ? WHERE id = ?",
             (
                 judgement.state.value,
                 None if judgement.final_kind is None else judgement.final_kind.value,
@@ -1146,6 +1147,7 @@ class FieldStates:
                 None if final is None else str(final.record),
                 judgement.final_blank,
                 judgement.number_ahead,
+                judgement.history.reopened_by_expert,
                 str(field),
             ),
         )
@@ -1412,9 +1414,12 @@ class FieldJudge:
                 queue.keep(field, judgement)
                 judged.append(field)
         CorrectionQueue(self._connection, self._experts, states.judged_before).keep(judged, arrival)
-        # A field's change may make its sequence Final or take it out of Final, so the draw of
-        # each sequence runs once its fields are judged (D-1085).
-        queue.draw_sequences_of(judged)
+        if arrival is not None:
+            # A field's change may make its sequence Final or take it out of Final, so the draw of
+            # each sequence runs once its fields are judged. A record that waits is on this
+            # computer alone, so a draw for it would give an entry that no other computer holds
+            # (D-1085, D-370).
+            queue.draw_sequences_of(judged)
         return judged
 
 

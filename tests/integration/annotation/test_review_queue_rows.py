@@ -14,16 +14,16 @@ from pathlib import Path
 import pytest
 
 from pacha.annotation.consensus.draw import draw
-from pacha.annotation.consensus.review_queue import ReviewQueue
 from pacha.annotation.defaults import DEFAULT_RULE
 from pacha.shared_kernel.enumerations import AssignmentKind, FieldState, ReviewReason, Role
 from pacha.shared_kernel.files import to_column
-from pacha.shared_kernel.identifiers import FieldOfASequenceId, RecordId, TrackId
-from pacha.shared_kernel.records import Record, Verdict, new_record_id
+from pacha.shared_kernel.identifiers import TrackId
+from pacha.shared_kernel.records import Verdict
 from tests.support.annotation import PartitionWorld
 from tests.support.annotation_records import check_every_landing
 from tests.support.clock import START
-from tests.support.consensus import FakeExperts, FoundedBatch, Voter, VoteScene
+from tests.support.consensus import FakeExperts, FoundedBatch, Voter, VoteScene, open_track
+from tests.support.review_draw import draw_again, open_animal, removal_of
 
 
 @pytest.fixture
@@ -251,35 +251,6 @@ def test_a_sequence_with_an_open_field_stays_out_of_the_draw(scene: VoteScene) -
 # The rows of a track that a counted removal ended leave the draw (UC-02 V7.4, D-1085).
 
 
-def _open_animal(scene: VoteScene, number: int = 2) -> TrackId:
-    # Another animal that she drew, whose list and count nobody answers.
-    track = TrackId(uuid.uuid4())
-    with scene.world.own.transaction() as connection:
-        connection.execute(
-            "INSERT INTO track (id, number, kind, origin, sequence, individual)"
-            " VALUES (?, ?, 'animal', 'drawn', ?, NULL)",
-            (str(track), number, str(scene.answers.sequence)),
-        )
-    for observation_field in (scene.answers.listed, scene.answers.number):
-        scene.answers.give_row(observation_field, track, scene.answers.sequence)
-    return track
-
-
-def _removal(scene: VoteScene, track: TrackId, voter: Voter) -> Record:
-    # The removal that her give writes for an animal left without boxes, through her assignment.
-    made = scene.world.clock.now()
-    return Record(
-        identifier=RecordId(new_record_id(made)),
-        type="RemovalRecord",
-        version=1,
-        author=voter.person,
-        key=scene.arrived[-1].key,
-        time=made,
-        superseded_record=None,
-        body={"removed": str(track), "removes": "Track", "assignment": str(voter.assignment)},
-    )
-
-
 def _entries_on(scene: VoteScene, track: TrackId) -> int:
     ((count,),) = scene.world.rows(
         "SELECT COUNT(*) FROM review_queue_entry q"
@@ -299,8 +270,8 @@ def _ended_at(scene: VoteScene, track: TrackId) -> str:
 
 def test_an_ended_track_s_unanswered_rows_leave_the_sequence_drawn(scene: VoteScene) -> None:
     _set_shares(scene, random_check=1.0, blank_audit=0.0)
-    ended = _open_animal(scene)
-    scene.arrive([_removal(scene, ended, scene.first)])
+    ended = open_animal(scene)
+    scene.arrive([removal_of(scene.world, ended, scene.first)])
 
     _answer(scene, _voters(scene, 3))
 
@@ -316,13 +287,13 @@ def test_a_removal_that_arrives_last_draws_the_sequence_at_its_arrival(scene: Vo
     remover = scene.annotator()
     expert = scene.annotator(AssignmentKind.REVIEW)
     _set_shares(scene, random_check=1.0, blank_audit=0.0)
-    ended = _open_animal(scene)
+    ended = open_animal(scene)
     _answer(scene, _voters(scene, 3))
     left_out = _queue(scene)
     # An expert agrees before the removal arrives, while no draw had taken the sequence.
     _answer(scene, [expert])
 
-    scene.arrive([_removal(scene, ended, remover)])
+    scene.arrive([removal_of(scene.world, ended, remover)])
 
     # The fields enter at the removal's arrival, so her earlier answer checks nothing (D-731).
     assert left_out == set()
@@ -335,14 +306,14 @@ def test_the_latest_of_two_removals_draws_the_sequence_at_its_arrival(scene: Vot
     removers = (scene.annotator(), scene.annotator())
     expert = scene.annotator(AssignmentKind.REVIEW)
     _set_shares(scene, random_check=1.0, blank_audit=0.0)
-    second, third = _open_animal(scene, 2), _open_animal(scene, 3)
+    second, third = open_animal(scene, 2), open_animal(scene, 3)
     _answer(scene, _voters(scene, 3))
-    scene.arrive([_removal(scene, second, removers[0])])
+    scene.arrive([removal_of(scene.world, second, removers[0])])
     # The third animal still keeps the sequence out of the draw when the expert agrees.
     left_out = _queue(scene)
     _answer(scene, [expert])
 
-    scene.arrive([_removal(scene, third, removers[1])])
+    scene.arrive([removal_of(scene.world, third, removers[1])])
 
     # Only the later removal ends the last animal that nobody answered, so both fields enter at
     # its arrival, and her answer before it checks nothing (D-731).
@@ -359,12 +330,12 @@ def test_a_removal_that_arrives_last_leaves_the_draw_hashing_the_last_final_arri
     scene: VoteScene, above: float, *, drawn: bool
 ) -> None:
     remover = scene.annotator()
-    ended = _open_animal(scene)
+    ended = open_animal(scene)
     _answer(scene, _voters(scene, 3))
     stamp = dt.datetime.fromisoformat(_last_final(scene))
     _set_shares(scene, draw(scene.answers.sequence, 1, stamp) + above, blank_audit=0.0)
 
-    scene.arrive([_removal(scene, ended, remover)])
+    scene.arrive([removal_of(scene.world, ended, remover)])
 
     assert bool(_queue(scene)) is drawn
 
@@ -375,9 +346,9 @@ def test_a_waiting_removal_leaves_the_sequence_out_of_the_draw_until_it_arrives(
     remover = scene.annotator()
     late = scene.annotator()
     _set_shares(scene, random_check=1.0, blank_audit=0.0)
-    ended = _open_animal(scene)
+    ended = open_animal(scene)
     _answer(scene, _voters(scene, 3))
-    removal = _removal(scene, ended, remover)
+    removal = removal_of(scene.world, ended, remover)
     scene.world.outbox.append(removal)
     # A later answer draws the sequence again while the removal waits for its notary stamp.
     scene.answer(late)
@@ -393,20 +364,43 @@ def test_a_waiting_removal_leaves_the_sequence_out_of_the_draw_until_it_arrives(
     )
 
 
+def _left_to(scene: VoteScene, voter: Voter) -> int | None:
+    return scene.world.service.get_assignment(voter.person, voter.assignment).sequences_left
+
+
+def test_a_removal_that_arrives_not_counted_gives_the_animal_back_and_draws_nothing(
+    scene: VoteScene,
+) -> None:
+    remover = scene.annotator()
+    _set_shares(scene, random_check=1.0, blank_audit=0.0)
+    ended = open_animal(scene)
+    _answer(scene, _voters(scene, 3))
+    removal = removal_of(scene.world, ended, remover)
+    scene.world.outbox.append(removal)
+    while_it_waits = _left_to(scene, remover)
+
+    scene.arrive([removal], verdict=Verdict.NOT_COUNTED)
+
+    # Her removal hides the animal at once. Once it is refused, the animal's two fields ask for
+    # answers again, so the sequence is not Final and no computer draws it.
+    assert (while_it_waits, _left_to(scene, remover)) == (0, 1)
+    assert _queue(scene) == set()
+
+
 def test_an_ended_track_s_rows_lose_their_drawn_entries_once_its_removal_arrives(
     scene: VoteScene,
 ) -> None:
     remover = scene.annotator()
     voters = _voters(scene, 3)
     _set_shares(scene, random_check=1.0, blank_audit=0.0)
-    ended = _open_animal(scene)
+    ended = open_animal(scene)
     with scene.world.own.transaction() as connection:
         connection.execute(
             "UPDATE field_of_a_sequence SET state = 'Final', final_stamp = ?, final_record = ?,"
             " final_blank = 0 WHERE track = ?",
             (to_column(START), str(uuid.uuid4()), str(ended)),
         )
-    removal = _removal(scene, ended, remover)
+    removal = removal_of(scene.world, ended, remover)
     scene.world.outbox.append(removal)
     for voter in voters:
         scene.answer(voter)
@@ -550,7 +544,7 @@ def test_a_specialist_s_answer_after_the_draw_ends_the_wait_as_an_expert_s_does(
             "UPDATE answer SET author_role = ? WHERE author_role = ?",
             (Role.SPECIALIST.value, Role.EXPERT.value),
         )
-    _draw_again(scene)
+    draw_again(scene)
 
     assert _queue(scene) == _both_fields(scene, ReviewReason.RANDOM_CHECK, drawn_at, waiting=0)
 
@@ -679,7 +673,7 @@ def test_the_draw_hashes_the_sequence_the_version_and_the_last_final_arrival(
     value = draw(scene.answers.sequence, 1, stamp)
     _set_shares(scene, random_check=value + above, blank_audit=0.0)
 
-    _draw_again(scene)
+    draw_again(scene)
 
     assert bool(_queue(scene)) is drawn
 
@@ -694,7 +688,7 @@ def test_a_draw_again_at_the_same_arrival_under_a_lower_share_leaves_no_entry(
     drawn = _queue(scene)
     _set_shares(scene, random_check=0.0, blank_audit=0.0)
 
-    _draw_again(scene)
+    draw_again(scene)
 
     assert drawn
     assert _queue(scene) == set()
@@ -707,7 +701,7 @@ def test_a_version_that_arrives_later_leaves_the_draw_as_it_was(scene: VoteScene
     later = dt.datetime.fromisoformat(_last_final(scene)) + dt.timedelta(minutes=1)
     _add_version(scene, later.isoformat(timespec="microseconds"), str(uuid.uuid4()), 0.0)
 
-    _draw_again(scene)
+    draw_again(scene)
 
     assert drawn
     assert _queue(scene) == drawn
@@ -725,7 +719,7 @@ def test_the_draw_reads_the_latest_version_that_arrived_before_the_last_final_ar
     value = draw(scene.answers.sequence, 2, dt.datetime.fromisoformat(_last_final(scene)))
     _add_version(scene, second.isoformat(timespec="microseconds"), str(uuid.uuid4()), value + above)
 
-    _draw_again(scene)
+    draw_again(scene)
 
     # D-1095: the draw hashes version 2's number and compares with version 2's share.
     assert bool(_queue(scene)) is drawn
@@ -742,7 +736,7 @@ def test_a_version_that_shares_the_last_final_stamp_counts_up_to_that_record(
     record = uuid.UUID(int=uuid.UUID(_last_final_record(scene)).int + step)
     _add_version(scene, _last_final(scene), str(record), 1.0)
 
-    _draw_again(scene)
+    draw_again(scene)
 
     assert bool(_queue(scene)) is drawn
 
@@ -764,7 +758,7 @@ def test_of_two_versions_in_one_file_the_later_record_decides_the_draw(
     _add_version(scene, stamp, str(uuid.UUID(int=2)), second_share)
     _add_version(scene, stamp, str(uuid.UUID(int=3)), third_share)
 
-    _draw_again(scene)
+    draw_again(scene)
 
     checks = _both_fields(scene, ReviewReason.RANDOM_CHECK, _last_final(scene), waiting=1)
     assert _queue(scene) == (checks if drawn else set())
@@ -793,7 +787,7 @@ def test_two_fields_made_final_by_one_file_draw_at_its_later_record(scene: VoteS
             )
     _add_version(scene, _last_final(scene), later, 1.0)
 
-    _draw_again(scene)
+    draw_again(scene)
 
     assert len({row[1] for row in rows}) == 1
     drawn_at = _last_final(scene)
@@ -810,41 +804,32 @@ def test_another_organisation_s_version_leaves_the_draw_as_it_was(scene: VoteSce
     arrived = second.isoformat(timespec="microseconds")
     _add_version(scene, arrived, str(uuid.uuid4()), 1.0, organisation=uuid.uuid4())
 
-    _draw_again(scene)
+    draw_again(scene)
 
     assert _queue(scene) == set()
-
-
-def _draw_again(scene: VoteScene) -> None:
-    rows = scene.world.rows("SELECT id FROM field_of_a_sequence")
-    with scene.world.own.transaction() as connection:
-        fields = [FieldOfASequenceId(uuid.UUID(str(row[0]))) for row in rows]
-        ReviewQueue(connection).draw_sequences_of(fields)
 
 
 # Every computer that holds the same records holds the same queue (C52 of D-1079, D-1091).
 
 
 @pytest.mark.parametrize(
-    ("staffed", "reasons"),
+    ("staffed", "another", "reasons"),
     [
         # An expert on hand: the flag holds the observation type Open, so nothing is drawn.
-        (True, [(ReviewReason.FLAG, 1)]),
+        (True, None, [ReviewReason.FLAG]),
         # No expert: the type becomes Final under the waiver, and the draw takes the sequence.
-        (
-            False,
-            [
-                (ReviewReason.FLAG, 1),
-                (ReviewReason.RANDOM_CHECK, 1),
-                (ReviewReason.RANDOM_CHECK, 1),
-            ],
-        ),
+        (False, None, [ReviewReason.FLAG, *[ReviewReason.RANDOM_CHECK] * 2]),
+        # One person alone answered another animal, which keeps the sequence out of the draw until
+        # the removal of the animal arrives.
+        (False, "stays", [ReviewReason.FLAG]),
+        (False, "is removed", [ReviewReason.FLAG, *[ReviewReason.RANDOM_CHECK] * 2]),
     ],
 )
 def test_any_order_of_receiving_the_records_gives_the_same_queue(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    reasons: list[tuple[ReviewReason, int]],
+    another: str | None,
+    reasons: list[ReviewReason],
     *,
     staffed: bool,
 ) -> None:
@@ -858,10 +843,15 @@ def test_any_order_of_receiving_the_records_gives_the_same_queue(
     with PartitionWorld.open(tmp_path / "world", experts=experts) as world:
         batch = FoundedBatch.found(world)
         voters = [batch.take() for _ in range(5)]
+        beside = dataclasses.replace(batch, track=open_track(world, batch.sequence))
+        if another is not None:
+            beside.answer(voters[1], "Animal", "Camina")
         batch.arrive_waiting()
         batch.flag(voters[0], "Camina")
         for voter in voters[1:]:
             batch.answer(voter, "Animal", "Camina")
+        if another == "is removed":
+            world.outbox.append(removal_of(world, beside.track, voters[1]))
         batch.arrive_waiting()
         queued = world.rows("SELECT reason, waiting FROM review_queue_entry ORDER BY reason")
         history = world.history.arrivals
@@ -869,5 +859,4 @@ def test_any_order_of_receiving_the_records_gives_the_same_queue(
 
         check_every_landing(tmp_path, records, world)
 
-    expected = sorted((reason.value, waiting) for reason, waiting in reasons)
-    assert [tuple(row) for row in queued] == expected
+    assert [tuple(row) for row in queued] == sorted((reason.value, 1) for reason in reasons)

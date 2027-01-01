@@ -395,9 +395,8 @@ export type OpenedBatch = Pick<
  * belongs to the ranked batch, so another batch shows none.
  *
  * The count comes from the pending item of the assignment's batch, which counts what the canvas
- * counts. The assignment's `sequences_left` leaves out a sequence whose species waits for the
- * experts as «Especie sensible» and whose other fields are Final or answered, so it stands in only
- * when no item has the code.
+ * counts. The assignment's `sequences_left` follows the same rule but leaves out a sequence that the
+ * assignment does not cover, so it stands in only when no item has the code.
  *
  * @param roles - The work of each role.
  * @param opened - The open assignment, or undefined until the core names it.
