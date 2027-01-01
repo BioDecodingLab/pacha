@@ -25,8 +25,10 @@ from pacha.shared_kernel.dtos import ArchiveSource, CardVisit
 from pacha.shared_kernel.enumerations import DeploymentState, TaskKind, TaskState, VisitAction
 from pacha.shared_kernel.identifiers import DeploymentId, VisitId
 from pacha.shared_kernel.views import Visit
+from tests.support.media import deny_reading
 from tests.support.media_archive import (
     FOLDERS,
+    GPS,
     MAPPED,
     PATTERNED,
     REVISION,
@@ -130,6 +132,36 @@ def test_an_archive_on_the_disk_imports_into_the_store_and_the_outbox(tmp_path: 
     assert types[0] == "FolderNamePattern"
     assert "FolderMapping" in types
     assert len([name for name in copies if name.startswith(("IMG", "MOV"))]) == 7
+
+
+@pytest.mark.parametrize(
+    "refused",
+    [(GPS[0],), (*GPS, "DCIM/100MEDIA/IMG_0003.JPG")],
+    ids=["the first photo", "every photo"],
+)
+def test_an_archive_imports_a_card_whose_photos_cannot_be_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, refused: tuple[str, ...]
+) -> None:
+    # Arrange: CAM03_R4 holds photos that give no bytes, so its next file that reads places it.
+    top = tmp_path / "archive"
+    with MediaWorld.open(tmp_path / "live") as world:
+        cards = arrange_archive(world, add_cards=False)
+        _write_tree(top, cards)
+        for file in refused:
+            deny_reading(monkeypatch, top / "Survey 2025" / "Valley" / "CAM03_R4" / file)
+        store = LocalMediaStore(tmp_path / "store", stored_paths(world.own))
+        ports = dataclasses.replace(world.ports, source=CardFolder(), store=store)
+        service = MediaService(world.own, ports)
+        source = ArchiveSource(location="this computer", top_folder=str(top))
+        # Act
+        service.import_archive(world.coordinator, confirmation(source=source))
+        result = service.get_archive_import_result(world.coordinator, source)
+        # Assert
+        by_missing = {
+            tuple(f.file for f in card.missing_files): card.media_recorded
+            for card in result.imported_cards
+        }
+        assert by_missing == {refused: len(cards[PATTERNED]) - len(refused), (): len(cards[MAPPED])}
 
 
 def test_a_cancel_keeps_the_finished_card_and_discards_the_card_in_progress(

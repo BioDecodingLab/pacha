@@ -92,7 +92,7 @@ class ImportCardWorld:
         """Read P1 to P6 in the arranged state."""
         confirmation = call.arguments["confirmation"]
         assert isinstance(confirmation, CardImportConfirmation)
-        files = self.world.source.files(CARD)
+        files = self.world.source.files(CARD).files
         period = self.world.reads.deployment.period
         outside = [f for f in files if f.time is not None and not _inside(f.time, period)]
         checks: dict[str, Callable[[], bool]] = {

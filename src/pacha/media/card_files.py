@@ -8,6 +8,7 @@ class (C8 of D-1066).
 """
 
 import datetime as dt
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Final, Self
 
@@ -220,4 +221,83 @@ class CardFile:
             size_bytes=self.size_bytes,
             time=self.reading.time,
             problem=self.problem,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class UnreadFile:
+    """One file of a card folder whose bytes this computer cannot read (UC-14 main.4).
+
+    PACHA records no medium for such a file, because a medium names its file by the fingerprint
+    of the bytes (row MR5 of docs/design/media.md). A later import of the card adds the file once
+    it reads (UC-14 V1).
+
+    Attributes:
+        file: The file's path inside the card folder, with «/» between folders.
+        file_name: The name that the camera gave the file.
+        size_bytes: The size that the file system gives the file.
+    """
+
+    file: str
+    file_name: str
+    size_bytes: int
+
+    def file_view(self) -> FileView:
+        """Gives the file as an import's result lists it among the missing ones.
+
+        Returns:
+            The file's path, name and size, without a time or a problem.
+        """
+        return FileView(
+            file=self.file,
+            file_name=self.file_name,
+            size_bytes=self.size_bytes,
+            time=None,
+            problem=None,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class CardContents:
+    """What the reading of a card folder gives: the files it read and those it could not.
+
+    A card of which no file can be read is unreadable as a whole, so no such value exists for it
+    (UC-14 E18). A folder without any file is no such card.
+
+    Attributes:
+        files: The files read, in the order of their paths.
+        unread: The files whose bytes cannot be read, in the order of their paths.
+    """
+
+    files: tuple[CardFile, ...]
+    unread: tuple[UnreadFile, ...]
+
+    def __post_init__(self) -> None:
+        """Refuses the contents of a card of which no file can be read (UC-14 E18).
+
+        Raises:
+            OSError: When files went unread and none was read. The callers answer it as they
+                answer a folder that cannot be listed.
+        """
+        if self.unread and not self.files:
+            message = f"none of the {len(self.unread)} files of the card can be read"
+            raise OSError(message)
+
+    @classmethod
+    def of(cls, readings: Iterable[CardFile | UnreadFile]) -> Self:
+        """Sorts the readings of a card's files into the files read and those not read.
+
+        Args:
+            readings: What the reading of each file gave, in the order of the paths.
+
+        Returns:
+            The contents, each part in the order that the readings came.
+
+        Raises:
+            OSError: When the card holds files and none can be read (UC-14 E18).
+        """
+        found = tuple(readings)
+        return cls(
+            files=tuple(reading for reading in found if isinstance(reading, CardFile)),
+            unread=tuple(reading for reading in found if isinstance(reading, UnreadFile)),
         )

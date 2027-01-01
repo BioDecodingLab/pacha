@@ -343,7 +343,7 @@ def test_a_card_import_lists_its_task_in_the_shell_s_file_before_it_reads_the_vi
     confirmation: dict[str, object] = {
         "card_folder": str(card),
         "visit": str(fresh_id()),
-        "grouping_interval": None,
+        "grouping_interval": "PT30S",
         "time_lapse": False,
         "camera_details": None,
         "excluded_files": [],
@@ -385,7 +385,7 @@ def test_an_open_window_hears_of_a_new_task_within_a_second_of_its_start(
     confirmation: dict[str, object] = {
         "card_folder": str(card),
         "visit": str(fresh_id()),
-        "grouping_interval": None,
+        "grouping_interval": "PT30S",
         "time_lapse": False,
         "camera_details": None,
         "excluded_files": [],

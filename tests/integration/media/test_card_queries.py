@@ -431,7 +431,7 @@ def test_a_file_that_another_card_holds_is_no_missing_file(tmp_path: Path) -> No
         files = arrange_card(world)
         world.source.add_card(OTHER_CARD, {SECOND: files[SECOND]})
         world.import_card(OTHER_CARD)
-        held = {str(f.fingerprint) for f in world.source.files(CARD) if f.file == SECOND}
+        held = {str(f.fingerprint) for f in world.source.files(CARD).files if f.file == SECOND}
         import_arranged(world, excluded_files=frozenset(held))
 
         # Act

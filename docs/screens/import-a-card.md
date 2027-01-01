@@ -149,6 +149,10 @@ The preview takes the folder's station, so another station's visit never takes t
 
 Step 2 says «Todos los archivos de esta tarjeta ya están registrados» only when check 4 does not apply although no file needs a copy. That happens when `count_files_already_imported` fails, or when the card's result still lists a file left behind while `list_files_to_copy_again` names none.
 
+## A file that the computer cannot read counts among the missing ones
+
+The preview counts only the files that the computer can read ([MR5](../design/media.md#what-the-reading-of-a-card-decides-beyond-the-design)), so a photo without read permission adds nothing to the figures of step 2. The import copies the others, and `get_card_import_result` names that photo among `missing_files`, without a time. The «Copy cut» card and the notes of an archive's result count it with the missing ones, but the «Imported» view does not name it yet. A later import adds the photo once it reads (V1), and until then step 2 of that import may say that every file is recorded.
+
 ## The entries of V11 must form one deployment
 
 The screen reads `list_card_entries` for the proposal and `list_unregistered_entries` for the station's other entries. The second call covers local days, from one year before the card's first photo until today, which reaches the placement of a season's deployment and every later visit. The design leaves this period open ([D-1114](../decisions.md#how-the-coding-runs)). Each entry names its camera, since a station that held two cameras proposes one deployment for each ([D-683](../decisions.md#phase-2-requirements-september-to-november-2026)).

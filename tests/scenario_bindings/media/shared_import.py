@@ -54,7 +54,7 @@ class SharedClaims:
             pair.laptop.coordinator, self.folder()
         )
         office = fingerprints_recorded(pair.office.outbox.appended)
-        prints = {f.file: str(f.fingerprint) for f in pair.laptop.source.files(self.folder())}
+        prints = {f.file: str(f.fingerprint) for f in pair.laptop.source.files(self.folder()).files}
         times = {
             str(row.fingerprint): dt.datetime.fromisoformat(str(row.imported_at))
             for row in pair.office.media()

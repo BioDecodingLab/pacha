@@ -24,11 +24,14 @@ from pacha.shared_kernel.enumerations import TaskState
 from pacha.shared_kernel.errors import InvalidInputError, UnknownIdentifierError
 from pacha.shared_kernel.identifiers import BackupPlaceId, CardId, MediaId, PersonId
 from tests.support.card_queries import plain_request
+from tests.support.media import deny_reading
 from tests.support.media_world import (
     DEPLOYMENT,
+    FIRST_PHOTO,
     RETRIEVAL,
     RETRIEVED_AT,
     MediaWorld,
+    burst,
     jpeg,
     plain_confirmation,
 )
@@ -170,6 +173,154 @@ def test_an_import_whose_card_folder_cannot_be_read_is_refused_at_its_confirmati
         (task,) = world.tasks()
         assert task.state is TaskState.FAILED
         assert CARD_LABEL not in world.failure_of(task)
+
+
+def test_a_card_of_which_no_file_reads_is_unreadable_as_a_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange: the only photo of the card lies on a damaged part of it (UC-14 E18).
+    card = tmp_path / "reader" / CARD_LABEL
+    (card / "DCIM").mkdir(parents=True)
+    (card / "DCIM" / "0001.JPG").write_bytes(jpeg(FIRST_PHOTO))
+    deny_reading(monkeypatch, card / "DCIM" / "0001.JPG")
+    with _reading_the_disk(tmp_path) as (world, service):
+        # Act
+        with pytest.raises(InvalidInputError, match="get_card_reading_problem") as previewed:
+            service.get_card_import_preview(world.coordinator, plain_request(str(card)))
+        with pytest.raises(InvalidInputError, match="get_card_reading_problem") as imported:
+            service.import_card(world.coordinator, plain_confirmation(str(card)))
+
+        # Assert
+        assert (previewed.value.location, imported.value.location) == ("request", "confirmation")
+        assert not world.outbox.appended
+
+
+def test_a_card_pulled_out_during_its_reading_fails_as_a_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange: the card leaves its reader when the second of its two photos is read (UC-14 E18).
+    card = tmp_path / "reader" / CARD_LABEL
+    (card / "DCIM").mkdir(parents=True)
+    for name in ("0001.JPG", "0002.JPG"):
+        (card / "DCIM" / name).write_bytes(jpeg(FIRST_PHOTO))
+    pulled = card / "DCIM" / "0002.JPG"
+    read_bytes = Path.read_bytes
+
+    def pull_out(path: Path) -> bytes:
+        if path == pulled:
+            path.unlink()
+        return read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", pull_out)
+    # Act and assert: one file read before the other is no partly read card.
+    with pytest.raises(FileNotFoundError):
+        CardFolder(workers=1).files(str(card))
+
+
+@pytest.mark.parametrize("time_lapse", [False, True])
+@pytest.mark.parametrize("seconds", [-5, 0])
+def test_a_preview_refuses_an_interval_of_zero_or_below(
+    tmp_path: Path, seconds: int, *, time_lapse: bool
+) -> None:
+    # Arrange: a card of one photo, and 0 seconds would otherwise read as the 30 seconds.
+    with MediaWorld.open(tmp_path) as world:
+        world.source.add_card(CARD_LABEL, {"DCIM/0001.JPG": jpeg(FIRST_PHOTO)})
+        interval = dt.timedelta(seconds=seconds)
+        # Act
+        with pytest.raises(InvalidInputError, match="more than 0 seconds") as refused:
+            world.service.get_card_import_preview(
+                world.coordinator,
+                plain_request(CARD_LABEL, grouping_interval=interval, time_lapse=time_lapse),
+            )
+
+        # Assert
+        assert refused.value.location == "request"
+
+
+def test_a_preview_takes_any_interval_above_zero_and_30_seconds_for_none(
+    tmp_path: Path,
+) -> None:
+    # Arrange: time-lapse photos are a sequence each, so no interval groups them (UC-14 V4).
+    with MediaWorld.open(tmp_path) as world:
+        world.source.add_card(CARD_LABEL, {"DCIM/0001.JPG": jpeg(FIRST_PHOTO)})
+        shortest = dt.timedelta(microseconds=1)
+        # Act
+        grouped = world.service.get_card_import_preview(
+            world.coordinator, plain_request(CARD_LABEL, grouping_interval=shortest)
+        )
+        lapse = world.service.get_card_import_preview(
+            world.coordinator,
+            plain_request(CARD_LABEL, grouping_interval=shortest, time_lapse=True),
+        )
+        unasked = world.service.get_card_import_preview(
+            world.coordinator, plain_request(CARD_LABEL, grouping_interval=None)
+        )
+
+        # Assert
+        assert (grouped.grouping_interval, lapse.grouping_interval) == (shortest, None)
+        assert unasked.grouping_interval == dt.timedelta(seconds=30)
+
+
+@pytest.mark.parametrize(
+    ("interval", "time_lapse"),
+    [
+        (dt.timedelta(seconds=-5), False),
+        (dt.timedelta(0), False),
+        (None, False),
+        (dt.timedelta(seconds=-5), True),
+        (dt.timedelta(0), True),
+    ],
+)
+def test_an_import_refuses_an_interval_of_zero_or_below_or_none(
+    tmp_path: Path, interval: dt.timedelta | None, *, time_lapse: bool
+) -> None:
+    with MediaWorld.open(tmp_path) as world:
+        world.source.add_card(CARD_LABEL, {"DCIM/0001.JPG": jpeg(FIRST_PHOTO)})
+        # Act
+        with pytest.raises(InvalidInputError, match="more than 0 seconds") as refused:
+            world.import_card(CARD_LABEL, grouping_interval=interval, time_lapse=time_lapse)
+
+        # Assert
+        assert refused.value.location == "confirmation"
+        assert not world.outbox.appended
+        assert not world.tasks()
+
+
+def test_an_import_and_a_regrouping_take_any_interval_above_zero(tmp_path: Path) -> None:
+    with MediaWorld.open(tmp_path) as world:
+        world.source.add_card(CARD_LABEL, burst(FIRST_PHOTO, [1]))
+        shortest = dt.timedelta(microseconds=1)
+        # Act
+        world.import_card(CARD_LABEL, grouping_interval=shortest)
+        (card,) = world.cards()
+        world.service.regroup_sequences(
+            world.coordinator, CardId(uuid.UUID(str(card.id))), 2 * shortest
+        )
+
+        # Assert
+        (regrouped,) = world.cards()
+        assert (card.grouping_interval, regrouped.grouping_interval) == (1, 2)
+        assert len(world.sequences()) == 2
+
+
+@pytest.mark.parametrize("seconds", [-5, 0])
+def test_a_regrouping_refuses_an_interval_of_zero_or_below(tmp_path: Path, seconds: int) -> None:
+    with MediaWorld.open(tmp_path) as world:
+        world.source.add_card(CARD_LABEL, burst(FIRST_PHOTO, [1]))
+        world.import_card(CARD_LABEL)
+        (card,) = world.cards()
+        appended = len(world.outbox.appended)
+        # Act
+        with pytest.raises(InvalidInputError, match="more than 0 seconds") as refused:
+            world.service.regroup_sequences(
+                world.coordinator,
+                CardId(uuid.UUID(str(card.id))),
+                dt.timedelta(seconds=seconds),
+            )
+
+        # Assert
+        assert refused.value.location == "grouping_interval"
+        assert len(world.outbox.appended) == appended
 
 
 def test_a_card_that_no_visit_took_out_is_refused_as_unknown(tmp_path: Path) -> None:

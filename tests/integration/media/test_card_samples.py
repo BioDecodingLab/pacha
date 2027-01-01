@@ -89,7 +89,7 @@ def read_card(tmp_path: Path) -> tuple[dict[str, tuple[bytes, Expected]], dict[s
         path = folder / file
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(content)
-    files = CardFolder().files(str(folder))
+    files = CardFolder().files(str(folder)).files
     return card, {file.file: file for file in files}
 
 
@@ -140,6 +140,6 @@ def test_a_file_keeps_the_time_of_its_file_system_in_local_time(tmp_path: Path) 
     instant = dt.datetime(2025, 5, 20, 9, 30, tzinfo=dt.UTC)
     os.utime(path, (instant.timestamp(), instant.timestamp()))
 
-    [file] = CardFolder().files(str(folder))
+    [file] = CardFolder().files(str(folder)).files
 
     assert file.file_system_time == instant.astimezone().replace(tzinfo=None)

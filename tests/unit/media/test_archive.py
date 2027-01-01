@@ -11,9 +11,9 @@ from hypothesis import strategies as st
 
 from pacha.media.archive import (
     card_confirmation,
-    first_photo,
     mapping_name,
     marks_card_folder,
+    photos_in_order,
     select_cards,
     station_of,
 )
@@ -455,17 +455,17 @@ class TestCardFolderMark:
         assert not marks_card_folder(name, is_folder=True)
 
 
-class TestFirstPhoto:
+class TestPhotosInOrder:
     """The tree reads one photo per card folder, the first in the camera's numbering."""
 
-    def test_picks_the_first_photo_by_its_number(self) -> None:
+    def test_lists_the_photos_by_their_number(self) -> None:
         """IMG_9 comes before IMG_10, and a clip or a text file is no photo."""
         paths = [PurePosixPath(p) for p in ("MOV_0001.MP4", "IMG_10.JPG", "IMG_9.jpg", "a.txt")]
-        assert first_photo(paths) == PurePosixPath("IMG_9.jpg")
+        assert photos_in_order(paths) == [PurePosixPath("IMG_9.jpg"), PurePosixPath("IMG_10.JPG")]
 
     def test_a_folder_without_photos_has_none(self) -> None:
-        """A folder of clips alone gives no first photo."""
-        assert first_photo([PurePosixPath("MOV_0001.MP4")]) is None
+        """A folder of clips alone holds no photo."""
+        assert photos_in_order([PurePosixPath("MOV_0001.MP4")]) == []
 
 
 class TestFolderNamePattern:

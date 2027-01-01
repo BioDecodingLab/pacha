@@ -109,7 +109,7 @@ def test_a_real_card_imports_whole_and_cuts_into_the_sequences_of_its_interval(
 ) -> None:
     # Arrange: the card's bytes in memory behind the fake card folder, and a deployment that
     # holds every date, since the test checks the import, not the period.
-    files = CardFolder().files(str(folder))
+    files = CardFolder().files(str(folder)).files
     contents = {file.file: (folder / file.file).read_bytes() for file in files}
     with MediaWorld.open(tmp_path) as world:
         world.reads.deployment = deployment_view(_ANY_TIME)
@@ -224,7 +224,7 @@ def _visit_of(row: dict[str, str], columns: _Columns, number: int) -> CardVisit 
 @functools.cache
 def _read(folder: Path) -> list[CardFile]:
     """Read a real card once for every test that needs it."""
-    return CardFolder().files(str(folder))
+    return list(CardFolder().files(str(folder)).files)
 
 
 def _local(time: dt.datetime) -> dt.datetime:

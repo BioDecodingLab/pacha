@@ -24,7 +24,7 @@ def test_every_fake_file_has_the_same_file_system_time() -> None:
     source = FakeSourceFolder()
     source.add_card("/cards/CAM03_R4", {"IMG_0001.JPG": photo("JPEG")})
 
-    [file] = source.files("/cards/CAM03_R4")
+    [file] = source.files("/cards/CAM03_R4").files
 
     assert file.file_system_time == FILE_SYSTEM_TIME
 

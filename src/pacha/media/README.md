@@ -15,8 +15,9 @@ The following pages describe the module:
 The [code layout page](../../../docs/code-layout.md) names the six files of
 this package: the service with the module's operations, the subscriber, the
 domain classes, the ports, the exceptions and the tables of the module's own
-SQLite file. Three more files read the cards: `card_files.py` holds the values
+SQLite file. Four more files read the cards: `card_files.py` holds the values
 read from a card folder, `readers.py` holds one reader for each family of file
-formats, and `adapters.py` holds the adapters of `SourceFolder` and
-`MediaStore`. `store_paths.py` gives the one path that a card's file has in the
-local store and in the cloud store.
+formats, and `card_reading.py` reads the bytes of a card's files from the disk.
+`adapters.py` holds the adapters of `SourceFolder` and `MediaStore`.
+`store_paths.py` gives the one path that a card's file has in the local store and
+in the cloud store.
