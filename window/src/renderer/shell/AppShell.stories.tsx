@@ -2,9 +2,13 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import type { ReactNode } from 'react';
 import { expect, fn, userEvent, within } from 'storybook/test';
 
+import { TEXTS as CONVERSATION } from '../screens/conversation/texts.ts';
+import { HOME_LABEL } from '../screens/home/texts.ts';
+import { ROUTE_LABEL } from '../screens/take-a-batch/texts.ts';
 import { AppShell } from './AppShell.tsx';
 import { WindowLayout } from './layout.ts';
 import { type NavigationGroup, screenId } from './navigation.ts';
+import { GROUP_TEXTS, SCREEN_TEXTS, SHELL_TEXTS } from './shell-texts.ts';
 
 // A plain shape stands in for the Phosphor icons, which arrive with the screens that use them.
 function SampleIcon(): ReactNode {
@@ -27,10 +31,10 @@ function SampleIcon(): ReactNode {
 // The entries of the Figma's sidebar for an annotator, to show the shell with content.
 const groups: readonly NavigationGroup[] = [
   {
-    label: 'Mi trabajo',
+    label: GROUP_TEXTS.myWork,
     entries: [
-      { id: screenId('inicio'), label: 'Inicio', icon: <SampleIcon /> },
-      { id: screenId('anotar'), label: 'Anotar', icon: <SampleIcon /> },
+      { id: screenId('inicio'), label: HOME_LABEL, icon: <SampleIcon /> },
+      { id: screenId('anotar'), label: ROUTE_LABEL, icon: <SampleIcon /> },
       { id: screenId('respuestas'), label: 'Respuestas a mis dudas', icon: <SampleIcon /> },
     ],
   },
@@ -39,35 +43,35 @@ const groups: readonly NavigationGroup[] = [
 // The 13 entries of the Figma's open narrow menu, frame 157:15321, in its four groups.
 const figmaGroups: readonly NavigationGroup[] = [
   {
-    label: 'Mi trabajo',
+    label: GROUP_TEXTS.myWork,
     entries: [
-      { id: screenId('inicio'), label: 'Inicio', icon: <SampleIcon /> },
-      { id: screenId('conversaciones'), label: 'Conversaciones', icon: <SampleIcon /> },
+      { id: screenId('inicio'), label: HOME_LABEL, icon: <SampleIcon /> },
+      { id: screenId('conversaciones'), label: CONVERSATION.title, icon: <SampleIcon /> },
     ],
   },
   {
-    label: 'Coordinar',
+    label: GROUP_TEXTS.coordinate,
     entries: [
-      { id: screenId('lotes'), label: 'Lotes', icon: <SampleIcon /> },
+      { id: screenId('lotes'), label: SCREEN_TEXTS.batches, icon: <SampleIcon /> },
       { id: screenId('secuencias'), label: 'Secuencias', icon: <SampleIcon /> },
-      { id: screenId('personas'), label: 'Personas', icon: <SampleIcon /> },
-      { id: screenId('campanas'), label: 'Campañas y despliegues', icon: <SampleIcon /> },
-      { id: screenId('camaras'), label: 'Cámaras', icon: <SampleIcon /> },
-      { id: screenId('tarjetas'), label: 'Tarjetas y medios', icon: <SampleIcon /> },
+      { id: screenId('personas'), label: SCREEN_TEXTS.people, icon: <SampleIcon /> },
+      { id: screenId('campanas'), label: SCREEN_TEXTS.surveys, icon: <SampleIcon /> },
+      { id: screenId('camaras'), label: SCREEN_TEXTS.cameras, icon: <SampleIcon /> },
+      { id: screenId('tarjetas'), label: SCREEN_TEXTS.cards, icon: <SampleIcon /> },
     ],
   },
   {
     label: 'Datos',
     entries: [
       { id: screenId('acuerdo'), label: 'Acuerdo entre personas', icon: <SampleIcon /> },
-      { id: screenId('conjuntos'), label: 'Conjuntos de datos', icon: <SampleIcon /> },
-      { id: screenId('exportar'), label: 'Exportar', icon: <SampleIcon /> },
+      { id: screenId('conjuntos'), label: SCREEN_TEXTS.datasets, icon: <SampleIcon /> },
+      { id: screenId('exportar'), label: SCREEN_TEXTS.export, icon: <SampleIcon /> },
       { id: screenId('ejecutar-modelo'), label: 'Ejecutar el modelo', icon: <SampleIcon /> },
     ],
   },
   {
-    label: 'Organización',
-    entries: [{ id: screenId('regla'), label: 'Regla de consenso', icon: <SampleIcon /> }],
+    label: GROUP_TEXTS.organisation,
+    entries: [{ id: screenId('regla'), label: SCREEN_TEXTS.consensusRule, icon: <SampleIcon /> }],
   },
 ];
 
@@ -147,9 +151,9 @@ export const MediumWithTooltip: Story = {
     const canvas = within(canvasElement);
     await userEvent.tab();
     await userEvent.tab();
-    const button = canvas.getByRole('button', { name: 'Inicio' });
+    const button = canvas.getByRole('button', { name: HOME_LABEL });
     await expect(button).toHaveFocus();
-    await expect(await within(document.body).findByRole('tooltip')).toHaveTextContent('Inicio');
+    await expect(await within(document.body).findByRole('tooltip')).toHaveTextContent(HOME_LABEL);
     // «Sobre bosque/marca», #DCE9DF, which reaches 10:1 on the forest green.
     await expect(getComputedStyle(button).outlineColor).toBe('rgb(220, 233, 223)');
   },
@@ -163,10 +167,10 @@ export const NarrowMenuOpen: Story = {
   args: { layout: WindowLayout.Narrow },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await userEvent.click(canvas.getByRole('button', { name: 'Abrir el menú' }));
-    const menu = await within(document.body).findByRole('dialog', { name: 'Menú' });
+    await userEvent.click(canvas.getByRole('button', { name: SHELL_TEXTS.openMenu }));
+    const menu = await within(document.body).findByRole('dialog', { name: SHELL_TEXTS.menu });
     await expect(
-      within(menu).getByRole('navigation', { name: 'Navegación principal' }),
+      within(menu).getByRole('navigation', { name: SHELL_TEXTS.mainNavigation }),
     ).toBeVisible();
   },
 };
@@ -179,7 +183,7 @@ const figmaMenuArgs = {
   layout: WindowLayout.Narrow,
   groups: figmaGroups,
   activeId: screenId('lotes'),
-  topBar: <p className="story-breadcrumb">Lotes</p>,
+  topBar: <p className="story-breadcrumb">{SCREEN_TEXTS.batches}</p>,
   sidebarFooter: () => <PersonCard />,
 };
 
@@ -201,9 +205,11 @@ export const NarrowMenuOpenSmallest: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await expect([window.innerWidth, window.innerHeight]).toEqual([640, 560]);
-    await userEvent.click(canvas.getByRole('button', { name: 'Abrir el menú' }));
-    const menu = within(await within(document.body).findByRole('dialog', { name: 'Menú' }));
-    const navigation = menu.getByRole('navigation', { name: 'Navegación principal' });
+    await userEvent.click(canvas.getByRole('button', { name: SHELL_TEXTS.openMenu }));
+    const menu = within(
+      await within(document.body).findByRole('dialog', { name: SHELL_TEXTS.menu }),
+    );
+    const navigation = menu.getByRole('navigation', { name: SHELL_TEXTS.mainNavigation });
     const entries = within(navigation).getAllByRole('button');
     await expect(entries).toHaveLength(13);
     // Each label stays on one line, so each entry keeps the Figma's 34 px.
@@ -211,7 +217,7 @@ export const NarrowMenuOpenSmallest: Story = {
       Array.from({ length: 13 }, () => 34),
     );
 
-    const lastEntry = menu.getByRole('button', { name: 'Regla de consenso' });
+    const lastEntry = menu.getByRole('button', { name: SCREEN_TEXTS.consensusRule });
     lastEntry.focus();
     await expect(lastEntry).toHaveFocus();
     await expect(lastEntry.getBoundingClientRect().bottom + FOCUS_RING_REACH).toBeLessThanOrEqual(
@@ -241,12 +247,14 @@ export const NarrowMenuOpenFrameSize: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await expect([window.innerWidth, window.innerHeight]).toEqual([680, 720]);
-    await userEvent.click(canvas.getByRole('button', { name: 'Abrir el menú' }));
-    const menu = within(await within(document.body).findByRole('dialog', { name: 'Menú' }));
-    const navigation = menu.getByRole('navigation', { name: 'Navegación principal' });
+    await userEvent.click(canvas.getByRole('button', { name: SHELL_TEXTS.openMenu }));
+    const menu = within(
+      await within(document.body).findByRole('dialog', { name: SHELL_TEXTS.menu }),
+    );
+    const navigation = menu.getByRole('navigation', { name: SHELL_TEXTS.mainNavigation });
 
     await expect(navigation.scrollHeight).toBe(navigation.clientHeight);
-    const lastEntry = menu.getByRole('button', { name: 'Regla de consenso' });
+    const lastEntry = menu.getByRole('button', { name: SCREEN_TEXTS.consensusRule });
     await expect(lastEntry.getBoundingClientRect().bottom).toBe(650);
     const card = menu.getByText('Tarjeta de la persona').getBoundingClientRect();
     await expect([card.top, card.bottom]).toEqual([665, 719]);
@@ -269,7 +277,7 @@ export const WideWithTextSpacing: Story = {
   ],
   play: async ({ canvasElement }) => {
     const navigation = within(canvasElement).getByRole('navigation', {
-      name: 'Navegación principal',
+      name: SHELL_TEXTS.mainNavigation,
     });
     const entries = within(navigation).getAllByRole('button');
     await expect(entries).toHaveLength(13);

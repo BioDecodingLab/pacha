@@ -12,6 +12,7 @@ import { Tooltip } from 'radix-ui';
 import lockupUrl from '../assets/pacha-lockup.png';
 import markUrl from '../assets/pacha-mark.png';
 import type { NavigationEntry, NavigationGroup, ScreenId } from './navigation.ts';
+import { SHELL_TEXTS } from './shell-texts.ts';
 
 /** The two forms of the sidebar. */
 export const SidebarForm = {
@@ -136,7 +137,7 @@ function Group({ form, group, activeId, onNavigate }: GroupProps): ReactNode {
 export function Sidebar({ form, groups, activeId, onNavigate, footer }: SidebarProps): ReactNode {
   const full = form === SidebarForm.Full;
   return (
-    <nav aria-label="Navegación principal" className={`sidebar sidebar--${form}`}>
+    <nav aria-label={SHELL_TEXTS.mainNavigation} className={`sidebar sidebar--${form}`}>
       {full ? (
         <img className="sidebar__lockup" src={lockupUrl} alt="PACHA" width={168} height={56} />
       ) : (

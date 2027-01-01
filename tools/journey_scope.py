@@ -10,7 +10,8 @@ A spec file reaches a file of window/ through the import graph of the files that
 Its roots are the spec itself with its folder of screenshot baselines, plus the following:
 
 - A spec that imports e2e/storybook.ts reads the built Storybook: every file of .storybook/
-  and each story file whose ID prefix the spec names, or every story file when it names none.
+  and each story file that the spec names, or every story file when it names none. A spec names
+  a story file by the ID prefix or by the start of one of the file's titles.
 - A spec that drives Electron reads the built window: the three entries of electron-vite, its
   settings with the plugins that they import, and the page's public folder.
 
@@ -117,6 +118,9 @@ _STORY_TITLE: Final = re.compile(r"""\btitle:\s*(['"`])([^'"`\n]*/[^'"`\n]*)\1""
 _STORYBOOK_DASHED: Final = re.compile(
     "[" + re.escape(" \u2019\u2013\u2014\u2015\u2032\u00bf'`~!@#$%^&*()_|+-=?;:\",.<>{}[]\\/") + "]"
 )
+# A spec that opens every story under a start of titles, as e2e/english.ts does, names no story
+# by its ID; it gives the start itself, such as «titlePrefix: 'Shell/'».
+_TITLE_START: Final = re.compile(r"""\btitlePrefix:\s*(['"`])(?P<start>[^'"`\n]+)\1""")
 # A spec that drives Electron imports Playwright's launcher, `_electron`.
 _ELECTRON_LAUNCH: Final = re.compile(r"\b_electron\b")
 # A row of the route table names its screen's component, as in «Screen: CamerasScreen».
@@ -350,7 +354,7 @@ class _Window:
 
     folder: Path
     specs: tuple[WindowPath, ...]
-    # Each story file with the ID prefixes of its titles; an empty set when it has none.
+    # Each story file with its titles; an empty set when it has none.
     stories: Mapping[WindowPath, frozenset[str]]
     storybook_settings: tuple[WindowPath, ...]
     page_public_files: tuple[WindowPath, ...]
@@ -362,10 +366,7 @@ class _Window:
             folder=folder,
             specs=_files_under(folder, "e2e", lambda name: bool(_SPEC_FILE.search(name))),
             stories={
-                story: frozenset(
-                    storybook_id_prefix(found[2])
-                    for found in _STORY_TITLE.finditer(_text(folder / story))
-                )
+                story: frozenset(found[2] for found in _STORY_TITLE.finditer(_text(folder / story)))
                 for story in _files_under(folder, "src", lambda name: name.endswith(".stories.tsx"))
             },
             storybook_settings=_files_under(folder, STORYBOOK_SETTINGS, lambda _: True),
@@ -389,18 +390,24 @@ class _Window:
         return graph.walk(roots, opened)
 
     def _stories_named_by(self, spec: WindowPath) -> list[WindowPath]:
-        """Give the story files whose ID prefix the spec names, or all when it names none.
+        """Give the story files that the spec names, or every story file when it names none.
 
         A story file without a title of its own may hold any story, so every story spec reads it.
-        A prefix counts when a dash pair or the end of a quoted text follows it, as in
-        «'screens-cameras--list'» or «const STORY = 'screens-foundorganisation'».
+        An ID prefix counts when a dash pair or the end of a quoted text follows it, as in
+        «'screens-cameras--list'» or «const STORY = 'screens-foundorganisation'». A start of
+        titles, as in «titlePrefix: 'Shell/'», names each title that starts with it.
         """
         text = _text(self.folder / spec)
+        starts = tuple(found["start"] for found in _TITLE_START.finditer(text))
         named = [
             story
-            for story, prefixes in self.stories.items()
-            if not prefixes
-            or any(re.search(rf"{re.escape(prefix)}(?:--|['\"`])", text) for prefix in prefixes)
+            for story, titles in self.stories.items()
+            if not titles
+            or any(
+                title.startswith(starts)
+                or re.search(rf"{re.escape(storybook_id_prefix(title))}(?:--|['\"`])", text)
+                for title in titles
+            )
         ]
         if not any(self.stories[story] for story in named):
             return list(self.stories)

@@ -9,6 +9,7 @@
 import type { BrowserWindowConstructorOptions } from 'electron';
 
 import tokens from '../../design/tokens.json';
+import { SHOWN_TEXTS } from './texts.ts';
 
 /** A width and a height in CSS pixels. */
 export interface Size {
@@ -26,7 +27,7 @@ function backgroundColour(dark: boolean): string {
   // The window's frame takes the page's background, so no white flash shows before the page.
   const colour = tokens.colors['Neutros/fondo'][dark ? 1 : 0];
   if (colour === undefined) {
-    throw new Error('design/tokens.json lacks a mode of the colour «Neutros/fondo».');
+    throw new Error(SHOWN_TEXTS.missingBackground);
   }
   return colour;
 }

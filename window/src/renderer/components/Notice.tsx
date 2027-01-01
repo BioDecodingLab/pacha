@@ -10,6 +10,7 @@
 import type { ReactNode } from 'react';
 
 import { ChipButton, ChipTone } from './Button.tsx';
+import { COMPONENT_TEXTS } from './component-texts.ts';
 import { Glyph } from './icons.tsx';
 import { IconTile, TileSize, type TileTone } from './IconTile.tsx';
 import './notice.css';
@@ -148,7 +149,7 @@ export function NotificationRow({
       <div className="notification__text">
         <p className="notification__title">
           {title}
-          {unread ? <span className="visually-hidden"> (No leído)</span> : null}
+          {unread ? <span className="visually-hidden">{COMPONENT_TEXTS.unread}</span> : null}
         </p>
         <p className="notification__description">{description}</p>
       </div>
@@ -196,7 +197,7 @@ export function OfflineReminder({ children, action, onDismiss }: OfflineReminder
       <button
         type="button"
         className="offline-reminder__close"
-        aria-label="Cerrar el aviso"
+        aria-label={COMPONENT_TEXTS.closeNotice}
         onClick={onDismiss}
       >
         <Glyph name="close" />

@@ -8,6 +8,8 @@
 import type { ReactNode } from 'react';
 import { Dialog, VisuallyHidden } from 'radix-ui';
 
+import { SHELL_TEXTS } from './shell-texts.ts';
+
 /** The menu's content and its open state, which the shell keeps. */
 export interface NarrowMenuProps {
   /** Whether the menu is open. */
@@ -54,17 +56,17 @@ function CloseIcon(): ReactNode {
 export function NarrowMenu({ open, onOpenChange, children }: NarrowMenuProps): ReactNode {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Trigger className="narrow-menu__open" aria-label="Abrir el menú">
+      <Dialog.Trigger className="narrow-menu__open" aria-label={SHELL_TEXTS.openMenu}>
         <ListIcon />
       </Dialog.Trigger>
       <Dialog.Portal>
         <Dialog.Overlay className="narrow-menu__veil" />
         <Dialog.Content className="narrow-menu" aria-describedby={undefined}>
           <VisuallyHidden.Root asChild>
-            <Dialog.Title>Menú</Dialog.Title>
+            <Dialog.Title>{SHELL_TEXTS.menu}</Dialog.Title>
           </VisuallyHidden.Root>
           {children}
-          <Dialog.Close className="narrow-menu__close" aria-label="Cerrar el menú">
+          <Dialog.Close className="narrow-menu__close" aria-label={SHELL_TEXTS.closeMenu}>
             <CloseIcon />
           </Dialog.Close>
         </Dialog.Content>

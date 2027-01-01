@@ -47,19 +47,20 @@ import {
 } from '../screens/start-to-annotate/StartToAnnotate.tsx';
 import { ROUTE_LABEL } from '../screens/take-a-batch/texts.ts';
 import { type NavigationGroup, type ScreenId, screenId } from './navigation.ts';
+import { FAULT_TEXTS, GROUP_TEXTS, SCREEN_TEXTS } from './shell-texts.ts';
 
 /** The groups of the sidebar, in the order that the sidebar shows them. */
 export const ScreenGroup = {
   /** The person's own work, such as the home screen and annotation. */
-  MyWork: 'Mi trabajo',
+  MyWork: GROUP_TEXTS.myWork,
   /** The coordination of batches, people, surveys, cameras and cards. */
-  Coordinate: 'Coordinar',
+  Coordinate: GROUP_TEXTS.coordinate,
   /** The analyses, the dataset versions and the exports. */
-  Analyse: 'Analizar',
+  Analyse: GROUP_TEXTS.analyse,
   /** The models, their training and evaluation, and inference. */
-  Models: 'Modelos',
+  Models: GROUP_TEXTS.models,
   /** The organisation's settings. */
-  Organisation: 'Organización',
+  Organisation: GROUP_TEXTS.organisation,
 } as const;
 
 /** One of the groups of the sidebar. */
@@ -79,7 +80,7 @@ export interface ScreenRoute {
   readonly id: ScreenId;
   /** The sidebar group of the entry. */
   readonly group: ScreenGroup;
-  /** The entry's Spanish label, which the breadcrumbs and the window's title repeat. */
+  /** The entry's label in the page's language, which the breadcrumbs and the title repeat. */
   readonly label: string;
   /**
    * The screen's last crumb when it differs from the label, as the Figma's «Modelos › Registro»
@@ -146,7 +147,7 @@ export const ROUTES: readonly ScreenRoute[] = [
   {
     id: screenId('lotes'),
     group: ScreenGroup.Coordinate,
-    label: 'Lotes',
+    label: SCREEN_TEXTS.batches,
     icon: <Glyph name="stack" />,
     Screen: BatchesScreen,
   },
@@ -171,67 +172,67 @@ export const ROUTES: readonly ScreenRoute[] = [
   {
     id: screenId('personas'),
     group: ScreenGroup.Coordinate,
-    label: 'Personas',
+    label: SCREEN_TEXTS.people,
     icon: <Glyph name="users" />,
     Screen: People,
   },
   {
     id: screenId('campanas'),
     group: ScreenGroup.Coordinate,
-    label: 'Campañas y despliegues',
+    label: SCREEN_TEXTS.surveys,
     icon: <Glyph name="map-pin" />,
     Screen: CampaignsScreen,
   },
   {
     id: screenId('camaras'),
     group: ScreenGroup.Coordinate,
-    label: 'Cámaras',
+    label: SCREEN_TEXTS.cameras,
     icon: <Glyph name="camera" />,
     Screen: CamerasScreen,
   },
   {
     id: screenId('tarjetas'),
     group: ScreenGroup.Coordinate,
-    label: 'Tarjetas y medios',
+    label: SCREEN_TEXTS.cards,
     icon: <Glyph name="stack" />,
     Screen: CardsScreen,
   },
   {
     id: screenId('conjuntos'),
     group: ScreenGroup.Analyse,
-    label: 'Conjuntos de datos',
+    label: SCREEN_TEXTS.datasets,
     icon: <Glyph name="database" />,
     Screen: DatasetVersionsScreen,
   },
   {
     id: screenId('exportar'),
     group: ScreenGroup.Analyse,
-    label: 'Exportar',
+    label: SCREEN_TEXTS.export,
     icon: <Glyph name="upload" />,
     Screen: ExportPackageScreen,
   },
   {
     id: screenId('modelos'),
     group: ScreenGroup.Models,
-    label: 'Modelos',
-    crumb: 'Registro',
+    label: SCREEN_TEXTS.models,
+    crumb: SCREEN_TEXTS.modelRegistry,
     icon: <Glyph name="brain" />,
     Screen: ModelsScreen,
   },
   {
     id: screenId('regla'),
     group: ScreenGroup.Organisation,
-    section: 'Ajustes',
-    label: 'Regla de consenso',
+    section: SCREEN_TEXTS.settings,
+    label: SCREEN_TEXTS.consensusRule,
     icon: <Glyph name="gear" />,
     Screen: ConsensusRuleScreen,
   },
   {
     id: screenId('individuos'),
     group: ScreenGroup.Organisation,
-    section: 'Ajustes',
-    label: 'Catálogo de individuos',
-    crumb: 'Individuos',
+    section: SCREEN_TEXTS.settings,
+    label: SCREEN_TEXTS.individualCatalogue,
+    crumb: SCREEN_TEXTS.individuals,
     icon: <Glyph name="fingerprint" />,
     Screen: IndividualsScreen,
   },
@@ -250,7 +251,7 @@ export const ROUTES: readonly ScreenRoute[] = [
   {
     id: NOTICES_SCREEN,
     group: ScreenGroup.MyWork,
-    label: 'Avisos',
+    label: SCREEN_TEXTS.notices,
     icon: null,
     Screen: NoticesScreen,
     listed: false,
@@ -275,7 +276,7 @@ export class RouteTable {
     const seen = new Set<ScreenId>();
     for (const { id } of routes) {
       if (seen.has(id)) {
-        throw new Error(`Two routes share the identifier «${id}»; each screen needs its own.`);
+        throw new Error(FAULT_TEXTS.twoRoutes(id));
       }
       seen.add(id);
     }

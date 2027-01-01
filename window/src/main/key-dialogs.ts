@@ -14,35 +14,25 @@
 import type { MessageBoxOptions } from 'electron';
 
 import { SecureStoreSilentError } from './core-process.ts';
+import { SHOWN_TEXTS } from './texts.ts';
 
-/** The message after a lost key, in the Spanish of the screens. */
+/** The message after a lost key, which `texts.ts` words. */
 export const KEY_LOSS_MESSAGE: Readonly<MessageBoxOptions> = {
   type: 'warning',
   title: 'PACHA',
-  message: 'Se perdió lo que esta computadora no había enviado',
-  detail:
-    'El almacén seguro del sistema ya no tiene la clave que abre los archivos de PACHA en esta ' +
-    'computadora. PACHA los guardó aparte y empezó archivos nuevos. Entra otra vez en tu ' +
-    'organización, como en una computadora nueva, y PACHA llenará los archivos nuevos con los ' +
-    'registros que todos comparten. Tus respuestas y cambios que seguían por enviar no se pueden ' +
-    'recuperar.',
-  buttons: ['Entendido'],
+  ...SHOWN_TEXTS.keyLost,
+  buttons: [SHOWN_TEXTS.understood],
 };
 
 /**
- * The message while the secure store does not answer, in the Spanish of the screens. A second
- * launch would only show the window of the PACHA that waits in the tray, so the person quits first
- * (D-1060).
+ * The message while the secure store does not answer. A second launch would only show the window
+ * of the PACHA that waits in the tray, so the person quits first (D-1060).
  */
 export const STORE_SILENT_MESSAGE: Readonly<MessageBoxOptions> = {
   type: 'error',
   title: 'PACHA',
-  message: 'El almacén seguro del sistema no responde',
-  detail:
-    'Ese almacén guarda la clave que abre los archivos de PACHA en esta computadora, y sin ella ' +
-    'PACHA no puede empezar. PACHA no cambió nada. Activa o desbloquea el almacén, elige «Salir de ' +
-    'PACHA» en el icono de PACHA junto al reloj y abre PACHA otra vez.',
-  buttons: ['Entendido'],
+  ...SHOWN_TEXTS.storeSilent,
+  buttons: [SHOWN_TEXTS.understood],
 };
 
 /**

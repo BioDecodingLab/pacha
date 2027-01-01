@@ -278,6 +278,8 @@ export const WORK: TwinOf<typeof Spanish.WORK> = {
 
 A component imports `./texts.ts` and never names the twin. The plugin of `window/scripts/text-twins.ts` answers that import with the English texts on an English page and with the Spanish ones otherwise. `window/src/renderer/language.ts` alone reads the language from the address. Node scripts and Playwright specs run without the plugin, so they read the Spanish texts.
 
+The main process has no page, so the plugin never runs there, and its texts stand in `window/src/main/texts.ts`, with both languages side by side ([the arbiter's ruling of 30 December 2026](decisions.md#how-the-coding-runs)). The type of that file asks for each text in each language, so `tsc` refuses a missing one, and `texts:check` asks no twin of it. The main process shows the Spanish texts until the switch of the language arrives ([UC-44](use-cases/UC-44.md)).
+
 A new text needs the following steps, all in one pull request:
 
 1. Write the Spanish text in the text file of its screen. A new text file is named `texts.ts`, or with a name that ends in `-texts.ts`.
