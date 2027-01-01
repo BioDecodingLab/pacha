@@ -96,7 +96,7 @@ The following table lists the canvas's states, each with a story and a journey:
 | Saved | The dialog «Guardada» over the canvas: her answer in neutral badges, «Te faltan 105.» and «Siguiente secuencia». | UC-02 step 4, frame 51:2451 |
 | Blank saved | The same dialog, saying «Respondiste que no hay animal en esta secuencia.» with no badges. | UC-02 V6 |
 | Moving on | «Buscando la próxima secuencia…» while the next sequence is read, with no panel, no «Listo, siguiente» and no «No hay animal». The footer keeps «Devolver el lote» when the opening screen gives it. | UC-02 step 4 |
-| Set aside | After «Luego», the next sequence shows, and this one returns at the end of the batch with her work and its time on screen. It does not return once she accepted a proposal on it, as the [open points](annotate-with-proposals.md#open-points) say. | UC-02 V11 |
+| Set aside | After «Luego», the next sequence shows, and this one returns at the end of the batch with her work and its time on screen. | UC-02 V11 |
 | Recovered work | A warning line at the foot of the stage says «Recuperamos tu trabajo sin guardar de esta secuencia: PACHA lo guarda con cada cambio.», and the sequence shows her work. | UC-02 E2, frame 183:16443 |
 | Save failed | A red band above the line of fields names the cause, her answer stays and both acts work again. The same band names a check that failed. | UC-02 E4, E8, E10, E15 |
 | Missing answer | The amber band at the foot of the stage names the fields without an answer and says that nothing saved. | UC-02 E8, frame 305:39864 |
@@ -206,7 +206,7 @@ Both acts call `list_rule_violations` before `record_sequence_answers`. The core
 The following rules shape the check:
 
 - **A change takes the band away.** The band of a missing field and the band of a failed check leave as soon as she changes a mark or the count. The check runs again at her next press of the act.
-- **The raised count.** «Es un grupo más grande» starts a count one above the tracks, and the stepper moves it. The count never goes below that, and «Volver a contar las pistas» takes the raise away. A count that the tracks reach, or that no animal holds any more, stops being raised.
+- **The raised count.** «Es un grupo más grande» starts a count one above the tracks, and the stepper moves it. The count never goes below that, and «Volver a contar las pistas» takes the raise away. A count stops being raised once the tracks of its species reach it, or once she takes the species off its last animal. The count of a species whose animals she removed waits for an undo to bring them back.
 - **Only a named species.** Animals without a species, and animals answered «No se ve», show no link, since the core's raised counts name a species.
 - **The dialog starts on «Revisar la cuenta».** Enter therefore saves nothing, as the dialog says. After a return the focus goes to the box of the raised count, or to the control that held the focus when she asked to save, as for a warning that names no count.
 - **One check for each press.** Keeping the count saves the answer that the dialog holds, without a second check, since the dialog is modal and the answer cannot change while it is open.

@@ -3,10 +3,12 @@
  * holds, which of them an acceptance takes, and how an accepted value travels in her answer
  * (UC-02 V5 and E6).
  *
- * The core decides what an acceptance records, so the rules here repeat its choice for the
- * screen: two models that name different values on a field of one value leave that field out of
- * every acceptance of several values, and she picks one herself (UC-02 E6.1, D-688). Each rule
- * returns a new value and reads no clock and no screen, so a test arranges it with plain data.
+ * An acceptance stays in her draft until she saves, so that undo takes it back (D-296, the
+ * arbiter's reopenable decision under D-1114). The rules here therefore repeat the core's own
+ * choice of what an acceptance takes: two models that name different values on a field of one
+ * value leave that field out of every acceptance of several values, and she picks one herself
+ * (UC-02 E6.1, D-688). Each rule returns a new value and reads no clock and no screen, so a test
+ * arranges it with plain data.
  */
 
 import type { components } from '../../../shared/api/schema.ts';
@@ -178,7 +180,8 @@ function matches(
  *
  * On a field of one value, her answer stays and the acceptance takes nothing there (UC-02 V5.3
  * «She fixes the rest»). On a field of several values, each proposed value that she has not
- * marked joins hers, as accept_proposals records it (D-688). Her «No se ve» and her doubt stay.
+ * marked joins hers, as the core's accept_proposals does (D-688). Her «No se ve» and her doubt
+ * stay.
  *
  * @param taken - The values that the acceptance takes.
  * @param draft - What she marked.
@@ -200,58 +203,29 @@ export function keepingHers(
   });
 }
 
-/** One call of accept_proposals, with the values that it records in her draft. */
-export interface AcceptanceCall {
-  /** What the call sends. */
-  readonly acceptance: ProposalAcceptance;
-  /** The values that it records. */
-  readonly fills: readonly TakenValue[];
-}
-
 /**
- * Writes the calls that record what an acceptance takes.
+ * Gives her draft once one press takes some proposals. Her own answers stay in place, and an
+ * acceptance that fills nothing leaves the draft as it is (UC-02 V5.3 and V5.4).
  *
- * The core reads a wide acceptance its own way. It knows neither a choice that she has not saved,
- * nor the progress of a field, nor that a field depends on the species, nor which fields her
- * batch asks (UC-02 steps 2 and 3, V5.4, E6.1, E15.1). A wide acceptance therefore travels as
- * she made it only while the core would take exactly the values that the card fills, and no
- * proposal is on a field outside her batch. Otherwise, and while the core may hold proposals that
- * the screen has not read, it travels as one call for each of those values.
- *
- * @param acceptance - What she accepts.
- * @param cells - Every proposal that the screen has read.
+ * @param current - Her draft with the values that she accepted.
+ * @param acceptances - What the press accepts, in order: one for each selected animal.
+ * @param cells - The proposals of the sequence.
  * @param fields - The fields that she answers.
- * @param fills - The values that the acceptance adds to her draft, at least one.
- * @param behind - Whether the core may hold proposals that the screen has not read.
- * @returns The calls, in the order to send them.
+ * @param statuses - The progress of each field, since a Done field takes no value.
+ * @returns The draft with the accepted values, each with its model.
  */
-export function callsFor(
-  acceptance: ProposalAcceptance,
+export function acceptedBy(
+  current: AcceptedDraft,
+  acceptances: readonly ProposalAcceptance[],
   cells: readonly ProposalCell[],
   fields: readonly FieldToAnswer[],
-  fills: readonly TakenValue[],
-  behind: boolean,
-): readonly AcceptanceCall[] {
-  // The card shows no proposal on a field that the batch does not ask, so takenBy cannot count it.
-  const allAsked = cells.every((cell) => fields.some((field) => field.field === cell.field));
-  // One value names all that it takes, with the model that she picked.
-  if (
-    acceptance.scope === 'OneValue' ||
-    (!behind && allAsked && takenBy(acceptance, cells, fields).length === fills.length)
-  ) {
-    return [{ acceptance, fills }];
-  }
-  return fills.map((one) => ({
-    acceptance: {
-      scope: 'OneValue',
-      track: one.track,
-      field: one.field,
-      value: one.value,
-      // A wide acceptance takes only agreed values, so her answer names every model of each.
-      model: null,
-    },
-    fills: [one],
-  }));
+  statuses: readonly FieldStatus[],
+): AcceptedDraft {
+  return acceptances.reduce((marks, acceptance) => {
+    const open = openCells(cells, fields, statuses, marks.draft);
+    const fills = keepingHers(takenBy(acceptance, open, fields), marks.draft, fields);
+    return fills.length === 0 ? marks : acceptInDraft(marks, fills, fields);
+  }, current);
 }
 
 /**

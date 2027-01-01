@@ -1422,7 +1422,7 @@ describe('she moves the edges of a behaviour (UC-02 V13, D-299)', () => {
   );
 
   it(
-    'brings a behaviour back with its moved stretch when she took it off after the move',
+    'brings a behaviour back with its moved stretch, then the stretch as it was before the move',
     async () => {
       await eatingFrom(100, 300);
       fireEvent.keyDown(edge(end), { key: 'ArrowRight' });
@@ -1433,15 +1433,13 @@ describe('she moves the edges of a behaviour (UC-02 V13, D-299)', () => {
       // The pressed button can show one render before the stretch is back on the timeline (D-1119).
       expect(await screen.findByRole('button', { name: 'Come', pressed: true })).toBeVisible();
       await waitFor(() => {
-        expect(edge(end)).toHaveAttribute('aria-valuetext', '0:00,3');
+        expect(edge(end)).toHaveAttribute('aria-valuetext', '0:00,4');
       });
 
-      await userEvent.click(screen.getByRole('button', { name: 'Come', pressed: true }));
-      await redo();
+      await stepped('z');
 
-      expect(await screen.findByRole('button', { name: 'Come', pressed: true })).toBeVisible();
       await waitFor(() => {
-        expect(edge(end)).toHaveAttribute('aria-valuetext', '0:00,4');
+        expect(edge(end)).toHaveAttribute('aria-valuetext', '0:00,3');
       });
     },
     WALK,
@@ -2314,23 +2312,20 @@ describe('a join keeps a label, and undo parts the labels again (UC-02 V7.4, D-4
   );
 
   it(
-    'gives a redone join the label that she corrected after its undo',
+    'offers no redo of a join once she corrects a label after its undo',
     async () => {
       const core = labelled(false);
       await arrange(core);
       await join();
       await undo();
       await onlySecond();
+
       await chooseSpecies(/Puma/);
 
-      await redo();
-
-      expect(await screen.findByRole('checkbox', { name: /Animal 1 Puma/ })).toBeInTheDocument();
-      // The undo of that redo takes the label off the first animal again.
-      await stepped('z');
+      // Her correction is a new act, so the redo stack goes with it (D-296).
+      expect(button(TRACK_TEXTS.redo)).toBeDisabled();
       const answer = await saveAnswer(core);
       expect(answer.split(PUMA)).toHaveLength(2);
-      expect(answer).not.toContain(TAPIR);
     },
     WALK,
   );
@@ -3460,7 +3455,7 @@ describe('undo and redo change only what the act changed (UC-02 step 3, D-688)',
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Come' }));
     await said('Marcaste «Come»');
   };
-  // A choice of the panel, which enters no history.
+  // A choice of the panel, which the history holds as an act of its own.
   const toggle = async (name: string, pressed: boolean): Promise<void> => {
     await userEvent.click(screen.getByRole('button', { name, pressed }));
   };
@@ -3500,7 +3495,7 @@ describe('undo and redo change only what the act changed (UC-02 step 3, D-688)',
   );
 
   it(
-    'takes back the behaviour of a stretch, and not the one that she chose after it',
+    'takes back her later choice first, and the behaviour of the stretch at the next press',
     async () => {
       const core = await arrange();
       markStretch(clipFrame(100), clipFrame(300));
@@ -3509,8 +3504,13 @@ describe('undo and redo change only what the act changed (UC-02 step 3, D-688)',
 
       await stepped('z');
 
+      expect(screen.getByRole('button', { name: 'Come', pressed: true })).toBeVisible();
+      expect(screen.getByRole('button', { name: 'Camina', pressed: false })).toBeVisible();
+
+      await stepped('z');
+
       const answer = await saveAnswer(core);
-      expect(answer).toContain(WALKS);
+      expect(answer).not.toContain(WALKS);
       expect(answer).not.toContain(EATS);
     },
     WALK,
@@ -3630,7 +3630,7 @@ describe('undo and redo change only what the act changed (UC-02 step 3, D-688)',
   );
 
   it(
-    'takes the species that she corrects after an undone removal, through redo and undo',
+    'takes back the species that she corrected after an undone removal',
     async () => {
       const core = await arrange();
       await chooseSpecies(/Oso andino/);
@@ -3646,13 +3646,12 @@ describe('undo and redo change only what the act changed (UC-02 step 3, D-688)',
       await onlySecond();
       await chooseSpecies(/Puma/);
 
-      await redo();
-      forget();
+      // The choice of the returned animal is her latest act, so one press takes it back.
       await stepped('z');
 
       const answer = await saveAnswer(core);
-      expect(answer).toContain(PUMA);
-      expect(answer).not.toContain(OSO);
+      expect(answer).toContain(OSO);
+      expect(answer).not.toContain(PUMA);
     },
     WALK,
   );

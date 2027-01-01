@@ -7,7 +7,6 @@ import { describe, expect, it } from 'vitest';
 import {
   acceptedOfSaved,
   acceptInDraft,
-  callsFor,
   fieldsFilled,
   hasDisagreement,
   keepAccepted,
@@ -267,65 +266,6 @@ describe('the labels of the boxes', () => {
     expect(labels({ [TWO]: { [FIELD_IDS.species]: { kind: 'values', values: [FOX] } } })[1]).toBe(
       `Animal 2 · ${fox}`,
     );
-  });
-});
-
-describe('the calls of an acceptance (UC-02 V5.4 and E6.1)', () => {
-  const wide = acceptance({});
-  const fills = takenBy(wide, CELLS, FIELDS);
-
-  const asked = CELLS.filter((cell) => cell.field !== 'unasked');
-
-  it('sends a wide one as made while the core would take exactly what the card fills', () => {
-    expect(callsFor(wide, asked, FIELDS, fills, false)).toEqual([{ acceptance: wide, fills }]);
-  });
-
-  it.each([
-    {
-      case: 'the card fills fewer values than the core takes',
-      cells: asked,
-      values: fills.slice(1),
-      behind: false,
-    },
-    {
-      case: 'the core may hold proposals that the screen has not read',
-      cells: asked,
-      values: fills,
-      behind: true,
-    },
-    {
-      case: 'a model proposed a value on a field that the batch does not ask',
-      cells: CELLS,
-      values: fills,
-      behind: false,
-    },
-  ])('sends one call for each value, naming no model, when $case', ({ cells, values, behind }) => {
-    expect(callsFor(wide, cells, FIELDS, values, behind)).toEqual(
-      values.map((one) => ({
-        acceptance: acceptance({
-          scope: 'OneValue',
-          track: one.track,
-          field: one.field,
-          value: one.value,
-        }),
-        fills: [one],
-      })),
-    );
-  });
-
-  it('sends one value as she picked it, with its model', () => {
-    const picked = acceptance({
-      scope: 'OneValue',
-      track: TWO,
-      field: FIELD_IDS.species,
-      value: FOX,
-      model: SECOND_MODEL,
-    });
-    const one = takenBy(picked, CELLS, FIELDS);
-
-    expect(callsFor(picked, CELLS, FIELDS, one, true)).toEqual([
-      { acceptance: picked, fills: one },
-    ]);
   });
 });
 

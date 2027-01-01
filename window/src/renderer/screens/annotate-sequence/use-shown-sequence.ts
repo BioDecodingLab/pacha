@@ -46,8 +46,6 @@ interface Kept {
    * version of PACHA lacks the read, and asking again would change nothing.
    */
   readonly failure?: 'refused' | 'unbuilt';
-  /** Whether a read of the sequence gave its tracks alone, without its proposals. */
-  readonly tracksOnly?: boolean;
 }
 
 /**
@@ -66,8 +64,6 @@ export interface ShownSequence {
   readonly preparing: boolean;
   /** Set while the unread stages hold the save. */
   readonly unread: StagesUnread | undefined;
-  /** Whether the core may hold proposals of this sequence that the screen has not read. */
-  readonly behind: boolean;
   /**
    * Removes an animal with its track and every box of it (UC-02 V5).
    *
@@ -139,8 +135,9 @@ export function useShownSequence(
       if (next.outcome !== CallOutcome.Done) {
         return false;
       }
-      // Once she accepted a value, the core counts the sequence as answered and gives the next
-      // one, so the hook then reads only the tracks of this one.
+      // The core names the first sequence left for her whose photos are here (UC-02 E3, E11). It
+      // names another one once the photos of an earlier sequence arrive, and none once nothing is
+      // left for her, so the hook then reads only the tracks of this one.
       if (next.answer?.sequence === id) {
         if (stillShown()) {
           keep({ updated: next.answer });
@@ -155,7 +152,6 @@ export function useShownSequence(
         setState((earlier) => ({
           ...earlier,
           updated: { ...(earlier.updated ?? sequence), tracks: tracks.answer },
-          tracksOnly: true,
         }));
       }
       return true;
@@ -318,8 +314,6 @@ export function useShownSequence(
     progress: kept.progress,
     preparing,
     unread,
-    // Until the core has said how far the stages are, it may hold proposals that nobody read.
-    behind: preparing || kept.progress === undefined || kept.tracksOnly === true,
     removeAnimal,
     restoreAnimal,
     readTracks,

@@ -27,20 +27,20 @@ The card «Tu respuesta, campo por campo» stands first in the panel. The card l
 
 | Control or state | What happens | Use case |
 | --- | --- | --- |
-| A value with its probability and model | Accepts that value for that animal (`accept_proposals`, scope of one value). Where two models differ, her answer records the model that she picked. | V5, E6 |
+| A value with its probability and model | Adds that value to her answer for that animal. Where two models differ, her answer records the model that she picked. | V5, E6 |
 | «Aceptar en todos: Especie» | Accepts that field for every animal that has no answer on it. A field of one value with two proposed values takes neither. | V5, E6 |
 | «Aceptar lo que coincide (n)» | Accepts every agreed proposal where she has no answer. A field of several values also gains each proposed value that she has not marked ([D-688](../decisions.md#phase-2-requirements-september-to-november-2026)). | V5, E6 |
 | «Aceptar el animal (n)» or Enter | Accepts every agreed value of one animal, or of the selected animals with Enter. | V5 |
 | A field of several values with a value marked | The row still offers each proposed value that she has not marked. The row reads «aceptada» only when a model proposed every marked value. | V5 |
-| «ya está resuelto» | The field is Done. The card offers, counts and sends nothing on it. | Step 2 |
+| «ya está resuelto» | The field is Done. The card offers, counts and adds nothing on it. | Step 2 |
 | «espera tu especie» | The field depends on the species, she has not answered it, and the species models name two values or none. No acceptance takes the field, and no button counts it. | E6 |
 | «Otra» or «Elegir» | Selects the animal and moves the focus to the card of that field, where her choice replaces the value. | V5 |
 | «Ver» | Opens the frames on which the detector found that animal, with its boxes (`get_animal_preview`). The frames play once, unless motion is reduced, and she steps through them or plays them again; closing returns the focus to «Ver». | V5 |
 | The bin beside an animal | Removes the animal with every box (`delete_boxes`, the whole animal) and reads the tracks again (`list_tracks`). The removal enters [undo and redo](annotate-boxes-and-tracks.md#undo-and-redo), waits while an act on boxes runs and is refused while PACHA prepares the sequence. | V5, V8 |
-| While the core records an acceptance or a removal | «Listo, siguiente», «Duda», «No hay animal» and «Luego» wait, so no save leaves it out and no press is lost. A value that she chooses meanwhile stays hers. | V5 |
+| While the core records a removal | «Listo, siguiente», «Duda», «No hay animal» and «Luego» wait, so no save leaves the removal out. | V5 |
 | A blind batch | The card says that no program proposes anything. | V17 |
 
-The core's `accept_proposals` knows neither a choice that she has not saved, nor the progress of a field, nor its dependency on the species, nor which fields her batch asks. A wide acceptance therefore travels as she made it only while the core would take exactly what the card fills and no proposal is on a field outside the batch. Otherwise, and while the core may hold proposals that the screen has not read, as before the first answer on the stages, it travels as one call for each value. The screen drops a call that has not left yet when her own answer takes the place of its value.
+An acceptance stays in her answer until she saves it, and `record_sequence_answers` sends each accepted value with the origin AcceptedProposal and its model. Undo therefore reverses an acceptance ([UC-02](../use-cases/UC-02.md) V5 step 4). «Luego» sends the accepted values as her work and records no answer, so the sequence returns at the end of her batch ([UC-02](../use-cases/UC-02.md) V11.2). The window calls no `accept_proposals`, which stays in the core and in the local API. The arbiter decided these points ([D-1114](../decisions.md#how-the-coding-runs)), and the project lead may reopen them.
 
 The note «Cuántos sale de las pistas» gives the count of each species that she marked, with the count that she raised. The photos draw one box for each animal, person and vehicle, with a label such as «Animal 1 · oso andino 92 %». Her own choice replaces the proposed name. A species with two proposed values, or one that is Done, gets no proposed name, and a box that is only a suggestion is not drawn.
 
@@ -48,7 +48,7 @@ The note «Cuántos sale de las pistas» gives the count of each species that sh
 
 The screen asks `get_preparation_progress` every 2 s while a stage is left, and again when the background work changes. When a stage ends, the screen reads the sequence again (`get_next_sequence`), or only its tracks (`list_tracks`) once the core gives another sequence. The stage counts as ended when that read succeeds, and a refused read is asked again.
 
-A sequence with no track cannot be saved until the core has answered once on the stages, since a stage may still bring an animal (UC-02 E7.2). After a refused first read no sequence can be saved, and the screen asks again, unless the core answers 501. A 501 says that this version has no such read: the screen then shows no preparation, holds no save and records a wide acceptance one value at a time. The screen also reads the sequence again at the first answer, when that answer follows a refusal or the sequence has no track. The following table gives what each part shows:
+A sequence with no track cannot be saved until the core has answered once on the stages, since a stage may still bring an animal (UC-02 E7.2). After a refused first read no sequence can be saved, and the screen asks again, unless the core answers 501. A 501 says that this version has no such read: the screen then shows no preparation and holds no save. The screen also reads the sequence again at the first answer, when that answer follows a refusal or the sequence has no track. The following table gives what each part shows:
 
 | Part | What it shows or does |
 | --- | --- |
@@ -57,7 +57,7 @@ A sequence with no track cannot be saved until the core has answered once on the
 | «Pistas de esta secuencia», until the tracker ends | «Sin pistas todavía: aparecen cuando el seguidor termina…», when the sequence has no track. |
 | «Tu respuesta» | «Cada parte de tu respuesta se llena cuando termina su etapa.» |
 | The footer | «Listo, siguiente», «Duda» and «No hay animal» are drawn and wait, with their keys A, D and B. |
-| «Luego» | Sets the sequence aside with what she marked (`set_aside_sequence`), and the next sequence shows. The sequence does not come back if she accepted a value, as the open points say. |
+| «Luego» | Sets the sequence aside with what she marked (`set_aside_sequence`), accepted values and their models included, and the next sequence shows. The sequence returns at the end of her batch. |
 | Until the first answer on the stages | A sequence with no track says «Sin pistas todavía: PACHA aún no sabe…», «Tu respuesta» says when she can save, and «No hay animal» waits. After a refused read other than a 501 every sequence waits, and the footer says why and offers «Luego». |
 
 ## The guide of a first sequence
@@ -72,11 +72,11 @@ The tool «Recalcular propuestas» of the rail, or the key R, opens the dialog o
 
 The request names no run. Before it asks, the screen therefore reads `list_background_tasks` and her earlier proposals with `list_recomputed_proposals`, and it asks for no run while either read fails. The screen then waits for the new inference task to end, looking again every 2 s and at each change of the list. When a result is on a track that the screen does not hold, the screen reads `list_tracks` too, since a recompute can find a new animal.
 
-A run goes on after she leaves the sequence, and no operation links a task to a sequence. The screen therefore reads both lists whenever a sequence opens and at each change of the tasks, so it shows the results of her earlier recomputes. The screen asks again 2 s after a failed read. While an inference task of hers goes, the screen also looks again every 2 s, and a wide acceptance travels one value at a time. A run that she asked for before she left has no line, and the tool stays free.
+A run goes on after she leaves the sequence, and no operation links a task to a sequence. The screen therefore reads both lists whenever a sequence opens and at each change of the tasks, so it shows the results of her earlier recomputes. The screen asks again 2 s after a failed read. While an inference task of hers goes, the screen also looks again every 2 s. A run that she asked for before she left has no line, and the tool stays free.
 
 The card lists every result of her recomputes under «Propuestas del recálculo»: the track, the field, the value and its probability (UC-02 V16.2). Each result says how it was made: «Recalculada: umbral 0,10, copia con más brillo», or «imagen guardada» for the media as taken. The list holds a result also where no row offers it, because the batch does not ask the field, the usual run names the value or the field is Done. A field that the batch does not ask is the detector's «Tipo de observación».
 
-A value that no usual proposal names also joins its row, where one press accepts it. A value that the usual run proposed keeps its own probability in the row. A wide acceptance travels one value at a time while the list holds a result, an inference task of hers goes or the list is unread. The core therefore records only what the card fills. The following table gives each state of the screen:
+A value that no usual proposal names also joins its row, where one press accepts it. A value that the usual run proposed keeps its own probability in the row. The following table gives each state of the screen:
 
 | State | What shows |
 | --- | --- |
@@ -128,17 +128,14 @@ Each row is a refinement that [D-1117](../decisions.md#how-the-coding-runs) allo
 
 The planner may decide each of the following points ([D-1114](../decisions.md#how-the-coding-runs)):
 
-- An accepted value makes the core count the sequence as answered. If she then presses «Luego», the sequence does not come back and PACHA never asks her the other fields, against UC-02 V11.2 and E7; the core needs a task for it. The same happens when she sends such a sequence to repair and it comes back (UC-02 E1.2).
-- For the same reason, the screen then reads only the tracks of that sequence, so the proposals of a later stage do not show.
-- `accept_proposals` records on a Done field, on a field that waits for her species and on a field that the batch does not ask. The window narrows its calls, and the rule may belong in the core.
+- `accept_proposals` records on a Done field, on a field that waits for her species and on a field that the batch does not ask. No screen calls the operation now, and the rule belongs in the core before a screen calls it again.
 - The running core answers `get_preparation_progress` with 501 until a task builds `InferenceRunView.stages_of`. Until then the screen shows no preparation and cannot hold the save.
-- When the last stage ends between `get_next_sequence` and the first answer on the stages, a sequence with tracks does not show that stage's proposals. A wide acceptance made after that answer would then record them unseen, and closing this gap of milliseconds takes a second read of every sequence. While the core answers 501, every wide acceptance travels one value at a time and records nothing unseen.
+- When the last stage ends between `get_next_sequence` and the first answer on the stages, a sequence with tracks does not show that stage's proposals. Closing this gap of milliseconds takes a second read of every sequence.
 - No operation lets her hide the comparison model's proposals (UC-02 E6.2).
-- No operation undoes an acceptance, so «Otra» replaces the value instead.
 - A box that PACHA only suggests cannot be confirmed on this screen yet.
 - The running core answers `recompute_proposals` with 204 once the run starts. It answers 404 while no detector is current, while the detector's files are missing or damaged on her computer, and when the photos of the sequence are not there. The dialog then names these three causes together, since the answer does not tell which one holds.
 - No subscriber of Annotation keeps the proposals of a recompute, and no view serves `list_recomputed_proposals` for a finished run, so the core needs a task before an accepted value can name its model.
 - No operation tells an annotator the detector's threshold. If an expert lowered it below 0,20, some positions of the slider raise it, against UC-02 V16.
-- No operation links a task to a sequence. Another run started at the same moment therefore delays the line of a recompute that finds nothing, and a sequence that she left shows no line for its run. If she comes back and asks again while the first run goes, a new result of that run makes the line say that the recompute ended. The line then stays, also when the second run fails or finds nothing. Any inference task of hers on this computer also holds wide acceptances to one value at a time.
+- No operation links a task to a sequence. Another run started at the same moment therefore delays the line of a recompute that finds nothing, and a sequence that she left shows no line for its run. If she comes back and asks again while the first run goes, a new result of that run makes the line say that the recompute ended. The line then stays, also when the second run fails or finds nothing.
 
 The scenarios of UC-02 run against the core. The window's tests, stories and journeys run against a fake core with invented stations, people and media ([D-1082](../decisions.md#repository-release-and-documents)).

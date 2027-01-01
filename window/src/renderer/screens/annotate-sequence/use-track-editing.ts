@@ -25,6 +25,7 @@ import {
   type Watch,
   watchOf,
 } from './track-guesses.ts';
+import { type HistoryPort, type PanelChange, renamedChange } from './panel-history.ts';
 import { TRACK_TEXTS } from './track-texts.ts';
 import {
   type Aliases,
@@ -40,7 +41,6 @@ import {
   joinedMarks,
   type Marks,
   type MarksChange,
-  type MarksPort,
   redoneChange,
   renamedMarks,
   undoneStep,
@@ -101,7 +101,12 @@ interface Entry {
   readonly removed?: string | undefined;
   /** The name of the animal that the act drew, which its undo takes out of her answer. */
   readonly drawn?: string | undefined;
-  /** The drag that moved the edge of a behaviour, whose moves count as one act. */
+  /** What an act in the answer panel changed (D-296). */
+  readonly panel?: PanelChange | undefined;
+  /**
+   * The drag that moved the edge of a behaviour, or the number that she typed, whose steps count
+   * as one act.
+   */
   readonly gesture?: symbol | undefined;
 }
 
@@ -186,7 +191,7 @@ export interface TrackEditingInput {
   readonly onTracks: (tracks: readonly TrackView[]) => void;
   /** Set while PACHA prepares the sequence, when she changes no box (UC-02 E7.2, D-460). */
   readonly held: boolean;
-  readonly marks: MarksPort;
+  readonly marks: HistoryPort;
   /** Takes an animal out of her answer, as the panel does; gives why the core refused. */
   readonly onRemoveAnimal: (track: string) => Promise<string | undefined>;
   /** Brings back an animal that was taken out of her answer. */
@@ -940,8 +945,8 @@ export function useTrackEditing(input: TrackEditingInput) {
     if (entry === undefined) {
       return Promise.resolve();
     }
-    // Every act on a box is refused while PACHA prepares. A behaviour is recorded then, and its
-    // undo changes no box, so no hold stands here (UC-02 E7.2, D-460).
+    // Every act on a box is refused while PACHA prepares. A behaviour and a choice in the panel are
+    // recorded then, and their undo changes no box, so no hold stands here (UC-02 E7.2, D-460).
     return exclusive(async (session) => {
       // An animal that the act drew or removed leaves or returns as a whole. An undo may have
       // started it again under a new identifier since the act was recorded.
@@ -991,6 +996,12 @@ export function useTrackEditing(input: TrackEditingInput) {
               join === undefined ? undefined : [named(join.first), named(join.second)],
             )
           : entry.marks;
+      if (entry.panel !== undefined) {
+        const { before, after } = renamedChange(entry.panel, named);
+        marks.restorePanel(
+          from === 'done' ? { from: after, to: before } : { from: before, to: after },
+        );
+      }
       if (change !== undefined) {
         const renamed = (written: Marks): Marks => renamedMarks(written, named);
         const before = renamed(change.before);
@@ -1171,6 +1182,26 @@ export function useTrackEditing(input: TrackEditingInput) {
           ],
           undone: [],
           stretch: gesture === undefined ? undefined : earlier.stretch,
+        };
+      });
+    },
+    // An act in the answer panel, which shows no message. A change with the gesture of the act
+    // before takes its place, and no change takes it away, as when she clears a typed number.
+    recordPanel: (change: PanelChange | undefined, gesture?: symbol): void => {
+      update((earlier) => {
+        const again = gesture !== undefined && earlier.done.at(-1)?.gesture === gesture;
+        if (change === undefined && !again) {
+          return {};
+        }
+        const done = again ? earlier.done.slice(0, -1) : earlier.done;
+        return {
+          // A message that offers «Deshacer» would now reverse this act, so it goes.
+          notice: earlier.notice?.undoable === true ? undefined : earlier.notice,
+          done:
+            change === undefined
+              ? done
+              : [...done, { forward: [], reverse: [], panel: change, gesture }],
+          undone: [],
         };
       });
     },

@@ -119,8 +119,8 @@ export const ALL_PARTS: Schemas['GuidePart'][] = (
 ).map((part) => ({ part, line: part, key: '' }));
 
 /**
- * Makes the fake core of PROPOSED: prepared, with no guide, whose acceptances, preview and
- * removal succeed. A test or a story sets another result for the operation it examines.
+ * Makes the fake core of PROPOSED: prepared, with no guide, whose preview and removal succeed. A
+ * test or a story sets another result for the operation it examines.
  *
  * @param contents - The file of each medium, in URL-safe base64.
  * @param sequence - The sequence that get_next_sequence returns.
@@ -132,7 +132,6 @@ export function proposalsCore(
 ): AnnotationCore {
   const done = CallOutcome.Done;
   return sequenceCore(contents, sequence)
-    .answer('/annotation/accept_proposals', { outcome: done, answer: undefined })
     .answer('/annotation/delete_boxes', { outcome: done, answer: undefined })
     .answer('/annotation/set_aside_sequence', { outcome: done, answer: undefined })
     .answer('/annotation/close_guide', { outcome: done, answer: undefined })

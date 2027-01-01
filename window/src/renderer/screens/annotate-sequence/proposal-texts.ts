@@ -75,7 +75,6 @@ export const PROPOSAL_TEXTS = {
   preview: 'Ver',
   previewLabel: (animal: string): string => `Ver ${animal}`,
   remove: (animal: string): string => `Quitar ${animal}`,
-  acceptFailed: 'PACHA no aceptó la propuesta.',
   removeFailed: 'PACHA no quitó el animal.',
   blindTitle: 'Lote a ciegas',
   blindSubtitle: 'Sin propuestas del modelo',

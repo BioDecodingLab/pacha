@@ -46,8 +46,6 @@ interface Kept {
   readonly id: string | undefined;
   /** Undefined until the core has listed the recomputed proposals. */
   readonly listed?: readonly RecomputedProposal[] | undefined;
-  /** Whether an inference task had still to end when the hook last listed the tasks. */
-  readonly going?: boolean | undefined;
   readonly run?: Run | undefined;
   readonly outcome: RecomputeOutcome;
   /** Why the core refused her last request; undefined while it has refused none. */
@@ -69,11 +67,6 @@ export interface Recompute {
   readonly outcome: RecomputeOutcome;
   /** Why the core refused her last request; undefined while it has refused none. */
   readonly refusal: string | undefined;
-  /**
-   * Whether the core holds recomputed proposals of the sequence, or may hold some that the
-   * screen has not read.
-   */
-  readonly behind: boolean;
   /**
    * Asks the core to recompute the sequence.
    *
@@ -172,7 +165,6 @@ export function useRecompute(
         setState((earlier) => ({
           ...(earlier.id === sequence ? earlier : fresh(sequence)),
           listed,
-          going,
         }));
         if (going) {
           later();
@@ -190,7 +182,7 @@ export function useRecompute(
       if (!found) {
         outcome = progress === 'failed' ? 'failed' : 'nothing';
       }
-      setState({ id: sequence, listed, going, outcome });
+      setState({ id: sequence, listed, outcome });
     })();
     return () => {
       current = false;
@@ -250,14 +242,6 @@ export function useRecompute(
     listed: kept.listed ?? NOTHING_LISTED,
     outcome: kept.outcome,
     refusal: kept.refusal,
-    // The core writes the proposals when the run ends, and the screen reads them at its next
-    // look. So her run, an inference run that may be hers and an unread list count too.
-    behind:
-      sequence !== undefined &&
-      (kept.run !== undefined ||
-        kept.listed === undefined ||
-        kept.going === true ||
-        kept.listed.length > 0),
     ask,
   };
 }

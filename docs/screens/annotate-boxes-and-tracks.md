@@ -90,7 +90,18 @@ The core offers no operation that undoes an act. The window therefore compares t
 
 Undo takes an animal that she drew out of her answer, and undo of «Quitar el animal» brings the animal back with her boxes and labels. A join gives the first animal the second one's values and behaviour where the first has none ([D-442](../decisions.md#phase-2-requirements-september-to-november-2026)), and undo parts them again. Undo also reverses a behaviour that she marked, and «Deshacer» shows in the band only beside the act that it reverses.
 
-Undo and redo change only what the act changed, one behaviour and one stretch at a time, and every later change of hers stays, except that a stretch that comes back brings its behaviour even when she took that behaviour off. A choice in the panel enters no history yet, although [D-296](../decisions.md#phase-2-requirements-september-to-november-2026) asks that undo and redo work on everything that she does to the sequence. The core may give an animal a new identifier when undo or redo starts it again, and the other acts and «Ya no se ve» then follow that identifier. The stack lasts while the sequence shows.
+Undo takes the acts back one at a time, the last one first. Each undo or redo changes only what its act changed, one behaviour and one stretch at a time, except that a stretch that comes back brings its behaviour even when she took that behaviour off. A new act empties the list of acts that redo could repeat. The core may give an animal a new identifier when undo or redo starts it again, and the other acts and «Ya no se ve» then follow that identifier. The history lasts while the sequence shows.
+
+The history holds the choices of the answer panel too, so undo reaches what she does to the sequence until she saves her answer ([D-296](../decisions.md#phase-2-requirements-september-to-november-2026), UC-02 V5 step 4). Each of the following is one act:
+
+- a value that she marks or unmarks, on one animal or on all the selected ones;
+- «No se ve»;
+- a number that she types, or a count that she raises;
+- a comment or a doubt, once she keeps its words;
+- the camera setup mark;
+- one press that accepts proposals, however many values it accepts.
+
+A choice in the panel shows no message in the band, and it drops a message that offers «Deshacer», because that button would now reverse the choice. Ctrl+Z and Ctrl+Y work on the whole screen, and a text field keeps its own undo.
 
 An act that takes an animal's last box also takes the animal out of her answer, since a label always belongs to a box (UC-02 V1.6). Such acts are «Borrar caja» on its only box or on all of them, and «Ya no se ve» on its first frame. The bin of the proposals card removes an animal as «Quitar el animal» does, so undo brings it back ([D-437](../decisions.md#phase-2-requirements-september-to-november-2026)).
 

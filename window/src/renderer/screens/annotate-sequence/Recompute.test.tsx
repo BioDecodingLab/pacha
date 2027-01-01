@@ -14,7 +14,7 @@ import { screenId } from '../../shell/navigation.ts';
 import { RouteTable, ScreenGroup } from '../../shell/routes.tsx';
 import { AnnotateSequence } from './AnnotateSequence.tsx';
 import { failure } from './failure.ts';
-import { ANNOTATOR, ASSIGNMENT, FIELD_IDS, FIELDS, PERSON_TRACK, required } from './fixtures.ts';
+import { ANNOTATOR, ASSIGNMENT, PERSON_TRACK, required } from './fixtures.ts';
 import { PROPOSAL_TEXTS, RECOMPUTE_TEXTS } from './proposal-texts.ts';
 import { CONTENTS, PROPOSED, proposalsCore } from './proposal-fixtures.ts';
 import {
@@ -25,7 +25,7 @@ import {
   RECOMPUTED_SPECIES,
   RecomputeCore,
 } from './recompute-fixtures.ts';
-import type { BackgroundTask, RecomputedProposal } from './recompute.ts';
+import type { BackgroundTask } from './recompute.ts';
 import { SAVE_TEXTS, TEXTS } from './texts.ts';
 import { RECOMPUTE_POLL_MS } from './use-recompute.ts';
 
@@ -51,18 +51,8 @@ const LISTED = '/models/list_recomputed_proposals';
 const TASKS = '/desktop_shell/list_background_tasks';
 const NEXT = '0190f2a4-7c3e-7d1a-9b2c-3d4e5f600801';
 const OTHER_TASK = '0190f2a4-7c3e-7d1a-9b2c-3d4e5f600802';
-const AGREED = { name: /^Aceptar lo que coincide/ } as const;
 // The proposal of the usual run that a recompute of the species meets on the first animal.
 const USUAL = required(PROPOSED.proposals[0]);
-// A recomputed value on a field that the batch asks and for which the usual run proposed none.
-const RECOMPUTED_SEX = {
-  ...RECOMPUTED,
-  proposal: {
-    ...RECOMPUTED.proposal,
-    field: FIELD_IDS.sex,
-    value: required(required(FIELDS[3]).choices[0]).value,
-  },
-};
 
 beforeEach(() => {
   for (const name of POINTER) {
@@ -535,7 +525,7 @@ describe('the recompute of a sequence', WALK, () => {
     expect(region).not.toHaveTextContent(PROPOSAL_TEXTS.disagreementTitle);
   });
 
-  it('records the acceptance of a recomputed value as her own answer', async () => {
+  it('writes the acceptance of a recomputed value into her draft as her own answer', async () => {
     const api = new RecomputeCore({ runningReads: 0, found: [RECOMPUTED_SPECIES] });
     arrange(api);
     await recompute();
@@ -544,71 +534,10 @@ describe('the recompute of a sequence', WALK, () => {
       await screen.findByRole('button', { name: /aceptar en Especie de Animal 1/ }),
     );
 
-    await waitFor(() => {
-      expect(inputs(api, '/annotation/accept_proposals')).toHaveLength(1);
-    });
-    expect(inputs(api, '/annotation/accept_proposals')[0]).toMatchObject({
-      acceptance: {
-        scope: 'OneValue',
-        track: FOUND_TRACK.track,
-        field: FIELD_IDS.species,
-        value: RECOMPUTED_SPECIES.proposal.value,
-      },
-    });
-  });
-
-  it.each<[string, readonly RecomputedProposal[] | undefined, boolean, BackgroundTask[]]>([
-    ['holds a recomputed proposal', [RECOMPUTED_SEX], false, []],
-    ['has not listed them', undefined, false, []],
-    ['runs a recompute', [], true, []],
-    ['opens beside an unfinished inference task', [], false, [inferenceTask('Queued')]],
-  ])('accepts one value at a time while the sequence %s', async (_, listed, runs, tasks) => {
-    const api = new RecomputeCore({ runningReads: Infinity });
-    api.core
-      .answer('/annotation/get_next_sequence', { outcome: DONE, answer: PROPOSED })
-      .answer(TASKS, { outcome: DONE, answer: tasks })
-      .answer(LISTED, listed === undefined ? UNAVAILABLE : { outcome: DONE, answer: [...listed] });
-    arrange(api);
-    const region = await screen.findByRole('region', { name: PROPOSAL_TEXTS.cardLabel });
-    await waitFor(() => {
-      expect(inputs(api, '/media/get_preparation_progress')).not.toHaveLength(0);
-    });
-    if (runs) {
-      await recompute();
-    }
-    await act(() => Promise.resolve());
-
-    await userEvent.click(within(region).getByRole('button', AGREED));
-
-    await waitFor(() => {
-      expect(inputs(api, '/annotation/accept_proposals').length).toBeGreaterThan(1);
-    });
-    for (const sent of inputs(api, '/annotation/accept_proposals')) {
-      expect(sent).toMatchObject({ acceptance: { scope: 'OneValue' } });
-    }
-  });
-
-  it('accepts all that agrees at once while no inference task goes', async () => {
-    const api = new RecomputeCore();
-    const upload = { ...inferenceTask('Running'), task: OTHER_TASK, kind: 'Upload' as const };
-    api.core
-      .answer('/annotation/get_next_sequence', { outcome: DONE, answer: PROPOSED })
-      .answer(TASKS, { outcome: DONE, answer: [inferenceTask('Finished'), upload] });
-    arrange(api);
-    const region = await screen.findByRole('region', { name: PROPOSAL_TEXTS.cardLabel });
-    await waitFor(() => {
-      expect(inputs(api, '/media/get_preparation_progress')).not.toHaveLength(0);
-    });
-    await act(() => Promise.resolve());
-
-    await userEvent.click(within(region).getByRole('button', AGREED));
-
-    await waitFor(() => {
-      expect(inputs(api, '/annotation/accept_proposals')).not.toHaveLength(0);
-    });
-    expect(inputs(api, '/annotation/accept_proposals')[0]).toMatchObject({
-      acceptance: { scope: 'AgreedValues' },
-    });
+    const animal = within(screen.getByRole('group', { name: 'Animal 1' }));
+    expect(animal.getByText(PROPOSAL_TEXTS.accepted)).toBeVisible();
+    // The value reaches the core with her saved answer alone (D-296).
+    expect(inputs(api, '/annotation/accept_proposals')).toEqual([]);
   });
 
   it('shows what her run brought after she left the canvas and came back while it went', async () => {
@@ -653,34 +582,6 @@ describe('the recompute of a sequence', WALK, () => {
       { timeout: RECOMPUTE_POLL_MS * 2 },
     );
     expect(list).toHaveTextContent(NOTE);
-  });
-
-  it('accepts one value at a time when an inference task starts after the opening', async () => {
-    const api = new RecomputeCore();
-    api.core.answer('/annotation/get_next_sequence', { outcome: DONE, answer: PROPOSED });
-    arrange(api);
-    const region = await screen.findByRole('region', { name: PROPOSAL_TEXTS.cardLabel });
-    await waitFor(() => {
-      expect(inputs(api, '/media/get_preparation_progress')).not.toHaveLength(0);
-    });
-    await waitFor(() => {
-      expect(inputs(api, LISTED)).toHaveLength(1);
-    });
-    api.core.answer(TASKS, { outcome: DONE, answer: [inferenceTask('Running')] });
-    announce(api);
-    await waitFor(() => {
-      expect(inputs(api, LISTED).length).toBeGreaterThan(1);
-    });
-    await act(() => Promise.resolve());
-
-    await userEvent.click(within(region).getByRole('button', AGREED));
-
-    await waitFor(() => {
-      expect(inputs(api, '/annotation/accept_proposals').length).toBeGreaterThan(1);
-    });
-    for (const sent of inputs(api, '/annotation/accept_proposals')) {
-      expect(sent).toMatchObject({ acceptance: { scope: 'OneValue' } });
-    }
   });
 
   it('lists the earlier results that her request read after a refused first read', async () => {
