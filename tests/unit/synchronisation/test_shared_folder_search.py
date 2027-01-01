@@ -29,6 +29,7 @@ from pacha.synchronisation.ports import (
 )
 from tests.support.network_drive import FoundingFile, founding_file, with_broken_signature
 from tests.support.shared_folder_replies import (
+    ReadingApi,
     ScriptedApi,
     drive_folder,
     graph_folder,
@@ -139,7 +140,7 @@ class _World:
 
 
 @dataclass
-class _Api:
+class _Api(ReadingApi):
     world: _World
     remote: str
 

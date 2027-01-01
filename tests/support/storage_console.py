@@ -35,6 +35,7 @@ from pacha.synchronisation.adapters.rclone import RcloneStorageProvider
 from pacha.synchronisation.domain import SHARED_FOLDER, DriveFolder, folder_name_of
 from pacha.synchronisation.folder_paths import FolderPaths, WholeFolder, paths_through
 from pacha.synchronisation.ports import (
+    CloudStoreRefusedError,
     CloudStoreUnreachableError,
     FolderAccess,
     FolderAccessId,
@@ -44,6 +45,7 @@ from pacha.synchronisation.ports import (
     SharedFolderReading,
     SharingLock,
     SignInRefusedError,
+    StoredFileMissingError,
 )
 from pacha.synchronisation.records import Audience
 from tests.support.synchronisation import FakeCloudStore
@@ -86,7 +88,9 @@ class ConsoleScript:  # pylint: disable=too-many-instance-attributes  # One fiel
         shares_on: The storage that shares those folders, which is the one that the person who
             joins signed in to.
         accesses: Who can open each folder, by its path, as the storage reports it.
-        kept: The accesses, by the storage's name, that the storage does not let PACHA remove.
+        absent: The folders, by path, of which the storage answers that it holds none.
+        kept: The accesses, by the storage's name, that the storage does not let PACHA remove, and
+            the folders, by path, whose «editors can share» it does not let PACHA turn off.
         drive_members: The accounts that are members of the shared drive which holds the folders;
             empty for folders outside a shared drive.
         editors_can_share: The folders, by path, whose «editors can share» is on.
@@ -121,6 +125,7 @@ class ConsoleScript:  # pylint: disable=too-many-instance-attributes  # One fiel
     shared: dict[StorageAccountId, list[SharedFolder]] = field(default_factory=dict)
     shares_on: StorageKind = StorageKind.GOOGLE_DRIVE
     accesses: dict[str, list[FolderAccess]] = field(default_factory=dict)
+    absent: set[str] = field(default_factory=set)
     kept: set[str] = field(default_factory=set)
     drive_members: set[StorageAccountId] = field(default_factory=set)
     editors_can_share: set[str] = field(default_factory=set)
@@ -272,6 +277,9 @@ class ScriptedStorage(RcloneStorageProvider):
         """Give the accesses that the script holds for the folder, a drive's members included."""
         self._reach(folder, self.script.unread)
         self.script.read.append(folder)
+        if folder in self.script.absent:
+            message = f"the storage holds no folder {folder}"
+            raise StoredFileMissingError(message)
         own = self.script.accesses.get(folder, [])
         named = {access.account for access in own}
         return own + [
@@ -317,6 +325,9 @@ class ScriptedStorage(RcloneStorageProvider):
     def lock_sharing(self, folder: str) -> bool:
         """Turn the folder's «editors can share» off in the script, if it was on."""
         self._reach(folder, self.script.silent_on)
+        if folder in self.script.kept:
+            message = f"the storage keeps the setting of {folder} on"
+            raise CloudStoreRefusedError(message)
         if folder not in self.script.editors_can_share:
             return False
         self.script.editors_can_share.remove(folder)

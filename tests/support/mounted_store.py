@@ -10,6 +10,7 @@ works with the names of the folders while the store sees each computer's own pat
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 
+from pacha.shared_kernel.identifiers import StorageAccountId
 from pacha.synchronisation.adapters.named_folder_store import NamedFolderStore, StoreByPath
 from pacha.synchronisation.adapters.network_drives import SystemNetworkDrives
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneStorageProvider
@@ -20,6 +21,7 @@ from pacha.synchronisation.ports import (
     ChangeList,
     CloudStoreError,
     FolderAccess,
+    FolderAccessId,
     FolderItems,
     HashKind,
     ListingMark,
@@ -29,6 +31,7 @@ from pacha.synchronisation.ports import (
     StoreItemId,
     WholeList,
 )
+from pacha.synchronisation.records import Audience
 from pacha.synchronisation.room_ports import Room
 from tests.support.media_upload import StoreHashes
 from tests.support.store_changes import NetworkListing
@@ -46,6 +49,7 @@ class MountedStore(StoreByPath, FolderSharing):
             names each file as the store does.
         asked: Each path that a call gave, in order.
         accesses: Who can open each folder, by the folder's place in ``files``.
+        drive_members: The accounts that a call made managers of the drive, in order.
         control: The control that ``rclone_name`` gives, which answers nothing.
         listing_of: Makes the listings of the fake store; by default a network drive's, which
             refuses every mark.
@@ -55,6 +59,7 @@ class MountedStore(StoreByPath, FolderSharing):
     path: str
     asked: list[str] = field(default_factory=list)
     accesses: dict[str, list[FolderAccess]] = field(default_factory=dict)
+    drive_members: list[StorageAccountId] = field(default_factory=list)
     control: RcloneControl = field(
         default_factory=lambda: RcloneControl("http://127.0.0.1:9/", "an-invented-password")
     )
@@ -169,6 +174,18 @@ class MountedStore(StoreByPath, FolderSharing):
     def lock_sharing(self, folder: str) -> bool:
         """Report that «editors can share» was on for a folder that this computer reaches."""
         self._inside(folder)
+        return True
+
+    def share_folder(self, folder: str, account: StorageAccountId) -> bool:
+        """Give an account an access to a folder that this computer reaches."""
+        given = FolderAccess(FolderAccessId(account), Audience.ACCOUNT, account)
+        self.accesses.setdefault(self._inside(folder), []).append(given)
+        return True
+
+    def add_drive_member(self, folder: str, account: StorageAccountId) -> bool:
+        """Note the account as a manager of the drive that holds the folder."""
+        self._inside(folder)
+        self.drive_members.append(account)
         return True
 
     def rclone_name(self, path: str) -> tuple[RcloneControl, str]:

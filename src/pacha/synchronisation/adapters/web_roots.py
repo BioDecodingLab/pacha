@@ -19,6 +19,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Final
+from urllib.parse import quote
 
 from pacha.shared_kernel.enumerations import StorageKind
 from pacha.synchronisation.adapters.store_root import StoreRoot
@@ -48,12 +49,27 @@ class WebRoot:
         root: The root as rclone and the store name it.
         folder: The storage's identifier of the folder; None for a whole drive of OneDrive, whose
             root folder the path does not name.
+        identifiers: Each identifier that the path names, by rclone's option for it.
     """
 
     web: WebStorage
     account_remote: str
     root: StoreRoot
     folder: StoreItemId | None
+    identifiers: Mapping[str, str]
+
+    def address_of(self, item: StoreItemId) -> str:
+        """Give the address of an item under this root in the storage's own API.
+
+        Args:
+            item: The storage's identifier of the item, as ``StoreChanges.identifier_of`` gives it.
+
+        Returns:
+            The address, such as «…/drives/b!9x/items/01J7» for a folder of OneDrive.
+        """
+        # An identifier may hold a sign that would end its part of the address, such as «#».
+        named = {name: quote(value, safe="") for name, value in self.identifiers.items()}
+        return self.web.item_address.format(**named, item=quote(item, safe=""))
 
 
 def web_root_of(path: str, storages: Mapping[StorageKind, WebStorage]) -> WebRoot | None:
@@ -90,4 +106,5 @@ def web_root_of(path: str, storages: Mapping[StorageKind, WebStorage]) -> WebRoo
         account_remote=remote,
         root=StoreRoot(remote=f"{remote}{written}:", prefix=f"{remote}/{named}"),
         folder=None if folder is None else StoreItemId(folder),
+        identifiers=options,
     )

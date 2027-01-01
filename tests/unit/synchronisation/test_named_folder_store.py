@@ -26,7 +26,7 @@ from pacha.synchronisation.ports import (
     StoredFile,
     StoreItemId,
 )
-from tests.support.folder_access import LINK
+from tests.support.folder_access import GRETA, LINK
 from tests.support.mounted_store import MountedStore, at_path
 from tests.support.store_changes import NetworkListing
 from tests.support.synchronisation import FakeCloudStore, FakeOrganisationFolders
@@ -62,6 +62,8 @@ _CALLS: Final[Mapping[str, Callable[[_Store], object]]] = {
     "remove_access": lambda store: store.remove_access("coordinators", LINK),
     "remove_from_drive": lambda store: store.remove_from_drive("coordinators", LINK),
     "lock_sharing": lambda store: store.lock_sharing("coordinators"),
+    "share_folder": lambda store: store.share_folder("coordinators", GRETA),
+    "add_drive_member": lambda store: store.add_drive_member("coordinators", GRETA),
     "rclone_name": lambda store: store.rclone_name("shared"),
 }
 """One call of each method that names a folder or a file, by its method."""
@@ -131,6 +133,7 @@ def test_each_call_has_the_effect_and_the_answer_of_the_storage_s_own_call(metho
     # The two fakes compare their files, their folders and the folders with sharing locked.
     assert by_path.files == by_name.files
     assert by_path.accesses == by_name.accesses
+    assert by_path.drive_members == by_name.drive_members
 
 
 # A computer that reaches «shared» and «third» alone asks the storage for them by their own paths.

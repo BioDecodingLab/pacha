@@ -10,12 +10,14 @@ the kept path, from the root of the drive that holds it, as the store reads its 
 
 import dataclasses
 import datetime as dt
+import json
 import uuid
 from collections.abc import Mapping
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from typing import Final
 
 import pytest
+import requests
 
 from pacha.local_api.core import FOLDER_TABLE
 from pacha.local_api.no_record_file_read import OrganisationFolderUnknownError
@@ -198,6 +200,37 @@ def test_the_exchange_reads_who_can_open_a_folder_from_the_drive_s_own_permissio
     assert [access.audience for access in found] == [Audience.ANYONE]
 
 
+def test_the_exchange_asks_a_web_storage_who_can_open_a_folder_and_waits_ten_seconds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[tuple[str, float | None]] = []
+
+    def silent(_session: requests.Session, method: str, url: str, **kwargs: float) -> None:
+        asked.append((f"{method} {url}", kwargs["timeout"]))
+        raise requests.ConnectionError
+
+    monkeypatch.setattr("keyring.get_keyring", InMemoryKeyring)
+    monkeypatch.setattr(requests.Session, "request", silent)
+    with open_own_file(tmp_path) as own:
+        KeptOrganisationFolder(own).keep(
+            WholeFolder("pacha-drive-0123456789abcdef/1AbC"), StorageKind.GOOGLE_DRIVE
+        )
+        control = _SignedInControls(asked)
+        sharing = running_parts(NO_OUTSIDE, control, tmp_path)(own).exchange.sharing
+        assert sharing is not None
+
+        with pytest.raises(CloudStoreUnreachableError):
+            sharing.accesses_of(COORDINATORS_FOLDER)
+
+    # rclone gives the folder's identifier and the account's token, and Drive the accesses. The
+    # window waits for each of the three (D-379).
+    assert asked == [
+        ("operations/stat", 10),
+        ("config/get", 10),
+        ("GET https://www.googleapis.com/drive/v3/files/1XyZ/permissions", 10),
+    ]
+
+
 class _DownloadControl(RcloneControl):
     """A control whose storage holds one bundle of 2 MB, after rclone moved 1 MB in 10 seconds."""
 
@@ -244,6 +277,23 @@ class _TwoControls(RcloneControl):
         self._asked.append((command, self._seconds))
         message = f"rclone gave no answer to {command}"
         raise CloudStoreUnreachableError(message)
+
+
+class _SignedInControls(_TwoControls):
+    """Controls of an rclone that knows each folder and keeps a token, as after a sign-in."""
+
+    def giving_up_after(self, seconds: float) -> RcloneControl:
+        return _SignedInControls(self._asked, seconds)
+
+    def call(self, command: str, params: Mapping[str, object]) -> dict[str, object]:
+        del params  # Every folder has one identifier, and the one account one token.
+        self._asked.append((command, self._seconds))
+        folder = {"Path": "coordinators", "Size": -1, "ModTime": "t", "IsDir": True, "ID": "1XyZ"}
+        answers: dict[str, dict[str, object]] = {
+            "operations/stat": {"item": folder},
+            "config/get": {"type": "drive", "token": json.dumps({"access_token": "invented"})},
+        }
+        return answers[command]
 
 
 def test_the_look_for_shared_folders_waits_ten_seconds_and_an_exchange_as_long_as_it_needs(

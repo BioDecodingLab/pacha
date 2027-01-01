@@ -17,6 +17,7 @@ import dataclasses
 from collections.abc import Callable, Sequence
 from typing import Protocol
 
+from pacha.shared_kernel.identifiers import StorageAccountId
 from pacha.synchronisation.adapters.rclone import RcloneControl
 from pacha.synchronisation.domain import ORGANISATION_FOLDER
 from pacha.synchronisation.exchange_parts import FolderSharing
@@ -381,6 +382,38 @@ class NamedFolderStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges, Fold
             CloudStoreError: Before a founding or a sign-up, or when the storage fails.
         """
         return self._sharing.lock_sharing(self._path(folder))
+
+    def share_folder(self, folder: str, account: StorageAccountId) -> bool:
+        """Share a folder with one account, which may then add and change files in it.
+
+        Args:
+            folder: The folder's name.
+            account: The account.
+
+        Returns:
+            True once the account can add and change files; False on a network drive.
+
+        Raises:
+            CloudStoreRefusedError: When the storage refuses to share the folder.
+            CloudStoreError: Before a founding or a sign-up, or when the storage fails.
+        """
+        return self._sharing.share_folder(self._path(folder), account)
+
+    def add_drive_member(self, folder: str, account: StorageAccountId) -> bool:
+        """Make a coordinator's account a manager of the shared drive that holds a folder.
+
+        Args:
+            folder: The folder's name.
+            account: The coordinator's account.
+
+        Returns:
+            True once the account is a manager; False when no shared drive holds the folder.
+
+        Raises:
+            CloudStoreRefusedError: When the storage refuses.
+            CloudStoreError: Before a founding or a sign-up, or when the storage fails.
+        """
+        return self._sharing.add_drive_member(self._path(folder), account)
 
     def rclone_name(self, path: str) -> tuple[RcloneControl, str]:
         """Give the running rclone and rclone's own name of a path, for Media's own calls.

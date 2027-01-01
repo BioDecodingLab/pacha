@@ -56,7 +56,7 @@ from pacha.synchronisation.adapters.organisation_folder import (
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneStorageProvider
 from pacha.synchronisation.adapters.shared_folder_search import SharedFolderSearch
 from pacha.synchronisation.adapters.signed_in_store import SignedInStore
-from pacha.synchronisation.adapters.web_accounts import ANSWER_SECONDS, WebAccounts
+from pacha.synchronisation.adapters.web_accounts import ANSWER_SECONDS, WebAccounts, api_of
 from pacha.synchronisation.clock_rule import CheckedClockError, ClockEpisodes
 from pacha.synchronisation.exchange_sources import (
     ORGANISATION_FOLDERS,
@@ -120,18 +120,21 @@ class KeptFolderRule:
         return AnswerFolderRule(folders, self._fields, folder_rule_of(folders)).folder_of(record)
 
 
+def _short_wait(control: RcloneControl | None) -> RcloneControl | None:
+    """Give a control that gives up on a silent storage long before an exchange would.
+
+    A person waits before her screen while PACHA looks for the folders shared with her (UC-44 E4).
+    The window also waits while the access check asks who can open each folder, which it does after
+    an exchange that found no connection too (UC-10 E10, D-379).
+    """
+    return None if control is None else control.giving_up_after(ANSWER_SECONDS)
+
+
 def _shared_folder_search(
     control: RcloneControl | None, drives: NetworkDrives
 ) -> SharedFolderSearch:
-    """Give the search for the folders that a web storage shares with a person.
-
-    She waits before her screen while PACHA looks, so the search gives up on a silent storage long
-    before an exchange would (UC-44 E4).
-    """
-    short_wait_control = None if control is None else control.giving_up_after(ANSWER_SECONDS)
-    return SharedFolderSearch(
-        SignedInStore(short_wait_control, drives), WebAccounts(short_wait_control)
-    )
+    """Give the search for the folders that a web storage shares with a person."""
+    return SharedFolderSearch(SignedInStore(control, drives), WebAccounts(control))
 
 
 def running_parts(outside: OutsideServices, control: RcloneControl | None, folder: Path) -> PartsOf:
@@ -145,6 +148,7 @@ def running_parts(outside: OutsideServices, control: RcloneControl | None, folde
     Returns:
         The maker, which the core calls once that file is open.
     """
+    short_wait = _short_wait(control)
 
     def parts_of(own: OwnFile) -> SignedInParts:
         kept = KeptOrganisationFolder(own)
@@ -166,7 +170,8 @@ def running_parts(outside: OutsideServices, control: RcloneControl | None, folde
             drives=outside.drives,
             kept=kept,
             web=WebAccounts(control),
-            search=_shared_folder_search(control, outside.drives),
+            search=_shared_folder_search(short_wait, outside.drives),
+            accesses_at=SignedInStore(short_wait, outside.drives, api_of=api_of).accesses_at,
             first_download=FirstDownload(store, RclonePace(control), stopwatch),
         )
         # The folder rule reads each field's readers from Annotation's file, opened read-only,

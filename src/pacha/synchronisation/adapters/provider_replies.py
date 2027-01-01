@@ -1,21 +1,24 @@
 """The forms of the Drive API's and Microsoft Graph's answers that PACHA reads.
 
 ``store_changes`` reads the lists of changes, ``web_storages`` the account, its drives and a
-folder's sharing setting, ``shared_folders`` the folders that others share with the account, and
-``client_check`` what Google and Microsoft answer about a client.
+folder's sharing setting, ``shared_folders`` the folders that others share with the account,
+``client_check`` what Google and Microsoft answer about a client, and ``web_accesses`` who can open
+a folder.
 
 Pydantic checks each answer at the boundary in strict mode (D-1047), so an answer in a form that
 PACHA does not read fails there instead of inside PACHA's rules. Each form names only the
 fields that PACHA asks for and ignores the others, which each API may add.
 """
 
+import re
 from typing import Annotated, Final
 
 from pydantic import BaseModel, ConfigDict, Discriminator, Field, Tag, model_validator
 
 _STRICT: Final = ConfigDict(strict=True, frozen=True, extra="ignore")
-# A listing of shared folders also names folders that have nothing to do with PACHA, so an answer
-# that fails its check must not repeat its values in the error, which reaches a log (QA-0).
+# A listing of shared folders also names folders that have nothing to do with PACHA, and a listing
+# of accesses holds people's addresses. An answer that fails its check must therefore not repeat
+# its values in the error, which reaches a log (QA-0, D-770).
 _PRIVATE: Final = ConfigDict(strict=True, frozen=True, extra="ignore", hide_input_in_errors=True)
 
 
@@ -349,4 +352,244 @@ class GraphFoundPage(BaseModel):
     model_config = _PRIVATE
 
     items: list[GraphFound] = Field(default_factory=list, alias="value")
+    next_link: str | None = Field(default=None, alias="@odata.nextLink")
+
+
+_ErrorCode = Annotated[str, Field(pattern=r"^[A-Za-z0-9_]+$")]
+"""A storage's code for an error; a text with any other sign, such as an address, is no code."""
+
+
+class DriveErrorDetail(BaseModel):
+    """One of the errors that Drive lists in a failed answer."""
+
+    model_config = _PRIVATE
+
+    reason: _ErrorCode
+
+
+class ProviderErrorBody(BaseModel):
+    """What a storage says of a failure; its message is left out, since it may quote an address."""
+
+    model_config = _PRIVATE
+
+    code: int | _ErrorCode
+    details: list[DriveErrorDetail] = Field(default_factory=list, alias="errors")
+
+
+class ProviderError(BaseModel):
+    """A failed answer of the Drive API or of Microsoft Graph."""
+
+    model_config = _PRIVATE
+
+    error: ProviderErrorBody
+
+    @property
+    def reason(self) -> str:
+        """The storage's own code: Drive's «reason», or else the «code», which Graph words."""
+        return self.error.details[0].reason if self.error.details else str(self.error.code)
+
+
+class DriveOfFolder(BaseModel):
+    """The shared drive that holds a folder, which Drive leaves out for a person's own folder."""
+
+    model_config = _STRICT
+
+    drive: str | None = Field(default=None, alias="driveId", min_length=1)
+
+
+class DrivePermissionDetail(BaseModel):
+    """One source of an account's access to an item.
+
+    Drive says where an access comes from for the items of a shared drive alone.
+    """
+
+    model_config = _PRIVATE
+
+    source: str = Field(alias="permissionType")
+    inherited_from: str | None = Field(default=None, alias="inheritedFrom", min_length=1)
+
+    @property
+    def member_of(self) -> str | None:
+        """The shared drive whose membership gives the access; None for any other source."""
+        return self.inherited_from if self.source == "member" else None
+
+
+class DrivePermission(BaseModel):
+    """One entry of a folder's «permissions» in Drive; Drive leaves out what an entry lacks.
+
+    An address may also come empty. It then counts as left out, because one entry that fails its
+    check would leave the whole folder unread.
+    """
+
+    model_config = _PRIVATE
+
+    permission: str = Field(alias="id", min_length=1)
+    kind: str = Field(alias="type")
+    role: str
+    email: str | None = Field(default=None, alias="emailAddress")
+    domain: str | None = None
+    deleted: bool = False
+    view: str | None = None
+    details: list[DrivePermissionDetail] = Field(default_factory=list, alias="permissionDetails")
+
+    @property
+    def opens_the_folder(self) -> bool:
+        """Whether anybody opens the folder by this entry.
+
+        Drive keeps the entry of an account that was deleted. It also gives an entry of the view
+        «metadata» to whoever opens the folder above one with limited access: she sees the inner
+        folder's name and opens nothing.
+        """
+        return not self.deleted and self.view != "metadata"
+
+    @property
+    def comes_from_a_folder(self) -> bool:
+        """Whether the folder gives the access, or a folder above it.
+
+        Folders alone give the accesses of a person's own drive. Drive names no shared drive in the
+        sources of such an access, and may list no source at all.
+        """
+        return not self.details or any(detail.member_of is None for detail in self.details)
+
+    @property
+    def comes_from_drive(self) -> str | None:
+        """The shared drive whose membership gives the access; None when no membership does."""
+        return next((each.member_of for each in self.details if each.member_of), None)
+
+
+class DrivePermissionsPage(BaseModel):
+    """One page of a folder's «permissions», with the token of the next page when one follows."""
+
+    model_config = _PRIVATE
+
+    permissions: list[DrivePermission] = Field(default_factory=list)
+    next_page_token: str | None = Field(default=None, alias="nextPageToken", min_length=1)
+
+
+_WORK_LOGIN: Final = re.compile(r"i:0#\.f\|membership\|([^#|]+@[^#|]+)")
+"""The «loginName» of an account of work or school, which ends in the account's address.
+
+Graph's pages show only a name in «loginName», and SharePoint writes other forms too. PACHA takes
+the address from this form alone, because another may end in an address that is not the person's: a
+personal account may end in a number of Microsoft's, and a guest carries a «#» after the last bar.
+An account without an address stays until a coordinator looks, while a wrong address would pass for
+a stranger's."""
+
+
+class GraphAccount(BaseModel):
+    """An account or a group to which Graph gives an access; Graph may leave out each field."""
+
+    model_config = _PRIVATE
+
+    email: str | None = None
+    login: str | None = Field(default=None, alias="loginName")
+
+    @property
+    def address(self) -> str | None:
+        """The account's address, where Graph gives one.
+
+        Graph documents no «email» here, and only one form of «loginName» holds the address, as in
+        «i:0#.f|membership|iker@example.org».
+        """
+        login = _WORK_LOGIN.fullmatch(self.login or "")
+        return self.email or (None if login is None else login[1])
+
+
+class GraphGrantee(BaseModel):
+    """Who holds an access in Graph: a person, or else a group, a site's group or a program."""
+
+    model_config = _PRIVATE
+
+    user: GraphAccount | None = None
+    site_user: GraphAccount | None = Field(default=None, alias="siteUser")
+    group: GraphAccount | None = None
+
+    @property
+    def is_person(self) -> bool:
+        """Whether Graph names one person's account."""
+        return self.user is not None or self.site_user is not None
+
+    @property
+    def address(self) -> str | None:
+        """The address that Graph gives for the account or the group; None when it gives none."""
+        parties = (self.user, self.site_user, self.group)
+        return next((party.address for party in parties if party and party.address), None)
+
+
+class GraphLinkFacet(BaseModel):
+    """The link that a permission of Graph stands for."""
+
+    model_config = _PRIVATE
+
+    scope: str | None = None
+
+
+class GraphInvitation(BaseModel):
+    """The invitation by which somebody shared an item with an address.
+
+    Microsoft says that the person must sign in where «signInRequired» is true. Without a sign-in,
+    whoever holds the link that the person received opens the item.
+    """
+
+    model_config = _PRIVATE
+
+    email: str | None = None
+    sign_in_required: bool | None = Field(default=None, alias="signInRequired")
+
+
+class GraphPermission(BaseModel):
+    """One entry of an item's «permissions» in Graph.
+
+    Graph still gives the two older fields that «grantedToV2» and «grantedToIdentitiesV2» replace,
+    and some of its documented answers hold an older one alone.
+    """
+
+    model_config = _PRIVATE
+
+    permission: str = Field(alias="id", min_length=1)
+    roles: list[str] = Field(default_factory=list)
+    grantee_now: GraphGrantee | None = Field(default=None, alias="grantedToV2")
+    grantee_before: GraphGrantee | None = Field(default=None, alias="grantedTo")
+    people_now: list[GraphGrantee] = Field(default_factory=list, alias="grantedToIdentitiesV2")
+    people_before: list[GraphGrantee] = Field(default_factory=list, alias="grantedToIdentities")
+    link: GraphLinkFacet | None = None
+    invitation: GraphInvitation | None = None
+
+    @property
+    def grantee(self) -> GraphGrantee | None:
+        """Who holds the access; None while nobody accepted an invitation, and for most links."""
+        return self.grantee_now or self.grantee_before
+
+    @property
+    def people(self) -> list[GraphGrantee]:
+        """The people whom a link admits; empty for a link that names none."""
+        return self.people_now or self.people_before
+
+    @property
+    def scope(self) -> str | None:
+        """Whom the entry admits, in Graph's words; None where one account or group holds it.
+
+        Graph leaves the scope out of some links. A link that names people then admits them alone.
+        A personal OneDrive also writes a link into the entry of an invited person, as rclone's
+        page on OneDrive shows (rclone.org/onedrive, «Metadata»). That person alone holds the
+        access only where the invitation requires a sign-in. Any other link without a scope opens
+        the folder to whoever has it, and so does an invitation that requires no sign-in
+        (UC-10 E10.2, D-877).
+        """
+        signs_in = None if self.invitation is None else self.invitation.sign_in_required
+        if self.link is None:
+            return "anonymous" if signs_in is False else None
+        if self.link.scope is not None:
+            return self.link.scope
+        if self.people:
+            return "users"
+        return None if signs_in else "anonymous"
+
+
+class GraphPermissionsPage(BaseModel):
+    """One page of an item's «permissions», with the link of the next page when one follows."""
+
+    model_config = _PRIVATE
+
+    permissions: list[GraphPermission] = Field(default_factory=list, alias="value")
     next_link: str | None = Field(default=None, alias="@odata.nextLink")

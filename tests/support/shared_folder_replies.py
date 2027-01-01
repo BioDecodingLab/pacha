@@ -6,8 +6,9 @@ the storage's side with these answers. Every name, person and identifier is inve
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import NoReturn
 
-from pacha.synchronisation.adapters.store_changes import ApiReply, ProviderApi
+from pacha.synchronisation.adapters.store_changes import ApiChange, ApiReply, ProviderApi
 
 
 def drive_folder(
@@ -74,8 +75,23 @@ def graph_person(name: str) -> dict[str, object]:
     return {"user": {"displayName": name, "id": "invented-object"}}
 
 
+class ReadingApi(ProviderApi):
+    """A storage's API for a part of PACHA that only asks; a change fails the test."""
+
+    def change(
+        self,
+        change: ApiChange,
+        url: str,
+        params: Mapping[str, str],
+        body: Mapping[str, object] | None = None,
+    ) -> NoReturn:
+        """Fail, because the part under test changes nothing in the storage."""
+        message = f"PACHA sent a {change.value} to {url} with {dict(params)} and {body}"
+        raise AssertionError(message)
+
+
 @dataclass
-class ScriptedApi(ProviderApi):
+class ScriptedApi(ReadingApi):
     """A storage's API that gives the next answer of its script, and notes each question.
 
     Attributes:

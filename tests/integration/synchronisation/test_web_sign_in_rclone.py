@@ -42,6 +42,7 @@ from pacha.synchronisation.adapters.web_accounts import (
 )
 from pacha.synchronisation.adapters.web_storages import WEB_STORAGES
 from pacha.synchronisation.ports import CloudStoreError, SignInRefusedError
+from tests.support.shared_folder_replies import ReadingApi
 from tests.support.web_sign_in import (
     ACCOUNTS,
     WEB_CLIENT,
@@ -173,7 +174,7 @@ def _at_server(url: str, address: str) -> str:
 
 
 @dataclasses.dataclass
-class _LocalApi(ProviderApi):
+class _LocalApi(ReadingApi):
     """Sends the calls of the storage's real API to the test's server, with rclone's token."""
 
     real: ProviderApi

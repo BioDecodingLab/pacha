@@ -218,7 +218,8 @@ function accessWords(access: unknown, context: WordsContext): AccessWords | unde
   const account = textOf(keys['account']);
   const phrase = accessPhrase(folder, audience, name, account);
   // The core leaves out an account that may be a member's whose contact it could not read, so
-  // that no notice holds her address (D-770). An access of one account then names nobody.
+  // that no notice holds her address (D-770). OneDrive may also give an account without its
+  // address. An access of one account then names nobody.
   const isUnknown = audience === 'Account' && holder === null && account === null;
   return {
     phrase,

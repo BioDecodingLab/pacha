@@ -74,7 +74,7 @@ describe('the words of the access check (UC-10 E10)', () => {
 
     expect(words?.title).toBe('Una cuenta que PACHA no reconoce puede abrir una carpeta');
     expect(words?.detail).toBe(
-      'PACHA no pudo leer todos los contactos del equipo, así que no quitó las cuentas que no reconoce en la tercera carpeta y la carpeta compartida. Antes de quitar una, comprueba en la nube de quién es.',
+      'PACHA no sabe de quién son algunas cuentas con acceso a la tercera carpeta y la carpeta compartida, así que no las quitó. Antes de quitar una, comprueba en la nube de quién es.',
     );
     expect(words?.more).toContain(
       'El acceso de una cuenta desconocida a la carpeta compartida: lo dio Tania Rosero.',
@@ -86,7 +86,9 @@ describe('the words of the access check (UC-10 E10)', () => {
 
     const words = noticeWords(accessNotice([unknown]), CONTEXT);
 
-    expect(words?.detail).toContain('las cuentas que no reconoce en una carpeta.');
+    expect(words?.detail).toContain(
+      'algunas cuentas con acceso a una carpeta, así que no las quitó.',
+    );
   });
 
   it('tells a removed link apart from an account that it does not know', () => {
@@ -96,7 +98,7 @@ describe('the words of the access check (UC-10 E10)', () => {
 
     expect(words?.title).toBe('PACHA quitó un acceso que no debería existir');
     expect(words?.detail).toMatch(
-      /^Quitó el enlace de la tercera carpeta abierto a cualquiera\. Lo que no puede quitar, quítalo en la nube: el aviso se repite\. PACHA no pudo leer/u,
+      /^Quitó el enlace de la tercera carpeta abierto a cualquiera\. Lo que no puede quitar, quítalo en la nube: el aviso se repite\. PACHA no sabe de quién son/u,
     );
     expect(words?.detail).not.toContain('No pudo quitar');
   });

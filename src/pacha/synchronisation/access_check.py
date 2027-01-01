@@ -10,10 +10,13 @@ lets it, and the alert tells every coordinator what it removed (D-877, D-955):
 - an access open to anyone, on any folder.
 
 A person whom a coordinator deleted or set inactive also loses every access to the three folders,
-the shared one too, and her membership of the shared drive that holds them (UC-36 main-update.2 and
-main-delete.2, UC-10 E8, D-769). Her accesses leave only once that act arrived and counts, so an
-act that still waits, or that the arrival check refuses, shuts nobody out (D-370). ``ended_access``
-tells who these people are and keeps the account of one whose contact the act erased.
+the shared one too (UC-36 main-update.2 and main-delete.2, UC-10 E8, D-769). Her accesses leave
+only once that act arrived and counts, so an act that still waits, or that the arrival check
+refuses, shuts nobody out (D-370). ``ended_access`` tells who these people are and keeps the
+account of one whose contact the act erased.
+
+Whoever loses an access here also leaves the shared drive of Google that holds the folders. Its
+members open every folder of the drive, so only coordinators belong there (D-878).
 
 A member keeps the shared folder. Any other extra access, such as a person outside the
 organisation on the shared folder, and any access that the storage keeps, such as an owner's,
@@ -25,8 +28,9 @@ The check knows a member by her contact, which another coordinator's computer ma
 where this computer could not read it yet (``person_files``). While a contact may be missing, an
 account that no contact here names may be a coordinator's. The check then leaves its access in
 place, and the alert says that nobody here knows the account, without its address. No record and
-no notice may hold a member's contact (D-770). The rest of the check needs no contact, so it goes
-on: a link open to anyone still leaves at once.
+no notice may hold a member's contact (D-770). A storage may also report an account without its
+address, as OneDrive does at times, and the check leaves that access in place too. The rest of the
+check needs no contact, so it goes on: a link open to anyone still leaves at once.
 
 The notices reach this computer's coordinator through the port ``StoreNotices`` and the Desktop
 shell, as the arrival check's do (D-1059). Another coordinator's computer finds a removed access
@@ -38,7 +42,7 @@ coordinator what the check removed and turned off, as the removal of a misplaced
 import datetime as dt
 import json
 import logging
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final
@@ -64,6 +68,7 @@ from pacha.synchronisation.records import (
 )
 from pacha.synchronisation.room_ports import StoreNotices
 from pacha.synchronisation.store import MembershipRows
+from pacha.synchronisation.store_silence import is_silence
 
 _LOG: Final = logging.getLogger(__name__)
 
@@ -260,13 +265,15 @@ class AccessCheck:
         Each check that finds an extra access, a setting turned off or a member awaiting a role
         lists one new notice of its kind, named by the check's instant, so the alert repeats at
         every exchange while the access stays (D-877). A check that removed an access or turned
-        a setting off also writes one ``FolderAccessRemoval`` record. A folder whose storage
-        does not answer is left for the next exchange, and so is an access whose removal finds
-        the storage silent; the alert names that access as not removed.
+        a setting off also writes one ``FolderAccessRemoval`` record. A storage that does not
+        answer for one folder is asked for no other, and the next exchange reads those folders.
+        A storage that falls silent on a removal is asked for no other change either. The alert
+        then names each access left as not removed, and the next exchange removes it.
 
         The check erases the kept account of a deleted or anonymised person once every folder
-        answered and no access of hers is left. A computer whose person is no coordinator
-        withdraws no access, so it erases every kept account at once (D-770).
+        answered, no access of hers is left and the storage named every other account by its
+        address. A computer whose person is no coordinator withdraws no access, so it erases every
+        kept account at once (D-770).
 
         Args:
             member: The person of this computer; only a coordinator in force runs the check
@@ -304,14 +311,15 @@ class AccessCheck:
     ) -> tuple[list[_Found], list[FolderKind]]:
         """Read every folder and withdraw what nobody should hold.
 
-        Then erase each kept account whose last access is gone, if every folder answered.
+        Then erase each kept account whose last access is gone. An access may still be open where
+        a folder gave no answer or holds an account without an address.
         """
         ended = EndedAccess(self._own.connection)
         kept, ended_people = ended.kept_accounts(), ended.people()
         contacts = _Contacts(_contacts(rows, kept, ended_people, now), complete=knows_every_contact)
         readings = self._read()
         found, turned_off = self._withdraw_from_all(readings, contacts)
-        if len(readings) == len(self._kinds):
+        if len(readings) == len(self._kinds) and not any(map(_hides_an_account, readings)):
             still_open = {each.named.holder for each in found if not each.removed}
             # A person whose contact came back, since the arrival check refused the act that erased
             # it, has it in her row again and needs no kept account (D-370).
@@ -320,13 +328,21 @@ class AccessCheck:
         return found, turned_off
 
     def _read(self) -> list[_Reading]:
-        """Read who can open each folder, leaving out a folder whose storage does not answer."""
+        """Read who can open each folder, up to the first folder on which the storage is silent.
+
+        A folder that the storage refuses or does not find is left out, and the others are read.
+        """
         readings: list[_Reading] = []
         for folder, kind in sorted(self._kinds.items()):
             try:
                 accesses = self._storage.accesses_of(folder)
             except CloudStoreError as error:
                 _LOG.warning("the access check could not read folder %s: %s", folder, error)
+                if is_silence(error):
+                    # One storage holds every folder, and the window waits while PACHA asks it.
+                    # A storage that is silent on one folder would be waited for at each of the
+                    # others too, so the next exchange reads them (UC-10 V1.2, D-379).
+                    break
                 continue
             readings.append(_Reading(folder, kind, tuple(accesses)))
         return readings
@@ -339,64 +355,13 @@ class AccessCheck:
         Every folder was read before the first removal. A person who leaves a shared drive loses
         all its folders at once, and the alert still names each folder that she could open.
         """
-        found: list[_Found] = []
-        turned_off: list[FolderKind] = []
-        for reading in readings:
-            folder, kind = reading.folder, reading.kind
-            found += self._withdraw_from(folder, kind, reading.accesses, contacts)
-            if self._locked(folder):
-                turned_off.append(kind)
+        changes = _ChangesUntilSilence(self._storage)
+        found = [
+            each for reading in readings for each in _withdraw_from(changes, reading, contacts)
+        ]
+        # The settings come last, so a silence on one of them holds back no removal.
+        turned_off = [reading.kind for reading in readings if changes.lock_sharing(reading.folder)]
         return found, turned_off
-
-    def _withdraw_from(
-        self,
-        folder: str,
-        kind: FolderKind,
-        accesses: Sequence[FolderAccess],
-        contacts: _Contacts,
-    ) -> list[_Found]:
-        """Remove what the rule removes in one folder, and list every extra access found."""
-        found: list[_Found] = []
-        for access in accesses:
-            holder = contacts.person_of(access.account)
-            roles = None if holder is None else holder.roles
-            ended = holder is not None and holder.access_ended
-            verdict = access_verdict(kind, access.audience, roles, access_ended=ended)
-            if verdict is AccessVerdict.KEEP:
-                continue
-            # An account that no contact names may be a coordinator's whose contact this computer
-            # could not read yet, and removing her access would shut her out. A group or a link
-            # is no member, so neither waits for a contact (D-357).
-            may_be_a_member = (
-                access.audience is Audience.ACCOUNT and holder is None and not contacts.complete
-            )
-            # No storage removes the owner's access, so it stays in the alert until a
-            # coordinator removes it in the storage itself (UC-10 E10.2, D-877).
-            removed = (
-                verdict is AccessVerdict.REMOVE
-                and not access.owner
-                and not may_be_a_member
-                and self._remove(folder, access, from_drive=ended)
-            )
-            found.append(_Found(named=_named(kind, access, contacts), removed=removed))
-        return found
-
-    def _remove(self, folder: str, access: FolderAccess, *, from_drive: bool) -> bool:
-        """Remove one access, and say whether the storage removed it.
-
-        A person whose access ended also leaves the shared drive, whose members open every folder
-        of it (UC-36 main-update.2 and main-delete.2). A member who only lost a role stays in the
-        drive, since another role may still give her the shared folder.
-        """
-        try:
-            left = not from_drive or self._storage.remove_from_drive(folder, access)
-            gone = self._storage.remove_access(folder, access)
-        except CloudStoreError as error:
-            # The storage fell silent on this access only, so the accesses removed before it stay
-            # in the alert, and this one waits for the next exchange (UC-10 E10.2, D-877).
-            _LOG.warning("the access check could not remove an access of %s: %s", folder, error)
-            return False
-        return left and gone
 
     def _forget(self, people: Collection[PersonId]) -> None:
         """Erase the kept account of each person, writing to the file only when there is one."""
@@ -405,13 +370,119 @@ class AccessCheck:
         with self._own.transaction() as connection:
             EndedAccess(connection).forget_accounts(people)
 
-    def _locked(self, folder: str) -> bool:
-        """Turn «editors can share» off on one folder, and say whether it was on (D-933)."""
-        try:
-            return self._storage.lock_sharing(folder)
-        except CloudStoreError as error:
-            _LOG.warning("the access check could not lock the sharing of %s: %s", folder, error)
+
+class _ChangesUntilSilence:
+    """Changes who can open the folders in one check, until the storage falls silent.
+
+    The window waits while the check asks, and each question to a silent storage costs its whole
+    wait. After the first silence, this class therefore asks nothing more and answers that the
+    change was not made, so the next exchange makes it (UC-10 V1.2, D-379).
+    """
+
+    def __init__(self, storage: FolderSharing) -> None:
+        """Change the folders of one storage.
+
+        Args:
+            storage: The storage. It may have fallen silent on a folder already, since the check
+                still changes the folders that it read before.
+        """
+        self._storage = storage
+        self._silent = False
+
+    def remove(self, folder: str, access: FolderAccess) -> bool:
+        """Remove one access, and say whether the storage removed it.
+
+        The account also leaves the shared drive, where only coordinators belong (D-878). The
+        check removes no access of a coordinator in force, so no member who belongs there leaves.
+        A former coordinator who keeps another role loses the shared folder with the drive, unless
+        that folder is also shared with her account.
+
+        Args:
+            folder: The folder's name.
+            access: The access, as the storage reported it.
+
+        Returns:
+            True when the access is gone; False when the storage keeps it or is silent.
+        """
+
+        def end_both() -> bool:
+            left = self._storage.remove_from_drive(folder, access)
+            gone = self._storage.remove_access(folder, access)
+            return left and gone
+
+        return self._made(f"remove an access of {folder}", end_both)
+
+    def lock_sharing(self, folder: str) -> bool:
+        """Turn «editors can share» off on one folder, and say whether it was on (D-933).
+
+        Args:
+            folder: The folder's name.
+
+        Returns:
+            True when the setting was on and is now off.
+        """
+        return self._made(
+            f"lock the sharing of {folder}", lambda: self._storage.lock_sharing(folder)
+        )
+
+    def _made(self, act: str, change: Callable[[], bool]) -> bool:
+        """Ask for one change, unless the storage is silent, and say whether it was made."""
+        if self._silent:
             return False
+        try:
+            return change()
+        except CloudStoreError as error:
+            # What the check changed before stays in the alert, and this change waits for the next
+            # exchange (UC-10 E10.2, D-877).
+            _LOG.warning("the access check could not %s: %s", act, error)
+            self._silent = is_silence(error)
+            return False
+
+
+def _withdraw_from(
+    changes: _ChangesUntilSilence, reading: _Reading, contacts: _Contacts
+) -> list[_Found]:
+    """Remove what the rule removes in one folder, and list every extra access found."""
+    found: list[_Found] = []
+    for access in reading.accesses:
+        holder = contacts.person_of(access.account)
+        roles = None if holder is None else holder.roles
+        ended = holder is not None and holder.access_ended
+        verdict = access_verdict(reading.kind, access.audience, roles, access_ended=ended)
+        if verdict is AccessVerdict.KEEP:
+            continue
+        # An account that no contact names may be a coordinator's whose contact this computer could
+        # not read yet, or whose address the storage does not give. Removing her access would shut
+        # her out. A group or a link is no member, so neither waits for a contact (D-357).
+        may_be_a_member = (
+            access.audience is Audience.ACCOUNT
+            and holder is None
+            and (access.account is None or not contacts.complete)
+        )
+        # No storage removes the owner's access, so it stays in the alert until a coordinator
+        # removes it in the storage itself (UC-10 E10.2, D-877).
+        removed = (
+            verdict is AccessVerdict.REMOVE
+            and not access.owner
+            and not may_be_a_member
+            and changes.remove(reading.folder, access)
+        )
+        found.append(_Found(named=_named(reading.kind, access, contacts), removed=removed))
+    return found
+
+
+def _hides_an_account(reading: _Reading) -> bool:
+    """Tell whether a folder is open to an account that the storage gave without its address.
+
+    The account may be that of a person whose contact an act erased. The check needs the kept
+    account to know her once the storage gives the address, and would otherwise take her for a
+    stranger and record the address (D-770). The owner's entry never leaves, so waiting for its
+    address would keep every erased contact for good.
+    """
+    return any(
+        access.audience is Audience.ACCOUNT and access.account is None and not access.owner
+        for access in reading.accesses
+    )
 
 
 def _contacts(
