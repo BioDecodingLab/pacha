@@ -245,7 +245,8 @@ TABLES: Final = Tables(
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the BehaviourSpan\n'
             '  "span" TEXT NOT NULL, -- Interval[DateTime]\n'
             '  "observation" TEXT NOT NULL, -- A88: Observation\n'
-            '  "value" TEXT NOT NULL -- A89: FieldValue\n'
+            '  "value" TEXT NOT NULL, -- A89: FieldValue\n'
+            '  "arrived_at" TEXT -- Optional[DateTime] (D-371): none while it waits\n'
             ") STRICT"
         ),
         (
@@ -260,6 +261,17 @@ TABLES: Final = Tables(
             '  "track" TEXT NOT NULL, -- A59: Track\n'
             '  "drawn_track" TEXT, -- Optional[TrackId]: its record\'s, once matched\n'
             '  "arrived_at" TEXT -- Optional[DateTime] (D-371): none while it waits\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "box_in_force" (\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY, -- UUID: derived from the track and the frame\n'
+            '  "sequence" TEXT NOT NULL, -- SequenceId: the animal\'s sequence\n'
+            "  -- TrackId: the track on which the animal's answers count\n"
+            '  "track" TEXT NOT NULL,\n'
+            '  "medium" TEXT NOT NULL, -- MediaId: the photo or the clip\n'
+            '  "instant" INTEGER, -- Optional[Duration]: microseconds into the clip\n'
+            '  "box" TEXT NOT NULL -- Box\n'
             ") STRICT"
         ),
         (
@@ -935,6 +947,17 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "span_in_force" (\n'
+            "  -- UUID: derived from the track, the behaviour and the span\n"
+            '  "id" TEXT NOT NULL PRIMARY KEY,\n'
+            '  "sequence" TEXT NOT NULL, -- SequenceId: the animal\'s sequence\n'
+            "  -- TrackId: the track on which the animal's answers count\n"
+            '  "track" TEXT NOT NULL,\n'
+            '  "value" TEXT NOT NULL, -- FieldValueId: the behaviour\n'
+            '  "span" TEXT NOT NULL -- Interval[DateTime]\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "species" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of its FieldValue row\n'
             '  "scientific_name" TEXT NOT NULL, -- str\n'
@@ -1119,6 +1142,7 @@ TABLES: Final = Tables(
         ('CREATE INDEX "bounding_box_by_drawn_track"\n  ON "bounding_box" ("drawn_track")'),
         ('CREATE INDEX "bounding_box_by_observation"\n  ON "bounding_box" ("observation")'),
         ('CREATE INDEX "bounding_box_by_track"\n  ON "bounding_box" ("track")'),
+        ('CREATE INDEX "box_in_force_by_sequence"\n  ON "box_in_force" ("sequence")'),
         ('CREATE INDEX "calibration_by_audit"\n  ON "calibration" ("audit")'),
         ('CREATE INDEX "calibration_by_computed_under"\n  ON "calibration" ("computed_under")'),
         ('CREATE INDEX "calibration_by_replaced"\n  ON "calibration" ("replaced")'),
@@ -1215,6 +1239,7 @@ TABLES: Final = Tables(
         ),
         ('CREATE INDEX "observation_by_named_field"\n  ON "observation" ("named_field")'),
         ('CREATE INDEX "observation_by_named_individual"\n  ON "observation" ("named_individual")'),
+        ('CREATE INDEX "observation_by_sequence"\n  ON "observation" ("sequence")'),
         (
             'CREATE INDEX "observation_field_dependents_by_dependents"\n'
             '  ON "observation_field_dependents" ("dependents")'
@@ -1250,6 +1275,7 @@ TABLES: Final = Tables(
             'CREATE INDEX "shown_field_by_sequence_person"\n'
             '  ON "shown_field" ("sequence", "person")'
         ),
+        ('CREATE INDEX "span_in_force_by_sequence"\n  ON "span_in_force" ("sequence")'),
         ('CREATE INDEX "species_by_group"\n  ON "species" ("group")'),
         ('CREATE INDEX "species_by_taxonomic_group"\n  ON "species" ("taxonomic_group")'),
         (
@@ -1269,6 +1295,7 @@ TABLES: Final = Tables(
             '  ON "threat_category_proposal" ("species")'
         ),
         ('CREATE INDEX "track_by_individual"\n  ON "track" ("individual")'),
+        ('CREATE INDEX "track_by_sequence"\n  ON "track" ("sequence")'),
         (
             'CREATE INDEX "uncounted_calibration_by_organisation"\n'
             '  ON "uncounted_calibration" ("organisation")'

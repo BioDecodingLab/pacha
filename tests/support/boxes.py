@@ -31,6 +31,11 @@ from tests.support.answers import AnswerScene
 BOX: Final = Box(bbox_x=0.2, bbox_y=0.3, bbox_width=0.25, bbox_height=0.2)
 """The rectangle of every box the scene draws."""
 
+_ONE_MINUTE: Final = (
+    '{"start": "2030-01-01T00:00:00.000000+00:00", "end": "2030-01-01T00:01:00.000000+00:00"}'
+)
+"""A seeded span, as the row of a behaviour span keeps it."""
+
 
 @dataclass
 class BoxScene:
@@ -190,7 +195,7 @@ class BoxScene:
         with self.world.own.transaction() as connection:
             connection.execute(
                 "INSERT INTO behaviour_span (id, span, observation, value) VALUES (?, ?, ?, ?)",
-                (span, "{}", self.type_answers_on(track)[0], str(uuid.uuid4())),
+                (span, _ONE_MINUTE, self.type_answers_on(track)[0], str(uuid.uuid4())),
             )
         return span
 

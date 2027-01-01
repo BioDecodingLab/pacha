@@ -20,7 +20,6 @@ import datetime as dt
 import json
 import sqlite3
 import uuid
-from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -28,7 +27,7 @@ from typing import Final
 
 from pydantic import JsonValue
 
-from pacha.annotation.consensus.matching import Frame, Rectangle, TrackWork, match_tracks
+from pacha.annotation.consensus.matching import TrackWork, match_tracks
 from pacha.annotation.domain import (
     Answer,
     BatchAssignment,
@@ -40,6 +39,7 @@ from pacha.annotation.domain import (
     RemovalRecord,
     Track,
 )
+from pacha.annotation.held_boxes import HeldBoxes
 from pacha.annotation.late_answers import LATE_ACTS_DECISION
 from pacha.annotation.ports import ModelReads
 from pacha.annotation.sequence_fields import (
@@ -49,14 +49,11 @@ from pacha.annotation.sequence_fields import (
     insert_field_row,
     let_answer_bring_refused_field,
 )
-from pacha.annotation.shown_boxes import hidden_boxes
 from pacha.annotation.shown_records import set_locks_of_the_sequence, set_marks_of_showing
-from pacha.shared_kernel.enumerations import BoxKind, TrackOrigin
+from pacha.shared_kernel.enumerations import TrackOrigin
 from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import (
-    BoundingBoxId,
     FieldOfASequenceId,
-    MediaId,
     ObservationFieldId,
     PersonId,
     RecordId,
@@ -106,42 +103,12 @@ _LAST_OVERLAPS: Final = (
     "SELECT box_match_overlap FROM consensus_rule WHERE organisation = ?"
     " ORDER BY arrived_at DESC, arrived_record DESC LIMIT 2"
 )
-_OVERLAP_IN_FORCE: Final = (
-    "SELECT r.box_match_overlap FROM consensus_rule r WHERE r.organisation_ruled IS NOT NULL"
-    " AND r.organisation IN (SELECT o.organisation FROM field_of_a_sequence f"
-    "  JOIN observation_field o ON o.id = f.field WHERE f.sequence = ?)"
-)
 # A track that a person's removal ended is no animal any more. The rows with ``counts_on`` are the
 # match's own, so the rule reads the tracks they name again.
 _TRACKS: Final = (
     "SELECT id, origin, arrived_at FROM track WHERE sequence = ?"
     " AND id NOT IN (SELECT removed FROM removal_record"
     "  WHERE counts_on IS NULL AND arrived_at IS NOT NULL)"
-)
-# Who answered each track, as her records name it, and when her last answer on it arrived. An
-# answer that does not count, or that still waits, tells nothing about the animals (D-370).
-_ANSWERED: Final = (
-    "SELECT f.track, a.classified_by, MAX(o.arrived_at) FROM observation o"
-    " JOIN answer a ON a.id = o.id"
-    " JOIN field_of_a_sequence f ON f.id = COALESCE(o.named_field, o.field_of_a_sequence)"
-    " WHERE o.sequence = ? AND a.counted = 1"
-    " AND f.track IS NOT NULL GROUP BY f.track, a.classified_by"
-)
-# The boxes of the answers that count, oldest first, so a later box of hers takes the place of an
-# earlier one on its frame (D-241). A box's identifier opens with the time when its author wrote it
-# (D-580), and that time counts here, never the arrival.
-_BOXES_OF_PEOPLE: Final = (
-    "SELECT COALESCE(b.drawn_track, b.track), a.classified_by, b.kind, b.medium, b.instant, b.box"
-    " FROM bounding_box b JOIN answer a ON a.id = b.observation JOIN observation o ON o.id = a.id"
-    " WHERE o.sequence = ? AND a.counted = 1"
-    " AND b.arrived_at IS NOT NULL ORDER BY b.id"
-)
-# The boxes that the models hold on a track.
-_BOXES_OF_MODELS: Final = (
-    "SELECT b.id, b.medium, b.instant, b.box FROM bounding_box b"
-    " JOIN observation o ON o.id = b.observation JOIN proposal p ON p.id = o.id"
-    " WHERE b.track = ? AND o.arrived_at IS NOT NULL"
-    " ORDER BY b.id"
 )
 _STANDING: Final = (
     "SELECT r.removed, r.counts_on FROM removal_record r JOIN track t ON t.id = r.removed"
@@ -306,7 +273,7 @@ class MatchedTracks:
                 None where no reader is wired, and then nobody holds a box of the detector.
         """
         self._connection = connection
-        self._models = models
+        self._held = HeldBoxes(connection, models)
 
     def sequences_of(self, record: Record) -> frozenset[SequenceId]:
         """Name the sequences whose animals a record may change, before its handler runs.
@@ -446,11 +413,11 @@ class MatchedTracks:
 
     def _found_at(self, sequence: SequenceId, arrival: ArrivalKey) -> dict[TrackId, TrackId]:
         tracks = self._connection.execute(_TRACKS, (str(sequence),)).fetchall()
-        overlap = self._connection.execute(_OVERLAP_IN_FORCE, (str(sequence),)).fetchone()
+        overlap = self._held.least_overlap(sequence)
         if len(tracks) < 2 or overlap is None:  # noqa: PLR2004  # One track has no other to join.
             return {}
-        answered = self._answered(sequence)
-        boxes = self._boxes_of_people(sequence)
+        answered = self._held.answered(sequence)
+        boxes = self._held.placed(sequence)
         works: list[TrackWork] = []
         for track, origin, arrived_at in _tracks_of(tracks):
             seen_by = answered[track]
@@ -460,7 +427,9 @@ class MatchedTracks:
                 kept_by = seen_by if len(answered) > 1 else {}
                 works.append(
                     TrackWork.by_detector(
-                        track, people, self._boxes_held(sequence, track, kept_by, boxes[track])
+                        track,
+                        people,
+                        self._held.on_detected(sequence, track, kept_by, boxes[track]),
                     )
                 )
                 continue
@@ -471,74 +440,7 @@ class MatchedTracks:
             # track joins only from its own arrival on, as it did the first time (D-1091).
             if key <= arrival:
                 works.append(TrackWork.drawn(track, key, people, boxes[track]))
-        return match_tracks(works, float(overlap[0]))
-
-    def _answered(self, sequence: SequenceId) -> defaultdict[TrackId, dict[PersonId, dt.datetime]]:
-        answered: defaultdict[TrackId, dict[PersonId, dt.datetime]] = defaultdict(dict)
-        for track, person, last in self._connection.execute(_ANSWERED, (str(sequence),)):
-            answered[TrackId(uuid.UUID(str(track)))][PersonId(uuid.UUID(str(person)))] = (
-                dt.datetime.fromisoformat(str(last))
-            )
-        return answered
-
-    def _boxes_of_people(
-        self, sequence: SequenceId
-    ) -> defaultdict[TrackId, dict[PersonId, dict[Frame, Rectangle]]]:
-        placed: defaultdict[TrackId, dict[PersonId, dict[Frame, Rectangle]]] = defaultdict(dict)
-        filled: defaultdict[TrackId, dict[PersonId, dict[Frame, Rectangle]]] = defaultdict(dict)
-        for track, person, kind, medium, instant, box in self._connection.execute(
-            _BOXES_OF_PEOPLE, (str(sequence),)
-        ):
-            kept = filled if kind == BoxKind.FILLED.value else placed
-            hers = kept[TrackId(uuid.UUID(str(track)))].setdefault(
-                PersonId(uuid.UUID(str(person))), {}
-            )
-            hers[_frame(medium, instant)] = _rectangle(box)
-        # A box that she placed says more than one that PACHA filled from hers.
-        for track, people in filled.items():
-            for person, frames in people.items():
-                placed[track][person] = {**frames, **placed[track].get(person, {})}
-        return placed
-
-    def _boxes_held(
-        self,
-        sequence: SequenceId,
-        track: TrackId,
-        seen_by: Mapping[PersonId, dt.datetime],
-        placed: Mapping[PersonId, Mapping[Frame, Rectangle]],
-    ) -> dict[PersonId, dict[Frame, Rectangle]]:
-        """Give each person's boxes on a detector's track, hers before the ones she kept."""
-        held = self._boxes_kept(sequence, track, seen_by)
-        for person, hers in placed.items():
-            held[person] = {**held.get(person, {}), **hers}
-        return held
-
-    def _boxes_kept(
-        self, sequence: SequenceId, track: TrackId, seen_by: Mapping[PersonId, dt.datetime]
-    ) -> dict[PersonId, dict[Frame, Rectangle]]:
-        """Give the detector's boxes that each person left as they were on a track she answered.
-
-        A box that she left alone is a box she kept, and no record says so (UC-09 main.2, D-799).
-        Her last answer on the track tells which boxes her screen showed then (UC-26 V3).
-        """
-        if self._models is None:
-            return {}
-        rows = self._connection.execute(_BOXES_OF_MODELS, (str(track),)).fetchall()
-        kept: dict[PersonId, dict[Frame, Rectangle]] = {}
-        for person, moment in seen_by.items():
-            unseen = hidden_boxes(
-                self._connection,
-                self._models,
-                sequence,
-                person,
-                at=moment,
-            )
-            kept[person] = {
-                _frame(medium, instant): _rectangle(box)
-                for identifier, medium, instant, box in rows
-                if BoundingBoxId(uuid.UUID(str(identifier))) not in unseen.boxes
-            }
-        return kept
+        return match_tracks(works, overlap)
 
     def _fields_on(self, track: TrackId) -> dict[FieldOfASequenceId, ObservationFieldId]:
         return {
@@ -639,15 +541,6 @@ def _sequence(named: object) -> SequenceId:
 def _tracks_of(rows: Iterable[tuple[object, ...]]) -> Iterable[tuple[TrackId, object, object]]:
     """Read each track of a sequence with its origin and the arrival of its record."""
     return ((TrackId(uuid.UUID(str(track))), origin, arrived) for track, origin, arrived in rows)
-
-
-def _frame(medium: object, instant: object) -> Frame:
-    return MediaId(uuid.UUID(str(medium))), None if instant is None else int(str(instant))
-
-
-def _rectangle(stored: object) -> Rectangle:
-    left, top, width, height = json.loads(str(stored))
-    return float(left), float(top), float(width), float(height)
 
 
 def _track_named_in(record: Record) -> str | None:

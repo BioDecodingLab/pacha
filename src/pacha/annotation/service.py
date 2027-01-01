@@ -4548,8 +4548,9 @@ class Annotation:
             rule_version=rule.get_number(),
             group_reliabilities=groups,
             field_reliabilities=fields,
-            # No box vote and no stored proposal exists in Annotation's file yet, so nothing
-            # teaches a box weight or a model's precision (docs/design/annotation.md, UC-47).
+            # No task learns the drawing weights from the boxes in force yet, and no handler
+            # stores a proposal that would teach a model's precision (docs/design/annotation.md,
+            # UC-47).
             drawing_weights=(),
             model_precisions=(),
             flagged_annotators=learned.flagged,
@@ -18897,7 +18898,7 @@ class Annotation:
         if dropped:
             raise _stays_sensitive(dropped)
         self._refuse_unknown_groups(parameters, rule_in_force)
-        effects = RuleEffects(self._own.connection, None)
+        effects = RuleEffects(self._own.connection, None, models=self._models)
         return RulePreview(
             requirements=finality_requirements(values_of(parameters)),
             effect=effects.effect(

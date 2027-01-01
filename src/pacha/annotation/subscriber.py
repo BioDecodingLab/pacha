@@ -59,7 +59,6 @@ from pacha.annotation.answer_records import (
     NOT_PUBLIC_MARK,
     AnswerHandler,
     AssignmentRecordHandler,
-    BehaviourSpanHandler,
     MessageHandler,
     NotPublicMarkHandler,
 )
@@ -233,6 +232,7 @@ from pacha.annotation.shown_records import (
     set_locks_of_the_assignment,
 )
 from pacha.annotation.value_records import TaxonomicGroupHandler, ThreatCategoryProposalHandler
+from pacha.annotation.voted_spans import VotedSpanHandler
 from pacha.shared_kernel.bus import (
     EVERY_ROW,
     DerivedRows,
@@ -1993,7 +1993,7 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
         # A coordinator's field whose answers she showed leaves her review work, and her answers
         # on a sequence she showed close (UC-52, UC-09 V3; D-744, D-1018).
         SHOWN_FIELD: ShownFieldHandler,
-        BEHAVIOUR_SPAN: BehaviourSpanHandler,
+        BEHAVIOUR_SPAN: VotedSpanHandler,
         # No reader of the coordinators is wired here, so no lift counts until AnnotationSubscriber
         # hands the people view's reader to the handler (UC-11 V5, QA-5).
         NOT_PUBLIC_MARK: partial(NotPublicMarkHandler, coordinators=None),
@@ -2064,6 +2064,9 @@ REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
                 "field_of_a_sequence_final_values",
                 "field_of_a_sequence_final_ranks",
                 "field_of_a_sequence_values_ahead",
+                # The judge votes the boxes and the spans of each sequence again (D-366, D-689).
+                "box_in_force",
+                "span_in_force",
                 # The judge notes the fields that each record took out of Final (D-943).
                 "reopened_field",
                 # The consensus rule derives the review queue with each field's state (D-265).
