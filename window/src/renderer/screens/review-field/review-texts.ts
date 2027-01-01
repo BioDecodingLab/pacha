@@ -83,8 +83,7 @@ export const CARD_TEXTS = {
   unknown: 'Tampoco sé',
   comment: 'Añadir un comentario',
   locked: 'Respuesta bloqueada',
-  lockedNote:
-    'Ahora ves las respuestas anteriores, sus comentarios y la conversación. Por eso tu respuesta en este campo queda bloqueada.',
+  revealedNote: 'Ahora ves las respuestas anteriores, sus comentarios y la conversación.',
   saved: (answer: string) => `Tu respuesta quedó guardada: ${answer}`,
   /** «Respuestas anteriores»: the people and the models before her. */
   earlierTitle: 'Respuestas anteriores',
@@ -97,6 +96,11 @@ export const CARD_TEXTS = {
   rowUntested: 'sin probar',
   doubtIn: (field: string) => `Duda en ${field}`,
   unknownAnswer: 'No sabe',
+  /** Her own unknown, in the first person, as frame 237:39499 words it. */
+  ownUnknown: 'No sé',
+  /** The two options of a standing that are no value of the field's list. */
+  optionUnknown: 'desconocido',
+  optionNotVisible: 'no se ve',
   notVisibleAnswer: 'No se ve',
   model: 'Modelo',
   proposalDetail: (value: string, percent: string, threshold: string | null) =>

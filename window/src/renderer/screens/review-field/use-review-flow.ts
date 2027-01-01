@@ -13,7 +13,7 @@
  * batch, so it gives the session none.
  */
 
-import { useEffect, useEffectEvent, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 
 import { CallOutcome } from '../../api/local-api.ts';
 import { useLocalApi } from '../../api/LocalApiContext.tsx';
@@ -28,6 +28,18 @@ export interface ShownField {
   readonly field: DoubtfulField;
   /** What the core shows of a field that she already answered, or undefined while she has not. */
   readonly answered: AnsweredFieldView | undefined;
+  /**
+   * Set when the core gave the field as the next one of her work, or once such an offer showed in
+   * this visit that she is the only active expert.
+   */
+  readonly offered: boolean;
+  /** What the core shows of each doubtful field of the sequence that she already answered. */
+  readonly views: ReadonlyMap<string, AnsweredFieldView>;
+  /**
+   * The doubtful fields of the sequence that left her work without her answer, such as one that
+   * she escalated (UC-16 V13.2).
+   */
+  readonly left: ReadonlySet<string>;
 }
 
 /** What the screen shows of the read. */
@@ -48,8 +60,11 @@ export interface ReviewFlow {
   readonly assignment: string | undefined;
   /** Asks for the next doubtful field that she has not answered. */
   readonly next: () => void;
-  /** Asks for the field before or after the one on screen. */
-  readonly move: (direction: 'Previous' | 'Next') => void;
+  /**
+   * Asks for the field before or after the one on screen. The caller names that field as `from`
+   * when she picked another doubt than the one that the core gave.
+   */
+  readonly move: (direction: 'Previous' | 'Next', from?: string) => void;
   /**
    * Shows a field that she answered once more, with the reveal that the core gives for it, so that
    * she goes back to look at her answers (UC-16 V6.2). A read that fails shows why, with a retry.
@@ -97,21 +112,49 @@ export function useReviewFlow(member: string, given: string | undefined): Review
   const [request, setRequest] = useState<Request>({ id: 0, kind: 'next', assignment: given });
   const [read, setRead] = useState<Read | undefined>(undefined);
   const key = `${member}/${String(request.id)}`;
+  // The core offers a field whose answers she showed only to the only active expert (D-744). One
+  // such offer therefore tells that she is alone, and from then on the arrows reach her shown
+  // fields as offered ones, so she does not lose a field that waits for her (UC-16 E9, V11).
+  const alone = useRef(false);
+  const readReveal = (field: string) =>
+    api.call('/annotation/get_answered_field', { member, field_of_a_sequence: field });
+  // The core lists answered fields among the neighbours and beside them, so each field of a
+  // sequence that shows again is asked for its reveal: it answers only when she saved her own
+  // answer on it (D-735, UC-16 V4 and V11).
+  const readReveals = async (
+    fields: readonly DoubtfulField[],
+  ): Promise<Map<string, AnsweredFieldView>> => {
+    const views = new Map<string, AnsweredFieldView>();
+    for (const one of fields) {
+      const reveal = await readReveal(one.field);
+      if (reveal.outcome === CallOutcome.Done) {
+        views.set(one.field, reveal.answer);
+      }
+    }
+    return views;
+  };
   const load = useEffectEvent(async (asked: Request): Promise<Omit<Read, 'key'>> => {
     if (asked.kind === 'look') {
       const { shown } = asked;
-      const reveal = await api.call('/annotation/get_answered_field', {
-        member,
-        field_of_a_sequence: shown.field.field,
-      });
+      const reveal = await readReveal(shown.field.field);
       if (reveal.outcome !== CallOutcome.Done) {
         return {
           stage: { kind: 'failed', message: failure(reveal) },
           assignment: asked.assignment,
         };
       }
+      // The read of a next field holds no reveals, so her other doubts ask for theirs here.
+      const views = await readReveals(
+        shown.under.fields.filter((one) => one.field !== shown.field.field),
+      );
+      views.set(shown.field.field, reveal.answer);
+      // She goes back to her answers once no field waits for her, so a field without a reveal
+      // has left her work since this sequence was read (UC-16 V13.2).
+      const left = new Set(
+        shown.under.fields.map((one) => one.field).filter((field) => !views.has(field)),
+      );
       return {
-        stage: { kind: 'field', shown: { ...shown, answered: reveal.answer } },
+        stage: { kind: 'field', shown: { ...shown, answered: reveal.answer, views, left } },
         assignment: asked.assignment,
       };
     }
@@ -138,18 +181,16 @@ export function useReviewFlow(member: string, given: string | undefined): Review
     if (under === null || field === undefined) {
       return { stage: { kind: 'nothing' }, assignment: asked.assignment };
     }
-    // The core lists answered fields among the neighbours, so a moved-to field is asked for its
-    // reveal: it answers only when she saved her own answer on it (D-735, UC-16 V11).
-    let answered: AnsweredFieldView | undefined;
-    if (asked.kind === 'move') {
-      const reveal = await api.call('/annotation/get_answered_field', {
-        member,
-        field_of_a_sequence: field.field,
-      });
-      answered = reveal.outcome === CallOutcome.Done ? reveal.answer : undefined;
-    }
+    // The next field of her work holds only waiting fields, so only a move asks for reveals.
+    const views = await readReveals(asked.kind === 'move' ? under.fields : []);
+    const answered = views.get(field.field);
+    alone.current ||= asked.kind === 'next' && under.fields.some((one) => one.not_blind);
+    const offered = asked.kind === 'next' || alone.current;
     return {
-      stage: { kind: 'field', shown: { under, field, answered } },
+      stage: {
+        kind: 'field',
+        shown: { under, field, answered, offered, views, left: new Set<string>() },
+      },
       assignment: sessionOf(under),
     };
   });
@@ -173,13 +214,13 @@ export function useReviewFlow(member: string, given: string | undefined): Review
     next: () => {
       setRequest((before) => ({ id: before.id + 1, kind: 'next', assignment }));
     },
-    move: (direction) => {
-      if (fieldOnScreen !== undefined) {
+    move: (direction, from = fieldOnScreen) => {
+      if (from !== undefined) {
         setRequest((before) => ({
           id: before.id + 1,
           kind: 'move',
           direction,
-          from: fieldOnScreen,
+          from,
           assignment,
         }));
       }

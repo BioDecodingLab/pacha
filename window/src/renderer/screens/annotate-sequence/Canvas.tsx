@@ -14,7 +14,7 @@ import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } fr
 import { Glyph } from '../../components/icons.tsx';
 import type { AnswerDraft, FieldToAnswer } from './answer-draft.ts';
 import type { BehaviourSpans } from './behaviour-spans.ts';
-import { BoxLayer, CENTRED_DRAFT } from './BoxLayer.tsx';
+import { BoxLayer, type BoxTools, CENTRED_DRAFT } from './BoxLayer.tsx';
 import { MediaStage, type StageBox } from './MediaStage.tsx';
 import {
   type CanvasSequence,
@@ -74,6 +74,8 @@ export interface SequenceCanvasProps {
   readonly boxes?: readonly StageBox[];
   /** Her work on the boxes and tracks, where she may change them. */
   readonly editing?: CanvasEditing | undefined;
+  /** Her boxes on a photo, where the screen keeps them until she saves her answer (UC-16 V1). */
+  readonly boxTools?: CanvasBoxTools | undefined;
   /** The tool that asks for the proposals again (UC-02 V16), where the screen offers it. */
   readonly recompute?: RecomputeTool | undefined;
   /** Called once when a medium did not open twice (UC-02 E1 step 2). */
@@ -95,6 +97,19 @@ export interface CanvasEditing {
 }
 
 /**
+ * Her boxes where no core command keeps them: the review screen holds them until her answer takes
+ * them. They show on photos only, because an answer's box has no instant of a clip.
+ */
+export interface CanvasBoxTools {
+  /** Set once her boxes can change no more, when they show and take no tool or key. */
+  readonly locked: boolean;
+  readonly tool: Tool;
+  readonly setTool: (tool: Tool) => void;
+  readonly setSize: (medium: string, size: { width: number; height: number }) => void;
+  readonly layerFor: (medium: string) => BoxTools;
+}
+
+/**
  * Draws the canvas of a sequence.
  *
  * @param props - The sequence, the person, the screen's element and the optional end of the line.
@@ -110,6 +125,7 @@ export function SequenceCanvas({
   boxes = [],
   recompute,
   editing,
+  boxTools,
   onBroken,
   awaited,
 }: SequenceCanvasProps): ReactNode {
@@ -149,6 +165,8 @@ export function SequenceCanvas({
   const isClip = medium?.kind === 'clip';
   const position = positionOfKind(sequence.media, index);
   const mediumName = TEXTS.mediumOf(medium?.kind ?? 'still', position.number, position.count);
+  const own = work === undefined && !isClip ? boxTools : undefined;
+  const drawable = own?.locked === false ? own : undefined;
   useKeys(scope, {
     '+': () => {
       setZoom(nextZoom(zoom, 1));
@@ -185,6 +203,29 @@ export function SequenceCanvas({
       : () => {
           run(work);
         };
+  // The keys V, N, Enter and Escape of her own boxes, where no track editing answers them.
+  useKeys(scope, {
+    ...(drawable === undefined
+      ? {}
+      : {
+          v: () => {
+            drawable.setTool(Tool.Select);
+          },
+          n: () => {
+            drawable.setTool(Tool.Draw);
+          },
+          escape: () => {
+            setNewBox(undefined);
+            drawable.setTool(Tool.Select);
+          },
+          enter:
+            drawable.tool === Tool.Draw && newBox === undefined
+              ? () => {
+                  setNewBox(CENTRED_DRAFT);
+                }
+              : undefined,
+        }),
+  });
   useKeys(scope, {
     v: act((held) => {
       held.setTool(Tool.Select);
@@ -355,6 +396,7 @@ export function SequenceCanvas({
           onViewChange={setView}
           recompute={recompute}
           editing={work}
+          pointer={drawable ?? work}
         />
         <div
           className={`annotate-stage${work?.tool === Tool.Pan ? ' annotate-stage--pan' : ''}`}
@@ -398,6 +440,7 @@ export function SequenceCanvas({
                     overlay: (
                       <BoxLayer
                         editing={work}
+                        bar={work}
                         labels={editing.labels}
                         draft={newBox}
                         onDraft={setNewBox}
@@ -413,6 +456,19 @@ export function SequenceCanvas({
                       };
                       work.seek(frameIndex(work.frames, ref));
                     },
+                  })}
+              {...(own === undefined
+                ? {}
+                : {
+                    overlay: (
+                      <BoxLayer
+                        editing={own.layerFor(medium.medium)}
+                        labels={[]}
+                        draft={newBox}
+                        onDraft={setNewBox}
+                      />
+                    ),
+                    onSize: own.setSize,
                   })}
               onBroken={onBroken}
               waits={awaited === medium.medium}

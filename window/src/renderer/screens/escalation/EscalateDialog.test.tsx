@@ -21,6 +21,8 @@ import {
   SPECIES_ID,
   WANDA,
 } from './fixtures.ts';
+import { FLOW_TEXTS } from '../review-field/flow-texts.ts';
+import { CARD_TEXTS } from '../review-field/review-texts.ts';
 import { ESCALATE_TEXTS, GIVE_BACK_TEXTS, SPECIALIST_TEXTS } from './texts.ts';
 
 // Radix's select needs what jsdom lacks.
@@ -334,10 +336,16 @@ describe('EscalateDialog', () => {
     ['Final', 0],
   ] as const)('offers to escalate an answered field that is %s %i times', async (state, offers) => {
     arrange(
-      new EscalationCore().reply(
-        '/annotation/get_answered_field',
-        done(answeredOf(SPECIES_ID, { outcome: outcomeOf(SPECIES_ID, { state }) })),
-      ),
+      new EscalationCore()
+        .reply(
+          '/annotation/get_answered_field',
+          done(answeredOf(SPECIES_ID, { outcome: outcomeOf(SPECIES_ID, { state }) })),
+        )
+        // The offer after her answer comes from the lock, which the core gives no Final field.
+        .reply(
+          '/annotation/get_answer_lock',
+          done({ locked: true, may_add_comment: true, may_escalate: offers === 1 }),
+        ),
     );
     await userEvent.click(await screen.findByRole('button', { name: 'Tampoco sé' }));
     await userEvent.click(screen.getByRole('button', { name: /^Listo, siguiente/u }));
@@ -776,6 +784,34 @@ describe('a specialist', () => {
     expect(core.inputs('/annotation/give_back_field')).toHaveLength(2);
   });
 
+  it('asks for the next field once she gave one back', async () => {
+    const core = arrange(new EscalationCore([ESCALATED_TO_HER]), Reviewer.Specialist);
+    const give = await writeReason('No se ve.');
+    const before = core.inputs('/annotation/get_next_doubtful_field').length;
+
+    await userEvent.click(give);
+
+    await waitFor(() => {
+      expect(core.inputs('/annotation/get_next_doubtful_field')).toHaveLength(before + 1);
+    });
+  });
+
+  it('shows her comment and the lock note although the core gives her no names', async () => {
+    const core = arrange(nameless(), Reviewer.Specialist);
+    await userEvent.click(await screen.findByRole('button', { name: FLOW_TEXTS.addComment }));
+    await userEvent.type(screen.getByRole('textbox', { name: FLOW_TEXTS.commentLabel }), 'sombra');
+    await userEvent.click(screen.getByRole('button', { name: CARD_TEXTS.unknown }));
+    await userEvent.click(screen.getByRole('button', { name: /^Listo, siguiente/u }));
+
+    expect(await screen.findByText(FLOW_TEXTS.yourComment('sombra'))).toBeVisible();
+    expect(
+      await screen.findByText(FLOW_TEXTS.lockedIn('el campo'), { exact: false }),
+    ).toBeVisible();
+    expect(core.inputs('/annotation/record_answer')[0]).toMatchObject({
+      answer: { comment: 'sombra' },
+    });
+  });
+
   it('reads who sent the field and its time limit, and cannot escalate', async () => {
     arrange(new EscalationCore([ESCALATED_TO_HER]), Reviewer.Specialist);
 
@@ -871,7 +907,7 @@ describe('a specialist', () => {
     arrange(nameless(), Reviewer.Specialist);
     await userEvent.click(await screen.findByRole('button', { name: 'Tampoco sé' }));
     await userEvent.click(screen.getByRole('button', { name: /^Listo, siguiente/u }));
-    await screen.findByText(/Respuesta guardada|Tampoco sé/u);
+    await screen.findByText(CARD_TEXTS.saved(CARD_TEXTS.ownUnknown));
     const tab = screen.getByRole('radio', { name: 'Conversación' });
     await waitFor(() => {
       expect(tab).toBeEnabled();

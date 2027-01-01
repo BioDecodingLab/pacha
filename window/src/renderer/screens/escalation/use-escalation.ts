@@ -7,7 +7,7 @@ import { useRef, useState } from 'react';
 import type { components } from '../../../shared/api/schema.ts';
 import { CallOutcome } from '../../api/local-api.ts';
 import { useLocalApi } from '../../api/LocalApiContext.tsx';
-import { type FailedCall, type Loaded, useLoaded } from '../../api/loaded.ts';
+import { type FailedCall, type Loaded, useAnswerTo, useLoaded } from '../../api/loaded.ts';
 import { failure } from '../review-field/review-failure.ts';
 import { lostLines, NOBODY, outcomeLines, senderOf } from './escalation-view.ts';
 import { ESCALATE_TEXTS } from './texts.ts';
@@ -72,18 +72,6 @@ export interface Escalation {
   readonly send: () => void;
   readonly sendAnyway: () => void;
   readonly back: () => void;
-}
-
-// `useLoaded` keeps its last answer while it reads again. The question travels with each answer,
-// so an answer about other fields or another person reads as still loading.
-function useAnswerTo<T>(question: string, load: () => Promise<Loaded<T>>): Loaded<T> {
-  const last = useLoaded<{ readonly question: string; readonly read: Loaded<T> }>(
-    async () => ({ kind: 'ready', value: { question, read: await load() } }),
-    question,
-  );
-  return last.kind === 'ready' && last.value.question === question
-    ? last.value.read
-    : { kind: 'loading' };
 }
 
 /**

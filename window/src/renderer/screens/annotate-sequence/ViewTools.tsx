@@ -61,6 +61,8 @@ export interface ViewToolsProps {
   readonly recompute?: RecomputeTool | undefined;
   /** Her work on the boxes, which adds the tools of the boxes and the undo. */
   readonly editing?: TrackEditing | undefined;
+  /** The pointer tools where her boxes stay in the window until her answer (UC-16 V1). */
+  readonly pointer?: Pick<TrackEditing, 'tool' | 'setTool'> | undefined;
 }
 
 // The tools of the pointer, with their keys, in the order of component 462:986.
@@ -70,7 +72,11 @@ const POINTER_TOOLS = [
   { tool: Tool.Pan, key: 'H', icon: 'hand', text: TRACK_TEXTS.pan },
 ] as const;
 
-function PointerTools({ editing }: { readonly editing: TrackEditing }): ReactNode {
+function PointerTools({
+  editing,
+}: {
+  readonly editing: Pick<TrackEditing, 'tool' | 'setTool'>;
+}): ReactNode {
   return POINTER_TOOLS.map(({ tool, key, icon, text }) => (
     <ToolTip key={tool} side="right" text={TRACK_TEXTS.tips[tool]}>
       <button
@@ -132,6 +138,7 @@ export function ViewTools({
   onViewChange,
   recompute,
   editing,
+  pointer = editing,
 }: ViewToolsProps): ReactNode {
   return (
     <Tooltip.Provider delayDuration={300}>
@@ -141,7 +148,7 @@ export function ViewTools({
         aria-label={TEXTS.toolsLabel}
         aria-orientation="vertical"
       >
-        {editing === undefined ? null : <PointerTools editing={editing} />}
+        {pointer === undefined ? null : <PointerTools editing={pointer} />}
         <ToolTip side="right" text={TEXTS.magnifierHint}>
           <button
             type="button"

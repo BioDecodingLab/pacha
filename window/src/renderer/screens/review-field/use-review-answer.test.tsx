@@ -19,8 +19,10 @@ describe('useReviewAnswer', () => {
           field: fieldOf(MAIN).field,
           observationField: fieldOf(MAIN).observation_field,
           fieldName: 'Especie',
-          tracks: 1,
+          trackCount: 1,
           initial: undefined,
+          remembered: undefined,
+          tracks: [],
         }),
       { wrapper },
     );

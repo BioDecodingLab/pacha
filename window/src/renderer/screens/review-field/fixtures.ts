@@ -208,6 +208,66 @@ export const MAIN = under(1, 12);
 /** The next field, 13th of the batch. */
 export const SECOND = under(2, 13);
 
+/** The tracks of the animals of the sequences of the other kinds of answer. */
+export const ANIMALS = {
+  first: '0190f2a4-7c3e-7d1a-9b2c-3d4e5f6a0041',
+  third: '0190f2a4-7c3e-7d1a-9b2c-3d4e5f6a0043',
+} as const;
+
+/** The main sequence with the detector's box of the animal on its first photo (UC-16 V1). */
+export const BOXED: SequenceUnderReview = {
+  ...MAIN,
+  tracks: [
+    {
+      track: ANIMALS.first,
+      number: 1,
+      kind: 'animal',
+      boxes: [
+        {
+          media: mediumUnderReview(0).medium,
+          bbox_x: 0.3,
+          bbox_y: 0.4,
+          bbox_width: 0.2,
+          bbox_height: 0.2,
+          origin: 'ProposedByDetector',
+        },
+      ],
+    },
+  ],
+};
+
+/** A sequence with the species of two of its three animals flagged (UC-16 V4). */
+export const TWO_DOUBTS: SequenceUnderReview = {
+  ...MAIN,
+  fields: [
+    fieldOf(MAIN),
+    doubtfulField('0190f2a4-7c3e-7d1a-9b2c-3d4e5f6c0103', SPECIES_FIELD, {
+      animal: ANIMALS.third,
+      flagged_by: PEOPLE.annotator,
+    }),
+  ],
+  tracks: [1, 2, 3].map((number) => ({
+    track: `0190f2a4-7c3e-7d1a-9b2c-3d4e5f6a004${String(number)}`,
+    number,
+    kind: 'animal' as const,
+    boxes: [],
+  })),
+};
+
+/** The sequence of two doubts, whose second field was Final before she answers (UC-16 V10). */
+export const OTHER_FINAL: SequenceUnderReview = {
+  ...TWO_DOUBTS,
+  fields: TWO_DOUBTS.fields.map((field, index) =>
+    index === 0 ? field : { ...field, state: 'Final' },
+  ),
+};
+
+/** The main sequence, whose answers she showed as a coordinator (UC-16 E9). */
+export const SHOWN: SequenceUnderReview = {
+  ...MAIN,
+  fields: [doubtfulField(fieldOf(MAIN).field, SPECIES_FIELD, { not_blind: true })],
+};
+
 /** What her answer on the main field did: margay leads by 2,09 points, and the rule asks 2,94. */
 export function outcomeOf(field: string, extra: Partial<FieldOutcome> = {}): FieldOutcome {
   return {
@@ -246,6 +306,16 @@ export function outcomeOf(field: string, extra: Partial<FieldOutcome> = {}): Fie
     ...extra,
   };
 }
+
+/** How the rule stands after her unknown: the core gives it as the option «unknown». */
+export const UNKNOWN_STANDING: FieldOutcome['standing'] = {
+  agreeing_people: 1,
+  retirement_threshold: 2_940_000,
+  options: [
+    { value: 'unknown', points: 3_480_000, agreeing_people: 1 },
+    { value: VALUES.tigrillo, points: 1_390_000, agreeing_people: 1 },
+  ],
+};
 
 /** What get_answered_field gives once she answered the main field. */
 export function answeredOf(
@@ -470,6 +540,50 @@ export class ReviewCore extends AnnotationCore {
     return Promise.resolve(mine as OperationResult<P>);
   }
 
+  // The core reveals the answer that it received, so a journey reads its own answer back. The
+  // one value of the fixtures above the species is the genus Leopardus.
+  #outcomeOfReceived(field: string): FieldOutcome {
+    const base = outcomeOf(field);
+    const given = this.received.findLast((one) => one.field === field)?.answer;
+    if (given === undefined) {
+      return base;
+    }
+    const asked = this.#all.flatMap((one) => one.fields).find((one) => one.field === field);
+    const rank = given.value === VALUES.leopardus ? 'genus' : 'species';
+    return outcomeOf(field, {
+      answer: {
+        ...base.answer,
+        kind: given.kind,
+        value: given.value,
+        count: given.count,
+        comment: given.comment,
+        rank: given.value === null ? null : rank,
+        not_blind: asked?.not_blind ?? false,
+      },
+      standing: given.kind === 'unknown' ? UNKNOWN_STANDING : base.standing,
+      was_final_when_answered: asked?.state === 'Final',
+    });
+  }
+
+  // The real core counts the tracks of the sequence, and record_answer creates none, so her box
+  // of a person or a vehicle only marks its photo as not public (D-966). The real core also counts
+  // a track on which a current answer names a person or a vehicle, which this fake leaves out.
+  #peopleOf(field: string): Schemas['PeopleAndVehicles'] {
+    const sequence = this.#all.find((one) => one.fields.some((each) => each.field === field));
+    const tracks = sequence?.tracks ?? [];
+    const asked = new Set(sequence?.fields.map((one) => one.field));
+    const media = this.received
+      .filter((one) => asked.has(one.field))
+      .flatMap((one) => one.answer.tracks)
+      .filter((edit) => edit.kind !== 'animal')
+      .flatMap((edit) => edit.boxes.map((box) => box.media));
+    return {
+      people: tracks.filter((one) => one.kind === 'person').length,
+      vehicles: tracks.filter((one) => one.kind === 'vehicle').length,
+      media_not_public: [...new Set(media)],
+    };
+  }
+
   #own(path: OperationPath, input: unknown): unknown {
     const found = (field: string): SequenceUnderReview | undefined =>
       this.#all.find((one) => fieldOf(one).field === field);
@@ -483,7 +597,7 @@ export class ReviewCore extends AnnotationCore {
       case '/annotation/get_adjacent_doubtful_field': {
         const { field_of_a_sequence: from, direction } =
           input as OperationInput<'/annotation/get_adjacent_doubtful_field'>;
-        const at = this.#all.findIndex((one) => fieldOf(one).field === from);
+        const at = this.#all.findIndex((one) => one.fields.some((each) => each.field === from));
         const neighbour = this.#all[at + (direction === 'Next' ? 1 : -1)];
         return neighbour === undefined || at < 0 ? UNKNOWN : done(neighbour);
       }
@@ -507,12 +621,14 @@ export class ReviewCore extends AnnotationCore {
       case '/annotation/get_answered_field': {
         const { field_of_a_sequence: field } =
           input as OperationInput<'/annotation/get_answered_field'>;
-        return this.#answered.has(field) ? done(answeredOf(field)) : UNKNOWN;
+        return this.#answered.has(field)
+          ? done(answeredOf(field, { outcome: this.#outcomeOfReceived(field) }))
+          : UNKNOWN;
       }
       case '/annotation/get_field_outcome': {
         const { field_of_a_sequence: field } =
           input as OperationInput<'/annotation/get_field_outcome'>;
-        return this.#answered.has(field) ? done(outcomeOf(field)) : UNKNOWN;
+        return this.#answered.has(field) ? done(this.#outcomeOfReceived(field)) : UNKNOWN;
       }
       case '/annotation/set_aside_field': {
         const { field_of_a_sequence: field, work } =
@@ -524,6 +640,17 @@ export class ReviewCore extends AnnotationCore {
           this.#waiting.push(field);
         }
         return done(undefined);
+      }
+      case '/annotation/get_answer_lock': {
+        const { field_of_a_sequence: field } =
+          input as OperationInput<'/annotation/get_answer_lock'>;
+        const locked = this.#answered.has(field);
+        return done({ locked, may_add_comment: locked, may_escalate: locked });
+      }
+      case '/annotation/get_people_and_vehicles': {
+        const { field_of_a_sequence: field } =
+          input as OperationInput<'/annotation/get_people_and_vehicles'>;
+        return done(this.#peopleOf(field));
       }
       case '/annotation/list_broken_consistency_rules':
         return done([]);

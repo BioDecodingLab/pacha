@@ -192,6 +192,13 @@ export interface Names {
   readonly labelOf: (value: string) => string;
 }
 
+// A standing names an unknown and a «not visible» by the kind of the answer, since neither is a
+// value of the field's list.
+const OPTION_NAMES: ReadonlyMap<string, string> = new Map([
+  ['unknown', CARD_TEXTS.optionUnknown],
+  ['not visible', CARD_TEXTS.optionNotVisible],
+]);
+
 /**
  * Builds the names of a field from what the core gave.
  *
@@ -204,7 +211,7 @@ export function namesOf(view: ObservationFieldView): Names {
     field: spanishText(view.name, view.name_translations),
     labelOf: (value) => {
       const known = values.get(value);
-      return known === undefined ? value : valueLabel(known);
+      return known === undefined ? (OPTION_NAMES.get(value) ?? value) : valueLabel(known);
     },
   };
 }
@@ -413,6 +420,17 @@ export function answerText(answer: AnswerView, names: Names): string {
   return [value, count].filter((part) => part !== undefined).join(' · ');
 }
 
+/**
+ * Writes her own saved answer, whose unknown reads in the first person (frame 237:39499).
+ *
+ * @param answer - Her answer.
+ * @param names - The names of the field's values.
+ * @returns Text such as «No sé», or what the answer says.
+ */
+export function ownAnswerText(answer: AnswerView, names: Names): string {
+  return answer.kind === 'unknown' ? CARD_TEXTS.ownUnknown : answerText(answer, names);
+}
+
 /** The tone and the word of the mark at the end of a row. */
 export interface RowBadge {
   /** The word. */
@@ -544,8 +562,8 @@ export type Choice =
  * Builds the answer that record_answer receives from what she chose.
  *
  * A list or species field takes the value, a number field takes the count, and «Tampoco sé» is an
- * unknown with no value. The core derives the rank from the value, and the review draws no box, so
- * the answer names no rank and no track (UC-16 main.3, V2).
+ * unknown with no value. The core derives the rank from the value. The caller adds her comment
+ * and her boxes (UC-16 main.3, V1 and V2).
  *
  * @param choice - What she chose.
  * @returns The answer.
