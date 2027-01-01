@@ -195,6 +195,7 @@ def test_a_rename_after_a_merge_keeps_the_link_to_the_value_that_replaced_it() -
         wording_of("Claro antiguo", InterfaceLanguage.SPANISH, ()),
         None,
         retired=False,
+        identified_individually=False,
         made_at=_LATER,
     )
 

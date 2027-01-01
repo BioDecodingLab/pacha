@@ -4923,6 +4923,9 @@ class FieldValueView(FrozenModel):
     status: ValueStatus
     shown_first: bool
     answers: int
+    # True for a species on the list of species identified individually, and false for every
+    # other value (D-284).
+    identified_individually: bool
 
 
 class FieldView(FrozenModel):
@@ -6309,6 +6312,11 @@ class ObservationFieldChange(FrozenModel):
     depends_on: frozenset[ObservationFieldId] | None
     retired_values: frozenset[FieldValueId]
     field_retired: bool
+    # The species that join or leave the organisation's list of species identified individually
+    # (D-284). Both stay empty unless she names a species, so a change that names none is the
+    # change it was before the list had an act (D-1114).
+    species_joining_list: frozenset[FieldValueId] = frozenset()
+    species_leaving_list: frozenset[FieldValueId] = frozenset()
 
 
 class ObservationFieldDraft(FrozenModel):

@@ -92,6 +92,16 @@ export interface Asked {
 // The core names the holder of a name in a second read, and only a name that a field or value
 // holds answers it.
 async function heldBy(asked: Asked): Promise<string> {
+  return (await holderAmong(asked)) ?? TEXTS.nameHeld(asked.names?.[0] ?? '');
+}
+
+/**
+ * Says which field or value holds one of the names that she wrote.
+ *
+ * @param asked - The names, the member and the field that she changes.
+ * @returns The sentence that names the holder, or undefined when no name of hers has one.
+ */
+export async function holderAmong(asked: Asked): Promise<string | undefined> {
   const { api, member, field, names = [] } = asked;
   for (const name of names) {
     const result = await api.call('/annotation/get_name_holder', {
@@ -111,7 +121,7 @@ async function heldBy(asked: Asked): Promise<string> {
         : TEXTS.nameHeldValue(name, holder.value, holder.field);
     return `${held}${retired}`;
   }
-  return TEXTS.nameHeld(names[0] ?? '');
+  return undefined;
 }
 
 async function dependentNames(asked: Asked): Promise<string> {

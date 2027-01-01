@@ -148,6 +148,7 @@ const value = (id: string, name: string, scientific: string | null): Schemas['Fi
   earlier_names: [],
   name_translations: [],
   shown_first: false,
+  identified_individually: false,
 });
 
 const fieldView = (

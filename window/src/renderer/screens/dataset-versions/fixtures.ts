@@ -390,6 +390,7 @@ export function versionsApi(): FakeLocalApi {
           definitions: [],
           camtrap_term: null,
           shown_first: false,
+          identified_individually: false,
           earlier_names: [],
           answers: 0,
           status: 'Current' as const,

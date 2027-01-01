@@ -473,3 +473,12 @@
   flex-direction: column;
   gap: 6px;
 }
+
+/* A link of the text-button green, at least 24 px high as a target (D-1106). */
+.individuals__link {
+  display: inline-block;
+  min-height: 24px;
+  color: var(--color-estados-exito-tinta);
+  font: var(--text-etiqueta-12-regular);
+  line-height: 24px;
+}

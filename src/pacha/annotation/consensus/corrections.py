@@ -22,6 +22,7 @@ from pacha.annotation.consensus.restricted import readers_in_force
 from pacha.annotation.consensus.review_queue import entry_identifier
 from pacha.annotation.consensus.rule import EXPERT_ROLES, arrival_order
 from pacha.annotation.doubt_reads import passed_to_nobody
+from pacha.annotation.field_records import listed_by_arrivals
 from pacha.shared_kernel.enumerations import FieldState, ReviewReason
 from pacha.shared_kernel.identifiers import (
     FieldOfASequenceId,
@@ -102,15 +103,15 @@ _TO_KEEP: Final = (
     " FROM field_of_a_sequence f JOIN observation_field k ON k.id = f.field"
     " WHERE f.id IN (SELECT value FROM json_each(?))"
 )
-# An individual field that is not Final while its animal is Final on a species identified
-# individually, and that holds an answer naming an individual of another species.
+# The species on which the animal is Final, for an individual field that is not Final and holds an
+# answer naming an individual of another species. Each comes with the mark of its row.
 _TO_CONFIRM: Final = (
-    "SELECT 1 FROM field_of_a_sequence f"
+    "SELECT DISTINCT v.field_value, sp.identified_individually FROM field_of_a_sequence f"
     # The «+» keeps SQLite on the sequence's index: the trackless rows of a library are many.
     " JOIN field_of_a_sequence s ON s.sequence = f.sequence AND +s.track IS f.track"
     " JOIN observation_field so ON so.id = s.field AND so.kind = 'species'"
     " JOIN field_of_a_sequence_final_values v ON v.field_of_a_sequence = s.id"
-    " JOIN species sp ON sp.id = v.field_value AND sp.identified_individually = 1"
+    " JOIN species sp ON sp.id = v.field_value"
     " JOIN observation o ON o.field_of_a_sequence = f.id"
     " JOIN answer a ON a.id = o.id AND a.counted = 1"
     " JOIN individual i ON i.id = o.named_individual AND i.species <> v.field_value"
@@ -220,7 +221,7 @@ class CorrectionQueue:
         # A species corrected to one that is identified individually asks only the individual
         # again, as an individual to confirm, while the field is not Final (UC-18 V4, D-865).
         entry = str(entry_identifier(field, ReviewReason.INDIVIDUAL_TO_CONFIRM))
-        if self._connection.execute(_TO_CONFIRM, (str(field),)).fetchone() is None:
+        if not self._names_an_unconfirmed_individual(field):
             self._connection.execute(
                 "UPDATE review_queue_entry SET waiting = 0 WHERE id = ?", (entry,)
             )
@@ -237,6 +238,15 @@ class CorrectionQueue:
                     str(at.record),
                 ),
             )
+
+    def _names_an_unconfirmed_individual(self, field: FieldOfASequenceId) -> bool:
+        # The mark counts once its record arrived, so every computer keeps the same entry (D-370,
+        # D-1091). The row answers only for a species that no record versioned.
+        for species, row_mark in self._connection.execute(_TO_CONFIRM, (str(field),)).fetchall():
+            arrived = listed_by_arrivals(self._connection, uuid.UUID(str(species)))
+            if bool(row_mark) if arrived is None else arrived:
+                return True
+        return False
 
     def _find_disagreement(self, field: FieldOfASequenceId) -> _Disagreement | None:
         correctors: set[PersonId] = set()

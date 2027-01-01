@@ -14,11 +14,12 @@ import { Badge, BadgeTone } from '../../components/Badge.tsx';
 import { Banner, BannerTone } from '../../components/Banner.tsx';
 import { Button, ButtonVariant } from '../../components/Button.tsx';
 import { CardHeader } from '../../components/CardHeader.tsx';
+import { ConfirmDialog, DialogTone } from '../../components/ConfirmDialog.tsx';
 import { Glyph } from '../../components/icons.tsx';
 import { PageHeader } from '../../components/PageHeader.tsx';
 import { SearchField } from '../../components/TextField.tsx';
 import { useScreenBar } from '../../shell/screen-bar.tsx';
-import { type Asked, exceptionOf, explain, type Field } from './calls.ts';
+import { type Asked, exceptionOf, explain, type Field, holderAmong } from './calls.ts';
 import { AddValueDialog, RegroupDialog, TableDialog, ValueDialog } from './FieldDialogs.tsx';
 import {
   type Changes,
@@ -37,6 +38,19 @@ import './observation-fields.css';
 type Dialog =
   | { readonly kind: 'value'; readonly value: Value }
   | { readonly kind: 'add' | 'table' | 'regroup' };
+
+// The confirmation before a species leaves the list. It stands over the species' dialog, which
+// stays open, so that a cancel returns the focus to the switch and keeps what she typed.
+interface Leaving {
+  readonly value: Value;
+  // Undefined when she may not read the catalogue.
+  readonly count: number | undefined;
+  readonly answer: (leaves: boolean) => void;
+}
+
+// The names among the texts that she changed, which the core may refuse as held.
+const namesOf = (texts: Changes['text_changes']): string[] =>
+  texts.filter((each) => each.purpose === 'name').map((each) => each.text);
 
 /**
  * The screen of the route table, for the person who uses PACHA.
@@ -92,6 +106,7 @@ export function SpeciesList({
   }
   return (
     <Species
+      expert={person?.roles.includes('expert') === true}
       species={species}
       asked={{ api, member, fields: all, field: species.item.field }}
       notice={notice}
@@ -136,6 +151,16 @@ function SpeciesEntry({
             .join(' · ')}
         </span>
       </button>
+      {value.identified_individually ? (
+        <span
+          className="fields-identified"
+          role="img"
+          aria-label={TEXTS.identified}
+          title={TEXTS.identified}
+        >
+          <Glyph name="fingerprint" />
+        </span>
+      ) : null}
       {retired ? (
         <Badge tone={BadgeTone.Neutral}>{TEXTS.retired}</Badge>
       ) : (
@@ -168,12 +193,15 @@ function RankBadge({ name }: { readonly name: string }): ReactNode {
 }
 
 function Species({
+  expert,
   species,
   asked,
   notice,
   onDone,
   onRefused,
 }: {
+  /** Whether she is an expert, who alone reads the catalogue of individuals (D-190). */
+  readonly expert: boolean;
   readonly species: Field;
   readonly asked: Asked;
   readonly notice: Notice | undefined;
@@ -182,6 +210,7 @@ function Species({
 }): ReactNode {
   const [query, setQuery] = useState('');
   const [dialog, setDialog] = useState<Dialog>();
+  const [leaving, setLeaving] = useState<Leaving>();
   const removals = useRemovals(asked, onDone, onRefused);
   const { values, fixed, hidden } = species.view;
   // Annotators are offered no retired species, so none shows among those seen first (D-241).
@@ -205,7 +234,12 @@ function Species({
       changes: { ...NO_CHANGES, ...changes },
     });
     if (result.outcome !== CallOutcome.Done) {
-      const refusal = await explain({ ...asked, names }, result);
+      // For a species that joins, a held name is one that she wrote or, when none of hers has a
+      // holder, the name of the individual field.
+      const refusal =
+        changes.species_joining_list !== undefined && exceptionOf(result) === 'NameAlreadyHeld'
+          ? ((await holderAmong({ ...asked, names })) ?? TEXTS.individualNameHeld)
+          : await explain({ ...asked, names }, result);
       if (exceptionOf(result) !== 'FieldChangedMeanwhile') {
         return refusal;
       }
@@ -217,6 +251,54 @@ function Species({
     close();
     onDone(TEXTS.saved(species.item.name));
     return undefined;
+  };
+
+  // The switch saves at once, as every act on this list does (D-801), with the texts that she
+  // changed. A species whose catalogue keeps individuals asks her first, since they stop showing
+  // when it leaves (D-284).
+  const identify = async (
+    value: Value,
+    on: boolean,
+    texts: Changes['text_changes'],
+  ): Promise<string | undefined> => {
+    const moved = [value.value];
+    const move = (): Promise<string | undefined> =>
+      commit(
+        on
+          ? { species_joining_list: moved, text_changes: texts }
+          : { species_leaving_list: moved, text_changes: texts },
+        namesOf(texts),
+      );
+    if (on) {
+      return move();
+    }
+    let count: number | undefined;
+    // Only an expert reads the catalogue (D-190), so a coordinator who is no expert is asked
+    // without the number, and no refused call is logged under her name.
+    if (expert) {
+      const kept = await asked.api.call('/annotation/list_individuals', {
+        expert: asked.member,
+        species: value.value,
+        characteristics: [],
+      });
+      // An unknown species is one that someone took off the list since she read it, so the
+      // change goes to the core, which says that the list changed (UC-43 E4).
+      if (kept.outcome === CallOutcome.Refused && kept.refusal.status === 404) {
+        return move();
+      }
+      if (kept.outcome !== CallOutcome.Done) {
+        return explain(asked, kept);
+      }
+      if (kept.answer.length === 0) {
+        return move();
+      }
+      count = kept.answer.length;
+    }
+    const leaves = await new Promise<boolean>((answer) => {
+      setLeaving({ value, count, answer });
+    });
+    setLeaving(undefined);
+    return leaves ? move() : undefined;
   };
 
   const markFirst = async (value: Value): Promise<void> => {
@@ -370,6 +452,13 @@ function Species({
       {dialog?.kind === 'value' ? (
         <ValueDialog
           value={dialog.value}
+          identified={{
+            // A retired species may leave the list and may not join it (D-284).
+            disabled:
+              !editable ||
+              (dialog.value.status === 'Retired' && !dialog.value.identified_individually),
+            onChange: (on, texts) => identify(dialog.value, on, texts),
+          }}
           staged={[]}
           retiring={false}
           onClose={close}
@@ -379,10 +468,7 @@ function Species({
               close();
               return Promise.resolve(undefined);
             }
-            return commit(
-              { text_changes: texts },
-              texts.filter((each) => each.purpose === 'name').map((each) => each.text),
-            );
+            return commit({ text_changes: texts }, namesOf(texts));
           }}
           onRetire={() => {
             const { value } = dialog;
@@ -403,6 +489,27 @@ function Species({
           }}
         />
       ) : null}
+      {leaving === undefined ? null : (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) {
+              leaving.answer(false);
+            }
+          }}
+          tone={DialogTone.Plain}
+          icon={<Glyph name="fingerprint" />}
+          title={TEXTS.leaveTitle(leaving.value.name)}
+          description={
+            leaving.count === undefined ? TEXTS.leaveUncounted : TEXTS.leaveCounted(leaving.count)
+          }
+          confirmLabel={TEXTS.leaveConfirm}
+          confirmIcon={<Glyph name="check" />}
+          onConfirm={() => {
+            leaving.answer(true);
+          }}
+        />
+      )}
       {dialog?.kind === 'add' ? (
         <AddValueDialog
           species

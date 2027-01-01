@@ -30,6 +30,7 @@ The code is in `window/src/renderer/screens/observation-fields/`. A person who i
 | `get_observation_field_by_name` | After «Crear campo», to open the new field | Create |
 | `get_field_as_asked` | At each change of a draft | Update, E1, E4, E9, E11 |
 | `update_observation_field` | At «Guardar», and at once for a species | Update, E1, E4, E9, E11 |
+| `list_individuals` | Before an expert takes a species off the list, to give the number of its individuals | Update |
 | `count_proposals_naming` | Before a value, a species or a field is retired or deleted | E2 |
 | `delete_field_value`, `delete_observation_field`, `get_removal_summary` | At «Borrar», after she confirms | Delete, E3, E11 |
 | `add_field_values`, `get_value_import_result` | At «Agregar los valores» | V2, E1, E7 |
@@ -86,6 +87,16 @@ The following table lists each departure from the frames [53:3441], [70:6159] an
 | A refused table keeps its message in the dialog, without the button «Elegir otro archivo». | The file and paste inputs stay in the dialog, so she can correct the table at once. |
 | E3, E11 and E12 show an alert on the screen, where the frames draw a dialog with a follow-up button. E1 and E4 show as a line of text. | No operation does both acts of such a button at once, and each act stays on the card. |
 
+## The species list marks each species identified individually
+
+An expert or a coordinator chooses which species PACHA identifies by individual from the dialog of a species ([D-284](../decisions.md#phase-2-requirements-september-to-november-2026), [UC-43](../use-cases/UC-43.md)). No frame draws the following three points, so each is a refinement with its reason ([D-1117](../decisions.md#how-the-coding-runs)):
+
+| Refinement | Reason |
+| --- | --- |
+| The dialog of a species holds the switch «Se identifica por individuo», which saves at once with the texts that she changed in that dialog. A retired species may only leave the list. | Each act on a species is signed and saved on its own, and a switch shows whether the species is on the list. |
+| The row of a listed species shows a fingerprint, whose accessible name is «Se identifica por individuo». | She sees which species are on the list without opening each one, and colour carries no meaning alone ([D-1106](../decisions.md#rules-of-the-code)). |
+| Before a species with individuals leaves the list, a dialog over the species' dialog gives their number and asks her to confirm. A coordinator who is no expert is asked without the number, since only an expert reads the catalogue ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026)). | The individuals stop showing in the catalogue until the species returns. |
+
 ## One rule rests on an inference
 
 No read gives the original language of a name. The screen takes a name that has a translation in the page's language as written in the other language, and any other name as written in the page's language. A name written in the other language, with no translation, therefore shows under «Nombre» as one of the page's language. A new «Qué registra» of such a field is sent as a translation, so its card still shows the earlier text after it says «Saved». The inference holds only while the core gives `name` as first written, and it ends once a read gives the original language.
@@ -99,5 +110,6 @@ The screen reads the fields again after each act, so a change that another compu
 The following files test the screen:
 
 - `ObservationFields.test.tsx` runs each flow against a fake core, and `ObservationFields.rules.test.tsx` checks the rules inside the flows.
+- `SpeciesIndividuals.test.tsx` checks the switch, the mark, the confirmation and the refusals of the species identified individually.
 - `fields-view.test.ts` checks the reading of a table and the numbers, and `calls.test.ts` the words of a failed call.
 - `ObservationFields.stories.tsx` draws each state, and `e2e/observation-fields.spec.ts` runs axe on each, one keyboard-only path for V2 and the visual baselines at 1440, 1024 and 640 px.

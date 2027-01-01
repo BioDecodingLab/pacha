@@ -585,27 +585,34 @@ def refuse_unfit_change(
     fixed: bool,
     kind: FieldKind,
     values: Collection[FieldValueId],
+    retired: Collection[FieldValueId],
 ) -> None:
     """Refuse a change that breaks what PACHA's screen assures before it saves (UC-43 Update).
 
     The screen offers no rename or retirement of a fixed field, writes only the texts that its
     target has, names only values of the field, and gives values only to a list field and to the
     species field, each species with its scientific name (P3 and P4 of update_observation_field;
-    D-802, I-15). A call that comes round the screen is refused here, so that no record holds
-    what those rules forbid.
+    D-802, I-15). It lists only species of the species field, lists no retired species and never
+    moves one species both ways (D-284). A call that comes round the screen is refused here, so
+    that no record holds what those rules forbid.
 
     Args:
         changes: The change she wants to save.
         fixed: Whether the field is one of PACHA's two fixed fields.
         kind: The field's kind.
         values: The identifiers of the field's values, retired ones included.
+        retired: The identifiers of the values that are retired now.
 
     Raises:
         InvalidInputError: The change renames or retires a fixed field, writes a purpose that its
             target lacks, names a value that the field does not hold, adds values to a number
-            or an individual field, or adds a species without its scientific name.
+            or an individual field, adds a species without its scientific name, lists a value of
+            another field than the species field or a retired species, or lists and unlists one
+            species at once.
     """
-    problem = _problem_of_change(changes, fixed=fixed, kind=kind, values=frozenset(values))
+    problem = _problem_of_change(
+        changes, fixed=fixed, kind=kind, values=frozenset(values)
+    ) or _problem_of_the_list(changes, kind=kind, retired=frozenset(retired))
     if problem is not None:
         raise InvalidInputError(_CHANGES_INPUT, problem)
 
@@ -619,6 +626,7 @@ def _problem_of_change(
 ) -> str | None:
     # Each pair holds a rule and its reason, as in _problem_of, so a new rule is one more line.
     named = {each.value for each in changes.text_changes if each.value is not None}
+    named |= changes.species_joining_list | changes.species_leaving_list
     takes_values = kind in {FieldKind.LIST_OF_VALUES, FieldKind.SPECIES}
     rules = [
         (
@@ -646,6 +654,26 @@ def _problem_of_change(
             and any(not (each.scientific_name or "").strip() for each in changes.added_values),
             "a species is added with its scientific name (UC-43 V2)",
         ),
+    ]
+    return next((reason for broken, reason in rules if broken), None)
+
+
+def _problem_of_the_list(
+    changes: ObservationFieldChange, *, kind: FieldKind, retired: frozenset[FieldValueId]
+) -> str | None:
+    # The rules of the two sets that change the list of species identified individually
+    # (D-284). _problem_of_change already refused a value that the field does not hold.
+    joining, leaving = changes.species_joining_list, changes.species_leaving_list
+    rules = [
+        (
+            bool(joining | leaving) and kind is not FieldKind.SPECIES,
+            "only a species of the species field is identified individually (D-284)",
+        ),
+        (
+            bool(joining & (retired | changes.retired_values)),
+            "a species that joins the list is current, and this one is retired (D-284)",
+        ),
+        (bool(joining & leaving), "a species cannot join and leave the list in one change"),
     ]
     return next((reason for broken, reason in rules if broken), None)
 

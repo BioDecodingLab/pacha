@@ -2037,6 +2037,7 @@ The commands `create_observation_field`, `update_observation_field`, `add_field_
 | `TaxonomicGroup`, one per class, order or family that the list lacks | A table gives the species field a group that the organisation's list does not hold ([D-768](../decisions.md#phase-2-requirements-september-to-november-2026)) | `taxonomic_group` |
 | `ThreatCategoryProposal`, one per category that a row gives | A row of a species table names a category on the IUCN list or the national list | `threat_category_proposal`, pending |
 | `FieldValue`, a later version that sets or clears «shown first» | `mark_values_shown_first` changes the mark of a value, a species included | `field_value` |
+| `FieldValue`, a later version that sets or clears `identified_individually` | `update_observation_field` moves a species onto the list of species identified individually, or off it | `species.identified_individually`, from the version in force |
 | `ObservationField`, a later version | An update renames or describes the field, changes its dependencies or retires it | The field's rows, and for a retirement the open batches (see below) |
 | `ObservationField`, a deletion | `delete_observation_field`; the body names the field in `removed` and holds no name | No row, once the deletion arrives and counts: the field, its values and its links go, and so does its place in the open batches |
 | `FieldValue`, a deletion | `delete_field_value`; the body names the value in `removed` and its field | No row of the value, once the deletion arrives and counts |
@@ -2086,7 +2087,7 @@ For example, a coordinator and an expert save «Altura de la vegetación» on tw
 | `NameAlreadyHeld` (X1) | A new field name, a new or renamed value name, or a new scientific name clashes with a held one in any language and whatever the capitals, retired ones included. The message names the field, value or species that holds it. | A field may take its own name in other capitals. A value may take the name that another value leaves in the same change. |
 | `DependencyCircle` (X2) | The chosen dependencies lead back to the field; the message names the circle from the field back to itself ([I-14](../domain-model/annotation.md#rules)). | A diamond closes no circle. |
 | `FieldHasCurrentDependents` (X3) | The change retires the field and a field that is not retired depends on it. | The retirement passes once the dependents are retired. |
-| `FieldChangedMeanwhile` (X4) | The field's version in force is not the one that the person read last. | A value that someone else saved moves no field version. |
+| `FieldChangedMeanwhile` (X4) | The field's version in force is not the one that the person read last. | A value that someone else saved moves no field version; [a moved species](#how-a-species-joins-the-list-of-species-identified-individually) is compared on its own. |
 
 A change writes its records in the order that the diagram appends them: the added values, the changed values and the field. A value's version never moves the field's, so the field gets a record only when its name, description, dependencies or retirement change. A change that leaves every part as it is writes no act.
 
@@ -2183,6 +2184,28 @@ The code decides the following points that the design leaves open. The planner m
 | A lifted restriction | A later version of the rule takes over the number of a field whose restriction was lifted only where the version that it replaces also set one, and the judge ignores that number. The number of a restriction alone does not pass on. |
 | Left to other tasks: the folders | Synchronisation moves the answers (task S12) and [blanks them](synchronisation-and-membership.md#how-a-blanked-record-leaves-every-computer), and Models and datasets [counts the blanked values of a dataset version](models-and-datasets.md#what-the-acts-of-other-modules-change-uc-08-uc-14-uc-34-uc-43) when a person reads it. An answer that was written before the mark and arrives after the blanking is not blanked, since the blanking names the answers that this computer holds. |
 
+### How a species joins the list of species identified individually
+
+The organisation's list holds the species whose animals it tells apart by their marks, such as the Andean bear ([D-284](../decisions.md#phase-2-requirements-september-to-november-2026)). `update_observation_field` takes the species that join the list and the species that leave it, and both sets are empty unless she names a species. The next version of each moved species' record carries the mark `identified_individually`, and she signs it like every change of a field ([D-801](../decisions.md#phase-2-requirements-september-to-november-2026)). The handler writes the mark of the species from the version in force, and a record without the mark reads as off the list ([D-1093](../decisions.md#design-points-fixed-before-the-code)). The arbiter settled these points, which the documents left open, and the ruling is reopenable ([D-1114](../decisions.md#how-the-coding-runs)).
+
+The following table gives each refusal of the two sets, all before the act writes:
+
+| Refused with | Refused when |
+|---|---|
+| `InvalidInputError` | A value is not a species of the field, a species that joins is retired or retired by the same change, or one species stands in both sets. |
+| `FieldChangedMeanwhile` | Someone else moved the species onto the list, or off it, after she last read it, or retired a species that she adds to the list ([UC-43 E4](../use-cases/UC-43.md)). A rename by someone else refuses nothing here, and neither does the retirement of a species that leaves the list. |
+| `NameAlreadyHeld` | The act would create the individual field, and another field holds «Individuo» or «Individual» ([I-72](../domain-model/annotation.md#rules)). The species field counts with the name that the same act gives it. |
+
+No founding creates the individual field, which exists only where it identifies individuals ([I-50](../domain-model/annotation.md#rules)). When the organisation has none, the act that lists a species creates it after the species' versions: «Individuo» in Spanish and «Individual» in English, one answer for each animal, and dependent on the species field. When two computers create it apart, the first to arrive counts ([D-370](../decisions.md#records-and-trust)).
+
+The individual field stays when the list becomes empty. A retired individual field still counts as the organisation's, so listing a species neither brings it back nor creates a second one ([I-50](../domain-model/annotation.md#rules)). After the deletion of the individual field, the next species listed creates it again.
+
+The row of a species follows her own change at once, while the record of the change still waits. The [queue of individuals to confirm](#how-an-expert-corrects-a-final-field) instead reads the mark from the records that arrived, so every computer keeps the same entry ([D-1091](../decisions.md#design-points-fixed-before-the-code)). For example, an expert takes the tigrillo off the list while her computer is offline, and her queue still treats the tigrillo as listed.
+
+A species that leaves the list changes its mark alone. Its answers, Final fields, sightings, individuals and codes stay, as a retired value keeps its answers ([D-241](../decisions.md#phase-2-requirements-september-to-november-2026)). For example, an expert takes the tigrillo off the list while the catalogue keeps 4 of its animals. The 4 keep their codes, and the catalogue shows them again once the tigrillo returns.
+
+One point stays open: a split or a merge of a listed species makes a new species that is off the list, and the individuals stay with the old one. No document says where those individuals go, so the arbiter keeps the case for version 1.0.0 ([D-1114](../decisions.md#how-the-coding-runs)).
+
 ### How the pages of the observation fields read
 
 The queries of the screen of [UC-43](../use-cases/UC-43.md) read the fields, their values and the effect of a change, and they write nothing ([D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). `pacha.annotation.field_queries` holds the reads that no entity gives, and `pacha.annotation.field_use_views` reads the other modules through their read-only views ([D-1038](../decisions.md#technology-of-the-modules)). The following table gives each point that the code decides beyond the design:
@@ -2201,7 +2224,8 @@ The queries of the screen of [UC-43](../use-cases/UC-43.md) read the fields, the
 | Restriction warning | The warning lists every dataset version that carries the field and every package with the field among its observation tags, since PACHA cannot recall a package ([D-953](../decisions.md#records-and-trust)). The views behind it, `DatasetVersionReading` and `PackageReading`, give a `name` each, since the class diagrams name both types without fields. |
 | Answers to move | The same readers move no answer, and other readers move every answer of the field, since each set of readers has a folder of its own ([D-955](../decisions.md#privacy-and-storage)). |
 | Time of a blanking | `list_backups_holding_field_answers` takes the latest act that blanked answers of the field, whether it arrived and counts or still waits in this computer's outbox. A backup place that ran before that time, or never ran, still holds them ([UC-43 E8](../use-cases/UC-43.md)). |
-| Class diagram | The reads use the stored attributes, so `FieldValue.get_retired` and `get_name`, `ObservationField.get_dependents` and `circle_through`, and `RemovalRecord.summarise` are not built. |
+| Species on the list | The page of the species field says which species is identified individually, and notes the mark of each and whether it is retired, which her next change is compared with ([D-284](../decisions.md#phase-2-requirements-september-to-november-2026)). The notes live in memory, as those of the field versions do. |
+| Class diagram | The reads use the stored attributes, so `FieldValue.get_retired` and `get_name`, `ObservationField.get_dependents` and `circle_through`, and `RemovalRecord.summarise` are not built. The mark `identified_individually` stands on `FieldValue` and not on `Species` as the diagram draws it, because a later version of a species is a `FieldValue`. |
 
 ### How open batches follow their fields
 

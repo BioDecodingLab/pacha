@@ -4240,11 +4240,15 @@ class ObservationField:
         retired_values: set[FieldValueId],
         *,
         made_at: dt.datetime,
+        joining_list: frozenset[FieldValueId] = frozenset(),
+        leaving_list: frozenset[FieldValueId] = frozenset(),
     ) -> "list[FieldValue]":
-        """Make the next version of each value that she renamed, defined or retired.
+        """Make the next version of each value that she renamed, defined, retired or listed.
 
         A value whose version would hold what it holds now gets no version, so a retirement of a
-        retired value and a name written again leave no record (UC-43 main-update.1).
+        retired value and a name written again leave no record (UC-43 main-update.1). One version
+        carries every change of a value, since two versions of one act that replace the same one
+        would count only one of them (D-370).
 
         Steps that call it: update_observation_field 8.
 
@@ -4252,6 +4256,8 @@ class ObservationField:
             text_changes: The texts she wrote; a change of a value names it.
             retired_values: The values she retired.
             made_at: The trusted time of the act, which starts each new identifier (D-580).
+            joining_list: The species that join the list of species identified individually.
+            leaving_list: The species that leave it (D-284).
 
         Returns:
             The new versions, in the order of the field's list.
@@ -4263,8 +4269,23 @@ class ObservationField:
                 value.definition, texts_for(text_changes, TextPurpose.DEFINITION, value.id)
             )
             retired = value.retired or value.id in retired_values
-            if (name, definition, retired) != (value.name, value.definition, value.retired):
-                revised.append(value.revise(name, definition, retired=retired, made_at=made_at))
+            listed = value.identified_individually or value.id in joining_list
+            listed = listed and value.id not in leaving_list
+            if (name, definition, retired, listed) != (
+                value.name,
+                value.definition,
+                value.retired,
+                value.identified_individually,
+            ):
+                revised.append(
+                    value.revise(
+                        name,
+                        definition,
+                        retired=retired,
+                        identified_individually=listed,
+                        made_at=made_at,
+                    )
+                )
         return revised
 
     def revise(
@@ -4654,6 +4675,9 @@ class FieldValue:
         retired: True once it is retired.
         replaced_by: The values that a merge or a split made to replace it (A198); empty for a
             value that nobody replaced. A later version of the value keeps the link.
+        identified_individually: True for a species on the organisation's list of species
+            identified individually (D-284). A later version of a species is a FieldValue, so the
+            mark is held here, and no other value carries it.
         position: Its place in its field's list, from 0.
         answers: How many answers name it; derived, and no record carries it.
         version: The version's number in the record history: 1 for the creation.
@@ -4673,6 +4697,7 @@ class FieldValue:
     added_at: dt.datetime
     retired: bool = False
     replaced_by: frozenset[FieldValueId] = frozenset()
+    identified_individually: bool = False
     position: int
     answers: int = 0
     version: int = 1
@@ -4741,6 +4766,10 @@ class FieldValue:
         # other version stays as the records written before the key keep it (D-1093).
         if self.replaced_by:
             body["replaced_by"] = [str(each) for each in sorted(self.replaced_by, key=str)]
+        # Only a listed species writes the key, so a record without it reads as off the list, as
+        # every record written before the list had an act does (D-1093).
+        if self.identified_individually:
+            body["identified_individually"] = True
         return body
 
     def revise(
@@ -4749,6 +4778,7 @@ class FieldValue:
         definition: MultilingualText | None,
         *,
         retired: bool,
+        identified_individually: bool,
         made_at: dt.datetime,
     ) -> "FieldValue":
         """Make the next version of the value, which replaces the version it changes.
@@ -4762,18 +4792,21 @@ class FieldValue:
             name: The new name with its translations, or None to keep it.
             definition: The new one-line definition, or None to keep it.
             retired: Whether the new version is retired; a retired value stays retired.
+            identified_individually: Whether the species is on the list of species identified
+                individually (D-284); False for a value of another field.
             made_at: The trusted time of the act, which starts the new identifier (D-580).
 
         Returns:
             The next version.
         """
-        return self._next(
+        following = self._next(
             name=self.name if name is None else name,
             definition=self.definition if definition is None else definition,
             shown_first=self.shown_first,
             retired=self.retired or retired,
             made_at=made_at,
         )
+        return replace(following, identified_individually=identified_individually)
 
     def _next(  # pylint: disable=too-many-arguments  # The four attributes that a version changes, and its time.
         self,
@@ -4796,6 +4829,7 @@ class FieldValue:
             added_at=self.added_at,
             retired=retired,
             replaced_by=self.replaced_by,
+            identified_individually=self.identified_individually,
             position=self.position,
             **_following(self.id, self.version, self.record, made_at),
         )
@@ -4896,6 +4930,7 @@ class FieldValue:
             status=ValueStatus.RETIRED if self.retired else ValueStatus.CURRENT,
             shown_first=self.shown_first,
             answers=self.answers,
+            identified_individually=self.identified_individually,
         )
 
     def to_asked(self) -> ValueAsAsked:
@@ -9826,7 +9861,6 @@ class Species(FieldValue):
             its answers count at that rank (D-293).
         sensitive: Whether the species is on the organisation's sensitive list; a coordinator
             decides it in UC-37, so a new species is not.
-        identified_individually: Whether the organisation tells its animals apart.
     """
 
     record_type: ClassVar[str] = "Species"
@@ -9837,7 +9871,6 @@ class Species(FieldValue):
     taxonomic_group: TaxonomicGroupId | None = None
     groups: Mapping[TaxonRank, TaxonomicGroupId] = MappingProxyType({})
     sensitive: bool = False
-    identified_individually: bool = False
 
     @classmethod
     def create(  # type: ignore[override]  # noqa: PLR0913, PLR0917  # pylint: disable=arguments-differ,too-many-arguments,too-many-positional-arguments  # The class diagram fixes the parameters.

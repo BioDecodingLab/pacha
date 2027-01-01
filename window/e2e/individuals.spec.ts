@@ -17,6 +17,7 @@ const OPENING = 'Abriendo la foto…';
 // Every state of the screen and of its dialogs, with what shows once the state is ready.
 const STATES: ReadonlyMap<string, string> = new Map([
   ['list', 'Oso andino 1'],
+  ['no-species-listed', 'La organización aún no identifica ninguna especie por individuo.'],
   ['not-expert', 'El catálogo de individuos lo llevan las personas expertas.'],
   ['not-built', 'Esta parte de PACHA todavía no está construida.'],
   ['detail', 'EST07 · 3 000 – 3 500 m'],

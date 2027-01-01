@@ -150,13 +150,15 @@ _UPSERT_VALUE: Final = (
 )
 # The taxon belongs to the value's first record, which no later version changes, so a row that
 # exists holds the same taxon and a second handing leaves it as it is (C52 of D-1079). The founding
-# and the rule of the sensitive list decide sensitive and identified_individually, so no version's
-# body holds either (D-946). The version of the rule in force marks a new row at once.
+# and the rule of the sensitive list decide sensitive, so no version's body holds it (D-946). The
+# version of the rule in force marks a new row at once. The mark identified_individually follows
+# the version in force of the species, which _MARK_SPECIES writes (D-284).
 _INSERT_SPECIES: Final = (
     "INSERT INTO species (id, scientific_name, rank, feeding_guild, sensitive,"
     ' identified_individually, taxonomic_group, "group") VALUES (?, ?, ?, ?, 0, 0, ?, NULL)'
     " ON CONFLICT (id) DO NOTHING"
 )
+_MARK_SPECIES: Final = "UPDATE species SET identified_individually = ? WHERE id = ?"
 # A proposal row shows once its species row does. The state, the reason of a rejection and the rule
 # version that accepted it belong to later records, so the insert leaves a row that exists as it
 # is (D-946), and pacha.annotation.proposal_states derives them.
@@ -368,6 +370,28 @@ def _number(body: Mapping[str, object], name: str) -> float:
         message = f"a record body holds a number for {name}, not {written!r}"
         raise TypeError(message)
     return float(written)
+
+
+def listed_by_arrivals(connection: sqlite3.Connection, species: uuid.UUID) -> bool | None:
+    """Tell whether a species is on the list, by the records that arrived (D-284).
+
+    The row of the species follows her own mark at once, while it still waits (D-577). A state
+    that every computer must derive alike reads this instead, since a change that waits moves no
+    state on the other computers (D-370, D-1091).
+
+    Args:
+        connection: The connection to Annotation's own file.
+        species: The species.
+
+    Returns:
+        The mark of the version in force among the arrived ones, or None when no record versioned
+        the species, so that its row holds the mark.
+    """
+    rows = connection.execute(_VERSIONS_OF, (str(species),)).fetchall()
+    if not rows:
+        return None
+    chain = _chain_of_rows(rows, arrived_only=True, waiting_deletion=False)
+    return bool(chain and chain[-1][1].get("identified_individually"))
 
 
 def _chain_of_rows(
@@ -1104,7 +1128,8 @@ class FieldRows:
     def _show_species(self, value: uuid.UUID) -> None:
         # The taxon belongs to the record that carries it, the value's first, which no later
         # version changes. A value of another field has no such record.
-        first = next((body for _, body in self.chain(value) if "scientific_name" in body), None)
+        chain = self.chain(value)
+        first = next((body for _, body in chain if "scientific_name" in body), None)
         if first is None:
             return
         group = first["taxonomic_group"]
@@ -1117,6 +1142,12 @@ class FieldRows:
                 None if first["feeding_guild"] is None else _text(first, "feeding_guild"),
                 None if group is None else str(group),
             ),
+        )
+        # A record without the mark was written before the list had an act, or takes the species
+        # off it, so both read as off the list (D-284, D-1093).
+        self._connection.execute(
+            _MARK_SPECIES,
+            (int(bool(chain[-1][1].get("identified_individually"))), str(value)),
         )
         # Its answers count at every rank above its own (D-293), so the vote reads the group of
         # each rank. A record that names none leaves the species without a rank above its genus.

@@ -369,7 +369,7 @@ def test_a_change_that_breaks_what_the_screen_assures_is_refused(
     changes: ObservationFieldChange, kind: FieldKind, *, fixed: bool, problem: str
 ) -> None:
     with pytest.raises(InvalidInputError, match=problem) as refused:
-        refuse_unfit_change(changes, fixed=fixed, kind=kind, values=[_value(1)])
+        refuse_unfit_change(changes, fixed=fixed, kind=kind, values=[_value(1)], retired=[])
 
     assert refused.value.location == "changes"
 
@@ -392,7 +392,7 @@ def test_a_change_that_breaks_what_the_screen_assures_is_refused(
 def test_a_change_that_fits_the_field_is_not_refused(
     changes: ObservationFieldChange, kind: FieldKind, *, fixed: bool
 ) -> None:
-    refuse_unfit_change(changes, fixed=fixed, kind=kind, values=[_value(1)])
+    refuse_unfit_change(changes, fixed=fixed, kind=kind, values=[_value(1)], retired=[])
 
 
 def test_only_a_uuid_of_version_five_is_a_field_that_pacha_gave() -> None:
@@ -536,7 +536,7 @@ def test_a_retired_value_stays_retired_in_its_next_version_and_a_value_keeps_wha
         value, retired=True, definition=wording_of("Hasta la rodilla", SPANISH, ())
     )
 
-    later = retired.revise(None, None, retired=False, made_at=START)
+    later = retired.revise(None, None, retired=False, identified_individually=False, made_at=START)
 
     assert later.retired
     assert (later.name, later.definition) == (retired.name, retired.definition)
@@ -559,7 +559,7 @@ def test_the_first_change_of_a_value_that_pacha_gave_replaces_no_record() -> Non
     )
     given = dataclasses.replace(given, record=RecordId(given.id))
 
-    first = given.revise(None, None, retired=True, made_at=START)
+    first = given.revise(None, None, retired=True, identified_individually=False, made_at=START)
 
     assert (first.version, first.supersedes) == (2, None)
     assert first.record_type == FieldValue.record_type

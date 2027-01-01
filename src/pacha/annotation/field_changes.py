@@ -1,7 +1,8 @@
 """One change of an observation field: its refusals and the versions it makes.
 
-An expert or a coordinator saves the new values, the new wording, the other dependencies and the
-retirements of one field in one act (UC-43 Update). This module holds the part of that act that
+An expert or a coordinator saves the new values, the new wording, the other dependencies, the
+retirements and the species that join or leave the list of species identified individually, all of
+one field in one act (UC-43 Update, D-284). This module holds the part of that act that
 reads the field and its neighbours and decides, so a test checks it without the outbox: the
 service only signs the versions that ``versions`` gives and hands them over. The refusals follow
 the order of the sequence diagram: a held name, a circle, current dependents (UC-43 E1, E9, E11).
@@ -20,16 +21,42 @@ from pacha.annotation.field_rules import (
     clashing_name,
     clashing_scientific_name,
     dependency_circle,
+    level_for,
     name_dependents,
     refuse_unfit_change,
     reworded,
     texts_for,
     wording_of,
 )
-from pacha.shared_kernel.dtos import ObservationFieldChange
-from pacha.shared_kernel.enumerations import FieldKind
+from pacha.shared_kernel.dtos import LocalisedText, ObservationFieldChange, ObservationFieldDraft
+from pacha.shared_kernel.enumerations import AnswerGranularity, FieldKind, InterfaceLanguage
 from pacha.shared_kernel.identifiers import ObservationFieldId, RecordId
 from pacha.shared_kernel.values import MultilingualText
+
+
+@dataclass(frozen=True, slots=True)
+class SpeciesStanding:
+    """What a person last saw of a species, which someone else may change meanwhile (UC-43 E4).
+
+    Attributes:
+        listed: True when it is on the list of species identified individually (D-284).
+        retired: True once it is retired.
+    """
+
+    listed: bool
+    retired: bool
+
+    @classmethod
+    def of(cls, species: FieldValue) -> Self:
+        """Read the standing of a species, or of any value, from one of its versions.
+
+        Args:
+            species: The version.
+
+        Returns:
+            Its mark and whether it is retired.
+        """
+        return cls(listed=species.identified_individually, retired=species.retired)
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,7 +64,8 @@ class ChangedVersions:
     """The versions that one change makes, in the order of their records.
 
     Attributes:
-        values: The values she added, then the values she changed or retired.
+        values: The values she added, then the values she changed, retired or moved onto or off
+            the list of species identified individually.
         field: The next version of the field itself, or None when the change leaves the field as
             it is and only moves its values.
     """
@@ -101,12 +129,24 @@ class FieldChange:
             fixed=field.fixed,
             kind=field.kind,
             values=[each.id for each in field.values],
+            retired=[each.id for each in field.values if each.retired],
         )
         name = reworded(field.name, texts_for(changes.text_changes, TextPurpose.NAME, None))
         description = reworded(
             field.description, texts_for(changes.text_changes, TextPurpose.DESCRIPTION, None)
         )
         return cls(field, changes, name, description)
+
+    def lists_a_species(self) -> bool:
+        """Tell whether the change puts a species on the list that was off it (D-284).
+
+        Returns:
+            True when at least one species that joins is not on the list yet.
+        """
+        joining = self.changes.species_joining_list
+        return any(
+            each.id in joining and not each.identified_individually for each in self.field.values
+        )
 
     def refuse_held_names(self, reads: FieldReads) -> None:
         """Refuse a name that another field or another value holds, or a repeated scientific name.
@@ -236,7 +276,11 @@ class FieldChange:
             first_position=len(self.field.values),
         )
         revised = self.field.revise_values(
-            list(self.changes.text_changes), set(self.changes.retired_values), made_at=made_at
+            list(self.changes.text_changes),
+            set(self.changes.retired_values),
+            made_at=made_at,
+            joining_list=self.changes.species_joining_list,
+            leaving_list=self.changes.species_leaving_list,
         )
         return ChangedVersions((*added, *revised), self._revised_field(made_at))
 
@@ -258,6 +302,40 @@ class FieldChange:
             depends_on=None if depends_on is None else set(depends_on),
             made_at=made_at,
         )
+
+
+def individual_field_for(
+    species_field: ObservationField, *, made_at: dt.datetime
+) -> ObservationField:
+    """Make version 1 of the individual field, whose answer names the animal (D-284).
+
+    The field depends on the species field, takes one answer for each animal and holds no values,
+    since an expert names the animal from the catalogue (UC-48).
+
+    Args:
+        species_field: The species field.
+        made_at: The trusted time of the act, which starts the new identifier (D-580).
+
+    Returns:
+        The field's first version.
+    """
+    draft = ObservationFieldDraft(
+        name="Individuo",
+        original_language=InterfaceLanguage.SPANISH,
+        name_translations=(LocalisedText(language=InterfaceLanguage.ENGLISH, text="Individual"),),
+        description="",
+        kind=FieldKind.INDIVIDUAL,
+        values=(),
+        values_per_answer=None,
+        answer_granularity=AnswerGranularity.ONE_ANSWER_PER_ANIMAL,
+        unit=None,
+        range=None,
+        tolerance=None,
+        depends_on=frozenset({species_field.id}),
+    )
+    return ObservationField.create(
+        species_field.organisation, draft, level_for(FieldKind.INDIVIDUAL), made_at=made_at
+    )
 
 
 def _name_of(reads: FieldReads, field: ObservationFieldId) -> str:

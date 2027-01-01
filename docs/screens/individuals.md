@@ -20,7 +20,7 @@ The following table defines each term that this page relies on, with one example
 
 ## The screen finds its species through the species field
 
-No operation lists the species identified individually, so the screen reads them in two steps. First, it takes every current value of the species field from `list_observation_fields` and `get_observation_field`. Second, it drops each value that `list_characteristics` refuses as unknown, which it does for a species that is not identified individually.
+No operation lists the species identified individually, so the screen takes them from the species field. From `list_observation_fields` and `get_observation_field` it keeps each current value that the field marks `identified_individually` ([D-284](../decisions.md#phase-2-requirements-september-to-november-2026)). It then asks `list_characteristics` only for those species.
 
 The following table lists each operation with the moment of its call:
 
@@ -90,6 +90,7 @@ The frames are «Catálogo de individuos» (53:4013), «Un individuo» (959:1680
 | A HEIC or TIFF photo shows «Sin vista previa». | Chromium decodes neither. |
 | A chooser shows «Leyendo la foto…», and «Guardar» waits. | A save during the decoding would leave the photo out. |
 | The characteristics show «Leyendo la lista…», or the reason with «Volver a intentar». | No frame draws these states, and a list that was not read is not an empty one. |
+| With no species on the list, the page links to the species list under its sentence. | No frame draws the link, and she reaches the switch from there ([D-1117](../decisions.md#how-the-coding-runs)). |
 
 ## Tests
 
