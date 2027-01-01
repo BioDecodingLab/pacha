@@ -19,7 +19,7 @@ The following table defines the terms this page uses:
 
 ## The route and the frames
 
-The home is the route `#/inicio` and the first row of «Mi trabajo», so a volunteer sees the next step with no click. An address that names no screen opens it. The following table gives the frame that each set of roles sees:
+The home is the route `#/inicio` and the first row of «Mi trabajo», so a volunteer sees the next step with no click. An address that names no screen opens it. The founding step «Dar la tabla de especies» opens the [species list](observation-fields.md). The following table gives the frame that each set of roles sees:
 
 | Roles | Frame | Figma frame |
 |---|---|---|

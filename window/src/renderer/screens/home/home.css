@@ -149,6 +149,17 @@
   background: var(--color-neutros-superficie-2);
 }
 
+.home-step-open {
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-estados-exito-tinta);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 .home-steps li svg {
   width: 16px;
   height: 16px;

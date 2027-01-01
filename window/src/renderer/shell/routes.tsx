@@ -25,6 +25,9 @@ import { SequencesScreen } from '../screens/sequences/Sequences.tsx';
 import { LIST as SEQUENCES } from '../screens/sequences/texts.ts';
 import { CamerasScreen } from '../screens/cameras/Cameras.tsx';
 import { ConsensusRuleScreen } from '../screens/consensus-rule/ConsensusRule.tsx';
+import { FIELDS_SCREEN, SPECIES_SCREEN } from '../screens/observation-fields/address.ts';
+import { ObservationFieldsScreen } from '../screens/observation-fields/ObservationFields.tsx';
+import { SpeciesListScreen } from '../screens/observation-fields/SpeciesList.tsx';
 import { CONVERSATIONS_SCREEN } from '../screens/conversation/address.ts';
 import { Conversations } from '../screens/conversation/Conversations.tsx';
 import { TEXTS as CONVERSATION } from '../screens/conversation/texts.ts';
@@ -228,6 +231,15 @@ export const ROUTES: readonly ScreenRoute[] = [
     Screen: ConsensusRuleScreen,
   },
   {
+    id: FIELDS_SCREEN,
+    group: ScreenGroup.Organisation,
+    section: SCREEN_TEXTS.settings,
+    label: SCREEN_TEXTS.fieldsAndSpecies,
+    crumb: SCREEN_TEXTS.observationFields,
+    icon: <Glyph name="list-checks" />,
+    Screen: ObservationFieldsScreen,
+  },
+  {
     id: screenId('individuos'),
     group: ScreenGroup.Organisation,
     section: SCREEN_TEXTS.settings,
@@ -245,6 +257,18 @@ export const ROUTES: readonly ScreenRoute[] = [
     Screen: ResumeToAnnotate,
     listed: false,
     shownUnder: screenId('anotar'),
+  },
+  // The species list is a page of the fields, which the home's founding step also opens.
+  {
+    id: SPECIES_SCREEN,
+    group: ScreenGroup.Organisation,
+    section: SCREEN_TEXTS.settings,
+    label: SCREEN_TEXTS.speciesEntry,
+    crumb: SCREEN_TEXTS.observationFields,
+    icon: null,
+    Screen: SpeciesListScreen,
+    listed: false,
+    shownUnder: FIELDS_SCREEN,
   },
   // The bell of the top bar opens the notices, and the Figma's sidebar has no entry for them
   // (frame 128:13338).

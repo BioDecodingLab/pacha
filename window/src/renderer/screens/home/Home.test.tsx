@@ -249,6 +249,27 @@ describe('the coordinator’s home (UC-51 main)', () => {
     expect(screen.queryByRole('list', { name: 'Trabajo por etapa' })).not.toBeInTheDocument();
   });
 
+  it('opens the species list from the step «Dar la tabla de especies»', async () => {
+    const work = pendingWork([
+      {
+        role: 'coordinator',
+        next_thing: nextThing('FoundingStepsLeft', 'GiveSpeciesTable'),
+        items: [
+          item('FoundingStepsLeft', { subject: 'GiveSpeciesTable' }),
+          item('FoundingStepsLeft', { subject: 'ConnectEpicollect' }),
+        ],
+      },
+    ]);
+    await openHome(homeCore(NORA, work), /^Hola, Nora$/u);
+    const steps = within(card('Prepara tu organización'));
+
+    await userEvent.click(steps.getByRole('button', { name: 'Dar la tabla de especies' }));
+
+    expect(window.location.hash).toBe('#/especies');
+    expect(steps.queryByRole('button', { name: 'Conectar Epicollect' })).not.toBeInTheDocument();
+    window.location.hash = '';
+  });
+
   it('draws the week and the activity that the core sends a coordinator (UC-51 main.2)', async () => {
     const work = pendingWork([], {
       week_figures: [{ measure: 'AnswersGiven', count: 1 }],
