@@ -30,6 +30,7 @@ import { peopleNamedIn, type WordsContext } from './notice-kinds.ts';
 import { type Listing, NoticeList, RefusedList } from './NoticeList.tsx';
 import { NOTICES } from './texts.ts';
 import { useCoordinatorDialog } from './use-coordinator-dialog.ts';
+import { useNetworkDrive } from './use-network-drive.ts';
 import { usePeopleNames } from './use-people-names.ts';
 import { useRefusedActs } from './use-refused-acts.ts';
 import './background-work.css';
@@ -116,7 +117,11 @@ export function NoticesScreen({ now }: NoticesScreenProps): ReactNode {
     ...peopleNamedIn(notices),
     ...files.map((file) => file.author),
   ]);
-  const context: WordsContext = { now: present, nameOf };
+  const onDrive = useNetworkDrive(
+    coordinator,
+    notices.some((notice) => notice.kind === 'FolderAccess'),
+  );
+  const context: WordsContext = { now: present, nameOf, onDrive };
 
   const coordinators = useCoordinatorDialog({
     coordinator,

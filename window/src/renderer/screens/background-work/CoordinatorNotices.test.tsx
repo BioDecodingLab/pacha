@@ -17,6 +17,8 @@ import { ShellList } from '../../../shared/api/shell-lists.ts';
 import { Glyph, type GlyphName } from '../../components/icons.tsx';
 import {
   ACCESS,
+  DRIVE_ACCESS,
+  NOT_SHARED,
   ADDED,
   aKindNotice,
   aRefusedAct,
@@ -336,6 +338,25 @@ describe('the dialog of the coordinators’ notices', () => {
     expect(await cards()).toEqual([
       expect.stringMatching(/^PACHA quitó un acceso que no debería existir\./u),
     ]);
+  });
+
+  it('names no link and no cloud to a coordinator whose folders sit on a drive (D-812)', async () => {
+    show(new CoordinatorCore({ notices: [DRIVE_ACCESS], onDrive: true }));
+
+    const row = await screen.findByText(/los permisos de la unidad/u);
+
+    expect(row).toHaveTextContent('para los demás usuarios de la unidad');
+    expect(row).not.toHaveTextContent(/enlace|nube/u);
+  });
+
+  it('names the person whose folders she shares herself in the storage', async () => {
+    show(new CoordinatorCore({ notices: [NOT_SHARED] }));
+
+    expect(
+      await screen.findByText(
+        /No pudo compartir la carpeta compartida y la tercera carpeta con Bruno Salas\./u,
+      ),
+    ).toBeVisible();
   });
 
   it('closes the reviewed card once the list drops its notice, and stays closed', async () => {

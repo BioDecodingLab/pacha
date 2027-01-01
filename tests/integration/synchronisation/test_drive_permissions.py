@@ -18,6 +18,7 @@ from pacha.synchronisation.adapters.folder_access import (
     EVERYONE_ELSE,
     DrivePermissions,
     check_reading,
+    is_missing,
     system_path,
 )
 from pacha.synchronisation.adapters.rclone import RcloneStorageProvider
@@ -100,6 +101,27 @@ def test_a_folder_whose_mode_this_computer_cannot_change_keeps_its_access(
 
     assert not _provider(tmp_path).remove_access(path, _OPEN)
     assert stat.S_IMODE(folder.stat().st_mode) == 0o775
+
+
+def test_a_drive_that_keeps_the_old_mode_counts_as_not_removed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A drive mounted from a server may accept the change and go on giving the mode it had.
+    _, path = _folder(tmp_path, 0o775)
+    monkeypatch.setattr(Path, "chmod", lambda _path, _mode: None)
+
+    assert not _provider(tmp_path).remove_access(path, _OPEN)
+
+
+def test_a_folder_that_the_drive_hides_from_this_computer_does_not_count_as_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def deny(path: Path) -> bool:
+        raise PermissionError(errno.EACCES, "Permission denied", str(path))
+
+    monkeypatch.setattr(Path, "exists", deny)
+
+    assert is_missing(_folder(tmp_path, 0o700)[1]) is False
 
 
 def test_a_missing_folder_answers_as_a_drive_that_does_not_answer(tmp_path: Path) -> None:

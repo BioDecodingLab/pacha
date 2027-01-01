@@ -963,7 +963,9 @@ class MembershipRows:
             return None
         return ComputerKey.stored(person, computer, ComputerKeyId(row[0]), revoked=bool(row[1]))
 
-    def roles_in_force(self, person: PersonId, at: dt.datetime) -> frozenset[Role]:
+    def roles_in_force(
+        self, person: PersonId, at: dt.datetime, *, arrived_only: bool = False
+    ) -> frozenset[Role]:
         """List the roles a person holds at an instant.
 
         The kernel's ``role_grant_at`` decides each grant, so these rows and the people view
@@ -973,11 +975,14 @@ class MembershipRows:
         Args:
             person: The person's identifier.
             at: The instant, from the trusted clock (D-371).
+            arrived_only: Whether to leave out each grant whose record still waits or does not
+                count. A coordinator's computer writes the grant's row as she acts, and a folder
+                is shared only once the act passed the arrival check (D-370, D-896).
 
         Returns:
             The roles in force.
         """
-        spans = self._role_spans_of(person)
+        spans = self._role_spans_of(person, arrived_only=arrived_only)
         return frozenset(
             role for role, held, removed in spans if role_grant_at(held, removed, at).in_force
         )
@@ -998,12 +1003,18 @@ class MembershipRows:
         )
 
     def _role_spans_of(
-        self, person: PersonId
+        self, person: PersonId, *, arrived_only: bool = False
     ) -> Iterator[tuple[Role, Interval[dt.datetime], dt.datetime | None]]:
         """Read each grant of a person: its role, its validity and the instant of its removal."""
         rows = self._connection.execute(
-            'SELECT "role", "validity", "removed_at" FROM "role_grant" WHERE "person" = ?',
-            (to_column(person),),
+            'SELECT "role", "validity", "removed_at" FROM "role_grant" WHERE "person" = :person'
+            ' AND (NOT :arrived_only OR EXISTS (SELECT 1 FROM "record"'
+            ' WHERE "record"."id" = "role_grant"."id" AND "record"."verdict" = :counts))',
+            {
+                "person": to_column(person),
+                "arrived_only": arrived_only,
+                "counts": Verdict.COUNTS.value,
+            },
         ).fetchall()
         for role, validity, removed_at in rows:
             span = json.loads(validity)

@@ -26,7 +26,7 @@ from pacha.shared_kernel.enumerations import (
 )
 from pacha.shared_kernel.files import OwnFile, to_column
 from pacha.shared_kernel.identifiers import PersonId, StorageAccountId
-from pacha.shared_kernel.records import Verdict
+from pacha.shared_kernel.records import Verdict, new_record_id
 from pacha.synchronisation.exchange_parts import FolderSharing
 from pacha.synchronisation.exchange_sources import FolderList
 from pacha.synchronisation.ports import (
@@ -39,6 +39,7 @@ from pacha.synchronisation.ports import (
 from pacha.synchronisation.records import PERSON as PERSON_RECORD
 from pacha.synchronisation.records import (
     PERSON_REMOVAL,
+    ROLE_GRANT,
     Audience,
     OrganisationBody,
     PersonBody,
@@ -55,6 +56,10 @@ from tests.support.synchronisation import FakeCloudStore
 
 GRETA: Final = StorageAccountId("greta@example.org")
 """The storage account of Greta, the coordinator whose computer runs the check."""
+_A_KEY: Final = "5e" * 32
+"""The computer key that the kept records name, in the form that the module reads."""
+_REFUSED: Final = "her role did not allow the act"
+"""The reason that every record which does not count must carry."""
 
 
 def account(name: str, *, owner: bool = False) -> FolderAccess:
@@ -127,7 +132,8 @@ def member(
     Args:
         own: The computer's Synchronisation file.
         contact: Her storage account, which the folders are shared with (D-933).
-        *roles: The roles she holds; none for a member awaiting a role.
+        *roles: The roles she holds, whose acts left no record here, so the check shares nothing
+            for them (``give_role`` keeps the record too); none for a member awaiting a role.
         status: Her status.
         person: Her identifier; one made from the contact by default.
 
@@ -145,6 +151,27 @@ def member(
     for role in roles:
         grant_role(own, who, role)
     return who
+
+
+def give_role(
+    own: OwnFile, person: PersonId, role: Role, *, verdict: Verdict | None = Verdict.COUNTS
+) -> uuid.UUID:
+    """Give a member a role by a coordinator's act, which arrived and counts by default.
+
+    Args:
+        own: The computer's Synchronisation file.
+        person: The member.
+        role: The role.
+        verdict: What the arrival check found of the act; None for an act that still waits.
+
+    Returns:
+        The identifier of the act's record, which names the grant.
+    """
+    act = grant_role(own, person, role)
+    if verdict is not None:
+        body: dict[str, JsonValue] = {"person": str(person), "role": role.value}
+        keep_record(own, ROLE_GRANT, body, verdict=verdict, identifier=act)
+    return act
 
 
 def person_record(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # Each varies one part of the record.
@@ -207,21 +234,24 @@ def keep_record(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # Each 
         verdict: What the arrival check found.
         identifier: The record's identifier; a random one by default.
     """
-    record = str(identifier or uuid.uuid4())
-    arrived = to_column(START + dt.timedelta(minutes=minute))
+    arrival = START + dt.timedelta(minutes=minute)
+    record = str(identifier or new_record_id(arrival))
+    arrived = to_column(arrival)
     with own.transaction() as connection:
         connection.execute(
             'INSERT INTO "record" ("id", "identifier", "type", "version", "author", "key", "time",'
-            ' "body", "verdict", "arrived_at", "file", "line")'
-            " VALUES (?, ?, ?, 1, ?, 'key', ?, ?, ?, ?, 'file', 'line')",
+            ' "body", "verdict", "reason", "arrived_at", "file", "line")'
+            " VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, 'file', 'line')",
             (
                 record,
                 record,
                 kind,
                 str(author),
+                _A_KEY,
                 arrived,
                 json.dumps(body),
                 verdict.value,
+                None if verdict is Verdict.COUNTS else _REFUSED,
                 arrived,
             ),
         )

@@ -1,10 +1,12 @@
 """The scenario binding of UC-36, Manage people: the flows whose steps the module can realise.
 
 V9 and V10 read Media's queries through ``people_media``, and V12 reads Annotation's through
-``people_answers``. The other flows run against the service, which reads a person's assignments,
+``people_answers``. ``people_folders`` shares and withdraws the folders of main-create and
+main-update. The other flows run against the service, which reads a person's assignments,
 counts and backups from the owners' files that ``people_work`` arranges. A flow that needs a part
 that no merged task has built reports pending with that part's name: ``_WAITING`` lists the flows
-that stop at their first step, and main-delete stops at its last one (D-1047, D-1114).
+that wait. Each stops at its first step, except main-update and main-delete, which stop at their
+last one (D-1047, D-1114).
 """
 
 import datetime as dt
@@ -52,6 +54,8 @@ from pacha.synchronisation.role_use_cases import SURVEY_DESIGN, SURVEYS_WITHOUT_
 from tests.acceptance.steps.scenario import PENDING, Step
 from tests.scenario_bindings.synchronisation.people_answers import FLOWS as PEOPLE_ANSWERS_FLOWS
 from tests.scenario_bindings.synchronisation.people_answers import PeopleAnswers
+from tests.scenario_bindings.synchronisation.people_folders import FLOWS as PEOPLE_FOLDERS_FLOWS
+from tests.scenario_bindings.synchronisation.people_folders import LAST_STEP, PeopleFolders
 from tests.scenario_bindings.synchronisation.people_media import FLOWS as PEOPLE_MEDIA_FLOWS
 from tests.scenario_bindings.synchronisation.people_media import PeopleMedia
 from tests.scenario_bindings.synchronisation.people_work import PeopleWork, WorkReaders
@@ -110,8 +114,8 @@ _SHARED_COMPUTER_SEEN: Final = START - dt.timedelta(minutes=2)
 _BACKUP_ENDED: Final = START.replace(hour=23, minute=0)
 """The end of the disk's last run, the evening before Beatriz deletes Félix's record."""
 _WAITING: Final = {
-    "main-create": "sharing through Drive and cancelling HPC sign-ins (UC-33 V6)",
-    "main-update": "Annotation's weights and the locked file of unsent answers (D-355)",
+    "main-update": "the third folder's copy on a member's own computer (S-LOST-FOLDER),"
+    " Annotation's weights and the locked file of unsent answers (D-355)",
     "V2": "bindings for its steps: its first Given, «Alba Reyes signed up ...», is unbound",
     "V3": "cancelling HPC sign-ins before a share (UC-33 V6, D-990)",
     "V4": "the steps of a stolen laptop's revocation, which no binding holds yet",
@@ -120,6 +124,11 @@ _WAITING: Final = {
     "E1": "the arrival check of two invitations of one account (CE-7, D-896)",
     "E12": "the steps of a revocation while the store is full, which no binding holds yet",
 }
+
+
+def _pend(flow: str) -> None:
+    """Report a flow as pending, with the part that it waits for."""
+    pytest.skip(f"{PENDING} UC-36 flow {flow} waits for {_WAITING[flow]}")
 
 
 @contextmanager
@@ -160,7 +169,8 @@ def open_world(folder: Path) -> Iterator["_Uc36"]:
         answers = PeopleAnswers.open(world, founder, folder, stack)
         work = PeopleWork.in_folder(others, clock)
         with joining_world(own, world, locale="es_EC") as laptop:
-            yield _Uc36(world, founder, work, laptop, media, answers)
+            folders = PeopleFolders(folder, stack)
+            yield _Uc36(world, founder, work, laptop, media, answers, folders)
 
 
 # pylint: disable-next=too-many-instance-attributes  # One field for each answer that a Then step reads.
@@ -175,6 +185,7 @@ class _Uc36:
         laptop: FoundingWorld,
         media: PeopleMedia,
         answers: PeopleAnswers,
+        folders: PeopleFolders,
     ) -> None:
         self._world = world
         self._laptop = laptop
@@ -182,6 +193,7 @@ class _Uc36:
         self._work = work
         self._media = media
         self._answers = answers
+        self._folders = folders
         self._people: dict[str, PersonId] = {}
         self._listing: PeopleListing | None = None
         self._permissions: list[RolePermissions] = []
@@ -203,6 +215,9 @@ class _Uc36:
         if step.flow in PEOPLE_ANSWERS_FLOWS:
             self._answers.given(step)
             return
+        if step.flow in PEOPLE_FOLDERS_FLOWS:
+            self._folders.given(step)
+            return
         self._run(step, self._givens())
 
     def when(self, step: Step) -> None:
@@ -213,6 +228,9 @@ class _Uc36:
         if step.flow in PEOPLE_ANSWERS_FLOWS:
             self._answers.when(step)
             return
+        if step.flow in PEOPLE_FOLDERS_FLOWS:
+            self._folders.when(step)
+            return
         self._run(step, self._whens())
 
     def then(self, step: Step) -> bool:
@@ -221,6 +239,11 @@ class _Uc36:
             return self._media.then(step)
         if step.flow in PEOPLE_ANSWERS_FLOWS:
             return self._answers.then(step)
+        if step.flow in PEOPLE_FOLDERS_FLOWS:
+            holds = self._folders.then(step)
+            if step.text == LAST_STEP:
+                _pend(step.flow)
+            return holds
         for pattern, reading in self._thens():
             if re.search(pattern, step.text):
                 return reading()
@@ -234,7 +257,7 @@ class _Uc36:
     def _run(self, step: Step, table: list[tuple[str, Callable[[], None]]]) -> None:
         """Pend a waiting flow, or perform the first entry of a table whose pattern matches."""
         if step.flow in _WAITING:
-            pytest.skip(f"{PENDING} UC-36 flow {step.flow} waits for {_WAITING[step.flow]}")
+            _pend(step.flow)
         for pattern, perform in table:
             if re.search(pattern, step.text):
                 perform()

@@ -761,6 +761,8 @@ const UNKNOWN_ACCOUNT = 'una cuenta desconocida';
  * @param account - The account or the group's address when no person holds it. Null for an
  *   account that may be a member's whose contact this computer lacks (D-770), and for one that
  *   the storage reports without its address.
+ * @param onDrive - Whether the folder sits on a network drive, which has permissions and no link
+ *   (D-812).
  * @returns The phrase, such as «el enlace de la carpeta compartida abierto a cualquiera».
  */
 export function accessPhrase(
@@ -768,10 +770,13 @@ export function accessPhrase(
   audience: string,
   holder: string | null,
   account: string | null,
+  onDrive: boolean,
 ): string {
   const folder = folderName(kind);
   if (audience === 'Anyone') {
-    return `el enlace de ${folder ?? 'una carpeta'} abierto a cualquiera`;
+    return onDrive
+      ? `el permiso de ${folder ?? 'una carpeta'} para los demás usuarios de la unidad`
+      : `el enlace de ${folder ?? 'una carpeta'} abierto a cualquiera`;
   }
   const group = account === null ? 'de un grupo' : `del grupo ${account}`;
   const who = audience === 'Group' ? group : `de ${holder ?? account ?? UNKNOWN_ACCOUNT}`;
@@ -799,20 +804,42 @@ export function grantText(
   return `${capitalised(phrase)}: ${given}${day}.`;
 }
 
+/** What one alert of the access check names, in the words of its sentences. */
+export interface AccessAlert {
+  /** Each access met, with whether the storage removed it. */
+  readonly accesses: readonly AccessWords[];
+  /** The folders whose «los editores pueden compartir» PACHA turned off. */
+  readonly sharingOff: readonly string[];
+  /** What the storage refused to share, by the name of the member who lacks it. */
+  readonly notShared: readonly NotShared[];
+  /** Whether the folders sit on a network drive, which has no links and no cloud (D-812). */
+  readonly onDrive: boolean;
+}
+
+/** What the storage refused to share with one member. */
+export interface NotShared {
+  readonly name: string;
+  /** The folders of their roles that the member still lacks. */
+  readonly folders: readonly string[];
+  /** Whether the shared drive refused to take the member, a coordinator, as a manager (D-878). */
+  readonly drive: boolean;
+}
+
 /**
  * Words the alert of the access check, as the Figma's row of UC-10 E10 does (128:13338).
  *
  * An access of an unknown account may be a coordinator's, so its words ask her to look before
  * she removes it, and claim neither that it is extra nor that PACHA tried to remove it.
  *
- * @param accesses - Each access met, with whether the storage removed it.
- * @param sharingOff - The folders whose «los editores pueden compartir» PACHA turned off.
+ * The frame draws no folder that the storage refused to share, so those sentences follow the
+ * shape of the others: what PACHA could not do, then what the coordinator does in the storage
+ * (UC-36 main-create.2).
+ *
+ * @param alert - What the alert names.
  * @returns The title and the sentences.
  */
-export function folderAccessText(
-  accesses: readonly AccessWords[],
-  sharingOff: readonly string[],
-): NoticeText {
+export function folderAccessText(alert: AccessAlert): NoticeText {
+  const { accesses, sharingOff, notShared, onDrive } = alert;
   const known = accesses.filter((access) => access.unknownIn === null);
   const phrases = (removed: boolean): readonly string[] =>
     known.filter((access) => access.removed === removed).map((access) => access.phrase);
@@ -829,14 +856,38 @@ export function folderAccessText(
   ];
   // A check that only turned a setting off met no access, so there is none to remove by hand.
   const advice =
-    known.length === 0 ? [] : ['Lo que no puede quitar, quítalo en la nube: el aviso se repite.'];
+    known.length === 0
+      ? []
+      : [
+          `Lo que no puede quitar, quítalo en ${onDrive ? 'los permisos de la unidad' : 'la nube'}: el aviso se repite.`,
+        ];
+  const lacking = notShared.flatMap(({ name, folders, drive }) => [
+    ...(folders.length === 0 ? [] : [`No pudo compartir ${joined(folders)} con ${name}.`]),
+    ...(drive
+      ? [`No pudo agregar a ${name} a la unidad compartida con el acceso «Administrador».`]
+      : []),
+  ]);
+  const shareByHand =
+    lacking.length === 0
+      ? []
+      : [
+          notShared.some(({ drive }) => drive)
+            ? 'Lo que no pudo hacer, hazlo en la nube: el aviso se repite.'
+            : 'Lo que no pudo compartir, compártelo en la nube: el aviso se repite.',
+        ];
   const unknown = unknownIn.length === 0 ? [] : [unknownAccountsText(unknownIn)];
   return {
     title:
       known.length === 0 && unknownIn.length > 0
         ? 'Una cuenta que PACHA no reconoce puede abrir una carpeta'
-        : accessTitle(removed.length, left.length),
-    detail: [...sentences.map((sentence) => `${sentence}.`), ...advice, ...unknown].join(' '),
+        : accessTitle(removed.length, left.length, lacking.length),
+    detail: [
+      ...sentences.map((sentence) => `${sentence}.`),
+      ...advice,
+      ...unknown,
+      ...lacking,
+      ...shareByHand,
+    ].join(' '),
   };
 }
 
@@ -847,12 +898,16 @@ function unknownAccountsText(folders: readonly string[]): string {
 }
 
 // The frame's title says that PACHA removed an access, which holds only when it removed one.
-function accessTitle(removed: number, left: number): string {
+// A folder to share by hand asks for an act, and a setting turned off asks for none.
+function accessTitle(removed: number, left: number, lacking: number): string {
   if (removed > 0) {
     return 'PACHA quitó un acceso que no debería existir';
   }
-  return left > 0
-    ? 'Alguien que no debería puede abrir una carpeta'
+  if (left > 0) {
+    return 'Alguien que no debería puede abrir una carpeta';
+  }
+  return lacking > 0
+    ? 'PACHA no pudo compartir una carpeta'
     : 'PACHA apagó «los editores pueden compartir»';
 }
 

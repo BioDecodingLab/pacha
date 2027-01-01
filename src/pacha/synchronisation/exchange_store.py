@@ -214,6 +214,22 @@ class ReceivedFile:  # pylint: disable=too-many-instance-attributes  # One field
 
 
 @dataclass(frozen=True, slots=True)
+class UnstampedRecord:
+    """A record in a file that waits for its stamps, with the key that signed the file.
+
+    Whoever writes a record chooses the author and the key that its envelope names. Only the file's
+    key tells who signed it (D-954).
+
+    Attributes:
+        signed_by: The key that signed the file.
+        record: The record.
+    """
+
+    signed_by: ComputerKeyId
+    record: Record
+
+
+@dataclass(frozen=True, slots=True)
 class CarriedWitness:
     """A witness record as a received file carries it (D-908).
 
@@ -919,6 +935,26 @@ class ExchangeStore:
         content = next(filter(None, waiting), None) or self.held.content_of(fingerprint)
         return [] if content is None else [decode_record(line) for line in record_lines_of(content)]
 
+    def records_awaiting_stamps(self, record_types: Collection[str]) -> list[UnstampedRecord]:
+        """Read the records of some types in the files that wait for their stamps.
+
+        Such a file passed the check of its signature and of its place in its series, so its key
+        did sign these records. None of them counts yet (D-597).
+
+        Args:
+            record_types: The types of the records.
+
+        Returns:
+            The records, file by file in the order of the paths.
+        """
+        return [
+            UnstampedRecord(file.key, record)
+            for file in self.files_in(FileState.WAITING_FOR_STAMPS)
+            if file.key is not None and file.content is not None
+            for record in map(decode_record, record_lines_of(file.content))
+            if record.type in record_types
+        ]
+
     def carried_stamps(self, fingerprint: Fingerprint, key: ComputerKeyId) -> list[list[str]]:
         """Give the stamps that the accepted files of a file's own key carry for that file.
 
@@ -1011,13 +1047,7 @@ class ExchangeStore:
             The bodies from the files that wait for their stamps, then those from the files that
             count from one stamp.
         """
-        waiting = [
-            record.body
-            for file in self.files_in(FileState.WAITING_FOR_STAMPS)
-            if file.content is not None
-            for record in map(decode_record, record_lines_of(file.content))
-            if record.type == record_type
-        ]
+        waiting = [each.record.body for each in self.records_awaiting_stamps({record_type})]
         one_stamp = self._own.connection.execute(
             _BODIES_IN_FILES_MARKED, (record_type, Dating.ONE_STAMP.value)
         ).fetchall()
@@ -1674,6 +1704,22 @@ class ExchangeStore:
         Returns:
             The key, the folder and the number of each missing file, in that order.
         """
+        gaps = {
+            (key, folder, number)
+            for (key, folder), numbers in self.numbers_in_series().items()
+            for number in range(1, max(numbers))
+            if number not in numbers
+        }
+        # A file that this computer holds and no longer finds in the store is missing too, the
+        # last file of a series included, which no later file names (UC-10 E14.1).
+        return sorted(gaps | set(self.held.missing()))
+
+    def numbers_in_series(self) -> dict[tuple[ComputerKeyId, str], set[int]]:
+        """Give the numbers of the files that hold a place in each series (D-581).
+
+        Returns:
+            The numbers by the key and the folder that the files' signed first lines name.
+        """
         rows = self._own.connection.execute(
             "SELECT file_key, folder, number FROM received_file WHERE number IS NOT NULL"
             " AND state IN (?, ?, ?) ORDER BY file_key, folder, number",
@@ -1682,15 +1728,7 @@ class ExchangeStore:
         held: dict[tuple[ComputerKeyId, str], set[int]] = {}
         for key, folder, number in rows:
             held.setdefault((ComputerKeyId(str(key)), str(folder)), set()).add(int(str(number)))
-        gaps = [
-            (key, folder, number)
-            for (key, folder), numbers in held.items()
-            for number in range(1, max(numbers))
-            if number not in numbers
-        ]
-        # A file that this computer holds and no longer finds in the store is missing too, the
-        # last file of a series included, which no later file names (UC-10 E14.1).
-        return sorted(set(gaps) | set(self.held.missing()))
+        return held
 
     def misnamed_files(self) -> list[ReceivedFile]:
         """List the files kept whose name or folder no longer matches their first line.

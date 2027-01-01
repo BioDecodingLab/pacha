@@ -6,6 +6,10 @@ what no role explains (UC-10 E10.2, D-877). ``test_rf_4.py`` holds the rules of 
 scripted storage. The tests here run the running core's own adapters over the documented
 «permissions» of each web storage, so they hold what the storage keeps after the check. The agents
 hold no account of Google or Microsoft, so no test reaches a real one.
+
+The check also shares the folders that a member's roles open (UC-36 main-create.2). The last tests
+hold that an act which does not count shares nothing, that a person without a role gets nothing,
+and that no role but the coordinator's opens the coordinators' folder (D-896, D-878).
 """
 
 import json
@@ -15,14 +19,25 @@ from typing import Any, Final
 
 import pytest
 
-from pacha.shared_kernel.enumerations import NoticeKind, Role
+from pacha.shared_kernel.enumerations import NoticeKind, PersonStatus, Role, RoleGrantState
+from pacha.shared_kernel.identifiers import PersonId
+from pacha.shared_kernel.records import Verdict
 from pacha.synchronisation.ended_access import EndedAccess
 from pacha.synchronisation.records import (
     FOLDER_ACCESS_REMOVAL,
     FolderAccessRemovalBody,
     read_body,
 )
-from tests.support.folder_access import GRETA, AccessScene, access_scene, end_access, member
+from tests.support.folder_access import (
+    GRETA,
+    AccessScene,
+    access_scene,
+    end_access,
+    give_role,
+    member,
+    person_record,
+)
+from tests.support.store_room import grant_role
 from tests.support.web_accesses import (
     Entry,
     FakeGoogleDrive,
@@ -38,6 +53,7 @@ from tests.support.web_accesses import (
 _IKER: Final = "iker@example.org"
 _NADIA: Final = "nadia@example.org"
 _OLGA: Final = "olga@example.org"
+_OSCAR: Final = "oscar@example.org"
 _STRANGER: Final = "stranger@example.net"
 _TANIA: Final = "tania@example.org"
 _DRIVE: Final = "0AInvented"
@@ -234,3 +250,138 @@ def test_editors_can_share_goes_off_on_the_folders_of_drive(tmp_path: Path) -> N
 
         assert storage.editors_can_share == set()
         assert _alert(scene)["sharing_turned_off"] == ["CoordinatorsFolder", "SharedFolder"]
+
+
+def _closed_google() -> FakeGoogleDrive:
+    """Give a Drive whose three folders Greta owns and nobody else opens."""
+    owner = drive_entry("user", GRETA, "owner")
+    return FakeGoogleDrive(entries={name: [owner] for name in ("shared", "third", "coordinators")})
+
+
+def _closed_one_drive() -> FakeOneDrive:
+    """Give a OneDrive whose three folders Greta owns and nobody else opens."""
+    return FakeOneDrive(
+        entries={name: [graph_owner(GRETA)] for name in ("shared", "third", "coordinators")}
+    )
+
+
+def _waits(scene: AccessScene, person: PersonId) -> None:
+    give_role(scene.greta.own, person, Role.EXPERT, verdict=None)
+
+
+def _is_refused(scene: AccessScene, person: PersonId) -> None:
+    give_role(scene.greta.own, person, Role.EXPERT, verdict=Verdict.NOT_COUNTED)
+
+
+def _comes_back_by_an_act_that_waits(scene: AccessScene, person: PersonId) -> None:
+    # A coordinator set her inactive, which counts, and then active again, which still waits.
+    give_role(scene.greta.own, person, Role.EXPERT)
+    person_record(scene.greta.own, about=person, status=PersonStatus.INACTIVE)
+
+
+def _leaves_by_an_act_that_waits(scene: AccessScene, person: PersonId) -> None:
+    # Her row says inactive at once, and the act that says so has not arrived.
+    give_role(scene.greta.own, person, Role.EXPERT)
+    member(scene.greta.own, _NADIA, status=PersonStatus.INACTIVE)
+
+
+def _lost_the_role(scene: AccessScene, person: PersonId) -> None:
+    grant = give_role(scene.greta.own, person, Role.EXPERT)
+    with scene.greta.own.transaction() as connection:
+        connection.execute(
+            'UPDATE "role_grant" SET "removed_at" = ?, "state" = ? WHERE "id" = ?',
+            (scene.world.clock.now().isoformat(), RoleGrantState.WITHDRAWN.value, str(grant)),
+        )
+
+
+def _awaits_a_role(scene: AccessScene, person: PersonId) -> None:
+    person_record(scene.greta.own, about=person, author=person)
+
+
+@pytest.mark.parametrize(
+    "standing",
+    [
+        _waits,
+        _is_refused,
+        _comes_back_by_an_act_that_waits,
+        _leaves_by_an_act_that_waits,
+        _lost_the_role,
+        _awaits_a_role,
+    ],
+)
+def test_a_person_gets_no_folder_from_an_act_that_does_not_count_or_without_a_role(
+    tmp_path: Path, standing: Callable[[AccessScene, PersonId], None]
+) -> None:
+    storage = _closed_google()
+    with access_scene(tmp_path, sharing=core_store_over(storage)) as scene:
+        standing(scene, member(scene.greta.own, _NADIA))
+        # Tania's role counts, so her folder shows that the check of this exchange shares.
+        give_role(scene.greta.own, member(scene.greta.own, _TANIA), Role.ANNOTATOR)
+
+        scene.synchronise()
+
+        greta = f"p-{GRETA}"
+        assert storage.held("shared") == {greta, f"p-{_TANIA}"}
+        assert storage.held("third") == storage.held("coordinators") == {greta}
+
+
+@pytest.mark.parametrize(
+    "storage_with", [_closed_google, _closed_one_drive], ids=["google drive", "onedrive"]
+)
+def test_the_coordinators_folder_opens_for_coordinators_alone(
+    tmp_path: Path, storage_with: Callable[[], FakeGoogleDrive | FakeOneDrive]
+) -> None:
+    storage = storage_with()
+    with access_scene(tmp_path, sharing=core_store_over(storage)) as scene:
+        for role in set(Role) - {Role.COORDINATOR}:
+            give_role(scene.greta.own, member(scene.greta.own, _NADIA), role)
+        give_role(scene.greta.own, member(scene.greta.own, _TANIA), Role.COORDINATOR)
+
+        scene.synchronise()
+
+        greta, nadia, tania = f"p-{GRETA}", f"p-{_NADIA}", f"p-{_TANIA}"
+        assert storage.held("shared") == storage.held("third") == {greta, nadia, tania}
+        assert storage.held("coordinators") == {greta, tania}
+
+
+def test_a_former_coordinator_leaves_the_shared_drive_and_keeps_the_folders_of_her_other_role(
+    tmp_path: Path,
+) -> None:
+    # Óscar Vidal held the coordinator and the expert roles, and the first one just ended (UC-36
+    # main-update).
+    storage = FakeGoogleDrive(
+        entries={_DRIVE: [drive_entry("user", who, "organizer") for who in (GRETA, _OSCAR)]},
+        drives=dict.fromkeys(("shared", "third", "coordinators"), _DRIVE),
+    )
+    with access_scene(tmp_path, sharing=core_store_over(storage)) as scene:
+        oscar = member(scene.greta.own, _OSCAR)
+        give_role(scene.greta.own, oscar, Role.EXPERT)
+        grant_role(scene.greta.own, oscar, Role.COORDINATOR, RoleGrantState.WITHDRAWN)
+
+        scene.synchronise()
+
+        assert storage.held(_DRIVE) == {f"p-{GRETA}"}
+        assert storage.held("shared") == storage.held("third") == {f"p-{_OSCAR}"}
+        assert storage.held("coordinators") == set()
+        alert = _alert(scene)
+        assert _told(alert) == [("CoordinatorsFolder", str(oscar), True)]
+        assert alert["not_shared"] == []
+
+
+def test_another_coordinators_computer_leaves_a_onedrive_folder_to_its_owners(
+    tmp_path: Path,
+) -> None:
+    # Graph gives a caller who does not own the folder no access but her own, so Greta's computer
+    # cannot tell who lacks it.
+    storage = _closed_one_drive()
+    storage.own_drive = "b!another"
+    with access_scene(tmp_path, sharing=core_store_over(storage)) as scene:
+        for who in (_NADIA, _OLGA, _TANIA):
+            give_role(scene.greta.own, member(scene.greta.own, who), Role.ANNOTATOR)
+
+        scene.synchronise()
+
+        assert not storage.sent
+        assert not scene.notices.told
+        # One answer holds for every member, so the computer asks it once for the shared folder.
+        assert storage.asked_for_own_drive == 1

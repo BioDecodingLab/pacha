@@ -59,6 +59,51 @@ def test_a_path_inside_a_drive_reaches_the_drive_s_folder(
     assert not (drive / "PACHA · Invented Group" / "shared" / "people" / "a.json").exists()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows keeps an access list, not a mode")
+def test_each_folder_that_pacha_makes_is_closed_to_the_drives_other_users(
+    control: RcloneControl, tmp_path: Path
+) -> None:
+    drive = tmp_path / "office drive"
+    organisation = drive / "PACHA · Invented Group"
+    drive.mkdir()
+    drive.chmod(0o775)
+    store = SignedInStore(control, FakeNetworkDrives([drive]))
+
+    store.make_folders(store_path(organisation), ["shared", "coordinators"])
+    # The office may open a folder that stands already, and only the access check closes it.
+    organisation.chmod(0o775)
+    store.make_folders(store_path(organisation), ["shared", "third"])
+
+    assert _opens_to_others(organisation / "shared") is False
+    assert _opens_to_others(organisation / "coordinators") is False
+    assert _opens_to_others(organisation / "third") is False
+    assert _opens_to_others(organisation) is _opens_to_others(drive) is True
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows keeps an access list, not a mode")
+@pytest.mark.parametrize("failure", [None, OSError("the server went away")], ids=["kept", "failed"])
+def test_a_drive_that_keeps_a_new_folder_open_still_gets_its_folders(
+    control: RcloneControl,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: OSError | None,
+) -> None:
+    def keep(_path: Path, _mode: int) -> None:
+        if failure is not None:
+            raise failure
+
+    store = SignedInStore(control, FakeNetworkDrives([tmp_path]))
+    monkeypatch.setattr(Path, "chmod", keep)
+
+    store.make_folders(store_path(tmp_path / "PACHA · Invented Group"), ["shared"])
+
+    assert (tmp_path / "PACHA · Invented Group" / "shared").is_dir()
+
+
+def _opens_to_others(folder: Path) -> bool:
+    return bool(folder.stat().st_mode & 0o007)
+
+
 def test_a_drive_that_the_computer_no_longer_lists_takes_no_write(
     control: RcloneControl, tmp_path: Path
 ) -> None:

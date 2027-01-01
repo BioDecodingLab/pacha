@@ -293,6 +293,51 @@ def spare_keys(own: OwnFile) -> Mapping[ComputerKeyId, SpareKey]:
     return _Chain.read(own.connection).spares
 
 
+def keys_that_may_end_roles(own: OwnFile, now: dt.datetime) -> Mapping[ComputerKeyId, PersonId]:
+    """Name each trusted key of a person who is or was a coordinator, with the key's holder.
+
+    Only a file of such a key can hold an act that ends a role (D-190). A former coordinator's key
+    is among them, because a late proof may still date an act of hers before her role ended
+    (D-908).
+
+    A countersignature counts only once its file has its stamps, and the files of the new key wait
+    until then. Her own computer already follows her acts, so a key that only such a waiting
+    countersignature vouches for is among them too.
+
+    Args:
+        own: The module's own file, after the modules applied what arrived. Before that, its rows
+            may not show yet who coordinates.
+        now: The instant, from the trusted clock (D-371).
+
+    Returns:
+        The holder of each key, under the key's fingerprint. A key that a coordinator refused is
+        not among them, since none of its files counts (UC-10 E15).
+    """
+    chain = _Chain.read(own.connection)
+    rows = MembershipRows(own.connection)
+    refused_keys = chain.refused - chain.founder.keys()
+    holders = {
+        key: person
+        for key, person in chain.holders.items()
+        if key not in refused_keys and Role.COORDINATOR in rows.roles_given_by(person, now)
+    }
+    for waiting in ExchangeStore(own).records_awaiting_stamps({records.COUNTERSIGNATURE}):
+        body = _body_or_none(records.CountersignatureBody, waiting.record)
+        if (
+            body is not None
+            and body.computer_key not in refused_keys
+            and Role.COORDINATOR in rows.roles_given_by(body.person, now)
+            # Any trusted key can sign a record of this type, so the signer must be a coordinator,
+            # or her spare key, as when the record counts (D-954, D-1004).
+            and (
+                holders.get(waiting.signed_by) == waiting.record.author
+                or _spare_signed(chain.spares, body)
+            )
+        ):
+            holders[body.computer_key] = body.person
+    return holders
+
+
 @dataclass(frozen=True, slots=True)
 class _NewKeyFile:
     """A file that waits for its key and passes its check with the key that it registers.

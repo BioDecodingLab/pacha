@@ -81,8 +81,8 @@ class FolderSharing(Protocol):
     """Reads and changes who can open a folder, all that the access check asks of the storage.
 
     ``StorageProviderPort`` has the same six methods, so the storage adapter serves this protocol
-    too (UC-10 E10, D-595). The check calls the first four. Task S-SHARE-GRANT brings the calls of
-    the last two (UC-36 main-create.2).
+    too (UC-10 E10, D-595). The check withdraws through the first four, and ``folder_shares`` gives
+    through the last two (UC-36 main-create.2).
     """
 
     def accesses_of(self, folder: str) -> list[FolderAccess]:
@@ -114,7 +114,7 @@ class FolderSharing(Protocol):
         """
 
     def share_folder(self, folder: str, account: StorageAccountId) -> bool:
-        """Let an account add and change files in a folder; False where PACHA shares nothing.
+        """Let an account add and change files in a folder; False where PACHA shares nothing here.
 
         Raises:
             CloudStoreRefusedError: When the storage refuses to share the folder.

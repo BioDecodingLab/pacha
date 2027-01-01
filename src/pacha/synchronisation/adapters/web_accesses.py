@@ -39,6 +39,7 @@ from pacha.synchronisation.adapters.provider_replies import (
     DrivePermission,
     DrivePermissionsPage,
     DriveSharing,
+    GraphDrive,
     GraphGrantee,
     GraphPermission,
     GraphPermissionsPage,
@@ -46,6 +47,7 @@ from pacha.synchronisation.adapters.provider_replies import (
 )
 from pacha.synchronisation.adapters.store_changes import (
     DRIVE_API,
+    GRAPH_API,
     ApiChange,
     ApiReply,
     ProviderApi,
@@ -181,7 +183,10 @@ class FolderAccesses(Protocol):
         """
 
     def share(self, account: StorageAccountId) -> bool:
-        """Let an account add and change files in the folder; True once it can.
+        """Let an account add and change files in the folder.
+
+        Returns:
+            True once it can; False where this computer's account leaves the folder to its owner.
 
         Raises:
             CloudStoreRefusedError: When the storage refuses, so a coordinator must share the
@@ -461,16 +466,22 @@ class OneDriveAccesses(FolderAccesses):
         Graph writes to the person only when a request asks for it, and PACHA leaves that message
         at the storage's default.
 
+        Only the folder's owner shares it. Graph gives any other caller no access but her own, so
+        another coordinator's computer would take every member for one who lacks the folder.
+
         Args:
             account: The account's address.
 
         Returns:
-            True, once the account can add and change files, as one that could before.
+            True once the account can add and change files, as one that could before; False for a
+            caller who is not the folder's owner.
 
         Raises:
             CloudStoreRefusedError: When Graph refuses the account.
             CloudStoreError: When Graph did not answer.
         """
+        if not self._lies_in_own_drive():
+            return False
         body = {"recipients": [{"email": account}], "requireSignIn": True, "roles": ["write"]}
         failure = _failure_of(self._api, ApiChange.POST, f"{self._address}/invite", {}, body)
         if failure is not None and not any(
@@ -490,6 +501,16 @@ class OneDriveAccesses(FolderAccesses):
         """
         del account  # No drive takes it as a member.
         return False
+
+    def _lies_in_own_drive(self) -> bool:
+        """Tell whether the folder lies in the OneDrive of the account that asks.
+
+        A personal OneDrive does not document an owner's entry among the accesses, so the drives
+        are compared. Their identifiers are compared without case, which Graph does not promise.
+        """
+        reply = self._api.get(f"{GRAPH_API}me/drive", {"$select": "id,driveType"})
+        own = _quoted(_read(GraphDrive, reply).drive)
+        return self._address.casefold().startswith(f"{GRAPH_API}drives/{own}/".casefold())
 
     def _entry_of(self, access: FolderAccess) -> GraphPermission | None:
         """Find the entry that gives an access now; None once none does."""

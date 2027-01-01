@@ -73,7 +73,8 @@ describe('the files that do not count', () => {
     const listed = Array.from({ length: records }, () => aRefusedAct(1, reason));
     const [file] = refusedFiles(listed);
 
-    const text = file && refusedFileWords(file, { now: NOW, nameOf: () => undefined });
+    const text =
+      file && refusedFileWords(file, { now: NOW, nameOf: () => undefined, onDrive: false });
 
     expect(text).toEqual({ title, detail });
   });

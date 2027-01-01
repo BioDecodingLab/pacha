@@ -17,6 +17,7 @@ does not open.
 """
 
 import errno
+import logging
 import os
 import re
 import stat
@@ -32,9 +33,14 @@ from pacha.synchronisation.ports import (
 )
 from pacha.synchronisation.records import Audience
 
+_LOG: Final = logging.getLogger(__name__)
+
 EVERYONE_ELSE: Final = FolderAccessId("everyone-else")
 """The name of the permission for everyone beyond the folder's owner and group."""
 
+_OPEN_TO_EVERYONE_ELSE: Final = FolderAccess(
+    access=EVERYONE_ELSE, audience=Audience.ANYONE, account=None
+)
 _EVERYONE_ELSE_BITS: Final = stat.S_IROTH | stat.S_IWOTH | stat.S_IXOTH
 _DRIVE_LETTER: Final = re.compile(r"^[A-Za-z]:")
 _WINDOWS: Final = "nt"
@@ -55,6 +61,22 @@ def system_path(path: str) -> Path:
         The folder's path on this computer.
     """
     return Path(path) if _DRIVE_LETTER.match(path) else Path(f"/{path}")
+
+
+def is_missing(path: str) -> bool:
+    """Tell whether nothing stands at a path of a network drive yet.
+
+    Args:
+        path: The path in the store.
+
+    Returns:
+        True when nothing stands there; False also when the drive does not let this computer look,
+        since whoever makes the folder then meets the drive's own refusal.
+    """
+    try:
+        return not system_path(path).exists()
+    except OSError:
+        return False
 
 
 def check_reading(path: str) -> None:
@@ -152,7 +174,7 @@ class DrivePermissions:
         mode = self._mode(path)
         if not mode & _EVERYONE_ELSE_BITS:
             return []
-        return [FolderAccess(access=EVERYONE_ELSE, audience=Audience.ANYONE, account=None)]
+        return [_OPEN_TO_EVERYONE_ELSE]
 
     def remove(self, path: str, access: FolderAccess) -> bool:
         """Clear the permission for everyone else, which is the one access PACHA removes here.
@@ -162,8 +184,9 @@ class DrivePermissions:
             access: The access, as ``accesses_of`` reported it.
 
         Returns:
-            True when the permission is cleared; False for any other access, or when the file
-            system does not let this computer change the folder's mode.
+            True when the permission is gone; False for any other access, or when the file system
+            does not let this computer change the folder's mode. A mounted drive may accept the
+            change and keep the old mode, so the method reads the mode again before it answers.
 
         Raises:
             CloudStoreError: On Windows, or when the folder cannot be read.
@@ -179,7 +202,28 @@ class DrivePermissions:
             return False
         except OSError as error:
             raise CloudStoreUnreachableError(str(error)) from error
-        return True
+        return not self._mode(path) & _EVERYONE_ELSE_BITS
+
+    def close_new_folder(self, path: str) -> None:
+        """Close a folder that PACHA just made to the drive's other users, if the drive allows it.
+
+        The system gives a new folder its default permissions, which let every user of the drive
+        read it. The access check would then find its own organisation's folder open at the first
+        exchange and alert the coordinator to an access that nobody gave (UC-10 E10, D-812).
+
+        A drive that refuses stops no founding. The folder exists and holds no record yet, and the
+        access check reads its permissions at every exchange and tells the coordinator.
+
+        Args:
+            path: The folder's path in the store.
+        """
+        try:
+            closed = self.remove(path, _OPEN_TO_EVERYONE_ELSE)
+        except CloudStoreError as error:
+            _LOG.warning("PACHA could not close the new folder %r: %s", path, error)
+            return
+        if not closed:
+            _LOG.warning("the drive keeps the new folder %r open to its other users", path)
 
     def _mode(self, path: str) -> int:
         if self._system == _WINDOWS:
