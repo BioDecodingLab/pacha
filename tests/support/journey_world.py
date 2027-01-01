@@ -8,14 +8,15 @@ standard input, and the program answers each with one line of JSON once the step
 journey goes through no screen of the people, the register or the partition, so the program takes
 those steps, draws the boxes and answers for the two annotators who have no window.
 ``tests/support/main_journey.py`` holds the steps that the integration test of the five computers
-also takes, so both suites walk one path (D-1047, D-1119).
+also takes, so both suites walk one path (D-1047, D-1119). ``run_journey`` serves this program and
+``core_journey_world`` alike.
 """
 
 import json
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Final
+from typing import Final, Protocol
 
 from pacha.shared_kernel import dtos, enumerations
 from pacha.shared_kernel.identifiers import SequenceId
@@ -103,6 +104,18 @@ class _Journey:
             },
             "card": str(self._card),
             "export": str(self._export),
+        }
+
+    def steps(self) -> Mapping[str, Callable[[], None]]:
+        """Give each step of the main journey that the window does not take, by its name."""
+        return {
+            "cut-annotation-batch": self.cut_annotation_batch,
+            "place-boxes": self.place_boxes,
+            "send-the-annotator-records": self.send_the_annotator_records,
+            "answer-for-the-others": self.answer_for_the_others,
+            "send-the-expert-records": self.send_the_expert_records,
+            "cut-review-batch": self.cut_review_batch,
+            "check-export": self.check_export,
         }
 
     def cut_annotation_batch(self) -> None:
@@ -219,37 +232,60 @@ def _answer(line: Mapping[str, object]) -> None:
     sys.stdout.flush()
 
 
-def main(arguments: Sequence[str]) -> int:
+class WindowJourney(Protocol):
+    """The computers of a journey of the window, as ``run_journey`` serves them."""
+
+    def description(self) -> Mapping[str, object]:
+        """Give the computers and folders that the window needs."""
+
+    def steps(self) -> Mapping[str, Callable[[], None]]:
+        """Give each step that the window does not take, by its name."""
+
+
+def run_journey(
+    arguments: Sequence[str],
+    module: str,
+    journey_of: Callable[[Computers, Path], WindowJourney],
+) -> int:
     """Run the computers of one journey until the standard input closes.
+
+    The first line of JSON that the program prints describes the computers. Each line of the
+    input then names a step, which the program takes and answers with one more line.
 
     Args:
         arguments: The program's name and the journey's folder.
+        module: The module that a person runs, which the usage message names.
+        journey_of: Makes the journey from its computers, none of them started yet, and folder.
 
     Returns:
         0 once every core stopped, or 2 when the call names no folder.
     """
     if len(arguments) != _ARGUMENTS:
-        sys.stderr.write("usage: python -m tests.support.journey_world <folder>\n")
+        sys.stderr.write(f"usage: python -m {module} <folder>\n")
         return _USAGE_ERROR
     folder = Path(arguments[1])
     folder.mkdir(parents=True, exist_ok=True)
     with playing(folder, listings=NOTARY_LISTINGS) as computers:
-        journey = _Journey(computers, folder)
-        steps: Mapping[str, Callable[[], None]] = {
-            "cut-annotation-batch": journey.cut_annotation_batch,
-            "place-boxes": journey.place_boxes,
-            "send-the-annotator-records": journey.send_the_annotator_records,
-            "answer-for-the-others": journey.answer_for_the_others,
-            "send-the-expert-records": journey.send_the_expert_records,
-            "cut-review-batch": journey.cut_review_batch,
-            "check-export": journey.check_export,
-        }
+        journey = journey_of(computers, folder)
+        steps = journey.steps()
         _answer(journey.description())
         for line in sys.stdin:
             step = line.strip()
             steps[step]()
             _answer({"done": step})
     return 0
+
+
+def main(arguments: Sequence[str]) -> int:
+    """Run the computers of the main journey, as ``run_journey`` does.
+
+    Args:
+        arguments: The program's name and the journey's folder.
+
+    Returns:
+        The program's exit status.
+    """
+    return run_journey(arguments, "tests.support.journey_world", _Journey)
 
 
 if __name__ == "__main__":

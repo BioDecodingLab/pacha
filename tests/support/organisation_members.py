@@ -6,7 +6,7 @@ goes through the local API, and every record travels through the shared folder w
 stamps, so no helper writes a record itself (UC-44, UC-36, UC-10, D-1047).
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Protocol
@@ -29,16 +29,17 @@ act that needs the cloud store goes up in a file of its own (UC-01 E6).
 """
 
 
-def organisation_folder(folder: Path) -> Path:
+def organisation_folder(folder: Path, organisation: str = ORGANISATION_NAME) -> Path:
     """Give the organisation's folder on the drive, which holds its shared folder and the others.
 
     Args:
         folder: The test's own folder, which ``playing`` took.
+        organisation: The name under which the organisation was founded.
 
     Returns:
         The folder.
     """
-    return folder / "drive" / PLACE_NAME / folder_name_of(ORGANISATION_NAME)
+    return folder / "drive" / PLACE_NAME / folder_name_of(organisation)
 
 
 class Caller(Protocol):
@@ -136,7 +137,12 @@ def found_organisation(computers: Computers) -> Member:
 
 
 def sign_up_members(
-    computers: Computers, founder: Member, folder: Path, roles: Mapping[str, enumerations.Role]
+    computers: Computers,
+    founder: Member,
+    folder: Path,
+    roles: Mapping[str, enumerations.Role],
+    *,
+    organisation: str = ORGANISATION_NAME,
 ) -> dict[str, Member]:
     """Sign up each member on a computer of their own and give each a role (UC-44, UC-36).
 
@@ -145,12 +151,14 @@ def sign_up_members(
         founder: The coordinator who countersigns each key and grants each role.
         folder: The test's own folder, which ``playing`` took.
         roles: The role of each member, by the name of the member's computer.
+        organisation: The name under which the organisation was founded.
 
     Returns:
         Each member by that name, whose computer holds the role already.
     """
+    shared = organisation_folder(folder, organisation)
     members = {
-        name: _sign_up(computers.start(name), f"{name.title()} Invented", folder) for name in roles
+        name: _sign_up(computers.start(name), f"{name.title()} Invented", shared) for name in roles
     }
     founder.synchronise()
     office = founder.call("get_signed_in_person")
@@ -165,25 +173,7 @@ def sign_up_members(
         )
     founder.synchronise()
     for name, member in members.items():
-        founder.call(
-            "update_person",
-            coordinator=founder.person,
-            person=member.person,
-            changes=dtos.PersonChanges(
-                roles_to_grant=(
-                    dtos.RoleGrantData(
-                        role=roles[name],
-                        ends_on=None,
-                        specialty=frozenset(),
-                        escalation_days=None,
-                        review_batch_days=None,
-                    ),
-                ),
-                roles_to_remove=frozenset(),
-                specialty=None,
-                status=None,
-            ),
-        )
+        grant_roles(founder, member.person, (roles[name],))
     founder.synchronise()
     for name, member in members.items():
         member.synchronise()
@@ -193,11 +183,39 @@ def sign_up_members(
     return members
 
 
-def _sign_up(computer: Computer, full_name: str, folder: Path) -> Member:
-    """Sign a person up with the folder of the organisation on the drive (UC-44 V4)."""
-    found = computer.call(
-        "get_organisation_in_folder", drive_folder=organisation_folder(folder).as_posix()
+def grant_roles(founder: Caller, person: PersonId, roles: Sequence[enumerations.Role]) -> None:
+    """Give a person roles that end on no date (UC-36).
+
+    Args:
+        founder: The coordinator who grants them, on a computer that already knows the person.
+        person: The person who receives the roles.
+        roles: The roles.
+    """
+    founder.call(
+        "update_person",
+        coordinator=founder.person,
+        person=person,
+        changes=dtos.PersonChanges(
+            roles_to_grant=tuple(
+                dtos.RoleGrantData(
+                    role=role,
+                    ends_on=None,
+                    specialty=frozenset(),
+                    escalation_days=None,
+                    review_batch_days=None,
+                )
+                for role in roles
+            ),
+            roles_to_remove=frozenset(),
+            specialty=None,
+            status=None,
+        ),
     )
+
+
+def _sign_up(computer: Computer, full_name: str, shared: Path) -> Member:
+    """Sign a person up with the folder of the organisation on the drive (UC-44 V4)."""
+    found = computer.call("get_organisation_in_folder", drive_folder=shared.as_posix())
     assert isinstance(found, dtos.OrganisationFound)
     computer.call(
         "sign_up",

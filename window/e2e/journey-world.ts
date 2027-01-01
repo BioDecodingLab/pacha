@@ -1,5 +1,6 @@
 /**
- * The computers of the main journey, which `tests/support/journey_world.py` runs (D-1071).
+ * The computers of a journey that a Python program runs, such as the main journey's
+ * `tests/support/journey_world.py` (D-1071).
  *
  * The program answers with one line of JSON: first the computers that the window works on, then
  * one line for each step that the journey writes on its standard input.
@@ -22,7 +23,10 @@ export interface JourneyComputer {
   readonly key: string;
 }
 
-/** A step that no screen takes yet, or that belongs to a person who has no window. */
+/** A computer of the main journey that the window works on. */
+type MainComputer = 'office' | 'annotator' | 'expert';
+
+/** A step of the main journey that the window does not take. */
 export type Step =
   | 'cut-annotation-batch'
   | 'place-boxes'
@@ -32,14 +36,14 @@ export type Step =
   | 'cut-review-batch'
   | 'check-export';
 
-export interface JourneyWorld {
-  readonly computers: Readonly<Record<'office' | 'annotator' | 'expert', JourneyComputer>>;
+export interface JourneyWorld<Computer extends string = MainComputer, Taken extends string = Step> {
+  readonly computers: Readonly<Record<Computer, JourneyComputer>>;
   /** The folder of the camera's card, which the coordinator types on the import screen. */
   readonly card: string;
   /** The folder that receives the exported package, which the coordinator types. */
   readonly export: string;
   /** Takes one step and resolves once it is done. */
-  run(step: Step): Promise<void>;
+  run(step: Taken): Promise<void>;
   /** Closes the program's input, which stops every core, and waits for its end. */
   stop(): Promise<void>;
 }
@@ -47,15 +51,20 @@ export interface JourneyWorld {
 /**
  * Starts the computers of one journey in a folder of its own.
  *
+ * @typeParam Computer - The names of the computers that the window works on.
+ * @typeParam Taken - The names of the steps that the program takes.
  * @param folder - The journey's own folder.
+ * @param program - The Python module that runs the computers; by default the main journey's.
  * @returns The computers, ready to answer the window.
  */
-export async function startWorld(folder: string): Promise<JourneyWorld> {
-  const child = spawn(
-    'uv',
-    ['run', '--no-sync', 'python', '-m', 'tests.support.journey_world', folder],
-    { cwd: REPOSITORY, stdio: ['pipe', 'pipe', 'inherit'] },
-  );
+export async function startWorld<
+  Computer extends string = MainComputer,
+  Taken extends string = Step,
+>(folder: string, program = 'tests.support.journey_world'): Promise<JourneyWorld<Computer, Taken>> {
+  const child = spawn('uv', ['run', '--no-sync', 'python', '-m', program, folder], {
+    cwd: REPOSITORY,
+    stdio: ['pipe', 'pipe', 'inherit'],
+  });
   const exited = new Promise<number | null>((resolve) => {
     child.once('exit', resolve);
   });
@@ -92,7 +101,10 @@ export async function startWorld(folder: string): Promise<JourneyWorld> {
     await stop();
     throw error;
   }
-  const described = JSON.parse(first) as Pick<JourneyWorld, 'computers' | 'card' | 'export'>;
+  const described = JSON.parse(first) as Pick<
+    JourneyWorld<Computer, Taken>,
+    'computers' | 'card' | 'export'
+  >;
   return {
     ...described,
     run: async (step) => {

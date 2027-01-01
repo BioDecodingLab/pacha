@@ -17,7 +17,9 @@ import { fileURLToPath } from 'node:url';
 
 import { _electron as electron, expect, type Locator, type Page, test } from '@playwright/test';
 
+import { type Hands, keyboard, pointer } from './hands.ts';
 import { type JourneyComputer, type JourneyWorld, startWorld } from './journey-world.ts';
+import { fixVaryingTexts } from './pictures.ts';
 import { CORE_CAN_RUN, expectNoViolation, relayToCore } from './running-core.ts';
 
 // Five cores start and every act travels through rclone and two notaries, so on the loaded node
@@ -38,66 +40,6 @@ const WINDOW_NOW = new Date('2026-05-21T12:00:00Z');
 const PICTURE_STYLE = fileURLToPath(new URL('./main-journey.css', import.meta.url));
 
 test.skip(!CORE_CAN_RUN, 'The journey needs uv, rclone and openssl on the PATH.');
-
-/** How the person works the window: with the pointer, or with the keyboard alone. */
-interface Hands {
-  press(control: Locator): Promise<void>;
-  /** Chooses one radio button of a group. */
-  choose(control: Locator): Promise<void>;
-  fill(field: Locator, text: string): Promise<void>;
-}
-
-function pointer(): Hands {
-  return {
-    press: (control) => control.click(),
-    choose: (control) => control.check(),
-    fill: (field, text) => field.fill(text),
-  };
-}
-
-// Tab walks the page until the focus reaches the control, and the arrow keys walk a radio group, a
-// menu or a list of options, each of which is one tab stop. No step moves the focus by script, so
-// the walk proves that the keyboard reaches each control.
-async function reach(page: Page, control: Locator): Promise<void> {
-  await expect(control).toBeEnabled({ timeout: CORE_WORK_MS });
-  for (let presses = 0; presses < 150; presses += 1) {
-    const where = await control.evaluate((element) => {
-      const active = document.activeElement;
-      if (element === active) {
-        return 'on';
-      }
-      const group = element.closest('[role="radiogroup"], [role="menu"], [role="listbox"]');
-      const walked = element.matches('[role="radio"], [role^="menuitem"], [role="option"]');
-      return walked && active !== null && group?.contains(active) === true ? 'in group' : 'away';
-    });
-    if (where === 'on') {
-      return;
-    }
-    await page.keyboard.press(where === 'in group' ? 'ArrowDown' : 'Tab');
-  }
-  await expect(control).toBeFocused();
-}
-
-function keyboard(page: Page): Hands {
-  return {
-    press: async (control) => {
-      await reach(page, control);
-      await page.keyboard.press('Enter');
-    },
-    choose: async (control) => {
-      await reach(page, control);
-      if (!(await control.isChecked())) {
-        await page.keyboard.press('Space');
-      }
-      await expect(control).toBeChecked();
-    },
-    fill: async (field, text) => {
-      await reach(page, field);
-      await page.keyboard.press('Control+A');
-      await page.keyboard.type(text);
-    },
-  };
-}
 
 interface Session {
   readonly page: Page;
@@ -154,38 +96,6 @@ async function openWindow(
     await application.close();
     throw error;
   }
-}
-
-// Three texts of the screens differ from run to run: a batch's code holds the day of the run and
-// four random characters, the free space is that of the computer, and the export's folder has a
-// random name. Before a picture, a fixed text takes the place of each, also inside a sentence
-// that wraps, so that every run draws the same layout (D-1119).
-const STAND_INS: readonly (readonly [RegExp, string])[] = [
-  [/(?<=\b[A-Z]{3}\d{2}-)\d{4}-[0-9a-f]{4}\b/gu, '0101-0000'],
-  [/\d+(,\d+)?\s[KMGT]B(?= libres)/gu, '100 GB'],
-  [/(?<=pacha-journey-)\w+/gu, '000000'],
-];
-
-// A fourth text can differ: the pill of the background work keeps what its one read of the list
-// found, and the core's own exchange may run at that moment (D-583). Before a picture, the pill
-// therefore takes the text of its idle state, which every baseline shows (D-1119).
-const IDLE_WORK = 'Nada en segundo plano';
-
-async function fixVaryingTexts(page: Page): Promise<void> {
-  const rules = STAND_INS.map(([found, text]) => [found.source, found.flags, text] as const);
-  await page.locator('.work-pill__text').evaluateAll((pills, idle) => {
-    for (const pill of pills) {
-      pill.textContent = idle;
-    }
-  }, IDLE_WORK);
-  await page.evaluate((standIns) => {
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-      for (const [source, flags, text] of standIns) {
-        node.nodeValue = (node.nodeValue ?? '').replace(new RegExp(source, flags), text);
-      }
-    }
-  }, rules);
 }
 
 // Every screen passes axe in both runs. Only the pointer run compares its picture, since the
@@ -292,7 +202,7 @@ async function annotateTheBatch(annotator: Session): Promise<void> {
   ).toBeVisible({ timeout: CORE_WORK_MS });
   await expectScreen(annotator, 'taken-batch');
   await hands.press(start);
-  // The first sequence of a new annotator opens with the guide of the first time (UC-02 V8).
+  // The first sequence of a new annotator opens with the guide of the first time (UC-02 V18).
   const skip = page.getByRole('button', { name: 'Saltar la guía' });
   await expect(skip).toBeVisible({ timeout: CORE_WORK_MS });
   await expectScreen(annotator, 'first-time-guide');
