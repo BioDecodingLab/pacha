@@ -1,9 +1,10 @@
 /**
  * The journeys of the screen «Tarjetas y medios» (UC-14): Playwright opens the screen's stories
- * in the built Storybook, checks every state with axe, walks the main flow, V1, V6, V13, V15,
- * E16 and the choice of the folder's station with the keyboard alone, and compares twenty-four
- * states with their baselines at 1440, 1024 and 640 px wide (D-403, D-1106, D-1117, D-1119). Each
- * baseline holds the screen's whole content, from the page's header to its last button.
+ * in the built Storybook, checks every state with axe, walks the main flow, V1, V2, V6, V7,
+ * V11, V13, V15, E2, E5, E8, E9, E14, E16, E18 and the choice of the folder's station with the
+ * keyboard alone, and compares thirty states with their baselines at 1440, 1024 and 640 px wide
+ * (D-403, D-1106, D-1117, D-1119). Each baseline holds the screen's whole content, from the
+ * page's header to its last button.
  *
  * The stories put the screen in its application frame with a fake core, so each state is the
  * one the window shows for the invented card of `fixtures.ts`.
@@ -24,6 +25,13 @@ const STATES = [
   ['station-saving', 'Origen y destino'],
   ['station-save-failed', 'Origen y destino'],
   ['review', 'Lo que PACHA leyó antes de copiar'],
+  ['already-imported', 'La tarjeta ya estaba importada'],
+  ['revision-imported', 'Tarjeta de una revisión'],
+  ['visits-proposed', 'Despliegue propuesto desde Epicollect'],
+  ['no-room-for-the-card', 'Espacio en esta computadora'],
+  ['interval-refused', 'Lo que PACHA leyó antes de copiar'],
+  ['storage-refused', 'El almacenamiento rechaza el acceso'],
+  ['card-unreadable', 'Lo que PACHA leyó'],
   ['another-visit', 'Visita de la tarjeta'],
   ['time-lapse', 'Fotos de intervalo fijo'],
   ['outside-the-period', '2 archivos fuera del periodo, con hora comprobada'],
@@ -47,7 +55,6 @@ const STATES = [
   ['deployment-deleted', 'Qué hacer con el despliegue'],
   ['dates-changed', 'Qué hacer con el despliegue'],
   ['arrival-photo', '¿Esta foto muestra al equipo llegando?'],
-  ['interval-refused', 'Secuencias según el intervalo'],
   ['interval-unread', 'Secuencias según el intervalo'],
   ['nothing-to-copy', 'Confirmar la importación'],
 ] as const;
@@ -76,7 +83,8 @@ const LAST_TEXTS: Readonly<Partial<Record<string, string>>> = {
   'without-time':
     'PACHA los deja en la tarjeta, no registra ninguno y sigue con los demás. Salen en el resultado de la importación.',
   'other-deployment': 'Se quedan en su despliegue y PACHA no las registra otra vez.',
-  'interval-refused': 'El intervalo debe ser de más de 0 segundos.',
+  'visits-proposed': 'Revisión · 28 mar 2025 · CAM 7',
+  'interval-refused': 'Escribe otro valor, como 30.',
   'interval-unread':
     'PACHA todavía no ha leído la tarjeta con este intervalo. Presiona Enter en el campo para leerla.',
   'nothing-to-copy':
@@ -334,6 +342,131 @@ test('the keyboard alone imports a card that another computer recorded in part',
   expect(results.violations).toEqual([]);
 });
 
+// Takes the focus back to the top of the page, where a keyboard user starts.
+async function focusTop(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    document.body.tabIndex = -1;
+    document.body.focus();
+    document.body.removeAttribute('tabindex');
+  });
+}
+
+// Presses one button with the keyboard alone, from where the focus stands.
+async function press(page: Page, name: string): Promise<void> {
+  await tabTo(page, page.getByRole('button', { name, exact: true }));
+  await page.keyboard.press('Enter');
+}
+
+// The states that stop the import offer one act, which the keyboard reaches and which leads back
+// to step 1 (UC-14 V2, E8, E14, E18).
+for (const [story, heading, button] of [
+  ['already-imported', 'La tarjeta ya estaba importada', 'Entendido'],
+  ['no-room-for-the-card', 'Espacio en esta computadora', 'Entendido'],
+  ['storage-refused', 'El almacenamiento rechaza el acceso', 'Volver al paso 1'],
+  ['card-unreadable', 'Lo que PACHA leyó', 'Entendido'],
+] as const) {
+  test(`the keyboard alone leaves the state «${story}» for step 1`, async ({
+    page,
+    origin,
+    storyIds,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openState(page, origin, storyIds, story, heading);
+    await focusTop(page);
+
+    await press(page, button);
+
+    await expect(page.getByRole('heading', { name: 'Elegir la tarjeta' })).toBeVisible();
+  });
+}
+
+test('the keyboard alone trims the proposed deployment and confirms it', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openState(
+    page,
+    origin,
+    storyIds,
+    'visits-proposed',
+    'Despliegue propuesto desde Epicollect',
+  );
+  await focusTop(page);
+
+  await press(page, 'Quitar Revisión · 7 may 2025 · CAM 7');
+  // The focus stays in the list, on the button that took the place of the pressed one.
+  await expect(
+    page.getByRole('button', { name: 'Quitar Recogida · 2 jul 2025 · CAM 7' }),
+  ).toBeFocused();
+  await press(page, 'Confirmar el despliegue');
+
+  await expect(
+    page.getByRole('heading', { name: 'Lo que PACHA leyó antes de copiar' }),
+  ).toBeVisible();
+});
+
+test('the keyboard alone places the files outside the period in another deployment', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openState(
+    page,
+    origin,
+    storyIds,
+    'outside-the-period',
+    '2 archivos fuera del periodo, con hora comprobada',
+  );
+  await focusTop(page);
+
+  await press(page, 'Otro despliegue');
+  await tabTo(page, page.getByRole('combobox', { name: 'Despliegue' }));
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('option').first()).toBeFocused();
+  await page.keyboard.press('Enter');
+
+  await expect(page.getByText('Se importan en el despliegue elegido.')).toBeVisible();
+});
+
+test('the keyboard alone types an interval of 0 seconds and reads why it is refused', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openState(page, origin, storyIds, 'interval-refused', 'Lo que PACHA leyó antes de copiar');
+  await focusTop(page);
+
+  await tabTo(page, page.getByRole('textbox', { name: 'Intervalo de agrupación (segundos)' }));
+  await page.keyboard.press('Control+A');
+  await page.keyboard.type('0');
+  await page.keyboard.press('Enter');
+
+  await expect(page.getByText('El intervalo debe ser mayor que 0 segundos.')).toBeVisible();
+});
+
+test('the keyboard alone imports a card that a revision took out', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openState(page, origin, storyIds, 'revision-imported', 'Tarjeta de una revisión');
+  await focusTop(page);
+
+  await press(page, 'Importar otra tarjeta');
+  await tabTo(page, page.getByRole('textbox', { name: 'Carpeta de la tarjeta' }));
+  await page.keyboard.type('E:\\DCIM\\ST03_R4');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { level: 1, name: 'Tarjetas y medios' })).toBeFocused();
+  await press(page, 'Importar y verificar');
+
+  await expect(page.getByRole('heading', { name: 'Tarjeta de una revisión' })).toBeVisible();
+});
+
 // From the station choice the keyboard goes back to step 1, gives the folder again, picks the
 // folder's station from the list and reads the card there (UC-14 main.1).
 test('the keyboard alone maps a folder to its station and reads the card', async ({
@@ -417,6 +550,13 @@ for (const [story, heading] of [
   ['station-none', 'Origen y destino'],
   ['station-save-failed', 'Origen y destino'],
   ['review', 'Lo que PACHA leyó antes de copiar'],
+  ['already-imported', 'La tarjeta ya estaba importada'],
+  ['revision-imported', 'Tarjeta de una revisión'],
+  ['visits-proposed', 'Despliegue propuesto desde Epicollect'],
+  ['no-room-for-the-card', 'Espacio en esta computadora'],
+  ['interval-refused', 'Lo que PACHA leyó antes de copiar'],
+  ['storage-refused', 'El almacenamiento rechaza el acceso'],
+  ['card-unreadable', 'Lo que PACHA leyó'],
   ['another-visit', 'Visita de la tarjeta'],
   ['imported', 'Tarjeta ST03_R4 importada'],
   ['without-time', 'Archivos sin hora legible'],
@@ -434,7 +574,6 @@ for (const [story, heading] of [
   ['imported-again', 'Secuencias que cambiaron'],
   ['models-running', 'Los modelos clasifican la tarjeta'],
   ['models-read', 'Sin resultado del modelo'],
-  ['interval-refused', 'Secuencias según el intervalo'],
   ['interval-unread', 'Secuencias según el intervalo'],
   ['nothing-to-copy', 'Confirmar la importación'],
 ] as const) {

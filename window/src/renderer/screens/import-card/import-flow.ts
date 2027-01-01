@@ -40,6 +40,8 @@ export interface ImportChoices {
   readonly visit: Schemas['CardVisit'] | undefined;
   /** Whether she placed the files outside the period in this deployment (UC-14 E2.2). */
   readonly outsideHere: boolean;
+  /** The other deployment where she placed the files outside the period, if she did (E2.2). */
+  readonly outsideDeployment: string | undefined;
   /** The real time of each control photo, or null where she says none is known (UC-14 E4.2). */
   readonly controlPhotoTimes: ReadonlyMap<string, string | null>;
   /** Whether the card was read again with the control photos' times (UC-14 E4.4). */
@@ -231,6 +233,7 @@ export function firstChoices(folder: string, timeLapse: boolean): ImportChoices 
     intervalSeconds: DEFAULT_INTERVAL_SECONDS,
     visit: undefined,
     outsideHere: false,
+    outsideDeployment: undefined,
     controlPhotoTimes: new Map(),
     clockCorrected: false,
     withoutTime: undefined,
@@ -319,6 +322,7 @@ export function forAnotherDeployment(
     ...choices,
     visit,
     outsideHere: false,
+    outsideDeployment: undefined,
     otherCameraDeployment: undefined,
     otherDeploymentLeftOut: false,
   };
@@ -475,7 +479,8 @@ export function blockers(
   if (clock !== undefined && clock.jumps.length > 0 && !choices.clockCorrected) {
     found.push(Blocker.Clock);
   }
-  if (preview.files_outside_period > 0 && !choices.outsideHere) {
+  const placedOutside = choices.outsideHere || choices.outsideDeployment !== undefined;
+  if (preview.files_outside_period > 0 && !placedOutside) {
     found.push(Blocker.Outside);
   }
   // import_card reads her answers as preconditions: each file set apart is placed or left out,
@@ -520,8 +525,8 @@ function controlPhotoTimes(choices: ImportChoices): Schemas['ControlPhotoTime'][
  * @param otherCamera - The files of another camera.
  * @param deployment - The deployment of the visit that takes the card.
  * @returns One placement per file outside the period once she said they belong to the card's
- *   deployment (UC-14 E2.2), and one per file of another camera once she chose its deployment
- *   (UC-14 E7.2).
+ *   deployment or to another one (UC-14 E2.2), and one per file of another camera once she chose
+ *   its deployment (UC-14 E7.2).
  */
 function placements(
   choices: ImportChoices,
@@ -529,7 +534,9 @@ function placements(
   otherCamera: readonly Schemas['FileView'][],
   deployment: string,
 ): Schemas['FilePlacement'][] {
-  const here = choices.outsideHere ? outside.map(({ file }) => ({ deployment, file })) : [];
+  const target = choices.outsideHere ? deployment : choices.outsideDeployment;
+  const here =
+    target === undefined ? [] : outside.map(({ file }) => ({ deployment: target, file }));
   const elsewhere = choices.otherCameraDeployment;
   return elsewhere === undefined
     ? here
@@ -605,14 +612,25 @@ export function confirmationOf(
 }
 
 /**
+ * Reads the number that the coordinator typed, with a comma or a point for decimals.
+ *
+ * @param text - The field's text.
+ * @returns The number, zero or negative included, or undefined for a text that is no number.
+ */
+export function typedNumber(text: string): number | undefined {
+  const value = Number(text.trim().replace(',', '.'));
+  return text.trim() !== '' && Number.isFinite(value) ? value : undefined;
+}
+
+/**
  * Reads the interval that the coordinator typed.
  *
  * @param text - The field's text, in seconds, with a comma or a point for decimals.
  * @returns The interval, or undefined when it is no number of more than 0 (UC-14 E9).
  */
 export function typedSeconds(text: string): number | undefined {
-  const value = Number(text.trim().replace(',', '.'));
-  return text.trim() !== '' && Number.isFinite(value) && value > 0 ? value : undefined;
+  const value = typedNumber(text);
+  return value !== undefined && value > 0 ? value : undefined;
 }
 
 /** Why the interval's field holds the import back (UC-14 E9). */
@@ -780,9 +798,23 @@ export function recordedElsewhere(
  * @returns Whether the refusal names DeploymentChangedMeanwhile (UC-14 E17).
  */
 export function deploymentChanged<P extends OperationPath>(result: OperationResult<P>): boolean {
+  return refusedWith(result, 'DeploymentChangedMeanwhile');
+}
+
+/**
+ * Says whether the core refused a call with one exception of its contract.
+ *
+ * @param result - How the call ended.
+ * @param exception - The exception's name, such as NoRoomForCard.
+ * @returns Whether the refusal names it.
+ */
+export function refusedWith<P extends OperationPath>(
+  result: OperationResult<P>,
+  exception: string,
+): boolean {
   if (result.outcome !== CallOutcome.Refused) {
     return false;
   }
   const { body } = result.refusal as { body: unknown };
-  return (body as { exception?: unknown } | undefined)?.exception === 'DeploymentChangedMeanwhile';
+  return (body as { exception?: unknown } | undefined)?.exception === exception;
 }

@@ -5286,8 +5286,9 @@ class MediaService:
             The visit that took the card out, then the other candidates.
 
         Raises:
-            LookupError: When no visit took a card out after the card's first photo, so the
-                visits are not in PACHA yet (UC-14 V11 adds them).
+            LookupError: When the card folder holds no file.
+            UnknownIdentifierError: When no visit took a card out after the card's first photo,
+                so the visits are not in PACHA yet (UC-14 V11 adds them).
         """
         # The card's first photo places the card, because its time is right (D-664, D-683). The
         # names of MI16 give that photo even in a wrapped folder, where the counter starts at the
@@ -5312,7 +5313,9 @@ class MediaService:
         )
         if not candidates:
             message = f"no visit took {request.card_folder} out after its first photo"
-            raise LookupError(message)
+            # The local API answers this one with 404, so the import screen tells it apart from a
+            # fault and offers the station's entries (UC-14 V11.1).
+            raise UnknownIdentifierError(message)
         return candidates
 
     def _arrival_photos(

@@ -196,8 +196,11 @@ describe('ImportCardScreen, step 1 and step 2 (UC-14 main.1 and main.2)', () => 
     );
   });
 
-  it('refuses an interval of 0 seconds without reading the card again (E9)', async () => {
-    const api = mainFlowApi();
+  it('words what the core says of an interval of 0 seconds and reads no card again (E9)', async () => {
+    const api = mainFlowApi().answer(
+      '/media/get_grouping_interval_check',
+      done({ valid: false, minimum_exclusive: 'PT0S' }),
+    );
     const user = show(api);
     await readTheCard(user);
     const field = screen.getByRole('textbox', { name: 'Intervalo de agrupación (segundos)' });
@@ -205,7 +208,11 @@ describe('ImportCardScreen, step 1 and step 2 (UC-14 main.1 and main.2)', () => 
     await user.clear(field);
     await user.type(field, '0{Enter}');
 
-    expect(screen.getByText('El intervalo debe ser de más de 0 segundos.')).toBeVisible();
+    expect(await screen.findByText('El intervalo debe ser mayor que 0 segundos.')).toBeVisible();
+    expect(screen.getByText('Escribe otro valor, como 30.')).toBeVisible();
+    expect(inputsOf(api, '/media/get_grouping_interval_check')).toEqual([
+      { coordinator: COORDINATOR, grouping_interval: 'PT0S' },
+    ]);
     expect(inputsOf(api, '/media/get_card_import_preview')).toHaveLength(1);
   });
 

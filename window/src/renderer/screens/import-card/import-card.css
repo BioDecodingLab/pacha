@@ -172,6 +172,12 @@
   color: var(--color-neutros-tinta);
 }
 
+/* The free space of E8 takes the frame's red. The banner above it says the same in words, so the
+   colour never carries the meaning alone (D-1106). */
+.import-figure__value--alert {
+  color: var(--color-estados-error-tinta);
+}
+
 .import-figure__note {
   margin: 0;
   font: var(--text-etiqueta-12-regular);
@@ -684,6 +690,71 @@
   margin: 4px 0 0;
   font: var(--text-etiqueta-13-regular);
   color: var(--color-neutros-tinta);
+}
+
+/* The entries that PACHA proposes from the field register (frame 887:116045). */
+.import-entries {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Frame 887:116045 writes each entry in 14 px semibold, in a box of the second surface. */
+.import-entry {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 14px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: 14px;
+  background: var(--color-neutros-superficie-2);
+  font: var(--text-cuerpo-14-seminegrita);
+  color: var(--color-neutros-tinta);
+}
+
+.import-entry__end {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+/* The messages under the proposed entries, which a screen reader hears as they change. */
+.import-card__note > p {
+  margin: 0;
+}
+
+/* Frames 237:35090 and 237:35741 set the icon of V2 and V7 in a tile of the information blue. */
+.import-card__title-icon--info {
+  padding: 8px;
+  border-radius: 10px;
+  background: var(--color-estados-informacion-suave-2);
+  color: var(--color-estados-informacion-tinta);
+}
+
+/* Frame 237:37043 writes each figure of E8 above its label, in a box of the second surface. */
+.import-space-figure {
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: flex-end;
+  gap: 4px;
+  padding: 16px 22px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: 14px;
+  background: var(--color-neutros-superficie-2);
+}
+
+.import-space-figure dt {
+  font: var(--text-etiqueta-13-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.import-space-figure .import-figure__value {
+  font-size: 2rem;
 }
 
 /* The sentences of the cards of a card given again, cancelled or read by the models alone, in the

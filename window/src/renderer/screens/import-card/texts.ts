@@ -6,6 +6,7 @@
  * numbers grouped by a no-break space as the frames write them («2 412»).
  */
 
+import type { components } from '../../../shared/api/schema.ts';
 import {
   countLabel,
   dayLabel,
@@ -16,7 +17,10 @@ import {
   shareLabel,
   sizeLabel,
 } from './format.ts';
+import type { EntrySetProblem } from './before-copy.ts';
 import { Recorder } from './import-flow.ts';
+
+type Schemas = components['schemas'];
 
 /** The texts of the page's header and of the three steps. */
 export const PAGE = {
@@ -92,12 +96,21 @@ const ACTION_NAMES: Readonly<Record<string, string>> = {
 };
 
 /** The visit actions, as a tile names them (Figma 791:106029). */
-const ACTION_TITLES: Readonly<Record<string, string>> = {
+export const ACTION_TITLES: Readonly<Record<string, string>> = {
   placement: 'Instalación',
   revision: 'Revisión',
   retrieval: 'Recogida',
   swap: 'Cambio de cámara',
   relocation: 'Reubicación',
+};
+
+/** What step 2 says of the deployment when a visit other than its retrieval took the card (D-679). */
+const VISIT_STATE: Readonly<Record<Schemas['DeploymentState'], string>> = {
+  Active: 'sigue Activo al importar la tarjeta, y la próxima tarjeta se suma a él.',
+  // The state alone does not say why it ended: a lost or stolen camera leaves no retrieval.
+  Ended: 'sigue Terminado; pasa a Ingestado solo con la tarjeta de una recogida.',
+  Ingested: 'ya está Ingestado y sigue así.',
+  Archived: 'sigue Archivado.',
 };
 
 /** The texts of the card «Visita de la tarjeta». */
@@ -106,8 +119,8 @@ export const VISIT = {
   found: (moment: string, action: string): string =>
     `La tarjeta salió en la visita del ${dayLabel(moment)}: ${ACTION_NAMES[action] ?? action}.`,
   ingested: (station: string): string => `${station} queda Ingestado al importar la tarjeta.`,
-  active: (station: string): string =>
-    `${station} sigue Activo al importar la tarjeta, y la próxima tarjeta se suma a él.`,
+  stays: (station: string, state: Schemas['DeploymentState']): string =>
+    `${station} ${VISIT_STATE[state]}`,
   how: (station: string, first: string): string =>
     `PACHA encontró la visita así: en la estación de su carpeta (${station}), la primera visita después de su primera foto que sacó una tarjeta (primera foto: ${momentLabel(first)}).`,
   others: 'Visitas que sacaron una tarjeta',
@@ -123,7 +136,10 @@ export const INTERVAL = {
   method:
     'La línea dice cuántas secuencias salen de esta tarjeta si PACHA une las fotos tomadas a menos de ese intervalo una de otra.',
   field: 'Intervalo de agrupación (segundos)',
-  invalid: 'El intervalo debe ser de más de 0 segundos.',
+  invalid: 'El intervalo debe ser mayor que 0 segundos.',
+  above: (limit: number): string =>
+    `El intervalo debe ser mayor que ${limit === 0 ? '0 segundos' : secondsLabel(limit)}.`,
+  another: 'Escribe otro valor, como 30.',
   unread:
     'PACHA todavía no ha leído la tarjeta con este intervalo. Presiona Enter en el campo para leerla.',
   reading: 'PACHA está leyendo la tarjeta.',
@@ -155,6 +171,11 @@ export const OUTSIDE = {
     `Del ${momentLabel(first)} al ${momentLabel(last)}.`,
   question: '¿A qué despliegue pertenecen?',
   here: 'Este despliegue (corregir sus fechas)',
+  other: 'Otro despliegue',
+  otherField: 'Despliegue',
+  otherPlaceholder: 'Elige el despliegue',
+  otherChosen: 'Se importan en el despliegue elegido.',
+  noOther: 'No hay otro despliegue en PACHA.',
   hereChosen:
     'Se importan en este despliegue. Corrige luego sus fechas en «Campañas y despliegues».',
   note: 'Una foto posterior con hora sin comprobar es una duda de reloj, no un archivo fuera del periodo.',
@@ -257,8 +278,12 @@ export const RESULT = {
   cardSubtitle: (card: string, media: number, sequences: number): string =>
     `${card} · ${countLabel(media)} medios · ${countLabel(sequences)} secuencias`,
   deployment: 'Despliegue',
-  ingested: 'Ingestado',
-  active: 'Activo',
+  states: {
+    Active: 'Activo',
+    Ended: 'Terminado',
+    Ingested: 'Ingestado',
+    Archived: 'Archivado',
+  } satisfies Record<Schemas['DeploymentState'], string>,
   retrieval: 'la visita de la tarjeta es una recogida',
   revision: 'la visita de la tarjeta es una revisión',
   night: 'Medios de noche',
@@ -629,6 +654,7 @@ export const PROBLEMS = {
   notBuilt: 'Esta parte de PACHA todavía no está lista en esta versión.',
   role: 'Solo una persona coordinadora puede importar tarjetas.',
   unknown: 'PACHA no encuentra la carpeta, la estación o la visita de esta tarjeta.',
+  alreadyRegistered: 'Una de las entradas ya está en PACHA. Revisa la propuesta.',
   input: 'PACHA no aceptó los datos de la importación. Revisa la carpeta y el intervalo.',
   fault: 'PACHA tuvo un fallo interno al leer la tarjeta. Vuelve a intentarlo.',
   noRoom: 'No hay espacio en esta computadora para la tarjeta: deben quedar 2 GB libres.',
@@ -637,4 +663,119 @@ export const PROBLEMS = {
   cancelFailed: 'PACHA no pudo cancelar la tarea. Vuelve a intentarlo.',
   restoreConflict:
     'PACHA no puede restaurar el despliegue: otro despliegue ocupa ahora sus fechas o su código. Resuelve el conflicto en la gestión de despliegues.',
+} as const;
+
+/** The texts of the states that stop the import before anything is copied (UC-14 V2, E8, E14, E18). */
+export const BEFORE = {
+  understood: 'Entendido',
+  backToStart: 'Volver al paso 1',
+  alreadyTitle: 'La tarjeta ya estaba importada',
+  already: (count: number): string =>
+    `Todo está registrado: ${filesLabel(count)}. No hay nada que importar.`,
+  noSpaceTitle: (card: string): string => `No hay espacio para ${card}`,
+  failed: 'La importación falló.',
+  noSpace: (card: string, size: string, free: string, minimum: string): string =>
+    `${card} pesa ${size} y tu computadora tiene ${free} libres. PACHA no copia si quedarían menos de ${minimum} libres. La importación falló.`,
+  space: 'Espacio en esta computadora',
+  spaceWhen: (card: string): string => `Antes de copiar ${card}`,
+  cardSize: 'pesa la tarjeta',
+  freeSpace: 'libres en tu computadora',
+  minimumSpace: 'deben quedar libres después de copiar',
+  freeAndRetry: 'Libera espacio e importa la tarjeta más tarde.',
+  storageTitle: {
+    FoldersNotShared: 'El almacenamiento rechaza el acceso',
+    SignInExpired: 'Tu sesión en el almacenamiento venció',
+    StorageUnreachable: 'PACHA no puede llegar al almacenamiento',
+  },
+  storage: {
+    FoldersNotShared:
+      'Las carpetas no están compartidas con tu cuenta. Pide que te las compartan y vuelve a elegir la carpeta.',
+    SignInExpired: 'Vuelve a iniciar sesión y elige la carpeta otra vez.',
+    StorageUnreachable: 'Vuelve a intentarlo más tarde.',
+  },
+  unreadableTitle: (card: string): string => `Importar la tarjeta ${card}`,
+  unreadableSubtitle: 'PACHA no puede leer la tarjeta.',
+  read: 'Lo que PACHA leyó',
+  nothingCopied: 'Nada se ha copiado',
+  unreadable: (card: string): string =>
+    `No se puede leer la tarjeta ${card}. Prueba con otro lector.`,
+  lost: (card: string): string => `PACHA no encuentra la tarjeta ${card}. Prueba con otro lector.`,
+  endWithoutMedia:
+    'Si ningún lector la lee, termina el despliegue sin medios: sus noches quedan como trabajadas sin datos.',
+  otherCards:
+    'Si el despliegue tiene otras tarjetas, marca solo esta como perdida o ilegible; las otras conservan sus noches.',
+} as const;
+
+/** The texts of the card of a revision in the result (UC-14 V7). */
+export const REVISION = {
+  subtitle: (day: string, state: Schemas['DeploymentState']): string =>
+    `Visita de revisión del ${day}: ${REVISION_STATE[state]}`,
+  title: 'Tarjeta de una revisión',
+  note: (state: Schemas['DeploymentState']): string => REVISION_NOTE[state],
+} as const;
+
+/** What the card of a revision says of the deployment that takes its files (D-679). */
+const REVISION_NOTE: Readonly<Record<Schemas['DeploymentState'], string>> = {
+  Active:
+    'Se importa al despliegue Activo, que sigue grabando; si la tarjeta de la recogida entró antes, el despliegue ya está Ingestado y sigue así.',
+  Ended:
+    'Se importa al despliegue Terminado, que pasa a Ingestado solo si entra la tarjeta de una recogida.',
+  Ingested:
+    'Se importa al despliegue Ingestado: la tarjeta de la recogida entró antes, y el despliegue sigue así.',
+  Archived: 'Se importa al despliegue Archivado, que sigue así.',
+};
+
+/** What the result says of a deployment's state after a revision's card (D-679). */
+const REVISION_STATE: Readonly<Record<Schemas['DeploymentState'], string>> = {
+  Active: 'el despliegue sigue Activo y la próxima tarjeta se suma a él.',
+  Ended: 'el despliegue sigue Terminado; pasa a Ingestado solo con la tarjeta de una recogida.',
+  Ingested: 'el despliegue ya estaba Ingestado y sigue así.',
+  Archived: 'el despliegue sigue Archivado.',
+};
+
+/** The texts of the deployment proposed from the field register (V11). */
+export const VISITS = {
+  title: (card: string): string => `Importar la tarjeta ${card}`,
+  subtitle: 'Revisa lo que PACHA leyó antes de copiar nada.',
+  cancel: 'Cancelar',
+  proposed: 'Despliegue propuesto desde Epicollect',
+  intro: (station: string): string =>
+    `Ninguna visita de esta tarjeta en ${station} está en PACHA. PACHA propone el despliegue entero desde Epicollect.`,
+  firstPhoto: 'Fecha y hora de la primera foto',
+  firstPhotoNote:
+    'PACHA no puede leer esa hora antes de registrar las visitas. Abre la primera foto en la carpeta de la tarjeta y copia su fecha y su hora.',
+  propose: 'Proponer el despliegue',
+  entry: (action: string, day: string, camera: string): string => `${action} · ${day} · ${camera}`,
+  cameras: (cameras: readonly string[], station: string): string =>
+    `${listed(cameras)} · ${station}`,
+  cardVisit: (card: string): string => `visita de ${card}`,
+  registered: 'Ya está en PACHA',
+  remove: 'Quitar',
+  removeName: (entry: string): string => `Quitar ${entry}`,
+  addOther: 'Añadir otra entrada de esta estación',
+  add: 'Añadir',
+  addName: (entry: string): string => `Añadir ${entry}`,
+  noOther: 'No hay más entradas de esta estación desde un año antes de la primera foto.',
+  noTaking: (card: string): string =>
+    `Ninguna entrada de la lista sacó ${card} después de su primera foto.`,
+  cannotConfirm: {
+    'two-cameras':
+      'Quedan entradas de más de una cámara, y un despliegue tiene una sola. Quita las de la cámara que no corresponde.',
+    'swap-or-relocation':
+      'PACHA no registra desde aquí un cambio de cámara ni una reubicación. Quita esa entrada y regístrala después en «Campañas y despliegues».',
+    'second-placement':
+      'Hay una instalación después de otra visita, así que son dos despliegues. Deja las entradas de uno solo.',
+    'after-retrieval':
+      'Hay una visita después de la recogida, así que son dos despliegues. Deja las entradas de uno solo.',
+    'no-placement':
+      'Falta la instalación, con la que empieza el despliegue. Añádela desde las otras entradas de esta estación. Si no está ahí, registra el despliegue en «Campañas y despliegues».',
+    'partly-registered':
+      'La instalación de este despliegue ya está en PACHA. Registra las visitas que faltan en «Campañas y despliegues».',
+  } satisfies Record<EntrySetProblem, string>,
+  filtered: 'La lista de entradas se filtra por estación y fechas.',
+  noEntries: 'Epicollect no tiene entradas para esa fecha en esta estación.',
+  byHand:
+    'Si Epicollect no tiene entradas, registra el despliegue y sus visitas en «Campañas y despliegues».',
+  others: 'Las demás tarjetas de este despliegue encuentran sus visitas solas.',
+  confirm: 'Confirmar el despliegue',
 } as const;
