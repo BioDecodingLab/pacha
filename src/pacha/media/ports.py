@@ -3,7 +3,8 @@
 A test plugs a fake in behind each protocol, and an adapter serves it in PACHA (C12 of D-1066).
 The class diagram types the files of a card folder as FileView; SourceFolder, MediaStore and
 CloudStore take the whole CardFile instead, because the import reads each file's fingerprint,
-camera serial number and GPS mark, and checks each copy against the fingerprint.
+camera serial number and GPS mark, and checks each copy against the fingerprint. SourceFolder
+gives a card's files as CardContents, which also names the files whose bytes cannot be read.
 """
 
 # pylint: disable=too-many-lines  # One protocol for each outside service keeps the ports in one file (C12 of D-1066).
@@ -15,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Protocol
 
-from pacha.media.card_files import CameraTags, CardFile
+from pacha.media.card_files import CameraTags, CardContents, CardFile
 from pacha.media.domain import ArchiveTree, BackupPlace, ProtectedPassword
 from pacha.shared_kernel.dtos import (
     ArchiveSource,
@@ -76,15 +77,19 @@ class SourceFolder(Protocol):
     effects of the contracts.
     """
 
-    def files(self, card_folder: str) -> list[CardFile]:
+    def files(self, card_folder: str) -> CardContents:
         """Reads every file of a card folder, in the order of their paths, and changes nothing.
+
+        A file whose bytes cannot be read is listed apart, so the others are still read
+        (UC-14 main.4).
 
         Steps that call it: import_card 4, import_archive 11, count_files_already_imported 2,
         get_card_import_preview 2, get_free_space_check 2, list_files_outside_period 2,
         list_files_of_other_camera 2, list_files_without_time 2 and 3 more.
 
         Raises:
-            OSError: When the card folder, or a file in it, cannot be read (UC-14 E18).
+            OSError: When the card folder cannot be listed, or when no file of it can be read
+                (UC-14 E18).
         """
 
     def read_tree(self, source: ArchiveSource) -> ArchiveTree:

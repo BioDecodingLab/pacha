@@ -8,12 +8,23 @@ the contract tests in tests/integration/media/ run the same checks on each fake 
 
 import dataclasses
 import datetime as dt
+import errno
+import os
 from collections.abc import Collection, Mapping
-from pathlib import PurePosixPath
+from functools import partial
+from pathlib import Path, PurePosixPath
 from typing import Final
 
-from pacha.media.archive import first_photo
-from pacha.media.card_files import CardFile, MediaDigests
+import pytest
+
+from pacha.media.archive import reading_that_dates
+from pacha.media.card_files import (
+    CardContents,
+    CardFile,
+    FileReading,
+    MediaDigests,
+    UnreadFile,
+)
 from pacha.media.copies import OneAtATime
 from pacha.media.domain import ArchiveFolder, ArchiveTree
 from pacha.media.readers import reader_for
@@ -69,6 +80,7 @@ class FakeSourceFolder:
         archive gives, and ``file_sizes`` to the size of every file of a card folder.
         """
         self._cards: dict[str, dict[str, bytes]] = {}
+        self._denied: dict[tuple[str, str], int] = {}
         self.problems: dict[str, CardProblem] = {}
         self.storage_problems: dict[ArchiveSource, StorageProblem] = {}
         self.file_sizes: dict[str, int] = {}
@@ -101,6 +113,16 @@ class FakeSourceFolder:
         """
         del self._cards[card_folder][file]
 
+    def deny_file(self, card_folder: str, file: str, code: int = errno.EACCES) -> None:
+        """Takes the bytes of one file from the reader, as a refused read of the disk does.
+
+        Args:
+            card_folder: The card folder's path.
+            file: The file's path inside the card folder.
+            code: The system's error number, such as EIO for a damaged part of a card.
+        """
+        self._denied[(card_folder, file)] = code
+
     def content(self, card_folder: str, file: str) -> bytes:
         """Gives the bytes of one file of an arranged card folder.
 
@@ -114,32 +136,44 @@ class FakeSourceFolder:
         Raises:
             FileNotFoundError: When the card folder or the file is not arranged, as the disk
                 raises for a missing file.
+            OSError: When a test denied the file, with the code that it gave.
         """
         card = self._cards.get(card_folder, {})
         if file not in card:
             message = f"{card_folder}/{file}"
             raise FileNotFoundError(message)
+        code = self._denied.get((card_folder, file))
+        if code is not None:
+            raise OSError(code, os.strerror(code), f"{card_folder}/{file}")
         return card[file]
 
-    def files(self, card_folder: str) -> list[CardFile]:
+    def files(self, card_folder: str) -> CardContents:
         """Reads every file of an arranged card folder, in the order of their paths.
 
         Args:
             card_folder: The card folder's path.
 
         Returns:
-            One CardFile for each file.
+            One CardFile for each file read, and one UnreadFile for each denied file.
 
         Raises:
             FileNotFoundError: When no test arranged the card folder.
+            OSError: When every file of the card folder is denied.
         """
         if card_folder not in self._cards:
             raise FileNotFoundError(card_folder)
         card = self._cards[card_folder]
-        files = [_card_file(PurePosixPath(file), card[file]) for file in sorted(card)]
         # A test of a card of many gigabytes gives each file a size that its bytes lack (E8).
         size = self.file_sizes.get(card_folder)
-        return files if size is None else [dataclasses.replace(f, size_bytes=size) for f in files]
+        readings: list[CardFile | UnreadFile] = []
+        for file in sorted(card):
+            path = PurePosixPath(file)
+            if (card_folder, file) in self._denied:
+                readings.append(UnreadFile(file, path.name, len(card[file])))
+                continue
+            read = _card_file(path, card[file])
+            readings.append(read if size is None else dataclasses.replace(read, size_bytes=size))
+        return CardContents.of(readings)
 
     def read_tree(self, source: ArchiveSource) -> ArchiveTree:
         """Reads the arranged card folders that lie under the archive's top folder.
@@ -151,6 +185,9 @@ class FakeSourceFolder:
 
         Returns:
             The card folders, in the order of their paths.
+
+        Raises:
+            OSError: When a card folder holds photos and a test denied every file of it.
         """
         top = PurePosixPath(source.top_folder)
         folders: list[ArchiveFolder] = []
@@ -159,8 +196,9 @@ class FakeSourceFolder:
             if path != top and top not in path.parents:
                 continue
             files = self._cards[card_folder]
-            photo = first_photo(PurePosixPath(file) for file in files)
-            reading = None if photo is None else reader_for(photo.name).read(files[str(photo)])
+            reading = reading_that_dates(
+                map(PurePosixPath, files), partial(self._reading, card_folder)
+            )
             folders.append(
                 ArchiveFolder(
                     folder=card_folder,
@@ -173,6 +211,9 @@ class FakeSourceFolder:
                 )
             )
         return ArchiveTree(tuple(folders))
+
+    def _reading(self, card_folder: str, path: PurePosixPath) -> FileReading:
+        return reader_for(path.name).read(self.content(card_folder, str(path)))
 
     def problem(self, card_folder: str) -> CardProblem:
         """Says why a card folder cannot be read: the arranged problem, or else unreadable.
@@ -215,6 +256,26 @@ def _card_file(file: PurePosixPath, content: bytes) -> CardFile:
         reading=reading,
         shared_copy=shared_copy_fingerprint(content) if reading.carries_gps else None,
     )
+
+
+def deny_reading(monkeypatch: pytest.MonkeyPatch, denied: Path, code: int = errno.EACCES) -> None:
+    """Refuses the bytes of one file on the disk, as a file without read permission does.
+
+    Windows ignores the permission bits, so the refusal stands in for them on every system.
+
+    Args:
+        monkeypatch: The fixture that restores Path.read_bytes after the test.
+        denied: The file that the disk refuses to read.
+        code: The system's error number, such as EIO for a damaged part of a card.
+    """
+    read_bytes = Path.read_bytes
+
+    def refuse(path: Path) -> bytes:
+        if path == denied:
+            raise OSError(code, os.strerror(code), str(path))
+        return read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", refuse)
 
 
 def card_file_of(content: bytes, file: str = "DCIM/IMG_0001.JPG") -> CardFile:

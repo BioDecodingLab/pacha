@@ -115,7 +115,9 @@ class CopyAgain:
         media = world.card_media()
         return (
             (result.replaced_files, result.added_files) == (replaced, added)
-            and len(media) == len({row.id for row in media}) == len(world.source.files(FOLDER))
+            and len(media)
+            == len({row.id for row in media})
+            == len(world.source.files(FOLDER).files)
             and {row.file_state for row in world.media()} == {"available"}
             and len(world.cards()) == 1
         )

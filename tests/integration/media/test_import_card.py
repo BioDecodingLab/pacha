@@ -4,6 +4,7 @@ Each test arranges a card of invented photos in a world of its own and imports i
 service, so the rows that follow come only from the records that the import appended (D-1056).
 """
 
+import dataclasses
 import datetime as dt
 import uuid
 from collections.abc import Iterator
@@ -12,9 +13,12 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from pacha.media.card_files import CardFile
+from pacha.media.adapters import CardFolder, LocalMediaStore
+from pacha.media.card_files import CardContents
 from pacha.media.errors import DeploymentChangedMeanwhile, NoRoomForCard
+from pacha.media.local_copy import stored_paths
 from pacha.media.rules import MINIMUM_FREE_BYTES
+from pacha.media.service import MediaService
 from pacha.shared_kernel.dtos import ArrivalPhotoAnswer, CardVisit, ControlPhotoTime, FilePlacement
 from pacha.shared_kernel.enumerations import (
     CaptureMethod,
@@ -27,11 +31,14 @@ from pacha.shared_kernel.enumerations import (
 )
 from pacha.shared_kernel.identifiers import DeploymentId, StationId, VisitId
 from pacha.shared_kernel.work import Progress
+from tests.support.card_queries import plain_request
+from tests.support.media import deny_reading
 from tests.support.media_samples import exif, photo
 from tests.support.media_world import (
     CAMERA,
     DEPLOYMENT,
     FIRST_PHOTO,
+    RETRIEVAL,
     UTC_MINUS_5,
     MediaWorld,
     burst,
@@ -271,7 +278,7 @@ def test_a_copy_that_fails_its_check_is_recorded_unverified(world: MediaWorld) -
 def test_a_file_she_excludes_is_not_recorded(world: MediaWorld) -> None:
     files = burst(FIRST_PHOTO, [10])
     world.source.add_card(CARD, files)
-    left = next(f for f in world.source.files(CARD) if f.file == min(files))
+    left = next(f for f in world.source.files(CARD).files if f.file == min(files))
 
     world.import_card(CARD, excluded_files=frozenset({str(left.fingerprint)}))
 
@@ -280,7 +287,7 @@ def test_a_file_she_excludes_is_not_recorded(world: MediaWorld) -> None:
 
 def _left_out(world: MediaWorld, name: str) -> frozenset[str]:
     """Give the fingerprint of one file of the card, for an import that leaves it out."""
-    [file] = [f for f in world.source.files(CARD) if f.file.endswith(name)]
+    [file] = [f for f in world.source.files(CARD).files if f.file.endswith(name)]
     return frozenset({str(file.fingerprint)})
 
 
@@ -444,7 +451,7 @@ def test_the_task_is_listed_before_the_card_is_read(
     listed: list[list[TaskState]] = []
     read = world.source.files
 
-    def spy(card_folder: str) -> list[CardFile]:
+    def spy(card_folder: str) -> CardContents:
         listed.append([task.state for task in world.tasks()])
         return read(card_folder)
 
@@ -464,7 +471,7 @@ def test_the_task_shows_the_cards_total_once_read_and_its_time_left_after_the_fi
     during_read: list[Progress] = []
     before_each_count: list[Progress] = []
 
-    def slow_read(card_folder: str) -> list[CardFile]:
+    def slow_read(card_folder: str) -> CardContents:
         [task] = world.tasks()
         during_read.append(task.progress)
         world.shell.later(5)
@@ -522,7 +529,7 @@ def test_a_cancel_while_the_card_is_read_makes_nothing(
     world.source.add_card(CARD, burst(FIRST_PHOTO, [10, 10]))
     read = world.source.files
 
-    def cancel_then_read(card_folder: str) -> list[CardFile]:
+    def cancel_then_read(card_folder: str) -> CardContents:
         [running] = world.tasks()
         world.shell.service.cancel_task(world.coordinator, running.task)
         return read(card_folder)
@@ -657,3 +664,47 @@ def test_the_photos_of_a_frozen_clock_are_each_a_sequence_of_their_own_and_uncon
     for name in ("IMG_0002.JPG", "IMG_0003.JPG", "IMG_0008.JPG", "IMG_0009.JPG"):
         assert rows[name].time_confirmed
         assert not rows[name].time_unrecoverable
+
+
+def _service_over_the_disk(folder: Path, world: MediaWorld) -> MediaService:
+    """Give Media over the real card folder and a store in the test's own folder."""
+    store = LocalMediaStore(folder / "store", stored_paths(world.own))
+    ports = dataclasses.replace(world.ports, source=CardFolder(), store=store)
+    return MediaService(world.own, ports)
+
+
+def test_a_photo_without_bytes_is_named_missing_and_a_later_import_adds_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange: six photos in a card reader, the sixth refused by the disk (UC-14 main.4, V1).
+    folder = tmp_path / "reader" / "CAM03_R4"
+    card = burst(FIRST_PHOTO, [10, 10, 10, 10, 10])
+    for file, content in card.items():
+        folder.joinpath(file).parent.mkdir(parents=True, exist_ok=True)
+        folder.joinpath(file).write_bytes(content)
+    refused = "DCIM/100MEDIA/IMG_0006.JPG"
+    deny_reading(monkeypatch, folder / refused)
+    with MediaWorld.open(tmp_path / "live") as world:
+        service = _service_over_the_disk(tmp_path, world)
+        # Act
+        previewed = service.get_card_import_preview(world.coordinator, plain_request(str(folder)))
+        without_time = service.list_files_without_time(world.coordinator, str(folder))
+        service.import_card(world.coordinator, world.confirmation(str(folder)))
+        first = service.get_card_import_result(world.coordinator, str(folder), RETRIEVAL)
+        monkeypatch.undo()
+        world.shell.clock.advance(dt.timedelta(hours=1))
+        service.import_card(world.coordinator, world.confirmation(str(folder)))
+        second = service.get_card_import_result(world.coordinator, str(folder), RETRIEVAL)
+        deny_reading(monkeypatch, folder / refused)
+        refused_again = service.get_card_import_result(world.coordinator, str(folder), RETRIEVAL)
+        # Assert
+        assert (previewed.file_count, without_time) == (5, [])
+        # Without its bytes no fingerprint tells that a medium holds the file (row MR15).
+        assert [file.file for file in refused_again.missing_files] == [refused]
+        assert (first.media_recorded, first.media_copied) == (5, 5)
+        (missing,) = first.missing_files
+        assert (missing.file, missing.time, missing.problem) == (refused, None, None)
+        assert missing.size_bytes == len(card[refused])
+        assert not first.files_left_out
+        assert (second.media_recorded, second.added_files, second.sequence_count) == (6, 1, 1)
+        assert not second.missing_files

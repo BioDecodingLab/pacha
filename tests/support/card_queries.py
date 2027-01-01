@@ -299,7 +299,7 @@ class CardQueryWorld:
             str(row.fingerprint): dt.datetime.fromisoformat(str(row.imported_at))
             for row in laptop.media()
         }
-        prints = {f.file: str(f.fingerprint) for f in laptop.source.files(CARD)}
+        prints = {f.file: str(f.fingerprint) for f in laptop.source.files(CARD).files}
         return isinstance(result, list) and sorted(
             (item.file, item.imported_by, item.imported_at) for item in result
         ) == [(path, laptop.coordinator, times[prints[path]]) for path in RECORDED_ON_LAPTOP]

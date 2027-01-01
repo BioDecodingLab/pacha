@@ -19,9 +19,15 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Final
 
-from pacha.media.archive import first_photo, marks_card_folder
+from pacha.media.archive import marks_card_folder
 from pacha.media.backup_destination import RemoteControl
-from pacha.media.card_files import CameraTags, CardFile, MediaDigests, fingerprint_of
+from pacha.media.card_files import (
+    CameraTags,
+    CardContents,
+    CardFile,
+    fingerprint_of,
+)
+from pacha.media.card_reading import read_card_file, read_dating_file
 from pacha.media.change_views import OwnersChangeViews
 from pacha.media.cloud_store import RcloneCloudStore
 from pacha.media.copies import CopyAhead, HiddenCopy
@@ -38,9 +44,7 @@ from pacha.media.ports import (
     MediaStore,
     SourceFolder,
 )
-from pacha.media.readers import reader_for
 from pacha.media.records import recorded_path
-from pacha.media.shared_copies import shared_copy_fingerprint
 from pacha.media.store_paths import MediumPaths, PathsAmong, store_path
 from pacha.media.store_ports import StoreListing
 from pacha.shared_kernel.dtos import (
@@ -151,48 +155,19 @@ def card_paths(card_folder: Path) -> list[PurePosixPath]:
     return sorted(found)
 
 
-def read_card_file(card_folder: Path, file: PurePosixPath) -> CardFile:
-    """Reads one file of a card: its bytes once, then its digests and its reader's findings.
-
-    Args:
-        card_folder: The card folder on this computer.
-        file: The file's path inside the card folder.
-
-    Returns:
-        The file's reading.
-
-    Raises:
-        OSError: When the file cannot be read, such as a card pulled out of its reader.
-    """
-    path = joined(card_folder, file)
-    content = path.read_bytes()
-    modified = dt.datetime.fromtimestamp(path.stat().st_mtime, tz=dt.UTC)
-    reading = reader_for(file.name).read(content)
-    return CardFile(
-        file=str(file),
-        file_name=file.name,
-        size_bytes=len(content),
-        # The file system's time stands in for a missing camera time, which has no time zone
-        # either, so it keeps this computer's local clock time (UC-14 E5).
-        file_system_time=modified.astimezone().replace(tzinfo=None),
-        digests=MediaDigests.of(content),
-        reading=reading,
-        shared_copy=shared_copy_fingerprint(content) if reading.carries_gps else None,
-    )
-
-
 def _attributes(entry: os.DirEntry[str]) -> int:
     """Give the Windows attributes of an entry, or none on the other systems."""
     return int(getattr(entry.stat(follow_symlinks=False), "st_file_attributes", 0))
 
 
 def _archive_folder(folder: Path, parents: tuple[str, ...]) -> ArchiveFolder:
-    """Read one card folder of an archive: its files' count and size, and its first photo's time."""
+    """Read one card folder of an archive: its files' count and size, and when it starts.
+
+    One file that gives its bytes places the card, its first photo when that reads
+    (UC-14 V9.2).
+    """
     paths = card_paths(folder)
-    photo = first_photo(paths)
-    reading = None
-    if photo is not None:
-        reading = reader_for(photo.name).read(joined(folder, photo).read_bytes())
+    reading = read_dating_file(folder, paths)
     return ArchiveFolder(
         folder=str(folder),
         name=folder.name,
@@ -216,25 +191,29 @@ class CardFolder:
         """
         self._workers = workers
 
-    def files(self, card_folder: str) -> list[CardFile]:
+    def files(self, card_folder: str) -> CardContents:
         """Reads every visible file of a card folder, in the order of their paths.
+
+        A file whose bytes this computer cannot read comes back unread, so one bad file does not
+        stop its card (UC-14 main.4).
 
         Args:
             card_folder: The card folder on this computer.
 
         Returns:
-            One CardFile for each file.
+            One CardFile for each file read, and one UnreadFile for each other file.
 
         Raises:
-            OSError: When the card folder, or a file in it, cannot be read (UC-14 E18).
+            OSError: When the card folder cannot be listed, or when no file of it can be read
+                (UC-14 E18).
         """
         folder = Path(card_folder)
         paths = card_paths(folder)
         with ThreadPoolExecutor(max_workers=self._workers) as pool:
-            return list(pool.map(lambda file: read_card_file(folder, file), paths))
+            return CardContents.of(pool.map(lambda file: read_card_file(folder, file), paths))
 
     def read_tree(self, source: ArchiveSource) -> ArchiveTree:
-        """Reads the card folders of an archive on this computer, one photo each (UC-14 V9.2).
+        """Reads the card folders of an archive on this computer, one file each (UC-14 V9.2).
 
         A card folder is the first folder on the way down that holds a photo, a clip or a
         camera's DCIM folder; everything under it belongs to the card. Any other file, such as
@@ -248,7 +227,8 @@ class CardFolder:
             The card folders, in the order of their paths.
 
         Raises:
-            OSError: When the top folder or a folder under it cannot be listed (UC-14 E14).
+            OSError: When the top folder or a folder under it cannot be listed (UC-14 E14), or
+                when a card folder holds photos and no file of it can be read (E18).
         """
         top = Path(source.top_folder)
         found: list[ArchiveFolder] = []

@@ -19,7 +19,7 @@ from typing import Self, cast
 import pytest
 
 from pacha.media.adapters import CardFolder, LocalMediaStore
-from pacha.media.card_files import CardFile
+from pacha.media.card_files import CardContents, CardFile
 from pacha.media.local_copy import stored_paths
 from pacha.media.ports import CardCopier
 from pacha.media.service import MediaService
@@ -56,7 +56,7 @@ class _ChangedAfterReading(CardFolder):
         super().__init__()
         self._card, self._changed, self._pulled = card, changed, pulled
 
-    def files(self, card_folder: str) -> list[CardFile]:
+    def files(self, card_folder: str) -> CardContents:
         found = super().files(card_folder)
         if self._changed is not None:
             path = self._card.joinpath(*PurePosixPath(self._changed).parts)
@@ -212,7 +212,7 @@ def test_a_copy_made_ahead_stays_hidden_until_the_import_keeps_it(tmp_path: Path
     # Arrange: two files staged, as CopyAhead stages the next files of a card.
     card, root = _card(tmp_path / "cards"), tmp_path / "store"
     store = LocalMediaStore(root, lambda _media: {})
-    first, second = sorted(CardFolder().files(str(card)), key=lambda file: file.file)[:2]
+    first, second = sorted(CardFolder().files(str(card)).files, key=lambda file: file.file)[:2]
     paths = [store_path(str(card), file) for file in (first, second)]
     kept = store.stage_file(first, str(card), paths[0])
     dropped = store.stage_file(second, str(card), paths[1])
@@ -233,7 +233,7 @@ def test_a_copy_made_ahead_stays_hidden_until_the_import_keeps_it(tmp_path: Path
 def test_a_copy_that_cannot_take_its_name_leaves_the_store(tmp_path: Path) -> None:
     card, root = _card(tmp_path / "cards"), tmp_path / "store"
     store = LocalMediaStore(root, lambda _media: {})
-    first = min(CardFolder().files(str(card)), key=lambda file: file.file)
+    first = min(CardFolder().files(str(card)).files, key=lambda file: file.file)
     path = store_path(str(card), first)
     staged = store.stage_file(first, str(card), path)
     assert staged is not None

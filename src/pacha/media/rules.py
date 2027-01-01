@@ -32,6 +32,9 @@ from pacha.shared_kernel.values import Fingerprint, Interval
 GROUPING_INTERVAL_DEFAULT: Final = dt.timedelta(seconds=30)
 """The grouping interval that PACHA proposes, which the coordinator may change (D-260)."""
 
+GROUPING_INTERVAL_FLOOR: Final = dt.timedelta(0)
+"""A grouping interval lies above this bound and has no upper one (UC-14 E9)."""
+
 MINIMUM_FREE_BYTES: Final = 2 * 1024**3
 """The room that an import leaves free: below 2 GB this computer receives no more media.
 

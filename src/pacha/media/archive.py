@@ -4,8 +4,9 @@ The service reads the tree, the saved pattern and mappings, the stations and the
 asks this module three questions: which station a folder comes from, which cards the coordinator
 confirmed, and what she would have confirmed for each card imported alone. The import of a single
 card asks the first question too. It also asks for the name under which a mapping of the folder is
-saved (UC-14 main.1). The answers read no file and write no row, so a unit test checks each one
-alone.
+saved (UC-14 main.1). The reading of the tree asks one more: which file of a card folder places it.
+None of these rules opens a file or writes a row, since the caller of the last one passes in the
+reading of a file, so a unit test checks each one alone.
 """
 
 import datetime as dt
@@ -13,6 +14,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping
 from pathlib import PurePosixPath
 from typing import Final
 
+from pacha.media.card_files import FileReading
 from pacha.media.domain import ProposedCard
 from pacha.media.readers import CLIP_EXTENSIONS, PHOTO_READERS
 from pacha.media.rules import station_code_of, without_copy_prefix
@@ -45,19 +47,58 @@ def marks_card_folder(name: str, *, is_folder: bool) -> bool:
     return extension in PHOTO_READERS or extension in CLIP_EXTENSIONS
 
 
-def first_photo(paths: Iterable[PurePosixPath]) -> PurePosixPath | None:
-    """Pick the card's first photo in the camera's numbering, whose time is right (D-683).
-
-    The tree reads only this photo of each card folder (UC-14 V9.2).
+def photos_in_order(paths: Iterable[PurePosixPath]) -> list[PurePosixPath]:
+    """List the card's photos in the camera's numbering, the first of which dates it (D-683).
 
     Args:
         paths: The paths of the card folder's files.
 
     Returns:
-        The path of the first photo, or None when the folder holds no photo.
+        The paths of the photos, first taken first.
     """
-    photos = [path for path in paths if path.suffix.lower() in PHOTO_READERS]
-    return min(photos, key=lambda path: natural_key(str(path)), default=None)
+    photos = (path for path in paths if path.suffix.lower() in PHOTO_READERS)
+    return sorted(photos, key=lambda path: natural_key(str(path)))
+
+
+def reading_that_dates(
+    paths: Iterable[PurePosixPath], read: Callable[[PurePosixPath], FileReading]
+) -> FileReading | None:
+    """Give the reading whose time places a card folder of an archive (UC-14 V9.2).
+
+    The first photo that gives its bytes places the card, since the first photos of a card are
+    right (D-683). When no photo does, the first other file that does and holds a time stands
+    in, so the card still imports the clips that read (UC-14 main.4).
+
+    Args:
+        paths: The paths of the card folder's files.
+        read: Reads one file, and raises OSError when the computer cannot give its bytes.
+
+    Returns:
+        The reading, or None when the folder holds no photo, or when no photo gives its bytes
+        and no other file that does holds a time.
+
+    Raises:
+        OSError: When the folder holds photos and no file of it gives its bytes (UC-14 E18).
+    """
+    listed = list(paths)
+    photos = photos_in_order(listed)
+    if not photos:
+        return None
+    others = sorted(set(listed).difference(photos), key=lambda path: natural_key(str(path)))
+    failure: OSError | None = None
+    bytes_given = False
+    for path in (*photos, *others):
+        try:
+            reading = read(path)
+        except OSError as unreadable:
+            failure = unreadable
+            continue
+        if path in photos or reading.time is not None:
+            return reading
+        bytes_given = True
+    if failure is not None and not bytes_given:
+        raise failure
+    return None
 
 
 def station_of(

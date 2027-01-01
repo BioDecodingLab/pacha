@@ -39,7 +39,7 @@ def test_hidden_files_and_folders_that_no_camera_writes_stay_out(tmp_path: Path)
         },
     )
 
-    files = CardFolder().files(str(card))
+    files = CardFolder().files(str(card)).files
 
     assert [file.file for file in files] == ["DCIM/100MEDIA/IMG_0001.JPG"]
 
@@ -50,7 +50,7 @@ def test_links_on_a_card_stay_out(tmp_path: Path) -> None:
     (card / "DCIM" / "IMG_0009.JPG").symlink_to(outside / "IMG_0009.JPG")
     (card / "OUTSIDE").symlink_to(outside, target_is_directory=True)
 
-    files = CardFolder().files(str(card))
+    files = CardFolder().files(str(card)).files
 
     assert [file.file for file in files] == ["DCIM/IMG_0001.JPG"]
 
@@ -84,7 +84,7 @@ def test_a_copy_lies_in_the_folder_of_its_card_with_no_temporary_file_left(
     tmp_path: Path,
 ) -> None:
     card = _write(tmp_path / "cards" / "CAM03_R4", {"DCIM/100MEDIA/IMG_0001.JPG": photo("JPEG")})
-    [file] = CardFolder().files(str(card))
+    [file] = CardFolder().files(str(card)).files
     store = LocalMediaStore(tmp_path / "store", lambda _media: {})
 
     store.copy_file(file, str(card), store_path(str(card), file))
@@ -97,7 +97,7 @@ def test_a_copy_lies_in_the_folder_of_its_card_with_no_temporary_file_left(
 
 def test_a_copy_that_fails_its_check_leaves_no_file(tmp_path: Path) -> None:
     card = _write(tmp_path / "cards" / "CAM03_R4", {"IMG_0001.JPG": photo("JPEG")})
-    [file] = CardFolder().files(str(card))
+    [file] = CardFolder().files(str(card)).files
     (card / "IMG_0001.JPG").write_bytes(b"bytes that a faulty card returned")
     store = LocalMediaStore(tmp_path / "store", lambda _media: {})
 
@@ -219,7 +219,7 @@ def test_each_system_s_card_folder_puts_its_file_in_the_card_s_folder_of_the_sto
     tmp_path: Path, card_folder: str, system_path: type[PurePath]
 ) -> None:
     card = _write(tmp_path / "CAM03_R4", {"DCIM/100MEDIA/IMG_0042.JPG": photo("JPEG")})
-    [file] = CardFolder().files(str(card))
+    [file] = CardFolder().files(str(card)).files
 
     path = store_path(card_folder, file, system_path)
 
@@ -229,7 +229,7 @@ def test_each_system_s_card_folder_puts_its_file_in_the_card_s_folder_of_the_sto
 def test_a_windows_drive_root_names_no_card_folder_in_the_store(tmp_path: Path) -> None:
     # TC-11 reads one named folder per card retrieval, so a whole drive names no card.
     card = _write(tmp_path / "CAM03_R4", {"DCIM/100MEDIA/IMG_0042.JPG": photo("JPEG")})
-    [file] = CardFolder().files(str(card))
+    [file] = CardFolder().files(str(card)).files
 
     with pytest.raises(ValueError, match="no name of its own"):
         store_path("E:\\", file, PureWindowsPath)

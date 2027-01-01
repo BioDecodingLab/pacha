@@ -806,7 +806,7 @@ class ImportScenarioWorld:
         )
         fingerprints = {
             str(f.fingerprint)
-            for f in self.world.source.files(self.folder)
+            for f in self.world.source.files(self.folder).files
             if f.file in {h.file.file for h in held}
         }
         self.request = plain_request(self.folder, excluded_files=frozenset(fingerprints))
@@ -1087,7 +1087,8 @@ class ImportScenarioWorld:
             (
                 r"leaves the six files on the card and records none of them",
                 lambda _: (
-                    len(world.source.files(self.folder)) == 26 and len(world.card_media()) == 20
+                    len(world.source.files(self.folder).files) == 26
+                    and len(world.card_media()) == 20
                 ),
             ),
             (r"^PACHA imports the other files$", lambda _: len(world.card_media()) == 20),
@@ -1275,7 +1276,7 @@ class ImportScenarioWorld:
         """Tell whether the card's preview finds nothing already imported (UC-14 V15)."""
         preview = self._shown()
         return preview.files_already_imported == 0 and preview.file_count == len(
-            self.world.source.files(self.folder)
+            self.world.source.files(self.folder).files
         )
 
     def _discarded(self, found: re.Match[str]) -> bool:
@@ -1315,7 +1316,7 @@ class ImportScenarioWorld:
         """Tell whether both files named 06120001.JPG show, with two times and two contents."""
         groups = self.world.service.list_same_name_files(self.world.coordinator, self.folder)
         files = groups[0].files if len(groups) == 1 else ()
-        prints = {f.fingerprint for f in self.world.source.files(self.folder)}
+        prints = {f.fingerprint for f in self.world.source.files(self.folder).files}
         return len(files) == 2 and files[0].time != files[1].time and len(prints) == 2
 
     def _held_elsewhere(self) -> bool:

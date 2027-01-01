@@ -33,7 +33,7 @@ def test_every_photo_and_clip_of_the_real_cards_shows_its_time_and_kind() -> Non
     assert folders, f"{PRIVATE_DATA} holds no card folder"
 
     for folder in folders:
-        for file in CardFolder().files(str(folder)):
+        for file in CardFolder().files(str(folder)).files:
             suffix = Path(file.file_name).suffix.lower()
             if suffix not in PHOTO_READERS and suffix not in _CLIP_EXTENSIONS:
                 continue

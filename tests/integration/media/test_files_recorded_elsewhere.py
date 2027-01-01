@@ -33,7 +33,7 @@ def _listed(world: MediaWorld, card: str = CARD) -> list[FileAlreadyRecorded]:
 
 def _paths(world: MediaWorld, prints: set[str]) -> set[str]:
     """Give the paths of the card's files that have one of the fingerprints."""
-    return {f.file for f in world.source.files(CARD) if str(f.fingerprint) in prints}
+    return {f.file for f in world.source.files(CARD).files if str(f.fingerprint) in prints}
 
 
 def _recorded_by(recorder: MediaWorld) -> list[FileAlreadyRecorded]:
@@ -53,7 +53,7 @@ def _recorded_by(recorder: MediaWorld) -> list[FileAlreadyRecorded]:
                 imported_by=recorder.coordinator,
                 imported_at=times[str(f.fingerprint)],
             )
-            for f in recorder.source.files(CARD)
+            for f in recorder.source.files(CARD).files
             if str(f.fingerprint) in prints
         ),
         key=lambda item: item.file,

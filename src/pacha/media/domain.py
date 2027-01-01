@@ -94,10 +94,12 @@ class ArchiveFolder:
             the top down, such as the campaign and the locality.
         file_count: How many files the folder holds.
         size_bytes: The bytes of all its files.
-        first_photo_time: The time that the camera wrote in the folder's first photo, which is
-            right (D-683), without a zone; None when the folder holds no photo with a time.
-        first_photo_serial: The camera's serial number in that photo, which tells two cameras
-            of one station apart (D-683); None when the photo carries none.
+        first_photo_time: The time that the camera wrote in the file that places the folder,
+            without a zone: its first photo, which is right (D-683), or the file that stands in
+            for it when no photo gives its bytes (reading_that_dates of archive.py). None when
+            that file holds no time, or the folder holds no photo.
+        first_photo_serial: The camera's serial number in that same file, which tells two
+            cameras of one station apart (D-683); None when the file carries none.
     """
 
     folder: str

@@ -146,6 +146,7 @@ from pacha.media.restores import (
 from pacha.media.restores import bytes_needed as restore_bytes
 from pacha.media.rules import (
     GROUPING_INTERVAL_DEFAULT,
+    GROUPING_INTERVAL_FLOOR,
     MINIMUM_FREE_BYTES,
     ClockReading,
     Firing,
@@ -324,6 +325,7 @@ _INSTANT_INPUT: Final = "instant"
 
 _REQUEST_INPUT: Final = "request"
 _SOURCE_INPUT: Final = "source"
+_INTERVAL_INPUT: Final = "grouping_interval"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -518,6 +520,24 @@ def _by_first_photo(folder: ArchiveFolder) -> tuple[bool, str, str]:
     time = folder.first_photo_time
     text = "" if time is None else time.isoformat(timespec="microseconds")
     return (time is None, text, folder.folder)
+
+
+def _require_grouping_interval(grouping_interval: dt.timedelta | None, location: str) -> None:
+    """Refuse a missing interval, or one of 0 seconds or below, at the input that carries it.
+
+    The import screen asks get_grouping_interval_check first and sends no such interval, so only
+    another caller reaches this refusal, which writes nothing (UC-14 E9, E9.1).
+
+    Args:
+        grouping_interval: The interval that the card would be grouped by.
+        location: The operation's parameter that carries it, such as ``confirmation``.
+
+    Raises:
+        InvalidInputError: When the interval is absent or is not above 0 seconds.
+    """
+    if grouping_interval is None or grouping_interval <= GROUPING_INTERVAL_FLOOR:
+        message = "the grouping interval must be more than 0 seconds (UC-14 E9)"
+        raise InvalidInputError(location, message)
 
 
 def _cards_before(cards: int) -> Callable[[int], int]:
@@ -1179,7 +1199,7 @@ class MediaService:
         new: dict[StationId, list[tuple[ArchiveFolder, ArchiveCard]]] = {}
         without_visit: list[ArchiveCard] = []
         # The proposal hides every folder already imported, which she can show again (UC-14
-        # V9.2, V10.2); a folder without a dated photo holds no card to place.
+        # V9.2, V10.2); a folder without a time holds no card to place.
         for folder in folders:
             station, taken = stations[folder.name], folder.first_photo_time
             if folder.name in imported or taken is None or station is None:
@@ -1674,7 +1694,15 @@ class MediaService:
                 record leaves them empty (UC-14 main.2; UC-12 V6).
             metadata_warnings: the fields where the photos differ from the camera record (UC-14
                 main.2).
+
+        Raises:
+            shared_kernel.errors.InvalidInputError: The card folder cannot be read (UC-14 E18),
+                or the interval that she gave is 0 seconds or below (UC-14 E9).
         """
+        interval = request.grouping_interval
+        if interval is None:
+            interval = GROUPING_INTERVAL_DEFAULT
+        _require_grouping_interval(interval, _REQUEST_INPUT)
         files = self._card_files(request.card_folder, _REQUEST_INPUT)
         candidates = self._card_visits(request, files)
         the_visit = candidates[0]
@@ -1685,9 +1713,7 @@ class MediaService:
         timed = [corrected_time(file, run) for file in kept if file.time is not None] or [
             run.camera_time(file) for file in kept
         ]
-        interval = (
-            None if request.time_lapse else request.grouping_interval or GROUPING_INTERVAL_DEFAULT
-        )
+        shown_interval = None if request.time_lapse else interval
         chart = () if request.time_lapse else interval_chart(kept, run)
         with self._own.bound():
             recorded = records.recorded_fingerprints(str(file.fingerprint) for file in kept)
@@ -1703,8 +1729,8 @@ class MediaService:
             files_outside_period=len(outside_period(on_visit, run, run.deployment.period)),
             files_already_imported=sum(str(file.fingerprint) in recorded for file in kept),
             clock_errors_on_arrival=self._clock_errors(run, files),
-            grouping_interval=interval,
-            sequence_count=sequence_count(kept, run, interval),
+            grouping_interval=shown_interval,
+            sequence_count=sequence_count(kept, run, shown_interval),
             suggested_interval=suggest_interval(chart),
             interval_chart=chart,
             camera_proposal=camera_proposal(kept, camera),
@@ -1741,7 +1767,8 @@ class MediaService:
             night_share: the share of night media, measured once per medium (UC-14 main.4; D-874).
             unverified_files: files recorded unverified because they could not be copied or checked
                 (UC-14 main.4, E3.1).
-            missing_files: files of the folder that never arrived (UC-14 E3.1).
+            missing_files: files of the folder that never arrived, those whose bytes cannot be
+                read among them (UC-14 main.4, E3.1).
             unreadable_videos: every file kept unreadable, with its reason: a video that cannot be
                 decoded, a format that no reader opens (D-1048) or a recording that holds only sound
                 (D-1052) (UC-14 E6.1). The reason is a value of UnreadableReason, which adds
@@ -1798,7 +1825,7 @@ class MediaService:
                 for medium, row in media
                 if row.file_state == FileState.UNVERIFIED
             ),
-            missing_files=tuple(f.file_view() for f in missing),
+            missing_files=missing,
             unreadable_videos=tuple(
                 UnreadableVideo(
                     file_name=str(medium.file_name),
@@ -1807,7 +1834,7 @@ class MediaService:
                 for medium, row in media
                 if row.file_state == FileState.UNREADABLE
             ),
-            files_left_out=tuple(f.file_view() for f in left_out),
+            files_left_out=left_out,
             timestamp_issues=tuple(
                 FileTimestampIssue(
                     file_name=str(medium.file_name), issue=TimestampIssueKind.TIME_UNRECOVERABLE
@@ -2122,7 +2149,8 @@ class MediaService:
         # The local API lets only a coordinator call it, so the query reads no role (QA-5).
         del coordinator
         return GroupingIntervalCheck(
-            valid=grouping_interval > dt.timedelta(0), minimum_exclusive=dt.timedelta(0)
+            valid=grouping_interval > GROUPING_INTERVAL_FLOOR,
+            minimum_exclusive=GROUPING_INTERVAL_FLOOR,
         )
 
     def get_lost_medium(self, coordinator: PersonId, medium: MediaId) -> LostMediumView:
@@ -2851,7 +2879,7 @@ class MediaService:
                 )
             for done, proposed in enumerate(cards):
                 confirmed = card_confirmation(proposed, interval)
-                files = self._ports.source.files(confirmed.card_folder)
+                files = list(self._ports.source.files(confirmed.card_folder).files)
                 run = self._read_run(coordinator, confirmed, files)
                 # A card starts only when it leaves 2 GB free. The shell has no state for an
                 # import that waits for room, so the import stops before the card, and the next
@@ -2976,10 +3004,15 @@ class MediaService:
             DeploymentChangedMeanwhile: The deployment was deleted, or its dates changed so that it
                 no longer holds the card, from another computer (UC-14 E17).
             ValueError: The card folder cannot be read, though its preview read it (UC-14 E18).
+            shared_kernel.errors.InvalidInputError: The interval is 0 seconds or below, or a
+                card that is not time-lapse has none (UC-14 E9).
             OSError: When the card or the store failed while a file was copied. The file's medium
                 stays recorded unverified, and the card is grouped when that file was its last
                 (UC-14 E3.1).
         """
+        # The refusal comes before the task, so it writes nothing (P4 of import_card).
+        if confirmation.grouping_interval is not None or not confirmation.time_lapse:
+            _require_grouping_interval(confirmation.grouping_interval, _CONFIRMATION_INPUT)
         # The task joins the list before the card is read: the read takes every byte of every file,
         # minutes for a card of thousands of photos, and QA-9 asks to see the task within a second.
         # The task names its card, so the import's result names the task (UC-14 main.4).
@@ -4272,13 +4305,15 @@ class MediaService:
             coordinator: A person with this identifier exists and holds the coordinator role (UC-14
                 pre, QA-5, D-392).
             card: A card with this identifier exists (UC-14 V8.1).
-            grouping_interval: The contract states no precondition on this argument.
+            grouping_interval: The new interval, more than 0 seconds (UC-14 E9).
 
         Raises:
+            shared_kernel.errors.InvalidInputError: The interval is 0 seconds or below (UC-14 E9).
             SequencesBlockRegroup: Some sequence of the card carries answers or sits in an open
                 batch (UC-14 E12, UC-14 E12.1).
             LookupError: No import made the card, which P2 rules out for the caller.
         """
+        _require_grouping_interval(grouping_interval, _INTERVAL_INPUT)
         a_card = self._find_card(card)
         if a_card is None:
             message = f"no import made the card {card}"
@@ -5490,13 +5525,16 @@ class MediaService:
             location: The query's parameter that carries the folder, such as ``card_folder``.
 
         Returns:
-            One CardFile for each file, in the order of their paths.
+            One CardFile for each file read, in the order of their paths. A file whose bytes
+            cannot be read stays out, so the others are still previewed and imported (UC-14
+            main.4).
 
         Raises:
-            InvalidInputError: When the card folder, or a file in it, cannot be read.
+            InvalidInputError: When the card folder cannot be listed, or no file of it can be
+                read.
         """
         try:
-            return self._ports.source.files(card_folder)
+            return list(self._ports.source.files(card_folder).files)
         except OSError as unreadable:
             raise InvalidInputError(location, _UNREADABLE_FOLDER) from unreadable
 
@@ -5515,7 +5553,8 @@ class MediaService:
             The card folders, in the order of their paths.
 
         Raises:
-            InvalidInputError: When the top folder or a folder under it cannot be listed.
+            InvalidInputError: When the top folder or a folder under it cannot be listed, or
+                when a card folder holds photos and no file of it can be read.
         """
         try:
             return self._ports.source.read_tree(source)
@@ -5525,7 +5564,7 @@ class MediaService:
 
     def _unrecorded_files(
         self, card_label: str, held: set[str]
-    ) -> tuple[list[CardFile], list[CardFile]]:
+    ) -> tuple[tuple[FileView, ...], tuple[FileView, ...]]:
         """Split the folder's files that the card's media lack into missing and left out.
 
         Args:
@@ -5533,21 +5572,25 @@ class MediaService:
             held: The fingerprints of the card's media.
 
         Returns:
-            The files that never arrived (UC-14 E3.1), then those she left out: a file without a
-            time (E5.2) or one that another card holds (E11.2).
+            The files that never arrived (UC-14 E3.1), those whose bytes cannot be read among
+            them, then those she left out: a file without a time (E5.2) or one that another card
+            holds (E11.2).
         """
         try:
-            folder = self._ports.source.files(card_label)
+            contents = self._ports.source.files(card_label)
         except OSError:
             # The card has left its reader, so no file of the folder can be named as missing.
-            return [], []
-        absent = [file for file in folder if str(file.fingerprint) not in held]
+            return (), ()
+        absent = [file for file in contents.files if str(file.fingerprint) not in held]
         with self._own.bound():
             # A file that another card holds did arrive, under that card: she left it out here
             # because another deployment holds it (UC-14 E11.2), so it is no missing file.
             elsewhere = records.recorded_fingerprints(str(file.fingerprint) for file in absent)
         missing = [f for f in absent if f.time is not None and str(f.fingerprint) not in elsewhere]
-        return missing, [file for file in absent if file not in missing]
+        left_out = tuple(file.file_view() for file in absent if file not in missing)
+        # A file without bytes has no fingerprint to look up, so it counts as missing.
+        unread = tuple(file.file_view() for file in contents.unread)
+        return tuple(file.file_view() for file in missing) + unread, left_out
 
     def _media_of_card(self, card: CardId) -> list[tuple[CardMediumRow, MediaRow]]:
         """Read the media of a card, whoever recorded them, in the order of their file names."""
