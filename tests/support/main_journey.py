@@ -1,8 +1,9 @@
-"""The steps of the main journey of D-1071, which two suites share.
+"""The steps of the main journey of D-1071, which its suites share.
 
 The integration test of five running cores performs every step through the local API. The window's
 end-to-end journey performs the steps that have a screen through the window, and takes the others
-from here, so both suites walk one journey (UC-10, UC-14, UC-01, UC-02, UC-16, UC-11, D-1047).
+from here, so both suites walk one journey (UC-10, UC-14, UC-01, UC-02, UC-16, UC-11, D-1047). The
+window's core journey takes the steps that it shares with them from here too.
 """
 
 import csv
@@ -65,7 +66,11 @@ _DOUBT: Final = "Una persona o un animal"
 
 @dataclass(frozen=True, slots=True)
 class ObservationType:
-    """The observation field that the journey answers, with its values by Camtrap DP term."""
+    """An observation field that a journey answers, with its values by the name that chooses each.
+
+    The observation type names its values by their Camtrap DP terms, and the species field by the
+    species' common names.
+    """
 
     field: ObservationFieldId
     values: Mapping[str, str]
@@ -74,7 +79,7 @@ class ObservationType:
         """Give the answer of a value that the annotator chose.
 
         Args:
-            term: The value's Camtrap DP term, such as «animal».
+            term: The value's name in ``values``, such as «animal».
 
         Returns:
             The answer.
@@ -129,6 +134,21 @@ def check_package(package: Path, *, title: str) -> None:
         package: The folder of the package's datapackage.json.
         title: The title that the export was given.
     """
+    observations = [row["observationType"] for row in validate_package(package, title=title)]
+    # The third sequence's field stayed Open, so an export of Final fields leaves it out.
+    assert observations == [ANIMAL, ANIMAL]
+
+
+def validate_package(package: Path, *, title: str) -> list[dict[str, str]]:
+    """Validate a Camtrap DP package against the standard, and give its observations (QA-7).
+
+    Args:
+        package: The folder of the package's datapackage.json.
+        title: The title that the export was given.
+
+    Returns:
+        Each row of the observations, by the column's name.
+    """
     descriptor = json.loads((package / standard.DESCRIPTOR_FILE).read_text(encoding="utf-8"))
     assert descriptor["title"] == title
     assert descriptor["profile"] == standard.PROFILE_ADDRESS
@@ -148,9 +168,7 @@ def check_package(package: Path, *, title: str) -> None:
     ).validate()
     assert report.valid, report.flatten(["message"])
     with (package / "observations.csv").open(encoding="utf-8", newline="") as rows:
-        observations = [row["observationType"] for row in csv.DictReader(rows)]
-    # The third sequence's field stayed Open, so an export of Final fields leaves it out.
-    assert observations == [ANIMAL, ANIMAL]
+        return list(csv.DictReader(rows))
 
 
 def _profile_with_references() -> standard.Schema:
@@ -463,16 +481,16 @@ def answer_sequence(
     assignment: AssignmentId,
     sequence: SequenceId,
     track: TrackId,
-    answer: dtos.FieldAnswer,
+    *answers: dtos.FieldAnswer,
 ) -> None:
-    """Record the answer on the one animal of a sequence (UC-02).
+    """Record the answers on the one animal of a sequence (UC-02).
 
     Args:
         annotator: The annotator, on their own computer.
         assignment: The open assignment.
         sequence: The sequence.
         track: The sequence's animal.
-        answer: The answer on the animal's field.
+        *answers: The answer on each field of the animal that the batch asks.
     """
     annotator.call(
         "record_sequence_answers",
@@ -482,7 +500,7 @@ def answer_sequence(
         answer=dtos.SequenceAnswer(
             sequence=sequence,
             track_answers=(
-                dtos.TrackAnswer(track=track, field_answers=(answer,), behaviour_spans=()),
+                dtos.TrackAnswer(track=track, field_answers=answers, behaviour_spans=()),
             ),
             blank=False,
             marked_camera_setup=False,
@@ -538,7 +556,7 @@ def answer_next_sequence(
     assert isinstance(shown, dtos.SequenceToAnswer)
     sequence = shown.sequence
     assert sequence is not None
-    answer_sequence(annotator, assignment, sequence, _track_of(annotator, sequence, shown), answer)
+    answer_sequence(annotator, assignment, sequence, track_of(annotator, sequence, shown), answer)
     left = annotator.call("count_sequences_left", holder=annotator.person, assignment=assignment)
     assert isinstance(left, int)
     return left
@@ -557,7 +575,7 @@ def _wait_for_the_photos(annotator: Member) -> None:
         time.sleep(0.05)
 
 
-def _track_of(annotator: Member, sequence: SequenceId, shown: dtos.SequenceToAnswer) -> TrackId:
+def track_of(annotator: Member, sequence: SequenceId, shown: dtos.SequenceToAnswer) -> TrackId:
     """Give the sequence's animal, placing its box when no one has yet (UC-01 main.3).
 
     Args:

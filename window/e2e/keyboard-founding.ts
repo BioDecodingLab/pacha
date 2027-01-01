@@ -1,6 +1,6 @@
 /**
  * What the journeys over a running core share: they start the core from the source and found an
- * organisation through the window with the keyboard alone (D-1106, D-1119).
+ * organisation through the window, with the pointer or with the keyboard alone (D-1106, D-1119).
  */
 
 import { type ChildProcess, spawn } from 'node:child_process';
@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 import { expect, type Locator, type Page } from '@playwright/test';
 
+import { type Hands } from './hands.ts';
 import { expectNoViolation } from './running-core.ts';
 
 // The core opens its files and starts rclone before it reports its port, which can take minutes
@@ -143,44 +144,74 @@ export async function startAtTheTop(page: Page): Promise<void> {
   });
 }
 
+/** A screen of the founding, by the part of its picture's name that a journey may use. */
+export type FoundingScreen = 'welcome' | 'drive' | 'place' | 'details' | 'done';
+
 /**
- * Founds an organisation on a network drive, with the keyboard alone, and opens the start screen
- * (UC-46, D-1106).
+ * Founds an organisation on a network drive and opens the start screen (UC-46).
  *
  * @param page - The window's page, which shows PACHA on a computer that has founded nothing.
+ * @param hands - How the founder works the controls.
+ * @param check - What the journey checks on each screen before she fills it; by default the scan
+ *   with axe (D-1106).
  */
-export async function foundWithTheKeyboard(page: Page): Promise<void> {
+export async function foundThroughTheWindow(
+  page: Page,
+  hands: Hands,
+  check: (screen: FoundingScreen) => Promise<void> = () => expectNoViolation(page),
+): Promise<void> {
   await page.evaluate(() => {
     window.location.hash = '#/fundar';
   });
   await expect(page.getByRole('heading', { level: 1, name: 'Empieza con PACHA' })).toBeVisible();
-  await expectNoViolation(page);
+  await check('welcome');
 
-  await press(page, page.getByRole('radio', { name: 'Una unidad de red' }), 'Space');
-  await expect(page.getByRole('radio', { name: 'Una unidad de red' })).toBeChecked();
-  await press(page, page.getByRole('button', { name: 'Seguir' }));
+  const drive = page.getByRole('radio', { name: 'Una unidad de red' });
+  await hands.choose(drive);
+  await expect(drive).toBeChecked();
+  await hands.press(page.getByRole('button', { name: 'Seguir' }));
 
   await expect(page.getByRole('heading', { name: 'Tu unidad de red' })).toBeFocused();
-  await fill(page, page.getByRole('textbox', { name: 'Usuario' }), 'oficina');
-  await fill(page, page.getByLabel('Contraseña'), 'clave-inventada');
-  await press(page, page.getByRole('button', { name: 'Seguir' }));
+  await check('drive');
+  await hands.fill(page.getByRole('textbox', { name: 'Usuario' }), 'oficina');
+  await hands.fill(page.getByLabel('Contraseña'), 'clave-inventada');
+  await hands.press(page.getByRole('button', { name: 'Seguir' }));
 
   await expect(
     page.getByRole('heading', { name: 'Elige dónde va la carpeta de la organización' }),
   ).toBeFocused();
-  await press(page, page.getByRole('radio', { name: /Proyectos/u }), 'Space');
-  await expect(page.getByRole('radio', { name: /Proyectos/u })).toBeChecked();
-  await press(page, page.getByRole('button', { name: 'Usar este lugar' }));
+  await check('place');
+  const place = page.getByRole('radio', { name: /Proyectos/u });
+  await hands.choose(place);
+  await expect(place).toBeChecked();
+  await hands.press(page.getByRole('button', { name: 'Usar este lugar' }));
 
   await expect(page.getByRole('heading', { name: 'Funda tu organización' })).toBeFocused();
-  await fill(page, page.getByRole('textbox', { name: 'Nombre de la organización' }), 'Grupo Nube');
-  await fill(page, page.getByRole('textbox', { name: 'Nombre completo' }), 'Marta Salcedo');
-  await fill(page, page.getByRole('textbox', { name: 'Tu nombre visible' }), 'Marta');
-  await fill(page, page.getByRole('textbox', { name: 'Cómo contactarte' }), 'marta@example.org');
-  await press(page, page.getByRole('button', { name: 'Fundar la organización' }));
+  await check('details');
+  await hands.fill(page.getByRole('textbox', { name: 'Nombre de la organización' }), 'Grupo Nube');
+  await hands.fill(page.getByRole('textbox', { name: 'Nombre completo' }), 'Marta Salcedo');
+  await hands.fill(page.getByRole('textbox', { name: 'Tu nombre visible' }), 'Marta');
+  await hands.fill(page.getByRole('textbox', { name: 'Cómo contactarte' }), 'marta@example.org');
+  await hands.press(page.getByRole('button', { name: 'Fundar la organización' }));
 
   await expect(page.getByRole('heading', { name: 'Tu organización está lista' })).toBeFocused({
     timeout: FOUNDING_MS,
   });
-  await press(page, page.getByRole('button', { name: 'Ir al inicio' }));
+  await check('done');
+  await hands.press(page.getByRole('button', { name: 'Ir al inicio' }));
+}
+
+/**
+ * Founds an organisation on a network drive, with the keyboard alone, and opens the start screen
+ * (UC-46, D-1106). A radio takes the focus by script and Space chooses it, since the arrow keys
+ * move a radio group's choice.
+ *
+ * @param page - The window's page, which shows PACHA on a computer that has founded nothing.
+ */
+export async function foundWithTheKeyboard(page: Page): Promise<void> {
+  await foundThroughTheWindow(page, {
+    press: (control) => press(page, control),
+    choose: (control) => press(page, control, 'Space'),
+    fill: (field, text) => fill(page, field, text),
+  });
 }

@@ -29,6 +29,7 @@ TABLE_SPECS = frozenset({"e2e/cameras.spec.ts", "e2e/surveys.spec.ts", "e2e/smok
 # The specs of the repository's window that drive Electron, and so open every screen.
 REPOSITORY_ELECTRON_SPECS = frozenset(
     {
+        "e2e/core-journey.spec.ts",
         "e2e/installed-app.spec.ts",
         "e2e/interrupted-work.spec.ts",
         "e2e/main-journey.spec.ts",
