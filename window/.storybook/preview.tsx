@@ -6,6 +6,7 @@
 import type { Decorator, Preview } from '@storybook/react-vite';
 import { type ReactNode, useEffect } from 'react';
 
+import { LaterPartsContext } from '../src/renderer/shell/later-parts.ts';
 import '../src/renderer/styles/base.css';
 import '../src/renderer/styles/shell.css';
 
@@ -30,8 +31,15 @@ const withMode: Decorator = (Story, context) => (
   </ModeRoot>
 );
 
+// A story draws every control of the Figma, so its table of later parts hides nothing.
+const withEveryPart: Decorator = (Story) => (
+  <LaterPartsContext.Provider value={[]}>
+    <Story />
+  </LaterPartsContext.Provider>
+);
+
 const preview: Preview = {
-  decorators: [withMode],
+  decorators: [withMode, withEveryPart],
   globalTypes: {
     mode: {
       description: 'The colour mode of the design tokens',

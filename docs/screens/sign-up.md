@@ -100,7 +100,7 @@ Each departure keeps the design system ([D-1117](../decisions.md#how-the-coding-
 | --- | --- |
 | The tagline names no organisation, and the panel has no photo. | [D-1082](../decisions.md#repository-release-and-documents) and [D-1113](../decisions.md#repository-release-and-documents). |
 | No «Español / English» switch. | The texts of this screen have no English twin yet, so a switch would change nothing (point 3 below). |
-| «Añadir el código de otra organización» on the first card. | The frame has one field, and V5 needs two codes. |
+| «Añadir el código de otra organización» on the first card. Until version 1.0.0 the window [hides the button and the offer of another organisation](application-frame.md#the-window-hides-each-part-that-a-later-version-brings). | The frame has one field, and V5 needs two codes. |
 | «La carpeta de mi organización está en una unidad de red» on the first card. | No frame leads to the card of the network drive (E3). |
 | «Si tu organización todavía no usa PACHA, fúndala aquí.» and «Fundar una organización» stand below the ways to join from the start. Frame 237:75818 draws the button only under the message of a missing code. | A newcomer cannot guess that a sign-in with no code brings up the offer ([the ruling of 31 December 2026](../decisions.md#how-the-coding-runs)). |
 | The card of a network drive offers «Fundar una organización» under the message of a folder without a founding record. | The founder of a network drive reaches that message with her own folder, and no frame draws it. [UC-44](../use-cases/UC-44.md) V3.1 makes the same offer on a storage with accounts ([the ruling of 31 December 2026](../decisions.md#how-the-coding-runs)). |
@@ -138,7 +138,7 @@ The following points need the planner or a later task:
 2. No operation says whether a member signed up before. `register_computer_key` also accepts a person whom a coordinator recorded and who never signed up, so the button of V4 relies on her answer and could skip the commitment.
 3. [UC-44](../use-cases/UC-44.md) asks for English and a language switch on the first screen ([D-775](../decisions.md#phase-2-requirements-september-to-november-2026)). This screen has neither yet: its texts wait for their English twin ([ADR-0046](../adr/0046-put-an-english-twin-beside-each-text-file.md)), and issue #1186 builds the switch.
 4. On a network drive the core's `register_computer_key` refuses every person, since no record keeps her PACHA user name. The button of V4 therefore ends in a refusal there, as the [design of the module](../design/synchronisation-and-membership.md) records.
-5. Each local store holds one organisation until issue #545. The second organisation of V5 and the offer of V6 therefore end in a refusal.
+5. Each local store holds one organisation until issue #545, so the window [hides the second organisation of V5 and the offer of V6](application-frame.md#the-window-hides-each-part-that-a-later-version-brings) until version 1.0.0.
 6. A dialog is drawn outside the part of the window that a start-up question hides. A dialog that she opened before a late question therefore stays over the card.
 7. When two people share folders of one founding record, the confirmation shows both rows, and the core refuses «Unirme» with the answer 404 ([RF-7](../security/threat-model.md#computers-meet-in-the-cloud-store-through-the-record-files)). The window then says that PACHA failed, since no text of its own tells her of the two sharers yet.
 

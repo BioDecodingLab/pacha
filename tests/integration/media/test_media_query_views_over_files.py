@@ -2,9 +2,9 @@
 
 Each test writes rows into the real SQLite files of its own data folder, as the owners' commands
 would, and reads them back through Media's adapter and the kernel's read-only views (D-1038,
-D-1057). The name of a card's run reads Media's own file. The adapter's other reads wait for views
-whose bodies a later task writes, and ``tests/unit/media/test_query_views.py`` checks them with
-views that give answers.
+D-1057). The name of a card's run and the state of a card's latest run read Media's own file. The
+adapter's other reads wait for views whose bodies a later task writes, and
+``tests/unit/media/test_query_views.py`` checks them with views that give answers.
 """
 
 import datetime as dt
@@ -152,6 +152,30 @@ def test_the_run_that_pacha_made_after_an_import_is_named_by_its_cards_labels(
     )
 
     assert names == ("RIO03_R1, RIO04_R1",)
+
+
+def test_a_card_takes_the_state_of_a_survey_run_that_was_sent_one_of_its_sequences(
+    module_files: ModuleFiles, own: OwnRows
+) -> None:
+    card, without = CardId(uuid.uuid4()), CardId(uuid.uuid4())
+    sent, unsent = SequenceId(uuid.uuid4()), SequenceId(uuid.uuid4())
+    module_files.arrange(
+        Module.MEDIA,
+        "card_medium",
+        {"card": card, "sequence": sent},
+        {"card": without, "sequence": unsent},
+    )
+    # A run that a person started over a survey names no card.
+    run = module_files.arrange(
+        Module.MODELS,
+        "inference_run",
+        {"state": InferenceRunState.FINISHED, "cards": frozenset()},
+    )[0]
+    module_files.arrange(Module.MODELS, "run_sequence", {"inference_run": run, "sequence": sent})
+    views = _views(module_files, own)
+
+    assert views.run_state_after(card) == InferenceRunState.FINISHED
+    assert views.run_state_after(without) is None
 
 
 def test_the_earliest_erasure_of_a_message_bounds_the_backups_that_still_hold_its_text(

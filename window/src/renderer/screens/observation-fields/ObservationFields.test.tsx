@@ -1,10 +1,16 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
+import { LocalApiProvider } from '../../api/LocalApiContext.tsx';
+import type { SignedInPerson } from '../../api/sign-in.tsx';
+import { renderWithAnswers } from '../../testing/render-with-answers.ts';
+import { tabStops } from '../../testing/tab-stops.ts';
+import { ObservationFields } from './ObservationFields.tsx';
 import {
   ANNOTATOR,
   answered,
+  COORDINATOR,
   DOING,
   EXPERT,
   FieldsCore,
@@ -69,6 +75,36 @@ describe('the list of fields (UC-43)', () => {
       screen.queryByRole('button', { name: 'Marcar como restringido' }),
     ).not.toBeInTheDocument();
     expect(screen.getByText(/Solo una coordinadora puede marcar/u)).toBeVisible();
+  });
+});
+
+describe('the acts of the mark before version 0.4.0 (D-1114)', () => {
+  // The page as the window draws it, which asks the table of later parts.
+  async function openToday(person: SignedInPerson): Promise<void> {
+    await renderWithAnswers(() => {
+      render(
+        <LocalApiProvider api={new FieldsCore([DOING, { ...NEST, readers: 'coordinators only' }])}>
+          <ObservationFields person={person} />
+        </LocalApiProvider>,
+      );
+    });
+  }
+
+  it.each([
+    ['an unmarked field', /^Qué hace/u, 'Marcar como restringido'],
+    ['a marked field', /^Lugar/u, 'Cambiar quién lo lee o levantar la marca'],
+  ])('offers a coordinator no act of the mark on %s', async (_, row, act) => {
+    await openToday(COORDINATOR);
+    await userEvent.click(fieldRow(row));
+
+    expect(screen.queryByRole('button', { name: act })).not.toBeInTheDocument();
+    expect(await tabStops(userEvent.setup())).not.toContain(act);
+  });
+
+  it('tells an expert nothing about who marks a field', async () => {
+    await openToday(EXPERT);
+
+    expect(screen.queryByText(/Solo una coordinadora puede marcar/u)).not.toBeInTheDocument();
   });
 });
 

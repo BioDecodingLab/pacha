@@ -16,7 +16,7 @@ from typing import Final
 import pytest
 
 from pacha.shared_kernel.dtos import ArchiveSource, ClassificationTask, ModelInUse
-from pacha.shared_kernel.enumerations import TaskKind
+from pacha.shared_kernel.enumerations import InferenceRunState, TaskKind
 from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import (
@@ -24,6 +24,7 @@ from pacha.shared_kernel.identifiers import (
     ModelId,
     ObservationFieldId,
     PersonId,
+    SequenceId,
     TaskId,
 )
 from pacha.shared_kernel.records import archive_named, card_named
@@ -40,6 +41,7 @@ SPECIES_MODEL: Final = ModelId(uuid.UUID(int=8302))
 DETECTION: Final = ObservationFieldId(uuid.UUID(int=8311))
 SPECIES: Final = ObservationFieldId(uuid.UUID(int=8312))
 ANNOTATOR: Final = PersonId(uuid.UUID(int=8321))
+MINE: Final = SequenceId(uuid.UUID(int=8341))
 NOON: Final = dt.datetime(2030, 1, 7, 12, 0, tzinfo=dt.UTC)
 
 
@@ -63,29 +65,33 @@ def _runs_view(files: ModuleFiles) -> InferenceRunView:
 
 
 @dataclasses.dataclass(frozen=True)
-class _RunRow:
-    """One run of the models over a card, as Models and datasets keeps it."""
+class _RunRow:  # pylint: disable=too-many-instance-attributes  # One field per column set.
+    """One run of the models, as Models and datasets keeps it."""
 
-    card: uuid.UUID = CARD
+    card: uuid.UUID | None = CARD
     minute: int = 0
     sequences: int = 1
     started_by: PersonId | None = None
     task: TaskId | None = None
     models: tuple[tuple[ModelId, bool], ...] = ((DETECTOR, False),)
+    state: InferenceRunState = InferenceRunState.FINISHED
+    sent: tuple[uuid.UUID, ...] = ()
+    record: uuid.UUID | None = None
 
 
 def _run(files: ModuleFiles, row: _RunRow) -> InferenceRunId:
-    """Write one run of the models over a card, with its task when this computer started it."""
+    """Write one run of the models, with its task when this computer started it."""
     run = InferenceRunId(uuid.uuid4())
     files.arrange(
         Module.MODELS,
         "inference_run",
         {
             "id": run,
-            "cards": frozenset({row.card}),
+            "state": row.state,
+            "cards": frozenset() if row.card is None else frozenset({row.card}),
             "started_by": row.started_by,
             "recorded_at": _minutes(row.minute),
-            "record": uuid.uuid4(),
+            "record": row.record or uuid.uuid4(),
         },
     )
     files.arrange(
@@ -96,10 +102,11 @@ def _run(files: ModuleFiles, row: _RunRow) -> InferenceRunId:
             for model, untested in row.models
         ),
     )
+    sent = (*row.sent, *(uuid.uuid4() for _ in range(row.sequences)))
     files.arrange(
         Module.MODELS,
         "run_sequence",
-        *({"inference_run": run, "sequence": uuid.uuid4()} for _ in range(row.sequences)),
+        *({"inference_run": run, "sequence": sequence} for sequence in sent),
     )
     if row.task is not None:
         files.arrange(Module.MODELS, "run_task", {"run": run, "task": row.task})
@@ -165,6 +172,43 @@ def test_a_card_without_a_run_here_after_its_import_has_no_classification(
 
     with pytest.raises(LookupError, match="ran no model over the card"):
         view.classification_of(CARD)
+
+
+def test_a_card_gives_the_state_of_its_latest_run_whoever_started_it(
+    module_files: ModuleFiles,
+) -> None:
+    view = _runs_view(module_files)
+    _run(module_files, _RunRow(minute=0, task=TaskId(uuid.uuid4())))
+    _run(module_files, _RunRow(minute=10, started_by=ANNOTATOR, state=InferenceRunState.RUNNING))
+    _run(module_files, _RunRow(card=OTHER_CARD, minute=20, state=InferenceRunState.FAILED))
+
+    assert view.state_after(CARD, set()) == InferenceRunState.RUNNING
+
+
+def test_a_card_that_no_run_named_has_no_state(module_files: ModuleFiles) -> None:
+    view = _runs_view(module_files)
+    _run(module_files, _RunRow(card=OTHER_CARD))
+
+    with pytest.raises(LookupError, match="no run of the models covered the card"):
+        view.state_after(CARD, {MINE})
+
+
+def test_a_card_counts_a_run_over_a_survey_that_was_sent_one_of_its_sequences(
+    module_files: ModuleFiles,
+) -> None:
+    view = _runs_view(module_files)
+    _run(module_files, _RunRow(card=None, sent=(MINE,), state=InferenceRunState.FINISHED))
+
+    assert view.state_after(CARD, {MINE, SequenceId(uuid.uuid4())}) == InferenceRunState.FINISHED
+
+
+def test_the_later_record_orders_two_runs_of_one_stamp(module_files: ModuleFiles) -> None:
+    view = _runs_view(module_files)
+    first, second = uuid.UUID(int=8331), uuid.UUID(int=8332)
+    _run(module_files, _RunRow(record=second, state=InferenceRunState.FAILED))
+    _run(module_files, _RunRow(record=first, state=InferenceRunState.RUNNING))
+
+    assert view.state_after(CARD, set()) == InferenceRunState.FAILED
 
 
 def _task(files: ModuleFiles, kind: TaskKind, minute: int, *works_on: uuid.UUID) -> TaskId:

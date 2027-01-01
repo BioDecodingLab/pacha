@@ -4,7 +4,8 @@ Annotation owns the fields and the batches, Models and datasets the dataset vers
 of the models, the Field register the surveys and the deployments, and Synchronisation and
 membership the arrived records. Each module's file is
 private to it, so Media reads their data only through the read-only views that the module's design
-names (D-1038, D-1057). The name of a run also reads the labels of its cards in Media's own file.
+names (D-1038, D-1057). The name of a run also reads the labels of its cards in Media's own file,
+and the state of a card's latest run reads the card's sequences there.
 When the owner of a view writes its body, the query that depends on it answers with no change here
 (C12 and C13 of D-1066; QR1 in docs/design/media.md).
 """
@@ -61,7 +62,7 @@ class MediaQueryViews:  # pylint: disable=too-many-instance-attributes  # One vi
         """Keep Media's own file and the eight views that answer.
 
         Args:
-            own: Media's own file, which holds the label of each card.
+            own: Media's own file, which holds the label and the sequences of each card.
             fields: Annotation's view of the fields of a sequence.
             surveys: The Field register's view of the surveys.
             deployments: The Field register's view of the deployments.
@@ -157,6 +158,9 @@ class MediaQueryViews:  # pylint: disable=too-many-instance-attributes  # One vi
     def run_state_after(self, card: CardId) -> InferenceRunState | None:
         """Give the state of the latest run over a card, from Models and datasets' file.
 
+        A run that a person starts over deployments, a survey or batches names no card, so the
+        view takes the card's sequences, which Media's own file holds (UC-33 main step 1).
+
         Args:
             card: The card.
 
@@ -164,8 +168,10 @@ class MediaQueryViews:  # pylint: disable=too-many-instance-attributes  # One vi
             The state, or None when no run covered the card: the view raises LookupError then, as
             its ``classification_of`` does.
         """
+        with self._own.bound():
+            sequences = media_rows.card_sequences(card)
         try:
-            return self._runs.state_after(card)
+            return self._runs.state_after(card, sequences)
         except LookupError:
             return None
 

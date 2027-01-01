@@ -4,7 +4,7 @@
 
 ## Overview
 
-The screen «Campos y especies» lets an expert or a coordinator create, change and delete observation fields, and keep the organisation's species list ([UC-43](../use-cases/UC-43.md), [D-801](../decisions.md#phase-2-requirements-september-to-november-2026)). The screen has two pages: the field list at `#/observacion` and the species list at `#/especies`, both under «Organización». The home's step «Dar la tabla de especies» opens the species list. A coordinator alone restricts a field, changes who reads it and lifts the mark.
+The screen «Campos y especies» lets an expert or a coordinator create, change and delete observation fields, and keep the organisation's species list ([UC-43](../use-cases/UC-43.md), [D-801](../decisions.md#phase-2-requirements-september-to-november-2026)). The screen has two pages: the field list at `#/observacion` and the species list at `#/especies`, both under «Organización». The home's step «Dar la tabla de especies» opens the species list. A coordinator alone restricts a field, changes who reads it and lifts the mark, and the window [hides those acts](application-frame.md#the-window-hides-each-part-that-a-later-version-brings) until version 0.4.0 ([D-1114](../decisions.md#how-the-coding-runs)).
 
 ## Background
 

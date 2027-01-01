@@ -43,6 +43,7 @@ import {
   ReadyCard,
   StopCard,
 } from './SignUpCards.tsx';
+import { LaterPart, useIsLater } from '../../shell/later-parts.ts';
 import { SIGN_UP_TEXTS } from './texts.ts';
 
 type Prefill = components['schemas']['SignUpPrefill'];
@@ -131,6 +132,7 @@ export function SignUp(props: SignUpProps): ReactNode {
 function SignUpFlow({ onDone, onFoundInstead, onRegistered, onDecline }: SignUpProps): ReactNode {
   const api = useLocalApi();
   const notices = useBriefNotices();
+  const secondOrganisationIsLater = useIsLater(LaterPart.SecondOrganisation);
   const [stage, setStage] = useState<Stage>({ kind: 'join' });
   const [codes, setCodes] = useState<readonly string[]>(['']);
   const [problem, setProblem] = useState<JoinProblem | undefined>(undefined);
@@ -542,7 +544,8 @@ function SignUpFlow({ onDone, onFoundInstead, onRegistered, onDecline }: SignUpP
             }}
             onSubmit={signIn}
             onAddCode={
-              onDecline === undefined
+              // Until a computer holds two organisations, she joins one with one code.
+              !secondOrganisationIsLater && onDecline === undefined
                 ? () => {
                     setCodes([...codes, '']);
                   }

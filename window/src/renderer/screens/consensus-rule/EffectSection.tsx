@@ -170,8 +170,9 @@ export function EffectSection(props: EffectSectionProps): ReactNode {
       </>
     );
   const removed = changes.flatMap((change) => (change.kind === 'species' ? change.removed : []));
-  // The core fills none of boxes, narrowed number fields and stations yet, so a change that
-  // could touch one reads as not calculated and never as «Ninguna» (D-1114).
+  // A change that could touch a list never reads as «Ninguna» over an empty one (D-1114). The
+  // core lists no narrowed number field before version 0.5.0. It does list the boxes and the
+  // stations, whose sentence issue #1004 corrects.
   const touchesBoxes = changes.some(
     (change) =>
       !(change.kind === 'scalar' && GROUPS.audit.some((each) => each.name === change.name)),
@@ -265,7 +266,9 @@ export function EffectSection(props: EffectSectionProps): ReactNode {
           <p className="rule-note">
             {effect.number_fields_leaving_final.length > 0
               ? TEXTS.fieldCount(effect.number_fields_leaving_final.length)
-              : untouched(touchesRanges, TEXTS.noNarrowed)}
+              : touchesRanges
+                ? TEXTS.narrowedInLaterVersion
+                : TEXTS.noNarrowed}
           </p>
         </section>
         <section className="rule-group rule-group--card" aria-label={TEXTS.stations}>

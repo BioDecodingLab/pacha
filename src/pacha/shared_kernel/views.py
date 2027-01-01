@@ -3668,6 +3668,16 @@ _MODELS_OF_RUN: Final = (
     ' WHERE "model_use"."inference_run" = ? ORDER BY "model"."name", "model"."id"'
 )
 _SEQUENCES_OF_RUN: Final = 'SELECT COUNT(*) FROM "run_sequence" WHERE "inference_run" = ?'
+# A run over deployments, a survey or batches names no card, so the sequences that it was sent
+# also tie it to a card (UC-33 main step 1). The later record orders two runs, which every
+# computer does alike (D-694).
+_STATE_OF_LATEST_RUN: Final = (
+    'SELECT "state" FROM "inference_run"'
+    ' WHERE EXISTS (SELECT 1 FROM json_each("inference_run"."cards") WHERE "value" = ?)'
+    ' OR "id" IN (SELECT "run_sequence"."inference_run" FROM json_each(?) AS wanted'
+    ' CROSS JOIN "run_sequence" ON "run_sequence"."sequence" = wanted."value")'
+    ' ORDER BY "recorded_at" DESC, "record" DESC LIMIT 1'
+)
 
 
 class InferenceRunView(ReadOnlyView):
@@ -3738,23 +3748,32 @@ class InferenceRunView(ReadOnlyView):
         """
         raise NotImplementedError
 
-    def state_after(self, card: CardId) -> InferenceRunState:
+    def state_after(self, card: CardId, sequences: AbstractSet[SequenceId]) -> InferenceRunState:
         """Give the state of the latest run of the models over a card.
+
+        A run covers a card when it names the card, or when it was sent one of the card's
+        sequences. The latest such run counts, whether PACHA started it after the card's import
+        or a person started it later (UC-52 V1.2).
 
         Steps that call it: list_imports 5.
 
         Args:
             card: The card.
+            sequences: The sequences of the card, which only Media's file holds.
 
         Returns:
-            The state of the run that PACHA started after the card's import.
+            The state of the latest run that covered the card.
 
         Raises:
-            LookupError: When no run covered the card, as in ``classification_of``. The case is
-                real, so Media's list of imports shows the card with no run (QR6 in
-                docs/design/media.md).
+            LookupError: When no run covered the card. The case is real, so Media's list of
+                imports shows the card with no run (QR6 in docs/design/media.md).
         """
-        raise NotImplementedError
+        wanted = (to_column(card), to_column(set(sequences)))
+        rows = self._owner_file.rows(_STATE_OF_LATEST_RUN, wanted)
+        if not rows:
+            message = f"no run of the models covered the card {card}"
+            raise LookupError(message)
+        return InferenceRunState(str(rows[0][0]))
 
     def scope_media(self, scope: InferenceScope) -> set[MediaId]:
         """Reads data that another module offers through this read-only view.

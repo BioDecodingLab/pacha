@@ -14,7 +14,8 @@
  *
  * A card given again names the files that PACHA copies again and the sequences that changed
  * (UC-14 V1, frame 237:34873), and a cancelled copy says what PACHA removed or kept (V15, frame
- * 886:115989). The result also opens the card as the models alone read it (V13, `ModelsOnly.tsx`).
+ * 886:115989). From version 0.2.0 the result also opens the card as the models alone read it (V13,
+ * `ModelsOnly.tsx`); until then the window hides that button (`shell/later-parts.ts`, D-1114).
  *
  * The copy and its result also show the files that another computer's import of the same card
  * recorded meanwhile (UC-14 E16, frame 886:117080). The screen asks the core at each change of the
@@ -83,6 +84,7 @@ import {
   unreadableFolder,
   wholeCardRecorded,
 } from './before-copy.ts';
+import { LaterPart, useIsLater } from '../../shell/later-parts.ts';
 import { AlreadyImported, NoSpace, StorageRefused, Unreadable } from './BeforeCopy.tsx';
 import { dayLabel, isoDuration } from './format.ts';
 import {
@@ -385,6 +387,7 @@ function ImportFlow({
   tabs,
 }: ImportCardScreenProps & { readonly person: string }): ReactNode {
   const api = useLocalApi();
+  const modelsOnlyIsLater = useIsLater(LaterPart.ModelsOnlyCard);
   const [folder, setFolder] = useState('');
   const [timeLapse, setTimeLapse] = useState(false);
   const [folderTouched, setFolderTouched] = useState(false);
@@ -1149,7 +1152,7 @@ function ImportFlow({
           }
           actions={
             <>
-              {result.classification.models.length === 0 ? null : (
+              {modelsOnlyIsLater || result.classification.models.length === 0 ? null : (
                 <Button
                   variant={ButtonVariant.Soft}
                   onClick={() => {

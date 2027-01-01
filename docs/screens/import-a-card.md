@@ -252,7 +252,7 @@ The following table records where the screen departs from its frames ([D-1117](.
 | The card writes «personas expertas» and adds the list for an organisation with no expert, where the frame writes «las expertas». | PACHA serves any organisation, and V1 names that list ([D-941](../decisions.md#phase-2-requirements-september-to-november-2026), [D-943](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | Step 2 of a repeated import shows the files to copy again. | No frame draws that step, and V1 lists those files before she confirms. |
 | With no model in use, the result shows no card of the models and no «Analizar solo con los modelos», where 56:3974 draws the card. | No run exists then, and step 4 of UC-14 speaks of the models in use. |
-| The result offers «Analizar solo con los modelos», which opens the model-only view. | No frame draws how she says that nobody will annotate the card, and no operation records it. |
+| The result offers «Analizar solo con los modelos», which opens the model-only view. Until version 0.2.0 the window [hides the button](application-frame.md#the-window-hides-each-part-that-a-later-version-brings). | No frame draws how she says that nobody will annotate the card, and no operation records it. |
 | The run's card leaves out the time estimate and the detection threshold of 886:116242. | No operation of this screen gives them. |
 | The run's card writes «702 secuencias», where 886:116242 writes «las 200 secuencias». | A run after a repeated import covers only the new sequences of the card. |
 | «Seguir la ejecución» is left out. | The work pill of the top bar follows the run. |

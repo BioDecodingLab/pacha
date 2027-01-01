@@ -355,7 +355,7 @@ describe('the effect before she signs (UC-37 main.2)', WALK, () => {
     await seeEffect(user);
 
     const narrowed = screen.getByRole('region', { name: TEXTS.narrowed });
-    expect(narrowed).toHaveTextContent(TEXTS.notCalculated);
+    expect(narrowed).toHaveTextContent('PACHA calculará esta parte en la versión 0.5.0.');
     expect(screen.getByRole('region', { name: TEXTS.stations })).toHaveTextContent(
       TEXTS.noStations,
     );
@@ -495,7 +495,7 @@ describe('the effect before she signs (UC-37 main.2)', WALK, () => {
     await seeEffect(user);
 
     expect(screen.getByRole('region', { name: TEXTS.stations })).toHaveTextContent(
-      TEXTS.notCalculated,
+      'PACHA todavía no calcula esta parte.',
     );
   });
 
@@ -1035,7 +1035,7 @@ describe('the guards of the page', WALK, () => {
     await seeEffect(user);
 
     expect(screen.getByRole('region', { name: TEXTS.boxes })).toHaveTextContent(
-      TEXTS.notCalculated,
+      'PACHA todavía no calcula esta parte.',
     );
   });
 

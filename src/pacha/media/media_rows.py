@@ -207,6 +207,20 @@ def _ids_where(column: peewee.TextField, wanted: list[str]) -> set[MediaId]:
     return found
 
 
+def card_sequences(card: CardId) -> set[SequenceId]:
+    """Read the sequences that hold a medium of a card.
+
+    Args:
+        card: The card.
+
+    Returns:
+        The sequences of the card's media; empty when Media's file holds no medium of the card.
+    """
+    rows = CardMediumRow.select(CardMediumRow.sequence).where(CardMediumRow.card == str(card))
+    # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+    return {SequenceId(uuid.UUID(row.sequence)) for row in rows.distinct()}
+
+
 def card_labels(cards: Iterable[CardId]) -> Mapping[CardId, str]:
     """Read the label of each card, which is the name of its folder.
 

@@ -569,6 +569,16 @@ The pointer run compares 30 pictures at 1440 px, on Linux only. Each picture hol
 
 A fixed text takes the place of each date, time, batch code, recovery code, freed size and folder that a screen writes ([D-1119](decisions.md#rules-of-the-code)). Masks cover what no text reaches: the folders typed into fields and the lists of fields, which each founding orders anew. Masks also cover the photos that follow the order of a batch's sequences, which differs in each run.
 
+## A journey fails on a part that a later version brings
+
+The window hides each part that a later version brings ([application frame](screens/application-frame.md#the-window-hides-each-part-that-a-later-version-brings), [D-1114](decisions.md#how-the-coding-runs)). The journeys on a running core find a control that the window forgot to hide. The relay of `e2e/running-core.ts` keeps each answer of 500 or more with its address, and each journey ends with a check of those answers. The check excuses only a 501 at an address of the list `KNOWN_UNBUILT`, which names the issues that build each address. Delete an address once its issues merge.
+
+Once the main journey ends, its pointer run opens the window of the coordinator, of the annotator and of the expert. The helper `e2e/every-screen.ts` opens each screen of the sidebar on each window and presses its enabled buttons, tabs and links once with Enter. It also opens each tab again and presses the controls of the tab's panel. A control of the top bar counts once, a screen's control once per screen, and controls that read alike count one by one. The helper fails on an unknown answer of 500 or 501 and on the text «todavía no está construida», and it names the press or the opening screen that brought it.
+
+The helper leaves out the controls inside a dialog or a menu that a press opens, and those of a page that a button or a link opens inside a screen. It stops a screen after 80 presses. It also leaves out the controls of `SKIPPED`, each with its reason.
+
+To skip a control, add its name and the reason in words to `SKIPPED`. Today the list holds «Imprimir el código», which opens the print dialog of the system. `e2e/every-screen.spec.ts` checks the helper on invented pages.
+
 ## Exploratory sessions
 
 The sessions of the main journey ran on 24 December 2026, one for each charter of the test strategy ([D-1119](decisions.md#rules-of-the-code)). The sessions applied the frameworks of Full Stack Testing, Ch. 2, such as boundary values and state transitions, to invented data ([D-1082](decisions.md#repository-release-and-documents)). Charter 4 ran in the built window, and the other charters ran there and through the local API of running cores. No session changed code or a test, and each finding became an issue labelled «finding» with its team's label.

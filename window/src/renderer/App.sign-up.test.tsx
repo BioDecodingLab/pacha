@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FakeLocalApi } from './api/fake-local-api.ts';
 import { App } from './App.tsx';
 import { done, invitedApi, joinCode, NUBE, PARAMO } from './screens/sign-up/sign-up.fixtures.ts';
+import { EveryPart } from './testing/every-part.tsx';
 
 const SIGNED_IN = '/synchronisation/get_signed_in_person';
 
@@ -84,7 +85,7 @@ describe('the sign-up in the window', WALK, () => {
     const user = userEvent.setup();
     const reads = (): number => api.calls.filter((call) => call.path === SIGNED_IN).length;
 
-    render(<App api={api} onHeavyWorkChange={vi.fn()} />);
+    render(<App api={api} onHeavyWorkChange={vi.fn()} />, { wrapper: EveryPart });
     await settle();
     const title = document.title;
     api.answer(SIGNED_IN, done(SARA));
@@ -111,7 +112,7 @@ describe('the sign-up in the window', WALK, () => {
     const api = invitedApi().answer(SIGNED_IN, done(null));
     const user = userEvent.setup();
 
-    render(<App api={api} onHeavyWorkChange={vi.fn()} />);
+    render(<App api={api} onHeavyWorkChange={vi.fn()} />, { wrapper: EveryPart });
     await settle();
     await user.click(screen.getByRole('button', { name: 'Entrar con Google' }));
     await user.click(screen.getByRole('button', { name: 'Fundar una organización' }));
@@ -125,7 +126,7 @@ describe('the sign-up in the window', WALK, () => {
       .answer('/synchronisation/get_display_name_conflict', done(null))
       .answer('/synchronisation/list_organisations_offered', done([NUBE]));
 
-    render(<App api={api} onHeavyWorkChange={vi.fn()} />);
+    render(<App api={api} onHeavyWorkChange={vi.fn()} />, { wrapper: EveryPart });
 
     expect(
       await screen.findByRole('heading', {
@@ -144,7 +145,7 @@ describe('the sign-up in the window', WALK, () => {
       .answer('/synchronisation/list_folders_with_founding_record', done([]));
     const user = userEvent.setup();
 
-    render(<App api={api} onHeavyWorkChange={vi.fn()} />);
+    render(<App api={api} onHeavyWorkChange={vi.fn()} />, { wrapper: EveryPart });
     await user.type(await screen.findByLabelText('Código para unirse'), joinCode());
     await user.click(screen.getByRole('button', { name: 'Unirme' }));
     await user.click(await screen.findByRole('button', { name: 'Fundar una organización' }));
@@ -163,7 +164,7 @@ describe('the sign-up in the window', WALK, () => {
       .answer('/synchronisation/get_display_name_conflict', done(null))
       .answer('/synchronisation/list_organisations_offered', done([NUBE]));
     const user = userEvent.setup();
-    render(<App api={api} onHeavyWorkChange={vi.fn()} />);
+    render(<App api={api} onHeavyWorkChange={vi.fn()} />, { wrapper: EveryPart });
     await user.click(await screen.findByRole('button', { name: 'No unirme' }));
     await goTo('#/reemplazar-cliente');
     await comeBack(api);
@@ -180,7 +181,7 @@ describe('the sign-up in the window', WALK, () => {
     const user = userEvent.setup();
     const reads = (): number => api.calls.filter((call) => call.path === SIGNED_IN).length;
 
-    render(<App api={api} onHeavyWorkChange={vi.fn()} />);
+    render(<App api={api} onHeavyWorkChange={vi.fn()} />, { wrapper: EveryPart });
     await user.type(await screen.findByLabelText('Nombre visible'), 'Sara M.');
     const before = reads();
     await user.click(screen.getByRole('button', { name: 'Guardar' }));
