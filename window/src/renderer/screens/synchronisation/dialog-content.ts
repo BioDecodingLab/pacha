@@ -1,7 +1,7 @@
 /**
  * Builds what the pill and the dialog show from the facts that the core gave: the pill's words
  * and colour, and the dialog's tile, title, description and rows for each standing (UC-10
- * main, V1 to V3, E1, E3).
+ * main, V1 to V3, E1 to E3, E7, E11, E12, E14).
  *
  * The functions are pure, so a test checks each standing without a window.
  */
@@ -16,10 +16,14 @@ import {
   secondsOf,
   Standing,
 } from './sync-view.ts';
+import type { components } from '../../../shared/api/schema.ts';
+import { shortKey } from '../background-work/notice-kinds.ts';
 import type { SyncGlyphName } from './glyphs.tsx';
+import type { UnstampedFile } from './unstamped-files.ts';
 import {
   changedText,
   CONTENT,
+  missingFileText,
   offlineForText,
   offlineText,
   outboxText,
@@ -28,8 +32,10 @@ import {
   receivedText,
   ROW,
   sentText,
+  shortfallText,
   synchronisedTitle,
   takesText,
+  unstampedText,
   volumeText,
   waitingPhotosText,
   waitingPillText,
@@ -50,6 +56,14 @@ export interface ExchangeFacts {
   readonly report: ExchangeReport | undefined;
   /** What a first exchange will download, read while none has ended. */
   readonly plan: FirstSynchronisationPlan | undefined;
+  /** The records in the outbox, when `get_outbox_summary` answered. */
+  readonly answersWaiting: number | undefined;
+  /** The files that went a day without their stamps, read from a coordinator's notices. */
+  readonly unstamped: readonly UnstampedFile[];
+  /** The readable codes of her batches by identifier, read when photos did not fit. */
+  readonly batchCodes: ReadonlyMap<string, string>;
+  /** Whether this window made the new key that the computer asked for (UC-10 E12). */
+  readonly keyMade: boolean;
 }
 
 /** What the pill shows. */
@@ -113,7 +127,11 @@ export function pillOf(facts: ExchangeFacts, working: boolean): PillSummary {
         'cloud-arrow-up',
       );
     case Standing.NewKeyNeeded:
-      return shown(pillWithOutbox([PILL.newKeyNeeded], waiting), PillTone.Warning, 'cloud-slash');
+      // Once this window made the key, none is missing, so the pill says only what waits, which
+      // holds at least the registration of the new key (UC-10 E12).
+      return facts.keyMade
+        ? shown(waitingPillText(waiting), PillTone.Warning, 'cloud-arrow-up')
+        : shown(pillWithOutbox([PILL.newKeyNeeded], waiting), PillTone.Warning, 'cloud-slash');
   }
 }
 
@@ -134,8 +152,8 @@ export type TileTone = (typeof TileTone)[keyof typeof TileTone];
 export interface DialogContent {
   /** The tile's colouring. */
   readonly tone: TileTone;
-  /** The tile's icon. */
-  readonly glyph: SyncGlyphName;
+  /** The tile's icon: a cloud, or the circle of a warning for a restored computer. */
+  readonly glyph: SyncGlyphName | 'warning-circle';
   /** The dialog's title. */
   readonly title: string;
   /** The line under the title, or undefined when the rows say it all. */
@@ -144,6 +162,8 @@ export interface DialogContent {
   readonly rows: readonly DataRow[];
   /** A line under the rows that says what the window could not read, such as the plan. */
   readonly unread: string | undefined;
+  /** Whether the rows tell of an exception, which leaves the request soft. */
+  readonly reportsException: boolean;
 }
 
 function lastWorkedRow(facts: ExchangeFacts, now: Date, withSeconds: boolean): DataRow {
@@ -156,26 +176,103 @@ function lastWorkedRow(facts: ExchangeFacts, now: Date, withSeconds: boolean): D
   };
 }
 
-function outboxRow(facts: ExchangeFacts): DataRow {
-  return { label: ROW.outbox, value: outboxText(facts.status?.records_waiting ?? 0) };
+function outboxRow(facts: ExchangeFacts, waiting = facts.status?.records_waiting ?? 0): DataRow {
+  return { label: ROW.outbox, value: outboxText(waiting) };
 }
 
-function reportRows(facts: ExchangeFacts): readonly DataRow[] {
+// One row for a list, its first sentence as the value and each other one under it, so a list of
+// two files never repeats a label.
+function listRow(label: string, sentences: readonly string[], note?: string): readonly DataRow[] {
+  const [first, ...rest] = sentences;
+  if (first === undefined) {
+    return [];
+  }
+  return [{ label, value: first, also: rest, note }];
+}
+
+function spaceText({ amount, unit }: components['schemas']['DiskSpace']): string {
+  return volumeText(amount, unit);
+}
+
+// What the last exchange found besides its counts: the files that a series lacks (E14) and the
+// photos that did not fit (E7).
+function findingRows(
+  report: ExchangeReport,
+  batchCodes: ReadonlyMap<string, string>,
+): readonly DataRow[] {
+  return [
+    ...listRow(
+      ROW.missingFile,
+      report.files_missing.map(({ number, computer_key, folder }) =>
+        missingFileText(number, shortKey(computer_key), folder),
+      ),
+      CONTENT.missingNote,
+    ),
+    ...listRow(
+      ROW.notFitted,
+      report.media_not_fitted.map(({ batch, room_needed, room_free }) =>
+        shortfallText(batchCodes.get(batch), spaceText(room_needed), spaceText(room_free)),
+      ),
+    ),
+  ];
+}
+
+function stampRows(facts: ExchangeFacts, now: Date): readonly DataRow[] {
+  return listRow(
+    ROW.stamps,
+    facts.unstamped.map(({ number, computer, seenAt }) =>
+      unstampedText(number, shortKey(computer), whenText(seenAt, now)),
+    ),
+  );
+}
+
+// The rows of a success, and whether any of them tells of an exception.
+function reportRows(
+  facts: ExchangeFacts,
+  now: Date,
+  afterNewKey: boolean,
+): Pick<DialogContent, 'rows' | 'reportsException'> {
   const { report } = facts;
+  const stamps = stampRows(facts, now);
   if (report === undefined) {
-    return [outboxRow(facts)];
+    return { rows: [...stamps, outboxRow(facts)], reportsException: stamps.length > 0 };
   }
   const { final, other } = fieldChangesOf(report);
-  return [
+  const exceptions = [
+    // The exchange that follows a new key receives first and drops what the store holds, so
+    // the dialog says so beside what it sent (UC-10 E12.3, D-601).
+    ...(afterNewKey
+      ? [{ label: ROW.removed, value: CONTENT.removed, note: CONTENT.removedNote }]
+      : []),
+    ...findingRows(report, facts.batchCodes),
+    ...stamps,
+  ];
+  const rows = [
     { label: ROW.sent, value: sentText(report.records_sent, report.media_sent) },
     { label: ROW.received, value: receivedText(report.records_received, report.media_received) },
     { label: ROW.changed, value: changedText(final, other) },
+    ...exceptions,
     outboxRow(facts),
     // The Figma's row names the card, but the report lists media identifiers only, so the row
     // counts the photos (D-1117).
     ...(report.media_waiting.length > 0
       ? [{ label: ROW.photos, value: waitingPhotosText(report.media_waiting.length) }]
       : []),
+  ];
+  return { rows, reportsException: exceptions.length > 0 };
+}
+
+// The rows of frame 754:102443, without the file numbers that no operation gives. Once the window
+// made the key, only the outbox is left to say.
+function newKeyRows(facts: ExchangeFacts): readonly DataRow[] {
+  if (facts.keyMade) {
+    return [outboxRow(facts)];
+  }
+  return [
+    { label: ROW.whatItSaw, value: CONTENT.newKeySaw },
+    { label: ROW.whyItStops, value: CONTENT.newKeyWhy },
+    { label: ROW.whatToDo, value: CONTENT.newKeyToDo },
+    outboxRow(facts),
   ];
 }
 
@@ -207,10 +304,16 @@ function unreadOf(plan: FirstSynchronisationPlan | undefined): string | undefine
  *
  * @param facts - What the core said.
  * @param now - The present, which decides whether a time names its day.
+ * @param afterNewKey - Whether the person made a new key in this opening of the dialog.
  * @returns The tile, title, description and rows.
  */
-export function contentOf(facts: ExchangeFacts, now: Date): DialogContent {
-  const none = { description: undefined, rows: [], unread: undefined } as const;
+export function contentOf(facts: ExchangeFacts, now: Date, afterNewKey = false): DialogContent {
+  const none = {
+    description: undefined,
+    rows: [],
+    unread: undefined,
+    reportsException: false,
+  } as const;
   switch (facts.standing) {
     case Standing.Unknown:
       return { ...none, tone: TileTone.Warning, glyph: 'cloud-arrow-up', title: PILL.unknown };
@@ -222,6 +325,7 @@ export function contentOf(facts: ExchangeFacts, now: Date): DialogContent {
         description: CONTENT.neverDescription,
         rows: facts.plan === undefined ? [] : planRows(facts.plan),
         unread: unreadOf(facts.plan),
+        reportsException: false,
       };
     case Standing.Synchronised:
     case Standing.Waiting:
@@ -230,7 +334,7 @@ export function contentOf(facts: ExchangeFacts, now: Date): DialogContent {
         glyph: 'cloud-check',
         title: synchronisedTitle(facts.lastSucceededAt, now),
         description: CONTENT.synchronisedDescription,
-        rows: reportRows(facts),
+        ...reportRows(facts, now, afterNewKey),
         unread: undefined,
       };
     case Standing.Offline: {
@@ -249,6 +353,7 @@ export function contentOf(facts: ExchangeFacts, now: Date): DialogContent {
           outboxRow(facts),
         ],
         unread: undefined,
+        reportsException: false,
       };
     }
     case Standing.StoreFull:
@@ -270,6 +375,7 @@ export function contentOf(facts: ExchangeFacts, now: Date): DialogContent {
           outboxRow(facts),
         ],
         unread: undefined,
+        reportsException: false,
       };
     }
     case Standing.StoppedHalfway:
@@ -278,17 +384,21 @@ export function contentOf(facts: ExchangeFacts, now: Date): DialogContent {
         glyph: 'cloud-arrow-up',
         title: CONTENT.stoppedTitle,
         description: CONTENT.stoppedDescription,
-        rows: [lastWorkedRow(facts, now, false), outboxRow(facts)],
+        // The summary and the status count the same outbox. The core refuses the summary to a
+        // coordinator (D-190), so the status's count stands in for her.
+        rows: [lastWorkedRow(facts, now, false), outboxRow(facts, facts.answersWaiting)],
         unread: undefined,
+        reportsException: false,
       };
     case Standing.NewKeyNeeded:
       return {
-        tone: TileTone.Warning,
-        glyph: 'cloud-slash',
+        tone: TileTone.Danger,
+        glyph: 'warning-circle',
         title: CONTENT.newKeyTitle,
-        description: CONTENT.newKeyDescription,
-        rows: [lastWorkedRow(facts, now, false), outboxRow(facts)],
+        description: facts.keyMade ? CONTENT.newKeyMadeDescription : CONTENT.newKeyDescription,
+        rows: newKeyRows(facts),
         unread: undefined,
+        reportsException: false,
       };
   }
 }

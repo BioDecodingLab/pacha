@@ -6,26 +6,34 @@ import { describe, expect, it } from 'vitest';
 import { CurrentPersonProvider } from '../../api/current-person.tsx';
 import { FakeLocalApi } from '../../api/fake-local-api.ts';
 import { LocalApiProvider } from '../../api/LocalApiContext.tsx';
-import type { LocalApi } from '../../api/local-api.ts';
+import { Glyph } from '../../components/icons.tsx';
+import { CallOutcome, type LocalApi } from '../../api/local-api.ts';
 import type { Role } from '../../api/sign-in.tsx';
 import { ShellList } from '../../../shared/api/shell-lists.ts';
 import {
+  AFTER_NEW_KEY,
   ANNOTATOR_ROLES,
+  aReport,
   COMPUTER_KEY,
   COORDINATOR_ROLES,
   ExchangeCore,
+  FILE_MISSING,
   FULL,
   MEMBER,
   NEVER,
   NEVER_UNPLANNED,
   NEW_KEY,
+  NOT_FITTED,
   NOW,
   OFFLINE,
   OFFLINE_AN_HOUR,
   OFFLINE_COORDINATOR,
+  OTHER_KEY,
   refusedWith,
+  STOPPED,
   succeedsInto,
   SYNCHRONISED,
+  UNSTAMPED,
   WAITING,
 } from './fixtures.ts';
 import { SynchronisationTools } from './SynchronisationTools.tsx';
@@ -69,7 +77,10 @@ async function flushAfter(action: () => void): Promise<void> {
 }
 
 const SYNCHRONISE = '/synchronisation/synchronise';
+const MAKE_KEY = '/synchronisation/make_computer_key';
+const LIST_NOTICES = '/desktop_shell/list_notices';
 const OUTBOX_SUMMARY = '/synchronisation/get_outbox_summary';
+const OPEN_ASSIGNMENTS = '/annotation/list_open_assignments';
 const QUERIES = [
   '/synchronisation/get_exchange_status',
   '/synchronisation/get_last_synchronisation',
@@ -85,6 +96,10 @@ const STATUS_REFUSALS = [
 
 function pathsOf(core: ExchangeCore): readonly string[] {
   return core.calls.map(({ path }) => path);
+}
+
+function statusReads(core: ExchangeCore): number {
+  return pathsOf(core).filter((path) => path === '/synchronisation/get_exchange_status').length;
 }
 
 describe('the pill of the synchronisation', () => {
@@ -166,7 +181,7 @@ describe('the pill of the synchronisation', () => {
       }),
     ).toBeInTheDocument();
     expect(pathsOf(core).toSorted()).toEqual(
-      QUERIES.filter((path) => path !== OUTBOX_SUMMARY).toSorted(),
+      [...QUERIES.filter((path) => path !== OUTBOX_SUMMARY), LIST_NOTICES].toSorted(),
     );
   });
 
@@ -467,7 +482,7 @@ describe('the dialog of the synchronisation', () => {
     );
   });
 
-  it('offers no request while the core asks for a new key (E12)', async () => {
+  it('offers no request while the core asks for a new key, only the new key (E12)', async () => {
     const core = new ExchangeCore(
       SYNCHRONISED,
       refusedWith(NEW_KEY, { status: 409, body: { exception: 'KeyFilesNotRemembered' } }),
@@ -477,10 +492,303 @@ describe('the dialog of the synchronisation', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Sincronizar ahora' }));
 
     await within(dialog).findByRole('heading', {
-      name: 'Esta computadora necesita una llave nueva',
+      name: 'Esta computadora parece restaurada o clonada',
     });
     expect(within(dialog).queryByRole('button', { name: 'Sincronizar ahora' })).toBeNull();
+    expect(
+      within(dialog).getByRole('button', { name: 'Crear una llave nueva' }),
+    ).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: 'Cerrar' })).toBeInTheDocument();
+  });
+
+  it('makes the new key for the person, then asks for the exchange that uses it (E12)', async () => {
+    const core = new ExchangeCore(NEW_KEY, succeedsInto(AFTER_NEW_KEY));
+    const dialog = await openDialog(core);
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Crear una llave nueva' }));
+
+    await within(dialog).findByText('Lo que la nube ya tenía no se envía otra vez.');
+    const acts = core.calls.filter(({ path }) => path === MAKE_KEY || path === SYNCHRONISE);
+    expect(acts).toEqual([
+      { path: MAKE_KEY, input: { member: MEMBER } },
+      {
+        path: SYNCHRONISE,
+        input: { member: MEMBER, trigger: 'Request', scope: 'RecordsAndMedia' },
+      },
+    ]);
+    expect(within(dialog).getByRole('status')).toHaveTextContent(
+      /^Llave nueva creada y registrada a tu nombre\./u,
+    );
+    expect(within(dialog).queryByRole('button', { name: 'Crear una llave nueva' })).toBeNull();
+  });
+
+  it.each([
+    [
+      'the core refuses it',
+      { outcome: CallOutcome.Refused, refusal: { status: 500, body: { exception: 'CoreFault' } } },
+      /^El núcleo no creó la llave nueva\./u,
+    ],
+    [
+      'the secure store of the computer does not keep it',
+      {
+        outcome: CallOutcome.Refused,
+        refusal: { status: 503, body: { exception: 'SecureStoreUnavailable' } },
+      },
+      /^El núcleo no creó la llave nueva\./u,
+    ],
+    [
+      'no answer comes',
+      { outcome: CallOutcome.CoreUnavailable },
+      /^No llegó respuesta del núcleo\. PACHA no sabe si la llave nueva quedó creada\./u,
+    ],
+    [
+      'the cloud store does not answer (E3.1)',
+      {
+        outcome: CallOutcome.Refused,
+        refusal: { status: 503, body: { exception: 'CloudStoreUnavailable' } },
+      },
+      /^Crear la llave nueva necesita la nube\. No se guardó nada;/u,
+    ],
+    [
+      'the cloud store takes no write (E3.1)',
+      {
+        outcome: CallOutcome.Refused,
+        refusal: { status: 507, body: { exception: 'CloudNeeded', store: 'Full' } },
+      },
+      /^Crear la llave nueva necesita la nube, y la nube no recibe ahora/u,
+    ],
+  ] as const)(
+    'sends no exchange and keeps the act of the new key when %s (E12)',
+    async (_case, result, band) => {
+      const core = new ExchangeCore(NEW_KEY, succeedsInto(AFTER_NEW_KEY));
+      core.answerNewKeyWith(result);
+      const dialog = await openDialog(core);
+      const reads = statusReads(core);
+
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Crear una llave nueva' }));
+
+      expect(await within(dialog).findByRole('alert')).toHaveTextContent(band);
+      // The core may have made the key, so the window reads it again.
+      await waitFor(() => {
+        expect(statusReads(core)).toBe(reads + 1);
+      });
+      expect(pathsOf(core)).not.toContain(SYNCHRONISE);
+      expect(within(dialog).queryByRole('status')).toBeNull();
+      expect(
+        within(dialog).getByRole('button', { name: 'Crear una llave nueva' }),
+      ).toBeInTheDocument();
+    },
+  );
+
+  it('removes the band of the last key while the next one is made (E12)', async () => {
+    const core = new ExchangeCore(NEW_KEY);
+    core.answerNewKeyWith({ outcome: CallOutcome.CoreUnavailable });
+    const dialog = await openDialog(core);
+    const makeKey = within(dialog).getByRole('button', { name: 'Crear una llave nueva' });
+    await userEvent.click(makeKey);
+    await within(dialog).findByRole('alert');
+    core.holdRequests();
+
+    await userEvent.click(makeKey);
+
+    expect(within(dialog).queryByRole('alert')).toBeNull();
+    await flushAfter(() => {
+      core.release();
+    });
+  });
+
+  it('offers a key again when the core asks for one after it stopped asking (E12)', async () => {
+    const core = new ExchangeCore(NEW_KEY, succeedsInto(AFTER_NEW_KEY));
+    const dialog = await openDialog(core);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Crear una llave nueva' }));
+    await within(dialog).findByText('Lo que la nube ya tenía no se envía otra vez.');
+
+    await flushAfter(() => {
+      core.moveTo(NEW_KEY);
+      core.announce(ShellList.BackgroundTasks);
+    });
+
+    expect(
+      await within(dialog).findByRole('button', { name: 'Crear una llave nueva' }),
+    ).toBeInTheDocument();
+    expect(within(dialog).queryByText(/^Llave nueva creada/u)).toBeNull();
+  });
+
+  it('offers no second key after a read of the status that the core refused (E12)', async () => {
+    const core = new ExchangeCore(NEW_KEY);
+    const dialog = await openDialog(core);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Crear una llave nueva' }));
+    await within(dialog).findByRole('alert');
+
+    await flushAfter(() => {
+      core.refuseStatusWith({ status: 500, body: { exception: 'CoreFault' } });
+      core.announce(ShellList.BackgroundTasks);
+    });
+    await within(dialog).findByText(/PACHA todavía no responde/u);
+    await flushAfter(() => {
+      core.moveTo(NEW_KEY);
+      core.announce(ShellList.BackgroundTasks);
+    });
+
+    await within(dialog).findByRole('button', { name: 'Sincronizar ahora' });
+    expect(within(dialog).queryByRole('button', { name: 'Crear una llave nueva' })).toBeNull();
+  });
+
+  it('makes one key however often the person presses while the core makes it (E12)', async () => {
+    const core = new ExchangeCore(NEW_KEY, succeedsInto(AFTER_NEW_KEY), true);
+    const dialog = await openDialog(core);
+    const makeKey = within(dialog).getByRole('button', { name: 'Crear una llave nueva' });
+
+    await userEvent.click(makeKey);
+    await userEvent.click(makeKey);
+
+    expect(pathsOf(core).filter((path) => path === MAKE_KEY)).toHaveLength(1);
+    await flushAfter(() => {
+      core.release();
+    });
+  });
+
+  it('offers no second key when the exchange that follows gets no answer, only a request (E12)', async () => {
+    const core = new ExchangeCore(NEW_KEY);
+    const dialog = await openDialog(core);
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Crear una llave nueva' }));
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      /^No llegó respuesta del núcleo\./u,
+    );
+    expect(within(dialog).queryByRole('button', { name: 'Crear una llave nueva' })).toBeNull();
+    expect(within(dialog).getByRole('button', { name: 'Sincronizar ahora' })).toBeInTheDocument();
+    await userEvent.keyboard('{Escape}');
+    await userEvent.click(screen.getByRole('button', { name: /Ver la sincronización/u }));
+    expect(
+      within(await screen.findByRole('dialog')).queryByRole('button', {
+        name: 'Crear una llave nueva',
+      }),
+    ).toBeNull();
+  });
+
+  it('draws the warning circle in the tile of a computer that asks for a key (E12)', async () => {
+    const dialog = await openDialog(new ExchangeCore(NEW_KEY));
+    const { container } = render(<Glyph name="warning-circle" />);
+
+    expect(dialog.querySelector('.sync-dialog__icon')?.innerHTML).toBe(container.innerHTML);
+  });
+
+  it('asks a coordinator for her unread notices and says which file lacks its stamps (E11)', async () => {
+    const core = new ExchangeCore(UNSTAMPED);
+
+    const dialog = await openDialog(core, { roles: COORDINATOR_ROLES });
+
+    await within(dialog).findByText(/^El archivo 0003 de la computadora 9c41ab07, que llegó ayer/u);
+    expect(core.calls.find(({ path }) => path === LIST_NOTICES)?.input).toEqual({
+      member: MEMBER,
+      filter: 'Unread',
+    });
+  });
+
+  it('asks for the notices of a coordinator whose first role is another one (E11)', async () => {
+    const core = new ExchangeCore(UNSTAMPED);
+
+    const dialog = await openDialog(core, { roles: ['annotator', 'coordinator'] });
+
+    expect(await within(dialog).findByText('Sin sellos')).toBeInTheDocument();
+  });
+
+  it('keeps the report when the core refuses the list of notices (E11)', async () => {
+    const core = new ExchangeCore(UNSTAMPED);
+    core.refuseNotices();
+
+    const dialog = await openDialog(core, { roles: COORDINATOR_ROLES });
+
+    expect(await within(dialog).findByText('nada nuevo')).toBeInTheDocument();
+    expect(within(dialog).queryByText('Sin sellos')).toBeNull();
+  });
+
+  it.each([
+    ['an annotator the count of the outbox summary', ANNOTATOR_ROLES, '5 registros'],
+    ['a coordinator the count of the status', COORDINATOR_ROLES, '3 registros'],
+  ] as const)('tells %s after an exchange that stopped (E2)', async (_case, roles, waiting) => {
+    const core = new ExchangeCore({
+      ...STOPPED,
+      offline: roles === COORDINATOR_ROLES ? undefined : 'PT0S',
+      summaryWaiting: 5,
+    });
+
+    const dialog = await openDialog(core, { roles });
+
+    expect(await within(dialog).findByText('Por enviar')).toBeInTheDocument();
+    expect(within(dialog).getByText('Por enviar').closest('div')).toHaveTextContent(waiting);
+  });
+
+  it('never asks another role for the notices, which tell only coordinators of stamps (E11)', async () => {
+    const core = new ExchangeCore(UNSTAMPED);
+
+    const dialog = await openDialog(core, { roles: ANNOTATOR_ROLES });
+
+    await within(dialog).findByText('nada nuevo');
+    expect(pathsOf(core)).not.toContain(LIST_NOTICES);
+    expect(within(dialog).queryByText('Sin sellos')).toBeNull();
+  });
+
+  it('lists each missing file of the report under one label (E14)', async () => {
+    const dialog = await openDialog(
+      new ExchangeCore({
+        ...FILE_MISSING,
+        report: aReport({
+          files_missing: [
+            { computer_key: OTHER_KEY, folder: 'shared', number: 3 },
+            { computer_key: OTHER_KEY, folder: 'shared', number: 4 },
+          ],
+        }),
+      }),
+    );
+
+    const row = (await within(dialog).findByText('Falta')).closest('div');
+
+    expect(row).toHaveTextContent('El archivo 0003 de la computadora 9c41ab07');
+    expect(row).toHaveTextContent('El archivo 0004 de la computadora 9c41ab07');
+    expect(within(dialog).getAllByText('Falta')).toHaveLength(1);
+  });
+
+  it('names the batch whose photos did not fit from her open assignments (E7)', async () => {
+    const core = new ExchangeCore(NOT_FITTED);
+
+    const dialog = await openDialog(core);
+
+    expect(
+      await within(dialog).findByText(/^Las fotos del lote RIV25-1002-7f3a piden 2,3 GB/u),
+    ).toBeVisible();
+    expect(core.calls.find(({ path }) => path === OPEN_ASSIGNMENTS)?.input).toEqual({
+      member: MEMBER,
+      holder: MEMBER,
+    });
+  });
+
+  it('keeps the report when the core refuses the list of open assignments (E7)', async () => {
+    const core = new ExchangeCore(NOT_FITTED);
+    core.refuseAssignments();
+
+    const dialog = await openDialog(core);
+
+    expect(await within(dialog).findByText(/^Las fotos de un lote piden/u)).toBeVisible();
+  });
+
+  it('never asks a role that the core refuses for the open assignments (E7)', async () => {
+    const core = new ExchangeCore(NOT_FITTED);
+
+    const dialog = await openDialog(core, { roles: ['ML practitioner'] });
+
+    expect(await within(dialog).findByText(/^Las fotos de un lote piden/u)).toBeVisible();
+    expect(pathsOf(core)).not.toContain(OPEN_ASSIGNMENTS);
+  });
+
+  it('draws «Sincronizar ahora» soft when the report tells of a missing file (E14)', async () => {
+    const dialog = await openDialog(new ExchangeCore(FILE_MISSING));
+
+    expect(within(dialog).getByRole('button', { name: 'Sincronizar ahora' })).toHaveClass(
+      'button--soft',
+    );
   });
 
   it('draws «Sincronizar ahora» amber after a success and soft in a failure', async () => {
