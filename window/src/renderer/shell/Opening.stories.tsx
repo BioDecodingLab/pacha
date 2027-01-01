@@ -1,9 +1,11 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { expect, fn, within } from 'storybook/test';
+import { expect, fn, waitFor, within } from 'storybook/test';
 
 import { App } from '../App.tsx';
 import { CallOutcome, type LocalApi } from '../api/local-api.ts';
 import { homeCore, NORA } from '../screens/home/fixtures.ts';
+import { DISK_LOCK_NAMES } from '../screens/sign-up/texts.ts';
+import { OPENING_TEXTS } from './opening-texts.ts';
 
 const ADVICE = '/synchronisation/get_disk_lock_advice';
 const RECOVER = '/desktop_shell/recover_background_work';
@@ -43,7 +45,7 @@ export const Checking: Story = {
     await expect(
       await within(canvasElement).findByRole('heading', {
         level: 1,
-        name: 'PACHA revisa esta computadora',
+        name: OPENING_TEXTS.checking.title,
       }),
     ).toBeVisible();
   },
@@ -59,7 +61,7 @@ export const DiskUnlocked: Story = {
   },
   play: async ({ canvasElement }) => {
     await expect(await within(canvasElement).findByRole('alert')).toHaveTextContent(
-      'no está bloqueado',
+      OPENING_TEXTS.unlocked(DISK_LOCK_NAMES.DeviceEncryption),
     );
   },
 };
@@ -72,8 +74,9 @@ export const ChecksFailed: Story = {
   args: { api: homeCore(NORA).answer(ADVICE, REFUSED).answer(RECOVER, REFUSED) },
   play: async ({ canvasElement }) => {
     const warning = await within(canvasElement).findByRole('alert');
-    await expect(warning).toHaveTextContent('PACHA no pudo revisar el disco.');
-    await expect(warning).toHaveTextContent('no pudo recuperar el trabajo');
+    await expect(warning).toHaveTextContent(OPENING_TEXTS.unreadDisk);
+    // The answer about the recovery comes after the one about the disk, which opens the warning.
+    await waitFor(() => expect(warning).toHaveTextContent(OPENING_TEXTS.notRecovered));
   },
 };
 

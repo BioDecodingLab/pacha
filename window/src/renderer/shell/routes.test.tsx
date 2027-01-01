@@ -83,6 +83,27 @@ describe('RouteTable', () => {
   });
 });
 
+// The labels of frame 73:450, written out here: the route table and NAVIGATION_RULES read them
+// from the same constants, so only a literal notices a wrong word in a text file.
+const FRAME_LABELS = [
+  'Inicio',
+  'Anotar',
+  'Revisar',
+  'Conversaciones',
+  'Lotes',
+  'Personas',
+  'Campañas y despliegues',
+  'Cámaras',
+  'Tarjetas y medios',
+  'Análisis',
+  'Conjuntos de datos',
+  'Exportar',
+  'Modelos',
+  'Entrenar y evaluar',
+  'Inferencia',
+  'Ajustes',
+];
+
 describe('ROUTES', () => {
   it('gives each row that frame 73:450 names its identifier, label and group, in its order', () => {
     // Two rows of one group that stand outside the fixed list of storyRows, such as «Entrenar y
@@ -98,6 +119,7 @@ describe('ROUTES', () => {
     const rules = NAVIGATION_RULES.filter((rule) => named.some(({ id }) => id === rule.id));
 
     expect(named.map(({ id, group, label }) => ({ id, group, label }))).toEqual(rules);
+    expect(NAVIGATION_RULES.map((rule) => rule.label)).toEqual(FRAME_LABELS);
   });
 });
 

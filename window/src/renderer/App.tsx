@@ -39,6 +39,7 @@ import { useOpeningChecks } from './shell/opening-checks.ts';
 import { OpeningNotice } from './shell/OpeningNotice.tsx';
 import { ROUTES, RouteTable } from './shell/routes.tsx';
 import { useScreenAddress } from './shell/screen-route.ts';
+import { WINDOW_TITLES } from './shell/shell-texts.ts';
 import { personCardOf } from './shell/sidebar-roles.ts';
 import { holdFor, holdForOpening } from './shell/SignInHold.tsx';
 
@@ -57,7 +58,7 @@ const NO_ROLES: readonly Role[] = [];
 export const FOUNDING_SCREEN = screenId('fundar');
 
 /** The window's title while the founding screens show. */
-export const FOUNDING_TITLE = `Fundar la organización · ${APPLICATION_NAME}`;
+export const FOUNDING_TITLE = `${WINDOW_TITLES.founding} · ${APPLICATION_NAME}`;
 
 /**
  * The address of the card that replaces the organisation's client, `#/reemplazar-cliente`. It
@@ -67,7 +68,7 @@ export const FOUNDING_TITLE = `Fundar la organización · ${APPLICATION_NAME}`;
 export const REPLACE_CLIENT_SCREEN = screenId('reemplazar-cliente');
 
 /** The window's title while the card that replaces the client shows. */
-export const REPLACE_CLIENT_TITLE = `Reemplazar el cliente · ${APPLICATION_NAME}`;
+export const REPLACE_CLIENT_TITLE = `${WINDOW_TITLES.replaceClient} · ${APPLICATION_NAME}`;
 
 /**
  * The address of the sign-up screens, `#/registrarse`, which stand outside the frame, since an

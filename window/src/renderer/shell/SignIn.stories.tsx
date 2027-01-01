@@ -5,6 +5,10 @@ import { App } from '../App.tsx';
 import { FakeLocalApi } from '../api/fake-local-api.ts';
 import { CallOutcome } from '../api/local-api.ts';
 import { DeferredSignIn, done, NORA, openedCore, SIGNED_IN_PATH } from '../api/sign-in-fixtures.ts';
+import { WORK } from '../screens/background-work/texts.ts';
+import { PAGE } from '../screens/import-card/texts.ts';
+import { SIGN_UP_TEXTS } from '../screens/sign-up/texts.ts';
+import { HOLD_TEXTS, SHELL_TEXTS } from './shell-texts.ts';
 
 // Each story opens the screen of its address, and the address returns to none after it.
 function atAddress(hash: string): () => () => void {
@@ -42,7 +46,7 @@ export const Loading: Story = {
   args: { api: new DeferredSignIn() },
   play: async ({ canvasElement }) => {
     await expect(
-      within(canvasElement).getByRole('heading', { level: 1, name: 'Buscando quién usa PACHA' }),
+      within(canvasElement).getByRole('heading', { level: 1, name: HOLD_TEXTS.loading.title }),
     ).toBeVisible();
   },
 };
@@ -58,10 +62,10 @@ export const NoPerson: Story = {
     await expect(
       await canvas.findByRole('heading', {
         level: 1,
-        name: 'Entra con la cuenta a la que llegó la invitación',
+        name: SIGN_UP_TEXTS.join.title,
       }),
     ).toBeVisible();
-    await expect(canvas.queryByRole('navigation', { name: 'Navegación principal' })).toBeNull();
+    await expect(canvas.queryByRole('navigation', { name: SHELL_TEXTS.mainNavigation })).toBeNull();
   },
 };
 
@@ -72,7 +76,7 @@ export const CoreDoesNotAnswer: Story = {
     await expect(
       await within(canvasElement).findByRole('heading', {
         level: 1,
-        name: 'PACHA todavía no responde',
+        name: HOLD_TEXTS.unavailable.title,
       }),
     ).toBeVisible();
   },
@@ -87,13 +91,11 @@ export const Person: Story = {
   beforeEach: atAddress('#/tarjetas'),
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
+    await expect(await canvas.findByRole('list', { name: PAGE.stepsName })).toBeVisible();
     await expect(
-      await canvas.findByRole('list', { name: 'Pasos de la importación' }),
-    ).toBeVisible();
-    await expect(
-      await canvas.findByRole('button', { name: /Lo que PACHA está haciendo/u }),
-    ).toHaveTextContent('Nada en segundo plano');
-    await expect(canvas.queryByText('Falta saber quién eres')).toBeNull();
+      await canvas.findByRole('button', { name: new RegExp(WORK.title, 'u') }),
+    ).toHaveTextContent(WORK.nothingRunning);
+    await expect(canvas.queryByText(PAGE.noPersonTitle)).toBeNull();
   },
 };
 

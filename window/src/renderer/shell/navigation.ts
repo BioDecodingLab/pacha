@@ -7,6 +7,8 @@
 
 import type { ReactNode } from 'react';
 
+import { FAULT_TEXTS } from './shell-texts.ts';
+
 declare const screenIdBrand: unique symbol;
 
 /** The identifier of one screen of the window, such as `inicio`. */
@@ -21,9 +23,7 @@ export type ScreenId = string & { readonly [screenIdBrand]: true };
  */
 export function screenId(text: string): ScreenId {
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(text)) {
-    throw new Error(
-      `«${text}» is not a screen identifier: use lower-case letters, digits and hyphens.`,
-    );
+    throw new Error(FAULT_TEXTS.notAScreenId(text));
   }
   return text as ScreenId;
 }
@@ -32,7 +32,7 @@ export function screenId(text: string): ScreenId {
 export interface NavigationEntry {
   /** The screen that the entry opens. */
   readonly id: ScreenId;
-  /** The entry's Spanish label, which the icon rail also gives as the button's name. */
+  /** The entry's label in the page's language, which the icon rail gives as the button's name. */
   readonly label: string;
   /** A decorative icon of 20 by 20 px; the label carries the meaning. */
   readonly icon: ReactNode;
@@ -40,7 +40,7 @@ export interface NavigationEntry {
 
 /** A labelled group of entries, such as «Mi trabajo». */
 export interface NavigationGroup {
-  /** The group's Spanish label, shown above its entries in the full sidebar. */
+  /** The group's label in the page's language, shown above its entries in the full sidebar. */
   readonly label: string;
   /** The entries of the group, in the order the sidebar shows them. */
   readonly entries: readonly NavigationEntry[];

@@ -1,14 +1,16 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import type { ReactNode } from 'react';
-import { expect, fn, within } from 'storybook/test';
+import { expect, fn, waitFor, within } from 'storybook/test';
 
 import { FakeLocalApi } from '../api/fake-local-api.ts';
 import type { Role } from '../api/sign-in.tsx';
 import { AvatarTone } from '../components/Avatar.tsx';
 import { Glyph } from '../components/icons.tsx';
+import { HOME_LABEL } from '../screens/home/texts.ts';
 import { ApplicationFrame } from './ApplicationFrame.tsx';
 import { NAVIGATION_RULES } from './navigation-rules.ts';
 import { RouteTable } from './routes.tsx';
+import { SCREEN_TEXTS } from './shell-texts.ts';
 import { rolesLine } from './sidebar-roles.ts';
 import '../../../.storybook/galleries.css';
 
@@ -65,9 +67,10 @@ type Story = StoryObj<typeof meta>;
  */
 export const Coordinator: Story = {
   play: async ({ canvasElement }) => {
-    await expect(document.title).toBe('Lotes · PACHA');
+    // The frame writes the title in an effect, which may run after the play starts.
+    await waitFor(() => expect(document.title).toBe(`${SCREEN_TEXTS.batches} · PACHA`));
     await expect(
-      within(canvasElement).getByRole('heading', { level: 1, name: 'Lotes' }),
+      within(canvasElement).getByRole('heading', { level: 1, name: SCREEN_TEXTS.batches }),
     ).toBeVisible();
   },
 };
@@ -79,7 +82,7 @@ export const CoordinatorDark: Story = { globals: { mode: 'oscuro' } };
 export const Home: Story = {
   beforeEach: atAddress(''),
   play: async () => {
-    await expect(document.title).toBe('Inicio · PACHA');
+    await waitFor(() => expect(document.title).toBe(`${HOME_LABEL} · PACHA`));
   },
 };
 
@@ -88,7 +91,7 @@ export const NoScreenYet: Story = {
   render: ({ api }) => <ApplicationFrame routes={new RouteTable([])} api={api} />,
   play: async ({ canvasElement }) => {
     await expect(within(canvasElement).getByRole('main')).toBeEmptyDOMElement();
-    await expect(document.title).toBe('PACHA');
+    await waitFor(() => expect(document.title).toBe('PACHA'));
   },
 };
 

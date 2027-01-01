@@ -9,6 +9,8 @@
 
 import { createContext, type ReactNode, useContext } from 'react';
 
+import { FAULT_TEXTS } from '../shell/shell-texts.ts';
+
 /** The identifier of a person, as the core's PersonId writes it: a UUID. */
 export type PersonId = string & { readonly brand: 'PersonId' };
 
@@ -23,7 +25,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
  */
 export function personId(text: string): PersonId {
   if (!UUID.test(text)) {
-    throw new Error(`«${text}» is no person's identifier; a canonical lower-case UUID is needed.`);
+    throw new Error(FAULT_TEXTS.notAPersonId(text));
   }
   return text as PersonId;
 }

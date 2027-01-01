@@ -407,6 +407,24 @@ describe('Spanish outside a Spanish text file', () => {
   });
 });
 
+describe('the texts of the main process', () => {
+  it('need no twin, because one file holds both languages', () => {
+    const sources = new Map([
+      ['src/main/texts.ts', "export const MAIN_TEXTS = { Spanish: 'Abrir', English: 'Open' };\n"],
+    ]);
+
+    expect(textFaults(sources, { twins: [], loose: [] })).toEqual([]);
+  });
+
+  it('are the only ones of the main process that the check excuses', () => {
+    const sources = new Map([['src/main/tray.ts', "export const OPEN = 'Abrir la cámara';\n"]]);
+
+    expect(textFaults(sources, { twins: [], loose: [] })).toEqual([
+      expect.objectContaining({ file: 'src/main/tray.ts' }),
+    ]);
+  });
+});
+
 describe('a fixed Spanish locale', () => {
   it.each(['es', 'es-EC', 'es-ES'])('is a fault in a component: %s', (locale) => {
     expect(faultsOf({ 'Home.tsx': `const day = date.toLocaleDateString('${locale}');` })).toEqual([

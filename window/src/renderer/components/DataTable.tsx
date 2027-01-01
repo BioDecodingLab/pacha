@@ -11,6 +11,7 @@ import { Fragment, type ReactNode } from 'react';
 
 import { WindowLayout } from '../shell/layout.ts';
 import { useWindowLayout } from '../shell/use-window-layout.ts';
+import { COMPONENT_TEXTS } from './component-texts.ts';
 import { Glyph } from './icons.tsx';
 import './data-table.css';
 
@@ -282,11 +283,11 @@ export interface PaginationProps {
  */
 export function Pagination({ page, pageCount, onPageChange }: PaginationProps): ReactNode {
   return (
-    <nav className="pagination" aria-label="Páginas">
+    <nav className="pagination" aria-label={COMPONENT_TEXTS.pages}>
       <button
         type="button"
         className="pagination__step"
-        aria-label="Página anterior"
+        aria-label={COMPONENT_TEXTS.previousPage}
         disabled={page <= 1}
         onClick={() => {
           onPageChange(page - 1);
@@ -305,7 +306,7 @@ export function Pagination({ page, pageCount, onPageChange }: PaginationProps): 
             key={item}
             type="button"
             className="pagination__page"
-            aria-label={`Página ${String(item)}`}
+            aria-label={COMPONENT_TEXTS.page(item)}
             aria-current={item === page ? 'page' : undefined}
             onClick={() => {
               onPageChange(item);
@@ -318,7 +319,7 @@ export function Pagination({ page, pageCount, onPageChange }: PaginationProps): 
       <button
         type="button"
         className="pagination__step pagination__step--next"
-        aria-label="Página siguiente"
+        aria-label={COMPONENT_TEXTS.nextPage}
         disabled={page >= pageCount}
         onClick={() => {
           onPageChange(page + 1);
