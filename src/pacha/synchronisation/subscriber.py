@@ -283,6 +283,8 @@ HANDLERS: Final[Mapping[str, AnyHandlerFactory[OwnFile]]] = MappingProxyType(
 # The table field_to_move stays out: the exchange clears a field once it copied the field's
 # answers, and a replay notes the field again. The table copied_answer stays out as well, since
 # its rows are the copies that this computer wrote, so a replay writes no copy twice.
+# The table access_to_withdraw stays out too: it keeps a contact that no record carries, and the
+# access check erases it once no access of that person is left.
 _DERIVED_TABLES: Final = (
     "organisation",
     "role_grant",

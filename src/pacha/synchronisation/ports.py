@@ -1074,7 +1074,9 @@ class StorageProviderPort(Protocol):
 
         Steps that call it: synchronise, the access check of UC-10 E10.1. Google Drive and
         OneDrive report it through their own interfaces, and a network drive through its own
-        permissions (D-595, D-812). The design draws no message for the check.
+        permissions (D-595, D-812). The list includes the access of each member of a shared
+        drive that holds the folder, since her membership opens the folder too. The design draws
+        no message for the check.
 
         Args:
             folder: The folder's path from the store's root.
@@ -1102,6 +1104,28 @@ class StorageProviderPort(Protocol):
             CloudStoreError: When the storage did not answer.
         """
 
+    def remove_from_drive(self, folder: str, access: FolderAccess) -> bool:
+        """Remove an account from the members of the shared drive that holds a folder.
+
+        A member of a shared drive opens every folder of the drive, and ``remove_access`` ends
+        only the access that the folder itself gives. The access check calls both for a person
+        who was deleted or set inactive (UC-36 main-update.2 and main-delete.2, D-769).
+
+        Steps that call it: synchronise, the access check of UC-10 E8. The design draws no
+        message for it.
+
+        Args:
+            folder: The folder's path from the store's root.
+            access: An access of the account, as ``accesses_of`` reported it.
+
+        Returns:
+            True when the account is no member of the drive, or no shared drive holds the folder;
+            False when the storage keeps her membership.
+
+        Raises:
+            CloudStoreError: When the storage did not answer.
+        """
+
     def lock_sharing(self, folder: str) -> bool:
         """Turn off «editors can share» on a folder, where the storage has the setting.
 
@@ -1119,18 +1143,41 @@ class StorageProviderPort(Protocol):
         """
 
     def size_to_receive(self, member: PersonId) -> DiskSpace:
-        """Asks this service for data and changes nothing.
+        """Sum the weekly bundles and record files that a first exchange downloads.
+
+        The sum covers the organisation's folders that the storage lets the person's account open.
+        A week that a bundle holds counts once, by its bundle, and every other week by its record
+        files (UC-10 V2.3, D-596). The adapter reads the store's listing and downloads nothing.
 
         Steps that call it: get_first_synchronisation_plan 3.
+
+        Args:
+            member: The person of this computer, whose account the storage reads the folders with.
+
+        Returns:
+            The size, in megabytes under a gigabyte and in gigabytes from there on.
+
+        Raises:
+            CloudStoreError: When the storage did not answer, or this computer knows no folder.
         """
 
     def time_to_receive(self, member: PersonId) -> dt.timedelta:
-        """Gives the time that a first exchange takes to download what the person may read.
+        """Give the time that a first exchange takes to download what the person may read.
 
-        The design's result of get_first_synchronisation_plan asks the storage for this time at
-        the speed PACHA measured (UC-10 V2.1).
+        The time is the size that ``size_to_receive`` sums, at the download speed that PACHA
+        measured on this computer (UC-10 V2.1). With no measured download yet, the adapter reads
+        one file of the plan, times it and keeps nothing of it.
 
         Steps that call it: get_first_synchronisation_plan 3.
+
+        Args:
+            member: The person of this computer.
+
+        Returns:
+            The time, rounded up to a whole second.
+
+        Raises:
+            CloudStoreError: When the storage did not answer, or this computer knows no folder.
         """
 
 

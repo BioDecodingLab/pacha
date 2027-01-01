@@ -7,6 +7,7 @@ organisation still sees the folders that PACHA makes (C12 of D-1066, D-1119).
 """
 
 import datetime as dt
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import Final
 
@@ -36,6 +37,7 @@ from pacha.synchronisation.folder_paths import FolderPaths, WholeFolder, paths_t
 from pacha.synchronisation.ports import (
     CloudStoreUnreachableError,
     FolderAccess,
+    FolderAccessId,
     FolderFound,
     ListingOccasion,
     OrganisationFolderStore,
@@ -43,6 +45,7 @@ from pacha.synchronisation.ports import (
     SharingLock,
     SignInRefusedError,
 )
+from pacha.synchronisation.records import Audience
 from tests.support.synchronisation import FakeCloudStore
 
 OWN_DRIVE: Final = StoragePlace(
@@ -84,8 +87,11 @@ class ConsoleScript:  # pylint: disable=too-many-instance-attributes  # One fiel
             joins signed in to.
         accesses: Who can open each folder, by its path, as the storage reports it.
         kept: The accesses, by the storage's name, that the storage does not let PACHA remove.
+        drive_members: The accounts that are members of the shared drive which holds the folders;
+            empty for folders outside a shared drive.
         editors_can_share: The folders, by path, whose «editors can share» is on.
         read: The folders whose accesses PACHA read, by path, in the order it read them.
+        unread: The folders, by path, on whose accesses the storage falls silent.
         silent_on: The accesses, by the storage's identifier, the folders, by path, and the
             accounts on whose removal or setting the storage falls silent.
         listed: When PACHA asked for the folders shared with an account, one entry for each time.
@@ -116,8 +122,10 @@ class ConsoleScript:  # pylint: disable=too-many-instance-attributes  # One fiel
     shares_on: StorageKind = StorageKind.GOOGLE_DRIVE
     accesses: dict[str, list[FolderAccess]] = field(default_factory=dict)
     kept: set[str] = field(default_factory=set)
+    drive_members: set[StorageAccountId] = field(default_factory=set)
     editors_can_share: set[str] = field(default_factory=set)
     read: list[str] = field(default_factory=list)
+    unread: set[str] = field(default_factory=set)
     silent_on: set[str] = field(default_factory=set)
     listed: list[ListingOccasion] = field(default_factory=list)
     to_receive: tuple[DiskSpace, dt.timedelta] = (
@@ -261,28 +269,54 @@ class ScriptedStorage(RcloneStorageProvider):
         return self.script.sharing
 
     def accesses_of(self, folder: str) -> list[FolderAccess]:
-        """Give the accesses that the script holds for the folder."""
-        self._reach_storage()
+        """Give the accesses that the script holds for the folder, a drive's members included."""
+        self._reach(folder, self.script.unread)
         self.script.read.append(folder)
-        return list(self.script.accesses.get(folder, []))
+        own = self.script.accesses.get(folder, [])
+        named = {access.account for access in own}
+        return own + [
+            FolderAccess(
+                access=FolderAccessId(f"member-{account}"),
+                audience=Audience.ACCOUNT,
+                account=account,
+            )
+            for account in sorted(self.script.drive_members - named)
+        ]
 
     def remove_access(self, folder: str, access: FolderAccess) -> bool:
-        """Remove the access from the script, unless the script keeps it or falls silent on it."""
-        self._reach_storage()
-        if access.access in self.script.silent_on:
-            message = "the storage service stopped answering"
-            raise CloudStoreUnreachableError(message)
+        """Remove the access from the script, unless the script keeps it or falls silent on it.
+
+        The folder's own access leaves. The one that a membership of the shared drive gives stays
+        until ``remove_from_drive`` ends the membership.
+        """
+        self._reach(access.access, self.script.silent_on)
         if access.access in self.script.kept:
             return False
-        self.script.accesses[folder].remove(access)
+        own = self.script.accesses.get(folder, [])
+        if access in own:
+            own.remove(access)
+            return True
+        return access.account not in self.script.drive_members
+
+    def remove_from_drive(self, folder: str, access: FolderAccess) -> bool:
+        """Remove the account from the script's drive.
+
+        The script may keep the membership or fall silent on it, by the name ``member-<account>``
+        that ``accesses_of`` gives the member's access.
+        """
+        del folder
+        membership = f"member-{access.account}"
+        self._reach(membership, self.script.silent_on)
+        if access.account is None or access.account not in self.script.drive_members:
+            return True
+        if membership in self.script.kept:
+            return False
+        self.script.drive_members.remove(access.account)
         return True
 
     def lock_sharing(self, folder: str) -> bool:
         """Turn the folder's «editors can share» off in the script, if it was on."""
-        self._reach_storage()
-        if folder in self.script.silent_on:
-            message = "the storage service stopped answering"
-            raise CloudStoreUnreachableError(message)
+        self._reach(folder, self.script.silent_on)
         if folder not in self.script.editors_can_share:
             return False
         self.script.editors_can_share.remove(folder)
@@ -299,6 +333,13 @@ class ScriptedStorage(RcloneStorageProvider):
         del member
         self._reach_storage()
         return self.script.to_receive[1]
+
+    def _reach(self, name: str, silent: Collection[str]) -> None:
+        """Reach the storage for one folder or access, and fall silent when the script says so."""
+        self._reach_storage()
+        if name in silent:
+            message = "the storage service stopped answering"
+            raise CloudStoreUnreachableError(message)
 
     def _reach_storage(self) -> None:
         if not self.script.storage_answers:

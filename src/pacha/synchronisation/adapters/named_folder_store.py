@@ -353,6 +353,21 @@ class NamedFolderStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges, Fold
         """
         return self._sharing.remove_access(self._path(folder), access)
 
+    def remove_from_drive(self, folder: str, access: FolderAccess) -> bool:
+        """Remove an account from the members of the shared drive that holds a folder.
+
+        Args:
+            folder: The folder's name.
+            access: An access of the account, as ``accesses_of`` reported it.
+
+        Returns:
+            True when the account is no member of the drive, or no shared drive holds the folder.
+
+        Raises:
+            CloudStoreError: Before a founding or a sign-up, or when the storage fails.
+        """
+        return self._sharing.remove_from_drive(self._path(folder), access)
+
     def lock_sharing(self, folder: str) -> bool:
         """Turn off «editors can share» on a folder, where the storage has the setting.
 
