@@ -5,13 +5,10 @@
 
 import { fileURLToPath } from 'node:url';
 
-import AxeBuilder from '@axe-core/playwright';
 import { _electron as electron, type ElectronApplication, expect, test } from '@playwright/test';
 
 import type { PachaBridge } from '../src/shared/bridge.ts';
-
-// WCAG 2.2 at level AA, and every level below it (D-1106).
-const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa'];
+import { scanAccessibility } from './axe-scan.ts';
 
 // Each journey of this file starts the built window, which can take longer than the 30 s of
 // playwright.config.ts when the node runs many check runs at once. Three sessions saw a journey
@@ -134,12 +131,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme });
       await expect(page.getByRole('navigation', { name: 'Navegación principal' })).toBeVisible();
 
-      // Electron opens no extra page for axe's last step, so axe runs in its legacy mode, inside
-      // the window's page itself.
-      const results = await new AxeBuilder({ page })
-        .withTags(WCAG_TAGS)
-        .setLegacyMode(true)
-        .analyze();
+      const results = await scanAccessibility(page);
 
       expect(results.violations).toEqual([]);
     } finally {

@@ -3,6 +3,7 @@
 import dataclasses
 import sqlite3
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 from typing import Final
@@ -16,9 +17,11 @@ from pacha.shared_kernel.copied_tables import (
     ScopedQuery,
     ScopedTable,
     copying_tables,
+    open_tables,
 )
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.own_lock import open_file
+from tests.support.opened_files import OpenedFiles
 
 BEYOND_A_SAMPLE: Final = 60_000
 """More rows than one step of the copy holds, so the test crosses the edge between two steps."""
@@ -323,17 +326,63 @@ def _read_beside(session: CopiedTables, path: Path) -> None:
     session.execute(query).fetchall()
 
 
-def test_a_session_ends_with_its_block(tmp_path: Path, media: sqlite3.Connection) -> None:
+def test_a_session_ends_with_its_block(
+    tmp_path: Path, media: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
     _fill(media, "card", ("CAM03",))
+    opened = OpenedFiles(monkeypatch)
 
     with copying_tables(_files(tmp_path)) as session:
         session.execute("SELECT code FROM media.card").fetchall()
 
-    # The copied table left the memory, and the file is closed to a table that is not copied yet.
+    # The copied table left the memory, and the file is closed.
     with pytest.raises(duckdb.ConnectionException):
         session.execute("SELECT code FROM media.card")
-    with pytest.raises(sqlcipher.ProgrammingError, match="closed"):
-        session.execute("SELECT id FROM media.medium")
+    assert (len(opened.connections), opened.still_open()) == (1, 0)
+
+
+def test_an_opening_that_misses_one_file_leaves_no_other_open(
+    tmp_path: Path, media: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    del media
+    opened = OpenedFiles(monkeypatch)
+    files = {**_files(tmp_path), Module.ANNOTATION: tmp_path / "annotation.sqlite3"}
+
+    with pytest.raises(sqlcipher.OperationalError):
+        open_tables(files)
+
+    assert (len(opened.connections), opened.still_open()) == (1, 0)
+
+
+def test_another_thread_reads_the_moment_at_which_the_session_opened(
+    tmp_path: Path, media: sqlite3.Connection
+) -> None:
+    _fill(media, "card", ("before",))
+
+    # The core's thread opens the session and goes on writing; the export's thread reads it.
+    with closing(open_tables(_files(tmp_path), check_same_thread=False)) as session:
+        _fill(media, "card", ("after",))
+        with ThreadPoolExecutor(max_workers=1) as apart:
+            cards = apart.submit(_codes, session).result()
+
+    assert cards == [("before",)]
+
+
+def test_a_session_that_nobody_hands_over_refuses_another_thread(
+    tmp_path: Path, media: sqlite3.Connection
+) -> None:
+    _fill(media, "card", ("CAM03",))
+
+    with (
+        copying_tables(_files(tmp_path)) as session,
+        ThreadPoolExecutor(max_workers=1) as apart,
+        pytest.raises(sqlcipher.ProgrammingError, match="same thread"),
+    ):
+        apart.submit(_codes, session).result()
+
+
+def _codes(session: CopiedTables) -> list[tuple[object, ...]]:
+    return session.execute("SELECT code FROM media.card").fetchall()
 
 
 def test_a_session_runs_under_a_memory_limit(tmp_path: Path, media: sqlite3.Connection) -> None:

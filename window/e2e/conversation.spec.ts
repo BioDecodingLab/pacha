@@ -4,10 +4,10 @@
  * message and to open a reply with the keyboard alone (D-1106).
  */
 
-import AxeBuilder from '@axe-core/playwright';
 import { expect, type Locator, type Page } from '@playwright/test';
 
-import { openStory, test, WCAG_TAGS, WIDTHS } from './storybook.ts';
+import { scanAccessibility } from './axe-scan.ts';
+import { openStory, test, WIDTHS } from './storybook.ts';
 
 const STORY = 'screens-conversations--';
 
@@ -98,7 +98,7 @@ for (const state of STATES.keys()) {
       await openStory(page, origin, storyIds, `${STORY}${state}`, mode);
       await settled(page, state);
 
-      const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+      const results = await scanAccessibility(page);
 
       expect(results.violations).toEqual([]);
     });
@@ -181,7 +181,7 @@ test('a coordinator writes a message with the keyboard alone (UC-45 main.3)', as
 
   await expect(page.getByText('Mensaje guardado y firmado por Celia Ríos.')).toBeVisible();
   await expect(box).toHaveValue('');
-  const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+  const results = await scanAccessibility(page);
   expect(results.violations).toEqual([]);
 });
 

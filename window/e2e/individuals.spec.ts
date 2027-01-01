@@ -4,10 +4,10 @@
  * to create and delete with the keyboard alone (D-1106).
  */
 
-import AxeBuilder from '@axe-core/playwright';
 import { expect, type Locator, type Page } from '@playwright/test';
 
-import { openStory, test, WCAG_TAGS, WIDTHS } from './storybook.ts';
+import { scanAccessibility } from './axe-scan.ts';
+import { openStory, test, WIDTHS } from './storybook.ts';
 
 const STORY = 'screens-individuals--';
 
@@ -127,7 +127,7 @@ for (const state of STATES.keys()) {
     await openStory(page, origin, storyIds, `${STORY}${state}`);
     await settled(page, state);
 
-    const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+    const results = await scanAccessibility(page);
 
     expect(results.violations).toEqual([]);
   });
@@ -143,7 +143,7 @@ for (const state of BASELINES) {
     await openStory(page, origin, storyIds, `${STORY}${state}`, 'oscuro');
     await settled(page, state);
 
-    const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+    const results = await scanAccessibility(page);
 
     expect(results.violations).toEqual([]);
   });
@@ -212,7 +212,7 @@ test('an expert adds an individual with the keyboard alone (UC-49 Create)', asyn
 
   await expect(page.getByRole('heading', { level: 1, name: 'Oso andino 4' })).toBeVisible();
   await expect(dialog).toBeHidden();
-  const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+  const results = await scanAccessibility(page);
   expect(results.violations).toEqual([]);
 });
 

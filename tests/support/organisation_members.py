@@ -9,7 +9,7 @@ stamps, so no helper writes a record itself (UC-44, UC-36, UC-10, D-1047).
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import Final, Protocol
 
 from pacha.shared_kernel import dtos, enumerations
 from pacha.shared_kernel.identifiers import PersonId
@@ -39,6 +39,29 @@ def organisation_folder(folder: Path) -> Path:
         The folder.
     """
     return folder / "drive" / PLACE_NAME / folder_name_of(ORGANISATION_NAME)
+
+
+class Caller(Protocol):
+    """A person signed in on a core, whichever way their calls reach its local API.
+
+    A step that only calls operations takes a ``Caller``, so a test also walks the step on a core
+    of its own process, which has no port.
+    """
+
+    @property
+    def person(self) -> PersonId:
+        """The person."""
+
+    def call(self, operation: str, **arguments: object) -> object:
+        """Call an operation as this person.
+
+        Args:
+            operation: The catalog's name of the operation.
+            **arguments: Each parameter of the operation, as the service's own type.
+
+        Returns:
+            The operation's result, or None for a command.
+        """
 
 
 @dataclass(frozen=True, slots=True)

@@ -12,10 +12,14 @@ delay is the safe point of UC-50 E2: the unit in hand ends whole.
 """
 
 import threading
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
 from functools import partial
 from typing import Final
 
 from pacha.publication.exporting import ExportStopped
+from pacha.publication.jobs import PlanSource
+from pacha.shared_kernel.copied_tables import CopiedTables
 from pacha.shared_kernel.work import TaskProgress, ThreadApart
 
 EXPORT_WORK: Final = "export"
@@ -23,6 +27,27 @@ EXPORT_WORK: Final = "export"
 
 Two exports at once would number the next version of a line from the same rows, and would write
 one hidden folder at the destination, so the second waits for the first (UC-11 V2.2, E6; D-766)."""
+
+
+@contextmanager
+def closing_session(source: PlanSource) -> Iterator[ExitStack]:
+    """Close the session of an export when the block ends, whatever ends it.
+
+    The core's thread opens the session and the export's thread reads it, so each of the two holds
+    it in such a block while it owns it. A retry that goes on from its kept plans has no session,
+    and the block then closes nothing.
+
+    Args:
+        source: What the export takes its plans from.
+
+    Yields:
+        What the end of the block closes. The core's thread calls ``pop_all`` on it once the
+        export's thread runs, and so leaves the session open for that thread to close.
+    """
+    with ExitStack() as closings:
+        if isinstance(source, CopiedTables):
+            closings.callback(source.close)
+        yield closings
 
 
 class ExportRun:

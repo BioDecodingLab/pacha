@@ -7,10 +7,10 @@
  * list to a chosen model without a core.
  */
 
-import AxeBuilder from '@axe-core/playwright';
 import { expect, type Locator, type Page } from '@playwright/test';
 
-import { openStory, test, WCAG_TAGS, WIDTHS } from './storybook.ts';
+import { scanAccessibility } from './axe-scan.ts';
+import { openStory, test, WIDTHS } from './storybook.ts';
 
 const STORY = 'screens-models--';
 
@@ -81,7 +81,7 @@ for (const state of STATES) {
     await openStory(page, origin, storyIds, `${STORY}${state}`);
     await settled(page, state);
 
-    const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+    const results = await scanAccessibility(page);
 
     expect(results.violations).toEqual([]);
   });
@@ -97,7 +97,7 @@ for (const state of ['list', 'empty'] as const) {
     await openStory(page, origin, storyIds, `${STORY}${state}`, 'oscuro');
     await settled(page, state);
 
-    const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+    const results = await scanAccessibility(page);
 
     expect(results.violations).toEqual([]);
   });
@@ -178,7 +178,7 @@ test('a practitioner chooses a model with the keyboard alone (UC-28 V1.1)', asyn
   await page.keyboard.press('Enter');
 
   await expect(choice).toHaveAttribute('aria-pressed', 'true');
-  const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+  const results = await scanAccessibility(page);
   expect(results.violations).toEqual([]);
 });
 

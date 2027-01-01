@@ -8,10 +8,10 @@
  * and one journey per exception of UC-46 runs its steps.
  */
 
-import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page } from '@playwright/test';
 
-import { openStory, test, WCAG_TAGS, WIDTHS } from './storybook.ts';
+import { scanAccessibility } from './axe-scan.ts';
+import { openStory, test, WIDTHS } from './storybook.ts';
 
 const STORY = 'screens-foundorganisation';
 
@@ -125,7 +125,7 @@ for (const [card, ready] of COMMITMENT_STATES) {
       );
       await ready(page);
 
-      const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+      const results = await scanAccessibility(page);
 
       expect(results.violations).toEqual([]);
     });
@@ -148,7 +148,7 @@ for (const card of [...FIGMA_CARDS, ...CASE_CARDS, 'start-dark', 'ready-dark']) 
         card.endsWith('-dark') ? 'oscuro' : 'claro',
       );
 
-      const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+      const results = await scanAccessibility(page);
 
       expect(results.violations).toEqual([]);
     });
@@ -179,7 +179,7 @@ async function tabTo(page: Page, name: string): Promise<void> {
 }
 
 async function expectNoViolation(page: Page): Promise<void> {
-  const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+  const results = await scanAccessibility(page);
   expect(results.violations).toEqual([]);
 }
 

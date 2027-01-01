@@ -11,10 +11,10 @@
  * reviewer approves a new baseline after comparing it with its Figma frame (D-1117).
  */
 
-import AxeBuilder from '@axe-core/playwright';
 import { expect } from '@playwright/test';
 
-import { focusPage, MODES, openStory, test, WCAG_TAGS, WIDTHS } from './storybook.ts';
+import { scanAccessibility } from './axe-scan.ts';
+import { focusPage, MODES, openStory, test, WIDTHS } from './storybook.ts';
 
 // The galleries that show every component of the task in each of its types and states.
 const GALLERIES = [
@@ -66,7 +66,7 @@ for (const mode of MODES) {
       await page.setViewportSize({ width: 1440, height: 900 });
       await openStory(page, origin, storyIds, id, mode);
 
-      const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+      const results = await scanAccessibility(page);
 
       expect(results.violations).toEqual([]);
     });
@@ -242,7 +242,7 @@ test('the keyboard alone opens a destructive dialog, closes it, then confirms it
   await page.keyboard.press('Enter');
   const dialog = page.getByRole('dialog', { name: 'Borrar los pesos de PACHA-Andes v2' });
   await expect(dialog.getByLabel('Para confirmar, escribe PACHA-Andes v2')).toBeFocused();
-  expect((await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()).violations).toEqual([]);
+  expect((await scanAccessibility(page)).violations).toEqual([]);
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
   await expect(opener).toBeFocused();

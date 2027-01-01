@@ -36,7 +36,7 @@ from pacha.shared_kernel.records import new_record_id
 from pacha.shared_kernel.values import Fingerprint
 from tests.support.field_register import camera_details, new_deployment, new_visit
 from tests.support.media_world import jpeg, plain_confirmation
-from tests.support.organisation_members import ORGANISATION_NAME, Member
+from tests.support.organisation_members import ORGANISATION_NAME, Caller, Member
 
 ANNOTATORS: Final = ("nadia", "iker", "teo")
 EXPERT: Final = "olga"
@@ -163,7 +163,7 @@ def _profile_with_references() -> standard.Schema:
     return standard.profile() | {"definitions": references}
 
 
-def register_a_visit(founder: Member) -> SurveyId:
+def register_a_visit(founder: Caller) -> SurveyId:
     """Register a survey, a camera, its deployment and the visit that brought its card (UC-13).
 
     Args:
@@ -252,7 +252,7 @@ def write_card(card: Path) -> dict[MediaId, bytes]:
     return photos
 
 
-def card_import_request(founder: Member, card: Path) -> dtos.CardImportRequest:
+def card_import_request(founder: Caller, card: Path) -> dtos.CardImportRequest:
     """Give the request that previews the card's import into the one deployment (UC-14).
 
     Args:
@@ -283,7 +283,7 @@ def card_import_request(founder: Member, card: Path) -> dtos.CardImportRequest:
     )
 
 
-def import_the_card(founder: Member, card: Path) -> dict[MediaId, bytes]:
+def import_the_card(founder: Caller, card: Path) -> dict[MediaId, bytes]:
     """Write an invented card, import it, and give each photo's bytes (UC-14).
 
     Args:

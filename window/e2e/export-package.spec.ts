@@ -8,10 +8,10 @@
  * form to the written package without a core.
  */
 
-import AxeBuilder from '@axe-core/playwright';
 import { expect, type Locator, type Page } from '@playwright/test';
 
-import { openStory, test, WCAG_TAGS, WIDTHS } from './storybook.ts';
+import { scanAccessibility } from './axe-scan.ts';
+import { openStory, test, WIDTHS } from './storybook.ts';
 
 const STORY = 'screens-export-package--';
 
@@ -99,7 +99,7 @@ for (const state of STATES) {
     await openStory(page, origin, storyIds, `${STORY}${state}`);
     await settled(page, state);
 
-    const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+    const results = await scanAccessibility(page);
 
     expect(results.violations).toEqual([]);
   });
@@ -115,7 +115,7 @@ for (const state of ['form', 'before-writing', 'ready'] as const) {
     await openStory(page, origin, storyIds, `${STORY}${state}`, 'oscuro');
     await settled(page, state);
 
-    const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+    const results = await scanAccessibility(page);
 
     expect(results.violations).toEqual([]);
   });
@@ -211,7 +211,7 @@ test('a coordinator exports a package with the keyboard alone (UC-11 main flow)'
   await page.keyboard.press('Enter');
   const dialog = page.getByRole('dialog', { name: 'Antes de escribir el paquete' });
   await expect(dialog).toBeVisible();
-  const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+  const results = await scanAccessibility(page);
   expect(results.violations).toEqual([]);
   await tabTo(page, dialog.getByRole('button', { name: 'Producir el paquete' }));
   await page.keyboard.press('Enter');
@@ -219,6 +219,6 @@ test('a coordinator exports a package with the keyboard alone (UC-11 main flow)'
   // Step 4: the page «Paquete listo» takes the focus.
   const ready = page.getByRole('heading', { name: 'Paquete listo' });
   await expect(ready).toBeFocused();
-  const last = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+  const last = await scanAccessibility(page);
   expect(last.violations).toEqual([]);
 });

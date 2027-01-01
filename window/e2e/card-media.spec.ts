@@ -6,10 +6,10 @@
  * D-1119). A baseline of a page holds its whole content; a baseline of a dialog holds the window.
  */
 
-import AxeBuilder from '@axe-core/playwright';
 import { expect, type Locator, type Page } from '@playwright/test';
 
-import { MODES, openStory, test, WCAG_TAGS, WIDTHS } from './storybook.ts';
+import { scanAccessibility } from './axe-scan.ts';
+import { MODES, openStory, test, WIDTHS } from './storybook.ts';
 
 const STORY = 'screens-card-media--';
 
@@ -100,7 +100,7 @@ for (const [story, proof] of [...PAGE_STATES, ...DIALOG_STATES]) {
       await page.setViewportSize({ width: 1440, height: 900 });
       await openState(page, origin, storyIds, story, proof, mode);
 
-      const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+      const results = await scanAccessibility(page);
 
       expect(results.violations).toEqual([]);
     });
@@ -212,7 +212,7 @@ test('the keyboard alone cancels an archive and reads what stays', async ({
   // Frame 886:115741 paints the discarded card's words red, and the finished cards' green. The
   // words are too few pixels for a baseline to tell the two colours apart.
   await expect(page.getByText('descartada entera')).toHaveCSS('color', 'rgb(154, 47, 26)');
-  const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+  const results = await scanAccessibility(page);
   expect(results.violations).toEqual([]);
   await tabTo(page, page.getByRole('button', { name: 'Importar otro archivo' }));
   await page.keyboard.press('Enter');

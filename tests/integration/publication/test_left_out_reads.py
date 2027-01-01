@@ -55,7 +55,8 @@ def _packages(
         modules.append(Module.MODELS)
     files = AnalysisFiles(world.files.folder, modules)
     designs = world.deployments().sampling_designs_of(scope)
-    read = read_packages(files, scope, designs, level=level, automated=NO_AUTOMATION)
+    with files.reading() as session:
+        read = read_packages(session, scope, designs, level=level, automated=NO_AUTOMATION)
     return {design: package.left_out for design, package in read.items()}
 
 

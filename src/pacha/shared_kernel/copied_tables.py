@@ -171,6 +171,10 @@ class CopiedTables:
     A query names a table by its module, as in ``media.sequence``. All tables of one file show the
     same moment: the session reads each file in one transaction, so a record that the core writes
     meanwhile changes no table of the session.
+
+    That moment is the opening. SQLite fixes what a transaction shows at its first read, and goes
+    on showing it while another connection writes, because each module's file keeps a write-ahead
+    log (D-577). The constructor makes that first read.
     """
 
     def __init__(
@@ -191,6 +195,17 @@ class CopiedTables:
         ]
         # The rows that each copied table holds; None stands for every row.
         self._held: dict[tuple[Module, str], _Reached | None] = {}
+
+    def close(self) -> None:
+        """Close the files and empty the memory; a second call does nothing.
+
+        SQLite cannot empty the write-ahead log of a file while a session shows an earlier moment
+        of it, and Windows neither moves nor deletes a file that a connection holds. Close the
+        session as soon as its rows are read.
+        """
+        for file in self._files.values():
+            file.close()
+        self._memory.close()
 
     def execute(
         self, statement: str, parameters: Sequence[object] = ()
@@ -254,7 +269,10 @@ class CopiedTables:
         wanted: Mapping[tuple[Module, str], _Reached],
     ) -> duckdb.DuckDBPyConnection:
         """Run one query once the memory holds the rows that it wants of each table it names."""
-        if [parsed.type for parsed in duckdb.extract_statements(statement)] != [
+        # The session's own connection parses the statement. DuckDB's function of the same name
+        # opens a second database for it, without PACHA's limits, and never closes it: about two
+        # threads for each processor then stay idle until the core ends.
+        if [parsed.type for parsed in self._memory.extract_statements(statement)] != [
             duckdb.StatementType.SELECT
         ]:
             message = "a session over copied tables runs one query at a time and writes nothing"
@@ -348,6 +366,37 @@ class CopiedTables:
             self._memory.unregister("some_rows")
 
 
+def open_tables(files: Mapping[Module, Path], *, check_same_thread: bool = True) -> CopiedTables:
+    """Open a session over several modules' files, which the caller closes.
+
+    ``copying_tables`` closes its session by itself, so prefer it wherever one with block can hold
+    the opening and every read.
+
+    Args:
+        files: The path of each module's file, which must exist.
+        check_same_thread: Whether only the opening thread may use the session, as in
+            ``sqlite3.connect``. Pass False to hand the session to another thread; the two
+            threads must never use it at the same time.
+
+    Returns:
+        The session, which shows the files as they stand now.
+    """
+    with ExitStack() as opening:
+        memory = opening.enter_context(closing(duckdb.connect(":memory:", config=_IN_MEMORY)))
+        connections: dict[Module, sqlite3.Connection] = {}
+        for module, path in files.items():
+            memory.execute(f"ATTACH ':memory:' AS {quoted(module)}")
+            file = opening.enter_context(
+                closing(open_file(path, read_only=True, check_same_thread=check_same_thread))
+            )
+            file.execute("BEGIN")
+            connections[module] = file
+        session = CopiedTables(memory, connections)
+        # An opening that failed before this line closed what it had opened.
+        opening.pop_all()
+    return session
+
+
 @contextmanager
 def copying_tables(files: Mapping[Module, Path]) -> Iterator[CopiedTables]:
     """Open a session over several modules' files for the length of a with block.
@@ -358,12 +407,5 @@ def copying_tables(files: Mapping[Module, Path]) -> Iterator[CopiedTables]:
     Yields:
         The session. Its tables leave the memory when the block ends.
     """
-    with ExitStack() as opened:
-        memory = opened.enter_context(closing(duckdb.connect(":memory:", config=_IN_MEMORY)))
-        connections: dict[Module, sqlite3.Connection] = {}
-        for module, path in files.items():
-            memory.execute(f"ATTACH ':memory:' AS {quoted(module)}")
-            file = opened.enter_context(closing(open_file(path, read_only=True)))
-            file.execute("BEGIN")
-            connections[module] = file
-        yield CopiedTables(memory, connections)
+    with closing(open_tables(files)) as session:
+        yield session

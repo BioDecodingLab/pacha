@@ -165,9 +165,10 @@ class Reading:
         if level is MODELS:
             modules.append(Module.MODELS)
         files = AnalysisFiles(self.world.files.folder, modules)
-        ((_, package),) = read_packages(
-            files, scope, designs, level=level, automated=automated
-        ).items()
+        with files.reading() as session:
+            ((_, package),) = read_packages(
+                session, scope, designs, level=level, automated=automated
+            ).items()
         return package
 
 
