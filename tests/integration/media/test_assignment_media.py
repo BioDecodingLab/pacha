@@ -35,6 +35,7 @@ from pacha.media.records import (
     media_recorded_by,
     medium_body,
 )
+from pacha.media.retained_files import RetainedFiles
 from pacha.media.rules import MINIMUM_FREE_BYTES
 from pacha.media.service import MediaService
 from pacha.media.shared_copies import shared_copy_of
@@ -50,6 +51,7 @@ from pacha.media.tables import (
     open_own_file,
 )
 from pacha.shared_kernel.bus import RecordBus
+from pacha.shared_kernel.dtos import MediaSelection
 from pacha.shared_kernel.enumerations import (
     FileState,
     FolderKind,
@@ -70,11 +72,13 @@ from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.records import Record, Verdict, make_record
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneDaemon
 from tests.support.backup_places import no_recorded_path, silent_rclone_control
-from tests.support.bus import History, Waiting
+from tests.support.bus import History, Waiting, arrival
 from tests.support.fake_people import FakePeople
 from tests.support.media import FakeAssignments, FakeComputers
+from tests.support.media_downloads import SignedInReach
 from tests.support.media_laptop import take_record
 from tests.support.media_samples import photo
+from tests.support.media_upload import InlineApart
 from tests.support.media_world import KEY, MediaWorld, burst, jpeg, local
 from tests.support.store_check import FakeMediaInStore
 
@@ -873,6 +877,29 @@ def test_an_erased_medium_leaves_while_the_other_files_of_the_assignment_stay(
     assert holder.downloads() == [TaskState.FINISHED]
 
 
+@pytest.mark.parametrize(("role", "keeps"), [(Role.ANNOTATOR, False), (Role.COORDINATOR, True)])
+def test_only_a_coordinator_s_computer_brings_a_retained_file(
+    holder: Holder, role: Role, *, keeps: bool
+) -> None:
+    computers, people = holder.world.ports.computers, holder.world.ports.people
+    assert isinstance(computers, FakeComputers)  # nosec B101 # The world builds these fakes.
+    assert isinstance(people, FakePeople)  # nosec B101 # The world builds these fakes.
+    computers.people[HIS_COMPUTER] = IVO
+    people.give(IVO, role)
+    retained = next(iter(holder.media))
+    with holder.world.own.transaction():
+        MediaRow.update(file_state=FileState.RETAINED.value).where(
+            MediaRow.id == str(retained)
+        ).execute()
+    holder.take()
+    holder.count_take()
+
+    holder.prepare()
+
+    assert (retained in holder.stored()) is keeps
+    assert holder.downloads() == [TaskState.FINISHED]
+
+
 def test_without_room_above_the_2_gb_floor_no_medium_arrives(holder: Holder) -> None:
     smallest = min(row.size_bytes for row in holder.world.media())
     holder.use(store=_NearlyFull(holder, MINIMUM_FREE_BYTES + smallest - 1))
@@ -1090,3 +1117,23 @@ def test_a_holder_made_active_again_downloads_the_media_again(holder: Holder) ->
 
     assert holder.stored() == holder.media
     assert LocalCopy(holder.world.own, holder.world.ports).erase_if_access_lost() == 0
+
+
+def test_a_retained_file_moves_to_the_coordinators_folder_through_rclone(
+    coordinators: CoordinatorsComputer,
+) -> None:
+    holder, world = coordinators.holder, coordinators.holder.world
+    plain = next(row for row in world.card_media() if not row.carries_gps)
+    medium = MediaId(uuid.UUID(plain.id))
+    selection = MediaSelection(media=frozenset({medium}), card=None, deployment=None)
+    world.service.change_file_state(COORDINATOR, selection, FileState.RETAINED, "orden de un juez")
+    history = world.outbox.waiting.history
+    record = world.outbox.appended[-1]
+    history.land(arrival(record, len(history.arrivals) + 1, Verdict.COUNTS))
+    world.outbox.bus.catch_up()
+
+    reach = SignedInReach(coordinators.store)
+    RetainedFiles(world.own, world.ports).start(InlineApart(), reach, lambda: coordinators.store)
+
+    assert not holder.shared_file(medium).exists()
+    assert holder.file_under(coordinators.folder, medium).read_bytes() == holder.media[medium]

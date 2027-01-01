@@ -234,8 +234,13 @@ _STATUS_OF_STATE: Final = {
     FileState.ERASED: MediaFileStatus.ERASED,
 }
 """Why a medium cannot be shown, for each file state that a mark of the file names."""
-_NEVER_COMES: Final = frozenset({FileState.LOST, FileState.ERASED, FileState.IN_THE_RECYCLE_BIN})
-"""The states of a file that no computer brings down any more (D-956, D-968)."""
+_NEVER_COMES: Final = frozenset(
+    {FileState.LOST, FileState.ERASED, FileState.IN_THE_RECYCLE_BIN, FileState.RETAINED}
+)
+"""The states of a file that no computer may count on bringing down (D-956, D-968).
+
+A retained file lies in the coordinators' folder, so no member's computer brings it.
+"""
 _BYTES_PER_MEGABYTE: Final = 1_000_000
 """The bytes in a megabyte, the unit that Models and datasets gives the size of weights in."""
 
@@ -839,6 +844,10 @@ class MediumFile(FrozenModel):
             coordinators' folder (D-881).
         shared_copy_fingerprint: The SHA-256 of the copy without tags of such a photo, or None
             when the file has no shared copy.
+        coordinators_only: True for a file marked «retener», whose original goes to the
+            coordinators' folder and to no other place (UC-10 V7.2, D-956).
+        held_back: True for a retained file that may not go up yet. The upload sends nothing of
+            it, and it holds back the ``CardUpload`` record of its card.
     """
 
     medium: MediaId
@@ -847,6 +856,21 @@ class MediumFile(FrozenModel):
     fingerprint: Fingerprint
     carries_gps: bool
     shared_copy_fingerprint: Fingerprint | None
+    coordinators_only: bool = False
+    held_back: bool = False
+
+
+class NightPlace(FrozenModel):
+    """Where the sun is read for a deployment's station, to tell a night medium (D-874).
+
+    Attributes:
+        position: The station's generalised position, rounded to about 1 km, so the figure never
+            tells the exact place (D-672, D-874).
+        band: The station's 500 m height band, or None while the station has no altitude.
+    """
+
+    position: dtos.Position
+    band: dtos.HeightBand | None
 
 
 class CardFiles(FrozenModel):
@@ -854,8 +878,8 @@ class CardFiles(FrozenModel):
 
     Attributes:
         card: The card.
-        files: The card's available media that one person imported, by path; empty when the
-            card holds none of hers.
+        files: The card's media that one person imported and that may go up, by path: the
+            available ones and those marked «retener»; empty when the card holds none of hers.
     """
 
     card: CardId
@@ -2273,6 +2297,7 @@ class DatasetVersionView(ReadOnlyView):
         raise NotImplementedError
 
 
+# pylint: disable-next=too-many-public-methods  # The design gives each read, and night_place_of.
 class DeploymentView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
@@ -2677,6 +2702,34 @@ class DeploymentView(ReadOnlyView):
             raise UnknownIdentifierError(message)
         ((altitude,),) = rows
         return height_band_of_altitude(None if altitude is None else float(str(altitude)))
+
+    def night_place_of(self, deployment: DeploymentId) -> NightPlace | None:
+        """Read where a deployment's station stood for the sun: position and height (D-874).
+
+        Media measures with it whether each medium was taken at night. The class diagrams lack the
+        method; task M-NIGHT added it on 31 December 2026 (D-1114).
+
+        Steps that call it: import_card 15, correct_clock 8 and move_media 8.
+
+        Args:
+            deployment: A deployment that the file holds, or one that has not arrived yet.
+
+        Returns:
+            The place, or None while the station has no position or the deployment is unknown,
+            so that the medium counts as neither day nor night.
+        """
+        rows = self._owner_file.rows(
+            'SELECT st."generalised_position", st."altitude_metres" FROM "deployment" d'
+            ' JOIN "station" st ON st."id" = d."station" WHERE d."id" = ?',
+            (str(deployment),),
+        )
+        if not rows or rows[0][0] is None:
+            return None
+        ((position, altitude),) = rows
+        return NightPlace(
+            position=dtos.Position.model_validate_json(str(position)),
+            band=height_band_of_altitude(None if altitude is None else float(str(altitude))),
+        )
 
     def sampling_designs_of(self, scope: ExportScope) -> dict[SamplingDesign, frozenset[SurveyId]]:
         """Group the surveys that an export's scope reaches by their sampling design (D-766).
@@ -3453,11 +3506,37 @@ read of its 390,000 media (QA-6).
 
 CARD_FILES: Final = (
     'SELECT c."id", c."card", c."store_path", m."fingerprint", c."carries_gps",'
-    ' c."shared_copy_fingerprint" FROM "card_medium" c JOIN "media" m ON m."id" = c."id"'
+    ' c."shared_copy_fingerprint", m."file_state" = ?,'
+    ' m."file_state" = ? AND (NOT EXISTS (SELECT 1 FROM "file_state_change" f'
+    ' WHERE f."media" = c."id" AND f."file_state" = ? AND f."counts" AND f."act" IS NULL)'
+    ' OR EXISTS (SELECT 1 FROM "card_medium" x JOIN "media" y ON y."id" = x."id"'
+    ' WHERE x."store_path" = c."store_path" AND x."id" <> c."id" AND y."file_state" <> ?))'
+    ' FROM "card_medium" c JOIN "media" m ON m."id" = c."id"'
     ' WHERE c."card" IN (SELECT "value" FROM json_each(?))'
-    ' AND m."imported_by" = ? AND m."file_state" = ? ORDER BY c."store_path"'
+    ' AND m."imported_by" = ? AND m."file_state" IN (?, ?)'
+    ' ORDER BY c."store_path"'
 )
-"""The second query of ``MediaView.finished_cards``: a person's available media of some cards."""
+"""The second query of ``MediaView.finished_cards``: a person's media of some cards for the store.
+
+A retained file goes up to the coordinators' folder alone. It is held back while its mark waits
+for the arrival check, since a refused act changes nothing (D-190). It is held back too while
+another medium in use has its path, whose file it would replace (SC22 in docs/design/media.md).
+"""
+
+
+def _card_file(row: tuple[ColumnValue, ...]) -> MediumFile:
+    """Give one row of CARD_FILES as the upload reads it."""
+    medium, card, path, fingerprint, gps, shared, coordinators_only, held_back = row
+    return MediumFile(
+        medium=MediaId(UUID(str(medium))),
+        card=CardId(UUID(str(card))),
+        store_path=str(path),
+        fingerprint=Fingerprint(str(fingerprint)),
+        carries_gps=bool(gps),
+        shared_copy_fingerprint=None if shared is None else Fingerprint(str(shared)),
+        coordinators_only=bool(coordinators_only),
+        held_back=bool(held_back),
+    )
 
 
 # pylint: disable-next=too-many-public-methods  # The design gives each method.
@@ -3608,6 +3687,10 @@ class MediaView(ReadOnlyView):
     ) -> list[CardFiles]:
         """Give the cards among some whose import finished, each with a person's media.
 
+        A medium marked «retener» before its upload comes too, for the coordinators' folder
+        alone, since this computer holds its only copy (UC-10 V7.2, D-956). One that may not go
+        up yet comes marked as held back, so its card does not count as whole in the store.
+
         An import finishes when it groups the card, which writes each sequence that the card's
         media name. A medium that names a sequence without a row therefore marks a card whose
         import still runs or stopped, and none of that card's files leaves the computer
@@ -3618,26 +3701,18 @@ class MediaView(ReadOnlyView):
             among: The cards to read, such as those whose media changed since the last upload.
 
         Returns:
-            The finished cards by label, each with its available media that the person
-            imported, by path; a card that holds none of hers comes with no files.
+            The finished cards by label, each with the available and the retained media that the
+            person imported, by path; a card that holds none of hers comes with no files.
         """
         named = json.dumps(sorted(str(card) for card in among))
         finished = [str(card) for (card,) in self._owner_file.rows(FINISHED_CARDS, (named,))]
         files: dict[str, list[MediumFile]] = {card: [] for card in finished}
-        rows = self._owner_file.rows(
-            CARD_FILES, (json.dumps(finished), str(person), FileState.AVAILABLE.value)
-        )
-        for medium, card, path, fingerprint, gps, shared in rows:
-            files[str(card)].append(
-                MediumFile(
-                    medium=MediaId(UUID(str(medium))),
-                    card=CardId(UUID(str(card))),
-                    store_path=str(path),
-                    fingerprint=Fingerprint(str(fingerprint)),
-                    carries_gps=bool(gps),
-                    shared_copy_fingerprint=None if shared is None else Fingerprint(str(shared)),
-                )
-            )
+        retained, erased = FileState.RETAINED.value, FileState.ERASED.value
+        states = (retained, retained, retained, erased)
+        wanted = (json.dumps(finished), str(person), FileState.AVAILABLE.value, retained)
+        rows = self._owner_file.rows(CARD_FILES, (*states, *wanted))
+        for row in rows:
+            files[str(row[1])].append(_card_file(row))
         return [
             CardFiles(card=CardId(UUID(card)), files=tuple(media)) for card, media in files.items()
         ]
@@ -3797,8 +3872,8 @@ class MediaView(ReadOnlyView):
     def holds_here(self, sequence: SequenceId) -> bool:
         """Tell whether the local store keeps every file that a sequence can still show here.
 
-        A lost file, an erased one and one in the bin never come to this computer, so they hold
-        no sequence back (UC-02 E14, D-956, D-968).
+        A lost file, an erased one, one in the bin and a retained one may never come to this
+        computer, so they hold no sequence back (UC-02 E14, D-956, D-968).
 
         Steps that call it: get_next_sequence, to give first a sequence whose photos are here
         (UC-02 E3.1, E11.1), get_next_doubtful_field 3, when the person works without the cloud

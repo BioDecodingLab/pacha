@@ -140,6 +140,7 @@ CLOUD_ACTS: Final[dict[str, Callable[[SignedInMediaCloud], object]]] = {
     "hash_of": lambda cloud: cloud.hash_of(MEDIUM, FolderKind.SHARED_FOLDER),
     "reachable": lambda cloud: cloud.reachable(),
     "fetch": lambda cloud: cloud.fetch(MEDIUM),
+    "fetch_from": lambda cloud: cloud.fetch_from(MEDIUM, FolderKind.SHARED_FOLDER),
     "cloud_for": lambda cloud: cloud.cloud_for([MEDIUM]),
 }
 PLACE_ACTS: Final[dict[str, Callable[[SignedInBackupPlaces], object]]] = {
@@ -251,6 +252,30 @@ def test_a_computer_that_may_not_read_the_coordinators_folder_fetches_from_the_s
     assert len(names.control.calls) == calls
 
 
+class _SilentAtDownloads(FakeControl):
+    """rclone over a store that lists the file, then fails while it downloads it."""
+
+    def call(self, command: str, params: Mapping[str, object]) -> dict[str, object]:
+        """Find every file, and answer any other command as the fake does."""
+        if command == "operations/stat":
+            return {"item": dict(params)}
+        return super().call(command, params)
+
+    def download(self, fs: str, path: str) -> bytes:
+        """Fail as a store that does not answer."""
+        message = f"the invented store does not give {path} under {fs}"
+        raise CloudStoreError(message)
+
+
+def test_a_download_from_one_folder_raises_the_503_error_when_the_store_fails() -> None:
+    names = FakeNames(control=_SilentAtDownloads())
+    folders = FakeFolders([SHARED])
+    cloud = SignedInMediaCloud(names, folders, lambda _: PurePosixPath("CARD01/IMG_0001.JPG"))
+
+    with pytest.raises(CloudStoreError):
+        cloud.fetch_from(MEDIUM, FolderKind.SHARED_FOLDER)
+
+
 def test_a_coordinator_s_computer_fetches_from_the_coordinators_folder_first() -> None:
     names = FakeNames()
     cloud = SignedInMediaCloud(names, FakeFolders([SHARED, COORDINATORS]), no_recorded_path)
@@ -260,6 +285,12 @@ def test_a_coordinator_s_computer_fetches_from_the_coordinators_folder_first() -
 
     looked = [params["fs"] for command, params in names.control.calls if command.endswith("stat")]
     assert looked == [f"invented-drive:{ROOT}/coordinators", f"invented-drive:{ROOT}/shared"]
+    names.control.calls.clear()
+    # A download from one folder looks there alone, so a file elsewhere never stands in for it.
+    with pytest.raises(FileNotFoundError):
+        cloud.fetch_from(MEDIUM, FolderKind.SHARED_FOLDER)
+    looked = [params["fs"] for command, params in names.control.calls if command.endswith("stat")]
+    assert looked == [f"invented-drive:{ROOT}/shared"]
 
 
 def test_the_store_for_a_thread_apart_reads_the_folders_and_the_paths_before_it_leaves() -> None:

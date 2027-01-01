@@ -27,7 +27,8 @@ restart starts it again, and so does an update of PACHA that emptied the list.
 
 Once every medium that the person imported of a card is noted, the upload writes a
 ``CardUpload`` record, which the next record file carries (UC-10 V3.2). A coordinator's computer
-looks for a missing or altered medium of the card only after that record (UC-10 E20.1).
+looks for a missing or altered medium of the card only after that record (UC-10 E20.1). A
+retained file that Media's view holds back is not sent, and the card's record waits for it.
 """
 
 import datetime as dt
@@ -97,7 +98,7 @@ class MediaFiles(Protocol):
     """The card files that Media's import kept, which Media's view gives (D-1038, D-1057)."""
 
     def finished_cards(self, person: PersonId, among: Collection[CardId]) -> list[CardFiles]:
-        """Give the cards among some whose import finished, each with a person's available media.
+        """Give the cards among some whose import finished, each with a person's media.
 
         Args:
             person: The person whose imports the upload sends.
@@ -493,7 +494,8 @@ class _Card:  # pylint: disable=too-many-instance-attributes  # One field per co
     when the run read it, so a later record keeps the card for the next run. ``media`` holds
     every medium of the card that the person imported, so a file that this computer lacks
     still holds the card's record back. ``files`` gives each file the tries it has left, and
-    ``stopped`` holds the files that PACHA sends no more (UC-10 E29).
+    ``stopped`` holds the files that PACHA sends no more (UC-10 E29). ``awaits_held_back_file`` is
+    True while a held-back file of the card is not in the store.
     """
 
     card: CardId
@@ -501,6 +503,7 @@ class _Card:  # pylint: disable=too-many-instance-attributes  # One field per co
     read_with: RecordId
     media: tuple[MediaId, ...]
     stopped: list[MediumFile]
+    awaits_held_back_file: bool = False
     restarted: bool = False
     cancelled: threading.Event = field(default_factory=threading.Event)
     progress: TaskProgress | None = None
@@ -614,6 +617,7 @@ class MediaUpload:  # pylint: disable=too-many-instance-attributes  # One field 
                         noted[finished.card],
                         media,
                         stopped,
+                        awaits_held_back_file=self._awaits_held_back_file(finished.files),
                         restarted=finished.card in restarted,
                     )
                 )
@@ -622,10 +626,13 @@ class MediaUpload:  # pylint: disable=too-many-instance-attributes  # One field 
                 # The card stays noted, so a later run finds her retry or her restart.
                 self._end_as_failed(finished.card, len(stopped))
                 continue
-            self._end_if_up(person, finished.card, media)
+            self._end_if_up(person, finished.card, finished.files)
             # Nothing of the card waits here, so the next exchange reads the card again only
-            # after a record names it again.
-            self._changes.clear(finished.card, noted[finished.card])
+            # after a record names it again. A card that awaits a held-back file stays noted: the
+            # record that frees the file may arrive while a run has the card, whose end would
+            # forget it.
+            if not self._awaits_held_back_file(finished.files):
+                self._changes.clear(finished.card, noted[finished.card])
         # Each hold comes after the card's record, so a stop between the two writes the record
         # again at the next run instead of losing it (D-577).
         for card, kept in held_now.items():
@@ -662,7 +669,12 @@ class MediaUpload:  # pylint: disable=too-many-instance-attributes  # One field 
             self._work.resume(kept).fail(_failed_files(0, stopped))
         self._tasks.keep(card, kept, UploadTaskState.FAILED)
 
-    def _end_if_up(self, person: PersonId, card: CardId, media: tuple[MediaId, ...]) -> None:
+    def _awaits_held_back_file(self, files: tuple[MediumFile, ...]) -> bool:
+        # One that went up before its mark or the other medium is in the store already.
+        held = [medium.medium for medium in files if medium.held_back]
+        return not self._uploaded.all_uploaded(held)
+
+    def _end_if_up(self, person: PersonId, card: CardId, files: tuple[MediumFile, ...]) -> None:
         # A card that keeps its task while all its media lie in the store comes here in one of
         # two ways. PACHA's closing dropped the steps that its run handed back last, which the
         # next run must write (D-1059). Or the person restarted a task that she cancelled or
@@ -670,11 +682,14 @@ class MediaUpload:  # pylint: disable=too-many-instance-attributes  # One field 
         # restarted row no longer tells whether a closing dropped the record of that cancel,
         # so the record goes out again and states nothing new. The end of the task comes with
         # it, and its daily reminder stops (UC-10 V3.2; D-936). A card whose files this
-        # computer lacks keeps its task, since its photos are not in the store yet.
+        # computer lacks keeps its task, since its photos are not in the store yet. A task
+        # that only a held-back file keeps open ends too, without the card's record.
         kept = self._tasks.task_of(card)
-        if kept is None or not self._uploaded.all_uploaded(media):
+        sendable = [medium.medium for medium in files if not medium.held_back]
+        if kept is None or not self._uploaded.all_uploaded(sendable):
             return
-        self._records.write(card, person)
+        if not self._awaits_held_back_file(files):
+            self._records.write(card, person)
         with suppress(LookupError):
             self._work.resume(kept).finish()
         self._tasks.drop(card)
@@ -693,7 +708,7 @@ class MediaUpload:  # pylint: disable=too-many-instance-attributes  # One field 
         """
         media = self._parts.media
         done = self._uploaded.uploaded_among(medium.medium for medium in files)
-        waiting = [medium for medium in files if medium.medium not in done]
+        waiting = [medium for medium in files if medium.medium not in done and not medium.held_back]
         # A computer that did not import the card has no folder for it, so one look at the
         # folder spares a look at each of the card's files.
         if not waiting or not media.holds_card_folder(waiting[0]):
@@ -766,6 +781,10 @@ class MediaUpload:  # pylint: disable=too-many-instance-attributes  # One field 
         self, medium: MediumFile, content: bytes, digests: FileDigests
     ) -> tuple[_Copy, ...] | None:
         """Give the copies of a medium for each folder, or None when its shared copy differs."""
+        # A retained file goes to the coordinators' folder alone, since every member reads the
+        # shared one (UC-10 V7.2, D-956).
+        if medium.coordinators_only:
+            return (self._copy_in(FolderKind.COORDINATORS_FOLDER, medium, content, digests),)
         shared = self._copy_in(FolderKind.SHARED_FOLDER, medium, content, digests)
         if not medium.carries_gps:
             return (shared,)
@@ -910,7 +929,8 @@ class MediaUpload:  # pylint: disable=too-many-instance-attributes  # One field 
         # lose it (D-577).
         progress.finish()
         self._tasks.drop(card.card)
-        self._changes.clear(card.card, card.read_with)
+        if not card.awaits_held_back_file:
+            self._changes.clear(card.card, card.read_with)
 
     def _failed(self, card: _Card, failure: str) -> None:
         progress = card.progress

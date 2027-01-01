@@ -446,6 +446,69 @@ def test_a_photo_with_gps_and_no_shared_copy_goes_to_the_coordinators_alone(own:
     assert UploadedMedia(own).uploaded() == {medium.medium}
 
 
+def test_a_retained_file_goes_to_the_coordinators_folder_alone(own: OwnFile) -> None:
+    media, cloud = FakeMediaFiles(), FakeCloudStore()
+    plain = medium_file(CardId(uuid.uuid4()), "CAM03_R1/DCIM/05150001.JPG", _COPY)
+    retained = media.add(plain.model_copy(update={"coordinators_only": True}), _COPY)
+
+    upload_over(own, media, cloud, StoreHashes(cloud), UploadWork()).upload_waiting(PERSON)
+
+    assert cloud.files == {cloud_path(COORDINATORS, retained): _COPY}
+
+
+def _hold_back(media: FakeMediaFiles, number: int, *, held: bool = True) -> None:
+    changes = {"held_back": held, "coordinators_only": True}
+    media.files[number] = media.files[number].model_copy(update=changes)
+
+
+def test_a_held_back_file_waits_unsent_and_holds_back_its_card_s_record(own: OwnFile) -> None:
+    media, cloud, records = FakeMediaFiles(), FakeCloudStore(), CardRecords()
+    _card(media, "CAM03_R1", 2)
+    _hold_back(media, 1)
+    upload = upload_over(own, media, cloud, StoreHashes(cloud), UploadWork(), records=records)
+
+    upload.upload_waiting(PERSON)
+    upload.upload_waiting(PERSON)
+    waiting = (set(cloud.files), list(records.written))
+    # No record names the card again, so it goes up only if the upload kept it noted.
+    _hold_back(media, 1, held=False)
+    upload.upload_waiting(PERSON)
+
+    assert waiting == (paths_of(media.files[:1], SHARED), [])
+    assert cloud_path(COORDINATORS, media.files[1]) in cloud.files
+    assert records.written == [(media.files[0].card, PERSON)]
+
+
+def test_a_file_that_went_up_before_its_hold_holds_nothing_back(own: OwnFile) -> None:
+    media, cloud, records = FakeMediaFiles(), FakeCloudStore(), CardRecords()
+    _card(media, "CAM03_R1", 2)
+    with own.connection:
+        UploadedMedia(own).note(media.files[1].medium, FakeClock().now())
+    _hold_back(media, 1)
+
+    upload_over(
+        own, media, cloud, StoreHashes(cloud), UploadWork(), records=records
+    ).upload_waiting(PERSON)
+
+    assert records.written == [(media.files[0].card, PERSON)]
+    assert not ChangedCards(own).noted()
+
+
+def test_a_task_left_open_for_a_held_back_file_alone_ends_without_the_record(
+    own: OwnFile,
+) -> None:
+    media, cloud, work = FakeMediaFiles(), FakeCloudStore(), UploadWork()
+    records = CardRecords()
+    _card(media, "CAM03_R1", 2)
+    _running_after_a_closing(own, media, cloud, work)
+    _hold_back(media, 1)
+
+    upload_over(own, media, cloud, StoreHashes(cloud), work, records=records).upload_waiting(PERSON)
+
+    assert [task.state for task in work.tasks] == ["finished"]
+    assert not records.written
+
+
 def test_a_shared_copy_that_differs_from_the_import_s_sends_nothing(own: OwnFile) -> None:
     media, cloud = FakeMediaFiles(), FakeCloudStore()
     original = b"photo with its place"

@@ -151,12 +151,12 @@ def test_a_medium_with_no_usable_time_counts_as_neither_day_nor_night() -> None:
     assert day_or_night(untimed[0]) is None
 
 
-def test_a_sequence_is_night_when_half_of_its_timed_media_are() -> None:
-    """Two night media and two day media make a night sequence; one in three does not."""
+def test_a_sequence_is_night_when_most_of_its_timed_media_are() -> None:
+    """Two night media in three make a night sequence; two in four do not."""
     half = _facts(1, media=(_MEDIUM_NIGHT, _MEDIUM_NIGHT, _MEDIUM_DAY, _MEDIUM_DAY))
-    third = _facts(2, media=(_MEDIUM_NIGHT, _MEDIUM_DAY, _MEDIUM_DAY))
-    assert day_or_night(half) is DayOrNight.NIGHT
-    assert day_or_night(third) is DayOrNight.DAY
+    most = _facts(2, media=(_MEDIUM_NIGHT, _MEDIUM_NIGHT, _MEDIUM_DAY))
+    assert day_or_night(half) is DayOrNight.DAY
+    assert day_or_night(most) is DayOrNight.NIGHT
 
 
 def test_difficulty_is_the_mean_of_the_night_share_and_the_unsure_share() -> None:

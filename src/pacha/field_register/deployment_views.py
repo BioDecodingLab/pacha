@@ -169,11 +169,13 @@ def effort_exclusions(
     unread: Iterable[WorkedWithoutData],
     utc_offset: dt.timedelta,
     gone: Interval[dt.datetime] | None = None,
+    without_media: tuple[Interval[dt.datetime], str] | None = None,
 ) -> tuple[EffortExclusion, ...]:
     """List the nights that a deployment's effort leaves out, in the order of their days.
 
-    A period without work, a lost or unreadable card's period and the period whose card went with
-    a lost camera are all left out (D-648, D-668). Each shows from the local day on whose evening
+    A period without work, a lost or unreadable card's period, the period whose card went with
+    a lost camera and the stay of a deployment without media are all left out (D-648, D-668).
+    Each shows from the local day on whose evening
     its first night starts to the day of its end, which starts no night. The nights marked
     «hora no recuperable» wait for the task that marks them (FRQ3-4 of
     docs/design/field-register.md).
@@ -183,6 +185,8 @@ def effort_exclusions(
         unread: Its periods worked without data.
         utc_offset: The deployment's offset from UTC.
         gone: The period whose card went with the camera, as period_gone_with_camera gives it.
+        without_media: The stay of an ended deployment that produced no media, with the reason
+            that the coordinator typed.
 
     Returns:
         The exclusions, by first day, then by kind.
@@ -209,6 +213,15 @@ def effort_exclusions(
                 kind=EffortExclusionKind.NIGHTS_WORKED_WITHOUT_DATA,
                 period=_days_of(gone, utc_offset),
                 reason=CardProblem.LOST.value,
+            )
+        )
+    if without_media is not None:
+        stay, reason = without_media
+        found.append(
+            EffortExclusion(
+                kind=EffortExclusionKind.NIGHTS_WORKED_WITHOUT_DATA,
+                period=_days_of(stay, utc_offset),
+                reason=reason,
             )
         )
     return tuple(sorted(found, key=lambda x: (x.period.start, x.period.end, x.kind.value)))

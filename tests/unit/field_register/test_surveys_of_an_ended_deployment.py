@@ -101,3 +101,14 @@ def test_a_deployment_of_no_survey_starts_one_whose_record_names_no_survey() -> 
     assert started.surveys == frozenset()
     assert ADDED_SURVEYS not in body
     assert REMOVED_SURVEYS not in body
+
+
+def test_only_an_ended_deployment_with_a_reason_has_a_stay_without_media() -> None:
+    still_open = dataclasses.replace(
+        _deployment("CAM 207", PLACED), no_media_reason="the card cracked"
+    )
+    ended = dataclasses.replace(still_open, period=Interval(PLACED, SWAPPED))
+
+    assert ended.stay_without_media == Interval(PLACED, SWAPPED)
+    assert still_open.stay_without_media is None
+    assert dataclasses.replace(ended, no_media_reason=None).stay_without_media is None

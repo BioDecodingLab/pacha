@@ -1,8 +1,9 @@
 """The deletion of files from the cloud store, past each file that the store refuses.
 
-The removal of erased files and the check of the store both delete files one call at a time
-(UC-10 V7.2, E20.1). A provider may refuse one file, such as a locked one, and every file behind
-that one must still leave, since a photo with GPS holds the exact position (D-861, D-956).
+The removal of erased files, the move of retained files and the check of the store delete files
+one call at a time (UC-10 V7.2, E20.1). A provider may refuse one file, such as a locked one,
+and every file behind that one must still leave, since a photo with GPS holds the exact position
+(D-861, D-956).
 """
 
 import logging
@@ -56,7 +57,7 @@ class StoreDeletion:
             self._listing.delete_file(folder, name)
         except (ConnectionError, PermissionError) as error:
             # The name of the error tells the cause, and a file's name could name a person (QA-0).
-            _LOG.warning("a file of an erased medium stays in the store: %s", type(error).__name__)
+            _LOG.warning("a file that had to leave stays in the store: %s", type(error).__name__)
             self._answers = self._is_answering()
             return False
         return True

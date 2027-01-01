@@ -524,7 +524,10 @@ def test_a_sequence_lies_here_only_when_every_file_of_it_lies_in_the_store(
     assert here == {"whole": True, "part": False, "none": False}
 
 
-@pytest.mark.parametrize("state", [FileState.LOST, FileState.ERASED, FileState.IN_THE_RECYCLE_BIN])
+@pytest.mark.parametrize(
+    "state",
+    [FileState.LOST, FileState.ERASED, FileState.IN_THE_RECYCLE_BIN, FileState.RETAINED],
+)
 def test_a_file_that_never_comes_holds_no_sequence_back(
     module_files: ModuleFiles, state: FileState
 ) -> None:

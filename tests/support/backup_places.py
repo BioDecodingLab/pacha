@@ -278,6 +278,20 @@ class FakeMediaCloud:
             raise FileNotFoundError(medium)
         return self.files[medium]
 
+    def fetch_from(self, medium: MediaId, folder: FolderKind) -> bytes:
+        """Give the file that a write left in a folder.
+
+        Raises:
+            ConnectionError: The cloud store does not answer.
+            FileNotFoundError: No write left the medium's file in the folder.
+        """
+        if not self.answers:
+            message = "the cloud store does not answer"
+            raise ConnectionError(message)
+        if (medium, folder) not in self.restored:
+            raise FileNotFoundError(medium)
+        return self.restored[medium, folder]
+
     def copy_file(
         self, file: CardFile, card_folder: str, path: PurePosixPath, folder: FolderKind
     ) -> bool:
@@ -316,8 +330,12 @@ class FakeMediaCloud:
         """Give the SHA-256 of the file that a restore left in the folder.
 
         Raises:
+            ConnectionError: The cloud store does not answer.
             FileNotFoundError: No restore wrote the medium's file into the folder.
         """
+        if not self.answers:
+            message = "the cloud store does not answer"
+            raise ConnectionError(message)
         if (medium, folder) not in self.restored:
             raise FileNotFoundError(medium)
         return hashlib.sha256(self.restored[medium, folder]).hexdigest()

@@ -80,6 +80,7 @@ from pacha.shared_kernel.views import (
     Deployment,
     DeploymentView,
     InferenceRunView,
+    NightPlace,
     OrganisationView,
     OwnerFile,
     StationView,
@@ -689,6 +690,17 @@ class RegisterVisits:
             The visit with its deployment.
         """
         return self._register.visits.get_visit(visit)
+
+    def night_place_of(self, deployment: DeploymentId) -> NightPlace | None:
+        """Gives the station's generalised position and height band, which tell night (D-874).
+
+        Args:
+            deployment: The deployment.
+
+        Returns:
+            The place, or None while the station has no position.
+        """
+        return self._register.deployments.night_place_of(deployment)
 
     def get_deployment(self, visit: VisitId) -> Deployment:
         """Gives the deployment of a visit, with its period and its UTC offset.

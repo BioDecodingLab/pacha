@@ -31,16 +31,11 @@ from tests.support.field_register import (
 )
 from tests.support.media_world import MediaWorld, burst, deployment_view, local
 
-PROPOSED_DEPLOYMENT: Final = (
-    "the deployment that the register proposes from the card's four entries, and the visits that "
-    "the two cards then find, wait for a task that binds them, and no merged task does (QFR-6 in "
-    "docs/design/field-register.md)"
-)
 DELETED_MEANWHILE: Final = (
     "UC-14 E17 runs since get_deployment_status has a body, and its binding belongs to the task "
     "that drives a deletion from another computer during an import, which no merged task does"
 )
-_SECOND_CARD: Final = "/cards/UNIT22_R2"
+SECOND_CARD: Final = "/cards/UNIT22_R2"
 _SERVICE_VISIT: Final = dt.datetime(2026, 9, 8, 15, 0, tzinfo=dt.UTC)
 _PLACED: Final = dt.datetime(2026, 8, 1, 14, 0, tzinfo=dt.UTC)
 _RETRIEVED: Final = dt.datetime(2026, 10, 1, 15, 0, tzinfo=dt.UTC)
@@ -177,7 +172,7 @@ class RegisterVisits:
     def second_card(self) -> None:
         """Fill card UNIT22_R2 beside the first, a photo a day from 29 March to 6 May 2025."""
         photos = burst(local(2025, 3, 29, 9, 0), [86_400] * 38)
-        self._media.source.add_card(_SECOND_CARD, photos)
+        self._media.source.add_card(SECOND_CARD, photos)
 
     def no_visit_found(self, folder: str) -> None:
         """Read the card, whose visits are not in PACHA, so no visit took it out (UC-14 V11)."""
@@ -198,7 +193,7 @@ class RegisterVisits:
 
     def mapping_kept(self, folder: str) -> bool:
         """Tell whether the one mapping gives Hollow Creek for this card and for the second."""
-        found = {self._folder_station(card).station for card in (folder, _SECOND_CARD)}
+        found = {self._folder_station(card).station for card in (folder, SECOND_CARD)}
         return found == {self.hollow_creek}
 
     def _folder_station(self, folder: str) -> FolderStation:

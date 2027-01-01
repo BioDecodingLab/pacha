@@ -311,9 +311,9 @@ class MediumReading(FrozenModel):
 
     Attributes:
         state: Where the medium's file stands, such as available or in the recycle bin.
-        is_night: Whether the medium was taken at night. It is None while no task has measured
-            it, and for a medium whose time is marked «hora no recuperable», which counts as
-            neither day nor night (D-981).
+        is_night: Whether the medium was taken at night. It is None for a medium whose time is
+            marked «hora no recuperable», which counts as neither day nor night (D-981), for a
+            station without a position, and for a medium imported before PACHA measured it.
     """
 
     state: FileState

@@ -32,6 +32,7 @@ from pacha.local_api.changes import ChangeFeed
 from pacha.local_api.core import Core
 from pacha.local_api.core_thread import CoreThread
 from pacha.media.erased_files import REMOVAL_WORK
+from pacha.media.retained_files import RETENTION_WORK
 from pacha.media.store_check import STORE_CHECK_WORK
 from pacha.shared_kernel.enumerations import FileState, PersonStatus, Role
 from pacha.shared_kernel.files import Module, to_column
@@ -39,7 +40,7 @@ from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId
 from pacha.shared_kernel.own_lock import open_file
 from pacha.synchronisation.adapters.network_drives import NETWORK_DRIVES_VARIABLE, store_path
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneDaemon
-from pacha.synchronisation.domain import SHARED_FOLDER, folder_name_of
+from pacha.synchronisation.domain import COORDINATORS_FOLDER, SHARED_FOLDER, folder_name_of
 from tests.support.annotation import KEY
 from tests.support.clock import START
 from tests.support.module_files import ModuleFiles
@@ -378,6 +379,25 @@ def test_after_what_arrived_the_core_removes_the_files_of_an_erased_photo(
 
     assert not store.altered().exists()
     assert (store.media / _PHOTOS[0][1]).exists()
+
+
+def test_after_what_arrived_the_core_moves_a_retained_photo_to_the_coordinators_folder(
+    store: _Store, rclone: RcloneControl
+) -> None:
+    _person(store.files, Role.COORDINATOR)
+    _put_the_second_photo(store, FileState.RETAINED, START)
+    parts = parts_over_a_drive(rclone, store.root, coordinators_folder=True)
+    original = store.altered().read_bytes()
+    # A founder's computer makes the folder at the founding, and only coordinators reach it.
+    (store.media.parent.parent / COORDINATORS_FOLDER).mkdir()
+
+    with closing(Core.compose(store.files.folder, ChangeFeed(), parts)) as core:
+        core.start_after_arrival()
+        _run_the_handed_back_steps(core, RETENTION_WORK)
+
+    kept = store.media.parent.parent / COORDINATORS_FOLDER / "media" / _PHOTOS[1][1]
+    assert not store.altered().exists()
+    assert kept.read_bytes() == original
 
 
 def test_after_a_completed_exchange_the_core_erases_the_photos_whose_days_have_passed(

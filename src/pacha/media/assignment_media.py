@@ -43,7 +43,7 @@ from pacha.media.rules import MINIMUM_FREE_BYTES
 from pacha.media.store_ports import CloudReach
 from pacha.media.store_rules import Finding, StoreProblem
 from pacha.media.tables import CardMediumRow, MediaRow, TakenBatchRow
-from pacha.shared_kernel.enumerations import FileState, FolderKind, TaskKind
+from pacha.shared_kernel.enumerations import FileState, FolderKind, Role, TaskKind
 from pacha.shared_kernel.files import OwnRows, to_column
 from pacha.shared_kernel.identifiers import (
     BatchId,
@@ -297,15 +297,20 @@ def remove_files(store: MediaStore, media: Iterable[MediaId]) -> int:
     return removed
 
 
-def media_of(sequences: set[SequenceId]) -> list[WantedMedium]:
-    """Read the media of some sequences that the cloud store can still give.
+def media_of(sequences: set[SequenceId], *, keeps_retained: bool) -> list[WantedMedium]:
+    """Read the media of some sequences that the cloud store can still give this computer.
+
+    A file marked «retener» lies in the coordinators' folder, so only a coordinator's computer
+    can bring it, and a member's computer never asks for it (UC-10 V7.2, D-956).
 
     Args:
         sequences: The sequences.
+        keeps_retained: Whether this computer belongs to a coordinator.
 
     Returns:
         Their media, in the order of their identifiers; call it inside ``own.bound()``.
     """
+    gone = _NOT_IN_THE_CLOUD if keeps_retained else _NOT_IN_THE_CLOUD | {FileState.RETAINED.value}
     found: list[WantedMedium] = []
     for chunk in in_chunks(sequences):
         rows = (
@@ -316,10 +321,7 @@ def media_of(sequences: set[SequenceId]) -> list[WantedMedium]:
                 CardMediumRow.shared_copy_fingerprint,
             )
             .join(MediaRow, on=MediaRow.id == CardMediumRow.id)
-            .where(
-                CardMediumRow.sequence.in_(chunk)
-                & MediaRow.file_state.not_in(sorted(_NOT_IN_THE_CLOUD))
-            )
+            .where(CardMediumRow.sequence.in_(chunk) & MediaRow.file_state.not_in(sorted(gone)))
             .tuples()
         )
         # Peewee's stubs type a query of tuples as no iterable, so the cast states the columns.
@@ -535,13 +537,32 @@ class AssignmentMedia:
     def _needs(self) -> _Needs:
         """Read what the open takes need, and what the local store holds of it."""
         open_sequences, taken_sequences = self._sequences_of_takes()
+        keeps_retained = self._keeps_retained()
         with self._own.bound():
-            needed = {take: media_of(found) for take, found in open_sequences.items()}
+            needed = {
+                take: media_of(found, keeps_retained=keeps_retained)
+                for take, found in open_sequences.items()
+            }
             brought = media_in(taken_sequences)
             imported = frozenset(media_recorded_by(brought, self._ports.key))
         # A batch has held every sequence that it holds now, so the brought media include the
         # needed ones, and one lookup answers for both (QA-6).
         return _Needs(needed, brought, imported, self._ports.store.held_among(brought))
+
+    def _keeps_retained(self) -> bool:
+        """Tell whether this computer may bring the files marked «retener» (D-956).
+
+        Only a coordinator may. The roles are read only when a file holds the mark, since most
+        organisations never use it.
+        """
+        with self._own.bound():
+            marked = MediaRow.select().where(MediaRow.file_state == FileState.RETAINED.value)
+            if not marked.exists():
+                return False
+        person = self._ports.computers.person_of(self._ports.key)
+        if person is None:
+            return False
+        return Role.COORDINATOR in self._ports.people.get_person(person).roles_in_force
 
     def _sequences_of_takes(self) -> tuple[dict[OpenTake, set[SequenceId]], set[SequenceId]]:
         """Read the takes that this computer serves: each open take's sequences, and all taken.

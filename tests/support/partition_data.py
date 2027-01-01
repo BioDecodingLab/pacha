@@ -15,17 +15,21 @@ from typing import Final
 from pacha.annotation.domain import MediumFacts, SequenceFacts
 from pacha.shared_kernel.dtos import PartitionFilters, PartitionRequest, PartitionScope, Period
 from pacha.shared_kernel.enumerations import (
+    AnswerGranularity,
     AnswerKind,
     AnswerState,
     ConfidenceBand,
+    FieldKind,
     FieldReaders,
     FieldState,
     FileState,
+    LevelOfMeasurement,
     MembershipEnd,
     NotCountedReason,
     PartitionCriterion,
     ReviewReason,
 )
+from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import (
     BatchId,
     CameraId,
@@ -46,6 +50,7 @@ from tests.support.annotation import (
     proposed_annotation,
     station_scope,
 )
+from tests.support.module_files import ModuleFiles
 
 _NAMES: Final = uuid.UUID("5d0a6b7e-2f43-4c61-9b8a-0e1d2c3b4a59")
 FIRST_DAY: Final = dt.datetime(2026, 3, 1, 8, 0, tzinfo=dt.UTC)
@@ -358,6 +363,31 @@ def filters_of(
         difficulty=None,
         confidence_band=band,
         individually_identified=individually,
+    )
+
+
+def arrange_species_field(files: ModuleFiles, field: ObservationFieldId) -> None:
+    """Keep the one observation field that a test of the running core asks in a partition.
+
+    The founding record gives an organisation its fields, which these tests do not write.
+
+    Args:
+        files: The module files of the test's data folder.
+        field: The field's identifier.
+    """
+    files.arrange(
+        Module.ANNOTATION,
+        "observation_field",
+        {
+            "id": field,
+            "name": "Especie",
+            "kind": FieldKind.LIST_OF_VALUES,
+            "answer_granularity": AnswerGranularity.ONE_ANSWER_PER_ANIMAL,
+            "level_of_measurement": LevelOfMeasurement.NOMINAL,
+            "readers": FieldReaders.EVERY_MEMBER,
+            "models": "[]",
+            "organisation": uuid.UUID(int=3),
+        },
     )
 
 

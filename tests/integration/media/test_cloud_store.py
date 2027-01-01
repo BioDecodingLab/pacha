@@ -186,6 +186,29 @@ def test_a_medium_that_no_folder_holds_cannot_be_fetched(world: CloudWorld) -> N
         world.cloud.fetch(_medium())
 
 
+def test_a_download_from_one_folder_reads_that_folder_alone(world: CloudWorld) -> None:
+    medium, original, members_copy = _medium(), photo("JPEG"), photo("PNG")
+    world.cloud.restore_file(medium, members_copy, SHARED)
+
+    with pytest.raises(FileNotFoundError):
+        world.cloud.fetch_from(medium, COORDINATORS)
+
+    world.cloud.restore_file(medium, original, COORDINATORS)
+    assert world.cloud.fetch_from(medium, SHARED) == members_copy
+    assert world.cloud.fetch_from(medium, COORDINATORS) == original
+
+
+def test_a_cloud_store_that_does_not_answer_gives_no_hash(world: CloudWorld) -> None:
+    medium = _medium()
+    world.cloud.restore_file(medium, photo("JPEG"), SHARED)
+    world.silence()
+
+    with pytest.raises(ConnectionError):
+        world.cloud.hash_of(medium, SHARED)
+    with pytest.raises(ConnectionError):
+        world.cloud.fetch_from(medium, SHARED)
+
+
 def test_a_cloud_store_that_does_not_answer_gives_no_file(world: CloudWorld) -> None:
     medium = _medium()
     world.cloud.restore_file(medium, photo("JPEG"), SHARED)

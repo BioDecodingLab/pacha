@@ -28,6 +28,7 @@ from pacha.media.local_copy import LocalCopy, stored_paths
 from pacha.media.ports import MediaPorts
 from pacha.media.query_views import MediaQueryViews
 from pacha.media.recycle_bin import RecycleBin
+from pacha.media.retained_files import RetainedFiles
 from pacha.media.service import MediaService
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.services import OUTBOX_FILE
@@ -173,6 +174,10 @@ def _add_starts(
     # An erased file leaves this computer first, so no later start of the moment reads it.
     erased = ErasedFiles(parts.own, ports)
     parts.starts.add(StartMoment.ARRIVAL, partial(erased.start, parts.apart, cloud.listing_now))
+    retained = RetainedFiles(parts.own, ports)
+    parts.starts.add(
+        StartMoment.ARRIVAL, partial(retained.start, parts.apart, cloud, cloud.listing_now)
+    )
     # A removal reached this computer in an earlier run of PACHA, and D-769 erases at the start.
     parts.starts.add(StartMoment.OPENING, local_copy.erase_if_access_lost)
     parts.starts.add(StartMoment.ARRIVAL, partial(assignment_media.start, parts.apart, cloud))
