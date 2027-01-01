@@ -126,7 +126,7 @@ The following table records each gap and what the screen does about it:
 | No operation lists the stations. | A new station takes the code of its folders. A folder maps only to a station with a deployment or to a new one of the proposal. |
 | The result of an archive names no card of an earlier import by its label. | The row of such a waiting card sends her to «Importaciones hechas». |
 | No read says which deployment holds one medium. | The card view remembers its own moves until it closes. A held sequence that moved whole marks only the chosen media. |
-| `get_media_move_result` answers an error until the core reads the station's protection and the dataset marks. | The screen says that the media moved and shows no figures. |
+| `get_media_move_result` answers an error until [task #505](https://github.com/BioDecodingLab/pacha/issues/505) reads which dataset versions hold the moved media. | The screen says that the media moved and shows no figures. |
 | `list_imports` asks for a survey. | The list shows no card of a deployment in no survey. |
 | A specialist may call `get_next_blank` and may not call `list_observation_fields`. | The sweep shows the refusal, so only an expert can answer in it. |
 | A move may target a deployment that holds some of the chosen media. | The dialog leaves out a deployment only when it holds every chosen medium. |

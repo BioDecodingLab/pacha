@@ -1,16 +1,18 @@
 """Contract tests of ChangeViews: the adapter over the owners' views gives what its fake gives.
 
-Media reads when a card's latest import started and which task imported an archive from the
-Desktop shell's list of background work, through the shell's view, opened read-only (D-1038,
-D-1057, D-1059). Each test lists tasks through the shell's own work, as a card's import does, or
-imports an archive, and asks both the adapter and the fake of tests/support/media_world.py. The
-other four reads have no owner's view yet, so the adapter refuses them as not built, which the
-local API answers with 501. Every card and archive is invented.
+Media reads the authors and the batches from Annotation's file, a station's protection from the
+Field register's file, and the import tasks from the Desktop shell's list of background work. Each
+read goes through the owner's view, opened read-only (D-1038, D-1057, D-1059). In each test the
+owner's own service or subscriber writes the rows, and the test asks both the adapter and the fake
+of tests/support/media_world.py.
+
+The dataset versions have no view yet, so the adapter refuses that read as not built, and the local
+API answers 501. Every card, archive and person is invented.
 """
 
 import datetime as dt
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
 from typing import Final, NoReturn
 
@@ -19,24 +21,28 @@ import pytest
 from pacha.media.adapters import ADAPTERS
 from pacha.media.ports import ChangeViews
 from pacha.shared_kernel.dtos import ArchiveSource
-from pacha.shared_kernel.enumerations import TaskKind, TaskState
+from pacha.shared_kernel.enumerations import BatchState, TaskKind, TaskState
 from pacha.shared_kernel.errors import UnknownIdentifierError
-from pacha.shared_kernel.identifiers import BatchId, DeploymentId, MediaId, SequenceId
+from pacha.shared_kernel.identifiers import BatchCode, BatchId, MediaId
 from pacha.shared_kernel.records import archive_named, card_named
+from tests.support.annotation import PartitionWorld
+from tests.support.batch_acts import ActScene
+from tests.support.consensus import FoundedBatch
 from tests.support.desktop_shell import ShellSetup, shell_in
+from tests.support.field_register_reactions import (
+    PACA,
+    Placed,
+    Scene,
+    answer,
+    arrive_waiting,
+    hand,
+    medium,
+)
 from tests.support.media_archive import MAPPED, PATTERNED, SOURCE, arrange_archive, confirmation
 from tests.support.media_world import FakeChangeViews, MediaWorld
 from tests.support.module_files import ModuleFiles
 
 LABEL: Final = "ST05_R3"
-
-NO_VIEW: Final[dict[str, Callable[[ChangeViews], object]]] = {
-    "authors_of": lambda views: views.authors_of(SequenceId(uuid.UUID(int=1))),
-    "code_of": lambda views: views.code_of(BatchId(uuid.UUID(int=2))),
-    "station_protected": lambda views: views.station_protected(DeploymentId(uuid.UUID(int=3))),
-    "dataset_marks": lambda views: views.dataset_marks(frozenset({MediaId(uuid.UUID(int=4))})),
-}
-"""The reads that wait for their owners' views, each with an invented argument."""
 
 
 @pytest.fixture
@@ -144,11 +150,76 @@ def test_both_name_the_archive_s_task_and_its_start_for_each_card_that_it_import
     assert answers == [expected, expected]
 
 
-@pytest.mark.parametrize("read", NO_VIEW.values(), ids=NO_VIEW.keys())
-def test_the_adapter_refuses_each_read_that_no_owner_s_view_serves_yet(
-    module_files: ModuleFiles, read: Callable[[ChangeViews], object]
+def test_both_name_who_answered_a_sequence_and_nobody_for_one_without_answers(
+    tmp_path: Path, shell: ShellSetup
+) -> None:
+    with PartitionWorld.open(tmp_path / "annotation") as world:
+        batch = FoundedBatch.found(world, sequences=2)
+        voters = [batch.take() for _ in range(2)]
+        for voter in voters:
+            batch.answer(voter, "Animal", "Camina")
+        answered, untouched = batch.offer.sequences
+        adapter, fake = ADAPTERS.changes(world.folder), FakeChangeViews(shell)
+        fake.authors[answered] = frozenset(voter.person for voter in voters)
+
+        # An answer names its author before its record reaches the shared folder (D-370).
+        answers = [
+            (views.authors_of(answered), views.authors_of(untouched)) for views in (adapter, fake)
+        ]
+
+    assert answers == [(fake.authors[answered], frozenset())] * 2
+
+
+def test_both_give_the_code_of_the_batch_asked_a_deleted_one_too_and_refuse_one_that_is_missing(
+    tmp_path: Path, shell: ShellSetup
+) -> None:
+    with PartitionWorld.open(tmp_path / "annotation") as world:
+        act = ActScene.cut(world, sequences=1)
+        offers = [act.offer, act.scene.annotation_batch(sequences=1)]
+        world.service.delete_batch(act.coordinator, act.offer.batch)
+        act.land()
+        assert act.state()[0] == BatchState.DELETED
+        codes = {
+            BatchId(uuid.UUID(str(batch))): BatchCode(str(code))
+            for batch, code in world.rows("SELECT id, code FROM batch")
+        }
+        adapter, fake = ADAPTERS.changes(world.folder), FakeChangeViews(shell, codes=codes)
+
+        answers = [[views.code_of(offer.batch) for offer in offers] for views in (adapter, fake)]
+
+        expected = [codes[offer.batch] for offer in offers]
+        assert len(set(expected)) == 2
+        assert answers == [expected, expected]
+        for views in (adapter, fake):
+            with pytest.raises(UnknownIdentifierError):
+                views.code_of(BatchId(uuid.UUID(int=2)))
+
+
+def test_both_tell_the_station_that_an_answer_naming_a_sensitive_species_protected(
+    tmp_path: Path, shell: ShellSetup
+) -> None:
+    with Scene.open(tmp_path) as scene:
+        world = scene.world
+        hand(world, medium(world, 1, Placed(scene.first, sequence=40), 0))
+        hand(world, medium(world, 2, Placed(scene.second, sequence=41), 0))
+        arrive_waiting(world, minute=1)
+        adapter, fake = ADAPTERS.changes(world.folder), FakeChangeViews(shell)
+        both = (scene.first, scene.second)
+        before = [adapter.station_protected(each) for each in both]
+
+        hand(world, answer(world, 40, 10, PACA))
+
+        fake.protected.add(scene.first)
+        after = [[views.station_protected(each) for each in both] for views in (adapter, fake)]
+
+    assert before == [False, False]
+    assert after == [[True, False], [True, False]]
+
+
+def test_the_adapter_refuses_the_dataset_versions_that_no_owner_s_view_gives_yet(
+    module_files: ModuleFiles,
 ) -> None:
     adapter = ADAPTERS.changes(module_files.folder)
 
     with pytest.raises(NotImplementedError, match="no view gives Media"):
-        read(adapter)
+        adapter.dataset_marks(frozenset({MediaId(uuid.UUID(int=4))}))

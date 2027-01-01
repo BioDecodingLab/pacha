@@ -1789,7 +1789,8 @@ class BatchView(ReadOnlyView):
 
         A run keeps the name of what it covered after a coordinator deletes the batch.
 
-        Steps that call it: list_inference_runs 3.8.
+        Steps that call it: list_inference_runs 3.8, and list_sequences_blocking_regroup 5 through
+        Media's ChangeViews.code_of.
 
         Args:
             batches: The batches.
@@ -5402,6 +5403,37 @@ class ObservationView(ReadOnlyView):
         """
         raise NotImplementedError
 
+    def authors_of(self, sequence: SequenceId) -> frozenset[PersonId]:
+        """Give the people who answered a sequence, whether or not their answers count (UC-14 V1.4).
+
+        The read leaves out only the answers that the arrival check refused, each until a
+        coordinator counts it. An answer that waits, arrived after its assignment or batch closed,
+        was replaced or was discarded still names its author. A model's guess names nobody.
+
+        Media marks a sequence as answered by the same rule, so the mark and the names agree. They
+        differ once an annotator removes the sequence's only answer (UC-02 V14.3): Annotation then
+        deletes the answer, and Media keeps its hold on the sequence (MC1 in docs/design/media.md).
+
+        The class diagrams read the answers through ``answers_of``, whose observations carry no
+        person, so this read has a method of its own (D-1114).
+
+        Steps that call it: list_changed_sequences 4, through Media's ChangeViews.authors_of.
+
+        Args:
+            sequence: The sequence.
+
+        Returns:
+            The people; empty for a sequence that nobody answered.
+        """
+        # The mark of the arrival check is empty while the answer waits, so «IS NOT 1» keeps it.
+        rows = self._owner_file.rows(
+            'SELECT DISTINCT a."classified_by" FROM "observation" o'
+            ' JOIN "answer" a ON a."id" = o."id"'
+            ' WHERE o."sequence" = ? AND a."refused_on_arrival" IS NOT 1',
+            (str(sequence),),
+        )
+        return frozenset(PersonId(UUID(str(person))) for (person,) in rows)
+
     def media_marked_not_public(self) -> tuple[MediaId, ...]:
         """List the media that carry the mark not public now.
 
@@ -7129,6 +7161,32 @@ class StationView(ReadOnlyView):
             'SELECT "id" FROM "station" WHERE "protected_since" IS NOT NULL', ()
         )
         return frozenset(StationId(UUID(str(station))) for (station,) in rows)
+
+    def is_protected_at(self, deployment: DeploymentId) -> bool:
+        """Tell whether the station of a deployment is protected on this computer (D-949).
+
+        The contract of get_media_move_result reads the station's protection, and no diagram gives
+        the read a method. Media knows the deployment and not its station, so the read takes the
+        deployment (D-1114). Media calls it through ChangeViews.station_protected.
+
+        Args:
+            deployment: The deployment, which the Field register holds.
+
+        Returns:
+            True once the station has a protection date.
+
+        Raises:
+            UnknownIdentifierError: When the file holds no such deployment. A plain False would
+                say that nothing protects the place.
+        """
+        rows = self._owner_file.rows(
+            'SELECT s."protected_since" IS NOT NULL FROM "deployment" d'
+            ' JOIN "station" s ON s."id" = d."station" WHERE d."id" = ?',
+            (str(deployment),),
+        )
+        if not rows:
+            raise UnknownIdentifierError(_no_deployment(deployment))
+        return bool(rows[0][0])
 
     def positions_under(self, species: SpeciesId) -> list[StationPositionChange]:
         """List the stations that a species would protect if its mark as sensitive started now.

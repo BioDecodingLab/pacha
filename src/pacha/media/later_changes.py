@@ -210,17 +210,20 @@ def blocked_sequences(
     Args:
         sequences: The card's sequences.
         answered: The sequences that an answer holds.
-        open_batches: The open batch that holds each sequence that one holds.
+        open_batches: The open batch that holds each of the card's sequences that one holds.
         code_of: Gives a batch's readable code.
 
     Returns:
         The held sequences, in the order of their identifiers (UC-14 E12.1, D-681).
     """
+    # Each read opens Annotation's file, and one batch may hold most of a card, so each batch's
+    # code is read once.
+    codes = {batch: code_of(batch) for batch in set(open_batches.values())}
     return [
         BlockedSequence(
             sequence=sequence,
             carries_answers=sequence in answered,
-            open_batch=None if sequence not in open_batches else code_of(open_batches[sequence]),
+            open_batch=codes[open_batches[sequence]] if sequence in open_batches else None,
         )
         for sequence in sorted(set(sequences), key=str)
         if sequence in answered or sequence in open_batches
