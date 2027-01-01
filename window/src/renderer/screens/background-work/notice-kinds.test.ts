@@ -108,11 +108,27 @@ describe('the words of the access check (UC-10 E10)', () => {
     expect(words?.detail).toBe('Apagó «los editores pueden compartir» en la carpeta compartida.');
   });
 
-  it('keeps the plain row for the role that left a folder, which names no access', () => {
-    const removedRole = aKindNotice('451', 'FolderAccess', { role: 'annotator' });
+  it.each([
+    ['annotator', 'anotadora'],
+    ['coordinator', 'coordinadora'],
+    ['ML practitioner', 'especialista en aprendizaje automático'],
+  ])('words the role %s that left as the end of that role', (role, word) => {
+    const removedRole = aKindNotice('451', 'FolderAccess', { role });
 
-    expect(noticeWords(removedRole, CONTEXT)).toBeUndefined();
+    const words = noticeWords(removedRole, CONTEXT);
+
+    expect(words?.title).toBe(`Tu rol de ${word} terminó`);
+    expect(words?.detail).toBe(`Una coordinadora quitó tu rol de ${word}.`);
+    expect(words?.act).toBe('MarkRead');
+    expect(words?.card).toBe(false);
   });
+
+  it.each(['volunteer', 'toString', 7])(
+    'keeps the plain row for a role that the window does not know: %j',
+    (role) => {
+      expect(noticeWords(aKindNotice('451', 'FolderAccess', { role }), CONTEXT)).toBeUndefined();
+    },
+  );
 });
 
 describe('who granted an access and when (UC-10 E10.1)', () => {

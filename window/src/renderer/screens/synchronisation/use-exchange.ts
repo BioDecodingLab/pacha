@@ -4,13 +4,14 @@
  * The hook reads together the status of the last exchange, the time of the last success, the
  * outbox summary, the report of the last completed exchange and, for a coordinator, her unread
  * notices, which name the files that went a day without their stamps (UC-10 E11). It reads them
- * again when the core's socket announces that the background work changed, since an exchange is
- * a task of that list, after each request, and when the dialog opens. A computer with no
- * exchange yet reads the plan of its first one (UC-10 V2.1). The outbox summary is read only for
- * the roles that the core admits to it, since every refusal lands in the log of refused acts. A
- * report of photos that did not fit also reads her open assignments, which give the codes of her
- * batches (UC-10 E7.1). A computer that asks for a new key gets one from the person, then an
- * exchange (UC-10 E12).
+ * again when the core's socket names the exchange, which the core does when records enter the
+ * outbox and when an exchange starts or ends (D-1114). It also reads them when the background
+ * work changes, since an exchange is a task of that list, after each request, and when the
+ * dialog opens. A computer with no exchange yet reads the plan of its first one (UC-10 V2.1).
+ * The outbox summary is read only for the roles that the core admits to it, since every refusal
+ * lands in the log of refused acts. A report of photos that did not fit also reads her open
+ * assignments, which give the codes of her batches (UC-10 E7.1). A computer that asks for a new
+ * key gets one from the person, then an exchange (UC-10 E12).
  */
 
 import { useCallback, useEffect, useState } from 'react';
@@ -222,6 +223,7 @@ export function useExchange(roles: readonly Role[]): Exchange {
     };
   }, [api, member, readsOutbox, readsNotices, readsAssignments, revision]);
   useListChanges(ShellList.BackgroundTasks, refresh);
+  useListChanges(ShellList.Exchange, refresh);
 
   const request = useCallback(
     async (scope: SynchronisationScope): Promise<CallEnd> => {

@@ -45,14 +45,15 @@ export function useLocalApi(): LocalApi {
 }
 
 /**
- * Calls back each time the core announces that one list of the Desktop shell changed.
+ * Calls back each time the core announces that one list of the Desktop shell, or the exchange,
+ * changed.
  *
  * The listening starts when the component mounts and stops when it unmounts. A new callback on
  * each render keeps the same subscription, because the effect reads the latest callback only
  * when a message arrives.
  *
- * @param list - The list to follow, such as the notices.
- * @param onChange - Reads the list again, through its address.
+ * @param list - The name to follow, such as the notices.
+ * @param onChange - Reads that list, or the exchange's standing, again through its address.
  */
 export function useListChanges(list: ShellList, onChange: () => void): void {
   const api = useLocalApi();

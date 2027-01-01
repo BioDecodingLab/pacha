@@ -65,7 +65,7 @@ export type OperationResult<P extends OperationPath> =
   | { readonly outcome: typeof CallOutcome.CoreUnavailable }
   | { readonly outcome: typeof CallOutcome.NotSent; readonly reason: RefusalReason };
 
-/** What a screen needs of the core: the operations and the news of a changed list. */
+/** What a screen needs of the core: the operations and the news of what changed. */
 export interface LocalApi {
   /**
    * Calls one operation of the catalog.
@@ -76,9 +76,10 @@ export interface LocalApi {
    */
   call<P extends OperationPath>(path: P, input: OperationInput<P>): Promise<OperationResult<P>>;
   /**
-   * Listens to the lists of the Desktop shell that the core announces as changed.
+   * Listens to what the core announces as changed: the lists of the Desktop shell and the
+   * exchange.
    *
-   * @param listener - Receives each changed list.
+   * @param listener - Receives each name.
    * @returns A function that stops the listening.
    */
   onListChanged(listener: (list: ShellList) => void): () => void;

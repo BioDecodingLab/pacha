@@ -95,7 +95,7 @@ A task behind another person's shows only «Espera una tarea de otra persona en 
 
 ## The coordinators' notices of UC-10
 
-A notice carries one text, so the window words each kind from it (`notice-kinds.ts`). A kind without a row in that table, or a text that does not read as its kind's, keeps the plain row with the core's text. The following table gives each kind that this part words:
+A notice carries one text, so the window words each kind from it (`notice-kinds.ts`), on «Avisos» and on the card of [the home](home.md). A kind without a row in that table, or a text that does not read as its kind's, keeps the plain row with the core's text. The following table gives each kind that this part words:
 
 | Kind | Flow of UC-10 | What it says | Act | In the dialog |
 |---|---|---|---|---|
@@ -106,11 +106,12 @@ A notice carries one text, so the window words each kind from it (`notice-kinds.
 | `ItemsRemaining` | E27 | The items left in the shared drive at 80 % of its limit ([D-890](../decisions.md#phase-2-requirements-september-to-november-2026)). The same kind carries a lost backup place (UC-15 V6.2) under the key `deployments`, worded as a row of its own. | «Entendido»; «Marcar como leído» for the backup place | Yes, the items alone |
 | `FolderAccess` | E10 | Each access and folder, what PACHA removed or turned off and what it could not. The card adds who granted each access and when, where the storage reports it ([D-595](../decisions.md#phase-2-requirements-september-to-november-2026)). | «Revisar el acceso», which opens its card; «Marcar como leído» for a member who is no coordinator | On that act |
 | `MemberAwaitingRole` | E10 | Who waits for a role that no coordinator invited. | «Marcar como leído» | No |
+| `FolderAccess` with a role | [UC-16](../use-cases/UC-16.md) E7.1 | That a coordinator removed one of the person's roles: «Tu rol de anotadora terminó». No frame draws the row. | «Marcar como leído» | No |
 | `NoCoordinatorSynchronised` | E28 | Which checks stopped, to every member ([D-908](../decisions.md#phase-2-requirements-september-to-november-2026)). | None | No |
 
 A `FolderAccess` text may hold an access of one account without its holder and its address. The core writes it so while this computer may lack a contact, because the account may be a coordinator's ([when a contact may be missing](../design/synchronisation-and-membership.md#the-check-removes-no-unknown-account-while-a-contact-may-be-missing)). The row then says that PACHA did not remove the accounts that it does not know, and asks her to look in the storage whose each one is before she removes it.
 
-A `FolderAccess` text that names only a role keeps the plain row. The core keeps the access alerts of a person whose coordinator role ended, and no card opens for her. A person whom `get_person` gives no name reads «una persona anonimizada» once inactive ([D-770](../decisions.md#phase-2-requirements-september-to-november-2026)), and «una persona del equipo» otherwise.
+A `FolderAccess` text that names only a role reads as the end of that role ([D-1114](../decisions.md#how-the-coding-runs), reopenable). A role that the window does not know keeps the plain row. The core keeps the access alerts of a person whose coordinator role ended, and no card opens for her. A person whom `get_person` gives no name reads «una persona anonimizada» once inactive ([D-770](../decisions.md#phase-2-requirements-september-to-november-2026)), and «una persona del equipo» otherwise.
 
 Revoked keys and acts outside a role (E18, E23) raise no notice on a coordinator's computer. The window therefore reads `list_refused_acts` and shows one entry for each file, author and cause, with its count of records. The entries stand under «Actos que no cuentan», apart from the notices and from the acts that count.
 

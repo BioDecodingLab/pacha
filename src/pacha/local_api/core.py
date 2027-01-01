@@ -51,6 +51,7 @@ from pacha.local_api.enforcement import (
     LoggedRefusals,
     ThisComputersStore,
 )
+from pacha.local_api.exchange_announcements import exchange_announcer
 from pacha.local_api.field_register_parts import field_register_wiring
 from pacha.local_api.handing_outbox import HandingOutbox
 from pacha.local_api.key_in_force import (
@@ -645,7 +646,12 @@ class Core:  # pylint: disable=too-many-instance-attributes  # One per part that
             # The clock and the kept folder live in Synchronisation's file, so its parts come
             # after the files open, and the outbox, whose rule reads the folder, after them.
             signed = parts_of(files[Module.SYNCHRONISATION])
-            outbox = closing.enter_context(RecordOutbox(folder / OUTBOX_FILE, signed.ports.folders))
+            # A new record waits to be sent, so the pill reads how many wait (UC-10, D-1114).
+            outbox = closing.enter_context(
+                RecordOutbox(
+                    folder / OUTBOX_FILE, signed.ports.folders, exchange_announcer(changes)
+                )
+            )
             # The view dates a reading of a dated grant by the trusted clock of Synchronisation
             # and membership, so a specialist's role ends at its end date (D-278, D-371).
             people = PeopleView(OwnerFile.of(folder, Module.SYNCHRONISATION), signed.ports.clock)
