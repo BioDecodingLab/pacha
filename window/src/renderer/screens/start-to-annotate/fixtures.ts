@@ -34,6 +34,13 @@ const CANVAS_OPERATIONS: ReadonlySet<OperationPath> = new Set<OperationPath>([
   '/annotation/get_assignment_notice',
 ]);
 
+// «Lote tomado» also reads these two of the canvas's operations, for its large photo, so neither
+// shows that the canvas has opened.
+const PHOTO_READS: ReadonlySet<OperationPath> = new Set<OperationPath>([
+  '/annotation/get_next_sequence',
+  '/media/get_medium',
+]);
+
 /** The sequences that a new assignment holds, which the canvas counts down from. */
 const SEQUENCES = 24;
 
@@ -97,8 +104,10 @@ export class StartCore implements LocalApi {
     input: OperationInput<P>,
   ): Promise<OperationResult<P>> {
     // Both screens read the media that wait: the take before the canvas opens, and the canvas
-    // after its first call.
-    const canvasWaits = path === '/media/get_media_wait' && this.canvas.calls.length > 0;
+    // after its first call of its own.
+    const canvasWaits =
+      path === '/media/get_media_wait' &&
+      this.canvas.calls.some((call) => !PHOTO_READS.has(call.path));
     if (!CANVAS_OPERATIONS.has(path) && !canvasWaits) {
       return this.batches.call(path, input);
     }

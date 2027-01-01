@@ -8,7 +8,14 @@
  */
 
 import type { components } from '../../../shared/api/schema.ts';
-import { DIFFICULTY_LABELS, MONTHS, REASONS, type ReasonText } from './texts.ts';
+import {
+  DIFFICULTY_LABELS,
+  type DiskWords,
+  MONTHS,
+  REASONS,
+  type ReasonText,
+  type TermWords,
+} from './texts.ts';
 
 type Schemas = components['schemas'];
 
@@ -71,9 +78,6 @@ const MIB = 1024 ** 2;
 const EASY_BELOW = 1 / 3;
 const MEDIUM_BELOW = 2 / 3;
 
-/** The free space that PACHA keeps on this computer; below it no media arrive (D-593). */
-const ROOM_FLOOR = 2 * GIB;
-
 /** The criteria that the recommendation applies, in the order of UC-01 main flow, step 2. */
 export type Criterion = NonNullable<BatchOffer['recommended_by']>;
 
@@ -127,6 +131,59 @@ export function expectedWords(duration: string): string | undefined {
   return seconds === undefined ? undefined : durationWords(seconds);
 }
 
+// A time of one sequence, to the second, as frame 48:1817 writes «44 s»; a longer one adds the
+// minutes. No time reads as zero, since a sequence that took under a second still took time.
+function medianWords(seconds: number): string {
+  const whole = Math.max(1, Math.round(seconds));
+  const minutes = Math.floor(whole / 60);
+  const rest = whole % 60;
+  if (minutes === 0) {
+    return `${String(rest)} s`;
+  }
+  return rest === 0 ? `${String(minutes)} min` : `${String(minutes)} min ${String(rest)} s`;
+}
+
+/**
+ * Gives the products of a batch's time estimate that the screen writes, the kind with proposals
+ * first. A kind with no sequences left is left out, since it adds no time.
+ *
+ * @param terms - What `list_offered_batches` gives in `duration_terms`.
+ * @returns One product for each kind that has sequences.
+ */
+export function termsOf(terms: Schemas['DurationTerms']): readonly TermWords[] {
+  return [
+    { term: terms.with_proposals, withProposals: true },
+    { term: terms.without_proposals, withProposals: false },
+  ]
+    .filter(({ term }) => term.sequences > 0)
+    .map(({ term, withProposals }) => {
+      const seconds = term.median_time === null ? undefined : durationSeconds(term.median_time);
+      return {
+        sequences: term.sequences,
+        median: seconds === undefined ? undefined : medianWords(seconds),
+        own: term.own_median,
+        withProposals,
+      };
+    });
+}
+
+/**
+ * Words the time a batch should take her, only when some median stands behind it.
+ *
+ * The core's duration counts nothing for a kind that nobody has timed, so with no median at all
+ * it is zero, and «1 min» would promise a time that no figure supports.
+ *
+ * @param offer - A batch of `list_offered_batches`.
+ * @returns The words, or undefined when no kind with sequences has a median.
+ */
+export function estimateOf(
+  offer: Pick<BatchOffer, 'expected_duration' | 'duration_terms'>,
+): string | undefined {
+  return termsOf(offer.duration_terms).some((term) => term.median !== undefined)
+    ? expectedWords(offer.expected_duration)
+    : undefined;
+}
+
 /**
  * Writes a size in bytes in the unit of the core's floor, with a decimal comma.
  *
@@ -153,6 +210,32 @@ export function roomWords(bytes: number): string {
   // The step of the unit: a megabyte, or a tenth of a gigabyte where `sizeWords` changes to it.
   const step = bytes < GIB / 10 ? MIB : GIB / 10;
   return sizeWords(Math.floor(bytes / step) * step);
+}
+
+// A count of tenths of a gigabyte, with a decimal comma and no «,0», as frame 51:2767 writes
+// «254,9 de 256 GB».
+function tenthsWords(tenths: number): string {
+  return String(tenths / 10).replace('.', ',');
+}
+
+/**
+ * Writes the figures of the disk that holds the local store.
+ *
+ * The bytes in use are the difference of the two figures that the line shows, so the used and
+ * the free space add up to the size as a person reads them.
+ *
+ * @param room - What `get_room_check` answered.
+ * @returns The disk's name, the space in use, its size and its free space.
+ */
+export function diskWords(room: Schemas['RoomCheck']): DiskWords {
+  const tenth = GIB / 10;
+  const size = Math.round(room.disk_size / tenth);
+  return {
+    name: room.disk_name,
+    used: tenthsWords(size - Math.floor(room.free_room / tenth)),
+    size: tenthsWords(size),
+    free: roomWords(room.free_room),
+  };
 }
 
 /** How much of an assignment's media has reached this computer, in bytes. */
@@ -219,7 +302,13 @@ export function nightPercent(share: number): number {
  * free room first, and with some room she may also take a smaller batch that fits.
  */
 export type Shortage =
-  | { readonly kind: 'no-room'; readonly needs: number }
+  | {
+      readonly kind: 'no-room';
+      /** The size of the batch's media. */
+      readonly needs: number;
+      /** The check of the room, whose disk figures the dialog shows. */
+      readonly room: Schemas['RoomCheck'];
+    }
   | {
       readonly kind: 'some-room';
       /** The size of the batch's media. */
@@ -235,9 +324,8 @@ export type Shortage =
 /**
  * Tells what the computer lacks for a batch's media, from the core's room check.
  *
- * The core gives the room above the 2 GB and never a figure below zero, so while some room is
- * free the free space is that room plus the 2 GB. Room under one megabyte counts as none, and a
- * shortfall under one megabyte counts as one, so the dialog never states a figure of 0 MB.
+ * Room above the floor under one megabyte counts as none, and a shortfall under one megabyte
+ * counts as one, so the dialog never states a figure of 0 MB.
  *
  * @param room - What `get_room_check` answered for the batch.
  * @returns The shortage, or undefined when the media fit; media equal to the room fit, as
@@ -249,13 +337,13 @@ export function shortageOf(room: Schemas['RoomCheck']): Shortage | undefined {
     return undefined;
   }
   if (above < MIB) {
-    return { kind: 'no-room', needs };
+    return { kind: 'no-room', needs, room };
   }
   return {
     kind: 'some-room',
     needs,
     above,
-    free: above + ROOM_FLOOR,
+    free: room.free_room,
     short: Math.max(needs - above, MIB),
   };
 }

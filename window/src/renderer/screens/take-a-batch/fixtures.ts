@@ -8,7 +8,8 @@
  * core does: a list refused while an assignment is open, a take refused by one of four
  * exceptions, a result that the cloud store confirms after some reads, and the media of the new
  * assignment that still wait. The review batches of UC-01 V1 are three, one that nobody holds
- * and two that other experts hold.
+ * and two that other experts hold. The first sequence of the new assignment holds one photo, which
+ * the large photo of «Lote tomado» shows.
  */
 
 import type { components } from '../../../shared/api/schema.ts';
@@ -20,8 +21,11 @@ import {
   type OperationPath,
   type OperationResult,
 } from '../../api/local-api.ts';
+import { durationSeconds } from './take-flow.ts';
 import type { RecordedCall } from '../../api/fake-local-api.ts';
 import type { ShellList } from '../../../shared/api/shell-lists.ts';
+import dayAddress from '../annotate-sequence/fixtures/day.png?inline';
+import { contentOfDataAddress } from '../annotate-sequence/fixtures.ts';
 
 type Schemas = components['schemas'];
 
@@ -58,6 +62,39 @@ const CAMERA_CODES: ReadonlyMap<string, string> = new Map(
   Object.entries(CAMERA_IDS).map(([code, id]) => [id, code]),
 );
 
+/** The names of the fields that the batches ask, as frame 48:1817 writes them. */
+const ASKED_NAMES: readonly string[] = ['Especie', 'Cuántos', 'Qué hace'];
+
+/** The fields of the new assignment, as `list_fields_to_answer` gives them. */
+export const ASKED_FIELDS: readonly Schemas['FieldToAnswer'][] = ASKED_NAMES.map((name, index) => ({
+  field: `f1e1d000-0000-4000-8000-00000000000${String(index + 1)}`,
+  name,
+  kind: 'list of values',
+  answer_granularity: 'one answer per animal',
+  choices: [],
+  depends_on: [],
+  name_translations: [],
+  range: null,
+  several_values: false,
+  unit: null,
+}));
+
+/** The photo of the first sequence, as get_medium writes a medium's content. */
+export const PHOTO_CONTENT = contentOfDataAddress(dayAddress);
+
+/** A medium of the next sequence of an assignment, invented. */
+export function mediumOf(
+  number: number,
+  kind: Schemas['MediaView']['kind'] = 'still',
+): Schemas['MediaView'] {
+  return {
+    medium: `0190f2a4-7c3e-7d1a-9b2c-3d4e5f7000${String(number).padStart(2, '0')}`,
+    kind,
+    state: 'available',
+    taken_at: `2025-06-20T10:00:0${String(number)}`,
+  };
+}
+
 /**
  * Builds an offer from the few fields that a scene changes.
  *
@@ -70,6 +107,15 @@ export function offerOf(
   fields: Partial<Schemas['BatchOffer']> = {},
 ): Schemas['BatchOffer'] {
   const suffix = code.slice(-4);
+  const { sequences_left: left = 24, carries_proposals: proposed = true } = fields;
+  const seconds = (durationSeconds(fields.expected_duration ?? 'PT20M') ?? 0) / left;
+  // Her own median of the batch's kind, so the line under the time multiplies to the time above.
+  const timed = {
+    sequences: left,
+    median_time: `PT${String(Math.round(seconds))}S`,
+    own_median: true,
+  };
+  const none = { sequences: 0, median_time: null, own_median: false };
   return {
     batch: `00000000-0000-4000-8000-${suffix.padStart(4, '0').padEnd(12, '0')}`,
     code,
@@ -85,11 +131,10 @@ export function offerOf(
     difficulty: 1 / 6,
     expected_duration: 'PT20M',
     recommended_by: null,
-    asked_fields: ['Especie'],
-    // The screens show the terms from task W3-FRAMES on, so these only complete the type.
+    asked_fields: ASKED_NAMES.slice(),
     duration_terms: {
-      with_proposals: { sequences: 24, median_time: 'PT50S', own_median: false },
-      without_proposals: { sequences: 0, median_time: null, own_median: false },
+      with_proposals: proposed ? timed : none,
+      without_proposals: proposed ? none : timed,
     },
     ...fields,
   };
@@ -303,6 +348,20 @@ export interface CoreSetup {
   mediaToCome: { sequences: number; bytes: number };
   /** Whether `get_media_wait` fails, as it does while the core cannot read the media's store. */
   mediaWaitFails: boolean;
+  /** The disk that holds the local store. */
+  disk: { name: string; size: number };
+  /** The disk's free space in bytes, or undefined for the room above the floor plus the 2 GB. */
+  freeRoom: number | undefined;
+  /** Whether `get_next_sequence` fails, as it does while the core cannot read the sequences. */
+  nextSequenceFails: boolean;
+  /** The fields that `list_fields_to_answer` gives. */
+  askedFields: readonly Schemas['FieldToAnswer'][];
+  /** The media of the next sequence of the assignment. */
+  sequenceMedia: readonly Schemas['MediaView'][];
+  /** The bytes of a photo, or null while the photo has not arrived on this computer. */
+  photo: string | null;
+  /** Whether a reader decodes the bytes of a photo, as `get_medium` says (UC-02 E1.1). */
+  photoOpens: boolean;
 }
 
 /** The setup of the main flow: five offers, a disk with 1.1 GB of room, a take that counts. */
@@ -324,6 +383,13 @@ export function mainFlowSetup(): CoreSetup {
     // A third of the 0.6 GB has not arrived, as frame 48:2109 draws «0,4 de 0,6 GB».
     mediaToCome: { sequences: 8, bytes: Math.round(0.2 * GIB) },
     mediaWaitFails: false,
+    disk: { name: 'C:', size: 256 * GIB },
+    freeRoom: undefined,
+    nextSequenceFails: false,
+    askedFields: ASKED_FIELDS,
+    sequenceMedia: [mediumOf(1), mediumOf(2)],
+    photo: PHOTO_CONTENT,
+    photoOpens: true,
   };
 }
 
@@ -393,6 +459,7 @@ export class BatchesCore implements LocalApi {
   #takenReview: Schemas['ReviewBatchOffer'] | undefined;
   #results = 0;
   #confirmation: Promise<void> | undefined;
+  readonly #held = new Map<OperationPath, Promise<void>>();
 
   /**
    * Starts the core with a setup.
@@ -435,6 +502,22 @@ export class BatchesCore implements LocalApi {
   }
 
   /**
+   * Holds the answer of the first call to one operation, so a test reads what the page shows when
+   * an earlier read ends after a later one.
+   *
+   * @param path - The operation whose first call waits.
+   * @returns A function that lets the held answer through, with what the core holds by then.
+   */
+  holdFirst(path: OperationPath): () => void {
+    let release: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    this.#held.set(path, answered);
+    return release;
+  }
+
+  /**
    * Answers one call as the real core does, or once the test releases a held answer.
    *
    * @param path - The operation's address.
@@ -446,6 +529,10 @@ export class BatchesCore implements LocalApi {
     const answer = (): OperationResult<P> => this.#answer(path, input);
     const isLastTakeResult =
       path === '/annotation/get_take_result' && this.#results >= this.setup.takeResults.length - 1;
+    const held = this.#held.get(path);
+    if (held !== undefined && this.callsTo(path) === 1) {
+      return held.then(answer);
+    }
     return isLastTakeResult && this.#confirmation !== undefined
       ? this.#confirmation.then(answer)
       : Promise.resolve(answer());
@@ -488,9 +575,9 @@ export class BatchesCore implements LocalApi {
         return done({
           media_size: setup.mediaSizes[batch] ?? DEFAULT_MEDIA,
           free_above_floor: setup.freeAboveFloor,
-          disk_name: '/',
-          disk_size: 500 * 1024 ** 3,
-          free_room: setup.freeAboveFloor + 2 * 1024 ** 3,
+          disk_name: setup.disk.name,
+          disk_size: setup.disk.size,
+          free_room: setup.freeRoom ?? setup.freeAboveFloor + 2 * GIB,
         });
       }
       case '/annotation/take_batch': {
@@ -561,6 +648,36 @@ export class BatchesCore implements LocalApi {
           sequences_waiting: setup.mediaToCome.sequences,
           room_needed: setup.mediaToCome.bytes,
           free_above_floor: setup.freeAboveFloor,
+        });
+      }
+      case '/annotation/list_fields_to_answer':
+        return done(setup.askedFields);
+      case '/annotation/get_next_sequence':
+        if (setup.nextSequenceFails) {
+          return refused(500, { exception: 'CoreFault' });
+        }
+        return done({
+          sequence: '0190f2a4-7c3e-7d1a-9b2c-3d4e5f700010',
+          blind: false,
+          deployment: {
+            station_code: 'RIV03',
+            date: '2025-06-20',
+            time: '10:00:00',
+            height_band: { from_metres: 3000, to_metres: 3500 },
+          },
+          media: setup.sequenceMedia,
+          tracks: [],
+          proposals: [],
+          fields: [],
+          sequences_left: 24,
+        });
+      case '/media/get_medium': {
+        const view = setup.sequenceMedia.find((medium) => medium.medium === input['medium']);
+        return done({
+          medium: input['medium'],
+          kind: setup.photo === null ? null : (view?.kind ?? 'still'),
+          content: setup.photo,
+          opens: setup.photoOpens,
         });
       }
       default:

@@ -100,14 +100,13 @@ export function filteredLine(shown: number, total: number | undefined): string {
 export const TRAIL_CRUMB = 'Tomar un lote';
 
 /**
- * Writes the chip of the room above the floor, which stands where frame 48:1817 writes the free
- * space of the disk.
+ * Writes the chip of the disk's free space (frame 48:1817).
  *
- * @param size - The room above the floor, such as «1,1 GB».
+ * @param size - The free space, such as «1,1 GB».
  * @returns The chip's text.
  */
 export function roomChip(size: string): string {
-  return `${size} libres sobre los 2 GB reservados`;
+  return `${size} libres en esta computadora`;
 }
 
 /** The line that stands in place of the list while the first offers load. */
@@ -121,6 +120,8 @@ export const LIST = {
   recommended: 'Recomendado para ti',
   /** The group of the other batches. */
   others: 'Los demás lotes',
+  /** The order of the other batches, which the core sorts as it picks the recommendation. */
+  order: 'En el orden de la recomendación',
   /** A filter that matches no batch while others exist (UC-01 V3.2). */
   nothingMatches: 'Ningún lote coincide con este filtro. Elige otro o vuelve a «Todos».',
 } as const;
@@ -237,9 +238,6 @@ export const DETAIL = {
   forYou: 'Para ti',
   /** The label of the estimated time. */
   time: 'Tiempo',
-  /** The method of the estimate, in plain words (CODING_RULES, section 1, 28 October 2026). */
-  timeMethod:
-    'Las secuencias que te quedan × tu mediana por secuencia. Con menos de 30 respuestas tuyas de cada tipo, la de la organización.',
   /** The label of the night share. */
   night: 'De noche',
   /** The label of the proposals. */
@@ -256,6 +254,8 @@ export const DETAIL = {
   room: 'Espacio',
   /** The label of the difficulty. */
   difficulty: 'Dificultad',
+  /** The label of the fields that the batch asks her to answer. */
+  asks: 'Este lote te pide',
   /** The button that takes the batch. */
   take: 'Tomar este lote',
   /** The note under the button. */
@@ -295,13 +295,68 @@ export function peopleDetail(count: number): string {
 }
 
 /**
- * Writes the room under the media's size.
+ * Writes the disk's free space under the media's size (frame 48:1817).
  *
- * @param free - The room above the floor, such as «1,1 GB».
- * @returns For example «Quedan 1,1 GB libres sobre los 2 GB reservados».
+ * @param free - The free space, such as «1,1 GB».
+ * @returns For example «De tus 1,1 GB libres».
  */
 export function roomLeft(free: string): string {
-  return `Quedan ${free} libres sobre los 2 GB reservados`;
+  return `De tus ${free} libres`;
+}
+
+// The conjunction of a list of words, which the locale turns into «e» before a sound of «i».
+const SPANISH_LIST = new Intl.ListFormat('es', { type: 'conjunction' });
+
+// A field's name as it reads inside a sentence: lower case at the start, except in an acronym
+// such as «ADN», whose second letter is a capital too.
+function inSentence(name: string): string {
+  return /^\p{Lu}\p{Ll}/u.test(name) ? `${name.charAt(0).toLowerCase()}${name.slice(1)}` : name;
+}
+
+/**
+ * Writes the fields that a batch asks, as frame 48:1817 writes them: «Especie, cuántos y qué
+ * hace».
+ *
+ * @param names - The names of the fields, in the core's order.
+ * @returns The names as one phrase; the first keeps its capital.
+ */
+export function askedWords(names: readonly string[]): string {
+  return SPANISH_LIST.format(names.map((name, index) => (index === 0 ? name : inSentence(name))));
+}
+
+/** One product of the time estimate, as words need it. */
+export interface TermWords {
+  /** The sequences of the kind that wait for her. */
+  readonly sequences: number;
+  /** The median time of one sequence, such as «44 s», or undefined while nobody has timed one. */
+  readonly median: string | undefined;
+  /** Whether the median is hers rather than the organisation's. */
+  readonly own: boolean;
+  /** Whether the sequences carry proposals. */
+  readonly withProposals: boolean;
+}
+
+// One product in the form of frame 48:1817, with the states that the frame does not draw: the
+// organisation's median, and a kind that nobody has timed
+// ([D-1117](../../../../../docs/decisions.md#how-the-coding-runs)).
+function termWords({ sequences, median, own, withProposals }: TermWords): string {
+  const kind = withProposals ? 'con propuestas' : 'sin propuestas';
+  if (median === undefined) {
+    return `${String(sequences)} × una mediana por medir ${kind}`;
+  }
+  const whose = own ? 'tu mediana' : 'la mediana de la organización';
+  return `${String(sequences)} × ${whose} de ${median} ${kind}`;
+}
+
+/**
+ * Writes how PACHA estimated the time of a batch, which names the method of the figure above it.
+ *
+ * @param terms - The products of the estimate, only those of a kind with sequences.
+ * @returns For example «24 × tu mediana de 44 s con propuestas», joined by « + » when both kinds
+ *   wait, or undefined when no kind waits.
+ */
+export function timeLine(terms: readonly TermWords[]): string | undefined {
+  return terms.length === 0 ? undefined : terms.map(termWords).join(' + ');
 }
 
 /** One line of the reasons: the label that frame 48:1817 sets in bold, and the rest of the line. */
@@ -369,6 +424,10 @@ export const TAKEN = {
   arriving: 'Fotos y videos llegando',
   /** The second step once every medium is on this computer. */
   arrived: 'Fotos y videos llegaron',
+  /** The words before the chips of the fields that the batch asks (frame 48:2109). */
+  asks: 'Este lote te pide:',
+  /** What a screen reader says of the large photo of the batch (frame 48:2109). */
+  photo: 'Primera foto de la secuencia con la que empiezas',
   /** The name that a screen reader gives the bar of the media that have arrived. */
   arrivalBar: 'Avance de la descarga del lote',
   /** The fourth step. */
@@ -501,8 +560,8 @@ export const EXCEPTIONS = {
   roomSmallerTitle: 'No hay espacio para las fotos del lote',
   /** E5: the action that returns her to the list, to take a batch that fits. */
   seeSmaller: 'Ver lotes más pequeños',
-  /** E5: the name of the bar of room. */
-  roomBar: 'Espacio libre sobre los 2 GB reservados, frente al que necesita el lote',
+  /** E5: the name of the bar of the disk. */
+  roomBar: 'Espacio usado del disco',
   /** E6: the title. */
   cloudTitle: 'Tomar un lote necesita la nube',
   /** E6: the explanation (UC-01 E6). */
@@ -648,21 +707,34 @@ export function roomBackText(code: string): BannerText {
  * Writes E5 when no room is free above the floor.
  *
  * @param needs - The media's size, such as «1,8 GB».
+ * @param free - The disk's free space, such as «1,1 GB».
  * @returns The text of the dialog.
  */
-export function roomNoneText(needs: string): string {
-  return `Este lote necesita ${needs} y no queda espacio libre sobre los 2 GB que PACHA guarda. Libera espacio primero: con menos de 2 GB libres no llegan más fotos ni videos.`;
+export function roomNoneText(needs: string, free: string): string {
+  return `Este lote necesita ${needs} y quedan ${free} libres. Libera espacio primero: con menos de 2 GB libres no llegan más fotos ni videos.`;
+}
+
+/** The figures of the disk that holds the local store, in words. */
+export interface DiskWords {
+  /** The disk's drive on Windows, such as «C:», or its mount point elsewhere, such as «/». */
+  readonly name: string;
+  /** The bytes in use, without their unit, such as «254,9». */
+  readonly used: string;
+  /** The disk's size, without its unit, such as «256». */
+  readonly size: string;
+  /** The free space with its unit, such as «1,1 GB». */
+  readonly free: string;
 }
 
 /**
- * Writes the caption under the bar of room in E5.
+ * Writes the line under the bar of the disk (frame 51:2767).
  *
- * @param free - The room above the floor.
- * @param needs - The media's size.
- * @returns For example «Libre sobre los 2 GB reservados: 0 MB de los 1,8 GB que necesita».
+ * @param disk - The disk's name and figures.
+ * @returns For example «Disco C: 254,9 de 256 GB usados · quedan 1,1 GB».
  */
-export function roomCaption(free: string, needs: string): string {
-  return `Libre sobre los 2 GB reservados: ${free} de los ${needs} que necesita`;
+export function diskLine({ name, used, size, free }: DiskWords): string {
+  const titled = name.endsWith(':') ? name : `${name}:`;
+  return `Disco ${titled} ${used} de ${size} GB usados · quedan ${free}`;
 }
 
 /**

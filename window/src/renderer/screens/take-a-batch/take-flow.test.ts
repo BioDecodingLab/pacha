@@ -17,8 +17,10 @@ import {
   arrivalWords,
   chipCounts,
   difficultyClass,
+  diskWords,
   durationSeconds,
   durationWords,
+  estimateOf,
   expectedWords,
   grouped,
   needGroups,
@@ -29,12 +31,16 @@ import {
   roomWords,
   selectedOf,
   selectedReview,
+  shortageOf,
   sizeWords,
   targetOfAnnotation,
   targetOfReview,
+  termsOf,
 } from './take-flow.ts';
 import {
   arrivedDetail,
+  askedWords,
+  diskLine,
   arrivedText,
   arrivingDetail,
   counted,
@@ -48,6 +54,7 @@ import {
   reviewSubtitle,
   subtitle,
   takenLead,
+  timeLine,
 } from './texts.ts';
 
 type Schemas = components['schemas'];
@@ -610,5 +617,122 @@ describe('the batch that a take names', () => {
       batch: REVIEW_HELD.batch,
       code: REVIEW_HELD.batch.slice(0, 8),
     });
+  });
+});
+
+const GIB = 1024 ** 3;
+
+function term(
+  sequences: number,
+  medianTime: string | null = 'PT44S',
+  own = true,
+): components['schemas']['DurationTerm'] {
+  return { sequences, median_time: medianTime, own_median: own };
+}
+
+// The line under the time, as the detail pane writes it from the core's terms.
+function lineOf(
+  withProposals: components['schemas']['DurationTerm'],
+  withoutProposals: components['schemas']['DurationTerm'] = term(0, null),
+): string | undefined {
+  return timeLine(termsOf({ with_proposals: withProposals, without_proposals: withoutProposals }));
+}
+
+describe('the line that says how PACHA estimated the time', () => {
+  it('writes the sequences and her median, as frame 48:1817 does, and leaves out an empty kind', () => {
+    expect(lineOf(term(24))).toBe('24 × tu mediana de 44 s con propuestas');
+  });
+
+  it('adds both kinds, the one with proposals first', () => {
+    expect(lineOf(term(24), term(6, 'PT1M10S'))).toBe(
+      '24 × tu mediana de 44 s con propuestas + 6 × tu mediana de 1 min 10 s sin propuestas',
+    );
+  });
+
+  it("says when the median is the organisation's", () => {
+    expect(lineOf(term(0), term(6, 'PT2M', false))).toBe(
+      '6 × la mediana de la organización de 2 min sin propuestas',
+    );
+  });
+
+  it('says that a kind which nobody has timed still lacks its median', () => {
+    expect(lineOf(term(24), term(6, null, false))).toBe(
+      '24 × tu mediana de 44 s con propuestas + 6 × una mediana por medir sin propuestas',
+    );
+  });
+
+  it('rounds a median to the second and never writes none', () => {
+    expect(lineOf(term(2, 'PT44.5S'))).toBe('2 × tu mediana de 45 s con propuestas');
+    expect(lineOf(term(2, 'PT0.2S'))).toBe('2 × tu mediana de 1 s con propuestas');
+  });
+
+  it('gives no line when no sequence waits', () => {
+    expect(lineOf(term(0))).toBeUndefined();
+  });
+});
+
+describe('the time that a batch should take', () => {
+  it("is the core's figure while a median stands behind a kind with sequences", () => {
+    const terms = { with_proposals: term(24), without_proposals: term(6, null) };
+
+    expect(estimateOf({ expected_duration: 'PT20M', duration_terms: terms })).toBe('20 min');
+  });
+
+  it('is unknown when no kind with sequences has a median, even if an empty kind has one', () => {
+    const terms = { with_proposals: term(24, null), without_proposals: term(0) };
+
+    expect(estimateOf({ expected_duration: 'PT0S', duration_terms: terms })).toBeUndefined();
+  });
+});
+
+describe('the fields that a batch asks', () => {
+  it('reads as one phrase that keeps the first capital and an acronym', () => {
+    expect(askedWords(['Especie', 'Cuántos', 'Qué hace'])).toBe('Especie, cuántos y qué hace');
+    expect(askedWords(['Sexo', 'ADN visible'])).toBe('Sexo y ADN visible');
+    expect(askedWords(['Sexo', 'Identificación'])).toBe('Sexo e identificación');
+  });
+});
+
+describe('the figures of the disk', () => {
+  const room = {
+    media_size: GIB,
+    free_above_floor: 0,
+    disk_name: 'C:',
+    disk_size: 256 * GIB,
+    free_room: Math.ceil(1.1 * GIB),
+  };
+
+  it('writes the line of frame 51:2767', () => {
+    expect(diskLine(diskWords(room))).toBe('Disco C: 254,9 de 256 GB usados · quedan 1,1 GB');
+  });
+
+  it('adds up the space in use and the free space as written, when the free space is cut down', () => {
+    const disk = diskWords({ ...room, free_room: Math.round(1.16 * GIB) });
+
+    expect([disk.used, disk.free, disk.size]).toStrictEqual(['254,9', '1,1 GB', '256']);
+  });
+
+  it('rounds the size of the disk to the nearest tenth', () => {
+    const disk = diskWords({ ...room, disk_size: Math.round(238.47 * GIB) });
+
+    expect(disk.size).toBe('238,5');
+  });
+
+  it('closes a mount point with a colon', () => {
+    expect(diskLine(diskWords({ ...room, disk_name: '/' }))).toMatch(/^Disco \/: 254,9 de 256 GB/u);
+  });
+});
+
+describe('what a batch lacks with some room above the floor (UC-01 E5)', () => {
+  it("takes the free space from the disk's figure, which need not be the room plus 2 GB", () => {
+    const room = {
+      media_size: 2 * GIB,
+      free_above_floor: GIB,
+      disk_name: 'C:',
+      disk_size: 256 * GIB,
+      free_room: 3.5 * GIB,
+    };
+
+    expect(shortageOf(room)).toMatchObject({ kind: 'some-room', free: 3.5 * GIB });
   });
 });

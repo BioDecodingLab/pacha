@@ -96,7 +96,7 @@ const GLYPH_PATHS = {
   'selection-plus': 'M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M12 9v6M9 12h6',
   shuffle:
     'M3 7h3.5c5 0 5 10 10 10H21M18 14l3 3-3 3M3 17h3.5c1.8 0 3-.9 4-2.2M13.5 9.2C14.5 7.9 15.7 7 17.5 7H21M18 4l3 3-3 3',
-  'sort-ascending': 'M4 7h8M4 12h6M4 17h4M17 18V6M13 10l4-4 4 4',
+  'sort-ascending': 'M4.5 6h12.5M4.5 12h6.5M4.5 18h5M17.25 10.5v9M13.5 15.75l3.75 3.75 3.75-3.75',
   'shield-check': 'M4 5l8-2 8 2v6c0 5-3.4 8.4-8 10-4.6-1.6-8-5-8-10zM8.5 12l2.5 2.5 4.5-5',
   sliders: 'M4 7h10M18 7h2M4 17h4M12 17h8M16 4.5v5M10 14.5v5',
   sparkle:

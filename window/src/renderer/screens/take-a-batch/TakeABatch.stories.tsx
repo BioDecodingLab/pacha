@@ -23,6 +23,7 @@ import {
 } from './fixtures.ts';
 import { StartToAnnotate } from '../start-to-annotate/StartToAnnotate.tsx';
 import { TakeABatch } from './TakeABatch.tsx';
+import { TAKEN } from './texts.ts';
 
 const GIB = 1024 ** 3;
 
@@ -119,7 +120,7 @@ async function listShown(canvasElement: HTMLElement): Promise<void> {
   const canvas = within(canvasElement);
   await canvas.findByRole('radiogroup', { name: 'Lotes que puedes tomar' });
   // The room above the floor arrives with the detail, so the story waits for its figure.
-  await canvas.findByText(/Quedan .* libres sobre los 2 GB reservados/u);
+  await canvas.findByText(/^De tus .* libres$/u);
 }
 
 async function takeBatch(canvasElement: HTMLElement): Promise<void> {
@@ -133,6 +134,72 @@ export const Offer: Story = {
     await expect(
       within(canvasElement).getByRole('heading', { name: 'Por qué te lo recomendamos' }),
     ).toBeVisible();
+  },
+};
+
+// The offers of the main flow, with one change to the recommended batch's estimate.
+function estimated(
+  terms: (typeof RECOMMENDED)['duration_terms'],
+  expected: string,
+): () => BatchesCore {
+  const offer = { ...RECOMMENDED, duration_terms: terms, expected_duration: expected };
+  return () => core((setup) => (setup.offers = [offer, ...OFFERS.slice(1)]));
+}
+
+const NO_SEQUENCES = { sequences: 0, median_time: null, own_median: false };
+
+/** The time line of a batch with sequences of both kinds (UC-01 main.2). */
+export const BothKindsOfSequences: Story = {
+  args: {
+    makeApi: estimated(
+      {
+        with_proposals: { sequences: 18, median_time: 'PT44S', own_median: true },
+        without_proposals: { sequences: 6, median_time: 'PT1M10S', own_median: true },
+      },
+      'PT20M12S',
+    ),
+  },
+  play: async ({ canvasElement }) => {
+    await listShown(canvasElement);
+    await within(canvasElement).findByText(
+      '18 × tu mediana de 44 s con propuestas + 6 × tu mediana de 1 min 10 s sin propuestas',
+    );
+  },
+};
+
+/** The time line before she has timed 30 sequences of the kind (UC-01 main.2). */
+export const OrganisationMedian: Story = {
+  args: {
+    makeApi: estimated(
+      {
+        with_proposals: { sequences: 24, median_time: 'PT50S', own_median: false },
+        without_proposals: NO_SEQUENCES,
+      },
+      'PT20M',
+    ),
+  },
+  play: async ({ canvasElement }) => {
+    await listShown(canvasElement);
+    await within(canvasElement).findByText(
+      '24 × la mediana de la organización de 50 s con propuestas',
+    );
+  },
+};
+
+/** A kind that nobody has timed yet, so PACHA promises no time (UC-01 main.2). */
+export const NoMedianYet: Story = {
+  args: {
+    makeApi: estimated(
+      {
+        with_proposals: { sequences: 24, median_time: null, own_median: false },
+        without_proposals: NO_SEQUENCES,
+      },
+      'PT0S',
+    ),
+  },
+  play: async ({ canvasElement }) => {
+    await listShown(canvasElement);
+    await within(canvasElement).findByText('24 × una mediana por medir con propuestas');
   },
 };
 
@@ -188,8 +255,26 @@ export const Taken: Story = {
       level: 1,
       name: `El lote ${RECOMMENDED.code} es tuyo`,
     });
-    // The figures arrive with the read of the media, after the heading.
+    // The figures arrive with the read of the media, after the heading, and the photo with the
+    // read of the sequence that «Empezar a anotar» opens.
     await within(canvasElement).findByText('Descargando 0,4 de 0,6 GB');
+    await within(canvasElement).findByRole('img', { name: TAKEN.photo });
+    await within(canvasElement).findByRole('list', { name: TAKEN.asks });
+  },
+};
+
+/** Step 4 while the first photo of the batch is still on its way, so a tile stands for it. */
+export const TakenPhotoOnItsWay: Story = {
+  args: { makeApi: () => core((setup) => (setup.photo = null)) },
+  play: async ({ canvasElement }) => {
+    await listShown(canvasElement);
+    await takeBatch(canvasElement);
+    await within(canvasElement).findByRole('heading', {
+      level: 1,
+      name: `El lote ${RECOMMENDED.code} es tuyo`,
+    });
+    await within(canvasElement).findByText('Descargando 0,4 de 0,6 GB');
+    await within(canvasElement).findByRole('list', { name: TAKEN.asks });
   },
 };
 
@@ -265,21 +350,22 @@ export const NoRoom: Story = {
   },
 };
 
-/** E5 with no room at all above the floor, so she must free room first. */
+/** E5 with no room at all above the floor, so she must free room first (frame 51:2767). */
 export const NoRoomAtAll: Story = {
   args: {
     makeApi: () =>
       core((setup) => {
         setup.freeAboveFloor = 0;
+        setup.freeRoom = Math.ceil(1.1 * GIB);
         setup.mediaSizes = { [RECOMMENDED.batch]: Math.round(1.8 * GIB) };
       }),
   },
   play: async ({ canvasElement }) => {
     await listShown(canvasElement);
     await takeBatch(canvasElement);
-    await within(canvasElement.ownerDocument.body).findByRole('dialog', {
-      name: 'Falta espacio en esta computadora',
-    });
+    const body = within(canvasElement.ownerDocument.body);
+    await body.findByRole('dialog', { name: 'Falta espacio en esta computadora' });
+    await body.findByText('Disco C: 254,9 de 256 GB usados · quedan 1,1 GB');
   },
 };
 

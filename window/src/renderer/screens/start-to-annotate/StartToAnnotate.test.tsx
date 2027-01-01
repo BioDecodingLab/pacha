@@ -182,7 +182,10 @@ describe('«Seguir anotando» opens the batch that she holds (UC-51 V1)', () => 
       holder: ANNOTATOR,
       kind: 'annotation',
     });
-    expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument();
+    // The canvas's answer panel has radio groups of its own, so the offer is named.
+    expect(
+      screen.queryByRole('radiogroup', { name: 'Lotes que puedes tomar' }),
+    ).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Anotar' })).toHaveAttribute('aria-current', 'page');
   });
 
@@ -224,24 +227,36 @@ describe('«Empezar a anotar» opens the canvas on her new assignment (UC-01 mai
   it('asks the canvas for the next sequence of the assignment that the take issued', async () => {
     const core = new StartCore(PLAIN_CONTENTS);
 
-    await start(core);
+    const user = await showRow(core, true);
+    await screen.findByRole('radiogroup', { name: 'Lotes que puedes tomar' });
+    await user.click(screen.getByRole('button', { name: 'Tomar este lote' }));
+    await screen.findByRole('img', { name: 'Primera foto de la secuencia con la que empiezas' });
+    // The page has read the next sequence for its photo, so only the calls from here on count.
+    const before = core.canvas.calls.length;
+    const opened = () => core.canvas.calls.slice(before);
+
+    await user.click(screen.getByRole('button', { name: 'Empezar a anotar' }));
 
     await waitFor(() => {
-      expect(core.canvas.calls.map((call) => call.path)).toContain('/annotation/get_next_sequence');
+      expect(opened().map((call) => call.path)).toContain('/annotation/get_next_sequence');
     });
-    const next = core.canvas.calls.find((call) => call.path === '/annotation/get_next_sequence');
+    const next = opened().find((call) => call.path === '/annotation/get_next_sequence');
     expect(next?.input).toStrictEqual({ annotator: ANNOTATOR, assignment: ASSIGNMENT_ID });
-    const left = core.canvas.calls.find((call) => call.path === '/annotation/count_sequences_left');
+    const left = opened().find((call) => call.path === '/annotation/count_sequences_left');
     expect(left?.input).toStrictEqual({ holder: ANNOTATOR, assignment: ASSIGNMENT_ID });
   });
 
-  it('calls no operation of the canvas before she starts', async () => {
+  it('mounts no canvas before she starts, though «Lote tomado» reads the next sequence', async () => {
     const core = new StartCore(PLAIN_CONTENTS);
     const user = await showRow(core, true);
     await user.click(screen.getByRole('button', { name: 'Tomar este lote' }));
     await screen.findByRole('button', { name: 'Empezar a anotar' });
 
-    expect(core.canvas.calls).toStrictEqual([]);
+    // The page reads the next sequence for its photo; only the canvas counts the sequences left.
+    expect(core.canvas.calls.map((call) => call.path)).not.toContain(
+      '/annotation/count_sequences_left',
+    );
+    expect(screen.queryByRole('region', { name: TEXTS.screenLabel })).toBeNull();
   });
 
   it('hands the top bar the batch and the sequence, as the frame draws the trail', async () => {
