@@ -363,7 +363,7 @@ function FrameCase(props: CaseProps): ReactNode {
       <ApplicationFrame
         routes={routes}
         api={core ?? SILENT}
-        person={{ name: 'Nora Salcedo', roles: 'Coordinadora · experta', tone: AvatarTone.Amber }}
+        person={{ name: 'Nora Salcedo', roles: 'Coordinador · experto', tone: AvatarTone.Amber }}
         tools={<SynchronisationTools roles={props.roles ?? ANNOTATOR_ROLES} now={NOW} />}
       />
     </CurrentPersonProvider>

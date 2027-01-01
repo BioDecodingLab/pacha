@@ -30,7 +30,7 @@ const SCREEN = screenId('conjuntos');
 // The sidebar's person card shows an invented coordinator (D-1082).
 const COORDINATOR: PersonCardProps = {
   name: 'Nora Salcedo',
-  roles: 'Coordinadora',
+  roles: 'Coordinador',
   tone: AvatarTone.Amber,
 };
 

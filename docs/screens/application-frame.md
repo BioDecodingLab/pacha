@@ -4,7 +4,7 @@
 
 ## Overview
 
-The application frame surrounds every screen of the window: the forest sidebar, the top bar with the breadcrumbs and the search, and the screen that the page's address names. The frame takes one of three layouts by the window's width, as [D-403](../decisions.md#phase-2-requirements-september-to-november-2026) fixes: the full sidebar from 1440 px, the icon rail from 1024 to 1439 px, and one column with a menu button below 1024 px. A route table holds one row per screen that exists, so each screen task adds one line and the sidebar shows its entry ([C13 of D-1066](../decisions.md#rules-of-the-code)). The frame hands every screen a typed client of the local API, whose types come from the OpenAPI document ([D-1050](../decisions.md#technology-of-the-modules)); the main process adds the launch key (S9 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The window asks the core who uses PACHA when it opens, and the frame shows a wait or the news that no core answers in place of the screen until it knows ([D-1114](../decisions.md#how-the-coding-runs)). The sidebar ends with the person's card, which opens «Tu registro», and shows the groups of her roles. The frame follows its Figma frames ([D-1117](../decisions.md#how-the-coding-runs)) and meets WCAG 2.2 level AA ([D-1106](../decisions.md#rules-of-the-code)); thirteen refinements below record where the frame and the tray's menu depart.
+The application frame surrounds every screen of the window: the forest sidebar, the top bar with the breadcrumbs and the search, and the screen that the page's address names. The frame takes one of three layouts by the window's width, as [D-403](../decisions.md#phase-2-requirements-september-to-november-2026) fixes: the full sidebar from 1440 px, the icon rail from 1024 to 1439 px, and one column with a menu button below 1024 px. A route table holds one row per screen that exists, so each screen task adds one line and the sidebar shows its entry ([C13 of D-1066](../decisions.md#rules-of-the-code)). The frame hands every screen a typed client of the local API, whose types come from the OpenAPI document ([D-1050](../decisions.md#technology-of-the-modules)); the main process adds the launch key (S9 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The window asks the core who uses PACHA when it opens, and the frame shows a wait or the news that no core answers in place of the screen until it knows ([D-1114](../decisions.md#how-the-coding-runs)). The sidebar ends with the person's card, which opens «Tu registro», and shows the groups of her roles. The frame follows its Figma frames ([D-1117](../decisions.md#how-the-coding-runs)) and meets WCAG 2.2 level AA ([D-1106](../decisions.md#rules-of-the-code)); fourteen refinements below record where the frame and the tray's menu depart.
 
 ## Background
 
@@ -61,18 +61,18 @@ Frame «Sistema de diseño · Navegación» [73:450] gives each role its own gro
 
 | Role | Word on the card | Groups |
 | --- | --- | --- |
-| annotator | «Anotadora» | «Mi trabajo» |
-| expert | «Experta» | «Mi trabajo», «Analizar», «Modelos», «Organización» |
+| annotator | «Anotador» | «Mi trabajo» |
+| expert | «Experto» | «Mi trabajo», «Analizar», «Modelos», «Organización» |
 | specialist | «Especialista» | «Mi trabajo» |
-| coordinator | «Coordinadora» | All five groups |
+| coordinator | «Coordinador» | All five groups |
 | ML practitioner | «Especialista en aprendizaje automático» | «Mi trabajo», «Analizar», «Modelos» |
 | none yet | «Espera un rol» | The entry «Inicio» alone ([UC-44](../use-cases/UC-44.md) E2) |
 
-A person with several roles sees the groups of each. Her card lists the roles with the coordinator first, as in «Coordinadora · experta». A screen of a hidden group still opens at its address, because hiding an entry protects nothing: the core's one enforcement point refuses an act outside her roles ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026)). The icon rail holds the same groups, and the narrow menu holds the groups and the card.
+A person with several roles sees the groups of each. Her card lists the roles with the coordinator first, as in «Coordinador · experto». A screen of a hidden group still opens at its address, because hiding an entry protects nothing: the core's one enforcement point refuses an act outside her roles ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026)). The icon rail holds the same groups, and the narrow menu holds the groups and the card.
 
 Any person opens «Tu registro» from her name, whatever her roles ([UC-36](../use-cases/UC-36.md) V6 and V8). Her card therefore opens it at `#/tu-registro`, a route that the sidebar lists in no group, and so does her avatar at the foot of the icon rail. The page is the one that [People](people.md) describes, and its top bar reads «Tu registro» alone.
 
-The card writes each role in the feminine form that the Figma writes, such as «Anotadora», because no result of the core tells a person's gender. The sign-up and «Personas» call the same person «anotador».
+The card writes each role in one form, such as «Anotador», because PACHA records no gender, whereas the frames write the feminine ones ([D-1114](../decisions.md#how-the-coding-runs), the ruling of 31 December 2026). The sign-up, «Personas» and the home name a person's own role in the same form, except that they call an ML practitioner «Practicante de ML». Sentences about other people keep the feminine, such as «Una coordinadora debe darte uno.»
 
 ## How a screen adds its crumbs
 
@@ -109,6 +109,7 @@ The following table lists the states, each shown by a story of `ApplicationFrame
 | The page never scrolls: the screen scrolls inside the frame, and the sidebar scrolls on its own when its entries outgrow the window. | The Figma's frames show no window shorter than the sidebar; sixteen entries need about 900 px, and the window may be 560 px high ([D-403](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | While the window waits for the person or no core answers, an empty state with a level 1 title takes the screen's place. | The Figma draws neither state, and a screen's own «Falta saber quién eres» would say that nobody is known while the core only starts. |
 | The card leaves out the qualifiers of the frames, such as «voluntaria», «bióloga» and «invitada». | No result of the core carries them. |
+| The card reads «Coordinador · experto», where frame [73:450] draws «Coordinadora · experta», and writes every role in one form. | PACHA records no gender ([D-1114](../decisions.md#how-the-coding-runs), the ruling of 31 December 2026, which stays reopenable). |
 | An ML practitioner's card reads «Especialista en aprendizaje automático», where frame 395:687 draws «Practicante de ML». | The card takes each role's word from the [glossary](../glossary.md). The home and «Personas» still write «Practicante de ML», an [open point](#open-points). |
 | The icon rail ends with the person's avatar, a button that opens «Tu registro», where «Navegación/Barra lateral plegada» [395:688] draws no card. | From 1024 to 1439 px, no other control would lead a person to «Tu registro» ([UC-36](../use-cases/UC-36.md) V6 and V8). |
 | A member without a role sees «Inicio» alone, a case that the rules of frame 73:450 do not name. | She holds no role, so no group is hers ([UC-44](../use-cases/UC-44.md) E2); frame 961:187317 draws the same sidebar. |

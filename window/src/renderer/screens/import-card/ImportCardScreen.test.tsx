@@ -36,6 +36,8 @@ import {
   UNMATCHED_FOLDER,
 } from './fixtures.ts';
 import { ImportCardScreen } from './ImportCardScreen.tsx';
+import { ResultCards } from './ImportStep.tsx';
+import { PAGE } from './texts.ts';
 
 // Radix's switch measures its hidden input inside a form with ResizeObserver, which jsdom
 // lacks; a stand-in that never reports keeps the switch's own behaviour.
@@ -386,16 +388,31 @@ describe('ImportCardScreen, the questions before the import (UC-14 E2 and E4)', 
 });
 
 describe('ImportCardScreen, step 3 (UC-14 main.3, main.4 and E3)', () => {
+  it.each([
+    ['retrieval', 'La visita de la tarjeta es una recogida.'],
+    ['revision', 'La visita de la tarjeta es una revisión.'],
+  ] as const)('says on a line of its own that the visit is a %s', (action, sentence) => {
+    const result = resultOf({ visit: { ...resultOf().visit, action } });
+
+    render(<ResultCards result={result} card="ST03_R4" carriesGps={false} />);
+
+    expect(screen.getByText(sentence).tagName).toBe('P');
+    expect(screen.getByText('Ingestado').parentElement).not.toHaveTextContent(sentence);
+  });
+
   it('confirms the visit and the interval she saw, then shows the result and the models', async () => {
     const api = mainFlowApi();
     const user = show(api);
     await readTheCard(user);
+    // PACHA has copied nothing at step 2, and has copied every file at step 4 (UC-14).
+    expect(screen.queryByText(PAGE.background)).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Importar y verificar' }));
 
     expect(
       await screen.findByRole('heading', { level: 1, name: 'Tarjeta ST03_R4 importada' }),
     ).toHaveFocus();
+    expect(screen.queryByText(PAGE.background)).not.toBeInTheDocument();
     expect(inputsOf(api, '/media/import_card')).toEqual([
       {
         coordinator: COORDINATOR,
@@ -429,6 +446,7 @@ describe('ImportCardScreen, step 3 (UC-14 main.3, main.4 and E3)', () => {
     );
 
     await user.click(screen.getByRole('button', { name: 'Importar y verificar' }));
+    expect(screen.getByText(PAGE.background)).toBeVisible();
     expect(screen.getByRole('button', { name: 'Cancelar la importación' })).toBeDisabled();
     act(() => {
       fake.announce(ShellList.BackgroundTasks);

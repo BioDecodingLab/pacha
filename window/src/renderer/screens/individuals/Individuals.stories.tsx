@@ -47,7 +47,7 @@ function IndividualsInFrame({ makeApi, ...props }: StoryProps): ReactNode {
     <ApplicationFrame
       routes={routes}
       api={api}
-      person={{ name: 'Beatriz Lozano', roles: 'Experta', tone: AvatarTone.Amber }}
+      person={{ name: 'Beatriz Lozano', roles: 'Experto', tone: AvatarTone.Amber }}
     />
   );
 }

@@ -28,7 +28,7 @@ const RULE_ID = screenId('regla');
 // The sidebar's person card shows the invented coordinator of the fixtures (D-1082).
 const COORDINATOR: PersonCardProps = {
   name: 'Greta Rivas',
-  roles: 'Coordinadora',
+  roles: 'Coordinador',
   tone: AvatarTone.Amber,
 };
 

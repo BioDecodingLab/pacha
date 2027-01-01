@@ -83,7 +83,7 @@ function ReviewInFrame({ api }: StoryProps): ReactNode {
     <ApplicationFrame
       routes={routes}
       api={api}
-      person={{ name: 'Greta Ibarra', roles: 'Experta', tone: AvatarTone.Violet }}
+      person={{ name: 'Greta Ibarra', roles: 'Experto', tone: AvatarTone.Violet }}
     />
   );
 }

@@ -1169,9 +1169,6 @@ function ImportFlow({
             </>
           }
         />
-        <Banner tone={BannerTone.Info} icon={<Glyph name="arrows-clockwise" />}>
-          {PAGE.background}
-        </Banner>
         {revision === undefined ? null : (
           <section className="import-card" aria-labelledby="import-revision-title">
             <h2 id="import-revision-title" className="import-card__title">
@@ -1357,11 +1354,6 @@ function ImportFlow({
     <div className="import-screen" ref={screen}>
       <PageHeader title={PAGE.title} description={PAGE.description} />
       {review === undefined ? tabs : null}
-      {review === undefined ? null : (
-        <Banner tone={BannerTone.Info} icon={<Glyph name="arrows-clockwise" />}>
-          {PAGE.background}
-        </Banner>
-      )}
       <Steps current={review === undefined ? 1 : 2} />
       {problem === undefined ? null : (
         <Banner tone={BannerTone.Error} icon={<Glyph name="warning" />} role="alert">

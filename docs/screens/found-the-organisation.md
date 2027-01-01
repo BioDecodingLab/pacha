@@ -60,7 +60,7 @@ Every call goes to one address of the local API (S1 of [D-1061](../decisions.md#
 | `get_folder_check` | «Fundar la organización» | Stops the founding when the place already holds a folder of that name (V1, E12). |
 | `found_organisation` | After a free folder check | Creates the organisation, its folders, her person record and the founding record. A cloud store that stops answering opens E4. |
 | `get_founding_summary` | After the founding, and «Leer el resumen otra vez» | Gives the folder, the join code, the recovery code, the locks and the checklist ([D-813](../decisions.md#phase-2-requirements-september-to-november-2026)). A failed read keeps the founding and offers only this read again. |
-| `write_confidentiality_commitment` | «Guardar el compromiso» in the dialog of the checklist's first step | Saves the text, without the white space around it, for the person whom `get_signed_in_person` names, and marks the step once the core answers 204. A refusal shows its reason in the dialog and keeps the text. |
+| `write_confidentiality_commitment` | «Guardar el compromiso» in the dialog of the checklist's first step, on the founding's last card or on the [home](home.md) | Saves the text, without the white space around it, for the person whom `get_signed_in_person` names, and marks the step once the core answers 204. A refusal shows its reason in the dialog and keeps the text. |
 | `get_connection_state` | When the cloud store does not answer | Shows whether the network and the storage answer (E3). The issue did not list it; UC-46 E3.1 calls it. |
 
 ## The screens have twenty-six states

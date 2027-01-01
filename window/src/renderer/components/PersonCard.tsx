@@ -14,7 +14,7 @@ import './person-card.css';
 export interface PersonCardProps {
   /** The person's display name, such as «Nora Salcedo». */
   readonly name: string;
-  /** The person's roles in plain words, such as «Coordinadora · experta». */
+  /** The person's roles in plain words, such as «Coordinador · experto». */
   readonly roles: string;
   /** The fill of the person's avatar. */
   readonly tone: AvatarTone;

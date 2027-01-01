@@ -44,10 +44,10 @@ const SURVEYS_ID = screenId('campanas');
 const PERSON_OF_ACCESS: Readonly<Record<SurveyAccess, PersonCardProps>> = {
   [SurveyAccess.Coordinator]: {
     name: 'Nora Salcedo',
-    roles: 'Coordinadora',
+    roles: 'Coordinador',
     tone: AvatarTone.Amber,
   },
-  [SurveyAccess.Expert]: { name: 'Clara Benítez', roles: 'Experta', tone: AvatarTone.Amber },
+  [SurveyAccess.Expert]: { name: 'Clara Benítez', roles: 'Experto', tone: AvatarTone.Amber },
   [SurveyAccess.Reader]: { name: 'Mateo Ibarra', roles: 'Anotador', tone: AvatarTone.Leaf },
 };
 

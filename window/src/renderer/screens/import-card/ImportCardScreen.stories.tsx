@@ -70,7 +70,7 @@ function ScreenStory({ api, signedIn }: ScreenStoryProps): ReactNode {
       <ApplicationFrame
         routes={routes}
         api={api}
-        person={{ name: 'Nora Salcedo', roles: 'Coordinadora', tone: AvatarTone.Amber }}
+        person={{ name: 'Nora Salcedo', roles: 'Coordinador', tone: AvatarTone.Amber }}
       />
     </CurrentPersonProvider>
   );

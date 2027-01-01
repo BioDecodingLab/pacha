@@ -7,6 +7,7 @@ import type { components } from '../../../shared/api/schema.ts';
 import { type ScreenId, screenId } from '../../shell/navigation.ts';
 import { secondsOf } from '../background-work/task-view.ts';
 import { CONVERSATIONS_SCREEN } from '../conversation/address.ts';
+import { COMMITMENT_STEP } from '../founding/commitment.ts';
 import { localDayOf, utcDayOf } from '../founding/replace-client.ts';
 import { SPECIES_SCREEN } from '../observation-fields/address.ts';
 import { CHECKLIST_STEPS } from '../founding/texts.ts';
@@ -95,6 +96,7 @@ const TARGET: Readonly<Record<ItemKind, ScreenId | null>> = {
   // secret that expires. The card stands outside the frame (App's REPLACE_CLIENT_SCREEN).
   ClientPlacesUsed: screenId('reemplazar-cliente'),
   ClientSecretRenewal: screenId('reemplazar-cliente'),
+  // A founding step's subject chooses its act, so the kind as a whole has no screen (actOfStep).
   FoundingStepsLeft: null,
   RegisterNotesYearlyLine: null,
   RunInProgress: screenId('modelos'),
@@ -123,6 +125,52 @@ export function titleOf(kind: ItemKind, count: number): string {
  */
 export function targetOf(kind: ItemKind): ScreenId | null {
   return TARGET[kind];
+}
+
+/**
+ * What a control of the home does: it opens a screen, or it opens the dialog of the
+ * confidentiality commitment over the home.
+ */
+export type Act =
+  { readonly kind: 'screen'; readonly screen: ScreenId } | { readonly kind: 'commitment' };
+
+const toScreen = (route: string): Act => ({ kind: 'screen', screen: screenId(route) });
+
+// What each founding step opens (UC-46 step 4; the arbiter's ruling of 31 December 2026 under
+// D-1114).
+const STEP_ACT: Readonly<Record<string, Act>> = {
+  [COMMITMENT_STEP]: { kind: 'commitment' },
+  InvitePeople: toScreen('personas'),
+  GiveSpeciesTable: { kind: 'screen', screen: SPECIES_SCREEN },
+  ImportCameraRegister: toScreen('camaras'),
+  ConnectEpicollect: toScreen('campanas'),
+  ImportCardArchive: toScreen('tarjetas'),
+  ReviewConsensusRule: toScreen('regla'),
+};
+
+/**
+ * Gives what a step left of the founding does.
+ *
+ * @param step - The step's key, which the core sends as the item's subject.
+ * @returns The act, or null for a step that the window does not know.
+ */
+export function actOfStep(step: string): Act | null {
+  return STEP_ACT[step] ?? null;
+}
+
+/**
+ * Gives what the next thing of a role does.
+ *
+ * @param kind - The kind of the next thing.
+ * @param subject - What it names, which chooses the act of a founding step.
+ * @returns The act, or null while the window has none.
+ */
+export function actOf(kind: ItemKind, subject: string): Act | null {
+  if (kind === 'FoundingStepsLeft') {
+    return actOfStep(subject);
+  }
+  const screen = targetOf(kind);
+  return screen === null ? null : { kind: 'screen', screen };
 }
 
 /**
@@ -280,21 +328,6 @@ function lateGroupOf(subject: string): string {
   const reason = parts.pop() ?? '';
   const words = LATE_REASON[reason] ?? reason;
   return parts.length === 0 ? capitalised(words) : [...parts, words].join(', ');
-}
-
-// The founding steps that a screen of their own does; a step without one stays plain text.
-const STEP_SCREENS: Readonly<Partial<Record<string, ScreenId>>> = {
-  GiveSpeciesTable: SPECIES_SCREEN,
-};
-
-/**
- * Names the screen that does a founding step.
- *
- * @param subject - The step's key, as the core sends it.
- * @returns The screen, or undefined while the step opens none.
- */
-export function screenOfStep(subject: string | null): ScreenId | undefined {
-  return STEP_SCREENS[subject ?? ''];
 }
 
 /**

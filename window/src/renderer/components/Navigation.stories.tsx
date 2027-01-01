@@ -48,7 +48,7 @@ function NavigationGallery(): ReactNode {
         <div className="forest-gallery">
           <PersonCard
             name="Nora Salcedo"
-            roles="Coordinadora · experta"
+            roles="Coordinador · experto"
             tone={AvatarTone.Amber}
             pageName="Tu registro"
             onOpen={fn()}
@@ -58,7 +58,7 @@ function NavigationGallery(): ReactNode {
           <Tooltip.Provider>
             <PersonRailButton
               name="Nora Salcedo"
-              roles="Coordinadora · experta"
+              roles="Coordinador · experto"
               tone={AvatarTone.Amber}
               pageName="Tu registro"
               onOpen={fn()}

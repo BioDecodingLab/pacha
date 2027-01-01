@@ -154,10 +154,10 @@ export function ResultCards({ result, card, carriesGps }: ResultCardsProps): Rea
           <dd>
             <Badge tone={ingested ? BadgeTone.Success : BadgeTone.Info} dot>
               {RESULT.states[result.deployment_state]}
-            </Badge>{' '}
-            <span className="import-card__note">
+            </Badge>
+            <p className="import-card__note">
               {result.visit.action === 'retrieval' ? RESULT.retrieval : RESULT.revision}
-            </span>
+            </p>
           </dd>
           <dt>{RESULT.night}</dt>
           <dd>{RESULT.nightShare(result.night_share, result.visit.station)}</dd>

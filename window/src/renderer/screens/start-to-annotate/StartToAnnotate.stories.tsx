@@ -60,7 +60,7 @@ function JourneyInFrame({ makeApi }: StoryProps): ReactNode {
       <ApplicationFrame
         routes={routes}
         api={api}
-        person={{ name: 'Nora Salcedo', roles: 'Anotadora voluntaria', tone: AvatarTone.Amber }}
+        person={{ name: 'Nora Salcedo', roles: 'Anotador', tone: AvatarTone.Amber }}
       />
     </CurrentPersonProvider>
   );

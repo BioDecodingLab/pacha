@@ -86,7 +86,7 @@ function ScreenStory({ makeApi, signedIn, patient, review }: ScreenStoryProps): 
         api={api}
         person={{
           name: 'Nora Salcedo',
-          roles: review ? 'Experta' : 'Anotadora voluntaria',
+          roles: review ? 'Experto' : 'Anotador',
           tone: AvatarTone.Amber,
         }}
       />

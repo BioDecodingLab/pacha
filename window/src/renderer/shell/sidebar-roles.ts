@@ -56,7 +56,7 @@ export function navigationOfRoles(
  * Writes a person's roles as her card does.
  *
  * @param roles - The roles of the person's grants, in any order.
- * @returns The words of her roles, such as «Coordinadora · experta», or «Espera un rol».
+ * @returns The words of her roles, such as «Coordinador · experto», or «Espera un rol».
  */
 export function rolesLine(roles: readonly Role[]): string {
   const held = new Set<string>(roles);

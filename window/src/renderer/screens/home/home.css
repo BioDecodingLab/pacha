@@ -37,6 +37,13 @@
   color: var(--color-neutros-tinta);
 }
 
+/* The two titles that take the focus after a save draw their ring without the usual offset of
+   2 px, which would cover the line that stands right under each of them (D-1106). */
+.home-greeting h1:focus-visible,
+.home-steps h2:focus-visible {
+  outline-offset: 0;
+}
+
 .home-greeting__date,
 .home-note,
 .home-row__detail {
@@ -138,7 +145,7 @@
   gap: 10px;
 }
 
-.home-steps li,
+.home-step,
 .home-chip {
   display: inline-flex;
   gap: 6px;
@@ -149,20 +156,23 @@
   background: var(--color-neutros-superficie-2);
 }
 
-.home-step-open {
+.home-step svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* A step with an act is a button that keeps the chip's look, so the arrow after its name, not a
+   colour, tells it from a step that is text alone (D-1106). The minimum height is the smallest
+   target that D-1106 allows. */
+button.home-step {
   min-height: 24px;
-  padding: 0;
+  color: inherit;
   border: 0;
-  background: transparent;
-  color: var(--color-estados-exito-tinta);
-  font: inherit;
-  text-decoration: underline;
   cursor: pointer;
 }
 
-.home-steps li svg {
-  width: 16px;
-  height: 16px;
+button.home-step:hover {
+  text-decoration: underline;
 }
 
 .home-next {

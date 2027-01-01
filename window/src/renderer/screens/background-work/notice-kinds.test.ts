@@ -111,8 +111,8 @@ describe('the words of the access check (UC-10 E10)', () => {
   });
 
   it.each([
-    ['annotator', 'anotadora'],
-    ['coordinator', 'coordinadora'],
+    ['annotator', 'anotador'],
+    ['coordinator', 'coordinador'],
     ['ML practitioner', 'especialista en aprendizaje automático'],
   ])('words the role %s that left as the end of that role', (role, word) => {
     const removedRole = aKindNotice('451', 'FolderAccess', { role });

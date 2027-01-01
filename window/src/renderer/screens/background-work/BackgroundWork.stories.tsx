@@ -271,7 +271,7 @@ function FrameCase({
         <ApplicationFrame
           routes={routes}
           api={api}
-          person={{ name: 'Nora Salcedo', roles: 'Coordinadora · experta', tone: AvatarTone.Amber }}
+          person={{ name: 'Nora Salcedo', roles: 'Coordinador · experto', tone: AvatarTone.Amber }}
           tools={<BackgroundWorkTools now={NOW} />}
         />
       </CurrentPersonProvider>

@@ -14,12 +14,12 @@ type MatchKind = components['schemas']['MatchKind'];
 /** The label of the screen in the sidebar, the breadcrumbs and the window's title. */
 export const HOME_LABEL = 'Inicio';
 
-/** The role that a card of «Lo siguiente, por rol» names, in the form the frames use. */
+/** The role that a card of «Lo siguiente, por rol» names, in the one form of «Personas». */
 export const ROLE_LABEL: Readonly<Record<Role, string>> = {
-  annotator: 'Anotadora',
-  expert: 'Experta',
+  annotator: 'Anotador',
+  expert: 'Experto',
   specialist: 'Especialista',
-  coordinator: 'Coordinadora',
+  coordinator: 'Coordinador',
   'ML practitioner': 'Practicante de ML',
 };
 
@@ -155,7 +155,7 @@ export const HOME = {
   noPersonDetail: 'Entra con tu cuenta para ver lo que te espera.',
   unavailable: 'PACHA todavía no puede mostrar lo que te espera.',
   coordinatorSummary: 'Lo que espera a tu coordinación.',
-  expertSummary: 'Lo que espera tu revisión y tus decisiones como experta.',
+  expertSummary: 'Lo que espera tu revisión y tus decisiones como experto.',
   specialistSummary: 'Solo ves lo que una experta te escaló por nombre.',
   practitionerSummary: 'Tus modelos, entrenamientos y evaluaciones.',
   annotatorSummary: 'Aquí está lo que te espera.',
@@ -193,7 +193,7 @@ export const HOME = {
   seeNotices: 'Ver todos los avisos',
   noticesUnavailable: 'PACHA todavía no puede mostrar tus avisos.',
   offlineTitle: 'Trabajas sin conexión',
-  accessTitle: 'Especialista invitada hasta el',
+  accessTitle: 'Especialista invitado hasta el',
   accessText:
     'Cuando termine la colaboración, tu cuenta queda; tu rol vence y la carpeta deja de compartirse contigo. Tus respuestas firmadas siguen verificables.',
   awaitingTitle: 'Eres un miembro que espera un rol',
