@@ -35,13 +35,13 @@ export function clipLength(duration: string | null): string {
   return `${String(Math.floor(whole / 60))}:${String(whole % 60).padStart(2, '0')}`;
 }
 
-function Still({ person, medium, name }: PictureProps): ReactNode {
+function Still({ person, medium, name, noteId }: PictureProps): ReactNode {
   const file = useMediumFile(person, { medium: medium.medium });
   if (file.kind === 'ready') {
     return <img className="media-picture__image" src={file.url} alt={name} />;
   }
   return (
-    <span className="media-picture__note">
+    <span className="media-picture__note" id={noteId}>
       {file.kind === 'opening' || file.kind === 'again' ? CARD_TEXTS.opening : CARD_TEXTS.failed}
     </span>
   );
@@ -55,6 +55,12 @@ export interface PictureProps {
   readonly medium: Medium;
   /** The picture's accessible name, such as «Foto 14:12:18». */
   readonly name: string;
+  /**
+   * The id of the words that stand in place of the picture, such as «Abriendo…», so that a
+   * button around the picture can put them in its name. A clip's note takes none, since it is
+   * the picture's own name, which the button's name holds already.
+   */
+  readonly noteId?: string | undefined;
 }
 
 /**
@@ -63,19 +69,21 @@ export interface PictureProps {
  * @param props - The medium and its name.
  * @returns The picture.
  */
-export function Picture({ person, medium, name }: PictureProps): ReactNode {
+export function Picture({ person, medium, name, noteId }: PictureProps): ReactNode {
   const gone = medium.status !== null && NO_FILE.has(medium.status) ? medium.status : undefined;
   return (
     <span className="media-picture">
       {gone !== undefined ? (
-        <span className="media-picture__note">{CARD_TEXTS.statuses[gone]}</span>
+        <span className="media-picture__note" id={noteId}>
+          {CARD_TEXTS.statuses[gone]}
+        </span>
       ) : medium.kind === 'clip' ? (
         <span className="media-picture__note">
           <Glyph name="film" />
           {name}
         </span>
       ) : (
-        <Still person={person} medium={medium} name={name} />
+        <Still person={person} medium={medium} name={name} noteId={noteId} />
       )}
     </span>
   );

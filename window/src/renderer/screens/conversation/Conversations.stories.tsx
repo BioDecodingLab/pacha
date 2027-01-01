@@ -163,6 +163,12 @@ export const HiddenField: Story = {
 export const ShowWarning: Story = {
   ...HiddenField,
   play: async () => {
+    // The press focuses the button, and the browser scrolls a focused button into view. The
+    // picture above it has no height until the browser decodes it, so an earlier press can find
+    // the button in view and leave the page behind the dialog unscrolled, which changes the
+    // screenshot from run to run (D-1119).
+    const picture = await page().findByRole<HTMLImageElement>('img', { name: 'foto 1' });
+    await picture.decode();
     await press('Mostrar los de conteo · 3');
   },
 };

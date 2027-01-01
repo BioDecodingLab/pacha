@@ -57,6 +57,7 @@ Each state below has a story in `Screens/Card media` or a component test. The fo
 | State | What shows |
 | --- | --- |
 | Card view | The days, the tiles, the detail of one medium and, with a selection, the bar «Mover a otro despliegue». |
+| Tile without a picture | The tile's accessible name also holds the words shown instead, as in «Ver Foto 14:12:18 Abriendo…». A name without them breaks WCAG 2.2, criterion 2.5.3 ([D-1106](../decisions.md#rules-of-the-code)). |
 | Dates outside the period | A warning to correct the time with the control photo, as frame [137:13475] draws it. |
 | Move, nobody answered | The dialog says that PACHA regroups the sequences in both deployments (V3). |
 | Move, held sequences | The dialog counts the answered sequences and those in open batches (V12, [D-681](../decisions.md#phase-2-requirements-september-to-november-2026)), as frame [791:106769] draws it. |

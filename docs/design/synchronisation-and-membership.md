@@ -1528,7 +1528,7 @@ Annotation's view gives each person's assignments and open load, and the port `P
 
 ## How the window learns who uses PACHA on this computer
 
-Of the catalog's 684 operations, 655 name the person who acts, so the window must know her before it acts. The query `get_signed_in_person()` tells the window, at each start of PACHA (UC-50 V3.1). The query takes no person, since the window does not know her yet; the 28 other operations without a person act before sign-up, for a computer or for the Clock. The planner fixed its form on 26 November 2026 under [D-1114](../decisions.md#how-the-coding-runs).
+Of the catalog's 684 operations, 655 name the person who acts, so the window must know her before it acts. The query `get_signed_in_person()` names that person. The window asks it at each start of PACHA (UC-50 V3.1), after a founding or a sign-up and, while it knows the person, [at each change of the background work](../screens/application-frame.md#the-frame-calls-no-operation-and-opens-each-screen-at-its-own-address). The query takes no person, since at its first call the window knows nobody; the 28 other operations without a person act before sign-up, for a computer or for the Clock. The planner fixed its form on 26 November 2026 under [D-1114](../decisions.md#how-the-coding-runs).
 
 The query answers None before a founding, and on a computer that joins until an exchange after the sign-up brings the organisation's records. Otherwise the query finds the person in the following steps:
 

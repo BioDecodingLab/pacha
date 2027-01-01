@@ -19,6 +19,7 @@ import {
   useSignInState,
 } from './sign-in.tsx';
 import { DeferredSignIn, done, MARIO, NORA, SIGNED_IN_PATH } from './sign-in-fixtures.ts';
+import { ShellList } from '../../shared/api/shell-lists.ts';
 
 const LOADING: SignInState = { kind: SignInKind.Loading };
 const NO_PERSON: SignInState = { kind: SignInKind.NoPerson };
@@ -84,6 +85,27 @@ describe('stateAfterRead', () => {
         expect(stateAfterRead(current, read)).toBe(kept ? current : read);
       }),
     );
+  });
+
+  it('keeps the known object for an equal reading, whatever the order of the roles', () => {
+    const again = readSignedIn(done({ ...NORA, roles: ['expert', 'coordinator'] }));
+
+    expect(stateAfterRead(NORA_KNOWN, again)).toBe(NORA_KNOWN);
+  });
+
+  it.each([
+    ['person', { person: MARIO.person }],
+    ['organisation', { organisation: MARIO.person }],
+    ['name of the organisation', { organisation_name: 'Grupo Río Claro' }],
+    ['name', { display_name: 'Nora S. Salcedo' }],
+    ['role taken away', { roles: ['coordinator' as const] }],
+    ['role swapped for another', { roles: ['coordinator' as const, 'annotator' as const] }],
+    ['role added', { roles: ['coordinator' as const, 'expert' as const, 'annotator' as const] }],
+    ['computer', { this_computer: MARIO.this_computer }],
+  ])('takes a reading that differs in the %s', (_field, change) => {
+    const read = readSignedIn(done({ ...NORA, ...change }));
+
+    expect(stateAfterRead(NORA_KNOWN, read)).toBe(read);
   });
 });
 
@@ -320,6 +342,156 @@ describe('SignInProvider', () => {
     await settle();
 
     expect(screen.getByText('persona: Nora Salcedo')).toBeVisible();
+  });
+
+  // Every exchange is a task of the background work, so a role that a coordinator gave or took
+  // away arrives with a change of that list (UC-36 Update).
+  it('reads the person again at a change of the background work, and of no other list', async () => {
+    const api = new DeferredSignIn();
+    arrange(api);
+    api.answer(done(NORA));
+    await settle();
+
+    act(() => {
+      api.others.announce(ShellList.Notices);
+    });
+    expect(api.asked).toHaveLength(1);
+    act(() => {
+      api.others.announce(ShellList.BackgroundTasks);
+    });
+    api.answer(done(MARIO));
+    await settle();
+
+    expect(screen.getByText('persona: Mario Cevallos')).toBeVisible();
+    expect(screen.getByText('roles: annotator')).toBeVisible();
+  });
+
+  it('asks for one more reading for the changes that it hears during one', async () => {
+    const api = new DeferredSignIn();
+    arrange(api);
+    api.answer(done(NORA));
+    await settle();
+
+    act(() => {
+      api.others.announce(ShellList.BackgroundTasks);
+    });
+    act(() => {
+      api.others.announce(ShellList.BackgroundTasks);
+    });
+    act(() => {
+      api.others.announce(ShellList.BackgroundTasks);
+    });
+    expect(api.asked).toHaveLength(2);
+    // The answer of the reading under way still counts, so a stream of changes never starves it.
+    api.answer(done(MARIO));
+    await settle();
+    expect(screen.getByText('persona: Mario Cevallos')).toBeVisible();
+    expect(api.asked).toHaveLength(3);
+    api.answer(done(NORA));
+    await settle();
+
+    expect(screen.getByText('persona: Nora Salcedo')).toBeVisible();
+    expect(api.asked).toHaveLength(3);
+  });
+
+  it('reads once more after a reading on request that a change found under way', async () => {
+    const api = new DeferredSignIn();
+    arrange(api);
+    api.answer(done(NORA));
+    await settle();
+
+    act(() => {
+      screen.getByRole('button', { name: 'Leer otra vez' }).click();
+    });
+    act(() => {
+      api.others.announce(ShellList.BackgroundTasks);
+    });
+    expect(api.asked).toHaveLength(2);
+    api.answer(done(NORA));
+    await settle();
+
+    expect(api.asked).toHaveLength(3);
+  });
+
+  it('follows no change while it knows no person', async () => {
+    const api = new DeferredSignIn();
+    arrange(api);
+    act(() => {
+      api.others.announce(ShellList.BackgroundTasks);
+    });
+    api.answer(done(null));
+    await settle();
+
+    act(() => {
+      api.others.announce(ShellList.BackgroundTasks);
+    });
+
+    expect(api.asked).toHaveLength(1);
+  });
+
+  // The core can stop naming the person later, such as once she is anonymised (UC-36 Update).
+  it('follows no more changes once the core stops naming the person', async () => {
+    const api = new DeferredSignIn();
+    arrange(api);
+    api.answer(done(NORA));
+    await settle();
+    act(() => {
+      api.others.announce(ShellList.BackgroundTasks);
+    });
+    api.answer(done(null));
+    await settle();
+
+    act(() => {
+      api.others.announce(ShellList.BackgroundTasks);
+    });
+
+    expect(screen.getByText('estado: no-person')).toBeVisible();
+    expect(api.asked).toHaveLength(2);
+  });
+
+  it('keeps the person on view during such a reading and after one that fails', async () => {
+    const api = new DeferredSignIn();
+    arrange(api);
+    api.answer(done(NORA));
+    await settle();
+
+    act(() => {
+      api.others.announce(ShellList.BackgroundTasks);
+    });
+    expect(screen.getByText('persona: Nora Salcedo')).toBeVisible();
+    api.answer({ outcome: CallOutcome.CoreUnavailable });
+    await settle();
+
+    expect(screen.getByText('persona: Nora Salcedo')).toBeVisible();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10 * RETRY_AFTER_MS);
+    });
+    expect(api.asked).toHaveLength(2);
+  });
+
+  it('draws no screen again for an answer equal to the person it knows', async () => {
+    const api = new DeferredSignIn();
+    const drawn = vi.fn();
+    function Screen(): ReactNode {
+      drawn(useSignedInPerson());
+      return null;
+    }
+    render(
+      <SignInProvider api={api}>
+        <Screen />
+      </SignInProvider>,
+    );
+    api.answer(done(NORA));
+    await settle();
+    const before = drawn.mock.calls.length;
+
+    act(() => {
+      api.others.announce(ShellList.BackgroundTasks);
+    });
+    api.answer(done(NORA));
+    await settle();
+
+    expect(drawn).toHaveBeenCalledTimes(before);
   });
 
   it('stops asking when the window closes', async () => {

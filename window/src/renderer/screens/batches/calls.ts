@@ -218,10 +218,15 @@ export async function readFieldChoices(
 /**
  * Counts by cause why nothing of a level can enter, when its scope offers no field (UC-06 E1).
  *
- * No proposal exists without a field, so the counts have their own operation. It refuses a
- * field that may not be asked, and each field that may be asked gives the same counts, since no
- * sequence of such a level has anything left to ask. The organisation's fields are therefore
- * tried in turn until the core takes one.
+ * No proposal exists for such a level, so the counts have their own operation. In a review
+ * request the field is a filter (UC-06 V5), so the sentence is sent once as written: with no
+ * field, which means every field, or with the chosen fields. A request with one field that
+ * nobody chose would count a doubt of any other field as left out by a filter.
+ *
+ * An annotation request must name a field. The operation refuses a field that may not be asked,
+ * and each field that may be asked gives the same counts, since no sequence of such a level has
+ * anything left to ask. The organisation's fields are therefore tried in turn until the core
+ * takes one.
  *
  * @param api - The local API.
  * @param coordinator - The person who uses PACHA.
@@ -235,8 +240,13 @@ export async function readLeftOut(
   shut: PartitionDraft | undefined,
   named: Choices['fields'],
 ): Promise<Loaded<readonly Schemas['LeftOutGroup'][]>> {
-  for (const { field } of shut === undefined ? [] : named) {
-    const request = shut === undefined ? undefined : requestOf({ ...shut, fields: [field] });
+  if (shut === undefined) {
+    return { kind: 'ready', value: [] };
+  }
+  const drafts =
+    shut.kind === 'Review' ? [shut] : named.map(({ field }) => ({ ...shut, fields: [field] }));
+  for (const draft of drafts) {
+    const request = requestOf(draft);
     if (request === undefined) {
       break;
     }

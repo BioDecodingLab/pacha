@@ -275,6 +275,8 @@ export function CardMedia({ person, card, deployments, onBack }: CardMediaProps)
                 >
                   {group.media.map(({ medium }) => {
                     const name = labels.get(medium.medium) ?? '';
+                    const lookId = `look-${medium.medium}`;
+                    const noteId = `note-${medium.medium}`;
                     return (
                       <li
                         key={medium.medium}
@@ -284,13 +286,19 @@ export function CardMedia({ person, card, deployments, onBack }: CardMediaProps)
                         <button
                           type="button"
                           className="media-tile__look"
-                          aria-label={CARD_TEXTS.look(name)}
+                          // The tile's name also holds the words that stand in place of the
+                          // picture, such as «Abriendo…», because WCAG 2.5.3 asks that a name
+                          // hold the text that a control shows (D-1106).
+                          aria-labelledby={`${lookId} ${noteId}`}
                           aria-pressed={focused?.medium.medium === medium.medium}
                           onClick={() => {
                             setLooked(medium.medium);
                           }}
                         >
-                          <Picture person={person} medium={medium} name={name} />
+                          <span id={lookId} hidden>
+                            {CARD_TEXTS.look(name)}
+                          </span>
+                          <Picture person={person} medium={medium} name={name} noteId={noteId} />
                         </button>
                         <label className="media-tile__name">
                           <input

@@ -26,7 +26,7 @@ The home is the route `#/inicio` and the first row of «Mi trabajo», so a volun
 | Coordinator, alone or with other roles | Stages, founding steps, next thing by role, notices, pending items, the week and the activity. | [52:2415] |
 | Annotator only | The batch they hold, the answers of the week, the answers to their doubts, notices, the activity and running tasks. | [48:1489] |
 | Expert, specialist, ML practitioner, or several of these with annotator | One dark card per next thing, «Para ti hoy», the week, the activity and the notices. | [191:16621], [191:16740], [191:16815] |
-| No role | The card «Eres un miembro que espera un rol»; the home reads none of the organisation's work ([D-933](../decisions.md#phase-2-requirements-september-to-november-2026)). | [961:187317] |
+| No role | The card «Eres un miembro que espera un rol», only while the person holds no role; the home reads none of the organisation's work ([D-933](../decisions.md#phase-2-requirements-september-to-november-2026)). A role that arrives while PACHA is open replaces the card with the work of that role ([sign-in](application-frame.md)). | [961:187317] |
 
 ## The operations the screen calls
 
