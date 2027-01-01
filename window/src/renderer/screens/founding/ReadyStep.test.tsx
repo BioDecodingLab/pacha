@@ -27,6 +27,7 @@ function arrange(
           summary={SUMMARY}
           storage="GoogleDrive"
           placeName={SHARED_DRIVE.name}
+          founderName="Valeria Montes"
           onCopyCode={vi.fn()}
           onGoHome={vi.fn()}
         />
@@ -58,6 +59,40 @@ async function saveTheCommitment(user: UserEvent): Promise<void> {
   await user.click(screen.getByRole('button', { name: COMMITMENT_TEXTS.save }));
 }
 
+describe('ReadyStep, the recovery code on paper (UC-46 main.4)', () => {
+  it('opens the print dialog on request, and no sentence claims a print', async () => {
+    const print = vi.spyOn(window, 'print').mockImplementation(() => undefined);
+    const { user } = arrange();
+
+    expect(print).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Imprimir el código' }));
+
+    expect(print).toHaveBeenCalledOnce();
+    expect(
+      screen.getByText(/Imprime su código de recuperación y guárdalo en papel\./u),
+    ).toBeVisible();
+    expect(screen.queryByText(/la imprimió/u)).toBeNull();
+    print.mockRestore();
+  });
+
+  it('offers no print once the core has given the code', () => {
+    render(
+      <LocalApiProvider api={foundingApi()}>
+        <ReadyStep
+          summary={{ ...SUMMARY, recovery_code: '' }}
+          storage="GoogleDrive"
+          placeName={SHARED_DRIVE.name}
+          founderName="Valeria Montes"
+          onCopyCode={vi.fn()}
+          onGoHome={vi.fn()}
+        />
+      </LocalApiProvider>,
+    );
+
+    expect(screen.queryByRole('button', { name: 'Imprimir el código' })).toBeNull();
+  });
+});
+
 describe('ReadyStep, what the storage says of «editores pueden compartir» (UC-46 main.4)', () => {
   const GOOGLE_NOTICE =
     'Google no permite apagar «editores pueden compartir» en las carpetas de una unidad compartida: se aplican los ajustes de «Fauna», y la comprobación de acceso avisa de cualquier acceso extra.';
@@ -81,6 +116,7 @@ describe('ReadyStep, what the storage says of «editores pueden compartir» (UC-
           summary={{ ...SUMMARY, sharing_lock: sharing }}
           storage={storage}
           placeName="Fauna"
+          founderName="Valeria Montes"
           onCopyCode={vi.fn()}
           onGoHome={vi.fn()}
         />
@@ -201,6 +237,7 @@ describe('ReadyStep, the checklist of the ready organisation', () => {
             summary={SUMMARY}
             storage="GoogleDrive"
             placeName={SHARED_DRIVE.name}
+            founderName="Valeria Montes"
             onCopyCode={vi.fn()}
             onGoHome={vi.fn()}
           />
@@ -234,6 +271,7 @@ describe('ReadyStep, the checklist of the ready organisation', () => {
           summary={marked}
           storage="GoogleDrive"
           placeName="Fauna"
+          founderName="Valeria Montes"
           onCopyCode={vi.fn()}
           onGoHome={vi.fn()}
         />
@@ -261,6 +299,7 @@ describe('ReadyStep, the checklist of the ready organisation', () => {
           summary={other}
           storage="GoogleDrive"
           placeName="Fauna"
+          founderName="Valeria Montes"
           onCopyCode={vi.fn()}
           onGoHome={vi.fn()}
         />

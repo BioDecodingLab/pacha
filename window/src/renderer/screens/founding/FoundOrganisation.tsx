@@ -776,6 +776,7 @@ function FoundingFlow({ onDone, onFounded }: FoundOrganisationProps): ReactNode 
             summary={summary}
             storage={storage}
             placeName={place?.name ?? ''}
+            founderName={draft.fullName.trim()}
             headingRef={headingRef}
             onCopyCode={copyCode}
             onGoHome={onDone}

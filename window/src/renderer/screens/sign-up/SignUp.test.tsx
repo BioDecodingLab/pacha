@@ -229,14 +229,23 @@ describe('the sign-up of an invited person', WALK, () => {
     expect(paths(api)).not.toContain('register_computer_key');
   });
 
-  it('offers to found an organisation to a person without a code (V3)', async () => {
+  it('offers the founding from the start and once after a sign-in without a code (V3)', async () => {
     const api = invitedApi();
     const { user, onFound } = draw(api);
+    const offer = (): HTMLElement[] =>
+      screen.getAllByRole('button', { name: 'Fundar una organización' });
 
+    // A newcomer cannot guess that a sign-in with an empty field would offer it.
+    expect(offer()).toHaveLength(1);
+    expect(offer()[0]).toHaveAccessibleDescription(
+      'Si tu organización todavía no usa PACHA, fúndala aquí.',
+    );
     await press(user, 'Entrar con Google');
+    // A screen reader reads the message at once, so it stands as an alert.
+    expect(screen.getByRole('alert')).toHaveTextContent(SIGN_UP_TEXTS.join.missingCode);
+    expect(offer()).toHaveLength(1);
     await press(user, 'Fundar una organización');
 
-    expect(screen.getByText(SIGN_UP_TEXTS.join.missingCode)).toBeVisible();
     expect(onFound).toHaveBeenCalledOnce();
     expect(api.calls).toEqual([]);
   });
@@ -990,14 +999,30 @@ describe('the sign-up of an invited person', WALK, () => {
     });
   });
 
-  it('opens no folder without a signed founding record on a network drive', async () => {
+  it('opens no folder without a signed founding record and offers the founding', async () => {
     const api = invitedApi().answer(`${P}get_organisation_in_folder`, done(null));
-    const { user } = draw(api);
+    const { user, onFound } = draw(api);
 
+    await press(user, SIGN_UP_TEXTS.join.networkDrive);
+    // The card offers the founding only once the folder proved to hold no organisation.
+    expect(screen.queryByRole('button', { name: 'Fundar una organización' })).toBeNull();
+    await press(user, 'Volver');
     await fillDrive(user, '/unidad/otra');
 
     expect(await screen.findByText(SIGN_UP_TEXTS.network.noOrganisation)).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Seguir' })).not.toBeInTheDocument();
+    await press(user, 'Fundar una organización');
+    expect(onFound).toHaveBeenCalledOnce();
+  });
+
+  it('offers no founding after a fault, since the folder may hold her organisation (V3)', async () => {
+    const api = invitedApi().answer(`${P}get_organisation_in_folder`, refused(500));
+    const { user } = draw(api);
+
+    await fillDrive(user);
+
+    expect(await screen.findByText(SIGN_UP_TEXTS.failure.fault)).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Fundar una organización' })).toBeNull();
   });
 });
 

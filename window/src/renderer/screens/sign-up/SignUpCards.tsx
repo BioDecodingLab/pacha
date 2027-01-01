@@ -133,16 +133,9 @@ export function JoinCard(props: JoinCardProps): ReactNode {
           {offered ? SIGN_UP_TEXTS.offered.codeHint : texts.codeHint}
         </p>
         {problem?.kind === 'missing' ? (
-          <div className="sign-up__missing" role="alert">
-            <Banner tone={BannerTone.Warning} icon={<Glyph name="info" />}>
-              {texts.missingCode}
-            </Banner>
-            {props.onFound === undefined ? null : (
-              <Button variant={ButtonVariant.Soft} onClick={props.onFound}>
-                {texts.found}
-              </Button>
-            )}
-          </div>
+          <Banner tone={BannerTone.Warning} icon={<Glyph name="info" />} role="alert">
+            {texts.missingCode}
+          </Banner>
         ) : null}
         {props.onAddCode === undefined ? null : (
           <Button
@@ -187,10 +180,29 @@ export function JoinCard(props: JoinCardProps): ReactNode {
                 {texts.networkDrive}
               </Button>
             )}
+            {props.onFound === undefined ? null : <FoundingOffer onFound={props.onFound} />}
           </>
         )}
       </form>
     </Card>
+  );
+}
+
+/**
+ * Offers the founding below the ways to join (UC-44 V3.1). The offer stands from the start,
+ * since a newcomer cannot guess that a sign-in with an empty field would bring it up (D-1114).
+ */
+function FoundingOffer({ onFound }: { readonly onFound: () => void }): ReactNode {
+  const sentenceId = useId();
+  return (
+    <div className="sign-up__founding">
+      <p id={sentenceId} className="founding__intro">
+        {SIGN_UP_TEXTS.join.foundOffer}
+      </p>
+      <Button variant={ButtonVariant.Soft} aria-describedby={sentenceId} onClick={onFound}>
+        {SIGN_UP_TEXTS.join.found}
+      </Button>
+    </div>
   );
 }
 
@@ -373,6 +385,8 @@ export interface NetworkCardProps extends CardBase {
   readonly onOpen: () => void;
   readonly onNext: () => void;
   readonly onBack: () => void;
+  /** Opens the founding, offered when the folder holds no organisation. */
+  readonly onFound?: (() => void) | undefined;
 }
 
 /**
@@ -391,6 +405,16 @@ export function NetworkCard(props: NetworkCardProps): ReactNode {
     props.tried === true && value === '' ? { kind: 'error', message } : undefined;
   return (
     <Card title={texts.title} headingRef={props.headingRef} failure={failureOf(props.failure)}>
+      {/* A folder without a founding record may be the founder's own, so the offer stands
+          beside the message that says so, as UC-44 V3.1 does for a storage with accounts
+          (D-1114). */}
+      {props.onFound !== undefined && props.failure === texts.noOrganisation ? (
+        <div className="sign-up__founding">
+          <Button variant={ButtonVariant.Soft} onClick={props.onFound}>
+            {SIGN_UP_TEXTS.join.found}
+          </Button>
+        </div>
+      ) : null}
       <p className="founding__intro">{texts.intro}</p>
       <form
         className="sign-up__form"

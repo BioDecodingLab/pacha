@@ -667,3 +667,54 @@ ul.founding__places {
   font: var(--text-cuerpo-14-regular);
   color: var(--color-neutros-tinta);
 }
+
+/* The page that «Imprimir el código» prints (UC-46 main.4): the block of the recovery code
+   alone, in black on white even in dark mode, since the founder keeps the paper with her spare
+   key. The rules reach a page only while the block is in the document. */
+.founding__print-only {
+  display: none;
+}
+
+@media print {
+  /* Everything but the block and the elements around it leaves the page, so it gives one
+     sheet. */
+  body:has(.founding__print-page)
+    *:not(.founding__print-page, .founding__print-page *, :has(.founding__print-page)) {
+    display: none !important;
+  }
+
+  /* The elements around the block keep no layout, border or fill of the screen. */
+  :has(.founding__print-page) {
+    display: block !important;
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    background: white !important;
+  }
+
+  .founding__print-page,
+  .founding__print-page * {
+    color: black !important;
+    background: white !important;
+  }
+
+  .founding__print-page > .founding__print-only {
+    display: block;
+    margin: 0;
+  }
+
+  /* The founder may have to type the code back from the paper, so it is the sheet's largest
+     line and starts where the other lines do, without the side padding of the screen's box. */
+  .founding__print-page > .founding__code-value {
+    padding-inline: 0;
+    font-size: 18px;
+  }
+
+  .founding__print-page > .founding__screen-only {
+    display: none;
+  }
+}

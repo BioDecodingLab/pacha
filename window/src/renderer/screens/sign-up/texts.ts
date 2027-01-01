@@ -45,6 +45,7 @@ export const SIGN_UP_TEXTS = {
     invalidCode: 'Este código no es válido. PACHA no guardó nada.',
     mixedAccounts:
       'Los códigos entraron con cuentas distintas. Un usuario de la computadora guarda una sola cuenta de almacenamiento.',
+    foundOffer: 'Si tu organización todavía no usa PACHA, fúndala aquí.',
     found: 'Fundar una organización',
     networkDrive: 'La carpeta de mi organización está en una unidad de red',
   },

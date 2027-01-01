@@ -30,6 +30,7 @@ import {
   missingSummary,
 } from './founding.ts';
 import { BackButton, Card, type FoundingFailure } from './CardFrame.tsx';
+import { RecoveryCode } from './RecoveryCode.tsx';
 import {
   AudienceChoice,
   ClientFields,
@@ -89,11 +90,12 @@ export function StorageCard(props: StorageCardProps): ReactNode {
   const texts = FOUNDING_TEXTS.start;
   const network = props.storage === 'NetworkDrive';
   const google = props.storage === 'GoogleDrive';
+  const intro = network ? texts.introNetworkDrive : texts.intro;
   const audiences = props.loginInUse === true ? null : (props.audiences ?? null);
   if (props.loginInUse === true) {
     return (
       <Card title={texts.title} headingRef={props.headingRef} storage={props.storage}>
-        <p className="founding__intro">{texts.intro}</p>
+        <p className="founding__intro">{intro}</p>
         <StorageChoice
           storage={props.storage}
           accountKind={props.accountKind}
@@ -123,7 +125,7 @@ export function StorageCard(props: StorageCardProps): ReactNode {
       failure={props.failure}
       storage={props.storage}
     >
-      <p className="founding__intro">{texts.intro}</p>
+      <p className="founding__intro">{intro}</p>
       <StorageChoice
         storage={props.storage}
         accountKind={props.accountKind}
@@ -1008,6 +1010,8 @@ export interface ReadyCardProps {
   readonly storage: StorageKind;
   /** The place's name as the founder picked it, such as «Fauna». */
   readonly placeName: string;
+  /** The founder's full name, which the page of the recovery code carries. */
+  readonly founderName: string;
   readonly headingRef?: Ref<HTMLHeadingElement> | undefined;
   /**
    * The act that opens each checklist step that the window can already do, by the core's key of
@@ -1031,6 +1035,7 @@ export function ReadyCard({
   summary,
   storage,
   placeName,
+  founderName,
   headingRef,
   stepActions,
   onCopyCode,
@@ -1038,7 +1043,6 @@ export function ReadyCard({
 }: ReadyCardProps): ReactNode {
   const texts = FOUNDING_TEXTS.ready;
   const joinId = useId();
-  const recoveryId = useId();
   const checklistId = useId();
   return (
     <Card
@@ -1087,15 +1091,11 @@ export function ReadyCard({
       )}
       <p className="founding__small">{texts.keys}</p>
       {summary.recovery_code === '' ? null : (
-        <div className="founding__code-text">
-          <p id={recoveryId} className="founding__subheading">
-            {texts.recoveryCode}
-          </p>
-          <code className="founding__code-value" aria-labelledby={recoveryId}>
-            {summary.recovery_code}
-          </code>
-          <p className="founding__hint">{texts.recoveryCodeNote}</p>
-        </div>
+        <RecoveryCode
+          code={summary.recovery_code}
+          organisationName={summary.organisation_name}
+          founderName={founderName}
+        />
       )}
       <div className="founding__checklist">
         <h2 id={checklistId} className="founding__subheading">

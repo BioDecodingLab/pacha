@@ -103,7 +103,7 @@ const EMPTY_NETWORK = { folder: '', user: '', password: '' };
 export interface SignUpProps {
   /** Leaves for the start screen once her sign-up ends. */
   readonly onDone: () => void;
-  /** Opens the founding, for a person without a code or a folder (V3, E4). */
+  /** Opens the founding, for a person without a code, a shared folder or a founding record (V3). */
   readonly onFoundInstead: () => void;
   /** Tells the window that the core now knows her. */
   readonly onRegistered?: (() => void) | undefined;
@@ -594,6 +594,7 @@ function SignUpFlow({ onDone, onFoundInstead, onRegistered, onDecline }: SignUpP
               }
             }}
             onBack={toJoin}
+            onFound={onFoundInstead}
           />
         );
       case 'details': {

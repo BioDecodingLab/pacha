@@ -29,6 +29,7 @@ const CASE_CARDS = [
   'ready-awaiting',
   'network',
   'network-found',
+  'network-no-organisation',
   'no-organisation',
   'unsigned',
   'unsigned-no-sharer',
@@ -142,6 +143,18 @@ test('the keyboard alone signs up, with no violation on any card', async ({
   await expect(page.getByRole('heading', { name: 'Tu registro está listo' })).toBeFocused();
   await expectNoViolation(page);
   await tabTo(page, 'Ir al inicio');
+});
+
+test('the keyboard alone reaches the founding from the first card and from a network drive', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  for (const card of ['start', 'network-no-organisation']) {
+    await openStory(page, origin, storyIds, `${STORY}--${card}`);
+    await tabTo(page, 'Fundar una organización');
+  }
 });
 
 test.describe('visual baselines', () => {

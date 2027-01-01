@@ -7,7 +7,7 @@
 
 .sign-up__form,
 .sign-up__declined,
-.sign-up__missing {
+.sign-up__founding {
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -18,7 +18,7 @@
 }
 
 .sign-up__form > .button--text,
-.sign-up__missing > .button {
+.sign-up__founding > .button {
   align-self: flex-start;
 }
 
