@@ -15,10 +15,13 @@ import { screenId } from '../../shell/navigation.ts';
 import { RouteTable } from '../../shell/routes.tsx';
 import { storyRows } from '../../shell/story-rows.ts';
 import {
+  conflict,
   DELETED,
   done,
   EXPERT_SURVEY,
+  keepingContributors,
   MEMBER,
+  neverSaving,
   READER_SURVEY,
   REMOVAL_CHANGE,
   SURVEY,
@@ -108,6 +111,73 @@ export const NoMember: Story = { args: { member: undefined } };
 
 /** One survey, as a coordinator sees it (UC-35 Retrieve). */
 export const Survey: Story = { args: { openSurvey: SURVEY.survey } };
+
+// Presses «Quitar» on a typed name of the survey's card, as the states of a save start.
+async function removeTypedName(canvasElement: HTMLElement): Promise<void> {
+  const name = 'Quitar a Fermín Olaizola';
+  await userEvent.click(await within(canvasElement).findByRole('button', { name }));
+}
+
+/** The members that the card of a survey offers while she types (UC-35 main-update.1). */
+export const SurveySuggestions: Story = {
+  args: { openSurvey: SURVEY.survey },
+  play: async ({ canvasElement }) => {
+    const card = within(canvasElement);
+    const name = await card.findByRole('combobox', { name: 'Persona o institución' });
+    await userEvent.type(name, 'nor');
+    const page = within(canvasElement.ownerDocument.body);
+    const option = await page.findByRole('option', { name: 'Norberto Quiroga' });
+    await expect(option).toBeVisible();
+  },
+};
+
+/** A change of the contributors under way: the card takes no second act. */
+export const SurveySaving: Story = {
+  args: { api: neverSaving(surveysApi()), openSurvey: SURVEY.survey },
+  play: async ({ canvasElement }) => {
+    await removeTypedName(canvasElement);
+    const status = await within(canvasElement).findByText('Guardando los colaboradores…');
+    await expect(status).toBeVisible();
+  },
+};
+
+/** Someone else changed the survey meanwhile, and the card shows it as it is now (UC-35 E5). */
+export const SurveyMeanwhile: Story = {
+  args: {
+    api: surveysApi().answer('/field_register/update_survey', conflict('SurveyEditedMeanwhile')),
+    openSurvey: SURVEY.survey,
+  },
+  play: async ({ canvasElement }) => {
+    await removeTypedName(canvasElement);
+    const banner = await within(canvasElement).findByText(/Otra persona cambió esta campaña/);
+    await expect(banner).toBeVisible();
+  },
+};
+
+/** A change of the contributors that failed, with its reason. */
+export const SurveySaveFailed: Story = {
+  args: {
+    api: surveysApi().answer('/field_register/update_survey', { outcome: 'core-unavailable' }),
+    openSurvey: SURVEY.survey,
+  },
+  play: async ({ canvasElement }) => {
+    await removeTypedName(canvasElement);
+    await expect(await within(canvasElement).findByRole('alert')).toBeVisible();
+  },
+};
+
+/** A survey whose contributors the fake core keeps, for the journey that changes them. */
+export const SurveyKeeping: Story = {
+  args: { api: keepingContributors(surveysApi()), openSurvey: SURVEY.survey },
+};
+
+/** A survey that groups no deployment yet. */
+export const SurveyWithoutDeployments: Story = {
+  args: {
+    api: surveysApi({ ...SURVEY, area: null, deployments: [], trap_nights: 0 }),
+    openSurvey: SURVEY.survey,
+  },
+};
 
 /** One survey, as an expert sees it: she changes only its design (D-606). */
 export const Expert: Story = {

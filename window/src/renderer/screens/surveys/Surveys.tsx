@@ -10,7 +10,7 @@
 import { type ReactNode, useState } from 'react';
 
 import { useLocalApi } from '../../api/LocalApiContext.tsx';
-import { type PersonId, useCurrentPerson } from '../../api/current-person.tsx';
+import type { PersonId } from '../../api/current-person.tsx';
 import { CallOutcome } from '../../api/local-api.ts';
 import { Badge, BadgeTone } from '../../components/Badge.tsx';
 import { Banner, BannerTone } from '../../components/Banner.tsx';
@@ -23,6 +23,7 @@ import { PageHeader } from '../../components/PageHeader.tsx';
 import { Switch } from '../../components/Switch.tsx';
 import type { components } from '../../../shared/api/schema.ts';
 import { failureText, type Loaded, useLoaded } from './loading.ts';
+import { SurveyContributors } from './SurveyContributors.tsx';
 import {
   type DeletedSurveyItem,
   type DialogOutcome,
@@ -31,7 +32,7 @@ import {
   SurveyDialogs,
   type SurveyDialogState,
 } from './SurveyDialogs.tsx';
-import { isoDay, SurveyAccess, SurveyStatus, surveyStatus } from './survey-view.ts';
+import { SurveyAccess, SurveyStatus, surveyStatus } from './survey-view.ts';
 import {
   DEPLOYMENT_STATE_LABELS,
   DESIGN_LABELS,
@@ -67,20 +68,6 @@ export interface SurveysProps {
 }
 
 /**
- * The screen of the route table, for the person who uses PACHA.
- *
- * No operation yet gives the person's own roles, so the screen offers a coordinator's acts and
- * the core's one enforcement point refuses any act outside her role, which the screen words
- * (D-190). The screen reads the person's identifier from the window, once she has entered.
- *
- * @returns The screen.
- */
-export function SurveysScreen(): ReactNode {
-  const member = useCurrentPerson();
-  return <Surveys member={member} access={SurveyAccess.Coordinator} today={isoDay(new Date())} />;
-}
-
-/**
  * Draws the surveys screen: the list, or one survey, and the dialog on show.
  *
  * @param props - The person, her access, today, and the state at the start.
@@ -109,10 +96,18 @@ function SurveysContent({
   const [dialog, setDialog] = useState(firstDialog);
   // A save raises the revision, so the list and the survey read the core again.
   const [revision, setRevision] = useState(0);
+  // The acts of the dialogs that succeeded, which the card «Colaboradores» follows.
+  const [dialogSaves, setDialogSaves] = useState(0);
+  // A save that ends after other changes still asks for one more read.
+  const readAgain = (): void => {
+    setRevision((current) => current + 1);
+  };
 
   const handleDone = (outcome: DialogOutcome): void => {
     setDialog(undefined);
-    setRevision(revision + 1);
+    // A save of the card may have ended since she pressed the dialog's button.
+    readAgain();
+    setDialogSaves((current) => current + 1);
     if (outcome.open !== undefined) {
       setOpen(outcome.open ?? undefined);
     }
@@ -160,10 +155,19 @@ function SurveysContent({
         access={access}
         survey={open}
         revision={revision}
+        dialogSaves={dialogSaves}
         onBack={() => {
           setOpen(undefined);
         }}
         onDialog={setDialog}
+        onSaved={(text) => {
+          notices.show({ text, icon: <Glyph name="check-circle" /> });
+          readAgain();
+        }}
+        onSurveyChanged={readAgain}
+        onUnseenFailure={(text) => {
+          notices.show({ text, icon: <Glyph name="warning-circle" /> });
+        }}
       />
     );
   }
@@ -181,9 +185,7 @@ function SurveysContent({
             setDialog(undefined);
           }}
           onDone={handleDone}
-          onSurveyChanged={() => {
-            setRevision((current) => current + 1);
-          }}
+          onSurveyChanged={readAgain}
         />
       )}
     </div>
@@ -421,8 +423,12 @@ interface SurveyPageProps {
   readonly access: SurveyAccess;
   readonly survey: string;
   readonly revision: number;
+  readonly dialogSaves: number;
   readonly onBack: () => void;
   readonly onDialog: (dialog: SurveyDialogState) => void;
+  readonly onSaved: (notice: string) => void;
+  readonly onSurveyChanged: () => void;
+  readonly onUnseenFailure: (notice: string) => void;
 }
 
 /**
@@ -442,14 +448,20 @@ function SurveyPage({
   revision,
   onBack,
   onDialog,
+  dialogSaves,
+  onSaved,
+  onSurveyChanged,
+  onUnseenFailure,
 }: SurveyPageProps): ReactNode {
   const api = useLocalApi();
   const [retries, setRetries] = useState(0);
-  const detail: Loaded<SurveyDetail> = useLoaded(
+  // The survey keeps the revision at which it was read, so the card of the contributors knows
+  // whether the list on show may miss the latest act.
+  const detail: Loaded<{ readonly survey: SurveyDetail; readonly readAt: number }> = useLoaded(
     async () => {
       const result = await api.call('/field_register/get_survey', { member, survey });
       return result.outcome === CallOutcome.Done
-        ? { kind: 'ready', value: result.answer }
+        ? { kind: 'ready', value: { survey: result.answer, readAt: revision } }
         : { kind: 'failed', message: failureText(result) };
     },
     `${String(revision)}/${String(retries)}`,
@@ -479,8 +491,14 @@ function SurveyPage({
       </>
     );
   }
-  const value = detail.value;
+  const { survey: value, readAt } = detail.value;
   const coordinator = access === SurveyAccess.Coordinator;
+  // The core names the member behind each account to a coordinator alone, and leaves out typed
+  // names from the others (D-928). A save of such a list would turn an account into a typed name
+  // and drop the rest, so the card draws no editor over it, whatever access the window read.
+  const withheld = value.contributors.some(
+    (contributor) => contributor.is_account && contributor.member === null,
+  );
   let actions: ReactNode = null;
   if (coordinator) {
     actions = (
@@ -539,7 +557,24 @@ function SurveyPage({
           </div>
           {actions === null ? null : <div className="surveys__actions">{actions}</div>}
         </div>
-        <SurveyFacts survey={value} />
+        <SurveyFacts
+          survey={value}
+          contributors={
+            coordinator && !withheld ? (
+              <SurveyContributors
+                member={member}
+                survey={value}
+                stale={readAt !== revision}
+                dialogSaves={dialogSaves}
+                onSaved={onSaved}
+                onSurveyChanged={onSurveyChanged}
+                onUnseenFailure={onUnseenFailure}
+              />
+            ) : (
+              <ContributorList survey={value} />
+            )
+          }
+        />
       </section>
       {value.deployments === null ? null : (
         <DeploymentsTable survey={value} coordinator={coordinator} onDialog={onDialog} />
@@ -568,10 +603,16 @@ function SurveyPage({
 /**
  * Draws a survey's facts as a list of names and values.
  *
- * @param props - The survey.
+ * @param props - The survey, and its contributors as the person's role lets her see them.
  * @returns The list.
  */
-function SurveyFacts({ survey }: { readonly survey: SurveyDetail }): ReactNode {
+function SurveyFacts({
+  survey,
+  contributors,
+}: {
+  readonly survey: SurveyDetail;
+  readonly contributors: ReactNode;
+}): ReactNode {
   const { area } = survey;
   let areaText: string | undefined;
   if (area !== null) {
@@ -599,43 +640,56 @@ function SurveyFacts({ survey }: { readonly survey: SurveyDetail }): ReactNode {
         </>
       )}
       <dt>{TEXTS.fieldContributors}</dt>
-      <dd>
-        {survey.contributors.length === 0 ? (
-          TEXTS.noContributors
-        ) : (
-          <ul className="surveys__chips">
-            {survey.contributors.map((contributor) => (
-              <li key={`${contributor.name}/${contributor.role}`} className="surveys__chip">
-                {contributor.is_account ? (
-                  <span className="surveys__chip-icon" aria-hidden="true">
-                    <Glyph name="user" />
-                  </span>
-                ) : null}
-                <span>
-                  {contributor.name} · {contributor.role}
-                  {contributor.is_account ? (
-                    <span className="surveys__hidden"> ({TEXTS.accountMark})</span>
-                  ) : null}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-        {survey.contributors.some((contributor) => contributor.is_account) ? (
-          <p className="surveys__legend">
-            <span className="surveys__chip-icon" aria-hidden="true">
-              <Glyph name="user" />
-            </span>
-            {TEXTS.accountLegend}
-          </p>
-        ) : null}
-      </dd>
+      <dd>{contributors}</dd>
       <dt>{TEXTS.fieldEffort}</dt>
       <dd>
         <strong>{TEXTS.trapNights(survey.trap_nights)}</strong>
         {TEXTS.effortRest(survey.deployments?.length)}
       </dd>
     </dl>
+  );
+}
+
+/**
+ * Draws a survey's contributors for a person who does not change them: a chip for each, with
+ * the mark of an account and its legend (D-606, D-928).
+ *
+ * @param props - The survey.
+ * @returns The chips, or that the survey credits nobody.
+ */
+function ContributorList({ survey }: { readonly survey: SurveyDetail }): ReactNode {
+  return (
+    <>
+      {survey.contributors.length === 0 ? (
+        TEXTS.noContributors
+      ) : (
+        <ul className="surveys__chips">
+          {survey.contributors.map((contributor) => (
+            <li key={`${contributor.name}/${contributor.role}`} className="surveys__chip">
+              {contributor.is_account ? (
+                <span className="surveys__chip-icon" aria-hidden="true">
+                  <Glyph name="user" />
+                </span>
+              ) : null}
+              <span>
+                {contributor.name} · {contributor.role}
+                {contributor.is_account ? (
+                  <span className="surveys__hidden"> ({TEXTS.accountMark})</span>
+                ) : null}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {survey.contributors.some((contributor) => contributor.is_account) ? (
+        <p className="surveys__legend">
+          <span className="surveys__chip-icon" aria-hidden="true">
+            <Glyph name="user" />
+          </span>
+          {TEXTS.accountLegend}
+        </p>
+      ) : null}
+    </>
   );
 }
 

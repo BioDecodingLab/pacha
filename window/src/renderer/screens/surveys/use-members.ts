@@ -1,5 +1,5 @@
 /**
- * The members of the organisation, whom the form of a new survey offers as contributors.
+ * The members of the organisation, whom the editor of a survey's contributors offers.
  *
  * The read stays apart from the field that draws the suggestions, so reading, retrying and
  * drawing change apart (C15 of D-1066).
@@ -29,7 +29,7 @@ export interface Members {
  * The listing asks for no role and no status, because a contributor only has to be a member of
  * the organisation (UC-35 main-create, step 1).
  *
- * @param coordinator - The coordinator who creates the survey.
+ * @param coordinator - The coordinator who changes the contributors.
  * @returns The state of the read and its retry.
  */
 export function useMembers(coordinator: PersonId): Members {

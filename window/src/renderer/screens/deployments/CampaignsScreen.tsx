@@ -19,7 +19,7 @@ import { useScreenBar } from '../../shell/screen-bar.tsx';
 import { FieldRegister } from '../field-register/FieldRegister.tsx';
 import { TEXTS as REGISTER_TEXTS } from '../field-register/texts.ts';
 import { Surveys } from '../surveys/Surveys.tsx';
-import { isoDay, SurveyAccess } from '../surveys/survey-view.ts';
+import { isoDay, SurveyAccess, surveyAccessOf } from '../surveys/survey-view.ts';
 import { TEXTS as SURVEY_TEXTS } from '../surveys/texts.ts';
 import { Deployments, type DeploymentsProps } from './Deployments.tsx';
 import { accessOf, DeploymentAccess } from './deployment-view.ts';
@@ -45,6 +45,11 @@ export interface CampaignsProps {
   readonly member: PersonId | undefined;
   /** What her roles allow among the deployments. */
   readonly access: DeploymentAccess | undefined;
+  /**
+   * What her roles allow among the surveys (D-606). When absent, a coordinator of the
+   * deployments changes the surveys too, and everybody else consults them.
+   */
+  readonly surveyAccess?: SurveyAccess | undefined;
   /** Today's day, such as «2026-10-19», which places each survey's period. */
   readonly today: string;
   /** The tab on show at the start; the surveys when absent. */
@@ -65,6 +70,7 @@ export function CampaignsScreen(): ReactNode {
     <Campaigns
       member={member}
       access={person === undefined ? undefined : accessOf(person.roles)}
+      surveyAccess={person === undefined ? undefined : surveyAccessOf(person.roles)}
       today={isoDay(new Date())}
     />
   );
@@ -79,6 +85,9 @@ export function CampaignsScreen(): ReactNode {
 export function Campaigns({
   member,
   access,
+  surveyAccess = access === DeploymentAccess.Coordinator
+    ? SurveyAccess.Coordinator
+    : SurveyAccess.Reader,
   today,
   tab: firstTab = CampaignTab.Surveys,
   deployments,
@@ -132,9 +141,7 @@ export function Campaigns({
           ) : null}
         </Tabs.List>
         <Tabs.Content value={CampaignTab.Surveys}>
-          {/* The surveys keep the access that their own route gave them before the tabs existed;
-              deriving it from the roles belongs to the surveys' task (UC-35, D-606, D-791). */}
-          <Surveys member={member} access={SurveyAccess.Coordinator} today={today} embedded />
+          <Surveys member={member} access={surveyAccess} today={today} embedded />
         </Tabs.Content>
         <Tabs.Content value={CampaignTab.Deployments}>
           <Deployments

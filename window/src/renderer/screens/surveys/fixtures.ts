@@ -8,7 +8,12 @@
 
 import { personId } from '../../api/current-person.tsx';
 import { FakeLocalApi } from '../../api/fake-local-api.ts';
-import { CallOutcome, type OperationPath, type OperationResult } from '../../api/local-api.ts';
+import {
+  CallOutcome,
+  type OperationInput,
+  type OperationPath,
+  type OperationResult,
+} from '../../api/local-api.ts';
 import type { components } from '../../../shared/api/schema.ts';
 
 type Schemas = components['schemas'];
@@ -255,4 +260,57 @@ export function surveysApi(survey: Schemas['SurveyDetail'] = SURVEY): FakeLocalA
       }),
     )
     .answer('/field_register/undo_survey_restore', done(undefined));
+}
+
+// The contributor that get_survey gives for one entry that a change sent.
+function contributorOf(entry: Schemas['ContributorEntry']): Schemas['ContributorView'] {
+  const { role, member, typed_name: typedName, typed_kind: typedKind } = entry;
+  const person = PEOPLE.find((each) => each.person === member);
+  return {
+    name: person?.full_name ?? typedName ?? '',
+    kind: typedKind ?? 'person',
+    is_account: member !== null,
+    role,
+    member,
+  };
+}
+
+/**
+ * Makes a fake core keep the contributors that update_survey sends, so that get_survey then
+ * gives them, as the core does (UC-35 main-update.1).
+ *
+ * @param api - The fake of {@link surveysApi}.
+ * @returns The same fake.
+ */
+export function keepingContributors(api: FakeLocalApi): FakeLocalApi {
+  const call = api.call.bind(api);
+  api.call = <P extends OperationPath>(
+    path: P,
+    input: OperationInput<P>,
+  ): Promise<OperationResult<P>> => {
+    const result = call(path, input);
+    if (path === '/field_register/update_survey') {
+      const { changes } = input as OperationInput<'/field_register/update_survey'>;
+      const contributors = changes.contributors?.map(contributorOf) ?? [];
+      api.answer('/field_register/get_survey', done({ ...SURVEY, contributors }));
+    }
+    return result;
+  };
+  return api;
+}
+
+/**
+ * Makes a fake core never answer update_survey, so that a save stays under way.
+ *
+ * @param api - The fake of {@link surveysApi}.
+ * @returns The same fake.
+ */
+export function neverSaving(api: FakeLocalApi): FakeLocalApi {
+  const call = api.call.bind(api);
+  api.call = <P extends OperationPath>(
+    path: P,
+    input: OperationInput<P>,
+  ): Promise<OperationResult<P>> =>
+    path === '/field_register/update_survey' ? new Promise(() => undefined) : call(path, input);
+  return api;
 }
