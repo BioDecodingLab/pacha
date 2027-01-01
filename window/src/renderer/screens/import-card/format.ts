@@ -35,11 +35,11 @@ export function durationSeconds(text: string): number | undefined {
 /**
  * Writes seconds as the ISO 8601 duration that the core reads.
  *
- * @param seconds - A number of seconds, more than 0.
- * @returns The duration, such as `PT30S`.
+ * @param seconds - A number of seconds, which the core refuses when it is 0 or less.
+ * @returns The duration, such as `PT30S`, with the sign before the whole duration.
  */
 export function isoDuration(seconds: number): string {
-  return `PT${String(seconds)}S`;
+  return `${seconds < 0 ? '-' : ''}PT${String(Math.abs(seconds))}S`;
 }
 
 /**

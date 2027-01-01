@@ -24,7 +24,14 @@ from pacha.shared_kernel.enumerations import TaskState
 from pacha.shared_kernel.errors import InvalidInputError, UnknownIdentifierError
 from pacha.shared_kernel.identifiers import BackupPlaceId, CardId, MediaId, PersonId
 from tests.support.card_queries import plain_request
-from tests.support.media_world import DEPLOYMENT, RETRIEVAL, MediaWorld, plain_confirmation
+from tests.support.media_world import (
+    DEPLOYMENT,
+    RETRIEVAL,
+    RETRIEVED_AT,
+    MediaWorld,
+    jpeg,
+    plain_confirmation,
+)
 
 CARD_LABEL: Final = "CAM21_R1"
 """The name of the cracked card's folder, which no refusal may repeat."""
@@ -163,6 +170,18 @@ def test_an_import_whose_card_folder_cannot_be_read_is_refused_at_its_confirmati
         (task,) = world.tasks()
         assert task.state is TaskState.FAILED
         assert CARD_LABEL not in world.failure_of(task)
+
+
+def test_a_card_that_no_visit_took_out_is_refused_as_unknown(tmp_path: Path) -> None:
+    # Arrange: the register holds no visit yet (UC-14 V11), and the local API answers this
+    # error with 404, which the import screen reads as «add the visits first».
+    with MediaWorld.open(tmp_path) as world:
+        world.reads.registered = False
+        world.source.add_card(CARD_LABEL, {"DCIM/0001.JPG": jpeg(RETRIEVED_AT)})
+
+        # Act and assert
+        with pytest.raises(UnknownIdentifierError, match="no visit took"):
+            world.service.get_card_import_preview(world.coordinator, plain_request(CARD_LABEL))
 
 
 def test_an_archive_that_cannot_be_read_proposes_no_folder(tmp_path: Path) -> None:

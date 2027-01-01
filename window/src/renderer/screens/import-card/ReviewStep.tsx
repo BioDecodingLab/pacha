@@ -12,9 +12,10 @@ import type { components } from '../../../shared/api/schema.ts';
 import { Banner, BannerTone } from '../../components/Banner.tsx';
 import { Button, ButtonSize, ButtonVariant } from '../../components/Button.tsx';
 import { Glyph } from '../../components/icons.tsx';
+import { SelectField, type SelectOption } from '../../components/SelectField.tsx';
 import { type FieldCheck, TextField } from '../../components/TextField.tsx';
 import { countLabel, durationSeconds, momentLabel } from './format.ts';
-import { type ImportChoices, realTimeOf, typedSeconds } from './import-flow.ts';
+import { type ImportChoices, realTimeOf, typedNumber } from './import-flow.ts';
 import { IntervalChart } from './IntervalChart.tsx';
 import { chartPoints, sequencesAt, widestFlatStretch } from './interval-chart.ts';
 import { CLOCK, INTERVAL, OUTSIDE, READ, VISIT } from './texts.ts';
@@ -141,7 +142,8 @@ export function VisitCard({
   onChooseVisit,
   busy,
 }: VisitCardProps): ReactNode {
-  const retrieval = chosen.deployment_state === 'Ingested' || chosen.action === 'retrieval';
+  // Only the card of a retrieval makes the deployment Ingested (D-679).
+  const retrieval = chosen.action === 'retrieval';
   const found = visits[0] ?? preview.visit;
   return (
     <section className="import-card" aria-labelledby="import-visit-title">
@@ -153,7 +155,9 @@ export function VisitCard({
         icon={<Glyph name={retrieval ? 'flag' : 'arrows-clockwise'} />}
       >
         <strong>{VISIT.found(chosen.moment, chosen.action)}</strong>{' '}
-        {retrieval ? VISIT.ingested(chosen.station) : VISIT.active(chosen.station)}
+        {retrieval
+          ? VISIT.ingested(chosen.station)
+          : VISIT.stays(chosen.station, chosen.deployment_state)}
       </Banner>
       {visits.length < 2 ? null : (
         <fieldset className="import-visits">
@@ -198,15 +202,33 @@ export interface OutsideCardProps {
   readonly here: boolean;
   /** Places them in this deployment or takes the answer back. */
   readonly onHere: (here: boolean) => void;
+  /** The other deployment where she placed them, if she did. */
+  readonly elsewhere: string | undefined;
+  /** The deployments where the files may go, or undefined until they are read. */
+  readonly others: readonly SelectOption<string>[] | undefined;
+  /** Reads the deployments when she asks for another one. */
+  readonly onOther: () => void;
+  /** Places the files in another deployment (UC-14 E2.2). */
+  readonly onElsewhere: (deployment: string) => void;
 }
 
 /**
- * Asks where the files outside the deployment's period belong (UC-14 E2, D-685).
+ * Lists the files outside the deployment's period and asks where they belong (UC-14 E2, D-685).
  *
  * @param props - The files and her answer.
  * @returns The card.
  */
-export function OutsideCard({ files, count, here, onHere }: OutsideCardProps): ReactNode {
+export function OutsideCard({
+  files,
+  count,
+  here,
+  onHere,
+  elsewhere,
+  others,
+  onOther,
+  onElsewhere,
+}: OutsideCardProps): ReactNode {
+  const [asking, setAsking] = useState(elsewhere !== undefined);
   const times = files.flatMap(({ time }) => (time === null ? [] : [time])).toSorted();
   const [first, last] = [times[0], times.at(-1)];
   return (
@@ -229,15 +251,46 @@ export function OutsideCard({ files, count, here, onHere }: OutsideCardProps): R
           icon={here ? <Glyph name="check" /> : undefined}
           aria-pressed={here}
           onClick={() => {
+            setAsking(false);
             onHere(!here);
           }}
         >
           {OUTSIDE.here}
         </Button>
+        <Button
+          variant={ButtonVariant.Soft}
+          size={ButtonSize.Medium}
+          icon={elsewhere === undefined ? undefined : <Glyph name="check" />}
+          aria-pressed={asking}
+          onClick={() => {
+            // The two answers exclude each other, so the first one is taken back (UC-14 E2.2).
+            if (here) {
+              onHere(false);
+            }
+            setAsking(true);
+            onOther();
+          }}
+        >
+          {OUTSIDE.other}
+        </Button>
       </div>
-      {here ? (
+      {asking && others !== undefined && others.length > 0 ? (
+        <SelectField
+          label={OUTSIDE.otherField}
+          placeholder={OUTSIDE.otherPlaceholder}
+          options={others}
+          value={elsewhere}
+          onValueChange={onElsewhere}
+        />
+      ) : null}
+      {asking && others?.length === 0 ? (
         <p className="import-card__note" role="status">
-          {OUTSIDE.hereChosen}
+          {OUTSIDE.noOther}
+        </p>
+      ) : null}
+      {here || elsewhere !== undefined ? (
+        <p className="import-card__note" role="status">
+          {here ? OUTSIDE.hereChosen : OUTSIDE.otherChosen}
         </p>
       ) : null}
       <p className="import-card__note">{OUTSIDE.note}</p>
@@ -405,6 +458,8 @@ export interface IntervalCardProps {
   readonly onInterval: (seconds: number) => void;
   /** Whether a reading is under way. */
   readonly busy: boolean;
+  /** Gives what the core says is wrong with a number of seconds of zero or less (UC-14 E9.1). */
+  readonly onCheck: (seconds: number) => Promise<string | undefined>;
   /**
    * What the field shows, which the screen holds because its button waits for this value
    * (UC-14 E9).
@@ -428,12 +483,15 @@ export function IntervalCard({
   preview,
   choices,
   onInterval,
+  onCheck,
   busy,
   text,
   onText,
   check,
   messageId,
 }: IntervalCardProps): ReactNode {
+  // The core's answer on a text she committed, which holds only while the field keeps that text.
+  const [refused, setRefused] = useState<{ readonly text: string; readonly message: string }>();
   if (choices.timeLapse) {
     return (
       <section className="import-card" aria-labelledby="import-interval-title">
@@ -448,15 +506,27 @@ export function IntervalCard({
   const stretch = widestFlatStretch(points);
   const suggested =
     preview.suggested_interval === null ? undefined : durationSeconds(preview.suggested_interval);
-  const typed = typedSeconds(text);
   // A reading disables the field, whose blur then fires while the choices still hold the old
   // interval. Without this guard, Enter and that blur would read the card twice for one interval
   // (UC-14 main.2).
   const commit = (): void => {
-    if (!busy && typed !== undefined && typed !== choices.intervalSeconds) {
-      onInterval(typed);
+    const number = typedNumber(text);
+    if (busy || number === undefined) {
+      return;
+    }
+    // The core words what is wrong with zero and a negative number (UC-14 E9.1).
+    if (number <= 0) {
+      void onCheck(number).then((message) => {
+        setRefused(message === undefined ? undefined : { text, message });
+      });
+    } else if (number !== choices.intervalSeconds) {
+      onInterval(number);
     }
   };
+  // The core words a refused value it was asked about, and the screen words every other hold
+  // (UC-14 E9.1).
+  const shown: FieldCheck | undefined =
+    refused?.text === text ? { kind: 'error', message: refused.message } : check;
   return (
     <section className="import-card" aria-labelledby="import-interval-title">
       <h2 id="import-interval-title" className="import-card__title">
@@ -482,7 +552,7 @@ export function IntervalCard({
               inputMode="decimal"
               value={text}
               disabled={busy}
-              check={check}
+              check={shown}
               messageId={messageId}
               onChange={(event) => {
                 onText(event.currentTarget.value);
@@ -490,6 +560,7 @@ export function IntervalCard({
               onBlur={commit}
             />
           </form>
+          {shown?.kind === 'error' ? <p className="import-card__note">{INTERVAL.another}</p> : null}
           <p className="import-interval__count" role="status">
             <strong>{countLabel(preview.sequence_count)}</strong>{' '}
             {INTERVAL.countTail(choices.intervalSeconds)}

@@ -44,6 +44,15 @@ import {
   UNMATCHED_FOLDER,
   WITHOUT_TIME_FILES,
 } from './fixtures.ts';
+import {
+  alreadyImportedApi,
+  FIRST_PHOTO,
+  missingVisitsApi,
+  NO_ROOM,
+  refusedStorageApi,
+  STATION_DEPLOYMENTS,
+  unreadableCardApi,
+} from './before-copy-fixtures.ts';
 
 const routes = new RouteTable(storyRows(screenId('tarjetas')));
 
@@ -210,7 +219,12 @@ export const TimeLapse: Story = {
 
 /** Step 2 with files outside the deployment's period, whose times are confirmed (UC-14 E2). */
 export const OutsideThePeriod: Story = {
-  args: { api: mainFlowApi(previewOf({ files_outside_period: 2 })) },
+  args: {
+    api: mainFlowApi(previewOf({ files_outside_period: 2 })).answer(
+      '/field_register/list_deployments',
+      done(STATION_DEPLOYMENTS),
+    ),
+  },
   play: async ({ canvasElement }) => {
     await readTheCard(canvasElement);
   },
@@ -501,10 +515,15 @@ async function typeInterval(canvasElement: HTMLElement, seconds: string): Promis
 
 /** An interval that PACHA refuses, which holds the import back (UC-14 E9). */
 export const IntervalRefused: Story = {
-  args: { api: mainFlowApi() },
+  args: {
+    api: mainFlowApi().answer(
+      '/media/get_grouping_interval_check',
+      done({ valid: false, minimum_exclusive: 'PT0S' }),
+    ),
+  },
   play: async ({ canvasElement }) => {
-    await typeInterval(canvasElement, '0');
-    await within(canvasElement).findByText('El intervalo debe ser de más de 0 segundos.');
+    await typeInterval(canvasElement, '0{Enter}');
+    await within(canvasElement).findByText('El intervalo debe ser mayor que 0 segundos.');
   },
 };
 
@@ -520,7 +539,9 @@ export const IntervalUnread: Story = {
 /** A card given again whose files PACHA already holds, so nothing is left to copy (UC-14 V2). */
 export const NothingToCopy: Story = {
   args: {
+    // A count that fails lets the card reach step 2, where the files to copy again settle it.
     api: mainFlowApi(previewOf({ files_already_imported: 2412 }))
+      .answer('/media/count_files_already_imported', { outcome: CallOutcome.CoreUnavailable })
       .answer(
         '/media/list_files_in_other_deployment',
         done(IN_OTHER_DEPLOYMENT.map((row) => ({ ...row, deployment: RETRIEVAL.deployment }))),
@@ -535,6 +556,79 @@ export const NothingToCopy: Story = {
 
 /** The screen before anybody signs in, when PACHA cannot tell who imports. */
 export const NoPerson: Story = { args: { signedIn: false } };
+
+// Gives the folder and asks PACHA to read the card, for a state that stops before step 2.
+async function giveTheCard(canvasElement: HTMLElement, heading: string | RegExp): Promise<void> {
+  const canvas = within(canvasElement);
+  await userEvent.type(canvas.getByRole('textbox', { name: 'Carpeta de la tarjeta' }), FOLDER);
+  await userEvent.click(canvas.getByRole('button', { name: 'Leer la tarjeta' }));
+  await canvas.findByRole('heading', { name: heading });
+}
+
+/** Every file of the card is already recorded, so she cancels (UC-14 V2). */
+export const AlreadyImported: Story = {
+  args: { api: alreadyImportedApi() },
+  play: async ({ canvasElement }) => {
+    await giveTheCard(canvasElement, 'La tarjeta ya estaba importada');
+  },
+};
+
+/** The result of a card that a revision took out, which keeps the deployment Active (V7). */
+export const RevisionImported: Story = {
+  args: {
+    api: mainFlowApi(previewOf({ visit: FOUND_REVISION }))
+      .answer(
+        '/media/get_card_import_result',
+        done(resultOf({ visit: FOUND_REVISION, deployment_state: 'Active' })),
+      )
+      .answer(
+        '/field_register/get_card_visit',
+        done({ ...FOUND_REVISION, deployment_state: 'Active' }),
+      ),
+  },
+  play: async ({ canvasElement }) => {
+    await readTheCard(canvasElement);
+    const canvas = within(canvasElement);
+    await userEvent.click(canvas.getByRole('button', { name: 'Importar y verificar' }));
+    await canvas.findByRole('heading', { name: 'Tarjeta de una revisión' });
+  },
+};
+
+/** The deployment that PACHA proposes from the register for a card with no visit (V11). */
+export const VisitsProposed: Story = {
+  args: { api: missingVisitsApi() },
+  play: async ({ canvasElement }) => {
+    await giveTheCard(canvasElement, 'Despliegue propuesto desde Epicollect');
+    const canvas = within(canvasElement);
+    await userEvent.type(canvas.getByLabelText('Fecha y hora de la primera foto'), FIRST_PHOTO);
+    await userEvent.click(canvas.getByRole('button', { name: 'Proponer el despliegue' }));
+    await canvas.findByRole('button', { name: 'Quitar Revisión · 28 mar 2025 · CAM 7' });
+  },
+};
+
+/** The card would leave less than 2 GB free (UC-14 E8). */
+export const NoRoomForTheCard: Story = {
+  args: { api: mainFlowApi().answer('/media/get_free_space_check', done(NO_ROOM)) },
+  play: async ({ canvasElement }) => {
+    await giveTheCard(canvasElement, 'Espacio en esta computadora');
+  },
+};
+
+/** The storage that holds the folder refuses it (UC-14 E14). */
+export const StorageRefused: Story = {
+  args: { api: refusedStorageApi() },
+  play: async ({ canvasElement }) => {
+    await giveTheCard(canvasElement, 'El almacenamiento rechaza el acceso');
+  },
+};
+
+/** No reader can read the card (UC-14 E18). */
+export const CardUnreadable: Story = {
+  args: { api: unreadableCardApi() },
+  play: async ({ canvasElement }) => {
+    await giveTheCard(canvasElement, 'Lo que PACHA leyó');
+  },
+};
 
 // A card that PACHA holds in part, so step 2 names the files that it copies again.
 const known = (): FakeLocalApi =>

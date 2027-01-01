@@ -7,7 +7,10 @@
  * the Figma frames of UC-14: 791:107161 and 791:106029 for what PACHA read, 894:118775 for files
  * outside the period, and 56:3974 and 886:116844 for the copy, its result and a cut copy
  * (D-1117). The files that the import sets apart, and a deployment that another computer changes
- * meanwhile, take the cards of `SetApartCards.tsx` (UC-14 E5 to E19).
+ * meanwhile, take the cards of `SetApartCards.tsx` (UC-14 E5 to E19). What stops the import
+ * before step 2 takes the pages of `BeforeCopy.tsx` (V2, E8, E14, E18), and the deployment
+ * proposed from the field register takes the page of `ProposalCard.tsx` (V11). The result of a
+ * revision says so (V7).
  *
  * A card given again names the files that PACHA copies again and the sequences that changed
  * (UC-14 V1, frame 237:34873), and a cancelled copy says what PACHA removed or kept (V15, frame
@@ -67,9 +70,21 @@ import {
   previewRequest,
   type Reading,
   recordedElsewhere,
+  refusedWith,
   stationOptions,
   takingVisit,
 } from './import-flow.ts';
+import {
+  deploymentOptions,
+  entryPeriod,
+  intervalProblem,
+  lacksRoom,
+  THIS_COMPUTER,
+  unreadableFolder,
+  wholeCardRecorded,
+} from './before-copy.ts';
+import { AlreadyImported, NoSpace, StorageRefused, Unreadable } from './BeforeCopy.tsx';
+import { dayLabel, isoDuration } from './format.ts';
 import {
   type Cancellation,
   CancelledCard,
@@ -88,6 +103,7 @@ import {
   ReadCard,
   VisitCard,
 } from './ReviewStep.tsx';
+import { type Entries, ProposalCard } from './ProposalCard.tsx';
 import { StationCard } from './StationCard.tsx';
 import {
   ArrivalPhotoCard,
@@ -112,6 +128,7 @@ import {
   PAGE,
   PROBLEMS,
   RESULT,
+  REVISION,
   STOPPED,
 } from './texts.ts';
 import './import-card.css';
@@ -196,7 +213,30 @@ type Stage =
       readonly review: Review;
       readonly result: Schemas['CardImportResult'];
     }
-  | { readonly kind: 'cancelled'; readonly cancelled: CancelledCopy };
+  | { readonly kind: 'cancelled'; readonly cancelled: CancelledCopy }
+  | {
+      /** No visit in PACHA took the card out, so she adds them from the register (V11). */
+      readonly kind: 'visits';
+      readonly choices: ImportChoices;
+      readonly station: string;
+      readonly stationName: string;
+    }
+  /** Every file of the card is already recorded (UC-14 V2). */
+  | { readonly kind: 'already'; readonly preview: Schemas['CardImportPreview'] }
+  /** The copy would leave too little room on this computer (UC-14 E8). */
+  | { readonly kind: 'full'; readonly card: string; readonly check: Schemas['FreeSpaceCheck'] }
+  /** The storage that holds the folder refuses it (UC-14 E14). */
+  | {
+      readonly kind: 'refused';
+      readonly card: string;
+      readonly reason: Schemas['StorageProblem'];
+    }
+  /** No reader can read the card (UC-14 E18). */
+  | {
+      readonly kind: 'unreadable';
+      readonly card: string;
+      readonly reason: Schemas['CardProblem'];
+    };
 
 /** The stage that asks for the folder's station. */
 type StationStage = Extract<Stage, { readonly kind: 'station' }>;
@@ -219,6 +259,9 @@ export function problemOf<P extends OperationPath>(result: OperationResult<P>): 
       const exception = (body as { exception?: unknown } | undefined)?.exception;
       if (exception === 'NoRoomForCard') {
         return PROBLEMS.noRoom;
+      }
+      if (exception === 'EntryAlreadyRegistered') {
+        return PROBLEMS.alreadyRegistered;
       }
       if (exception === 'DeploymentChangedMeanwhile') {
         return PROBLEMS.deploymentChanged;
@@ -351,6 +394,21 @@ function ImportFlow({
   // to a newer one, so the cards never return to a count that the core already replaced.
   const [elsewhere, setElsewhere] = useState<readonly FileAlreadyRecorded[]>([]);
   const elsewhereAsked = useRef(0);
+  // The deployments where the files outside the period may go, read when she asks (UC-14 E2.2).
+  const [deployments, setDeployments] = useState<readonly Schemas['DeploymentSummary'][]>();
+  // Why that list could not be read. It stands apart from the review, because «Otro despliegue»
+  // also reads the card again, and either answer may arrive first (UC-14 E2.2).
+  const [deploymentsProblem, setDeploymentsProblem] = useState<string>();
+  // The number of the latest question about the deployments. A failure counts only while she
+  // still waits for that answer, so a new card, another visit or her answer passes it by
+  // (UC-14 E2.2).
+  const deploymentsAsked = useRef(0);
+  // The visit of the imported card, when it was a revision (UC-14 V7). It keeps the import it
+  // answers for, so the result of a later card never shows an earlier one's revision.
+  const [revisionOf, setRevisionOf] = useState<{
+    readonly review: Review;
+    readonly visit: Schemas['CardVisit'];
+  }>();
   // The readings of the copy in hand, kept outside React's state because the import's call
   // reads them after its long await. Each copy takes a new record, so a reading that ends after
   // the next copy began writes only into its own.
@@ -378,19 +436,48 @@ function ImportFlow({
     }
   }, [view]);
 
-  async function readCard(choices: ImportChoices, before?: Review): Promise<Reading<Review>> {
+  // Only the core knows, once the card is recorded, which visit holds it, so the result asks it
+  // and words a revision, which leaves the deployment Active (UC-14 V7.1, D-679).
+  const importedReview = stage.kind === 'imported' ? stage.review : undefined;
+  useEffect(() => {
+    if (importedReview === undefined) {
+      return;
+    }
+    void api
+      .call('/field_register/get_card_visit', {
+        coordinator: person,
+        card_folder: importedReview.choices.folder,
+      })
+      .then((visit) => {
+        if (visit.outcome === CallOutcome.Done && visit.answer.action === 'revision') {
+          setRevisionOf({ review: importedReview, visit: visit.answer });
+        }
+      });
+  }, [api, person, importedReview]);
+  const revision = revisionOf?.review === importedReview ? revisionOf?.visit : undefined;
+
+  async function readCard(
+    choices: ImportChoices,
+    before?: Review,
+    fetched?: Schemas['CardImportPreview'],
+  ): Promise<Reading<Review>> {
     const request = previewRequest(choices, before);
-    const preview = answerOf(
-      await api.call('/media/get_card_import_preview', { coordinator: person, request }),
-    );
+    const preview =
+      fetched === undefined
+        ? answerOf(
+            await api.call('/media/get_card_import_preview', { coordinator: person, request }),
+          )
+        : { ok: true as const, answer: fetched };
     if (!preview.ok) {
       return preview;
     }
     const clock = answerOf(
       await api.call('/media/get_clock_check', { coordinator: person, card: choices.folder }),
     );
+    // Files placed in another deployment leave the preview's count, while the import still places
+    // them, so the screen keeps reading their list (UC-14 E2.2).
     const outside =
-      preview.answer.files_outside_period === 0
+      preview.answer.files_outside_period === 0 && choices.outsideDeployment === undefined
         ? undefined
         : answerOf(
             await api.call('/media/list_files_outside_period', {
@@ -517,12 +604,7 @@ function ImportFlow({
       await read({ ...choices, folderStation: station });
       return;
     }
-    const deployments = answerOf(
-      await api.call('/field_register/list_deployments', {
-        member: person,
-        filter: EVERY_DEPLOYMENT,
-      }),
-    );
+    const deployments = answerOf(await askDeployments());
     if (!deployments.ok) {
       setStage({ kind: 'choose', busy: false, problem: deployments.problem });
       return;
@@ -556,19 +638,195 @@ function ImportFlow({
   }
 
   async function read(choices: ImportChoices, before?: Review): Promise<void> {
-    setStage(
-      before === undefined
-        ? { kind: 'choose', busy: true }
-        : { kind: 'review', review: before, busy: true },
-    );
+    if (before === undefined) {
+      await open(choices);
+      return;
+    }
+    setStage({ kind: 'review', review: before, busy: true });
     const reading = await readCard(choices, before);
     if (reading.ok) {
       setStage({ kind: 'review', review: reading.answer, busy: false });
-    } else if (before === undefined) {
-      setStage({ kind: 'choose', busy: false, problem: reading.problem });
     } else {
       setStage({ kind: 'review', review: before, busy: false, problem: reading.problem });
     }
+  }
+
+  // Reads a card for the first time at its folder's station: what stops the import, or the card's
+  // visits that PACHA lacks, and only then the lists of step 2.
+  async function open(choices: ImportChoices): Promise<void> {
+    setStage({ kind: 'choose', busy: true });
+    setDeployments(undefined);
+    forgetDeploymentsProblem();
+    const preview = await api.call('/media/get_card_import_preview', {
+      coordinator: person,
+      request: previewRequest(choices),
+    });
+    if (unreadableFolder(preview)) {
+      setStage(await stageOfUnreadable(choices.folder));
+      return;
+    }
+    // The core answers 404 when no visit of the station took a card out after the first photo.
+    const station = choices.folderStation;
+    const noVisit = preview.outcome === CallOutcome.Refused && preview.refusal.status === 404;
+    if (noVisit && station !== undefined) {
+      const named = stationOptions((await readDeployments()) ?? []).find(
+        (option) => option.value === station,
+      );
+      // A station with no deployment yet is in no list, so the folder's name stands for it.
+      const stationName = named?.label ?? cardName(choices.folder);
+      setStage({ kind: 'visits', choices, station, stationName });
+      return;
+    }
+    const first = answerOf(preview);
+    if (!first.ok) {
+      setStage({ kind: 'choose', busy: false, problem: first.problem });
+      return;
+    }
+    const stopped = await stopBeforeCopy(choices, first.answer);
+    if (stopped !== undefined) {
+      setStage(stopped);
+      return;
+    }
+    const reading = await readCard(choices, undefined, first.answer);
+    setStage(
+      reading.ok
+        ? { kind: 'review', review: reading.answer, busy: false }
+        : { kind: 'choose', busy: false, problem: reading.problem },
+    );
+  }
+
+  // Says what stops the import before PACHA lists the card (UC-14 V2, E8), if anything does.
+  async function stopBeforeCopy(
+    choices: ImportChoices,
+    preview: Schemas['CardImportPreview'],
+  ): Promise<Stage | undefined> {
+    const card = cardName(preview.card_label);
+    if (preview.files_already_imported === 0) {
+      // get_free_space_check counts every file of the folder, so only a card with nothing
+      // recorded yet compares rightly; import_card still refuses the others for lack of room.
+      const room = answerOf(
+        await api.call('/media/get_free_space_check', {
+          coordinator: person,
+          card_folder: choices.folder,
+        }),
+      );
+      return room.ok && lacksRoom(room.answer)
+        ? { kind: 'full', card, check: room.answer }
+        : undefined;
+    }
+    const recorded = answerOf(
+      await api.call('/media/count_files_already_imported', {
+        coordinator: person,
+        card_folder: choices.folder,
+      }),
+    );
+    if (!recorded.ok || !wholeCardRecorded(recorded.answer, preview.file_count)) {
+      return undefined;
+    }
+    // A copy cut on the card's last file records every file and leaves one unverified, which
+    // importing again copies (UC-14 V1), so such a card goes on to step 2.
+    const result = answerOf(
+      await api.call('/media/get_card_import_result', {
+        coordinator: person,
+        card_label: preview.card_label,
+        visit: preview.visit.visit,
+      }),
+    );
+    return result.ok && leftFilesBehind(result.answer) ? undefined : { kind: 'already', preview };
+  }
+
+  // Tells a folder that its storage refuses (UC-14 E14) from a card that no reader reads (E18).
+  // The core builds no client of a storage provider yet, so only E18 answers today.
+  async function stageOfUnreadable(folder: string): Promise<Stage> {
+    const card = cardName(folder);
+    const storage = await api.call('/media/get_storage_problem', {
+      coordinator: person,
+      source: { location: THIS_COMPUTER, top_folder: folder },
+    });
+    if (storage.outcome === CallOutcome.Done) {
+      return { kind: 'refused', card, reason: storage.answer };
+    }
+    const reading = answerOf(
+      await api.call('/media/get_card_reading_problem', {
+        coordinator: person,
+        card_folder: folder,
+      }),
+    );
+    return reading.ok
+      ? { kind: 'unreadable', card, reason: reading.answer.reason }
+      : { kind: 'choose', busy: false, problem: reading.problem };
+  }
+
+  // Drops the failure of the deployments' list, which also silences an answer still on its way.
+  function forgetDeploymentsProblem(): void {
+    deploymentsAsked.current += 1;
+    setDeploymentsProblem(undefined);
+  }
+
+  // Every deployment that no coordinator deleted: the stations' names and the other deployments.
+  function askDeployments(): Promise<OperationResult<'/field_register/list_deployments'>> {
+    return api.call('/field_register/list_deployments', {
+      member: person,
+      filter: EVERY_DEPLOYMENT,
+    });
+  }
+
+  async function readDeployments(): Promise<readonly Schemas['DeploymentSummary'][] | undefined> {
+    const list = await askDeployments();
+    return list.outcome === CallOutcome.Done ? list.answer : undefined;
+  }
+
+  // Reads the entries that PACHA proposes and the station's other entries (UC-14 V11.1, V11.2).
+  async function proposeEntries(station: string, firstPhoto: string): Promise<Reading<Entries>> {
+    const proposal = answerOf(
+      await api.call('/field_register/list_card_entries', {
+        coordinator: person,
+        station,
+        first_photo_time: firstPhoto,
+      }),
+    );
+    if (!proposal.ok) {
+      return proposal;
+    }
+    const others = answerOf(
+      await api.call('/field_register/list_unregistered_entries', {
+        coordinator: person,
+        station,
+        period: entryPeriod(firstPhoto, new Date()),
+      }),
+    );
+    return others.ok
+      ? { ok: true, answer: { proposal: proposal.answer, others: others.answer } }
+      : others;
+  }
+
+  // Registers the deployment, after which the import returns to step 2 (UC-14 V11.2).
+  async function registerEntries(
+    choices: ImportChoices,
+    station: string,
+    entries: readonly string[],
+  ): Promise<string | undefined> {
+    const registered = await api.call('/field_register/register_deployment_from_entries', {
+      coordinator: person,
+      station,
+      entries: [...entries],
+    });
+    if (registered.outcome !== CallOutcome.Done) {
+      return problemOf(registered);
+    }
+    await open(choices);
+    return undefined;
+  }
+
+  // The core says what is wrong with an interval of zero or less (UC-14 E9.1).
+  async function checkInterval(seconds: number): Promise<string | undefined> {
+    const check = answerOf(
+      await api.call('/media/get_grouping_interval_check', {
+        coordinator: person,
+        grouping_interval: isoDuration(seconds),
+      }),
+    );
+    return check.ok ? intervalProblem(check.answer) : undefined;
   }
 
   async function readResult(review: Review): Promise<Reading<Schemas['CardImportResult']>> {
@@ -718,6 +976,11 @@ function ImportFlow({
     if (deploymentChanged(copy) && (await showChange(review))) {
       return;
     }
+    // Another program may have filled the disk after step 2, so the sizes come from the core
+    // again (UC-14 E8.1).
+    if (refusedWith(copy, 'NoRoomForCard') && (await showNoRoom(review))) {
+      return;
+    }
     const copied = copy.outcome === CallOutcome.Done;
     const cut = copy.outcome === CallOutcome.Refused && copy.refusal.status === 500;
     // The result shows the other computer's files as they stand when the copy ends (UC-14 E16.1).
@@ -750,6 +1013,19 @@ function ImportFlow({
       return false;
     }
     setStage({ kind: 'changed', review, status: status.answer, busy: false });
+    return true;
+  }
+
+  // Shows the card's size and the free space; when that reading fails, step 2 says it in words.
+  async function showNoRoom(review: Review): Promise<boolean> {
+    const room = await api.call('/media/get_free_space_check', {
+      coordinator: person,
+      card_folder: review.choices.folder,
+    });
+    if (room.outcome !== CallOutcome.Done) {
+      return false;
+    }
+    setStage({ kind: 'full', card: cardName(review.preview.card_label), check: room.answer });
     return true;
   }
 
@@ -862,10 +1138,14 @@ function ImportFlow({
       <div className="import-screen" ref={screen}>
         <PageHeader
           title={again === undefined ? RESULT.title(card) : AGAIN.title(card)}
+          // A repeated import of a revision's card counts its files here, and the card below
+          // says that the visit was a revision (UC-14 V1.3, V7).
           description={
-            again === undefined
-              ? RESULT.subtitle(result.media_copied, result.files_left_out.length)
-              : AGAIN.subtitle(again.replaced, again.added)
+            again !== undefined
+              ? AGAIN.subtitle(again.replaced, again.added)
+              : revision === undefined
+                ? RESULT.subtitle(result.media_copied, result.files_left_out.length)
+                : REVISION.subtitle(dayLabel(revision.moment), revision.deployment_state)
           }
           actions={
             <>
@@ -892,6 +1172,20 @@ function ImportFlow({
         <Banner tone={BannerTone.Info} icon={<Glyph name="arrows-clockwise" />}>
           {PAGE.background}
         </Banner>
+        {revision === undefined ? null : (
+          <section className="import-card" aria-labelledby="import-revision-title">
+            <h2 id="import-revision-title" className="import-card__title">
+              <span
+                className="import-card__title-icon import-card__title-icon--info"
+                aria-hidden="true"
+              >
+                <Glyph name="info" />
+              </span>
+              {REVISION.title}
+            </h2>
+            <p className="import-card__subtitle">{REVISION.note(revision.deployment_state)}</p>
+          </section>
+        )}
         <Steps current={4} />
         <RecordedElsewhereCards files={elsewhere} review={review} person={person} />
         {repeated ? (
@@ -940,6 +1234,60 @@ function ImportFlow({
             void read(review.choices, review);
           }}
         />
+      </div>
+    );
+  }
+
+  if (stage.kind === 'visits') {
+    return (
+      <div className="import-screen" ref={screen}>
+        <ProposalCard
+          card={cardName(stage.choices.folder)}
+          station={stage.stationName}
+          onPropose={(firstPhoto) => proposeEntries(stage.station, firstPhoto)}
+          onConfirm={(entries) => registerEntries(stage.choices, stage.station, entries)}
+          onRegistered={() => {
+            void open(stage.choices);
+          }}
+          onCancel={startAgain}
+        />
+      </div>
+    );
+  }
+
+  if (stage.kind === 'already') {
+    return (
+      <div className="import-screen" ref={screen}>
+        <AlreadyImported preview={stage.preview} onCancel={startAgain} />
+      </div>
+    );
+  }
+
+  if (stage.kind === 'full') {
+    return (
+      <div className="import-screen" ref={screen}>
+        <NoSpace card={stage.card} check={stage.check} onUnderstood={startAgain} />
+      </div>
+    );
+  }
+
+  // The folder stays in the field, because she tries another reader or a shared folder.
+  const backToStart = (): void => {
+    setStage({ kind: 'choose', busy: false });
+  };
+
+  if (stage.kind === 'refused') {
+    return (
+      <div className="import-screen" ref={screen}>
+        <StorageRefused card={stage.card} problem={stage.reason} onBack={backToStart} />
+      </div>
+    );
+  }
+
+  if (stage.kind === 'unreadable') {
+    return (
+      <div className="import-screen" ref={screen}>
+        <Unreadable card={stage.card} reason={stage.reason} onUnderstood={backToStart} />
       </div>
     );
   }
@@ -993,7 +1341,17 @@ function ImportFlow({
 
   const review = stage.kind === 'review' ? stage : undefined;
   const busy = stage.kind === 'station' ? false : stage.busy;
-  const { problem } = stage;
+  // A list that failed is news only while step 2 still asks where the files outside the period go
+  // (UC-14 E2.2).
+  const asksOutside =
+    review !== undefined &&
+    blockers(
+      review.review.preview,
+      review.review.clock,
+      review.review.choices,
+      review.review.lists,
+    ).includes(Blocker.Outside);
+  const problem = stage.problem ?? (asksOutside ? deploymentsProblem : undefined);
   const folderMissing = folder.trim() === '';
   return (
     <div className="import-screen" ref={screen}>
@@ -1084,6 +1442,21 @@ function ImportFlow({
         <ReviewCards
           review={review.review}
           busy={busy}
+          deployments={deployments}
+          onReadDeployments={() => {
+            forgetDeploymentsProblem();
+            const asked = deploymentsAsked.current;
+            // A list that fails says so at step 2, where she asked for it (UC-14 E2.2).
+            void askDeployments().then((list) => {
+              if (list.outcome === CallOutcome.Done) {
+                setDeployments(list.answer);
+              } else if (asked === deploymentsAsked.current) {
+                setDeploymentsProblem(problemOf(list));
+              }
+            });
+          }}
+          onForgetDeploymentsProblem={forgetDeploymentsProblem}
+          onCheckInterval={checkInterval}
           onRead={(choices) => {
             void read(choices, review.review);
           }}
@@ -1147,6 +1520,12 @@ function intervalCheckOf(hold: IntervalHold | undefined, busy: boolean): FieldCh
 interface ReviewCardsProps {
   readonly review: Review;
   readonly busy: boolean;
+  /** The deployments that list_deployments gave, once she asked for another one. */
+  readonly deployments: readonly Schemas['DeploymentSummary'][] | undefined;
+  readonly onReadDeployments: () => void;
+  /** Drops a failed list of deployments, once she answers its question or takes another visit. */
+  readonly onForgetDeploymentsProblem: () => void;
+  readonly onCheckInterval: (seconds: number) => Promise<string | undefined>;
   readonly onRead: (choices: ImportChoices) => void;
   /** Keeps an answer that changes nothing PACHA reads, such as leaving files out. */
   readonly onChoose: (choices: ImportChoices) => void;
@@ -1159,6 +1538,10 @@ interface ReviewCardsProps {
 function ReviewCards({
   review,
   busy,
+  deployments,
+  onReadDeployments,
+  onForgetDeploymentsProblem,
+  onCheckInterval,
   onRead,
   onChoose,
   onImport,
@@ -1197,16 +1580,25 @@ function ReviewCards({
         chosen={taking}
         busy={busy}
         onChooseVisit={(visit) => {
+          onForgetDeploymentsProblem();
           onRead(chooseVisit(choices, preview, visit));
         }}
       />
-      {preview.files_outside_period === 0 ? null : (
+      {preview.files_outside_period === 0 && choices.outsideDeployment === undefined ? null : (
         <OutsideCard
           files={outside}
-          count={preview.files_outside_period}
+          count={preview.files_outside_period === 0 ? outside.length : preview.files_outside_period}
           here={choices.outsideHere}
           onHere={(here) => {
-            onRead({ ...choices, outsideHere: here });
+            onForgetDeploymentsProblem();
+            onRead({ ...choices, outsideHere: here, outsideDeployment: undefined });
+          }}
+          elsewhere={choices.outsideDeployment}
+          others={deploymentOptions(deployments, taking.deployment)}
+          onOther={onReadDeployments}
+          onElsewhere={(deployment) => {
+            onForgetDeploymentsProblem();
+            onRead({ ...choices, outsideHere: false, outsideDeployment: deployment });
           }}
         />
       )}
@@ -1272,6 +1664,7 @@ function ReviewCards({
         onInterval={(intervalSeconds) => {
           onRead({ ...choices, intervalSeconds });
         }}
+        onCheck={onCheckInterval}
       />
       <section className="import-card" aria-labelledby="import-confirm-title">
         <h2 id="import-confirm-title" className="import-card__title">

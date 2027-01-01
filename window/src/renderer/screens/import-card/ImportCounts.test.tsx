@@ -617,6 +617,8 @@ describe('the import and the interval (UC-14 E9)', () => {
     await user.clear(intervalField());
     await user.type(intervalField(), '45');
     expect(importButton()).toHaveAccessibleDescription(INTERVAL.unread);
+    // «Escribe otro valor» belongs to a refused value only (UC-14 E9).
+    expect(screen.queryByText(INTERVAL.another)).toBeNull();
     await user.keyboard('{Enter}');
     // A long reading keeps the button disabled, and the field says why.
     expect(importButton()).toBeDisabled();

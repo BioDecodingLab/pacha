@@ -153,7 +153,7 @@ export function ResultCards({ result, card, carriesGps }: ResultCardsProps): Rea
           <dt>{RESULT.deployment}</dt>
           <dd>
             <Badge tone={ingested ? BadgeTone.Success : BadgeTone.Info} dot>
-              {ingested ? RESULT.ingested : RESULT.active}
+              {RESULT.states[result.deployment_state]}
             </Badge>{' '}
             <span className="import-card__note">
               {result.visit.action === 'retrieval' ? RESULT.retrieval : RESULT.revision}
