@@ -43,6 +43,7 @@ from tests.support.consensus import (
 )
 from tests.support.media_facts import MediaFacts
 from tests.support.partition_data import end_membership
+from tests.support.review_draw import open_animal
 from tests.support.review_votes import seed_vote
 from tests.support.take import Scene
 
@@ -339,37 +340,40 @@ def _an_open_sequence_outside_the_batch(batch: FoundedBatch) -> None:
     add_animal(batch.world, SequenceId(uuid.uuid4()), (batch.kinds[0], batch.behaviours[0]))
 
 
-def _a_removed_animal_that_keeps_its_answers(batch: FoundedBatch) -> None:
-    track = _hold_a_complete_sequence(batch)
-    _agree_on(batch, track, people=3)
-    _remove_animal(batch, track)
-
-
-@pytest.mark.parametrize(
-    "beside",
-    [
-        pytest.param(_an_open_sequence_outside_the_batch, id="another sequence is open elsewhere"),
-        pytest.param(
-            _a_removed_animal_that_keeps_its_answers,
-            id="another sequence lost its animal and no answer",
-        ),
-    ],
-)
-def test_a_discard_that_leaves_every_field_final_leaves_nothing_for_another_person(
-    batch: FoundedBatch, beside: Callable[[FoundedBatch], None]
-) -> None:
+def _only_her_flag_keeps_the_type_open(batch: FoundedBatch) -> Voter:
     doubtful, *others = three_people(batch)
     batch.flag(doubtful, "Camina")
     _agree_on(batch, batch.track, people=1)
     _agree(batch, others)
+    return doubtful
+
+
+def test_a_discard_that_leaves_every_field_final_leaves_nothing_for_another_person(
+    batch: FoundedBatch,
+) -> None:
+    doubtful = _only_her_flag_keeps_the_type_open(batch)
     before = [state for state, _ in batch.states()]
-    beside(batch)
+    _an_open_sequence_outside_the_batch(batch)
 
     # Three other annotators agree, so her flag alone keeps the type open (UC-07 E6).
     with pytest.raises(errors.PersonHasNothingLeftInBatch):
         _reassign_elsewhere(batch, doubtful)
 
     assert before == ["Open", "Final"]
+
+
+def test_a_sequence_that_lost_its_only_animal_is_work_for_the_person_named(
+    batch: FoundedBatch,
+) -> None:
+    doubtful = _only_her_flag_keeps_the_type_open(batch)
+    track = _hold_a_complete_sequence(batch)
+    _agree_on(batch, track, people=3)
+    _remove_animal(batch, track)
+
+    _, records = _reassign_elsewhere(batch, doubtful)
+
+    # No animal is left to hold an answer, so somebody answers the sequence again (D-269).
+    assert [record.type for record in records] == ["BatchAssignment", "Discard", "Reassignment"]
 
 
 def test_a_discard_opens_no_field_that_stays_final_because_no_expert_is_on_hand(
@@ -388,10 +392,10 @@ def test_a_discard_opens_no_field_that_stays_final_because_no_expert_is_on_hand(
             _reassign_elsewhere(batch, replaced)
 
 
-def _ask_a_sensitive_species(world: PartitionWorld) -> VoteScene:
-    """Cut a batch that asks nothing but a species, whose first value is a sensitive one."""
+def _ask_a_species(world: PartitionWorld, *, sensitive: bool) -> VoteScene:
+    """Cut a batch that asks nothing but a species, whose first value may be a sensitive one."""
     scene = VoteScene.found(world)
-    scene.make_species(sensitive=True)
+    scene.make_species(sensitive=sensitive)
     with world.own.transaction() as connection:
         connection.execute(
             "DELETE FROM annotation_batch_asked_fields WHERE observation_field = ?",
@@ -416,7 +420,7 @@ def test_a_discard_that_sends_a_sensitive_species_to_the_experts_opens_it_to_no_
 ) -> None:
     experts = FakeExperts()
     with PartitionWorld.open(tmp_path, experts=experts, counts_places=True) as world:
-        scene = _ask_a_sensitive_species(world)
+        scene = _ask_a_species(world, sensitive=True)
         for voter in (scene.first, scene.annotator(), scene.annotator()):
             scene.answer(voter, count=None)
         scene.arrive_written()
@@ -432,7 +436,7 @@ def test_a_sensitive_species_that_its_expert_answered_stays_open_to_annotators(
     tmp_path: Path,
 ) -> None:
     with PartitionWorld.open(tmp_path) as world:
-        scene = _ask_a_sensitive_species(world)
+        scene = _ask_a_species(world, sensitive=True)
         sensitive, ordinary = scene.answers.values
         expert, replaced = scene.annotator(AssignmentKind.REVIEW), scene.annotator()
         for voter, species in (
@@ -450,6 +454,68 @@ def test_a_sensitive_species_that_its_expert_answered_stays_open_to_annotators(
     # The expert's answer ended the wait for the experts, and two annotators still name another
     # species, so the vote takes more annotators (D-741).
     assert written == ["BatchAssignment", "Discard", "Reassignment"]
+
+
+def _four_annotators_and_an_expert_who_disagrees(scene: VoteScene) -> Voter:
+    """Let the species become Final for four annotators and an expert open it, and give the last."""
+    named, other = scene.answers.values
+    annotators = [scene.first, *(scene.annotator() for _ in range(3))]
+    expert = scene.annotator(AssignmentKind.REVIEW)
+    for voter in annotators:
+        scene.answer(voter, named, count=None)
+    scene.answer(expert, other, count=None)
+    scene.arrive_written()
+    return annotators[-1]
+
+
+def _name_a_newcomer(scene: VoteScene) -> list[str]:
+    """Name a new annotator on the scene's batch, and list the records of the act."""
+    world = scene.world
+    newcomer = world.people.give(PersonId(uuid.uuid4()), Role.ANNOTATOR)
+    named = frozenset({NamedPerson(person=newcomer, time_limit=None)})
+    with world.outbox.held() as records:
+        world.service.assign_batch(
+            coordinator(world), {BatchNaming(batch=scene.answers.offer.batch, people=named)}
+        )
+    return [record.type for record in records]
+
+
+def test_an_expert_who_opens_a_final_field_leaves_an_annotator_nothing_in_the_batch(
+    tmp_path: Path,
+) -> None:
+    with PartitionWorld.open(tmp_path) as world:
+        scene = _ask_a_species(world, sensitive=False)
+        _four_annotators_and_an_expert_who_disagrees(scene)
+
+        # The species waits for another expert or specialist, so the batch asks no annotator
+        # (D-943).
+        with pytest.raises(errors.PersonHasNothingLeftInBatch):
+            _name_a_newcomer(scene)
+
+
+def test_an_open_animal_beside_one_that_an_expert_opened_is_work_for_an_annotator(
+    tmp_path: Path,
+) -> None:
+    with PartitionWorld.open(tmp_path) as world:
+        scene = _ask_a_species(world, sensitive=False)
+        _four_annotators_and_an_expert_who_disagrees(scene)
+        open_animal(scene)
+
+        written = _name_a_newcomer(scene)
+
+    assert written == ["BatchAssignment"]
+
+
+def test_a_discard_opens_no_field_to_an_annotator_that_an_expert_took_out_of_final(
+    tmp_path: Path,
+) -> None:
+    with PartitionWorld.open(tmp_path) as world:
+        scene = _ask_a_species(world, sensitive=False)
+        replaced = _four_annotators_and_an_expert_who_disagrees(scene)
+
+        # Three annotators still make the species Final before the expert opens it (D-943).
+        with pytest.raises(errors.PersonHasNothingLeftInBatch):
+            _reassign_species(scene, replaced)
 
 
 def test_a_person_who_may_not_see_a_field_that_a_discard_opens_is_refused(

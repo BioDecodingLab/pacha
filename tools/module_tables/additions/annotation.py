@@ -469,6 +469,21 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         _AHEAD,
         (optional("number_ahead", "REAL", "Optional[float]: its number ahead, not Final"),),
     ),
+    # The work of an annotation batch leaves such a field out, and a query cannot repeat the vote.
+    Addition(
+        "field_of_a_sequence",
+        "D-943 and D-1114: a field that an expert's answer took out of Final waits for the other "
+        "experts and asks no annotator",
+        (
+            Column(
+                "reopened_by_expert",
+                "INTEGER",
+                nullable=True,
+                note="Optional[bool]: an expert's answer took it out of Final",
+                flag=True,
+            ),
+        ),
+    ),
     # The author's computer shows the field while its record waits, and no other computer has it.
     # The experts' check, the draw of the random check and the state of a batch's sequences
     # therefore read a field only from its arrival (UC-47 V6, D-1085, C52 of D-1079).

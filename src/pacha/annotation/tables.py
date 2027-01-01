@@ -459,6 +459,9 @@ TABLES: Final = Tables(
             '  "final_blank" INTEGER\n'
             '    CHECK ("final_blank" IN (0, 1)), -- Optional[bool]: Final as blank\n'
             '  "number_ahead" REAL, -- Optional[float]: its number ahead, not Final\n'
+            "  -- Optional[bool]: an expert's answer took it out of Final\n"
+            '  "reopened_by_expert" INTEGER\n'
+            '    CHECK ("reopened_by_expert" IN (0, 1)),\n'
             '  "arrived_at" TEXT, -- Optional[DateTime] (D-371): none while it waits\n'
             "  -- bool: a record of it was refused, or a match made it or its arrival\n"
             '  "refused" INTEGER NOT NULL\n'

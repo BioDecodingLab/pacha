@@ -865,6 +865,20 @@ def test_a_reopened_field_stays_in_the_reminder_once_its_queue_entry_ended(
     assert reminder.fields_waiting == 1
 
 
+def test_a_reopened_field_of_a_removed_animal_makes_no_reminder(world: PartitionWorld) -> None:
+    sequence = _sequences(world)[0]
+    row = give_state(world, sequence, _SPECIES, FieldState.OPEN)
+    give_discarded_answer(world, sequence, row)
+    removed = str(uuid.uuid4())
+    with world.own.transaction() as connection:
+        connection.execute("UPDATE field_of_a_sequence SET track = ?", (removed,))
+        connection.execute(
+            "INSERT INTO removal_record (id, removed) VALUES (?, ?)", (str(uuid.uuid4()), removed)
+        )
+
+    assert world.service.get_reopened_fields_reminder(_ALMA) is None
+
+
 def test_the_reminder_names_the_sequences_and_fields_that_no_open_batch_holds(
     world: PartitionWorld,
 ) -> None:

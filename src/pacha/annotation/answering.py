@@ -99,11 +99,11 @@ class OwnStanding:
         (UC-02 V5.3, V10, E2.1). Such a sequence waits even when every field is Final, because
         saving a correction may open a field again (UC-02 V10.4).
 
-        The answering screen orders the sequences left, her home counts them, and her record counts
-        those that her assignment covers. All three ask this rule (UC-02 main.1, UC-51 main.2,
-        UC-36 main-retrieve.2). Her unsaved work stays on the computer where she left it (UC-02
-        E2), so a record opened on another one counts as answered each sequence that she left open
-        after saving an answer on it.
+        The answering screen orders the sequences left, and her home counts them. The summary of
+        her assignment and her record count those that the assignment covers. All four ask this rule
+        (UC-02 main.1, UC-51 main.2, UC-36 main-retrieve.2). Her unsaved work stays on the computer
+        where she left it (UC-02 E2), so a summary or a record opened on another one counts as
+        answered each sequence that she left open after saving an answer on it.
 
         Args:
             left_open: Whether the sequence was open on her screen with work not yet saved.

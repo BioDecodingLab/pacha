@@ -3033,22 +3033,31 @@ class EpicollectEntryView(ReadOnlyView):
         return int(str(count))
 
 
+FIELDS_ASKED: Final = (
+    "batch_membership m"
+    " JOIN annotation_batch a ON a.id = m.batch AND a.arrived = 1"
+    " JOIN batch b ON b.id = m.batch"
+    f" AND b.state IN ('{BatchState.OPEN.value}', '{BatchState.COMPLETE.value}')"
+    " JOIN annotation_batch_asked_fields q ON q.annotation_batch = m.batch"
+    f" AND m.arrived = 1 AND (m.held = 1 OR m.freed_because = '{MembershipEnd.COMPLETE.value}')"
+)
+"""The joined tables that give each field ``q`` that a batch asks of a sequence ``m`` now.
+
+A batch asks its fields of the sequences that it holds and of those that it freed as complete, and
+it stops asking once it is cancelled or deleted. A stay or a batch that waits asks nothing yet,
+since it is on its author's computer alone (D-370), as ``pacha.annotation.batch_recount`` judges it.
+Annotation's draw of the random check joins the same tables, so both agree on what is asked.
+"""
+
 # What a sequence's state follows from, one row for each state of a field and one, without a state,
-# for each field that a batch asks. One statement reads both, so they show the same moment. A batch
-# asks its fields of the sequences that it holds and of those that it freed as complete, and it
-# stops asking once it is cancelled or deleted. A stay or a batch that waits asks nothing yet, since
-# it is on its author's computer alone (D-370), as pacha.annotation.batch_recount judges it.
+# for each field that a batch asks. One statement reads both, so they show the same moment.
 _STATES_AND_ASKED_FIELDS: Final = (
     "SELECT f.sequence, f.field, f.state"  # noqa: S608  # nosec B608  # Joins a constant only.
     " FROM field_of_a_sequence f"
     f" WHERE f.sequence IN (SELECT value FROM json_each(?)) AND {FIELD_IN_FORCE}"
     " UNION ALL"
-    " SELECT m.sequence, q.observation_field, NULL FROM batch_membership m"
-    " JOIN annotation_batch a ON a.id = m.batch AND a.arrived = 1"
-    " JOIN batch b ON b.id = m.batch AND b.state IN (?, ?)"
-    " JOIN annotation_batch_asked_fields q ON q.annotation_batch = m.batch"
-    " WHERE m.sequence IN (SELECT value FROM json_each(?)) AND m.arrived = 1"
-    " AND (m.held = 1 OR m.freed_because = ?)"
+    f" SELECT m.sequence, q.observation_field, NULL FROM {FIELDS_ASKED}"
+    " WHERE m.sequence IN (SELECT value FROM json_each(?))"
 )
 
 
@@ -3080,16 +3089,7 @@ class FieldOfASequenceView(ReadOnlyView):
             Annotation's file lacks is Unannotated.
         """
         listed = identifier_list(sequences)
-        rows = self._owner_file.rows(
-            _STATES_AND_ASKED_FIELDS,
-            (
-                listed,
-                BatchState.OPEN.value,
-                BatchState.COMPLETE.value,
-                listed,
-                MembershipEnd.COMPLETE.value,
-            ),
-        )
+        rows = self._owner_file.rows(_STATES_AND_ASKED_FIELDS, (listed, listed))
         states: dict[str, dict[ObservationFieldId, list[FieldState]]] = {}
         asked: dict[str, set[ObservationFieldId]] = {}
         for sequence, named, state in rows:

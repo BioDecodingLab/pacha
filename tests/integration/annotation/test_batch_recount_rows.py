@@ -10,6 +10,7 @@ rebuilds the live file (D-370, D-694, C52 of D-1079).
 
 # pylint: disable=too-many-lines  # One scene and its helpers serve every test here.
 
+import dataclasses
 import datetime as dt
 import json
 import uuid
@@ -24,14 +25,17 @@ from hypothesis import strategies as st
 
 from pacha.annotation.batch_fields import FieldHistory
 from pacha.annotation.batch_recount import AskedFieldRows, CompleteSequences
+from pacha.annotation.defaults import DEFAULT_RULE
 from pacha.annotation.domain import AnnotationBatch, BatchMembership, RemovalRecord
 from pacha.annotation.field_records import FieldRows
 from pacha.annotation.subscriber import HANDLERS
 from pacha.shared_kernel.dtos import ObservationFieldChange
 from pacha.shared_kernel.enumerations import (
+    AnswerDisposition,
     BatchState,
     FieldReaders,
     MembershipEnd,
+    ReviewReason,
     Role,
 )
 from pacha.shared_kernel.files import database_digest
@@ -54,7 +58,7 @@ from tests.support.consensus import open_track
 from tests.support.field_delete_contract import AnnotatedBatch, value_ids
 from tests.support.field_update_contract import change, text
 from tests.support.fields import EXPERT, FieldScene, draft, value_row
-from tests.support.take import Offer, Scene
+from tests.support.take import COORDINATOR, Offer, Scene
 
 _FOUNDING: Final = founding_record(FakeClock())
 _COMPLETE: Final = MembershipEnd.COMPLETE.value
@@ -97,6 +101,18 @@ class Annotator:
 @pytest.fixture
 def scene(tmp_path: Path) -> Iterator[FieldScene]:
     """A founded organisation whose expert may change the fields."""
+    with FieldScene.open(tmp_path / "live", founding=_FOUNDING) as opened:
+        yield opened
+
+
+@pytest.fixture
+def drawing_scene(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[FieldScene]:
+    """The same organisation, whose first rule draws every Final sequence for the random check.
+
+    A replay that the test runs founds its fresh file with this rule too.
+    """
+    drawing = dataclasses.replace(DEFAULT_RULE, random_check_share=1.0)
+    monkeypatch.setattr("pacha.annotation.subscriber.DEFAULT_RULE", drawing)
     with FieldScene.open(tmp_path / "live", founding=_FOUNDING) as opened:
         yield opened
 
@@ -969,6 +985,79 @@ def test_a_replay_of_the_arrived_records_frees_the_same_sequences(
         {str(offer.sequences[0])},
         {str(offer.sequences[1])},
     )
+    assert replayed == database_digest(scene.world.own.connection)
+
+
+def _drawn(scene: FieldScene) -> set[tuple[object, ...]]:
+    """Read the sequence, the field, the reason and the entry of each row of the review queue."""
+    return set(
+        scene.world.rows(
+            "SELECT f.sequence, f.field, q.reason, q.entered_queue_at FROM review_queue_entry q"
+            " JOIN field_of_a_sequence f ON f.id = q.field_of_a_sequence"
+        )
+    )
+
+
+def test_a_field_that_leaves_the_batch_draws_every_sequence_that_it_completes(
+    drawing_scene: FieldScene, tmp_path: Path
+) -> None:
+    scene = drawing_scene
+    fields = _fields(scene)
+    records = [_FOUNDING, *scene.acts_from()]
+    offer, cut = _cut(scene, (fields.listed, fields.height), sequences=3)
+    records += cut
+    # The draw reads the sequences by identifier, and nobody answers the middle one. A draw that
+    # stops after the first sequence or skips the last one then misses an answered sequence.
+    in_order = sorted(offer.sequences, key=str)
+    answered = (in_order[0], in_order[-1])
+    for sequence in answered:
+        records += _agree(scene, offer, sequence, fields.listed)
+    # Nobody answered the height, so the two others still have work and wait for their draw.
+    drawn_before = _drawn(scene)
+    retirement = _save(scene, fields.height, change(retired=True))
+    records += retirement
+
+    scene.world.arrive(*retirement)
+
+    # The fields enter the queue at the retirement's arrival, when nothing was left to answer.
+    ((retired_at,),) = scene.world.rows(
+        "SELECT arrived_stamp FROM field_version WHERE id = ?", str(retirement[0].identifier)
+    )
+    in_reverse = list(reversed(range(len(records))))
+    replayed = replayed_digest(tmp_path / "replay", records, live=scene.world, landing=in_reverse)
+    assert drawn_before == set()
+    assert _drawn(scene) == {
+        (str(sequence), str(fields.listed), ReviewReason.RANDOM_CHECK.value, retired_at)
+        for sequence in answered
+    }
+    assert replayed == database_digest(scene.world.own.connection)
+
+
+def test_a_record_that_waits_draws_no_sequence_that_the_end_of_its_batch_completes(
+    drawing_scene: FieldScene, tmp_path: Path
+) -> None:
+    scene = drawing_scene
+    fields = _fields(scene)
+    records = [_FOUNDING, *scene.acts_from()]
+    offer, cut = _cut(scene, (fields.listed, fields.height), sequences=1)
+    records += [*cut, *_agree(scene, offer, offer.sequences[0], fields.listed)]
+    # Somebody answers the height offline on this computer, so the record of that field waits.
+    waiting = field_record(scene.world, offer.sequences[0], fields.height)
+    scene.world.outbox.append(waiting)
+    with scene.world.outbox.held() as cancellation:
+        scene.world.service.cancel_batch(
+            COORDINATOR, offer.batch, "se repite", AnswerDisposition.KEEP
+        )
+    records += [*cancellation, waiting]
+
+    # The bus hands the waiting record again after the cancellation, which ends the batch's asks.
+    scene.world.arrive(*cancellation)
+    drawn_while_it_waits = _drawn(scene)
+    scene.world.arrive(waiting)
+
+    # Another computer holds no record that waits, and both must draw the same (D-1085).
+    replayed = replayed_digest(tmp_path / "replay", records, live=scene.world)
+    assert drawn_while_it_waits == set()
     assert replayed == database_digest(scene.world.own.connection)
 
 

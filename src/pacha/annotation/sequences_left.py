@@ -1,15 +1,19 @@
 """How much is left of an assignment for the person who holds it.
 
-A person's home shows the sequences left of each annotation batch (UC-51 main.2), and her record,
-which a coordinator opens, shows how far each assignment went (UC-36 main-retrieve.2). Both ask
-here which sequences wait for her, by the rules of the screens where she does the work.
+The following reads ask here which sequences of an annotation batch wait for her, by the rules of
+the screens where she does the work:
 
-Her home may show more sequences left than her record. The home counts every sequence that the
-batch holds now, while the record leaves out one that joined the batch after her assignment was
-issued, since it shows the count beside the number of sequences that the assignment covers. The
-home also counts a sequence that she left open after saving an answer on it. Her unsaved work
-stays on the computer where she left it (UC-02 E2), so a record opened on another one, such as a
-coordinator's, counts that sequence as answered.
+- her home, which shows the sequences left of each batch (UC-51 main.2);
+- the summary of her assignment, which shows the sequences left of it (UC-02 main.1);
+- her record, which a coordinator opens to see how far each assignment went (UC-36
+  main-retrieve.2).
+
+Her home may show more sequences left than the other two. The home counts every sequence that the
+batch holds now. The summary and the record leave out one that joined the batch after her
+assignment was issued, since they show the count beside the number of sequences that the assignment
+covers. The home also counts a sequence that she left open after saving an answer on it. Her
+unsaved work stays on the computer where she left it (UC-02 E2), so a summary or a record opened on
+another one, such as a coordinator's, counts that sequence as answered.
 
 Every read runs over one connection to Annotation's own file, which a read-only one serves too
 (D-1057).

@@ -124,8 +124,9 @@ def fields_after_discard(
 
 
 def _asks_annotators(judged: FieldJudgement) -> bool:
-    # A sensitive species that enough annotators named went to the experts, so it asks no more
-    # annotators although it is Open (D-944).
+    # Two fields ask no more annotators although they are Open: a sensitive species that enough
+    # annotators named (D-944), and a field that an expert's answer took out of Final (D-943).
+    # Both went to the experts.
     sent = judged.history.sensitive
-    at_the_experts = sent is not None and sent.holds
+    at_the_experts = judged.history.reopened_by_expert or (sent is not None and sent.holds)
     return judged.state is not FieldState.FINAL and not at_the_experts

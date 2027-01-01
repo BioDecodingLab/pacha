@@ -136,15 +136,14 @@ class FieldJudgement:  # pylint: disable=too-many-instance-attributes  # The der
             species field gives the value of its settled rank, and none when the list holds only
             finer values of that taxon; `final_ranks` then names it.
         final_blank: Whether it is Final as blank, which the blank sweep draws from (D-277).
-        history: When it became Final and when a flag, a sensitive species, the annotators'
-            answers before the experts or answers that agree only on a coarser rank called an
-            expert.
+        history: When it became Final, when it last waited for an expert for each reason of the
+            review queue, and whether an expert's answer took it out of Final.
         more_annotators: The further agreeing annotators that the field takes before it becomes
             Final or goes to the experts (D-541). A hold by a flag, an annotator's unknown or a
-            disputed blank leaves 0, and so do a leading expert's unknown and a sensitive
-            species' species that went to the experts (D-246, D-914, D-944). A flag or an
-            annotator's unknown whose expert the rule waives holds nothing, so annotators count
-            toward the stricter lead (D-273).
+            disputed blank leaves 0, and so do a leading expert's unknown, an expert's answer that
+            took the field out of Final and a sensitive species' species that went to the experts
+            (D-246, D-914, D-943, D-944). A flag or an annotator's unknown whose expert the rule
+            waives holds nothing, so annotators count toward the stricter lead (D-273).
         more_experts: The further agreeing experts or specialists that would make the field
             Final, which limits a review batch (D-545); 0 for a Final field, which a review
             batch still gives its one expert.
@@ -742,6 +741,7 @@ def _history(steps: Sequence[_Step]) -> FieldHistory:
         flag=latest_spell(zip(keys, (each.flag for each in waits), strict=True)),
         sensitive=latest_spell(zip(keys, (each.sensitive for each in waits), strict=True)),
         disagreement=latest_spell(zip(keys, (each.disagreement for each in waits), strict=True)),
+        reopened_by_expert=bool(steps) and steps[-1].reopened,
     )
 
 
@@ -836,7 +836,7 @@ def _judged(
     # or whose sensitive species one expert alone agreed on (UC-19 V4.2, D-943, UC-07 V3).
     passed = availability is not None and bool(availability.passed)
     stood = steps[-1].ground if steps else None
-    owed = passed or waits_for_a_second_expert(history, kept) or bool(steps and steps[-1].reopened)
+    owed = passed or waits_for_a_second_expert(history, kept) or history.reopened_by_expert
     if now.final_kind is not None and not (stood and stood.holds_finer_rank_than(now)):
         return FieldJudgement(
             FieldState.FINAL,
@@ -869,7 +869,7 @@ def _judged(
         needs_another_expert=(now.waits_for_expert or owed) and nobody,
         names_sensitive_species=sensitive,
         history=history,
-        more_annotators=now.need.annotators,
+        more_annotators=0 if history.reopened_by_expert else now.need.annotators,
         more_experts=now.need.experts,
         values_ahead=now.values,
         number_ahead=now.number,

@@ -126,6 +126,38 @@ def _only_the_rows_of_a_joined_track_are_not_final(scene: _Scene) -> None:
     )
 
 
+def _remove(scene: _Scene, track: TrackId) -> None:
+    # No arrival: her own removal takes effect on her computer while its record still waits (D-577).
+    scene.change(
+        "INSERT INTO removal_record (id, removed) VALUES (?, ?)", str(uuid.uuid4()), str(track)
+    )
+
+
+def _only_the_rows_of_a_removed_animal_are_not_final(scene: _Scene) -> None:
+    _remove(scene, _the_rows_of_another_animal_are_not_final(scene))
+
+
+def _the_only_animal_with_rows_is_removed(scene: _Scene) -> None:
+    _every_field_is_final(scene)
+    _remove(scene, scene.batch.track)
+
+
+def _a_removed_animal_waits_for_the_experts(scene: _Scene) -> None:
+    removed = _the_rows_of_another_animal_are_not_final(scene)
+    _the_rows_of_another_animal_are_not_final(scene)
+    _queued(scene, ReviewReason.SENSITIVE_SPECIES, waiting=True)
+    scene.change(
+        "DELETE FROM review_queue_entry WHERE field_of_a_sequence IN"
+        " (SELECT id FROM field_of_a_sequence WHERE track IS NOT ?)",
+        str(removed),
+    )
+    _remove(scene, removed)
+
+
+def _an_expert_reopened_every_field(scene: _Scene) -> None:
+    scene.change("UPDATE field_of_a_sequence SET state = ?, reopened_by_expert = 1", "Open")
+
+
 def _the_field_has_no_row_yet(scene: _Scene) -> None:
     scene.change("DELETE FROM observation_field")
 
@@ -246,6 +278,10 @@ def _every_field_is_flagged(scene: _Scene) -> None:
         (_every_field_is_final, False),
         (_the_rows_of_another_animal_are_not_final, True),
         (_only_the_rows_of_a_joined_track_are_not_final, False),
+        (_only_the_rows_of_a_removed_animal_are_not_final, False),
+        (_the_only_animal_with_rows_is_removed, True),
+        (_a_removed_animal_waits_for_the_experts, True),
+        (_an_expert_reopened_every_field, True),
         (_the_field_has_no_row_yet, True),
         (_Scene.she_answers, False),
         (_her_answer_is_discarded, True),

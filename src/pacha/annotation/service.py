@@ -353,6 +353,7 @@ from pacha.annotation.rule_effect import RuleEffects
 from pacha.annotation.rule_reading import values_of
 from pacha.annotation.rule_records import RuleReads
 from pacha.annotation.sequence_fields import field_counted_on
+from pacha.annotation.sequences_left import sequences_to_annotate
 from pacha.annotation.shown_boxes import HiddenBoxes, hidden_boxes, reaches_threshold
 from pacha.annotation.standing_reads import StandingReads
 from pacha.annotation.subscriber import find_field_of_a_sequence
@@ -643,6 +644,7 @@ from pacha.shared_kernel.field_reading import (
     joined_no_other,
     may_answer,
     sequences_left_to,
+    track_goes_on,
 )
 from pacha.shared_kernel.files import OwnFile, from_column
 from pacha.shared_kernel.identifiers import (
@@ -697,16 +699,19 @@ DEFAULT_BATCH_SIZE: Final[Mapping[BatchKind, int]] = MappingProxyType(
 REVIEW_REMINDER_FIELDS: Final = 50
 REVIEW_REMINDER_AGE: Final = dt.timedelta(days=3)
 FIELDS_REOPENED_BY_A_DISCARD: Final = (
-    "SELECT DISTINCT f.id, f.sequence, f.field FROM answer a JOIN observation o ON o.id = a.id"
+    "SELECT DISTINCT f.id, f.sequence, f.field FROM answer a"  # noqa: S608  # nosec B608  # Joins a constant only.
+    " JOIN observation o ON o.id = a.id"
     " JOIN field_of_a_sequence f ON f.id = o.field_of_a_sequence"
     " WHERE a.counted = 0 AND a.not_counted_reason = ? AND f.state != ?"
     " AND NOT EXISTS (SELECT 1 FROM review_queue_entry q"
     " WHERE q.field_of_a_sequence = f.id AND q.waiting = 1)"
+    f" AND {track_goes_on('f')}"
 )
 """The statement of the reopened fields that need an annotation batch (UC-06 V11).
 
 Each one lost an answer to a discard and is not Final. A field that waits for the experts stays out,
-since it needs a review batch (UC-06 V5).
+since it needs a review batch (UC-06 V5), and so does a field of an animal that a person removed,
+since nobody answers it (UC-02 V7.4).
 
 The statement starts at the discarded answers, since they are few and an index holds them apart. A
 statement that starts at the fields reads every discarded answer again for each field that is not
@@ -12889,8 +12894,10 @@ class Annotation:
     ) -> dict[tuple[SequenceId, ObservationFieldId], FieldReaders]:
         """Find the fields that an annotation batch still asks of the sequences that it holds.
 
-        ``asks_annotators`` of the kernel decides which field still has work. The reads that hide a
-        Final value from a person who has not answered yet use the same condition (D-1018).
+        ``asks_annotators`` of the kernel decides which field still has work. A field that an
+        expert's answer took out of Final has none, since it waits for the other experts (D-943).
+        The reads that hide a Final value from a person who has not answered yet use the same
+        condition, but they count that field (D-1018).
 
         Args:
             batch: The batch, which gives the fields that it asks.
@@ -12904,7 +12911,7 @@ class Annotation:
             " COALESCE(o.readers, ?) FROM json_each(?) m"
             " JOIN annotation_batch_asked_fields f ON f.annotation_batch = ?"
             " LEFT JOIN observation_field o ON o.id = f.observation_field"
-            f" WHERE {asks_annotators('m.value', 'f.observation_field')}",
+            f" WHERE {asks_annotators('m.value', 'f.observation_field', counts_reopened=False)}",
             (
                 FieldReaders.EVERY_MEMBER.value,
                 json.dumps(sorted(str(sequence) for sequence in held)),
@@ -13380,8 +13387,13 @@ class Annotation:
     ) -> AssignmentSummary:
         """Read an assignment with its batch, the sequences left to its holder and their media.
 
-        The sequences left are those the assignment covers that hold a field still waiting for
-        the holder, by the roles she holds now (UC-01 main.4, D-521, D-955).
+        The sequences left are those the assignment covers that still wait for her. For an
+        annotation batch they follow the rule of her canvas and her home
+        (``sequences_to_annotate``). Those two count every sequence that the batch holds now, so
+        they show more when the batch holds one that the assignment does not cover. A sequence
+        whose species went to the experts as «Especie sensible» counts in all three, although a
+        take skips it (UC-02 main.1, D-944). For a review batch they are the sequences with a
+        doubtful field that waits for her, by the roles she holds now (UC-01 main.4, D-521, D-955).
 
         Steps that call it: get_open_assignment 3, get_assignment 3 and list_open_assignments 3.
 
@@ -13396,30 +13408,28 @@ class Annotation:
             UnknownIdentifierError: When no batch assignment has the identifier, because the
                 caller broke a precondition; the local API answers 404.
         """
-        row = self._own.connection.execute(
-            "SELECT a.kind, a.state, a.holder, b.batch, b.covered_sequences FROM assignment a"
-            " JOIN batch_assignment b ON b.id = a.id WHERE a.id = ?",
-            (str(assignment),),
-        ).fetchone()
-        if row is None:
-            message = f"no batch assignment {assignment} exists"
-            raise UnknownIdentifierError(message)
-        kind, state, holder_text, batch_text, column = (str(part) for part in row)
-        holder = PersonId(UUID(holder_text))
-        covered, _ = BatchAssignment.read_column(column)
-        a_batch = self._find_batch(BatchId(UUID(batch_text)), active_experts=active_experts)
-        roles = set(self._need(self._people, "the people view").get_person(holder).roles_in_force)
-        left = {f.sequence for f in a_batch.open_fields if f.waits_for(holder, roles)}
+        held = DistributionReads(self._own.connection).assignment(assignment)
+        a_batch = self._find_batch(held.batch, active_experts=active_experts)
         return AssignmentSummary(
             assignment=assignment,
             batch=a_batch.id,
             code=a_batch.code,
-            kind=AssignmentKind(kind),
-            state=AssignmentState(state),
-            sequences_left=len(left & covered),
+            kind=held.kind,
+            state=held.state,
+            sequences_left=len(self._waiting_for_holder(held, a_batch) & held.covered),
             media_size=self._need(self._media, "the media view").total_size(a_batch.id),
-            holder=holder,
-            sequence_count=len(covered),
+            holder=held.holder,
+            sequence_count=len(held.covered),
+        )
+
+    def _waiting_for_holder(self, held: AssignmentReading, a_batch: Batch) -> frozenset[SequenceId]:
+        if a_batch.kind is BatchKind.ANNOTATION:
+            return sequences_to_annotate(self._own.connection, held)
+        holder = self._need(self._people, "the people view").get_person(held.holder)
+        return frozenset(
+            field.sequence
+            for field in a_batch.open_fields
+            if field.waits_for(held.holder, holder.roles_in_force)
         )
 
     def _summarise_offer(

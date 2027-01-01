@@ -156,6 +156,17 @@ def test_the_sequences_left_hold_a_field_that_she_showed_only_while_no_other_exp
     assert shown.sequences_left == tuple(scene.offer.sequences[left])
 
 
+def test_her_record_of_a_review_batch_counts_the_sequences_whose_doubt_waits_for_her(
+    queue: ReviewQueue,
+) -> None:
+    scene = queue.scene
+    queue.answer()
+
+    summary = queue.world.service.get_assignment(scene.expert, scene.assignment)
+
+    assert summary.sequences_left == len(scene.offer.sequences) - 1
+
+
 def test_the_sequences_left_leave_out_the_answered_sequence_though_another_row_of_it_waits(
     queue: ReviewQueue,
 ) -> None:

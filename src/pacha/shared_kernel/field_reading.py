@@ -7,9 +7,11 @@ The kernel imports no module (C14 of D-1066), so the rules live here once:
 - ``may_answer`` tells whether her roles open a restricted field to her (D-955).
 - ``sequences_left_to`` finds the sequences that she still has to answer. She reads no Final value
   there, so her own work stays independent (D-1018).
-- ``asks_annotators`` tells whether a field of a sequence still has work for annotators, which the
-  work of a batch and ``sequences_left_to`` both read.
-- ``joined_no_other`` leaves out the rows that wait for nobody, since their track joined another.
+- ``asks_annotators`` tells whether a field of a sequence still has work for annotators. The work of
+  a batch and ``sequences_left_to`` both read it, but only the second counts a field that an expert
+  reopened.
+- ``joined_no_other`` leaves out the rows that wait for nobody, since their track joined another,
+  and ``track_goes_on`` leaves out the rows of a removed animal too.
 - ``final_value_name`` gives the words that a Final field shows.
 """
 
@@ -64,35 +66,61 @@ def joined_no_other(row: str) -> str:
     )
 
 
-def asks_annotators(sequence: str, field: str) -> str:
-    """Write the SQL condition that a field of a sequence still has work for annotators.
+def track_goes_on(row: str) -> str:
+    """Write the SQL condition that leaves out the fields of a track that ended.
 
-    The following rules decide it:
-
-    - A sequence in repair asks nobody (D-301).
-    - A field has work left when it has no row yet, or when one of its rows, one per animal for a
-      field answered per animal, is not Final (D-269). The rows of a track that joined another
-      never become Final, so they give no work (UC-37).
-    - A species that went to the experts as «Especie sensible» needs no more annotators (D-944).
+    Nobody answers such a field: a person removed its animal (UC-02 V7.4), or the track joined
+    another one (UC-37 main.1). A removal counts here from the moment her computer writes it, since
+    she sees her own act at once (D-577). The condition keeps the row of a whole sequence, which
+    has no track.
 
     Args:
-        sequence: The column of the statement that names the sequence.
-        field: The column that names the observation field.
+        row: The name that the statement gives to its row of ``field_of_a_sequence``.
 
     Returns:
         The condition, which takes no parameter.
     """
     return (
+        "NOT EXISTS"  # noqa: S608  # nosec B608  # The name of a row in a fixed statement.
+        f" (SELECT 1 FROM removal_record r WHERE r.removed = {row}.track)"
+    )
+
+
+def asks_annotators(sequence: str, field: str, *, counts_reopened: bool) -> str:
+    """Write the SQL condition that a field of a sequence still has work for annotators.
+
+    The following rules decide it:
+
+    - A sequence in repair asks nobody (D-301).
+    - The rows of a track that ended count for nothing, as if the field had no row there
+      (``track_goes_on``).
+    - A field has work left when it has no row yet, or when one of its rows, one per animal for a
+      field answered per animal, is not Final (D-269).
+    - A row that an expert's answer took out of Final waits for the other experts, so a batch has no
+      work there (D-943). Only ``counts_reopened`` makes it count.
+    - A species that went to the experts as «Especie sensible» needs no more annotators (D-944).
+
+    Args:
+        sequence: The column of the statement that names the sequence.
+        field: The column that names the observation field.
+        counts_reopened: Whether a row that an expert's answer took out of Final counts as work.
+            A batch asks nobody new for it. A person who already holds the batch still finds the
+            sequence on her canvas, so what she has left to answer counts it (D-1018).
+
+    Returns:
+        The condition, which takes no parameter.
+    """
+    left_out = "" if counts_reopened else " AND s.reopened_by_expert IS NOT 1"
+    its_rows = f"s.sequence = {sequence} AND s.field = {field} AND {track_goes_on('s')}"
+    return (
         "NOT EXISTS (SELECT 1 FROM sequence_repair r"  # noqa: S608  # nosec B608  # The names of two columns.
         f"  WHERE r.sequence = {sequence} AND r.in_repair = 1)"
-        " AND (NOT EXISTS (SELECT 1 FROM field_of_a_sequence s"
-        f"   WHERE s.sequence = {sequence} AND s.field = {field})"
-        "  OR EXISTS (SELECT 1 FROM field_of_a_sequence s"
-        f"   WHERE s.sequence = {sequence} AND s.field = {field}"
-        f"   AND s.state <> '{FieldState.FINAL.value}' AND {joined_no_other('s')}))"
+        f" AND (NOT EXISTS (SELECT 1 FROM field_of_a_sequence s WHERE {its_rows})"
+        f"  OR EXISTS (SELECT 1 FROM field_of_a_sequence s WHERE {its_rows}"
+        f"   AND s.state <> '{FieldState.FINAL.value}'{left_out}))"
         " AND NOT EXISTS (SELECT 1 FROM field_of_a_sequence s"
         "  JOIN review_queue_entry q ON q.field_of_a_sequence = s.id"
-        f"  WHERE s.sequence = {sequence} AND s.field = {field}"
+        f"  WHERE {its_rows}"
         f"  AND q.waiting = 1 AND q.reason = '{ReviewReason.SENSITIVE_SPECIES.value}')"
     )
 
@@ -111,7 +139,7 @@ _LEFT_TO_HER: Final = (
     " AND json_extract(b.covered_sequences, '$.arrival') IS NOT NULL"
     " AND m.sequence IN (SELECT value FROM json_each(b.covered_sequences, '$.sequences'))"
     " AND COALESCE(o.readers, ?) IN (SELECT value FROM json_each(?))"
-    f" AND {asks_annotators('m.sequence', 'f.observation_field')}"
+    f" AND {asks_annotators('m.sequence', 'f.observation_field', counts_reopened=True)}"
     " AND NOT EXISTS (SELECT 1 FROM field_of_a_sequence s"
     "  JOIN observation n ON n.field_of_a_sequence = s.id JOIN answer w ON w.id = n.id"
     "  WHERE s.sequence = m.sequence AND s.field = f.observation_field"
