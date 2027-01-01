@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Final, Self
 
 from pacha.annotation.defaults import DEFAULT_RULE, FieldRole
+from pacha.annotation.ports import ExchangesOfRecords
 from pacha.annotation.sequence_fields import field_identifier, insert_field_row
 from pacha.shared_kernel.dtos import Answer, Box, BoxDeletion, BoxPlacement, FrameRef
 from pacha.shared_kernel.enumerations import AnswerKind, DeletionReach, Role
@@ -92,6 +93,7 @@ class AnimalsApart:
         people: int = 2,
         sequences: int = 1,
         further: tuple[FieldRole, ...] = (),
+        exchanges: ExchangesOfRecords | None = None,
     ) -> Iterator[Self]:
         """Found the organisation, let each person take the batch, and open the computers.
 
@@ -101,12 +103,14 @@ class AnimalsApart:
             sequences: How many sequences they annotate.
             further: The roles of the fields that the batch asks beside the observation type and
                 the behaviour.
+            exchanges: Tells the first computer which exchange brought a record, or None to note
+                no changed field.
 
         Yields:
             The scene; no person has boxed or answered yet.
         """
         with contextlib.ExitStack() as opened:
-            first = opened.enter_context(PartitionWorld.open(folder / "0"))
+            first = opened.enter_context(PartitionWorld.open(folder / "0", exchanges=exchanges))
             # The batch's own support gives its first sequence a track, so the scene leaves that
             # sequence alone.
             batch = FoundedBatch.found(first, sequences=sequences + 1, further=further)

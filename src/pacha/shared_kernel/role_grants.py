@@ -8,6 +8,11 @@ microsecond later her grant is Expired. The people view and the store of Synchro
 membership call ``role_grant_at``, so the enforcement point and every module that reads a role
 apply this one rule (D-190). An act that a coordinator counts after its author's role ended needs
 a role that she held by then, which ``role_was_given`` tells (CE-7, UC-10 E9).
+
+A computer writes a grant's first instant to the microsecond, and a notary's stamp carries whole
+seconds. A founding granted at 01:00:19.9 and stamped at 01:00:19 would then arrive before the
+role that it gives. ``role_has_begun`` therefore reads the first instant at the second, and every
+rule here and the arrival check call it (D-1114).
 """
 
 import datetime as dt
@@ -24,12 +29,29 @@ class RoleGrantAt:
     Attributes:
         state: The conceptual model's state of the grant: Withdrawn once removed, Expired after
             its last instant, and Granted otherwise.
-        in_force: Whether the grant's role counts at the instant: its state is Granted and the
-            instant is not before the grant's first instant.
+        in_force: Whether the grant's role counts at the instant: its state is Granted and its
+            role has begun.
     """
 
     state: RoleGrantState
     in_force: bool
+
+
+def role_has_begun(start: dt.datetime, at: dt.datetime) -> bool:
+    """Tell whether a grant's first instant has come, read at the second, as a stamp is.
+
+    The arrival check compares the grant with a notary's stamp, which drops the fraction of its
+    second (D-371). The first instant loses its fraction too, so an act that arrives within the
+    second of a grant finds the role begun (D-1114).
+
+    Args:
+        start: The grant's first instant.
+        at: The instant of the reading, such as the arrival stamp of an act.
+
+    Returns:
+        True from the start of the second that holds the first instant.
+    """
+    return start.replace(microsecond=0) <= at
 
 
 def role_grant_at(
@@ -57,7 +79,8 @@ def role_grant_at(
         state = RoleGrantState.EXPIRED
     else:
         state = RoleGrantState.GRANTED
-    return RoleGrantAt(state, in_force=state is RoleGrantState.GRANTED and validity.start <= at)
+    begun = role_has_begun(validity.start, at)
+    return RoleGrantAt(state, in_force=state is RoleGrantState.GRANTED and begun)
 
 
 def role_was_given(start: dt.datetime, removed: dt.datetime | None, by: dt.datetime) -> bool:
@@ -72,4 +95,4 @@ def role_was_given(start: dt.datetime, removed: dt.datetime | None, by: dt.datet
         True when the person held the role at the instant or earlier. A grant that was removed
         before its first instant never gave its role.
     """
-    return start <= by and (removed is None or start <= removed)
+    return role_has_begun(start, by) and (removed is None or role_has_begun(start, removed))

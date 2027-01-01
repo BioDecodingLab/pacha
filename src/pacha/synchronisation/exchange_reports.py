@@ -7,6 +7,9 @@ rules shape their results:
 - Only an exchange that completed sent what waited and received everyone's records. The report
   therefore describes the last exchange that completed, and its end gives the time of the last
   synchronisation (UC-10 E1 to E3, UC-51 E1.1).
+- An exchange that stops halfway may leave the records that it received to the next one that
+  completes (UC-10 E2). The changed fields of the report therefore cover every exchange since the
+  one that completed before, while its counts are those of the completed exchange alone.
 - Every outcome but «unreachable» reached the store, so the time offline counts from the end of
   the last exchange with another outcome (UC-02 E3).
 - An exchange refuses an act once it has seen the act's file, so the refused acts of an exchange
@@ -27,6 +30,7 @@ from pacha.shared_kernel.enumerations import ExchangeOutcome as ShownOutcome
 from pacha.shared_kernel.enumerations import RefusedActReason
 from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId, RecordId
+from pacha.shared_kernel.views import ExchangeLog
 from pacha.synchronisation.exchange_store import ExchangeOutcome, FileState
 
 # The time offline after which PACHA reminds a person, once, that her answers count only when
@@ -50,12 +54,19 @@ _SHOWN: Final = MappingProxyType(
 # parameters. A copy of a file at another path keeps the fingerprint of the accepted row, so
 # each record joins the one accepted row of its file.
 _LAST: Final = (
-    "SELECT started_at, finished_at, sent_records, received_records, outcome FROM exchange_log"
+    "SELECT id, started_at, finished_at, sent_records, received_records, outcome FROM exchange_log"
     " ORDER BY started_at DESC, finished_at DESC LIMIT 1"
 )
 _LAST_COMPLETED: Final = (
-    "SELECT started_at, finished_at, sent_records, received_records, outcome FROM exchange_log"
+    "SELECT id, started_at, finished_at, sent_records, received_records, outcome FROM exchange_log"
     " WHERE outcome = ? ORDER BY started_at DESC, finished_at DESC LIMIT 1"
+)
+# The exchange ?1 and those since the one that completed before it, the oldest first. Each outcome
+# counts, since a connection may also drop after the first files came down.
+_SINCE_THE_ONE_BEFORE: Final = (
+    "SELECT id, started_at FROM exchange_log WHERE started_at <= ?1 AND started_at > COALESCE("
+    "(SELECT MAX(started_at) FROM exchange_log WHERE outcome = ?2 AND started_at < ?1), '')"
+    " ORDER BY started_at"
 )
 _NEXT_START: Final = "SELECT MIN(started_at) FROM exchange_log WHERE started_at > ?"
 _LAST_SUCCESS: Final = "SELECT MAX(finished_at) FROM exchange_log WHERE outcome = ?"
@@ -86,6 +97,7 @@ class LoggedExchange:
     """One exchange of this computer, as its row in the exchange log keeps it.
 
     Attributes:
+        identifier: The row's identifier.
         started_at: When the exchange began, by the trusted clock.
         finished_at: When it ended.
         sent_records: The records of the files it sent.
@@ -93,6 +105,7 @@ class LoggedExchange:
         outcome: How it ended.
     """
 
+    identifier: uuid.UUID
     started_at: dt.datetime
     finished_at: dt.datetime
     sent_records: int
@@ -160,6 +173,24 @@ class ExchangeReads:
         """Give the exchange that completed last, or None while none has completed."""
         completed = (to_column(ExchangeOutcome.COMPLETED),)
         return _logged(self._connection.execute(_LAST_COMPLETED, completed).fetchone())
+
+    def reported_with(self, completed: LoggedExchange) -> list[ExchangeLog]:
+        """Give the exchanges whose changed fields the report of a completed exchange lists.
+
+        Args:
+            completed: The exchange that completed.
+
+        Returns:
+            Every exchange since the one that completed before it, and the exchange itself last.
+        """
+        bounds = (to_column(completed.started_at), to_column(ExchangeOutcome.COMPLETED))
+        return [
+            ExchangeLog(
+                identifier=uuid.UUID(str(identifier)),
+                started_at=dt.datetime.fromisoformat(str(started)),
+            )
+            for identifier, started in self._connection.execute(_SINCE_THE_ONE_BEFORE, bounds)
+        ]
 
     def last_reached(self) -> dt.datetime | None:
         """Give the end of the last exchange that reached the store, or None before the first."""
@@ -231,8 +262,9 @@ class ExchangeReads:
 def _logged(row: tuple[object, ...] | None) -> LoggedExchange | None:
     if row is None:
         return None
-    started, finished, sent, received, outcome = row
+    identifier, started, finished, sent, received, outcome = row
     return LoggedExchange(
+        identifier=uuid.UUID(str(identifier)),
         started_at=dt.datetime.fromisoformat(str(started)),
         finished_at=dt.datetime.fromisoformat(str(finished)),
         sent_records=int(str(sent)),

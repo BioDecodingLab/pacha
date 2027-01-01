@@ -11,9 +11,10 @@ import datetime as dt
 import sqlite3
 from collections.abc import Collection
 
-from pacha.annotation.answering import OwnStanding, field_state
+from pacha.annotation.answering import OwnStanding
 from pacha.shared_kernel.enumerations import AnswerState, FieldState, NotCountedReason
 from pacha.shared_kernel.identifiers import ObservationFieldId, PersonId, SequenceId
+from pacha.shared_kernel.sequence_states import field_state
 from pacha.shared_kernel.views import identifier_list
 
 

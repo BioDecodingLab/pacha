@@ -14,10 +14,10 @@ import uuid
 from typing import Final
 
 from pacha.annotation.answering import COUNT_COLUMN
-from pacha.annotation.domain import may_answer
 from pacha.annotation.ports import RolesOnArrival
 from pacha.shared_kernel.dtos import RaisedCount, TrackView
 from pacha.shared_kernel.enumerations import FieldReaders, NotCountedReason, Role
+from pacha.shared_kernel.field_reading import may_answer
 from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import (
     BatchId,

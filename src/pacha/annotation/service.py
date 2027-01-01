@@ -42,7 +42,6 @@ from pacha.annotation.answering import (
     SequenceStanding,
     answer_counts,
     comment_readers,
-    field_state,
     fields_in_order,
     notice_kind,
     raised_counts,
@@ -192,7 +191,6 @@ from pacha.annotation.domain import (
     count_left_out,
     estimate_difficulty,
     left_out_reason,
-    may_answer,
     night_share,
     opened_by_a_box,
     passes_filters,
@@ -346,7 +344,7 @@ from pacha.annotation.reviewing import AnswerRow, HeldRow, MessageRow, ProposalR
 from pacha.annotation.rule_effect import RuleEffects
 from pacha.annotation.rule_reading import values_of
 from pacha.annotation.rule_records import RuleReads
-from pacha.annotation.sequence_fields import field_counted_on, joined_no_other
+from pacha.annotation.sequence_fields import field_counted_on
 from pacha.annotation.shown_boxes import HiddenBoxes, hidden_boxes
 from pacha.annotation.standing_reads import StandingReads
 from pacha.annotation.subscriber import find_field_of_a_sequence
@@ -630,6 +628,13 @@ from pacha.shared_kernel.enumerations import (
     WithheldItem,
 )
 from pacha.shared_kernel.errors import InvalidInputError, UnknownIdentifierError
+from pacha.shared_kernel.field_reading import (
+    asks_annotators,
+    final_value_name,
+    joined_no_other,
+    may_answer,
+    sequences_left_to,
+)
 from pacha.shared_kernel.files import OwnFile, from_column
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
@@ -666,6 +671,7 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import Record, new_record_id, with_random_value
 from pacha.shared_kernel.seen_versions import SeenVersions
+from pacha.shared_kernel.sequence_states import field_state
 from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.values import Interval, MultilingualText, PersonReading, Schedule
 from pacha.shared_kernel.views import HELD_SEQUENCES, identifier_list
@@ -1211,13 +1217,8 @@ def _final_name(field: FieldRow, names: Mapping[FieldValueId, str]) -> str | Non
     # A Final field shows its value, its number or the kind of answer that closed it (A84).
     if not field.final:
         return None
-    if field.final_number is not None:
-        return f"{field.final_number:g}"
-    if field.final_values:
-        return ", ".join(names.get(value, str(value)) for value in field.final_values)
-    # A species field may be Final at a genus that the list holds no value of, which has no name
-    # to show here (D-293).
-    return None if field.final_kind in {None, FinalKind.VALUE} else field.final_kind.value
+    named = [names.get(value, str(value)) for value in field.final_values]
+    return final_value_name(field.final_kind, field.final_number, named)
 
 
 @dataclass(frozen=True)
@@ -12871,11 +12872,8 @@ class Annotation:
     ) -> dict[tuple[SequenceId, ObservationFieldId], FieldReaders]:
         """Find the fields that an annotation batch still asks of the sequences that it holds.
 
-        A field has work left when no row of it exists yet, or when a row of it, one per animal for
-        a field answered per animal, is not Final (D-269). A sequence in repair has none, as in a
-        review batch. A species that went to the experts as «Especie sensible» needs no more
-        annotators, so it leaves the work of the batch (D-944). Only the comparison of the states
-        leaves out a track that joined another, since its rows never become Final.
+        ``asks_annotators`` of the kernel decides which field still has work. The reads that hide a
+        Final value from a person who has not answered yet use the same condition (D-1018).
 
         Args:
             batch: The batch, which gives the fields that it asks.
@@ -12889,23 +12887,11 @@ class Annotation:
             " COALESCE(o.readers, ?) FROM json_each(?) m"
             " JOIN annotation_batch_asked_fields f ON f.annotation_batch = ?"
             " LEFT JOIN observation_field o ON o.id = f.observation_field"
-            " WHERE NOT EXISTS (SELECT 1 FROM sequence_repair r"
-            "  WHERE r.sequence = m.value AND r.in_repair = 1) AND ("
-            "  NOT EXISTS (SELECT 1 FROM field_of_a_sequence s"
-            "   WHERE s.sequence = m.value AND s.field = f.observation_field)"
-            "  OR EXISTS (SELECT 1 FROM field_of_a_sequence s"
-            "   WHERE s.sequence = m.value AND s.field = f.observation_field"
-            f"   AND s.state != ? AND {joined_no_other('s')}))"
-            " AND NOT EXISTS (SELECT 1 FROM field_of_a_sequence s"
-            "  JOIN review_queue_entry q ON q.field_of_a_sequence = s.id"
-            "  WHERE s.sequence = m.value AND s.field = f.observation_field"
-            "  AND q.waiting = 1 AND q.reason = ?)",
+            f" WHERE {asks_annotators('m.value', 'f.observation_field')}",
             (
                 FieldReaders.EVERY_MEMBER.value,
                 json.dumps(sorted(str(sequence) for sequence in held)),
                 str(batch),
-                FieldState.FINAL.value,
-                ReviewReason.SENSITIVE_SPECIES.value,
             ),
         ).fetchall()
         return {
@@ -12917,7 +12903,7 @@ class Annotation:
 
     def _answered_by(self, sequence: str, field: str) -> frozenset[PersonId]:
         # A discarded answer counts as no answer, and a superseded one is replaced by a newer
-        # answer of the same person (D-521, D-419).
+        # answer of the same person (D-521, D-419), as the kernel's sequences_left_to reads them.
         rows = self._own.connection.execute(
             "SELECT DISTINCT a.classified_by FROM answer a"
             " JOIN observation o ON o.id = a.id"
@@ -13368,14 +13354,9 @@ class Annotation:
         Returns:
             The sequences of her unfinished annotation assignments with a field waiting for her.
         """
-        held: set[SequenceId] = set()
-        for row in DistributionReads(self._own.connection).unfinished():
-            if row.holder == coordinator and row.kind is AssignmentKind.ANNOTATION:
-                open_fields = self._find_batch(row.batch).open_fields
-                held |= {
-                    f.sequence for f in open_fields if f.waits_for(coordinator, roles)
-                } & row.covered
-        return frozenset(held)
+        statement, parameters = sequences_left_to(coordinator, roles)
+        rows = self._own.connection.execute(statement, parameters)
+        return frozenset(SequenceId(UUID(str(sequence))) for (sequence,) in rows)
 
     def _summarise_assignment(
         self, assignment: AssignmentId, active_experts: frozenset[PersonId]

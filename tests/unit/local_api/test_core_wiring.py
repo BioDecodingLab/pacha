@@ -8,7 +8,7 @@ import pytest
 from pacha.annotation.subscriber import AnnotationSubscriber
 from pacha.local_api.core import WIRING, _subscribers
 from pacha.shared_kernel.files import Module
-from pacha.shared_kernel.views import ModelsView, PeopleView
+from pacha.shared_kernel.views import ExchangeLogView, ModelsView, PeopleView
 
 
 def test_the_models_catch_up_before_annotation_reads_their_thresholds() -> None:
@@ -19,10 +19,12 @@ def test_the_models_catch_up_before_annotation_reads_their_thresholds() -> None:
     assert order.index(Module.MODELS) < order.index(Module.ANNOTATION)
 
 
-def test_the_core_hands_annotation_the_view_that_tells_which_boxes_a_person_saw(
+def test_the_core_hands_annotation_the_views_of_the_boxes_seen_and_of_the_exchanges(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    people, models = (create_autospec(view, instance=True) for view in (PeopleView, ModelsView))
+    people, models, exchanges = (
+        create_autospec(view, instance=True) for view in (PeopleView, ModelsView, ExchangeLogView)
+    )
     handed: list[tuple[object, ...]] = []
 
     def reading_people(*views: object) -> Callable[[object], None]:
@@ -31,7 +33,8 @@ def test_the_core_hands_annotation_the_view_that_tells_which_boxes_a_person_saw(
 
     monkeypatch.setattr(AnnotationSubscriber, "reading_people", reading_people)
 
-    _subscribers(people, models)
+    _subscribers(people, models, exchanges)
 
-    # Without the view, a box of the detector that a person kept matches nobody's box.
-    assert handed == [(people, models)]
+    # Without the view of the models, a box of the detector that a person kept matches nobody's
+    # box. Without the view of the exchanges, the report of an exchange lists no field.
+    assert handed == [(people, models, exchanges)]

@@ -1,9 +1,10 @@
-"""The state of a whole sequence, which follows from the states of its fields (D-269).
+"""The state of a field and of a whole sequence, each from the states of its rows (D-269).
 
 Only a field of a sequence becomes Final. Annotation asks whether a sequence is complete, to free
 it from its batch, and ``FieldOfASequenceView`` counts a deployment's sequences by state for the
-Field register. Both apply the rule from here, because the kernel imports no module (C14 of
-D-1066).
+Field register. ``FieldView`` gives the state of each field that an exchange changed, as
+Annotation gives it (UC-10 main.2). They apply the rules from here, because the kernel imports no
+module (C14 of D-1066).
 """
 
 from collections.abc import Collection, Mapping
@@ -13,6 +14,24 @@ from pacha.shared_kernel.identifiers import ObservationFieldId
 
 type StatesByField = Mapping[ObservationFieldId, Collection[FieldState]]
 """The states of each field's rows on one sequence, one row per track for a field per animal."""
+
+
+def field_state(states: Collection[FieldState]) -> FieldState:
+    """Give the state of a field over its rows, one per track for a field answered per animal.
+
+    The field is Final only when every row is, and Open when one row is (D-269).
+
+    Args:
+        states: The state of each row.
+
+    Returns:
+        The field's state.
+    """
+    if states and all(state is FieldState.FINAL for state in states):
+        return FieldState.FINAL
+    if FieldState.OPEN in states:
+        return FieldState.OPEN
+    return FieldState.UNANNOTATED
 
 
 def is_complete(asked: Collection[ObservationFieldId], states: StatesByField) -> bool:

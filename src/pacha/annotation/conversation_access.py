@@ -19,8 +19,9 @@ from dataclasses import dataclass
 from enum import Enum, auto
 
 from pacha.annotation.distribution import readable
-from pacha.annotation.domain import FieldHolders, may_answer
+from pacha.annotation.domain import FieldHolders
 from pacha.shared_kernel.enumerations import Role
+from pacha.shared_kernel.field_reading import may_answer
 from pacha.shared_kernel.identifiers import ObservationFieldId, PersonId
 
 

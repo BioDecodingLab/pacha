@@ -497,6 +497,20 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "field_state_change" (\n'
+            '  "sequence" TEXT NOT NULL, -- SequenceId\n'
+            "  -- ObservationFieldId: over every animal of the sequence\n"
+            '  "field" TEXT NOT NULL,\n'
+            '  "exchange" TEXT NOT NULL, -- the exchange whose records changed it\n'
+            '  "started_at" TEXT NOT NULL, -- DateTime (D-371): when that exchange began\n'
+            '  "state_before" TEXT NOT NULL, -- FieldState: before the exchange\n'
+            '  "state_after" TEXT NOT NULL, -- FieldState: after its last record so far\n'
+            '  "arrived_at" TEXT NOT NULL, -- DateTime (D-1091): the arrival of that record\n'
+            '  "record" TEXT NOT NULL, -- RecordId: that record, which breaks a tie of stamps\n'
+            '  PRIMARY KEY ("sequence", "field", "exchange")\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "field_value" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the FieldValue\n'
             '  "name" TEXT NOT NULL, -- MultilingualText\n'
@@ -1175,6 +1189,7 @@ TABLES: Final = Tables(
         ('CREATE INDEX "field_of_a_sequence_by_sequence"\n  ON "field_of_a_sequence" ("sequence")'),
         ('CREATE INDEX "field_of_a_sequence_by_track"\n  ON "field_of_a_sequence" ("track")'),
         ('CREATE INDEX "field_reliability_by_field"\n  ON "field_reliability" ("field")'),
+        ('CREATE INDEX "field_state_change_by_exchange"\n  ON "field_state_change" ("exchange")'),
         ('CREATE INDEX "field_value_by_field"\n  ON "field_value" ("field")'),
         (
             'CREATE INDEX "field_value_replacing_values_by_replacing_values"\n'

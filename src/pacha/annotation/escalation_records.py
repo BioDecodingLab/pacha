@@ -52,6 +52,7 @@ from pacha.shared_kernel.enumerations import AssignmentKind, AssignmentState
 from pacha.shared_kernel.files import OwnFile, to_column
 from pacha.shared_kernel.identifiers import AssignmentId, FieldOfASequenceId, PersonId
 from pacha.shared_kernel.records import Record, Verdict
+from pacha.shared_kernel.review_waits import STILL_WITH_ITS_HOLDER
 from pacha.shared_kernel.values import ArrivalKey
 
 ESCALATION = Escalation.record_type
@@ -157,16 +158,10 @@ def held_fields(
         "SELECT ef.escalation,"  # noqa: S608  # nosec B608  # Fixed text, no value.
         " ef.field_of_a_sequence, a.holder, a.state"
         " FROM escalation_escalated_fields ef JOIN assignment a ON a.id = ef.escalation"
-        " WHERE (? IS NULL OR ef.escalation = ?) AND (? IS NULL OR ef.field_of_a_sequence = ?)"
-        " AND NOT EXISTS (SELECT 1 FROM escalation_escalated_fields nf"
-        " JOIN assignment n ON n.id = nf.escalation JOIN escalation ne ON ne.id = n.id"
-        " WHERE nf.field_of_a_sequence = ef.field_of_a_sequence AND n.assigned_by = a.holder"
-        " AND n.issued_at > a.issued_at AND (? = 0 OR ne.arrived = 1)"
-        " AND NOT EXISTS (SELECT 1 FROM reassignment r WHERE r.id = n.id))"
-        " AND NOT EXISTS (SELECT 1 FROM give_back g"
-        " WHERE g.escalation = ef.escalation AND g.field = ef.field_of_a_sequence)"
-        f" AND {on_no_joined_track('ef.field_of_a_sequence')}",
-        (escalation, escalation, field, field, int(arrived_only)),
+        " WHERE (:escalation IS NULL OR ef.escalation = :escalation)"
+        " AND (:field IS NULL OR ef.field_of_a_sequence = :field)"
+        f" AND {STILL_WITH_ITS_HOLDER} AND {on_no_joined_track('ef.field_of_a_sequence')}",
+        {"escalation": escalation, "field": field, "arrived_only": int(arrived_only)},
     ).fetchall()
     return [(str(each[0]), str(each[1]), str(each[2]), str(each[3])) for each in rows]
 

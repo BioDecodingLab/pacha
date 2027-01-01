@@ -10,7 +10,12 @@ import pytest
 
 from pacha.shared_kernel.enumerations import FieldState, SequenceState
 from pacha.shared_kernel.identifiers import ObservationFieldId
-from pacha.shared_kernel.sequence_states import StatesByField, is_complete, sequence_state
+from pacha.shared_kernel.sequence_states import (
+    StatesByField,
+    field_state,
+    is_complete,
+    sequence_state,
+)
 
 SPECIES: Final = ObservationFieldId(uuid.UUID(int=1))
 SEX: Final = ObservationFieldId(uuid.UUID(int=2))
@@ -81,3 +86,9 @@ def test_a_sequence_takes_its_state_from_its_answers_and_the_fields_asked(
     asked: set[ObservationFieldId], states: StatesByField, state: SequenceState
 ) -> None:
     assert sequence_state(asked, states) is state
+
+
+def test_a_field_is_final_only_when_every_track_is() -> None:
+    assert field_state([FieldState.FINAL, FieldState.OPEN]) is FieldState.OPEN
+    assert field_state([FieldState.FINAL, FieldState.FINAL]) is FieldState.FINAL
+    assert field_state([]) is FieldState.UNANNOTATED

@@ -218,6 +218,7 @@ def _subscriber(rebuilt: OwnFile, live: PartitionWorld | None) -> Subscriber:
         people=live.people,
         coordinators=live.coordinators,
         models=live.models,
+        exchanges=live.exchanges,
     ).subscriber
 
 

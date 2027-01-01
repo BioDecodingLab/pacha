@@ -89,10 +89,11 @@ from pacha.annotation.consensus.taxa import NO_ACCEPTED_RANKS, NO_PLACEMENT
 from pacha.annotation.defaults import RULE_PARAMETERS, RuleValues
 from pacha.annotation.doubt_reads import passed_to_nobody
 from pacha.annotation.emptied import EmptiedAssignments
+from pacha.annotation.exchange_notes import ExchangeNotes
 from pacha.annotation.experts_check import ExpertsChecks
 from pacha.annotation.matched_tracks import MatchedTracks
 from pacha.annotation.merges import OptionMove, arrived_moves
-from pacha.annotation.ports import ModelReads
+from pacha.annotation.ports import ExchangesOfRecords, ModelReads
 from pacha.annotation.reopenings import Reopenings
 from pacha.annotation.sequence_fields import read_sequence_field
 from pacha.annotation.shown_records import lock_work_answer
@@ -1266,13 +1267,15 @@ class FieldJudge:
     therefore replays every record once.
     """
 
-    def __init__(
+    def __init__(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One port per outside service.
         self,
         inner: RecordHandler,
         own: OwnFile,
         touched: TouchedFields,
         experts: ExpertsInForce | None = None,
+        *,
         models: ModelReads | None = None,
+        exchanges: ExchangesOfRecords | None = None,
     ) -> None:
         """Keep the handler, the module's file, the reader of the touched fields and the views.
 
@@ -1282,15 +1285,18 @@ class FieldJudge:
             touched: Names the fields of a sequence that the record changed.
             experts: Reads the experts on hand at an instant, or None where none is wired.
             models: Reads the detectors' thresholds, or None where no reader is wired.
+            exchanges: Tells which exchange brought a record, for the notes that the report of an
+                exchange reads, or None where none is wired.
         """
         self._inner = inner
         self._connection = own.connection
         self._touched = touched
         self._experts = experts
         self._models = models
+        self._notes = ExchangeNotes(own.connection, exchanges)
 
     @classmethod
-    def over(
+    def over(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One port per outside service.
         cls,
         factory: Callable[[OwnFile], RecordHandler],
         touched: TouchedFields,
@@ -1298,11 +1304,13 @@ class FieldJudge:
         *,
         experts: ExpertsInForce | None = None,
         models: ModelReads | None = None,
+        exchanges: ExchangesOfRecords | None = None,
     ) -> "FieldJudge":
         """Make the handler over the module's file, then compose it with the rule.
 
         The subscriber's table of handlers binds the first two arguments, and the subscriber
-        gives the file and the reader of the experts when it starts (pacha.annotation.subscriber).
+        gives the file and the readers of the experts and of the exchanges when it starts
+        (pacha.annotation.subscriber).
 
         Args:
             factory: The maker of the handler that derives the record's own rows.
@@ -1310,11 +1318,12 @@ class FieldJudge:
             own: The module's own file.
             experts: Reads the experts on hand at an instant, or None where none is wired.
             models: Reads the detectors' thresholds, or None where no reader is wired.
+            exchanges: Tells which exchange brought a record, or None where none is wired.
 
         Returns:
             The composed handler.
         """
-        return cls(factory(own), own, touched, experts, models)
+        return cls(factory(own), own, touched, experts, models=models, exchanges=exchanges)
 
     @property
     def reaction(self) -> str:
@@ -1329,7 +1338,7 @@ class FieldJudge:
             f" corrected by {_qualified(CorrectionQueue)}"
             f" freeing by {_qualified(CompleteSequences)}"
             f" completing by {_qualified(EmptiedAssignments)}"
-            f" noting by {_qualified(Reopenings)}"
+            f" noting by {_qualified(Reopenings)} and {_qualified(ExchangeNotes)}"
             f" checking by {_qualified(ExpertsChecks)}"
             f" with {_qualified(judge)} over {self._touched.__name__}{reading}"
         )
@@ -1378,6 +1387,8 @@ class FieldJudge:
             # The vote reads the records that arrived, so only an arrival takes a field out of
             # Final, and every computer notes the same authors to tell (D-943).
             reopenings.note(were_final, arrival)
+            # A state counts from an arrival, so a record that waits here belongs to no exchange.
+            self._notes.note(judged, record, arrival)
             of_judged = sequences_of(self._connection, judged)
             # The vote on the boxes reads the answers on the tracks that the match just wrote. A
             # box touches no field, so the sequence that its record names votes too (D-366, D-687).

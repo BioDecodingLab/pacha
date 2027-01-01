@@ -12,20 +12,24 @@ from pathlib import Path
 
 from pacha.annotation.consensus.calibrated import LAST_RECORD
 from pacha.shared_kernel.bus import Subscriber
+from pacha.shared_kernel.enumerations import SynchronisationScope, SynchronisationTrigger
 from pacha.shared_kernel.files import Module, OwnFile
 from pacha.shared_kernel.identifiers import RecordId
 from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.record_files import FirstLine, LastLine
 from pacha.shared_kernel.records import Record, encode_record, fingerprint_of
 from pacha.shared_kernel.values import ArrivalKey, Fingerprint
+from pacha.shared_kernel.views import ExchangeLog, ExchangeLogView, OwnerFile
 from pacha.synchronisation.act_check import MembershipCheck
 from pacha.synchronisation.exchange_store import (
     ArrivalHistory,
+    ExchangeEntry,
     ExchangeStore,
     ReadRecord,
     ReceivedFile,
 )
 from pacha.synchronisation.tables import open_own_file
+from tests.support.annotation import KEY
 from tests.support.bus import REBUILT, History, Ledger, Waiting, ledger_tables, stamp_at
 from tests.support.exchange_world import ORGANISATION, SHARED, waiting_file
 
@@ -36,6 +40,7 @@ class StoreReading:
     Attributes:
         own: The file of Synchronisation and membership on this computer.
         ledger: What the module heard, one row per record.
+        exchanges: The read-only view that tells the exchange of a record.
     """
 
     def __init__(
@@ -55,6 +60,7 @@ class StoreReading:
             hears: The types of record that the module handles.
         """
         folder.mkdir()
+        self.exchanges = ExchangeLogView(OwnerFile.of(folder, Module.SYNCHRONISATION))
         self.own = stack.enter_context(open_own_file(folder))
         self._store = ExchangeStore(self.own)
         module = stack.enter_context(
@@ -107,6 +113,24 @@ class StoreReading:
         )
         self._store.held.hold(fingerprint, (first.key, first.folder, first.number), content)
         self._store.settle(file, [ReadRecord.read(line) for line in lines], stamp_at(minute))
+
+    def begin_exchange(self, minute: int) -> ExchangeLog:
+        """Log an exchange, which brings every file that lands until the next one begins.
+
+        Args:
+            minute: The minute at which it begins.
+
+        Returns:
+            The exchange.
+        """
+        entry = ExchangeEntry.begun(
+            KEY,
+            stamp_at(minute),
+            SynchronisationTrigger.REQUEST,
+            SynchronisationScope.RECORDS_ONLY,
+        )
+        self._store.log(entry)
+        return ExchangeLog(identifier=entry.identifier, started_at=entry.started_at)
 
     def file(self, name: str) -> ReceivedFile:
         """Give the row of a file that landed.

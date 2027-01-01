@@ -167,7 +167,6 @@ from pacha.annotation.domain import (
     ThreatCategoryProposal,
     scope_from_json,
 )
-from pacha.annotation.doubt_reads import ENTRY_WAITS_FOR_AN_EXPERT
 from pacha.annotation.escalation_records import (
     ESCALATION,
     ESCALATION_CHANGE,
@@ -216,7 +215,7 @@ from pacha.annotation.media_records import (
     withdraw_from_batches,
 )
 from pacha.annotation.merges import merged_fields
-from pacha.annotation.ports import BatchLimits, ModelReads, RolesOnArrival
+from pacha.annotation.ports import BatchLimits, ExchangesOfRecords, ModelReads, RolesOnArrival
 from pacha.annotation.queue_records import (
     PRIORITISED_SET,
     REVIEW_QUEUE_ENTRY,
@@ -262,6 +261,7 @@ from pacha.shared_kernel.identifiers import (
     SequenceId,
 )
 from pacha.shared_kernel.records import Record, Verdict
+from pacha.shared_kernel.review_waits import ENTRY_WAITS_FOR_AN_EXPERT
 from pacha.shared_kernel.values import ArrivalKey, Interval
 from pacha.shared_kernel.views import PeopleView
 
@@ -1556,19 +1556,20 @@ def assignment_handler(
     return AssignmentRecordHandler(own, BatchAssignmentHandler(own, limits, people))
 
 
-def _judged_assignment_handler(
+def _judged_assignment_handler(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One port per outside service.
     own: OwnFile,
     *,
     limits: BatchLimits | None,
     people: RolesOnArrival | None,
     experts: ExpertsInForce | None,
     models: ModelReads | None,
+    exchanges: ExchangesOfRecords | None,
 ) -> FieldJudge:
     # A decision may count an answer before the take of its batch arrives. The take then shows in
     # which role the answer votes, so its field is judged again (CE-7). The work of a batch gives
     # that role by itself, and only an escalation's needs the reader of the experts.
     voting = RoleOfLateAnswers(assignment_handler(own, limits, people), own, taken_answers)
-    return FieldJudge(voting, own, taken_fields, experts, models)
+    return FieldJudge(voting, own, taken_fields, experts, models=models, exchanges=exchanges)
 
 
 class OrganisationSettingsHandler:
@@ -1865,6 +1866,7 @@ def judged_handlers(
     coordinators: CoordinatorsInForce | None = None,
     people: RolesOnArrival | None = None,
     models: ModelReads | None = None,
+    exchanges: ExchangesOfRecords | None = None,
 ) -> dict[str, HandlerFactory[OwnFile]]:
     """Compose each handler of ``JUDGED`` with the consensus rule.
 
@@ -1879,6 +1881,8 @@ def judged_handlers(
         models: Reads the detectors' thresholds, which tell the boxes that a person saw and left
             as they were (UC-09 main.2, D-799); None where no reader is wired, and then nobody
             holds a box of the detector.
+        exchanges: Tells which exchange brought each record, for the report of an exchange (UC-10
+            main.2); None where no reader is wired, and then no report lists a field.
 
     Returns:
         One factory per record type of ``JUDGED``.
@@ -1899,7 +1903,14 @@ def judged_handlers(
     factories[MESSAGE] = partial(ExpertsLeft.over, MessageHandler, message_rows, experts=experts)
     factories[BOUNDING_BOX] = partial(BoundingBoxHandler, experts=experts)
     return {
-        kind: partial(FieldJudge.over, factories[kind], touched, experts=experts, models=models)
+        kind: partial(
+            FieldJudge.over,
+            factories[kind],
+            touched,
+            experts=experts,
+            models=models,
+            exchanges=exchanges,
+        )
         for kind, (_, touched) in JUDGED.items()
     }
 
@@ -2067,7 +2078,9 @@ REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
                 # The judge votes the boxes and the spans of each sequence again (D-366, D-689).
                 "box_in_force",
                 "span_in_force",
-                # The judge notes the fields that each record took out of Final (D-943).
+                # The judge notes the fields that each record took out of Final (D-943). Its other
+                # notes, in field_state_change, stay through a replay: they follow the order in
+                # which this computer received the files, which no replay can tell (D-1114).
                 "reopened_field",
                 # The consensus rule derives the review queue with each field's state (D-265).
                 "review_queue_entry",
@@ -2110,6 +2123,7 @@ class AnnotationSubscriber:
         people: RolesOnArrival | None = None,
         coordinators: CoordinatorsInForce | None = None,
         models: ModelReads | None = None,
+        exchanges: ExchangesOfRecords | None = None,
     ) -> None:
         """Read the checkpoint and make the handlers of ``HANDLERS`` over the module's file.
 
@@ -2135,6 +2149,9 @@ class AnnotationSubscriber:
             models: Reads the detectors' thresholds and runs, which tell the detector's boxes that
                 a person left as they were. None when no reader is wired, and then such a box
                 matches no box of another person.
+            exchanges: Tells which exchange of this computer brought a record, so that the report
+                of an exchange lists the fields that it changed (UC-10 main.2); None when no
+                reader is wired, and then no report lists a field.
         """
         # Some kinds of handler read outside services, so they get their ports here (C12 of
         # D-1066):
@@ -2150,7 +2167,7 @@ class AnnotationSubscriber:
         # Every other handler comes from the table as it is.
         factories: dict[str, HandlerFactory[OwnFile]] = {
             **HANDLERS,
-            **judged_handlers(experts, coordinators, people, models),
+            **judged_handlers(experts, coordinators, people, models, exchanges),
             **expert_handlers(experts),
             **closing_handlers(experts),
             BatchAssignment.record_type: partial(
@@ -2159,6 +2176,7 @@ class AnnotationSubscriber:
                 people=people,
                 experts=experts,
                 models=models,
+                exchanges=exchanges,
             ),
             REASSIGNMENT: partial(
                 ExpertsLeft.over,
@@ -2179,9 +2197,12 @@ class AnnotationSubscriber:
 
     @classmethod
     def reading_people(
-        cls, people: PeopleView, models: ModelReads | None = None
+        cls,
+        people: PeopleView,
+        models: ModelReads | None = None,
+        exchanges: ExchangesOfRecords | None = None,
     ) -> Callable[[OwnFile], Self]:
-        """Give the maker of the subscriber whose handlers read the people and the models views.
+        """Give the maker of the subscriber whose handlers read the other modules' views.
 
         The start holds the people view, so it wires the reader of the experts and of the
         coordinators here and makes the subscriber once the module's file is open (D-273, D-947,
@@ -2191,6 +2212,8 @@ class AnnotationSubscriber:
         Args:
             people: The read-only view of Synchronisation and membership's people.
             models: The read-only view of Models and datasets, or None where the start holds none.
+            exchanges: The read-only view of the exchange log of Synchronisation and membership,
+                or None where a test runs no exchange.
 
         Returns:
             The maker of the subscriber over the module's own file.
@@ -2203,6 +2226,7 @@ class AnnotationSubscriber:
             people=people,
             coordinators=CoordinatorsInForceView(people),
             models=models,
+            exchanges=exchanges,
         )
 
     @property

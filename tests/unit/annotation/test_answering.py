@@ -15,7 +15,6 @@ from pacha.annotation.answering import (
     SequenceStanding,
     answer_counts,
     comment_readers,
-    field_state,
     notice_kind,
     raised_counts,
     recent_first,
@@ -33,7 +32,6 @@ from pacha.shared_kernel.dtos import (
 from pacha.shared_kernel.enumerations import (
     AssignmentState,
     FieldReaders,
-    FieldState,
     NoticeKind,
     Role,
     ViolationSeverity,
@@ -357,12 +355,6 @@ def test_no_other_annotator_reads_a_comment_and_a_coordinators_field_narrows_it(
 
     assert every == (Role.COORDINATOR, Role.EXPERT, Role.SPECIALIST)
     assert kept == (Role.COORDINATOR,)
-
-
-def test_a_field_is_final_only_when_every_track_is() -> None:
-    assert field_state([FieldState.FINAL, FieldState.OPEN]) is FieldState.OPEN
-    assert field_state([FieldState.FINAL, FieldState.FINAL]) is FieldState.FINAL
-    assert field_state([]) is FieldState.UNANNOTATED
 
 
 def test_a_cancelled_batch_wins_and_an_untouched_open_assignment_has_no_notice() -> None:

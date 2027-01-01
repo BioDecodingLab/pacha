@@ -1,7 +1,7 @@
 """What an exchange keeps in the module's own file: received files, arrived records and its log.
 
 The record files are the truth, and this file is a read model that PACHA rebuilds from them
-(D-265, D-1057). Three tables hold what the design leaves to the code (D-583, D-694):
+(D-265, D-1057). Four tables hold what the design leaves to the code (D-583, D-694):
 
 - ``received_file`` holds each file that this computer listed in the cloud store, with its place
   in its key's series and its state: accepted, rejected, waiting for its stamps or for its key, or
@@ -11,6 +11,8 @@ The record files are the truth, and this file is a read model that PACHA rebuild
   stamp of the file that carried it and the fingerprint of its line in that file (D-1092). The
   shared kernel's bus reads these rows in arrival order (D-1091).
 - ``exchange_log`` holds one row for each exchange, which tells when this computer last sent.
+- ``brought_file`` names the exchange that brought each accepted file. Annotation asks it for the
+  exchange of a record, so that the report lists the fields that the exchange changed (D-1114).
 
 The bytes of each accepted file live in a file of their own, which no update rebuilds
 (``held_files``, D-267).
@@ -387,6 +389,13 @@ _REPLACE_FILE: Final = (
     "INSERT OR REPLACE INTO received_file (path, file_key, folder, number, fingerprint, state,"
     " reason, arrived_at, seen_at, content, content_sha256)"
     " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+)
+# An exchange writes its row before it receives a file, so the row written last is the exchange that
+# accepts the file now. A file accepted again stays with the exchange that brought it first, and a
+# store with no exchange logged notes nothing.
+_NOTE_BROUGHT: Final = (
+    "INSERT OR IGNORE INTO brought_file (file, exchange)"
+    " SELECT ?, id FROM exchange_log ORDER BY rowid DESC LIMIT 1"
 )
 # What a backup copies of each file that waits (``held_files.HeldCopyReader``). The text comes as
 # bytes, since one that the disk damaged may not read as UTF-8.
@@ -1136,6 +1145,7 @@ class ExchangeStore:
             connection.execute(_REPLACE_FILE, _file_row(accepted))
             if replaced is not None:
                 connection.execute(_REPLACE_FILE, _file_row(replaced))
+            connection.execute(_NOTE_BROUGHT, (fingerprint,))
             for read in records:
                 fresh += _keep_record(connection, read, stamp, fingerprint)
         return fresh

@@ -424,6 +424,18 @@ def test_a_coordinator_may_count_an_experts_review_that_arrived_after_her_role_w
     )
 
 
+def test_a_role_removed_in_the_second_of_its_first_instant_was_given() -> None:
+    # The removal arrives at minute 3 by its stamp, and the role starts 0.9 seconds later.
+    starts = START + dt.timedelta(minutes=3, milliseconds=900)
+    expert = _grant(_OLGA, _OLGA_KEY.key, _IKER, Role.EXPERT, starts)
+
+    refusal = _refusal_after("iker answers", expert, _removal(expert))
+
+    assert refusal == ActRefusal(
+        RefusedActReason.ACT_NOT_ALLOWED, _ROLE_ENDED, coordinator_may_count=True
+    )
+
+
 def test_a_coordinator_may_count_an_answer_that_arrived_after_a_specialists_end_date() -> None:
     specialist = _grant_to_iker(Role.SPECIALIST, ends=2)
 

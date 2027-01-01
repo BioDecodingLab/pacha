@@ -29,9 +29,7 @@ from tests.support.main_journey import (
     answer_of_the_expert,
     answer_the_batch,
     cut_one_batch,
-    import_the_card,
-    observation_type,
-    register_a_visit,
+    offer_the_card,
     review_the_doubtful_field,
 )
 from tests.support.organisation_members import (
@@ -79,10 +77,7 @@ def _batch_on_offer_to(member: Member) -> BatchId:
 def _two_people_with_a_batch(computers: Computers, folder: Path) -> tuple[Member, Member]:
     founder = found_organisation(computers)
     nadia = sign_up_members(computers, founder, folder, {"nadia": Role.ANNOTATOR})["nadia"]
-    survey = register_a_visit(founder)
-    import_the_card(founder, folder / "cards" / CARD)
-    cut_one_batch(founder, survey, observation_type(founder), BatchKind.ANNOTATION)
-    founder.synchronise()
+    offer_the_card(founder, folder / "cards" / CARD)
     nadia.synchronise()
     return founder, nadia
 
@@ -133,11 +128,7 @@ def _review_batch_of_one_flag(computers: Computers, folder: Path) -> tuple[Membe
     founder = found_organisation(computers)
     roles = {"nadia": Role.ANNOTATOR, "olga": Role.EXPERT}
     members = sign_up_members(computers, founder, folder, roles)
-    survey = register_a_visit(founder)
-    import_the_card(founder, folder / "cards" / CARD)
-    field = observation_type(founder)
-    cut_one_batch(founder, survey, field, BatchKind.ANNOTATION)
-    founder.synchronise()
+    survey, field = offer_the_card(founder, folder / "cards" / CARD)
     founder.computer.finished_work(founder.person, awaited=TaskKind.UPLOAD)
     animal = field.chosen(ANIMAL)
     answer_the_batch(members["nadia"], (animal, field.unsure(), animal))

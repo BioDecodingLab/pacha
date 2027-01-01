@@ -6,7 +6,6 @@ The flows are V2, E7, E9, E11 and E12.
 from collections.abc import Sequence
 from typing import Final
 
-from pacha.annotation.domain import may_answer
 from pacha.annotation.errors import (
     DependencyCircle,
     FieldHasCurrentDependents,
@@ -23,6 +22,7 @@ from pacha.shared_kernel.enumerations import (
     ThreatCategory,
 )
 from pacha.shared_kernel.errors import UnknownIdentifierError
+from pacha.shared_kernel.field_reading import may_answer
 from tests.scenario_bindings.annotation.uc_43_world import (
     CARRIES,
     SEX,

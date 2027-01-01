@@ -56,6 +56,7 @@ from tests.support.founding import (
     FakeActivity,
     FakeLateWork,
     FakeOpenAssignments,
+    NoChangedFields,
     access,
 )
 from tests.support.media_upload import FakeMediaFiles, StoreHashes, note_cards
@@ -209,6 +210,7 @@ def founded_uploader[S: FakeCloudStore](  # noqa: PLR0913  # pylint: disable=too
                 waiting=ThisComputersWaiting(own, outbox, folders),
                 annotation=FakeLateWork(),
                 people_read=SeenVersions.following(bus),
+                fields=NoChangedFields(),
             ),
         )
         place = NETWORK_FOLDER.place if on_drive else PLACE

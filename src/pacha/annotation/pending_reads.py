@@ -30,8 +30,6 @@ from pacha.annotation.consult_reads import ConsultRows
 from pacha.annotation.conversation_reads import ConversationRows
 from pacha.annotation.distribution import silent_since
 from pacha.annotation.distribution_reads import AssignmentReading, DistributionReads
-from pacha.annotation.domain import may_answer
-from pacha.annotation.doubt_reads import ENTRY_WAITS_FOR_AN_EXPERT
 from pacha.annotation.review_reads import ReviewReads
 from pacha.annotation.reviewing import HeldRow, end_of_limit, left_for_her
 from pacha.annotation.sequences_left import sequences_to_annotate
@@ -42,8 +40,10 @@ from pacha.shared_kernel.enumerations import (
     PendingItemKind,
     Role,
 )
+from pacha.shared_kernel.field_reading import may_answer
 from pacha.shared_kernel.identifiers import AssignmentId, PersonId, SequenceId
 from pacha.shared_kernel.pending_items import PendingItems
+from pacha.shared_kernel.review_waits import ENTRY_WAITS_FOR_AN_EXPERT
 
 
 class WorkStage(StrEnum):

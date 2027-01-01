@@ -79,6 +79,18 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         ),
         key=("act", "target"),
     ),
+    # The first exchange that accepted a file keeps it, so a later copy of the file moves none of
+    # its records to another report (D-601).
+    Addition(
+        "brought_file",
+        "the arbiter's ruling of issue 1141 under D-1114: Annotation asks which exchange brought "
+        "a record, so that the report of an exchange lists the fields that it changed",
+        (
+            required("file", "TEXT", "Fingerprint: the accepted file"),
+            required("exchange", "TEXT", "the row of exchange_log that brought it"),
+        ),
+        key=("file",),
+    ),
     # The row outlives the receiving turn, so a turn cut short, or a record judged again, still
     # leaves the next turn to take from the store each file whose record does not count (D-694).
     Addition(
@@ -277,6 +289,7 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         (
             required("id", "TEXT", "RecordId: the late act that counts"),
             required("counted_from", "TEXT", "DateTime (D-371): the later of the two arrivals"),
+            required("decision", "TEXT", "RecordId: the first decision that counts it"),
             required("reason", "TEXT", "str: why the arrival check refused the act"),
         ),
     ),

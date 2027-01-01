@@ -47,6 +47,7 @@ from pacha.shared_kernel.identifiers import (
     OrganisationId,
     PartitionLockId,
     PersonId,
+    RecordId,
     SequenceId,
     SpeciesId,
     SurveyId,
@@ -54,7 +55,7 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.model_results import RunSettings
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.values import ActivePerson, PersonReading, RoleHolder
-from pacha.shared_kernel.views import CoveringRun
+from pacha.shared_kernel.views import CoveringRun, ExchangeLog
 
 
 class LocalStore(Protocol):
@@ -567,6 +568,34 @@ class LockHeartbeats(Protocol):
         Args:
             lock: The lock.
             at: The trusted time of the mark (D-371).
+        """
+
+
+class ExchangesOfRecords(Protocol):
+    """Tells since which exchange of this computer a record counts here.
+
+    The read-only exchange log of Synchronisation and membership serves it, and its methods keep
+    the signatures of the same methods of ``ExchangeLogView`` (D-1038, D-1057).
+    """
+
+    def that_brought(self, record: RecordId) -> ExchangeLog | None:
+        """Give the exchange that first brought a record to this computer.
+
+        Args:
+            record: The record.
+
+        Returns:
+            The exchange, or None when no exchange of this computer brought the record.
+        """
+
+    def that_counted(self, record: RecordId) -> ExchangeLog | None:
+        """Give the exchange since which a late act counts here by a coordinator's decision (CE-7).
+
+        Args:
+            record: The act.
+
+        Returns:
+            The exchange, or None when no exchange of this computer brought what counts the act.
         """
 
 

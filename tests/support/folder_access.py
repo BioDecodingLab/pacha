@@ -238,9 +238,9 @@ def count_late(own: OwnFile, act: uuid.UUID, *, minute: int) -> None:
     counted_from = to_column(START + dt.timedelta(minutes=minute))
     with own.transaction() as connection:
         connection.execute(
-            'INSERT INTO "late_count" ("id", "counted_from", "reason")'
-            " VALUES (?, ?, 'her role had ended')",
-            (str(act), counted_from),
+            'INSERT INTO "late_count" ("id", "counted_from", "decision", "reason")'
+            " VALUES (?, ?, ?, 'her role had ended')",
+            (str(act), counted_from, str(uuid.uuid4())),
         )
 
 

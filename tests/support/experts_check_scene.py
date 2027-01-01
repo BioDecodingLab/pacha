@@ -31,6 +31,7 @@ from pacha.annotation.domain import (
 from pacha.annotation.experts_check_records import ROLE_GRANT
 from pacha.annotation.field_records import OBSERVATION_FIELD
 from pacha.annotation.media_records import SEQUENCE
+from pacha.annotation.ports import ExchangesOfRecords
 from pacha.annotation.shown_records import SHOWN_FIELD
 from pacha.shared_kernel.enumerations import (
     AssignmentKind,
@@ -351,18 +352,28 @@ class CheckComputer:
 
     @classmethod
     @contextmanager
-    def open(cls, folder: Path, experts: ExpertsInForce) -> Iterator[Self]:
+    def open(
+        cls,
+        folder: Path,
+        experts: ExpertsInForce,
+        *,
+        exchanges: ExchangesOfRecords | None = None,
+    ) -> Iterator[Self]:
         """Open a computer in a folder of its own.
 
         Args:
             folder: The folder.
             experts: Reads the experts on hand; the computers of one organisation share it.
+            exchanges: Tells which exchange brought a record, or None to note no changed field.
 
         Yields:
             The computer, whose file holds no record yet.
         """
         with PartitionWorld.open(
-            folder, experts=experts, coordinators=FakeCoordinators({FOUNDER})
+            folder,
+            experts=experts,
+            coordinators=FakeCoordinators({FOUNDER}),
+            exchanges=exchanges,
         ) as world:
             for person in ANNOTATORS:
                 world.people.give(person, Role.ANNOTATOR)

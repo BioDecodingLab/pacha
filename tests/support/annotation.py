@@ -30,6 +30,7 @@ from pacha.annotation.domain import (
 from pacha.annotation.ports import (
     BackupPort,
     BatchLimits,
+    ExchangesOfRecords,
     LocalStore,
     LocalWorkStore,
     MediaReads,
@@ -859,6 +860,8 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
             nothing, as a module without that reader does.
         coordinators: Tells who was a coordinator at an arrival, which only the lift of a
             not-public mark reads; None counts no lift.
+        exchanges: Tells which exchange brought a record, for the notes of the changed fields;
+            None notes nothing.
         stations: The fake station view; a test that sets the real one wires the service again.
         minutes: The minute of the next arrival after the fake clock's start.
         service: The service under test, wired to the parts above.
@@ -886,6 +889,7 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
     experts: ExpertsInForce | None = None
     field_uses: FakeFieldUses = field(default_factory=FakeFieldUses)
     coordinators: CoordinatorsInForce | None = None
+    exchanges: ExchangesOfRecords | None = None
     stations: StationReads = field(default_factory=FakeStations)
     minutes: int = 0
     service: Annotation = field(init=False)
@@ -910,6 +914,7 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
             people=self.people,
             coordinators=self.coordinators,
             models=self.models,
+            exchanges=self.exchanges,
         ).subscriber
 
     def listen_to(self, arrivals: ArrivedRecords) -> None:
@@ -968,7 +973,7 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
 
     @classmethod
     @contextmanager
-    def open(
+    def open(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # A test names each reader that its rule needs.
         cls,
         folder: Path,
         *,
@@ -976,6 +981,7 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
         experts: ExpertsInForce | None = None,
         coordinators: CoordinatorsInForce | None = None,
         counts_places: bool = False,
+        exchanges: ExchangesOfRecords | None = None,
     ) -> Iterator[Self]:
         """Open a world in a folder, and close its files at the end of the with block.
 
@@ -986,6 +992,7 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
             coordinators: Tells who was a coordinator at an arrival, or None so that no lift of a
                 not-public mark counts.
             counts_places: Whether the consensus rule limits the people of each batch.
+            exchanges: Tells which exchange brought a record, or None to note no changed field.
 
         Yields:
             The world.
@@ -1011,6 +1018,7 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
                 experts=experts,
                 coordinators=coordinators,
                 counts_places=counts_places,
+                exchanges=exchanges,
             )
 
     def cover(self, scope: PartitionScope, *sequences: SequenceId) -> None:
