@@ -149,6 +149,68 @@ def _a_deployment() -> Deployment:
     return Deployment.create("ST22-CAM207", Interval(NOW, None), UTC_MINUS_5, camera, station)
 
 
+@pytest.mark.parametrize(
+    ("found_wrong", "shown", "error"),
+    [
+        pytest.param(None, None, None, id="no answer"),
+        pytest.param(False, None, dt.timedelta(0), id="a clock found right"),
+        pytest.param(True, None, None, id="a wrong clock whose time nobody wrote"),
+        pytest.param(
+            True,
+            NOW - dt.timedelta(hours=5),
+            dt.timedelta(hours=-5),
+            id="a wrong clock that showed five hours less",
+        ),
+    ],
+)
+def test_a_visits_two_answers_on_the_clock_give_its_error_on_arrival(
+    *, found_wrong: bool | None, shown: dt.datetime | None, error: dt.timedelta | None
+) -> None:
+    visit = Visit.create(
+        NOW,
+        VisitAction.REVISION,
+        _a_deployment(),
+        clock_found_wrong=found_wrong,
+        camera_time_before_correction=shown,
+    )
+
+    assert visit.clock_offset_on_arrival == error
+
+
+def _a_visit_that_found_the_clock_five_hours_behind() -> Visit:
+    return Visit.create(
+        NOW,
+        VisitAction.REVISION,
+        _a_deployment(),
+        clock_found_wrong=True,
+        camera_time_before_correction=NOW - dt.timedelta(hours=5),
+    )
+
+
+def test_a_corrected_visit_time_changes_the_error_on_arrival() -> None:
+    visit = _a_visit_that_found_the_clock_five_hours_behind()
+
+    revised = visit.revise(moment=NOW + dt.timedelta(minutes=10))
+
+    assert revised.clock_offset_on_arrival == -dt.timedelta(hours=5, minutes=10)
+
+
+def test_a_corrected_answer_that_the_clock_was_right_leaves_no_error() -> None:
+    visit = _a_visit_that_found_the_clock_five_hours_behind()
+
+    revised = visit.revise(clock_found_wrong=False)
+
+    assert revised.clock_offset_on_arrival == dt.timedelta(0)
+
+
+def test_a_corrected_camera_time_changes_the_error_on_arrival() -> None:
+    visit = _a_visit_that_found_the_clock_five_hours_behind()
+
+    revised = visit.revise(camera_time_before_correction=NOW - dt.timedelta(hours=2))
+
+    assert revised.clock_offset_on_arrival == -dt.timedelta(hours=2)
+
+
 def test_a_registered_entry_keeps_epicollects_identifier_as_its_own() -> None:
     typed = entry(1, VisitAction.REVISION, REVISED)
     visit = Visit.create(NOW, VisitAction.REVISION, _a_deployment())

@@ -19,6 +19,7 @@ from pacha.annotation.service import Annotation
 from pacha.local_api.composed_module import ComposedModule
 from pacha.local_api.handing_outbox import HandingOutbox
 from pacha.local_api.media_views import media_view
+from pacha.local_api.photo_files import DecodedPhotoFiles
 from pacha.media.adapters import MEDIA_STORE_FOLDER
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.views import ModelsView, OwnerFile, StationView, TimeLimitView
@@ -69,6 +70,9 @@ def annotation_wiring(parts: ComposedModule) -> Annotation:
         # The preview of a rule's effect names the stations that a species would protect, which the
         # Field register's file holds, opened read-only (UC-37 main.2, D-1038, D-1057).
         stations=StationView(OwnerFile.of(parts.folder, Module.FIELD_REGISTER)),
+        # A photo that does not open refuses the expert's whole act, and Media's decoder, which
+        # later makes the kept copy, reads it (UC-49 E5, E7).
+        photo_files=DecodedPhotoFiles(),
         # The offer and the take count a batch's places as the subscriber does when a take
         # arrives, so a screen offers no place that the arrival would refuse at that moment. Two
         # people may still see the last place, and the first take to arrive wins it (UC-01 E8,

@@ -15,13 +15,14 @@ import re
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager, suppress
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Final
 
 import pytest
 
 from pacha.media.card_files import CameraTags
 from pacha.media.night import is_night_at
+from pacha.media.tables import CardMediumRow
 from pacha.shared_kernel.dtos import (
     ArrivalPhotoAnswer,
     CardImportPreview,
@@ -50,15 +51,20 @@ from pacha.shared_kernel.identifiers import CardId, ComputerKeyId, MediaId, Visi
 from pacha.shared_kernel.values import Interval
 from tests.acceptance.steps.scenario import PENDING, Step
 from tests.scenario_bindings.media.copy_again import CopyAgain
+from tests.scenario_bindings.media.deleted_meanwhile import DeletedMeanwhile
 from tests.scenario_bindings.media.import_main import CAM03_PLACE, MainImport
 from tests.scenario_bindings.media.register_from_entries import RegisterFromEntries
 from tests.scenario_bindings.media.register_visits import (
-    DELETED_MEANWHILE,
     RegisterVisits,
 )
 from tests.scenario_bindings.media.regroup_and_correct import RegroupAndCorrect
 from tests.scenario_bindings.media.restore_flows import FLOWS as RESTORE_FLOWS
 from tests.scenario_bindings.media.restore_flows import RestoreFlows
+from tests.scenario_bindings.media.second_computer import (
+    camera_time,
+    imported_on_a_second_computer,
+    moved_by,
+)
 from tests.scenario_bindings.media.shared_import import SharedClaims
 from tests.support.card_queries import OTHER_DEPLOYMENT, plain_request
 from tests.support.clock_cards import (
@@ -87,11 +93,6 @@ from tests.support.media_world import (
 
 _SECOND_SERIAL: Final = "SN0099"
 _GB: Final = 10**9
-_SETUP_MARK: Final = (
-    "the camera-setup mark of UC-14 E4.1 and E19.3 reaches a medium only when import_card "
-    "records the card at main.3, and no operation of the catalog reads a folder's marks before "
-    "then (MQ7 in docs/design/media.md)"
-)
 _CLOCK_CARD: Final = "CAM07_R3"
 _EXPERTS_LOOK: Final = (
     "the experts' look at changed sequences that carry answers, the notice to their authors and "
@@ -185,8 +186,10 @@ class ImportScenarioWorld:
         self.clock_card = ClockCard()
         self.since: dt.datetime | None = None
         self.before = b""
+        self.second: tuple[CardImportRequest, list[CardMediumRow]] | None = None
         world.reads.cameras[DEPLOYMENT] = CameraTags(MAKE, MODEL, SERIAL_NUMBER)
         self.visits = RegisterVisits(world, self._stack)
+        self.deleted = DeletedMeanwhile(world, self._stack)
         self.again = CopyAgain(world)
         self.later = RegroupAndCorrect(world, stack=self._stack)
         self.restores = RestoreFlows(world)
@@ -345,6 +348,11 @@ class ImportScenarioWorld:
             (r"revision of 15 July the technician changed", lambda _s, _m: self._revision()),
             (r"arrival photo reads 29 October 2025 at 10:58", lambda _s, _m: self._retrieval()),
             (r"carries no answer on the clock$", _none),
+            (r"visit's form asked the two questions", lambda _s, _m: None),
+            (
+                r"visit says that the clock was wrong and showed 05:00",
+                lambda _s, _m: self._clock_wrong_in_the_visit(),
+            ),
             (r"camera UNIT 205 stands at station CAM07", lambda _s, _m: self._placed()),
             (r"clock restarts 5 hours behind", lambda _s, _m: self._clock_behind()),
             (r"camera writes 05:00 on its photo of them", lambda _s, _m: self._team_arrives()),
@@ -369,7 +377,7 @@ class ImportScenarioWorld:
                 r"camera UNIT 216 was set up at the new station",
                 lambda _s, _m: self.from_entries.unit_216(),
             ),
-            (r"is importing card CAM12_R2", lambda _s, _m: _pending(DELETED_MEANWHILE)),
+            (r"is importing card CAM12_R2", lambda _s, _m: self.deleted.given_importing()),
         ]
 
     def _recorded_card(self, step: Step, found: re.Match[str]) -> None:
@@ -490,6 +498,8 @@ class ImportScenarioWorld:
     def _visit(self, visit: VisitId, action: VisitAction, typed: dt.datetime) -> None:
         """Keep a visit in the Field register at the local time typed in it."""
         self.world.reads.visits[visit] = field_visit(action, typed)
+        # The import asks for the visit of an answered arrival photo by its identifier.
+        self.world.reads.identified[visit] = card_visit(visit, self.world.reads.visits[visit])
 
     def _takes_card_out(self, visit: VisitId) -> None:
         """Make a visit the one that took the card out (UC-14 main.2)."""
@@ -545,6 +555,8 @@ class ImportScenarioWorld:
         start = local(2025, 3, 4, 9, 0).replace(tzinfo=OFFSET)
         self.world.reads.deployment = deployment_view(Interval(start, None))
         self._visit(PLACEMENT, VisitAction.PLACEMENT, local(2025, 3, 4, 9, 15))
+        # The placement's entry holds its control photo, which shows no error (D-363).
+        self._entry_photo(PLACEMENT, local(2025, 3, 4, 9, 15), 1)
         self._add_photos(local(2025, 3, 4, 9, 15))
 
     def _clock_behind(self) -> None:
@@ -600,6 +612,9 @@ class ImportScenarioWorld:
         """Give each pattern of a When step with what it does."""
         world, v = self.world, self.visits
         return [
+            (r"deletes CAM12's deployment", lambda _: self.deleted.delete()),
+            (r"restores the deployment$", lambda _: self.deleted.restore()),
+            (r"^Greta confirms again$", lambda _: self.deleted.confirm_again()),
             (r"Greta cancels the import in Follow background work", self._cancel_at),
             (
                 r"deer's visits are split into two sequences each and gives 60 seconds",
@@ -671,6 +686,8 @@ class ImportScenarioWorld:
             (r"imports card (CAM13_R1|CAM07_R4|CAM06_R4)", _none_step),
             (r"imports card CAM07_R3$", lambda _: self._check_clock()),
             (r"picks on the card the team's photos", lambda _: self._pick_controls()),
+            (r"gives their real times from the field form", lambda _: self._give_real_times()),
+            (r"confirms the visit and the import", lambda _: self._confirm_her_answers()),
             (r"^Greta says yes$", lambda _: self._say_yes()),
             (r"sees that the folder holds only half the card and cancels", _none_step),
             (r" starts the import of ", lambda _: self._preview()),
@@ -855,13 +872,18 @@ class ImportScenarioWorld:
 
     def _say_yes(self) -> None:
         """Say that the arrival photo shows the team arriving, and read the card again (E19.2)."""
-        question = self.world.service.get_arrival_photo_question(
-            self.world.coordinator, plain_request(self.folder)
-        )
+        # The control photos that she picked before stay in her request (E4.1). In E19 the
+        # visits' entries offer them, and her times of the placement's and the revision's
+        # control photos are what correct the files (E19.3).
+        picked = self.request.control_photo_times if self.request else ()
+        if self.card == _CLOCK_CARD and not picked:
+            picked = self._times_of(local(2025, 3, 4, 9, 15), local(2025, 7, 15, 10, 3))
+        request = plain_request(self.folder, control_photo_times=picked)
+        question = self.world.service.get_arrival_photo_question(self.world.coordinator, request)
         answer = ArrivalPhotoAnswer(
             visit=question.visit, arrival_photo=question.arrival_photo, shows_team_arriving=True
         )
-        self._preview(plain_request(self.folder, arrival_photo_answers=(answer,)))
+        self._preview(request.model_copy(update={"arrival_photo_answers": (answer,)}))
 
     def _confirm(self, step: Step) -> None:
         """Confirm what she was shown: the move of UC-14 V12, or else the import."""
@@ -1151,9 +1173,26 @@ class ImportScenarioWorld:
                 ),
             ),
             (r"PACHA says the card cannot be read", lambda _: self._unreadable()),
+            (r"laptop shows the deployment as it is now", lambda _: self.deleted.shows_deleted()),
+            (
+                r"returns to the card's visit and what it read",
+                lambda _: self.deleted.returns_to_the_card(),
+            ),
+            (r"recorded stay with CAM12's restored", lambda _: self.deleted.recorded_stay()),
+            (r"goes on with the rest of the files", lambda _: self.deleted.goes_on()),
             (r"times leave the deployment's period: the 214 photos", lambda _: self._jumped(214)),
             (r"offers the control photos of the visits' Epicollect", lambda _: self._offered()),
-            (r"marks (those photos|the photo) camera setup", lambda _: _pending_claim(_SETUP_MARK)),
+            # The three control photos that she picked, and the photo of the team arriving.
+            (
+                r"marks those photos camera setup",
+                lambda _: self._marked(
+                    local(2025, 3, 4, 9, 15),
+                    local(2025, 7, 15, 10, 2),
+                    local(2025, 10, 29, 11, 2),
+                ),
+            ),
+            (r"marks the photo camera setup", lambda _: self._marked(local(2025, 7, 15, 5, 0))),
+            *self._clock_thens(),
             *self._shared_thens(),
             (r"read as 05:00, beside the visit's 10:00", lambda _: self._asked_about_arrival()),
             (r"asks whether that photo shows the team arriving", lambda _: self._waits_for_her()),
@@ -1222,6 +1261,229 @@ class ImportScenarioWorld:
             (r"each of the 1,980 files is recorded once", lambda _: claims.recorded_once()),
             (r"office computer removes the files it copied", lambda _: claims.office_discarded()),
             (r"laptop also copies the files it had skipped", lambda _: claims.laptop_copied_all()),
+        ]
+
+    def _second_import(self) -> list[CardMediumRow]:
+        """Give the media of her answers' import, made once for each set of answers."""
+        assert self.request is not None
+        if self.second is None or self.second[0] != self.request:
+            rows = imported_on_a_second_computer(
+                self.world, self.folder, self.clock_card, self.request
+            )
+            self.second = (self.request, rows)
+        return self.second[1]
+
+    def _marked(self, *taken: dt.datetime) -> bool:
+        """Tell whether the import of her answers marks the photos camera setup (E4.1, E19.3)."""
+        marked = {row.file_name for row in self._second_import() if row.marked_camera_setup}
+        return {PurePosixPath(self.clock_card.path_at(each)).name for each in taken} <= marked
+
+    def _give_real_times(self) -> None:
+        """Give the times of the field form, each the time that its photo shows (UC-14 E4.1)."""
+        times = (
+            local(2025, 3, 4, 9, 15),
+            local(2025, 7, 15, 10, 2),
+            local(2025, 10, 29, 11, 2),
+        )
+        self._preview(plain_request(self.folder, control_photo_times=self._times_of(*times)))
+
+    def _times_of(self, *shown: dt.datetime) -> tuple[ControlPhotoTime, ...]:
+        """Give the control photos of the card at the times that they show, as real times."""
+        return tuple(
+            ControlPhotoTime(
+                control_photo=self.clock_card.path_at(each), real_time=each.replace(tzinfo=OFFSET)
+            )
+            for each in shown
+        )
+
+    def _confirm_her_answers(self) -> None:
+        """Confirm the import with the control photos and the answer that she gave."""
+        assert self.request is not None
+        self.world.import_card(
+            self.folder,
+            visit=self.world.reads.visit.visit,
+            control_photo_times=self.request.control_photo_times,
+            arrival_photo_answers=self.request.arrival_photo_answers,
+        )
+
+    def _clock_wrong_in_the_visit(self) -> None:
+        """Answer the visit's two questions: the clock was wrong and showed 05:00 (D-1036)."""
+        showed = local(2025, 7, 15, 5, 0).replace(tzinfo=OFFSET).astimezone(dt.UTC)
+        visit = self.world.reads.visits[REVISION]
+        self.world.reads.visits[REVISION] = visit.model_copy(
+            update={
+                "clock_found_wrong": True,
+                "camera_time_before_correction": showed,
+                # Media reads the error that the register keeps from those answers (D-1036).
+                "clock_offset_on_arrival": showed - visit.moment,
+            }
+        )
+        self._takes_card_out(REVISION)
+        self.request = plain_request(self.folder)
+
+    def _error_of(self, visit: VisitId) -> dt.timedelta | None:
+        errors = self._shown().clock_errors_on_arrival
+        return next((each.error for each in errors if each.visit == visit), None)
+
+    def _five_hours_behind(self) -> bool:
+        return self._error_of(REVISION) == dt.timedelta(hours=-5)
+
+    def _same_error_unasked(self) -> bool:
+        """Tell whether the visit's answers give the error with no question on the photo."""
+        errors = {each.visit: each for each in self._shown().clock_errors_on_arrival}
+        return (
+            self._five_hours_behind() and errors[REVISION].source is ArrivalClockSource.VISIT_ANSWER
+        )
+
+    def _failed_between(self, first_after_jump: dt.datetime, count: int) -> bool:
+        """Tell whether the clock was right at the placement and jumped before the revision."""
+        jumps = self._checked_clock().jumps
+        found = [
+            jump.file_count
+            for jump in jumps
+            if jump.first_time_after_jump.replace(tzinfo=None) == first_after_jump
+        ]
+        return self._error_of(PLACEMENT) in (None, dt.timedelta(0)) and found == [count]
+
+    def _name_at(self, shown: dt.datetime) -> str:
+        """Give the file name of the first photo of the card that the camera dated so."""
+        return PurePosixPath(self.clock_card.path_at(shown)).name
+
+    def _moved_forward(self) -> bool:
+        """Tell whether the photos from the jump to the control photo moved 5 hours forward."""
+        # The files go by their numbers, because the camera's times overlap across the jump.
+        first, control = (
+            self._name_at(local(2025, 5, 12, 3, 10)),
+            self._name_at(local(2025, 7, 15, 10, 3)),
+        )
+        rows = [row for row in self._second_import() if first <= row.file_name < control]
+        return len(rows) == 258 and {moved_by(row) for row in rows} == {dt.timedelta(hours=5)}
+
+    def _earlier_stay(self) -> bool:
+        """Tell whether the photos before the jump, which the camera wrote later, keep theirs."""
+        first = self._name_at(local(2025, 5, 12, 3, 10))
+        rows = [row for row in self._second_import() if row.file_name < first]
+        return len(rows) == 272 and {moved_by(row) for row in rows} == {dt.timedelta(0)}
+
+    def _reads_again(self) -> bool:
+        preview = self._preview()
+        return preview.visit.visit == REVISION and preview.files_outside_period == 0
+
+    def _asks_about_the_last_stopped(self) -> bool:
+        question = self.world.service.get_arrival_photo_question(
+            self.world.coordinator, plain_request(self.folder, control_photo_times=self._picked())
+        )
+        stopped = self.clock_card.path_at(local(2019, 1, 1))
+        return question.visit == REVISION and question.arrival_photo == stopped
+
+    def _picked(self) -> tuple[ControlPhotoTime, ...]:
+        assert self.request is not None
+        return self.request.control_photo_times
+
+    def _stopped_at_arrival(self) -> bool:
+        """Tell whether the question shows the clock at 1 January 2019 beside 15 July at 10:00."""
+        question = self.world.service.get_arrival_photo_question(
+            self.world.coordinator, plain_request(self.folder, control_photo_times=self._picked())
+        )
+        shown = (question.camera_time, question.visit_time)
+        return [each.astimezone(OFFSET).replace(tzinfo=None) for each in shown] == [
+            local(2019, 1, 1),
+            local(2025, 7, 15, 10, 0),
+        ]
+
+    def _stopped_rows(self) -> list[CardMediumRow]:
+        return [row for row in self._second_import() if camera_time(row) == local(2019, 1, 1)]
+
+    def _keep_their_times(self, count: int, first: dt.datetime, last: dt.datetime) -> bool:
+        rows = [row for row in self._second_import() if first <= camera_time(row) <= last]
+        return len(rows) == count and {moved_by(row) for row in rows} == {dt.timedelta(0)}
+
+    def _marked_unrecoverable(self) -> bool:
+        """Tell whether the 214 photos keep the camera's time, marked (UC-14 E4).
+
+        The arrival photo is the last of the 214. Her answer makes it a reading of the clock
+        (E19.3), and a reading corrects the file that it names, so that one photo takes the
+        team's arrival time while the camera's time stays beside it.
+        """
+        rows = self._stopped_rows()
+        arrival = [row for row in rows if row.marked_camera_setup]
+        return (
+            len(rows) == 214
+            and [moved_by(row) + local(2019, 1, 1) for row in arrival]
+            == [local(2025, 7, 15, 10, 0)]
+            and all(
+                row.time_unrecoverable
+                and not row.time_confirmed
+                and moved_by(row) == dt.timedelta(0)
+                for row in rows
+                if not row.marked_camera_setup
+            )
+        )
+
+    def _each_alone(self) -> bool:
+        rows = self._stopped_rows()
+        alone = {row.sequence for row in rows}
+        others = {row.sequence for row in self._second_import() if row not in rows}
+        return len(alone) == len(rows) == 214 and not alone & others
+
+    def _lost_nights(self) -> bool:
+        """Tell whether no file has a confirmed time from the last one of May to the revision."""
+        last_of_may = max(
+            camera_time(row)
+            for row in self._second_import()
+            if row.time_confirmed and camera_time(row) < local(2025, 7, 15, 10, 0)
+        )
+        return last_of_may.month == 5 and not any(
+            row.time_confirmed
+            for row in self._second_import()
+            if last_of_may < camera_time(row) < local(2025, 7, 15, 10, 0)
+        )
+
+    def _retrieval_right(self) -> bool:
+        error = self._error_of(RETRIEVAL)
+        return error is not None and abs(error) <= dt.timedelta(minutes=30)
+
+    def _clock_thens(self) -> list[tuple[str, Callable[[re.Match[str]], bool]]]:
+        """Give the claims of UC-14 E4 and E19 after her answer on the arrival photo."""
+        placed, revised = local(2025, 3, 4, 9, 15), local(2025, 7, 15, 10, 2)
+        return [
+            (r"takes the revision's arrival photo", lambda _: self._asks_about_the_last_stopped()),
+            (r"clock read 1 January 2019 at 00:00", lambda _: self._stopped_at_arrival()),
+            (
+                r"clock failed between the installation and the revision",
+                lambda _: self._failed_between(local(2019, 1, 1), 214),
+            ),
+            (
+                r"1,616 photos from 4 March to the jump",
+                lambda _: self._keep_their_times(1616, placed, local(2025, 5, 12)),
+            ),
+            (
+                r"1,320 photos after the revision",
+                lambda _: self._keep_their_times(1320, revised, local(2025, 12, 31)),
+            ),
+            (r"retrieval's arrival photo lies within", lambda _: self._retrieval_right()),
+            (r"214 photos keep their camera time", lambda _: self._marked_unrecoverable()),
+            (r"each of the 214 photos is a sequence", lambda _: self._each_alone()),
+            (r"stay out of the activity patterns", lambda _: self._marked_unrecoverable()),
+            (r"last photo with a confirmed time in May", lambda _: self._lost_nights()),
+            (
+                r"corrected period and sequences",
+                lambda _: self._preview().files_outside_period == 0,
+            ),
+            (r"^PACHA imports the card$", lambda _: len(self.world.card_media()) == 3150),
+            (
+                r"measures the clock's error on arrival: 5 hours",
+                lambda _: self._five_hours_behind(),
+            ),
+            (
+                r"clock failed between the placement of 4 March",
+                # The 257 photos after the jump, with the team's photo and the control photo.
+                lambda _: self._failed_between(local(2025, 5, 12, 3, 10), 259),
+            ),
+            (r"moves the photos from the jump of 12 May", lambda _: self._moved_forward()),
+            (r"leaves the earlier photos as they are", lambda _: self._earlier_stay()),
+            (r"shows the card's visit and what it read again", lambda _: self._reads_again()),
+            (r"measures the same error on arrival", lambda _: self._same_error_unasked()),
         ]
 
     def _checked_clock(self) -> ClockCheck:

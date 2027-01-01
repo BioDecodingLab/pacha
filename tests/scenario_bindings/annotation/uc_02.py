@@ -1,7 +1,7 @@
 """The scenario binding of UC-02, Annotate sequence, for the flows whose every operation has a body.
 
 The flows main, V1, V2, V3, V5, V7, V11, V13, V14, V16, V18, V19 and V20 run now, and so do E1 to E5
-and E8 to E15. V18 and E15 each stop as pending at a step that waits for an operation. V1, V7 and
+and E8 to E15. E15 stops as pending at a step that waits for an operation. V1, V7 and
 V14 have their steps in ``uc_02_following.py``, where Models and datasets fills the boxes. V3, V5,
 V13, V16 and V18 have their steps in ``uc_02_ranks.py``, ``uc_02_proposals.py``,
 ``uc_02_stretch.py``, ``uc_02_recompute.py`` and ``uc_02_guide.py``, and E2 has them in

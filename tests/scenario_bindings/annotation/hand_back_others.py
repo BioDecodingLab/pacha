@@ -16,8 +16,6 @@ import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final, NoReturn
 
-import pytest
-
 from pacha.annotation.domain import HandBack
 from pacha.annotation.errors import AssignmentNoLongerOpen
 from pacha.shared_kernel.dtos import BatchNaming, ClosingView, HandBackResult, NamedPerson
@@ -28,7 +26,7 @@ from pacha.shared_kernel.enumerations import (
 from pacha.shared_kernel.files import database_digest
 from pacha.shared_kernel.identifiers import AssignmentId, PersonId
 from pacha.shared_kernel.records import Record
-from tests.acceptance.steps.scenario import PENDING, Step
+from tests.acceptance.steps.scenario import Step
 from tests.support.annotation import PartitionWorld
 from tests.support.clock import START
 from tests.support.offer_scene import OfferScene
@@ -56,6 +54,11 @@ _HANDS_BACK_OTHER: Final = re.compile(
     r"(?P<who>\w+), a month later, hands back another review batch with the reason"
     r" \"(?P<reason>[^\"]+)\" and the note \"(?P<note>[^\"]+)\""
 )
+_TOO_HARD_BEFORE: Final = re.compile(
+    r'annotator "(?P<who>\w+)" already handed back batch "(?P<code>[\w-]+)" as too hard, and that'
+    r" first hand-back told nobody"
+)
+_LATER_TOO_HARD: Final = re.compile(r"(?P<who>\w+), a week later, hands the batch back as too hard")
 _REPLACED: Final = re.compile(
     r'two weeks ago Alma replaced (?P<who>\w+) with annotator "(?P<other>\w+)"'
 )
@@ -83,10 +86,6 @@ _CLOSED_AS: Final = re.compile(
     r"PACHA says that the assignment of (?P<who>\w+) (?:is already closed|closed) as"
     r" (?P<state>Reassigned|Cancelled|Handed back)(?: at (?P<time>[\d:]+))?"
     r"(?P<ran_out>, because the time ran out)?(?:, and nothing changes)?"
-)
-HOLD: Final = (
-    "the hold that a counted hand-back for a media problem puts on an annotation batch: no merged"
-    " operation writes it, so release_batch of UC-07 V9 has none to release (UC-05 V5.1)"
 )
 TIME_LIMIT: Final = dt.timedelta(days=14)
 """The specialist's time limit of E2."""
@@ -156,7 +155,13 @@ class HandBackOthers:  # pylint: disable=too-many-instance-attributes,too-many-p
         elif (limit := _SPECIALIST.fullmatch(text)) is not None:
             self._specialist_runs_out_of_time(limit["who"])
         else:
+            self._earlier_hand_back(step)
+
+    def _earlier_hand_back(self, step: Step) -> None:
+        if (before := _TOO_HARD_BEFORE.fullmatch(step.text)) is None:
             self._unknown(step)
+        self._an_annotator_takes(before["who"], before["code"])
+        self._hand_back(before["who"], HandBackReason.TOO_HARD, None)
 
     def when(self, step: Step) -> None:
         """Carry out the act that a When step states, through the service layer.
@@ -171,6 +176,11 @@ class HandBackOthers:  # pylint: disable=too-many-instance-attributes,too-many-p
             self._second_review_batch_comes_back(
                 other["who"], _REASONS[other["reason"]], other["note"]
             )
+        elif (later := _LATER_TOO_HARD.fullmatch(text)) is not None:
+            self.world.clock.advance(dt.timedelta(days=7))
+            self._hand_back(later["who"], HandBackReason.TOO_HARD, None)
+            # The expert who also annotates, whom Alma may name on the batch that stays on offer.
+            self.scene.person("Edda", Role.EXPERT, Role.ANNOTATOR)
         elif (back := _COMES_BACK.fullmatch(text)) is not None:
             self.world.clock.advance(dt.timedelta(days=30))
             self._ask(back["who"])
@@ -222,6 +232,11 @@ class HandBackOthers:  # pylint: disable=too-many-instance-attributes,too-many-p
             ),
             "the batch leaves the annotators' offer until a coordinator releases it": (
                 self._greta_batch_is_off_the_offer
+            ),
+            "PACHA tells the coordinators at once": self._second_too_hard_is_told,
+            'batch "KUY26-0625-a71f" stays on offer': self._too_hard_batch_stays,
+            "Alma may give the batch to an expert who also holds the annotator role": (
+                self._expert_annotator_may_take
             ),
             "that review batch stays on the experts' offer, because only an annotation batch"
             " leaves the offer after a hand-back for a media problem": self._review_stays,
@@ -411,7 +426,31 @@ class HandBackOthers:  # pylint: disable=too-many-instance-attributes,too-many-p
         return rows == [(reason.value, note, str(self.scene.people[name]))]
 
     def _greta_batch_is_off_the_offer(self) -> bool:
-        pytest.skip(f"{PENDING} UC-05 flow V5 waits for {HOLD}")
+        held = self.world.rows(
+            "SELECT held_off_offer FROM annotation_batch WHERE id = ?",
+            str(self.offers["Greta"].batch),
+        )
+        return held == [(1,)] and not self._result("Greta").batch_on_offer
+
+    def _second_too_hard_is_told(self) -> bool:
+        # The notice reads the hand-back that counted, and the batch's second one for the same
+        # reason is what V5 tells at once.
+        counted = self.world.rows(
+            "SELECT COUNT(*) FROM hand_back h JOIN assignment_closing c ON c.id = h.id"
+            " JOIN batch_assignment b ON b.id = c.assignment WHERE b.batch = ? AND h.reason = ?",
+            str(self.offers["Iker"].batch),
+            HandBackReason.TOO_HARD.value,
+        )
+        return counted == [(2,)] and self._told("Iker", HandBackReason.TOO_HARD, None)
+
+    def _too_hard_batch_stays(self) -> bool:
+        return self._result("Iker").batch_on_offer
+
+    def _expert_annotator_may_take(self) -> bool:
+        assignable = self.world.service.list_assignable_people(
+            self.coordinator, {self.offers["Iker"].batch}
+        )
+        return self.scene.people["Edda"] in {each.person for each in assignable}
 
     def _review_stays(self) -> bool:
         return self._result("Selma").batch_on_offer

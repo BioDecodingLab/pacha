@@ -30,7 +30,7 @@ from pacha.models import errors as models_errors
 from pacha.models.service import Models
 from pacha.publication import errors as publication_errors
 from pacha.publication.service import Publication
-from pacha.shared_kernel.errors import ContractError
+from pacha.shared_kernel.errors import ContractError, RefusedFileError
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import PersonId
@@ -234,11 +234,12 @@ def refusal_model(operation: Operation) -> type[FrozenModel] | None:
     # Subscripting Literal with a tuple lists each name as one allowed value; the names exist
     # only at run time, so the type checker sees Any.
     allowed: Any = Literal[names]
+    fields: dict[str, Any] = {"exception": (allowed, ...)}
+    # Only a refusal about a file names it, so the other operations' bodies keep one field.
+    if any(issubclass(error, RefusedFileError) for error in operation.raises):
+        fields["file"] = (str | None, None)
     return create_model(
-        f"{_camel(operation.name)}Refusal",
-        __base__=FrozenModel,
-        __module__=__name__,
-        exception=(allowed, ...),
+        f"{_camel(operation.name)}Refusal", __base__=FrozenModel, __module__=__name__, **fields
     )
 
 

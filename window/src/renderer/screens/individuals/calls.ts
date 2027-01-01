@@ -15,6 +15,21 @@ import {
 import { FAILURE_TEXTS } from './texts.ts';
 
 /**
+ * Gives the name, without its folders, of the photo that a refusal says does not open.
+ *
+ * @param result - The failed call.
+ * @returns The file's name, or undefined for any other failure.
+ */
+function unreadablePhoto(result: FailedCall): string | undefined {
+  if (result.outcome !== CallOutcome.Refused || exceptionOf(result) !== 'PhotoUnreadable') {
+    return undefined;
+  }
+  const body = (result.refusal as { readonly body?: { readonly file?: unknown } }).body;
+  // A path of Windows uses either slash, and one of Linux or macOS the forward one.
+  return typeof body?.file === 'string' ? body.file.split(/[\\/]/).pop() : undefined;
+}
+
+/**
  * Says in Spanish why a call did not give its answer.
  *
  * @param result - The failed call.
@@ -26,6 +41,12 @@ export function failureText(result: FailedCall): string {
   }
   if (result.outcome === CallOutcome.NotSent) {
     return FAILURE_TEXTS.notSent;
+  }
+  // Chromium decodes no HEIC or TIFF photo, so the window passes those on unjudged, and only the
+  // core's refusal names one that does not open (UC-49 E5, E7).
+  const photo = unreadablePhoto(result);
+  if (photo !== undefined) {
+    return FAILURE_TEXTS.unreadable(photo);
   }
   const byStatus: Readonly<Record<number, string>> = {
     403: FAILURE_TEXTS.role,

@@ -4,9 +4,8 @@ The world is the expert's review batch of tests/support/identification_queries.p
 catalogue. The experts' catalogue acts go through the service and land as they would arrive.
 Sightings that no act of the scenario makes are arranged as the rows that the judge leaves
 (tests/support/catalogue_scene.py). Where a scenario turns on the vote, other people's answers
-are seeded and the consensus rule judges them. Flows E5 and E7 wait for the tier that reads a
-given photo and refuses an unreadable one (boundary failure B1 of the photo acts), which no
-task built. Every person, station and figure is invented (D-1082, C32 of D-1070).
+are seeded and the consensus rule judges them. Flows E5 and E7 write real files and read them
+with Media's decoder. Every person, station and figure is invented (D-1082, C32 of D-1070).
 
 Each step is a function that a decorator registers under its keyword and the pattern of its
 text. A Then step reads the state through queries only, as the harness requires.
@@ -18,9 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Self
 
-import pytest
-
-from tests.acceptance.steps.scenario import PENDING, Keyword, Step
+from tests.acceptance.steps.scenario import Keyword, Step
 from tests.scenario_bindings.annotation import (
     uc_49_exceptions,
     uc_49_main,
@@ -33,10 +30,6 @@ from tests.support.scenario_worlds import digest_of
 
 _STEP_MODULES: Final = (uc_49_main, uc_49_variants, uc_49_merges, uc_49_exceptions)
 """The modules whose import registers the steps of the flows."""
-_WAITING = dict.fromkeys(
-    ("E5", "E7"),
-    "the tier that reads a given photo and refuses an unreadable one, which no task built",
-)
 
 
 @dataclass
@@ -69,23 +62,21 @@ class Uc49World:
 
     def given(self, step: Step) -> None:
         """Build the state that a Given step states."""
-        self._flows(step).run(Keyword.GIVEN, step)
+        self._flows().run(Keyword.GIVEN, step)
 
     def when(self, step: Step) -> None:
         """Carry out the act that a When step states, through the service layer."""
-        self._flows(step).run(Keyword.WHEN, step)
+        self._flows().run(Keyword.WHEN, step)
 
     def then(self, step: Step) -> bool:
         """Tell whether the outcome that a Then step states holds."""
-        return self._flows(step).run(Keyword.THEN, step)
+        return self._flows().run(Keyword.THEN, step)
 
     def snapshot(self) -> bytes:
         """Digest what a step could change."""
         return digest_of(self.world)
 
-    def _flows(self, step: Step) -> CatalogueFlows:
-        if step.flow in _WAITING:
-            pytest.skip(f"{PENDING} flow {step.flow} of UC-49 waits for {_WAITING[step.flow]}")
+    def _flows(self) -> CatalogueFlows:
         if self.flows is None:
             self.flows = CatalogueFlows.on(self.folder, self.world)
         return self.flows

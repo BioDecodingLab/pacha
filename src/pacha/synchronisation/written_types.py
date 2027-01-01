@@ -63,6 +63,10 @@ WRITTEN_AS: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType(
         # Publication's record of the default licences changes the organisation (UC-11 V4).
         "LicenceRecord": ("Organisation",),
         "MappedQuestionRemoval": ("MappedQuestion",),
+        # The holder's computer reports the media of an assignment that do not fit, and no
+        # contract writes the record. It keeps the writers of the assignment's own record, which
+        # ``record_acts`` narrows to the holder (D-190, D-1114).
+        "MediaShortfall": ("BatchAssignment",),
         "ModelRemoval": ("Model removal",),
         "PeriodWithoutWorkRemoval": ("PeriodWithoutWork",),
         "Proposal": ("InferenceRun",),

@@ -123,6 +123,7 @@ from pacha.shared_kernel.enumerations import (
     Role,
     RoleGrantState,
     SamplingDesign,
+    ScopeLevel,
     SequenceState,
     StopReason,
     StoreWrites,
@@ -132,7 +133,7 @@ from pacha.shared_kernel.enumerations import (
     TrainingAnswer,
     VisitAction,
 )
-from pacha.shared_kernel.errors import UnknownIdentifierError
+from pacha.shared_kernel.errors import InvalidInputError, UnknownIdentifierError
 from pacha.shared_kernel.field_reading import (
     final_value_name,
     may_answer,
@@ -1822,6 +1823,23 @@ _OPEN_BATCH_HOLDS: Final = (
 )
 
 
+# HELD_SEQUENCES for several batches, so that a scope of any size takes one statement.
+_SEQUENCES_OF_BATCHES: Final = (
+    "SELECT sequence FROM batch_membership"
+    " WHERE batch IN (SELECT value FROM json_each(?)) AND held = 1"
+    " UNION"
+    " SELECT s.sequence FROM held_field h"
+    " JOIN field_of_a_sequence s ON s.id = h.field_of_a_sequence"
+    " WHERE h.review_batch IN (SELECT value FROM json_each(?)) AND h.held = 1"
+)
+# A set that an annotation batch was cut from is over (UC-06 V3.2, D-533).
+_SEQUENCES_OF_SET: Final = (
+    "SELECT each.value FROM prioritised_set AS s, json_each(s.sequences) AS each"
+    " WHERE s.id = ?"
+    " AND NOT EXISTS (SELECT 1 FROM annotation_batch WHERE cut_from = s.id)"
+)
+
+
 class BatchView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
@@ -1898,11 +1916,33 @@ class BatchView(ReadOnlyView):
         raise NotImplementedError
 
     def scope_sequences(self, scope: PartitionScope) -> set[SequenceId]:
-        """Reads data that another module offers through this read-only view.
+        """List the sequences of a batches level or of a released set, with one statement.
+
+        Annotation's file holds these two levels. A level of a survey, of stations or of
+        deployments takes its deployments from the Field register's file and its sequences from
+        Media's file, so Media's reader answers it (D-1038, UC-06 E5.1). A released set that a
+        cut ended holds none, since the cut left its sequences to the batches it made.
 
         Steps that call it: list_unverified_sequences 2.
+
+        Args:
+            scope: A batches level, or the level of a released set.
+
+        Returns:
+            Its sequences.
+
+        Raises:
+            ValueError: When the level is of another kind, which the caller resolves itself.
         """
-        raise NotImplementedError
+        if scope.level is ScopeLevel.BATCHES:
+            listed = identifier_list(scope.batches)
+            rows = self._owner_file.rows(_SEQUENCES_OF_BATCHES, (listed, listed))
+        elif scope.level is ScopeLevel.PRIORITISED_SET and scope.prioritised_set is not None:
+            rows = self._owner_file.rows(_SEQUENCES_OF_SET, (str(scope.prioritised_set),))
+        else:
+            message = f"Annotation's file holds no sequences of a {scope.level.value} level"
+            raise ValueError(message)
+        return {SequenceId(UUID(str(sequence))) for (sequence,) in rows}
 
     def sequences_of(self, batch: BatchId) -> set[SequenceId]:
         """List the sequences that a batch holds now.
@@ -8408,3 +8448,37 @@ def _instants_of(column: str) -> Interval[dt.datetime]:
 def _instant_of(column: object) -> dt.datetime:
     """Read an instant in the form that ``files.to_column`` writes it, in UTC."""
     return dt.datetime.fromisoformat(str(column))
+
+
+def deployments_of_scope(
+    scope: PartitionScope, surveys: SurveyView, deployments: DeploymentView
+) -> set[DeploymentId]:
+    """Give the deployments of a survey, stations or deployments level of a partition.
+
+    Annotation's partition and Media's list of unverified sequences read the same level, so one
+    rule serves both (UC-06 main.1, E5.1).
+
+    Args:
+        scope: The level.
+        surveys: The Field register's view of the surveys.
+        deployments: The Field register's view of the deployments.
+
+    Returns:
+        The deployments; a deleted one covers nothing.
+
+    Raises:
+        InvalidInputError: When a survey level names no survey, which the screen assures.
+    """
+    if scope.level is ScopeLevel.SURVEY:
+        if scope.survey is None:
+            field, problem = "scope", "a level of a survey names its survey"
+            raise InvalidInputError(field, problem)
+        return surveys.get_deployments(scope.survey)
+    if scope.level is ScopeLevel.STATIONS:
+        at_stations = deployments.deployments_at(set(scope.stations))
+        if scope.survey is None:
+            return at_stations
+        # A station hosts the deployments of several surveys over the years, and the
+        # coordinator asked for the stations of one of them (UC-06 main.1).
+        return at_stations & surveys.get_deployments(scope.survey)
+    return deployments.live_among(set(scope.deployments))

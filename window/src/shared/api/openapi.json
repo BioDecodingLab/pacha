@@ -10898,9 +10898,23 @@
         "additionalProperties": false,
         "properties": {
           "exception": {
-            "const": "IndividualCodeTaken",
+            "enum": [
+              "IndividualCodeTaken",
+              "PhotoUnreadable"
+            ],
             "title": "Exception",
             "type": "string"
+          },
+          "file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File"
           }
         },
         "required": [
@@ -52599,9 +52613,23 @@
         "additionalProperties": false,
         "properties": {
           "exception": {
-            "const": "IndividualChangedMeanwhile",
+            "enum": [
+              "IndividualChangedMeanwhile",
+              "PhotoUnreadable"
+            ],
             "title": "Exception",
             "type": "string"
+          },
+          "file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File"
           }
         },
         "required": [

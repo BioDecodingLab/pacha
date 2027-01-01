@@ -34,6 +34,7 @@ from pacha.annotation.ports import (
     LocalStore,
     LocalWorkStore,
     MediaReads,
+    PhotoFiles,
     StationReads,
 )
 from pacha.annotation.service import Annotation
@@ -95,6 +96,7 @@ from tests.support.by_hand import RowsByHand
 from tests.support.clock import FakeClock
 from tests.support.consult_reads import FakeConsult
 from tests.support.fake_people import FakePeople
+from tests.support.photo_files import FakePhotoFiles
 from tests.support.stations import FakeStations
 
 KEY: Final = ComputerKeyId("ab" * 32)
@@ -860,6 +862,7 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
         models: The fake models view that the ranking reads.
         store: The fake disk.
         backups: The fake backups.
+        photo_files: Opens the photos that an expert gives; a test plugs in Media's decoder.
         limits: The fake limits of people for each batch.
         counts_places: Whether the consensus rule limits the people of each batch over the
             world's own file, in place of the fake limits.
@@ -899,6 +902,7 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
     coordinators: CoordinatorsInForce | None = None
     exchanges: ExchangesOfRecords | None = None
     stations: StationReads = field(default_factory=FakeStations)
+    photo_files: PhotoFiles = field(default_factory=FakePhotoFiles)
     minutes: int = 0
     service: Annotation = field(init=False)
     rows_by_hand: RowsByHand = field(init=False)
@@ -977,6 +981,7 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
             backups=self.backups,
             field_uses=self.field_uses,
             stations=self.stations,
+            photo_files=self.photo_files,
         )
 
     @classmethod

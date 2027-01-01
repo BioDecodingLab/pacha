@@ -227,6 +227,8 @@ class MediaReadWorld:
                 MediaShortfallRow.insert(
                     person=str(self._person()),
                     batch=str(batch),
+                    assignment=str(uuid.uuid4()),
+                    computer=str(uuid.uuid4()),
                     sequences_waiting=waiting,
                     room_needed=1_800_000_000,
                     room_free_above_floor=0,

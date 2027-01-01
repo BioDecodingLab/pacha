@@ -424,7 +424,10 @@ def test_every_type_that_a_module_writes_under_its_own_name_counts_from_a_member
         org.olga.synchronise(REQUEST)
         org.world.advance()
         made = {
-            kind: put(org.olga, kind, {"id": str(uuid.uuid4())}).identifier
+            # A report on media that do not fit counts only from the person whom it names.
+            kind: put(
+                org.olga, kind, {"id": str(uuid.uuid4()), "person": str(org.olga.author)}
+            ).identifier
             # An answer copy counts only with a body that reads, so its own test writes one.
             for kind in sorted(WRITTEN_AS.keys() - {ANSWER_COPY})
         }

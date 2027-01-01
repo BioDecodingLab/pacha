@@ -31,10 +31,6 @@ from tests.support.field_register import (
 )
 from tests.support.media_world import MediaWorld, burst, deployment_view, local
 
-DELETED_MEANWHILE: Final = (
-    "UC-14 E17 runs since get_deployment_status has a body, and its binding belongs to the task "
-    "that drives a deletion from another computer during an import, which no merged task does"
-)
 SECOND_CARD: Final = "/cards/UNIT22_R2"
 _SERVICE_VISIT: Final = dt.datetime(2026, 9, 8, 15, 0, tzinfo=dt.UTC)
 _PLACED: Final = dt.datetime(2026, 8, 1, 14, 0, tzinfo=dt.UTC)

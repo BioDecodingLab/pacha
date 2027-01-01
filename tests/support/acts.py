@@ -214,6 +214,10 @@ def _assignment(holder: PersonId, assigned_by: PersonId) -> Body:
     ).body()
 
 
+def _shortfall(person: PersonId) -> Body:
+    return {"person": str(person)}
+
+
 def _individual(code: str | None) -> annotation.Individual:
     return annotation.Individual.create(
         SpeciesId(uuid.uuid4()), code, None, {CharacteristicId(uuid.uuid4())}, made_at=START
@@ -395,6 +399,14 @@ ACTS: Final[Mapping[str, Act]] = MappingProxyType(
         ),
         "assigns a batch to a colleague": Act(
             "BatchAssignment", ("assign_batch",), lambda author: _assignment(COLLEAGUE, author)
+        ),
+        # Whoever holds a batch, a specialist included, reports the media that do not fit her
+        # computer, and nobody reports another person's (UC-07 E8.1).
+        "reports that her own media do not fit": Act(
+            "MediaShortfall", ("take_batch", "end_batch", "assign_batch"), _shortfall
+        ),
+        "reports that a colleague's media do not fit": Act(
+            "MediaShortfall", (), lambda _author: _shortfall(COLLEAGUE)
         ),
         "proposes an individual": Act(
             "Individual",

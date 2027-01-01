@@ -40,8 +40,9 @@ def test_the_queries_read_the_closings_the_act_and_the_set_that_the_rows_hold(
                     (f"closing-{state}", CLOSED, str(scene.assignment)),
                 )
             connection.execute(
-                "INSERT INTO hand_back (id, reason, note) VALUES ('closing-Handed back', ?, ?)",
-                (HandBackReason.A_PROBLEM_WITH_THE_MEDIA.value, "the clips do not play"),
+                "INSERT INTO hand_back (id, reason, note, arrived_at)"
+                " VALUES ('closing-Handed back', ?, ?, ?)",
+                (HandBackReason.A_PROBLEM_WITH_THE_MEDIA.value, "the clips do not play", CLOSED),
             )
             connection.execute(
                 "INSERT INTO reassignment (id, reason, replacement) VALUES ('closing-Reassigned',"

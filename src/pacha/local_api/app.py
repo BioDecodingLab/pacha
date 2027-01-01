@@ -39,7 +39,12 @@ from pacha.models.errors import ModelSpeedUnknownError
 from pacha.models.ports import ModelSourceError
 from pacha.publication.errors import CloudStoreNotSynchronised
 from pacha.shared_kernel.enumerations import StoreWrites
-from pacha.shared_kernel.errors import ContractError, InvalidInputError, UnknownIdentifierError
+from pacha.shared_kernel.errors import (
+    ContractError,
+    InvalidInputError,
+    RefusedFileError,
+    UnknownIdentifierError,
+)
 from pacha.shared_kernel.frozen import FrozenModel
 from pacha.synchronisation.ports import (
     ClientNotRecognisedError,
@@ -441,8 +446,10 @@ def _written_result(operation: Operation, result: object) -> bytes:
 def _refusal_of(operation: str, refused: Exception) -> Response:
     """Give a refused call its status and the body that names its exception."""
     if isinstance(refused, ContractError):
-        name = {"exception": type(refused).__name__}
-        return JSONResponse(name, status_code=CONTRACT_EXCEPTION_STATUS)
+        body = {"exception": type(refused).__name__}
+        if isinstance(refused, RefusedFileError):
+            body["file"] = refused.file
+        return JSONResponse(body, status_code=CONTRACT_EXCEPTION_STATUS)
     if isinstance(refused, ActOutsideRole | CloudNeeded):
         return _point_refusal(refused)
     if isinstance(refused, UnknownIdentifierError):

@@ -41,6 +41,7 @@ from pacha.media.records import (
     RemovalHandler,
     RowHandler,
 )
+from pacha.media.shortfall import SHORTFALL, ShortfallHandler
 from pacha.media.tables import (
     BroughtPhotoRow,
     CoveredMediumRow,
@@ -48,6 +49,7 @@ from pacha.media.tables import (
     GoneMediumRow,
     HeldSequenceRow,
     LostBackupPlaceRow,
+    MediaShortfallRow,
     MediumInRepairRow,
     RowRecordRow,
     SetupSequenceRow,
@@ -74,7 +76,8 @@ from pacha.shared_kernel.values import ArrivalKey
 # record of a restarted transfer also lets the next run go on with a cancelled download (MA17),
 # so its handler stands after the general one of the module's own types. The handlers of a medium
 # and of a backup place stand there too, since each also notes what the Desktop shell tells of the
-# record (pacha.media.notes_for_shell).
+# record (pacha.media.notes_for_shell). The report of media that do not fit on a holder's
+# computer keeps the table of list_media_shortfalls (UC-07 E8.1).
 HANDLERS: Final[Mapping[str, HandlerFactory[OwnRows]]] = MappingProxyType(
     {
         **dict.fromkeys(TABLES_OF, RowHandler),
@@ -88,6 +91,7 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnRows]]] = MappingProxyType(
         REFERENCE_DISTANCE: ReferenceDistanceHandler,
         REFERENCE_PHOTO: BroughtPhotoHandler,
         CARD_UPLOAD: CardUploadHandler,
+        SHORTFALL: ShortfallHandler,
     }
 )
 
@@ -107,6 +111,7 @@ _DERIVED: Final[tuple[type[peewee.Model], ...]] = (
     GoneMediumRow,
     HeldSequenceRow,
     LostBackupPlaceRow,
+    MediaShortfallRow,
     MediumInRepairRow,
     RowRecordRow,
     TakenBatchRow,

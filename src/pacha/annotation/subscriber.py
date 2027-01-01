@@ -553,7 +553,7 @@ class AnnotationBatchHandler:
             self._endings.handle(record, arrival)
             return
         if record.superseded_record is not None:
-            self._apply_version(record, record.superseded_record)
+            self._apply_version(record, record.superseded_record, arrival)
             return
         # A batch that a change made shows only once the act that ended the batches it came from
         # arrived as the earliest, and it stands or falls with that act (UC-06 V9.4).
@@ -594,7 +594,9 @@ class AnnotationBatchHandler:
         refresh_sequences(self._connection, record.identifier)
         CompleteSequences(self._connection).judge_batch(batch, arrival)
 
-    def _apply_version(self, record: Record, superseded: RecordId) -> None:
+    def _apply_version(
+        self, record: Record, superseded: RecordId, arrival: ArrivalKey | None
+    ) -> None:
         # The row follows from every version that the file keeps, never from the last one
         # handed, because the bus hands a waiting version again after each catch-up and two
         # computers receive the versions in different orders (D-694, C52 of D-1079).
@@ -603,6 +605,7 @@ class AnnotationBatchHandler:
             supersedes=superseded,
             held_off_offer=bool(record.body["held_off_offer"]),
             counts=record.verdict is not Verdict.NOT_COUNTED,
+            arrived=arrival,
         )
         self._versions.keep(BatchId(_uuid(record.body, "batch")), version)
 

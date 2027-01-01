@@ -30,7 +30,7 @@ from pacha.shared_kernel.enumerations import TaskState
 from pacha.shared_kernel.files import OwnRows
 from pacha.shared_kernel.identifiers import RecordId, TaskId
 from pacha.shared_kernel.records import Record, Verdict
-from pacha.shared_kernel.values import ArrivalKey
+from pacha.shared_kernel.values import ArrivalKey, ListedDownload
 
 PHOTO_TRANSFER: Final = "PhotoTransfer"
 """Media's record of a transfer that its person started again, which names the task (UC-50 V5)."""
@@ -117,17 +117,41 @@ def listed_downloads(own: OwnRows, ports: MediaPorts) -> ListedDownloads:
     for listed in ports.card_work.unfinished_downloads():
         # AssignmentMedia names the record of the take when it starts the task.
         record = RecordId(listed.works_on)
-        if listed.state is TaskState.CANCELLED:
-            goes_on = listed.task in restarted
-        else:
-            goes_on = not ports.work.is_cancelled(listed.task)
-            if not goes_on:
-                ports.work.resume(listed.task).stopped()
-        if goes_on:
+        if _goes_on(listed, restarted, ports):
             unfinished[record] = listed.task
-        else:
-            stopped.add(record)
+            continue
+        if listed.state is not TaskState.CANCELLED:
+            ports.work.resume(listed.task).stopped()
+        stopped.add(record)
     return ListedDownloads(unfinished, frozenset(stopped))
+
+
+def stopped_takes(own: OwnRows, ports: MediaPorts) -> frozenset[RecordId]:
+    """Read the takes whose download the person cancelled, and change nothing.
+
+    ``listed_downloads`` reports a cancel to the list, which only a run may do. This read is also
+    safe while a download goes on.
+
+    Args:
+        own: Media's own file, which notes her restarts.
+        ports: Media's ports to the list of background work.
+
+    Returns:
+        The records of the takes that no run brings until she starts them again.
+    """
+    restarted = _restarted(own)
+    return frozenset(
+        RecordId(listed.works_on)
+        for listed in ports.card_work.unfinished_downloads()
+        if not _goes_on(listed, restarted, ports)
+    )
+
+
+def _goes_on(listed: ListedDownload, restarted: frozenset[TaskId], ports: MediaPorts) -> bool:
+    """Tell whether a run goes on with a listed download (UC-50 V1, V5)."""
+    if listed.state is TaskState.CANCELLED:
+        return listed.task in restarted
+    return not ports.work.is_cancelled(listed.task)
 
 
 def _restarted(own: OwnRows) -> frozenset[TaskId]:

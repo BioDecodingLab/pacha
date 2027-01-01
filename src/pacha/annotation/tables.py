@@ -53,7 +53,8 @@ TABLES: Final = Tables(
             '  "held_off_offer" INTEGER NOT NULL\n'
             '    CHECK ("held_off_offer" IN (0, 1)),\n'
             '  "counts" INTEGER NOT NULL\n'
-            '    CHECK ("counts" IN (0, 1)) -- bool: 0 once the arrival check refused it\n'
+            '    CHECK ("counts" IN (0, 1)), -- bool: 0 once the arrival check refused it\n'
+            '  "arrived_at" TEXT -- Optional[DateTime] (D-1091): none while it waits\n'
             ") STRICT"
         ),
         (
@@ -600,7 +601,8 @@ TABLES: Final = Tables(
             'CREATE TABLE "hand_back" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of its AssignmentClosing row\n'
             '  "reason" TEXT NOT NULL, -- HandBackReason\n'
-            '  "note" TEXT -- Optional[str]\n'
+            '  "note" TEXT, -- Optional[str]\n'
+            '  "arrived_at" TEXT NOT NULL -- DateTime (D-1091): its arrival\n'
             ") STRICT"
         ),
         (

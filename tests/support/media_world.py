@@ -285,9 +285,11 @@ class FakeCardVisits:
     visit_deployments: dict[VisitId, Deployment] = dataclasses.field(default_factory=dict)
     registered: bool = True
     scope_offsets: dict[DeploymentId, dt.timedelta] = dataclasses.field(default_factory=dict)
+    # Visits that get_visit knows by their identifier but that the station's list does not offer.
+    identified: dict[VisitId, CardVisit] = dataclasses.field(default_factory=dict)
 
     def get_visit(self, visit: VisitId) -> CardVisit:
-        """Give the visit that took the card out, or another that a test named.
+        """Give a visit that a test named or identified, else the one that took the card out.
 
         Args:
             visit: The visit's identifier.
@@ -295,7 +297,7 @@ class FakeCardVisits:
         Returns:
             The visit.
         """
-        return self.moments.get(visit, self.visit)
+        return self.moments.get(visit) or self.identified.get(visit, self.visit)
 
     night_places: dict[DeploymentId, NightPlace] = dataclasses.field(default_factory=dict)
 

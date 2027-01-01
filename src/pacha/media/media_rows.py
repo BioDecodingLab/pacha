@@ -196,6 +196,44 @@ def media_of_deployments(deployments: Collection[DeploymentId]) -> set[MediaId]:
     return _ids_where(CardMediumRow.deployment, sorted(str(d) for d in deployments))
 
 
+def sequences_of_deployments(deployments: Collection[DeploymentId]) -> set[SequenceId]:
+    """Read the sequences whose media some deployments hold, with one statement.
+
+    Args:
+        deployments: The deployments.
+
+    Returns:
+        Their sequences.
+    """
+    # One JSON list carries the deployments, so any number of them takes one statement.
+    listed = json.dumps(sorted(str(d) for d in deployments))
+    among = peewee.SQL("(SELECT value FROM json_each(?))", [listed])
+    rows = CardMediumRow.select(CardMediumRow.sequence)
+    rows = rows.where(CardMediumRow.deployment.in_(among)).distinct()
+    # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+    return {SequenceId(uuid.UUID(str(row.sequence))) for row in rows}
+
+
+def deployments_of_sequences(sequences: Collection[SequenceId]) -> dict[SequenceId, DeploymentId]:
+    """Read the deployment of each sequence whose media Media holds, with one statement.
+
+    Args:
+        sequences: The sequences.
+
+    Returns:
+        The deployment of each one; a sequence without media on this computer is not listed.
+    """
+    listed = json.dumps(sorted(str(s) for s in sequences))
+    among = peewee.SQL("(SELECT value FROM json_each(?))", [listed])
+    rows = CardMediumRow.select(CardMediumRow.sequence, CardMediumRow.deployment)
+    rows = rows.where(CardMediumRow.sequence.in_(among)).distinct()
+    # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+    return {
+        SequenceId(uuid.UUID(str(row.sequence))): DeploymentId(uuid.UUID(str(row.deployment)))
+        for row in rows
+    }
+
+
 def _ids_where(column: peewee.TextField, wanted: list[str]) -> set[MediaId]:
     found: set[MediaId] = set()
     for start in range(0, len(wanted), _CHUNK):

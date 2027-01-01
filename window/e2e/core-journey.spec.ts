@@ -193,9 +193,8 @@ async function partitionInTheWindow(session: Session): Promise<void> {
   await expect(page.getByRole('heading', { name: /^Propuesta: 2 lotes/u })).toBeVisible({
     timeout: CORE_WORK_MS,
   });
-  // The picture holds the sentence only. Below it, the screen says that it cannot read which
-  // sequences hold an unverified medium, until the core answers that read (#1009). The founding
-  // gives the fields an order of its own in each run, so their list is masked.
+  // The picture holds the sentence only. The founding gives the fields an order of its own in each
+  // run, so their list is masked.
   await expectScreen(session, 'partition', {
     only: page.getByRole('region', { name: 'Tu pedido' }),
     moving: [page.locator('.phrase-fields__list')],

@@ -7,6 +7,7 @@ and the expert's role comes from Synchronisation's file, as in a running PACHA. 
 code here is invented (D-1082, C32 of D-1070).
 """
 
+import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -22,13 +23,16 @@ from pacha.local_api.launch_key import LaunchKey
 from pacha.local_api.no_record_file_read import NoRecordFileRead
 from pacha.shared_kernel.bus import ArrivedRecords
 from pacha.shared_kernel.dtos import IndividualMerge
-from pacha.shared_kernel.enumerations import PersonStatus, Role
+from pacha.shared_kernel.enumerations import Flank, PersonStatus, Role
 from pacha.shared_kernel.files import Module
+from pacha.shared_kernel.identifiers import PersonId
 from pacha.shared_kernel.services import OneFolder
 from pacha.shared_kernel.views import PeopleView
 from tests.support.annotation import KEY, SHARED_FOLDER, PartitionWorld
+from tests.support.bus import History
 from tests.support.clock import FakeClock
 from tests.support.identification_queries import IdentifyingScene
+from tests.support.media_world import jpeg, local
 from tests.support.module_files import ModuleFiles
 from tests.support.role_grants import grant_row
 
@@ -82,3 +86,37 @@ def test_the_core_keeps_a_sighting_that_is_final_under_the_waiver_while_an_undoi
         )
 
     assert (answer.status_code, answer.json()) == (200, {"sightings": 1, "answers_that_count": 5})
+
+
+def test_the_core_refuses_a_photo_that_does_not_open_and_names_its_file(
+    module_files: ModuleFiles, tmp_path: Path
+) -> None:
+    # Only the composed core plugs in the decoder that opens the photos.
+    module_files.create(Module.SYNCHRONISATION)
+    expert = PersonId(uuid.UUID(int=0xE))
+    module_files.arrange(
+        Module.SYNCHRONISATION, "person", {"id": expert, "status": PersonStatus.ACTIVE}
+    )
+    module_files.arrange(Module.SYNCHRONISATION, "role_grant", grant_row(expert, Role.EXPERT))
+    whole = jpeg(local(2025, 5, 16, 14, 11))
+    photo = tmp_path / "bear-left.jpg"
+    photo.write_bytes(whole[: len(whole) // 2])
+    draft = {
+        "species": str(uuid.UUID(int=0x5)),
+        "code": "Oso 1",
+        "characteristics": [],
+        "description": "",
+        "photos": [{"file": str(photo), "flank": Flank.LEFT.value}],
+    }
+
+    with _local_api(module_files.folder, History()) as api:
+        answer = api.post(
+            "/annotation/create_individual",
+            json={"expert": str(expert), "draft": draft},
+            headers={"Authorization": f"Bearer {LAUNCH_KEY}"},
+        )
+
+    assert (answer.status_code, answer.json()) == (
+        409,
+        {"exception": "PhotoUnreadable", "file": str(photo)},
+    )

@@ -69,6 +69,7 @@ from pacha.shared_kernel.views import (
     PeopleView,
     SequenceView,
     SurveyView,
+    deployments_of_scope,
     identifier_list,
 )
 
@@ -358,7 +359,7 @@ class PartitionViews:
             return self._live_of_set(scope.prioritised_set)
         if scope.level is ScopeLevel.BATCHES:
             return frozenset(self._held_by(scope.batches))
-        deployments = self._deployments_of(scope)
+        deployments = deployments_of_scope(scope, self._views.surveys, self._views.deployments)
         return frozenset(self._views.sequences.of_deployments(deployments))
 
     def _live_of_set(self, released: PrioritisedSetId) -> frozenset[SequenceId]:
@@ -544,27 +545,6 @@ class PartitionViews:
             probar».
         """
         return self._views.models.get_model_untested(request)
-
-    def _deployments_of(self, scope: PartitionScope) -> set[DeploymentId]:
-        """Give the deployments of a survey, stations or deployments level.
-
-        Raises:
-            InvalidInputError: When a survey level names no survey, which the screen assures.
-        """
-        surveys = self._views.surveys
-        if scope.level is ScopeLevel.SURVEY:
-            if scope.survey is None:
-                field, problem = "scope", "a level of a survey names its survey"
-                raise InvalidInputError(field, problem)
-            return surveys.get_deployments(scope.survey)
-        if scope.level is ScopeLevel.STATIONS:
-            at_stations = self._views.deployments.deployments_at(set(scope.stations))
-            if scope.survey is None:
-                return at_stations
-            # A station hosts the deployments of several surveys over the years, and the
-            # coordinator asked for the stations of one of them (UC-06 main.1).
-            return at_stations & surveys.get_deployments(scope.survey)
-        return self._views.deployments.live_among(set(scope.deployments))
 
     def _held_by(self, batches: Collection[BatchId]) -> set[SequenceId]:
         """Give the sequences that the batches hold now, by the statement that BatchView runs."""

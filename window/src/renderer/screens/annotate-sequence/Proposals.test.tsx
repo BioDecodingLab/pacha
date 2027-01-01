@@ -660,8 +660,9 @@ describe('the guide of a first sequence (UC-02 V18)', () => {
 
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(inputs(api, '/annotation/close_guide')).toEqual([{ annotator: ANNOTATOR }]);
-    const [asked, ...later] = inputs(api, '/annotation/list_guide_parts');
+    const [asked, replayed, ...later] = inputs(api, '/annotation/list_guide_parts');
     expect(asked).toMatchObject({ annotator: ANNOTATOR, from_help: false });
+    expect(replayed).toMatchObject({ annotator: ANNOTATOR, from_help: true });
     expect(later).toEqual([]);
   });
 });
@@ -868,9 +869,19 @@ describe('what an acceptance and a preparation leave alone', () => {
     expect(animal(region, 1).getAllByText(PROPOSAL_TEXTS.accepted)).toHaveLength(2);
   });
 
-  it('reopens a guide of four parts on a blind batch', WALK, async () => {
-    arrange(proposalsCore(CONTENTS, { ...PROPOSED, blind: true, proposals: [] }));
+  it('reopens from «Atajos» with the parts that the core gives', WALK, async () => {
+    // The core leaves out the part on the proposals of a blind batch (UC-02 V17.1). proposalsCore
+    // answers the first question with no part, as the core does once she closed the guide.
+    const core = proposalsCore(CONTENTS, { ...PROPOSED, blind: true, proposals: [] });
+    const api = arrange(core);
     await screen.findByText(PROPOSAL_TEXTS.blindTitle);
+    await waitFor(() => {
+      expect(inputs(api, '/annotation/list_guide_parts')).toHaveLength(1);
+    });
+    core.answer('/annotation/list_guide_parts', {
+      outcome: CallOutcome.Done,
+      answer: ALL_PARTS.filter((each) => each.part !== 'ModelProposals'),
+    });
 
     await user.click(screen.getByRole('button', { name: 'Atajos de teclado' }));
     await user.click(screen.getByRole('button', { name: GUIDE_TEXTS.replay }));

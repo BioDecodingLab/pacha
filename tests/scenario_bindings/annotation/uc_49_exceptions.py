@@ -1,16 +1,21 @@
-"""The steps of UC-49's flows E1, E2, E3 and E6."""
+"""The steps of UC-49's flows E1, E2, E3, E5, E6 and E7."""
 
 import re
+from collections.abc import Callable
 
 from pacha.annotation.errors import (
     IndividualChangedMeanwhile,
     IndividualCodeTaken,
     IndividualStillCounted,
+    PhotoUnreadable,
 )
+from pacha.local_api.photo_files import DecodedPhotoFiles
 from pacha.shared_kernel.dtos import (
     IndividualMerge,
+    PhotoUpload,
 )
 from pacha.shared_kernel.enumerations import (
+    Flank,
     IndividualState,
     MediaFileStatus,
 )
@@ -27,6 +32,7 @@ from tests.support.catalogue_scene import (
     describe,
 )
 from tests.support.exchange_world import world_in
+from tests.support.media_world import jpeg, local
 
 # --- E1: the code exists
 
@@ -223,3 +229,88 @@ def _fetched(flows: CatalogueFlows, step: Step, found: re.Match[str]) -> bool:
     del step, found
     shown = flows.detail("Oso andino 1").sightings
     return all(medium.on_this_computer for s in shown for medium in s.media)
+
+
+# --- E5 and E7: a photo that does not open
+
+_NEW_BEAR = "Oso andino 4"
+
+
+def _with_real_decoder(flows: CatalogueFlows) -> None:
+    # The flows turn on what the decoder refuses, so they read real files in place of the fake.
+    flows.world.photo_files = DecodedPhotoFiles()
+    flows.world.service = flows.world.wired(flows.world.media)
+
+
+def _photo(flows: CatalogueFlows, name: str, content: bytes, flank: Flank) -> PhotoUpload:
+    path = flows.folder / name
+    path.write_bytes(content)
+    flows.seen["file"] = str(path)
+    return PhotoUpload(file=str(path), flank=flank)
+
+
+def _give(flows: CatalogueFlows, act: Callable[[], None]) -> None:
+    flows.seen["appended"] = len(flows.world.outbox.appended)
+    try:
+        act()
+    except PhotoUnreadable as refused:
+        flows.refused = refused
+
+
+@given_step(r"an expert, adds a new bear")
+def _adds_a_bear(flows: CatalogueFlows, step: Step, found: re.Match[str]) -> None:
+    del step, found
+    _with_real_decoder(flows)
+    flows.who("Beatriz Lozano")
+
+
+@when_step(r"gives a damaged file copied from an old disk as the right-flank photo")
+def _damaged(flows: CatalogueFlows, step: Step, found: re.Match[str]) -> None:
+    del step, found
+    upload = _photo(flows, "disk-copy.jpg", b"\x00" * 512, Flank.RIGHT)
+    draft = flows.scene.scene.catalogue.draft(_NEW_BEAR, photos=(upload,))
+    _give(flows, lambda: flows.service.create_individual(flows.who("Beatriz Lozano"), draft))
+
+
+@given_step(r"an expert, changes «Oso andino 2»")
+def _changes_two(flows: CatalogueFlows, step: Step, found: re.Match[str]) -> None:
+    del step, found
+    _with_real_decoder(flows)
+    flows.bear("Oso andino 2", by="Beatriz Lozano")
+    flows.seen["before"] = flows.view("Oso andino 2")
+
+
+@when_step(r"adds a left-flank photo from a file sent by e-mail, which is cut short")
+def _cut_short(flows: CatalogueFlows, step: Step, found: re.Match[str]) -> None:
+    del step, found
+    whole = jpeg(local(2025, 5, 16, 14, 11))
+    upload = _photo(flows, "sent-by-e-mail.jpg", whole[: len(whole) // 2], Flank.LEFT)
+    change = flows.scene.scene.catalogue.change(flows.bears["Oso andino 2"], photos=(upload,))
+    _give(flows, lambda: flows.service.update_individual(flows.who("Beatriz Lozano"), change))
+
+
+@then_step(r"names the file and says that it cannot be read as an image")
+def _names_the_file(flows: CatalogueFlows, step: Step, found: re.Match[str]) -> bool:
+    del step, found
+    return isinstance(flows.refused, PhotoUnreadable) and flows.refused.file == flows.seen["file"]
+
+
+@then_step(r"nothing is saved from the file")
+def _nothing_saved(flows: CatalogueFlows, step: Step, found: re.Match[str]) -> bool:
+    del step, found
+    listed = flows.listed()
+    appended = len(flows.world.outbox.appended)
+    return _NEW_BEAR not in listed and appended == flows.seen["appended"]
+
+
+@then_step(r"can give another photo")
+def _may_try_again(flows: CatalogueFlows, step: Step, found: re.Match[str]) -> bool:
+    del step, found
+    # The refused act took no code, so the same draft with another photo still saves.
+    return _NEW_BEAR not in flows.listed()
+
+
+@then_step(r"«Oso andino 2» is unchanged")
+def _unchanged(flows: CatalogueFlows, step: Step, found: re.Match[str]) -> bool:
+    del step, found
+    return bool(flows.view("Oso andino 2") == flows.seen["before"])

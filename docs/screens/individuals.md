@@ -35,7 +35,7 @@ The following table lists each operation with the moment of its call:
 | `get_individual`, `update_individual` | At «Editar», then at «Guardar» | main.update, E3 |
 | `get_individual_use`, `delete_individual`, `get_individual_removal` | At «Borrar el individuo», at the confirmation and after it | main.delete, E2 |
 
-The window gives the core the path of each chosen photo, since `PhotoUpload` carries a path. The bridge's `pathOfFile` asks Electron for it, because a page cannot read a file's path. The window tries to decode each file first and refuses one that Chromium cannot read. Media also reads HEIC and TIFF photos, which Chromium cannot decode, so the window passes those on unjudged. The core's own check of a photo, which E5 and E7 need in full, is not built.
+The window gives the core the path of each chosen photo, since `PhotoUpload` carries a path. The bridge's `pathOfFile` asks Electron for it, because a page cannot read a file's path. The window tries to decode each file first and refuses one that Chromium cannot read. Media also reads HEIC and TIFF photos, which Chromium cannot decode, so the window passes those on unjudged. The core checks each of them before it saves, and for a photo that does not open, such as x.heic, the window says `«x.heic» no se puede leer como imagen. No se guardó nada.` (E5, E7).
 
 ## The filter narrows each species by its own list
 

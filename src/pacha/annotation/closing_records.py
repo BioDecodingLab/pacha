@@ -47,6 +47,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, JsonValue, Validation
 
 from pacha.annotation.arrived_state import ARRIVED_STATE
 from pacha.annotation.batch_records import CancellationHandler, DiscardHandler
+from pacha.annotation.batch_versions import BatchVersionRows
 from pacha.annotation.domain import WORKING_STATES, HandBack, Reassignment
 from pacha.annotation.emptied import EmptiedAssignments
 from pacha.annotation.escalation_records import EscalationHandler
@@ -287,9 +288,14 @@ class HandBackHandler:
             self._connection, record, body.assignment, body.closed_at, AssignmentState.HANDED_BACK
         )
         self._connection.execute(
-            "INSERT OR IGNORE INTO hand_back (id, reason, note) VALUES (?, ?, ?)",
-            (str(record.identifier), body.reason.value, body.note),
+            "INSERT OR IGNORE INTO hand_back (id, reason, note, arrived_at) VALUES (?, ?, ?, ?)",
+            (str(record.identifier), body.reason.value, body.note, to_column(arrival.stamp)),
         )
+        # A problem with the media holds an annotation batch off the offer (UC-05 V5.1). The
+        # batch's row follows from the hand-backs and releases, so their order does not matter.
+        batch = _batch_of(self._connection, body.assignment)
+        if batch is not None and body.reason is HandBackReason.A_PROBLEM_WITH_THE_MEDIA:
+            BatchVersionRows(self._connection).show(batch)
 
 
 class AssignmentCancellationHandler:

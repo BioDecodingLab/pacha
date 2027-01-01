@@ -27,7 +27,12 @@ from pacha.local_api.launch_key import LaunchKey
 from pacha.local_api.operations import ERRORS, Operation, OperationInput
 from pacha.shared_kernel.dtos import BackupPasswordStatus, FrameRef
 from pacha.shared_kernel.enumerations import ClientProblem
-from pacha.shared_kernel.errors import ContractError, InvalidInputError, UnknownIdentifierError
+from pacha.shared_kernel.errors import (
+    ContractError,
+    InvalidInputError,
+    RefusedFileError,
+    UnknownIdentifierError,
+)
 from pacha.shared_kernel.identifiers import MediaId
 from pacha.synchronisation.ports import (
     ClientNotRecognisedError,
@@ -62,13 +67,29 @@ REFUSED_WITH: Final[Mapping[str, tuple[object, ...]]] = {
 }
 
 
+def _raised_by_the_modules() -> set[type[ContractError]]:
+    return {
+        member
+        for errors in ERRORS.values()
+        for _, member in inspect.getmembers(errors, inspect.isclass)
+        if issubclass(member, ContractError) and member is not ContractError
+    }
+
+
 def _contract_errors() -> list[type[ContractError]]:
+    # A refusal about a file also names it, so its own test reads its body.
+    return sorted(
+        (error for error in _raised_by_the_modules() if not issubclass(error, RefusedFileError)),
+        key=lambda error: error.__name__,
+    )
+
+
+def _file_refusals() -> list[type[RefusedFileError]]:
     return sorted(
         (
-            member
-            for errors in ERRORS.values()
-            for _, member in inspect.getmembers(errors, inspect.isclass)
-            if issubclass(member, ContractError) and member is not ContractError
+            error
+            for error in _raised_by_the_modules()
+            if issubclass(error, RefusedFileError) and error is not RefusedFileError
         ),
         key=lambda error: error.__name__,
     )
@@ -360,6 +381,18 @@ def test_each_exception_of_the_contracts_answers_409_with_its_own_name(
 
     assert response.status_code == 409
     assert response.json() == {"exception": error.__name__}
+
+
+@pytest.mark.parametrize("error", _file_refusals(), ids=lambda error: error.__name__)
+def test_a_refusal_about_a_file_also_names_the_file(
+    client: TestClient, core: FakeCore, error: type[RefusedFileError]
+) -> None:
+    core.error = error("cards/invented/x.heic")
+
+    response = client.post(COMMAND, json={"member": MEMBER}, headers=HEADERS)
+
+    assert response.status_code == 409
+    assert response.json() == {"exception": error.__name__, "file": "cards/invented/x.heic"}
 
 
 def test_every_module_has_its_exceptions_mapped() -> None:

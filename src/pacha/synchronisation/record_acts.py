@@ -145,6 +145,15 @@ def _batch_assignment(shown: Evidence) -> Writers:
     return ("assign_batch", "reassign_assignment")
 
 
+def _media_shortfall(shown: Evidence) -> Writers:
+    # A computer reports only the media that its own person waits for, so a report about someone
+    # else counts from nobody (UC-07 E8.1, D-190). Whoever may hold a batch may report, and a
+    # specialist holds a review batch (UC-07 V3).
+    if shown.body.get("person") == str(shown.record.author):
+        return _every("MediaShortfall")
+    return ()
+
+
 def _individual(shown: Evidence) -> Writers:
     # An answer on the individual field only proposes a new individual. A proposed individual has
     # no code, since the code is what confirms it (UC-49).
@@ -261,6 +270,7 @@ LINES: Final[Mapping[str, Line]] = MappingProxyType(
         "HeldField": _held_field,
         "Individual": _individual,
         "InferenceRun": _inference_run,
+        "MediaShortfall": _media_shortfall,
         "Message": _message,
         "NotPublicMark": _not_public_mark,
         OBSERVATION_FIELD: _observation_field,

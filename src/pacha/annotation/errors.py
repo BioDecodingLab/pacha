@@ -5,7 +5,7 @@ code.
 """
 
 from pacha.shared_kernel.dtos import FrameRef
-from pacha.shared_kernel.errors import ContractError
+from pacha.shared_kernel.errors import ContractError, RefusedFileError
 
 
 class BatchNothingLeftForHolder(ContractError):
@@ -244,6 +244,14 @@ class IndividualCodeTaken(ContractError):
 
     An individual of the catalogue holds the code, or held it before it was merged or deleted (UC-49
     E1, I-16).
+    """
+
+
+class PhotoUnreadable(RefusedFileError):
+    """A photo that the expert gives cannot be read as an image, so the act saves nothing.
+
+    A damaged file, a file cut short and a file of another kind have no pixels to keep, so the
+    catalogue would hold a photo that nobody can look at (UC-49 E5, E7).
     """
 
 

@@ -13,8 +13,7 @@ subscriber over a file, and plays the cloud store, which receives each record th
   answers from the trip arrive afterwards, and a coordinator counts them from the list of late
   acts, on a computer of her own (tests/support/late_desk.py).
 - V2, V5 and E2, in ``HandBackOthers``: experts hand back review batches, a media problem holds an
-  annotation batch, and a hand-back meets an assignment that closed another way. V5 reports pending
-  at the hold, which no merged operation writes.
+  annotation batch, and a hand-back meets an assignment that closed another way.
 
 E1 waits for the summary of an annotator's answers (task Q-A6, #161).
 """

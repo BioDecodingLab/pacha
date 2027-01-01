@@ -14,6 +14,27 @@ class ContractError(Exception):
     """An exception that a design contract names; each module subclasses it once per name."""
 
 
+class RefusedFileError(ContractError):
+    """A contract's exception about one file that the person gave, which the answer names.
+
+    The window cannot tell which of the files it sent failed, so the local API sends the file
+    beside the exception's name (UC-49 E5, E7). The message leaves the path out, because a log
+    keeps messages and a path names the folders of a person's computer.
+
+    Attributes:
+        file: The file as the caller gave it.
+    """
+
+    def __init__(self, file: str) -> None:
+        """Keep the file that refuses the act.
+
+        Args:
+            file: The file as the caller gave it.
+        """
+        super().__init__("a given file refuses the act")
+        self.file = file
+
+
 class UnknownIdentifierError(LookupError):
     """An identifier in the input names nothing that the store holds.
 
