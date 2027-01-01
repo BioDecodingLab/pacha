@@ -36928,7 +36928,7 @@ export interface components {
          */
         UnappliedReason: "SurveyGone" | "DeploymentGone" | "IndividualDeleted" | "FieldRestricted";
         /** @enum {string} */
-        UnavailableReason: "CoreNotStarted" | "TrustedTimeUnknown" | "CloudStoreUnavailable" | "SecureStoreUnavailable" | "EpicollectUnavailable" | "ModelSourceUnavailable" | "ModelSpeedUnknown";
+        UnavailableReason: "CoreNotStarted" | "TrustedTimeUnknown" | "ClientNotRecognised" | "ProgramInterfaceNotSwitchedOn" | "CloudStoreUnavailable" | "SecureStoreUnavailable" | "EpicollectUnavailable" | "ModelSourceUnavailable" | "ModelSpeedUnknown";
         /**
          * UnavailableRefusal
          * @description The body of a call that the core cannot run for now, with the reason's name.
@@ -36939,6 +36939,10 @@ export interface components {
          *             - ``CoreNotStarted``: the application runs without a core.
          *             - ``TrustedTimeUnknown``: the act must date something and no source states the
          *               trusted time, as before this computer joins an organisation (D-371).
+         *             - ``ClientNotRecognised``: the storage does not accept the organisation's client at a
+         *               sign-in (UC-46 E11). The name is a value of ``ClientProblem``.
+         *             - ``ProgramInterfaceNotSwitchedOn``: nobody switched the storage's interface for
+         *               programs on for the client (UC-46 E11), another value of ``ClientProblem``.
          *             - ``CloudStoreUnavailable``: the cloud store does not answer, so an act that needs
          *               it saves nothing (CE-4, the table of acts ``STORE_ACTS``).
          *             - ``SecureStoreUnavailable``: the operating system's secure store refuses to keep,

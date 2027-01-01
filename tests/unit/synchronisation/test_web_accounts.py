@@ -22,9 +22,11 @@ from pacha.synchronisation.adapters.store_changes import DRIVE_API, GRAPH_API, A
 from pacha.synchronisation.adapters.web_accounts import WebAccounts, api_of
 from pacha.synchronisation.adapters.web_storages import WEB_STORAGES
 from pacha.synchronisation.ports import (
+    ClientNotRecognisedError,
     CloudStoreError,
     CloudStoreUnreachableError,
     ListingOccasion,
+    ProgramInterfaceNotSwitchedOnError,
     SignInRefusedError,
 )
 from tests.support.synchronisation import FakeCloudStore
@@ -54,6 +56,9 @@ _ABOUT: Final = f"{DRIVE_API}about"
 _ME: Final = f"{GRAPH_API}me"
 _MY_DRIVE: Final = f"{GRAPH_API}me/drive"
 
+
+# A storage's words that hold what no log line and no error may repeat (QA-0).
+_QUOTED: Final = f"{ACCOUNTS[StorageKind.ONE_DRIVE]} {WEB_CLIENT.secret} {TOKEN}"
 
 # A folder without an identifier, which PACHA cannot read, so it reaches the error path.
 _STRANGER_S_FOLDER: Final = {
@@ -283,7 +288,7 @@ def test_a_page_without_an_answer_may_mean_a_full_client_only_where_google_count
         (STOPPED, True),
         (DECLINED, False),
         (refused_with("admin_policy_enforced"), False),
-        ("config failed to refresh token: invalid_client", False),
+        ('failed to get token: oauth2: "invalid_client"', False),
     ],
     ids=["stopped", "declined", "blocked", "client refused"],
 )
@@ -323,8 +328,9 @@ def test_the_next_sign_in_forgets_that_the_client_may_be_full() -> None:
 
 def test_an_organisation_that_closes_drive_s_api_blocks_the_access_and_leaves_no_token() -> None:
     world = SignInWorld()
-    reasons = {"error": {"code": 403, "errors": [{"reason": "domainPolicy"}]}}
-    world.replies[_ABOUT] = ApiReply(403, reasons)
+    # Drive may list several reasons in one answer, and the block need not come first.
+    reasons = [{"reason": "forbidden"}, {"reason": "domainPolicy"}]
+    world.replies[_ABOUT] = ApiReply(403, {"error": {"code": 403, "errors": reasons}})
     accounts = _accounts(world)
 
     with pytest.raises(SignInRefusedError):
@@ -334,15 +340,86 @@ def test_an_organisation_that_closes_drive_s_api_blocks_the_access_and_leaves_no
     assert not world.rclone.remotes
 
 
-def test_any_other_refusal_of_the_api_is_the_storage_s_failure() -> None:
+@pytest.mark.parametrize(
+    ("refused", "code"),
+    [
+        ({"details": [{"reason": "SERVICE_DISABLED"}]}, "SERVICE_DISABLED"),
+        ({"errors": [{"reason": "accessNotConfigured"}]}, "accessNotConfigured"),
+        (
+            {
+                "errors": [{"reason": "accessNotConfigured"}],
+                "details": [{"reason": "SERVICE_DISABLED"}],
+            },
+            "SERVICE_DISABLED",
+        ),
+    ],
+    ids=["the newer form", "the older form", "both forms"],
+)
+def test_a_client_without_drive_s_interface_is_named_and_leaves_no_token(
+    refused: dict[str, object], code: str, caplog: pytest.LogCaptureFixture
+) -> None:
     world = SignInWorld()
-    reasons = {"error": {"code": 403, "errors": [{"reason": "rateLimitExceeded"}]}}
-    world.replies[_ABOUT] = ApiReply(403, reasons)
+    world.replies[_ABOUT] = ApiReply(403, {"error": {"code": 403, **refused}})
     accounts = _accounts(world)
 
-    _failure_of(lambda: accounts.signed_in_account(_GOOGLE, WEB_CLIENT))
+    with pytest.raises(ProgramInterfaceNotSwitchedOnError):
+        accounts.signed_in_account(_GOOGLE, WEB_CLIENT)
 
+    assert caplog.messages == [f"GoogleDrive refused a sign-in with {code}"]
     assert not accounts.access_reach(_GOOGLE).blocked_by_administrator
+    assert not world.rclone.remotes
+
+
+@pytest.mark.parametrize(
+    ("storage", "address", "reply", "code"),
+    [
+        (
+            _GOOGLE,
+            _ABOUT,
+            ApiReply(403, {"error": {"code": 403, "errors": [{"reason": "rateLimitExceeded"}]}}),
+            "rateLimitExceeded",
+        ),
+        (
+            _ONE_DRIVE,
+            _ME,
+            ApiReply(403, {"error": {"code": "accessDenied", "message": _QUOTED}}),
+            "accessDenied",
+        ),
+        (
+            _ONE_DRIVE,
+            _MY_DRIVE,
+            ApiReply(404, {"error": {"code": "itemNotFound", "message": _QUOTED}}),
+            "itemNotFound",
+        ),
+        (_GOOGLE, _ABOUT, ApiReply(503, {}), "503"),
+        (_ONE_DRIVE, _ME, ApiReply(400, {"error": {"code": _QUOTED}}), "400"),
+    ],
+    ids=[
+        "Drive's reason",
+        "Graph's code for the account",
+        "Graph's code for the drive",
+        "an empty answer",
+        "a code that quotes an account",
+    ],
+)
+def test_any_other_refusal_of_the_api_is_the_storage_s_failure(
+    storage: StorageKind,
+    address: str,
+    reply: ApiReply,
+    code: str,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    world = SignInWorld()
+    world.replies[address] = reply
+    accounts = _accounts(world)
+
+    with pytest.raises(CloudStoreError) as failed:
+        accounts.signed_in_account(storage, WEB_CLIENT)
+
+    assert failed.type is CloudStoreError
+    assert caplog.messages == [f"{storage.value} refused a sign-in with {code}"]
+    assert _QUOTED not in chain_of(failed.value)
+    assert not accounts.access_reach(storage).blocked_by_administrator
 
 
 def test_an_account_whose_address_holds_a_code_is_no_block() -> None:
@@ -410,41 +487,95 @@ def test_an_answer_of_rclone_in_another_form_is_the_storage_s_failure(
         (_ONE_DRIVE, _ME, {"mail": None, "userPrincipalName": ""}),
         (_ONE_DRIVE, _MY_DRIVE, {"id": "", "driveType": "personal"}),
         (_ONE_DRIVE, _MY_DRIVE, {"id": "b!drive", "driveType": ""}),
+        (_GOOGLE, _ABOUT, {"user": ACCOUNTS[_GOOGLE]}),
+        (_ONE_DRIVE, _ME, {"mail": ACCOUNTS[_ONE_DRIVE]}),
+        (_ONE_DRIVE, _MY_DRIVE, {"id": "b!drive", "name": ACCOUNTS[_ONE_DRIVE]}),
     ],
-    ids=["Google's account", "Microsoft's account", "OneDrive's identifier", "OneDrive's kind"],
+    ids=[
+        "Google's account",
+        "Microsoft's account",
+        "OneDrive's identifier",
+        "OneDrive's kind",
+        "Google's account in another form",
+        "Microsoft's account without its principal name",
+        "OneDrive without its kind, under the account's name",
+    ],
 )
-def test_a_storage_that_names_nothing_leaves_no_sign_in(
+def test_an_answer_that_pacha_cannot_read_leaves_no_sign_in_and_no_account_in_the_error(
     storage: StorageKind, address: str, reply: dict[str, object]
 ) -> None:
     world = SignInWorld()
     world.replies[address] = ApiReply(200, reply)
 
-    _failure_of(lambda: _accounts(world).signed_in_account(storage, WEB_CLIENT))
+    error = _failure_of(lambda: _accounts(world).signed_in_account(storage, WEB_CLIENT))
 
     assert not world.rclone.remotes
+    assert ACCOUNTS[storage] not in chain_of(error)
+
+
+@pytest.mark.parametrize("storage", _WEB)
+@pytest.mark.parametrize(
+    ("code", "meaning"),
+    [
+        ("invalid_client", ClientNotRecognisedError),
+        ("invalid_request", ClientNotRecognisedError),
+        ("unauthorized_client", ClientNotRecognisedError),
+        ("invalid_grant", CloudStoreError),
+        ("invalid_scope", CloudStoreError),
+        ("deleted_client", CloudStoreError),
+    ],
+)
+def test_each_code_of_the_token_service_gives_its_error_and_one_line_of_the_log(
+    code: str,
+    meaning: type[CloudStoreError],
+    storage: StorageKind,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # The description quotes another code in rclone's words for a page, and the first code counts.
+    words = f'failed to get token: oauth2: "{code}" "by remote server: access_denied: {_QUOTED}"'
+    world = SignInWorld(SignInRclone(failure=words))
+
+    accounts = _accounts(world)
+
+    with pytest.raises(CloudStoreError) as failed:
+        accounts.signed_in_account(storage, WEB_CLIENT)
+
+    assert failed.type is meaning
+    assert str(failed.value).endswith(f"with {code}")
+    assert caplog.messages == [f"{storage.value} refused a sign-in with {code}"]
+    assert _QUOTED not in chain_of(failed.value)
+
+
+@pytest.mark.parametrize("code", ["unauthorized_client", "invalid_request"])
+def test_a_client_that_the_storage_s_page_refuses_is_named_as_at_the_token_service(
+    code: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    world = SignInWorld(SignInRclone(failure=DECLINED.replace("access_denied", code)))
+
+    with pytest.raises(ClientNotRecognisedError, match=f"with {code}$"):
+        _accounts(world).signed_in_account(_ONE_DRIVE, WEB_CLIENT)
+
+    assert caplog.messages == [f"OneDrive refused a sign-in with {code}"]
 
 
 @pytest.mark.parametrize(
-    ("code", "named"),
+    "words",
     [
-        ("invalid_client", "with invalid_client"),
-        ("invalid_grant", "with invalid_grant"),
-        ("invalid_request", "with invalid_request"),
-        ("invalid_scope", "with invalid_scope"),
-        ("unauthorized_client", "with unauthorized_client"),
-        ("a code that OAuth 2.0 lacks", "for a reason that names no code"),
+        f'failed to get token: oauth2: "{_QUOTED}"',
+        f"failed to get token: oauth2: cannot fetch token: 500\nResponse: {_QUOTED}",
     ],
+    ids=["no form of a code", "no code"],
 )
-def test_a_client_that_the_storage_refuses_is_named_by_its_code_alone(
-    code: str, named: str
+def test_a_sign_in_that_fails_without_a_code_says_so_and_repeats_nothing(
+    words: str, caplog: pytest.LogCaptureFixture
 ) -> None:
-    words = f'failed to get token: oauth2: "{code}"\nResponse: {{"token": "{TOKEN}"}}'
     world = SignInWorld(SignInRclone(failure=words))
 
     error = _failure_of(lambda: _accounts(world).signed_in_account(_GOOGLE, WEB_CLIENT))
 
-    assert str(error).endswith(named)
-    assert TOKEN not in chain_of(error)
+    assert str(error).endswith("for a reason that names no code")
+    assert _QUOTED not in chain_of(error)
+    assert not caplog.messages
 
 
 @pytest.mark.parametrize(

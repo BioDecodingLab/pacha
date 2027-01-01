@@ -38,7 +38,9 @@ import {
   type FoundingSummary,
   missingDetails,
   needsAudience,
+  pageThatMends,
   publishedConfirmed,
+  refusedClientIn,
   requiresSecret,
   secretParts,
   type RequiredDetail,
@@ -378,6 +380,16 @@ function FoundingFlow({ onDone, onFounded }: FoundOrganisationProps): ReactNode 
         const reached = await api.call('/synchronisation/get_access_reach', { storage });
         setReach(reached.outcome === CallOutcome.Done ? reached.answer : null);
         open(FoundingStep.AccessDeclined);
+        return;
+      }
+      const refused = refusedClientIn(refusal);
+      if (refused !== undefined) {
+        // The check before the sign-in cannot show every problem of a client. Once she mends this
+        // one, the check runs again before the next sign-in (UC-46 E11.2).
+        setClientReady(false);
+        setProblems([refused]);
+        setPageToOpen(pageThatMends(guideSteps, refused));
+        open(FoundingStep.ClientProblems);
         return;
       }
       await explainRefusal(refusal);

@@ -43,6 +43,8 @@ export const SIGN_UP_TEXTS = {
     missingCode:
       'La coordinación de tu organización te envía el código para unirte cuando te invita. PACHA no guardó nada.',
     invalidCode: 'Este código no es válido. PACHA no guardó nada.',
+    refusedClient:
+      'El almacenamiento no acepta el cliente de este código. Avisa a la coordinación de tu organización. Si te envía un código nuevo, pégalo aquí. PACHA no guardó nada.',
     mixedAccounts:
       'Los códigos entraron con cuentas distintas. Un usuario de la computadora guarda una sola cuenta de almacenamiento.',
     foundOffer: 'Si tu organización todavía no usa PACHA, fúndala aquí.',

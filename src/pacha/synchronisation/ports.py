@@ -86,6 +86,20 @@ class CloudStoreTokenRefusedError(CloudStoreError):
     """
 
 
+class ClientNotRecognisedError(CloudStoreTokenRefusedError):
+    """The storage does not accept the organisation's client at a sign-in (UC-46 E11, D-772).
+
+    The client's identifier may be unknown to the storage, or its secret missing, wrong or expired.
+    """
+
+
+class ProgramInterfaceNotSwitchedOnError(CloudStoreTokenRefusedError):
+    """Nobody switched the storage's interface for programs on for the organisation's client.
+
+    The storage gives the person a token and refuses PACHA's first question with it (UC-46 E11).
+    """
+
+
 class CloudStoreFullError(CloudStoreRefusedError):
     """The cloud store has no room or no item left for a write (UC-10 E3, D-591)."""
 
@@ -1003,7 +1017,11 @@ class StorageProviderPort(Protocol):
         Raises:
             SignInRefusedError: When the person declines the access or leaves its page open, or an
                 administrator blocks it.
-            CloudStoreError: When the storage did not answer (UC-46 E3).
+            ClientNotRecognisedError: When the storage does not accept the client (UC-46 E11).
+            ProgramInterfaceNotSwitchedOnError: When nobody switched the storage's interface for
+                programs on for the client (UC-46 E11).
+            CloudStoreError: When the storage did not answer (UC-46 E3), or refuses the sign-in
+                for another reason.
         """
 
     def forget_account(self, storage: StorageKind, account: StorageAccountId) -> None:
@@ -1288,9 +1306,10 @@ class SecretStore(Protocol):
     def keep_client_secret(self, client: ClientId, secret: str) -> None:
         """Keep the secret of the organisation's storage client, under the client's identifier.
 
-        No record file carries the secret (D-772), so the computer that founds the organisation
-        or replaces its client keeps it here, and ``get_join_code`` hands it to each member. A
-        second call for the same client replaces the secret, as a renewed secret does (UC-46 V3).
+        No record file carries the secret (D-772). Each computer therefore keeps it here when it
+        founds the organisation, replaces its client or signs in, so that ``get_join_code`` hands
+        it on from any coordinator's computer (UC-36 Create). A second call for the same client
+        replaces the secret, as a renewed secret does (UC-46 V3).
 
         Raises:
             SecretStoreError: When the secure store refuses to keep the secret.

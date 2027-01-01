@@ -35,6 +35,7 @@ from pacha.synchronisation.adapters.rclone import RcloneStorageProvider
 from pacha.synchronisation.domain import SHARED_FOLDER, DriveFolder, folder_name_of
 from pacha.synchronisation.folder_paths import FolderPaths, WholeFolder, paths_through
 from pacha.synchronisation.ports import (
+    ClientNotRecognisedError,
     CloudStoreRefusedError,
     CloudStoreUnreachableError,
     FolderAccess,
@@ -156,6 +157,11 @@ def listed_folder(shared: SharedFolder) -> ListedFolder:
     return ListedFolder(name, path, held_by=shared.shared_by, shared_by=shared.shared_by)
 
 
+def _google_misses_secret(storage: StorageKind, client: StorageClient) -> bool:
+    """Tell whether Google would refuse the client, since every Google client has a secret."""
+    return storage is StorageKind.GOOGLE_DRIVE and client.secret is None
+
+
 # pylint: disable-next=abstract-method  # The founding tests use none of the methods that wait.
 class ScriptedStorage(RcloneStorageProvider):
     """The real adapter for folders and files, with the provider's answers from a script."""
@@ -185,20 +191,26 @@ class ScriptedStorage(RcloneStorageProvider):
 
     def check_client(self, storage: StorageKind, client: StorageClient) -> ClientCheck:
         """Give the problems that the script holds for the client, with the console page."""
-        del storage
         self._reach_storage()
         found = self.script.problems.get(client.client_id, frozenset())
+        if _google_misses_secret(storage, client):
+            found |= {ClientProblem.CLIENT_NOT_RECOGNISED}
         return ClientCheck(
             problems=found, page_to_open="https://console.example.org/clients" if found else None
         )
 
     def signed_in_account(self, storage: StorageKind, client: StorageClient) -> StorageAccountId:
-        """Give the account of the client, or refuse as a person who declines the consent."""
-        del storage
+        """Give the account of the client, or refuse as the person or the storage does.
+
+        The person declines on the storage's page, before the storage judges the client's secret.
+        """
         self._reach_storage()
         if client.client_id in self.script.refused:
             message = f"the person declined the access for client {client.client_id}"
             raise SignInRefusedError(message)
+        if _google_misses_secret(storage, client):
+            message = "the storage does not accept the client, with invalid_request"
+            raise ClientNotRecognisedError(message)
         return self.script.accounts[client.client_id]
 
     def forget_account(self, storage: StorageKind, account: StorageAccountId) -> None:

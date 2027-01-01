@@ -53,7 +53,14 @@ export type JoinProblem =
   /** No code at all: she may found an organisation instead (V3). */
   | { readonly kind: 'missing' }
   /** A text that is no join code (E11), with the field that holds it. */
-  | { readonly kind: 'invalid'; readonly field: number };
+  | { readonly kind: 'invalid'; readonly field: number }
+  /** A code whose client the storage refused at the sign-in (E11), with the field that holds it. */
+  | { readonly kind: 'refused-client'; readonly field: number };
+
+const CODE_PROBLEMS = {
+  invalid: SIGN_UP_TEXTS.join.invalidCode,
+  'refused-client': SIGN_UP_TEXTS.join.refusedClient,
+} satisfies Readonly<Record<Exclude<JoinProblem['kind'], 'missing'>, string>>;
 
 /** What the join card shows and reports. */
 export interface JoinCardProps extends CardBase {
@@ -120,9 +127,9 @@ export function JoinCard(props: JoinCardProps): ReactNode {
             spellCheck={false}
             aria-describedby={hintId}
             check={
-              problem?.kind === 'invalid' && problem.field === field
-                ? { kind: 'error', message: texts.invalidCode }
-                : undefined
+              problem === undefined || problem.kind === 'missing' || problem.field !== field
+                ? undefined
+                : { kind: 'error', message: CODE_PROBLEMS[problem.kind] }
             }
             onChange={(event) => {
               props.onCode(field, event.target.value);

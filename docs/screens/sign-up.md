@@ -40,7 +40,7 @@ Every call goes to one address of the local API ([D-1061](../decisions.md#phase-
 
 | Operation | When | What the screen does with it |
 | --- | --- | --- |
-| `get_storage_account` | «Entrar con Google» or «Entrar con Microsoft» | Signs in once through the client of each code, since the flow needs the account. |
+| `get_storage_account` | «Entrar con Google» or «Entrar con Microsoft» | Signs in once through the client of each code, since the flow needs the account. A client that the storage refuses marks its code (E11), and no later call leaves. |
 | `get_access_reach` | A sign-in that is refused (E10) or gets no answer (E14) | Words what the access reaches and whether an administrator blocks it. When the client may be full, the card of E14 shows instead. |
 | `list_organisations_found` | After the sign-in | Lists the organisations whose folders match her codes (main.2, V5). |
 | `list_folders_failing_check` | Nothing matches | A folder that it lists opens the card of the founding record without a valid signature (E5). |
@@ -70,6 +70,7 @@ Each state has a story in `SignUp.stories.tsx`. The following table lists them:
 | Start | main.1, V3 | The code's field, the sign-in and what the record files keep. Below them, the offer «Fundar una organización». |
 | Missing code | V3 | Who sends the code. The offer to found stands once, below the ways to join. |
 | Invalid code | E11 | The field takes the focus over «Este código no es válido. PACHA no guardó nada.», and no call leaves. |
+| Refused client | E11 | The field of the refused code takes the focus over «El almacenamiento no acepta el cliente de este código.», whom to tell and what to do with a new code. |
 | Declined | E10 | What the access reaches, and the administrator's block. |
 | Client may be full | E14 | That Google did not answer PACHA, and that the client is full if Google's page said so. She signs up with the new code that the coordination sends. |
 | Confirm, Confirm two | main.2, V5 | Each organisation, who shared its folder and a box to choose it. |
@@ -118,6 +119,7 @@ Each departure keeps the design system ([D-1117](../decisions.md#how-the-coding-
 | A network drive first shows «Abrir la carpeta», before the organisation. | PACHA reads the folder once she gave the three fields. |
 | A card names the organisation that she did not join. | No frame shows her leaving a second organisation (V5). |
 | The cards of a refused next organisation and of a summary that does not come offer «Ir al inicio». | No frame shows either case, and the card's other act may fail again. |
+| A code whose client the storage refuses is marked with words of its own, which send her to the coordination for a new code and say that PACHA saved nothing. | No frame draws the case, and a lost connection would be the wrong cause ([the arbiter's ruling of 27 December 2026](../decisions.md#how-the-coding-runs)). The words name no console, since only a coordinator can mend the client. |
 | Under a missing code, a refused access or a client that may be full, the first card keeps parts that frames V3, E10 and E14 omit, such as its links and its notes. | She goes on from the same card. |
 | A row of a folder that matches no code shows the folder's name and the initials of who shared it. | The core gives the folder, and no organisation's name. |
 | A row without a sharer takes the organisation's initials and leaves out «Te compartió la carpeta». The card of E12 says «No coincide con tu código» instead, and the card of E5 places the folder «En tu Google Drive». | Frame 959:174336 always names a sharer. The storage names nobody for a folder in her own drive or in a shared drive, and it may leave out who shared another. |

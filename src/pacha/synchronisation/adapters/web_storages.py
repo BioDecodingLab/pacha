@@ -17,6 +17,13 @@ The words and the codes come from the storages' public documents, read on 24 Dec
   text Microsoft publishes in github.com/microsoftgraph/microsoft-graph-devx-content.
 - learn.microsoft.com/entra/identity-platform/reference-error-codes names each «AADSTS» code.
 
+Google names an interface that is off with one code in its newer form of an answer and another in
+its older form. Two documents, read on 1 January 2027, give the codes:
+
+- google/api/error_reason.proto in github.com/googleapis/googleapis describes «SERVICE_DISABLED».
+- developers.google.com/webmaster-tools/v1/errors, the guide of another interface of Google, lists
+  «accessNotConfigured», which the guide of Drive leaves out.
+
 Two documents, read on 31 December 2026, tell which storage has the setting «editors can share»:
 
 - developers.google.com/workspace/drive/api/reference/rest/v3/files describes «writersCanShare»,
@@ -87,6 +94,9 @@ DRIVE_OPTION: Final = "drive_id"
 type ChangesOf = Callable[[RcloneCalls, str, ProviderApi, StoreItemId | None], StoreChanges]
 """Gives the listing of a root: rclone, its name of the root, the API and the root's identifier."""
 
+type AskStorage = Callable[[str, Mapping[str, str]], ApiReply]
+"""Asks the storage's API at an address, with the query's parameters."""
+
 type AccessesOf = Callable[[ProviderApi, str], FolderAccesses]
 """Gives who can open a folder: the storage's API and the folder's address in it."""
 
@@ -124,7 +134,7 @@ class WebStorage:  # pylint: disable=too-many-instance-attributes  # One field p
             asks the same address.
         account_fields: The query's parameters of that address.
         account_in: Reads the account from the answer.
-        drive_settings: The settings of the remote that only the signed-in account gives.
+        drive_settings: Asks for the settings of the remote that only the signed-in account gives.
         places: Lists the drives in which the organisation's folder may lie.
         shared_folders: Lists the folders that others share with the account, each path under the
             remote's name.
@@ -140,6 +150,8 @@ class WebStorage:  # pylint: disable=too-many-instance-attributes  # One field p
         accesses: Reads and changes who can open the folder at such an address.
         access_wording: What the access reaches, in the storage's own Spanish words.
         blocks: The codes with which the storage says that an administrator blocks the access.
+        interface_off: The codes with which the storage says that nobody switched its interface for
+            programs on for the client; none for a storage whose interface is always on.
     """
 
     remote_type: str
@@ -149,7 +161,7 @@ class WebStorage:  # pylint: disable=too-many-instance-attributes  # One field p
     account_address: str
     account_fields: Mapping[str, str]
     account_in: Callable[[ApiReply], StorageAccountId]
-    drive_settings: Callable[[ProviderApi], Mapping[str, str]]
+    drive_settings: Callable[[AskStorage], Mapping[str, str]]
     places: Callable[[SignedInRemote], list[StoragePlace]]
     shared_folders: Callable[[ProviderApi, str], list[ListedFolder]]
     looks_at_sign_in: int
@@ -160,6 +172,7 @@ class WebStorage:  # pylint: disable=too-many-instance-attributes  # One field p
     accesses: AccessesOf
     access_wording: str
     blocks: frozenset[str]
+    interface_off: frozenset[str]
 
     def sign_in_settings(self, client: StorageClient) -> dict[str, str]:
         """Give the settings of rclone's remote with the organisation's own client (D-772).
@@ -247,19 +260,19 @@ def _microsoft_account(reply: ApiReply) -> StorageAccountId:
     return StorageAccountId(person.mail or person.principal)
 
 
-def _own_one_drive(api: ProviderApi) -> GraphDrive:
+def _own_one_drive(ask: AskStorage) -> GraphDrive:
     fields = {"$select": "id,name,driveType"}
-    return read_reply(GraphDrive, api.get(f"{GRAPH_API}me/drive", fields))
+    return read_reply(GraphDrive, ask(f"{GRAPH_API}me/drive", fields))
 
 
-def _one_drive_settings(api: ProviderApi) -> Mapping[str, str]:
+def _one_drive_settings(ask: AskStorage) -> Mapping[str, str]:
     """Name the drive and its kind, without which rclone opens no OneDrive remote."""
-    drive = _own_one_drive(api)
+    drive = _own_one_drive(ask)
     return {"drive_id": drive.drive, "drive_type": drive.kind}
 
 
 def _one_drive_places(remote: SignedInRemote) -> list[StoragePlace]:
-    drive = _own_one_drive(remote.api)
+    drive = _own_one_drive(remote.api.get)
     return [_place(remote, drive.drive, drive.name or _ONE_DRIVE_NAME, PlaceKind.OWN_DRIVE)]
 
 
@@ -285,6 +298,7 @@ WEB_STORAGES: Final[Mapping[StorageKind, WebStorage]] = {
         accesses=GoogleDriveAccesses,
         access_wording="Permite ver y administrar todos tus archivos de Drive",
         blocks=frozenset({"admin_policy_enforced", "org_internal", "domainPolicy"}),
+        interface_off=frozenset({"SERVICE_DISABLED", "accessNotConfigured"}),
     ),
     StorageKind.ONE_DRIVE: WebStorage(
         remote_type="onedrive",
@@ -314,6 +328,7 @@ WEB_STORAGES: Final[Mapping[StorageKind, WebStorage]] = {
         # assigned the person to the client, and the last that a rule of conditional access
         # refuses her.
         blocks=frozenset({"AADSTS90094", "AADSTS90095", "AADSTS50105", "AADSTS53003"}),
+        interface_off=frozenset(),
     ),
 }
 """Each web storage that PACHA signs in to (D-264)."""

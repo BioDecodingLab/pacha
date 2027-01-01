@@ -73,7 +73,7 @@ def test_the_first_client_record_supersedes_nothing_and_the_founding_record_stay
 def test_a_second_replacement_supersedes_the_first_client_record(tmp_path: Path) -> None:
     third = StorageClient(
         client_id=ClientId("third-client"),
-        secret=None,
+        secret="invented-third-secret",  # noqa: S106  # An invented value of a fake storage.
         secret_expiry=None,
         audience=None,
         published_confirmed=True,

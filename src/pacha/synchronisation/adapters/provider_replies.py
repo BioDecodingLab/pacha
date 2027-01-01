@@ -17,8 +17,8 @@ from pydantic import BaseModel, ConfigDict, Discriminator, Field, Tag, model_val
 
 _STRICT: Final = ConfigDict(strict=True, frozen=True, extra="ignore")
 # A listing of shared folders also names folders that have nothing to do with PACHA, and a listing
-# of accesses holds people's addresses. An answer that fails its check must therefore not repeat
-# its values in the error, which reaches a log (QA-0, D-770).
+# of accesses and the answers at a sign-in hold people's addresses. An answer that fails its check
+# must therefore not repeat its values in the error, which may reach a log (QA-0, D-770).
 _PRIVATE: Final = ConfigDict(strict=True, frozen=True, extra="ignore", hide_input_in_errors=True)
 
 
@@ -157,7 +157,7 @@ class DriveUser(BaseModel):
 class DriveAbout(BaseModel):
     """The answer of Drive's «about», of which PACHA asks for the user alone."""
 
-    model_config = _STRICT
+    model_config = _PRIVATE
 
     user: DriveUser
 
@@ -174,7 +174,7 @@ class DriveRootFolder(BaseModel):
 class GraphPerson(BaseModel):
     """The person of the token, from Graph's «me»; a personal account may have no «mail»."""
 
-    model_config = _STRICT
+    model_config = _PRIVATE
 
     mail: str | None = None
     principal: str = Field(alias="userPrincipalName", min_length=1)
@@ -183,7 +183,7 @@ class GraphPerson(BaseModel):
 class GraphDrive(BaseModel):
     """The account's own OneDrive, from Graph's «me/drive»; Graph may leave out its name."""
 
-    model_config = _STRICT
+    model_config = _PRIVATE
 
     drive: str = Field(alias="id", min_length=1)
     kind: str = Field(alias="driveType", min_length=1)

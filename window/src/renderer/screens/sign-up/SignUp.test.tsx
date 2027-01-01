@@ -262,6 +262,72 @@ describe('the sign-up of an invited person', WALK, () => {
     expect(api.calls).toEqual([]);
   });
 
+  it.each(['ClientNotRecognised', 'ProgramInterfaceNotSwitchedOn'])(
+    'marks the code whose client the storage refuses with %s (E11)',
+    async (exception) => {
+      const api = invitedApi().answer(`${P}get_storage_account`, refused(503, exception));
+      const { user } = draw(api);
+
+      await signIn(user);
+
+      expect(await screen.findByText(SIGN_UP_TEXTS.join.refusedClient)).toBeVisible();
+      const code = screen.getByLabelText('Código para unirse');
+      expect(code).toHaveAttribute('aria-invalid', 'true');
+      await waitFor(() => {
+        expect(code).toHaveFocus();
+      });
+      expect(paths(api)).toEqual(['get_storage_account']);
+    },
+  );
+
+  it('signs in again with the new code that replaces the refused one (E11)', async () => {
+    const api = invitedApi().answer(`${P}get_storage_account`, refused(503, 'ClientNotRecognised'));
+    const { user } = draw(api);
+    await signIn(user);
+    await screen.findByText(SIGN_UP_TEXTS.join.refusedClient);
+
+    await user.clear(screen.getByLabelText('Código para unirse'));
+    expect(screen.queryByText(SIGN_UP_TEXTS.join.refusedClient)).not.toBeInTheDocument();
+    api.answer(`${P}get_storage_account`, done(ACCOUNT));
+    await signIn(user, joinCode(AZURE_CLIENT));
+    await see('Confirma tu organización');
+
+    expect(inputsOf(api, 'get_storage_account')).toMatchObject([
+      { client: { client_id: GOOGLE_CLIENT } },
+      { client: { client_id: AZURE_CLIENT } },
+    ]);
+  });
+
+  it('marks the second code when the storage refuses the client of the second (E11, V5)', async () => {
+    const api = invitedApi();
+    answering(api, 'get_storage_account', (count) =>
+      Promise.resolve(count === 1 ? done(ACCOUNT) : refused(503, 'ClientNotRecognised')),
+    );
+    const { user } = draw(api);
+
+    await press(user, SIGN_UP_TEXTS.join.addCode);
+    await type(user, 'Código para unirse 2', joinCode(AZURE_CLIENT));
+    await signIn(user);
+
+    await screen.findByText(SIGN_UP_TEXTS.join.refusedClient);
+    expect(screen.getByLabelText('Código para unirse 2')).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByLabelText('Código para unirse')).not.toHaveAttribute('aria-invalid');
+    expect(paths(api)).toEqual(['get_storage_account', 'get_storage_account']);
+  });
+
+  it('marks the field of the refused code when an earlier field is empty (E11, V5)', async () => {
+    const api = invitedApi().answer(`${P}get_storage_account`, refused(503, 'ClientNotRecognised'));
+    const { user } = draw(api);
+
+    await press(user, SIGN_UP_TEXTS.join.addCode);
+    await type(user, 'Código para unirse 2', joinCode());
+    await press(user, /^Entrar con/u);
+
+    await screen.findByText(SIGN_UP_TEXTS.join.refusedClient);
+    expect(screen.getByLabelText('Código para unirse 2')).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByLabelText('Código para unirse')).not.toHaveAttribute('aria-invalid');
+  });
+
   it('signs in to Microsoft with the code of an Azure client', async () => {
     const api = invitedApi();
     const { user } = draw(api);

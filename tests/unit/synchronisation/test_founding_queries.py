@@ -179,6 +179,55 @@ def test_a_person_who_declines_the_access_gets_no_account(tmp_path: Path) -> Non
             world.service.get_storage_account(StorageKind.GOOGLE_DRIVE, CLIENT)
 
 
+def test_a_sign_in_keeps_the_clients_secret_in_the_secure_store(tmp_path: Path) -> None:
+    with founding_world(tmp_path) as world:
+        _signed_in(world)
+
+        world.service.get_storage_account(StorageKind.GOOGLE_DRIVE, CLIENT)
+
+        assert world.secrets.client_secrets == {CLIENT.client_id: CLIENT.secret}
+
+
+def test_a_sign_in_replaces_the_kept_secret_of_its_client(tmp_path: Path) -> None:
+    with founding_world(tmp_path) as world:
+        _signed_in(world)
+        world.service.get_storage_account(StorageKind.GOOGLE_DRIVE, CLIENT)
+
+        # A member pastes the join code that carries the client's renewed secret (UC-46 V3.3).
+        renewed = CLIENT.model_copy(update={"secret": "invented-renewed-secret"})
+        world.service.get_storage_account(StorageKind.GOOGLE_DRIVE, renewed)
+
+        assert world.secrets.client_secrets == {CLIENT.client_id: "invented-renewed-secret"}
+
+
+def test_a_sign_in_without_a_secret_leaves_the_kept_one_as_it_is(tmp_path: Path) -> None:
+    with founding_world(tmp_path) as world:
+        _signed_in(world)
+        world.service.get_storage_account(StorageKind.ONE_DRIVE, CLIENT)
+
+        # OneDrive takes a client without a secret, since nobody has verified that Microsoft
+        # needs one (D-899).
+        without = CLIENT.model_copy(update={"secret": None})
+        world.service.get_storage_account(StorageKind.ONE_DRIVE, without)
+
+        assert world.secrets.client_secrets == {CLIENT.client_id: CLIENT.secret}
+
+
+def test_a_sign_in_that_the_login_or_the_storage_refuses_keeps_no_secret(tmp_path: Path) -> None:
+    with founding_world(tmp_path) as world:
+        _found(world)
+        kept = dict(world.secrets.client_secrets)
+        world.console.accounts[NEW_CLIENT.client_id] = OTHER_ACCOUNT
+
+        with pytest.raises(ComputerLoginInUse):
+            world.service.get_storage_account(StorageKind.GOOGLE_DRIVE, NEW_CLIENT)
+        world.console.refused.add(NEW_CLIENT.client_id)
+        with pytest.raises(SignInRefusedError):
+            world.service.get_storage_account(StorageKind.GOOGLE_DRIVE, NEW_CLIENT)
+
+        assert world.secrets.client_secrets == kept
+
+
 def test_a_storage_that_is_down_gives_no_account(tmp_path: Path) -> None:
     with founding_world(tmp_path) as world:
         _signed_in(world)

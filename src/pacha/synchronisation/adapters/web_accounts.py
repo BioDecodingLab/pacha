@@ -7,9 +7,11 @@ storage confirms then receives a remote of its own in rclone's configuration fil
 folder. The token lives in that file alone: no answer, log line or error here holds it (QA-0).
 """
 
+import logging
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from http import HTTPStatus
 from json import dumps
 from typing import Final
@@ -30,12 +32,13 @@ from pacha.synchronisation.adapters.browser import Browser, SystemBrowser
 from pacha.synchronisation.adapters.client_check import SendForm, check_of_client
 from pacha.synchronisation.adapters.clock import MonotonicStopwatch
 from pacha.synchronisation.adapters.folder_lookup import ListedFolder
+from pacha.synchronisation.adapters.provider_replies import ProviderError
 from pacha.synchronisation.adapters.rclone_replies import RemoteNames
 from pacha.synchronisation.adapters.rclone_sign_in import (
-    AccessBlockedError,
     RcloneSignIn,
     SignInUnansweredError,
-    names_block,
+    StorageRefusalError,
+    code_among,
 )
 from pacha.synchronisation.adapters.store_changes import (
     ApiReply,
@@ -50,10 +53,13 @@ from pacha.synchronisation.adapters.web_roots import WebRoot, web_root_of
 from pacha.synchronisation.adapters.web_storages import WEB_STORAGES, SignedInRemote, WebStorage
 from pacha.synchronisation.guide import is_external_google_client
 from pacha.synchronisation.ports import (
+    ClientNotRecognisedError,
     CloudStoreError,
     CloudStoreUnreachableError,
     ListingOccasion,
+    ProgramInterfaceNotSwitchedOnError,
     SharingLock,
+    SignInRefusedError,
     Stopwatch,
     StoredFileMissingError,
 )
@@ -65,6 +71,15 @@ The core runs one call at a time, so each second of this wait holds the window's
 
 SECONDS_BETWEEN_LOOKS: Final = 5.0
 """How long a sign-in waits before it asks a storage again for a folder that it lists late."""
+
+_LOG: Final = logging.getLogger(__name__)
+
+# The code of OAuth 2.0 for a person who declines (RFC 6749, 4.1.2.1).
+_DECLINED: Final = "access_denied"
+# The codes of OAuth 2.0 (RFC 6749, 5.2) for a client that the storage does not accept. Google
+# answers a client without its secret with «invalid_request» (D-1114, the arbiter's ruling of 27
+# December 2026).
+_CLIENT_REFUSED: Final = frozenset({"invalid_client", "invalid_request", "unauthorized_client"})
 
 type ApiOf = Callable[[RcloneCalls, str], ProviderApi]
 """Gives the storage's API with the token that rclone keeps for a remote of that name."""
@@ -199,9 +214,13 @@ class WebAccounts:
         Raises:
             SignInRefusedError: When the person declines the access or leaves the page open, or an
                 administrator blocks the access (UC-46 E9).
+            ClientNotRecognisedError: When the storage does not accept the client (UC-46 E11).
+            ProgramInterfaceNotSwitchedOnError: When nobody switched the storage's interface for
+                programs on for the client (UC-46 E11).
             CloudStoreUnreachableError: When the storage does not answer (UC-46 E3). A storage
                 that is silent from the start opens no page.
-            CloudStoreError: When rclone did not answer, or the storage refuses the client.
+            CloudStoreError: When rclone did not answer, or the storage refuses the sign-in for
+                another reason.
         """
         control, web = self._running(), self._web(storage)
         outside = self._outside
@@ -216,12 +235,16 @@ class WebAccounts:
             raise CloudStoreUnreachableError(message)
         try:
             with sign_in.trial(web.remote_type, web.sign_in_settings(client), web.blocks) as trial:
-                api = outside.api(control, trial)
-                account = _account_of(web, api)
-                _keep(control, web, trial, web.remote_of(account), web.drive_settings(api))
-        except AccessBlockedError:
-            self._blocked.add(storage)
-            raise
+                ask = partial(_answer_at_sign_in, web, outside.api(control, trial))
+                account = web.account_in(ask(web.account_address, web.account_fields))
+                _keep(control, web, trial, web.remote_of(account), web.drive_settings(ask))
+        except StorageRefusalError as refusal:
+            # The window shows what the refusal means and no code, so the log alone tells a
+            # developer which code the storage gave (D-1114).
+            _LOG.warning("%s refused a sign-in with %s", storage.value, refusal.code)
+            if refusal.code in web.blocks:
+                self._blocked.add(storage)
+            raise _meaning_of(refusal.code, web) from refusal
         except SignInUnansweredError:
             # Google refuses the 101st person on its own page and tells PACHA nothing (UC-44 E14).
             if is_external_google_client(storage, client.audience):
@@ -443,17 +466,48 @@ def _storage_answered(status: int | None) -> bool:
     return status < HTTPStatus.INTERNAL_SERVER_ERROR and not redirected
 
 
-def _account_of(web: WebStorage, api: ProviderApi) -> StorageAccountId:
-    """Ask the storage whose token this is.
+def _answer_at_sign_in(
+    web: WebStorage, api: ProviderApi, address: str, fields: Mapping[str, str]
+) -> ApiReply:
+    """Ask the storage's API during a sign-in, and take a failed answer as a refusal of it.
 
-    An organisation may let its people sign in and still close the storage's API to every client,
-    which the storage says only here.
+    An organisation may let its people sign in and still close the storage's API to every client, a
+    client may lack the storage's interface for programs, and an account may have no drive. The
+    storage says so only here. Its words may quote the account, so the refusal carries a code
+    alone (QA-0).
     """
-    reply = api.get(web.account_address, web.account_fields)
-    if reply.status == HTTPStatus.FORBIDDEN and names_block(dumps(dict(reply.body)), web.blocks):
-        message = "an administrator of the storage account closes its API to PACHA"
-        raise AccessBlockedError(message)
-    return web.account_in(reply)
+    reply = api.get(address, fields)
+    if reply.status != HTTPStatus.OK:
+        raise StorageRefusalError(_code_of(reply, web))
+    return reply
+
+
+def _code_of(reply: ApiReply, web: WebStorage) -> str:
+    """Name the reason of a failed answer with a code, or with its status when it holds none.
+
+    Drive lists several reasons in one answer, so the codes that PACHA knows come first.
+    """
+    words = dumps(dict(reply.body))
+    if known := code_among(web.blocks | web.interface_off, words):
+        return known
+    try:
+        return ProviderError.model_validate(dict(reply.body)).reason
+    except ValidationError:
+        return str(reply.status)
+
+
+def _meaning_of(code: str, web: WebStorage) -> Exception:
+    """Give the error that says what a storage's code means for the person who signs in."""
+    if code in web.blocks:
+        return SignInRefusedError("an administrator of the storage account blocks the access")
+    if code == _DECLINED:
+        return SignInRefusedError("the person declined the access that PACHA asks for")
+    if code in _CLIENT_REFUSED:
+        return ClientNotRecognisedError(f"the storage does not accept the client, with {code}")
+    if code in web.interface_off:
+        message = f"the storage's interface for programs is off for the client, with {code}"
+        return ProgramInterfaceNotSwitchedOnError(message)
+    return CloudStoreError(f"the storage refused the sign-in, with {code}")
 
 
 def _keep(

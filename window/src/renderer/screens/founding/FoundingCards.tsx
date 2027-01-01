@@ -257,12 +257,12 @@ export function GuideCard(props: GuideCardProps): ReactNode {
   );
 }
 
-/** What the card of a client that failed its check shows and reports. */
+/** What the card of a client that failed its check or its sign-in shows and reports. */
 export interface ClientProblemsCardProps {
   readonly storage: StorageKind;
-  /** What the check found wrong or missing, in the core's order. */
+  /** What the check or the sign-in found wrong or missing, in the core's order. */
   readonly problems: readonly ClientProblem[];
-  /** The console page that fixes the first problem, if the check named one. */
+  /** The console page that fixes the first problem, if there is one. */
   readonly pageToOpen: string | null;
   readonly headingRef?: Ref<HTMLHeadingElement> | undefined;
   /** Returns to the guide, which keeps the pasted client for the next check (E11.2). */
@@ -270,7 +270,8 @@ export interface ClientProblemsCardProps {
 }
 
 /**
- * Draws what PACHA's check found wrong in the client and opens its console page (UC-46 E11).
+ * Draws what the check or the sign-in found wrong in the client and opens its console page (UC-46
+ * E11).
  *
  * @param props - The problems, the page that fixes them and the way back to the guide.
  * @returns The card.

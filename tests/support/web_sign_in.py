@@ -91,9 +91,11 @@ ACCOUNTS: Final[Mapping[StorageKind, str]] = {
 TURN_SECONDS: Final = 600.0
 """How long a test waits for its turn at the page, ten minutes.
 
-One run of the suite holds the page for about 20 seconds in all, and up to 16 runs share the
-node, so the last test in the queue can wait for over five minutes. One of the turns before it may
-wait up to ``PORT_SECONDS`` more for the page's port."""
+One run of the suite holds the page for about 20 seconds in all, as timed on 1 January 2027, and up
+to 16 runs share the node, so the last test in the queue can wait for over five minutes. To keep
+that figure, a test that starts several cores takes a turn around each sign-in and not for its
+whole length. One of the turns before a test may also wait up to ``PORT_SECONDS`` for the page's
+port."""
 
 PORT_SECONDS: Final = 240.0
 """How long a turn waits until another program leaves the page's port, four minutes.
