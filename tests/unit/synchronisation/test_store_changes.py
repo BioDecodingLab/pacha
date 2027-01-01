@@ -6,6 +6,7 @@ hold no test account (choice 6 of the test strategy).
 """
 
 import json
+import traceback
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from io import BytesIO
@@ -17,6 +18,7 @@ import requests
 from pacha.synchronisation.adapters.store_changes import (
     DRIVE_API,
     GRAPH_API,
+    ApiChange,
     ApiReply,
     GoogleDriveChanges,
     OneDriveChanges,
@@ -36,6 +38,7 @@ from pacha.synchronisation.ports import (
     StoredFileMissingError,
     StoreItemId,
 )
+from tests.support.shared_folder_replies import ReadingApi
 
 FOLDER = "PACHA · Ridge/shared/records"
 DRIVE_FIELDS = (
@@ -52,7 +55,7 @@ def _id(text: str) -> StoreItemId:
 
 
 @dataclass
-class _Api:
+class _Api(ReadingApi):
     """Answers each request with the next invented reply, and logs it in the shared log."""
 
     replies: list[ApiReply]
@@ -658,14 +661,15 @@ class _Reply:
 
 
 class _Session:
-    """Answers with set statuses and records each authorisation header."""
+    """Answers with set statuses and records each request and its authorisation header."""
 
     def __init__(self, statuses: list[int]) -> None:
         self.statuses = statuses
         self.headers_seen: list[str] = []
+        self.sent: list[tuple[object, ...]] = []
 
-    def get(self, url: str, **kwargs: object) -> _Reply:
-        del url
+    def request(self, method: str, url: str, **kwargs: object) -> _Reply:
+        self.sent.append((method, url, kwargs["params"], kwargs["json"]))
         headers = kwargs["headers"]
         assert isinstance(headers, dict)
         self.headers_seen.append(str(headers["Authorization"]))
@@ -692,12 +696,52 @@ def test_an_answer_whose_json_is_no_object_has_an_empty_body() -> None:
     assert api_reply_of(answer) == ApiReply(200, {})
 
 
-def test_an_api_that_does_not_answer_is_an_unreachable_store() -> None:
-    class _Down:
-        def get(self, url: str, **kwargs: object) -> _Reply:
-            del url, kwargs
-            message = "no route"
-            raise requests.ConnectionError(message)
+@pytest.mark.parametrize(
+    ("change", "method"),
+    [(ApiChange.POST, "POST"), (ApiChange.PATCH, "PATCH"), (ApiChange.DELETE, "DELETE")],
+)
+def test_a_change_that_meets_an_expired_token_is_sent_again_with_the_new_one(
+    change: ApiChange, method: str
+) -> None:
+    session = _Session([401, 200])
+    api = RequestsApi(_Token(["old", "new"]), cast("requests.Session", session))
+    asked, body = {"supportsAllDrives": "true"}, {"writersCanShare": False}
 
+    reply = api.change(change, f"{DRIVE_API}files/1AbC", asked, body)
+
+    assert reply.status == 200
+    assert session.sent == [(method, f"{DRIVE_API}files/1AbC", asked, body)] * 2
+    assert session.headers_seen == ["Bearer old", "Bearer new"]
+
+
+class _Down:
+    """A session whose storage is silent, and whose error quotes the address as requests does."""
+
+    def __init__(self) -> None:
+        self.sent = 0
+
+    def request(self, method: str, url: str, **kwargs: object) -> _Reply:
+        del method, kwargs
+        self.sent += 1
+        message = f"no route to {url}"
+        raise requests.ConnectionError(message)
+
+
+def test_an_api_that_does_not_answer_is_an_unreachable_store() -> None:
     with pytest.raises(CloudStoreUnreachableError):
         RequestsApi(_Token(["t"]), cast("requests.Session", _Down())).get(DRIVE_API, {})
+
+
+def test_a_change_without_an_answer_goes_out_once_and_its_error_quotes_no_address() -> None:
+    session = _Down()
+    api = RequestsApi(_Token(["t"]), cast("requests.Session", session))
+    address = f"{GRAPH_API}permissions/iker@example.org"
+
+    with pytest.raises(CloudStoreUnreachableError) as silent:
+        api.change(ApiChange.DELETE, address, {})
+
+    assert session.sent == 1
+    # Graph's identifier of an access may hold a person's address, and a log keeps the whole trace.
+    trace = "".join(traceback.format_exception(silent.value))
+    assert "iker" not in trace
+    assert "ConnectionError" in str(silent.value)

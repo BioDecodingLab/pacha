@@ -19,7 +19,13 @@ from pacha.synchronisation.adapters import signed_in_store
 from pacha.synchronisation.adapters.rclone import RcloneControl
 from pacha.synchronisation.adapters.signed_in_store import SignedInStore
 from pacha.synchronisation.adapters.store_changes import GRAPH_API, ApiReply
-from pacha.synchronisation.ports import CloudStore, CloudStoreError, ListingMark, StoreChanges
+from pacha.synchronisation.ports import (
+    CloudStore,
+    CloudStoreError,
+    ListingMark,
+    StoreChanges,
+    StoredFileMissingError,
+)
 from tests.support.network_drive import FakeNetworkDrives
 from tests.support.shared_folder_replies import ScriptedApi
 
@@ -184,6 +190,14 @@ class _Rclone(RcloneControl):
         return answers.get(command, {})
 
 
+class _NoFolder(_Rclone):
+    """rclone that finds nothing at any path."""
+
+    def call(self, command: str, params: Mapping[str, object]) -> dict[str, object]:
+        super().call(command, params)
+        return {"item": None}
+
+
 _GOOGLE_REMOTE: Final = "pacha-drive-0123456789abcdef"
 _ONE_REMOTE: Final = "pacha-onedrive-0123456789abcdef"
 _WEB_PATHS: Final = pytest.mark.parametrize(
@@ -237,6 +251,51 @@ def test_a_path_of_a_web_storage_reaches_rclone_without_its_identifiers(
     # The path names the folder itself, so no question goes out for its identifier.
     assert store.identifier_of(path) == path.rpartition("/")[2].rpartition(",")[2]
     assert len(rclone.asked) == 1
+
+
+@pytest.mark.parametrize(
+    ("path", "account", "asked"),
+    [
+        (
+            f"{_GOOGLE_REMOTE}/1AbC/shared",
+            _GOOGLE_REMOTE,
+            "https://www.googleapis.com/drive/v3/files/day/permissions",
+        ),
+        (
+            f"{_ONE_REMOTE}/b!x,01J7/shared",
+            _ONE_REMOTE,
+            "https://graph.microsoft.com/v1.0/drives/b%21x/items/day/permissions",
+        ),
+        # A path that ends at the shared folder itself names it, so rclone hears no question.
+        (
+            f"{_ONE_REMOTE}/b!x,9C!105",
+            _ONE_REMOTE,
+            "https://graph.microsoft.com/v1.0/drives/b%21x/items/9C%21105/permissions",
+        ),
+    ],
+    ids=["google drive", "onedrive", "a lone folder"],
+)
+def test_the_accesses_of_a_folder_come_from_the_address_of_its_identifier(
+    path: str, account: str, asked: str
+) -> None:
+    api = ScriptedApi([ApiReply(200, {})])
+
+    found = _web_store(_Rclone(), {account: api}).accesses_at(path).read()
+
+    assert not found
+    assert [url for url, _ in api.asked] == [asked]
+
+
+def test_a_folder_that_the_web_storage_does_not_hold_has_no_accesses() -> None:
+    store = _web_store(_NoFolder(), {_GOOGLE_REMOTE: ScriptedApi([])})
+
+    with pytest.raises(StoredFileMissingError):
+        store.accesses_at(f"{_GOOGLE_REMOTE}/1AbC/third")
+
+
+def test_a_network_drive_gives_no_accesses_of_a_web_storage() -> None:
+    with pytest.raises(CloudStoreError, match="network drive"):
+        _web_store(_Rclone()).accesses_at("mnt/office/PACHA · Invented Group/shared")
 
 
 def test_a_folder_of_a_web_storage_is_never_looked_for_on_this_computer(

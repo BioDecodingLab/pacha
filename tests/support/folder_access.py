@@ -27,6 +27,7 @@ from pacha.shared_kernel.enumerations import (
 from pacha.shared_kernel.files import OwnFile, to_column
 from pacha.shared_kernel.identifiers import PersonId, StorageAccountId
 from pacha.shared_kernel.records import Verdict
+from pacha.synchronisation.exchange_parts import FolderSharing
 from pacha.synchronisation.exchange_sources import FolderList
 from pacha.synchronisation.ports import (
     CloudStore,
@@ -352,12 +353,16 @@ class AccessScene:
 
 
 @contextmanager
-def access_scene(folder: Path, *, coordinator: bool = True) -> Iterator[AccessScene]:
+def access_scene(
+    folder: Path, *, coordinator: bool = True, sharing: FolderSharing | None = None
+) -> Iterator[AccessScene]:
     """Open Greta's computer over a storage that shares each folder with her alone.
 
     Args:
         folder: The test's own folder.
         coordinator: Whether Greta holds the coordinator role in force.
+        sharing: The storage that reports the accesses; the scripted one by default. A test that
+            gives its own sets each folder's accesses there.
 
     Yields:
         The scene.
@@ -372,7 +377,7 @@ def access_scene(folder: Path, *, coordinator: bool = True) -> Iterator[AccessSc
             plan=FolderList((SHARED, THIRD, COORDINATORS)),
             kinds=KINDS,
             notices=notices,
-            sharing=storage,
+            sharing=storage if sharing is None else sharing,
         )
         roles = (Role.COORDINATOR,) if coordinator else (Role.ANNOTATOR,)
         member(greta.own, GRETA, *roles, person=PERSON)

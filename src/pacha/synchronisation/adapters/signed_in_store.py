@@ -8,6 +8,7 @@ following, each for the storage that holds a path:
 - the storage's room, which the exchange's reserve reads (D-891);
 - the folder's whole listing with each file's time, from which an exchange finds the files that
   changed since its last listing (UC-10 main.2);
+- who can open a folder of a web storage, which the access check reads and changes (UC-10 E10);
 - rclone's name of the path, through which Media's cloud store and backup places call rclone;
 - the bytes of a file in chunks, through which PACHA copies a new version's installer (D-592).
 
@@ -33,6 +34,7 @@ from pacha.synchronisation.adapters.store_changes import (
 )
 from pacha.synchronisation.adapters.store_room import RcloneRoom
 from pacha.synchronisation.adapters.store_root import StoreRoot
+from pacha.synchronisation.adapters.web_accesses import FolderAccesses
 from pacha.synchronisation.adapters.web_accounts import ApiOf
 from pacha.synchronisation.adapters.web_roots import WebRoot, web_root_of
 from pacha.synchronisation.adapters.web_storages import WEB_STORAGES
@@ -82,6 +84,7 @@ class _Reached:
     web: WebRoot | None
 
 
+# pylint: disable-next=too-many-public-methods  # The four ports give most methods, and the others reach the same storage.
 class SignedInStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges):
     r"""Sends each call to the remote of the storage that holds its path.
 
@@ -109,7 +112,8 @@ class SignedInStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges):
                 computer has no rclone or its rclone did not start.
             drives: The network drives of this computer, read again at each call, since a drive
                 may be mounted or removed while PACHA runs.
-            api_of: Gives the API of an account's storage, which lists the changes of a folder.
+            api_of: Gives the API of an account's storage, which lists the changes of a folder and
+                who can open it.
         """
         self._control = control
         self._drives = drives
@@ -411,6 +415,32 @@ class SignedInStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges):
         """
         changes, inside = self._changes_of(folder)
         return changes.changes_since(inside, mark)
+
+    def accesses_at(self, folder: str) -> FolderAccesses:
+        """Give who can open a folder of a web storage, through the storage's own API.
+
+        Args:
+            folder: The folder's path from the store's root.
+
+        Returns:
+            What reads and changes the folder's accesses.
+
+        Raises:
+            StoredFileMissingError: When nothing lies at the path.
+            CloudStoreError: When the path lies in no web storage that somebody signed in to, or
+                the storage did not answer.
+        """
+        reached = self._reach(folder)
+        if reached.web is None:
+            message = f"{folder!r} lies in a network drive, whose own permissions tell who opens it"
+            raise CloudStoreError(message)
+        item = self.identifier_of(folder)
+        if item is None:
+            message = f"the storage holds no folder at {folder!r}"
+            raise StoredFileMissingError(message)
+        web = reached.web
+        api = self._api_of(reached.control, web.account_remote)
+        return web.web.accesses(api, web.address_of(item))
 
     def rclone_name(self, path: str) -> tuple[RcloneControl, str]:
         """Give the running rclone and rclone's own name of a path of the store.

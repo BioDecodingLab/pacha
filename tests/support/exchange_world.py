@@ -66,7 +66,7 @@ from pacha.synchronisation.coordinator_days import CoordinatorDays
 from pacha.synchronisation.domain import LocalSettings, StampAnswer
 from pacha.synchronisation.erased_person_files import ErasedPersonFiles
 from pacha.synchronisation.exchange import Exchange
-from pacha.synchronisation.exchange_parts import FolderPlan, ThisComputer
+from pacha.synchronisation.exchange_parts import FolderPlan, FolderSharing, ThisComputer
 from pacha.synchronisation.exchange_sources import signing_keys
 from pacha.synchronisation.exchange_store import (
     ArrivalHistory,
@@ -688,7 +688,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
         kinds: Mapping[str, FolderKind] | None = None,
         bundles: bool = False,
         hashes: ProviderHashes | None = None,
-        sharing: StorageProviderPort | None = None,
+        sharing: FolderSharing | None = None,
         storage: StorageProviderPort | None = None,
         backup: Path | None = None,
         coordinators: CoordinatorRoles | None = None,

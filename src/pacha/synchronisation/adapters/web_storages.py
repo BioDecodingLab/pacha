@@ -1,11 +1,11 @@
 """What PACHA knows of each web storage: one row for Google Drive, one for OneDrive.
 
 Each row holds the settings of rclone's remote, the questions about the client and the account, the
-drives and the shared folders where an organisation may lie, a folder's sharing setting and the
-storage's own words. The storage's API answers with the token that rclone keeps, and ``requests``
-makes the calls (D-1051). Google's shared drives come from rclone, whose Drive backend lists them
-page by page. A new web storage adds one row to ``WEB_STORAGES`` and changes no working code (C13 of
-D-1066).
+drives and the shared folders where an organisation may lie, a folder's sharing setting, who can
+open it and the storage's own words. The storage's API answers with the token that rclone keeps,
+and ``requests`` makes the calls (D-1051). Google's shared drives come from rclone, whose Drive
+backend lists them page by page. A new web storage adds one row to ``WEB_STORAGES`` and changes no
+working code (C13 of D-1066).
 
 The words and the codes come from the storages' public documents, read on 24 December 2026:
 
@@ -64,6 +64,11 @@ from pacha.synchronisation.adapters.store_changes import (
     RcloneCalls,
     read_reply,
 )
+from pacha.synchronisation.adapters.web_accesses import (
+    FolderAccesses,
+    GoogleDriveAccesses,
+    OneDriveAccesses,
+)
 from pacha.synchronisation.ports import (
     CloudStoreError,
     SharingLock,
@@ -76,8 +81,14 @@ FOLDER_OPTION: Final = "root_folder_id"
 
 rclone v1.76.0 documents the option for both web storages."""
 
+DRIVE_OPTION: Final = "drive_id"
+"""rclone's option that opens a OneDrive remote at one drive, named by Graph's identifier."""
+
 type ChangesOf = Callable[[RcloneCalls, str, ProviderApi, StoreItemId | None], StoreChanges]
 """Gives the listing of a root: rclone, its name of the root, the API and the root's identifier."""
+
+type AccessesOf = Callable[[ProviderApi, str], FolderAccesses]
+"""Gives who can open a folder: the storage's API and the folder's address in it."""
 
 _ONE_DRIVE_NAME: Final = "OneDrive"
 # As many hexadecimal characters of the account's digest as ``remote_of`` writes.
@@ -124,6 +135,9 @@ class WebStorage:  # pylint: disable=too-many-instance-attributes  # One field p
         changes: Gives the storage's listing of a folder, with its list of changes.
         sharing_lock: Reads «editors can share» of a folder, named by the storage's identifier; None
             for a storage whose interface names no such setting.
+        item_address: The address of an item in the storage's API, in which braces hold the place
+            of the item's identifier and of the ``root_options`` that the address names.
+        accesses: Reads and changes who can open the folder at such an address.
         access_wording: What the access reaches, in the storage's own Spanish words.
         blocks: The codes with which the storage says that an administrator blocks the access.
     """
@@ -142,6 +156,8 @@ class WebStorage:  # pylint: disable=too-many-instance-attributes  # One field p
     root_options: tuple[str, ...]
     changes: ChangesOf
     sharing_lock: Callable[[ProviderApi, StoreItemId], SharingLock] | None
+    item_address: str
+    accesses: AccessesOf
     access_wording: str
     blocks: frozenset[str]
 
@@ -265,6 +281,8 @@ WEB_STORAGES: Final[Mapping[StorageKind, WebStorage]] = {
         root_options=(FOLDER_OPTION,),
         changes=GoogleDriveChanges,
         sharing_lock=_google_sharing_lock,
+        item_address=f"{DRIVE_API}files/{{item}}",
+        accesses=GoogleDriveAccesses,
         access_wording="Permite ver y administrar todos tus archivos de Drive",
         blocks=frozenset({"admin_policy_enforced", "org_internal", "domainPolicy"}),
     ),
@@ -283,9 +301,11 @@ WEB_STORAGES: Final[Mapping[StorageKind, WebStorage]] = {
         # Microsoft documents no time after which its search lists a folder that somebody has just
         # shared, so a person whose coordinator shared it a minute ago gets two more looks.
         looks_at_sign_in=3,
-        root_options=("drive_id", FOLDER_OPTION),
+        root_options=(DRIVE_OPTION, FOLDER_OPTION),
         changes=OneDriveChanges,
         sharing_lock=None,
+        item_address=f"{GRAPH_API}drives/{{{DRIVE_OPTION}}}/items/{{item}}",
+        accesses=OneDriveAccesses,
         access_wording=(
             "Permite que la aplicación lea, cree, actualice y elimine todos los archivos a los "
             "que puede tener acceso"

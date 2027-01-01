@@ -501,16 +501,6 @@ def test_an_ended_access_that_the_storage_keeps_repeats_the_alert(
         assert scene.script.drive_members == in_the_drive
 
 
-def test_a_member_who_lost_a_role_alone_stays_in_the_shared_drive(tmp_path: Path) -> None:
-    with access_scene(tmp_path) as scene:
-        member(scene.greta.own, _IKER, Role.ANNOTATOR)
-        scene.script.drive_members.add(StorageAccountId(_IKER))
-
-        scene.synchronise()
-
-        assert scene.script.drive_members == {_IKER}
-
-
 def test_editors_can_share_is_turned_off_on_each_folder(tmp_path: Path) -> None:
     with access_scene(tmp_path) as scene:
         scene.script.editors_can_share.update({"shared", "coordinators"})

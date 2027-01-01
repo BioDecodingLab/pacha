@@ -139,7 +139,7 @@ class FolderAccess:
         access: The storage's identifier of the access, which ``remove_access`` takes back.
         audience: Who the access opens the folder to.
         account: The account, or a group's address, such as «iker@example.org»; None for
-            anyone.
+            anyone, and where the storage gives an account or a group without its address.
         owner: True for the owner's access, which no storage lets PACHA remove.
         granted_by: The account that gave the access, where the storage reports it.
         granted_at: When the access was given, where the storage reports it.
@@ -1089,7 +1089,9 @@ class StorageProviderPort(Protocol):
         """
 
     def remove_access(self, folder: str, access: FolderAccess) -> bool:
-        """Remove one access to a folder, where the storage lets PACHA remove it.
+        """Remove one access that a folder gives, where the storage lets PACHA remove it.
+
+        ``remove_from_drive`` ends the access that a membership of a shared drive gives.
 
         Steps that call it: synchronise, the access check of UC-10 E10.2.
 
@@ -1098,7 +1100,8 @@ class StorageProviderPort(Protocol):
             access: The access, as ``accesses_of`` reported it.
 
         Returns:
-            True when the access is gone; False when the storage keeps it, such as an owner's.
+            True when the folder gives the access no more; False when the storage keeps it, such
+            as an owner's.
 
         Raises:
             CloudStoreError: When the storage did not answer.
@@ -1108,11 +1111,12 @@ class StorageProviderPort(Protocol):
         """Remove an account from the members of the shared drive that holds a folder.
 
         A member of a shared drive opens every folder of the drive, and ``remove_access`` ends
-        only the access that the folder itself gives. The access check calls both for a person
-        who was deleted or set inactive (UC-36 main-update.2 and main-delete.2, D-769).
+        only the access that the folder itself gives. The access check calls both for each access
+        that it withdraws, because only a coordinator belongs in the drive (D-878, D-769). The
+        account then loses every folder of the drive that nothing else shares with it.
 
-        Steps that call it: synchronise, the access check of UC-10 E8. The design draws no
-        message for it.
+        Steps that call it: synchronise, the access check of UC-10 E8 and E10.2. The design draws
+        no message for it.
 
         Args:
             folder: The folder's path from the store's root.
@@ -1139,6 +1143,46 @@ class StorageProviderPort(Protocol):
             storage has no such setting.
 
         Raises:
+            CloudStoreError: When the storage did not answer, or keeps the setting on.
+        """
+
+    def share_folder(self, folder: str, account: StorageAccountId) -> bool:
+        """Share a folder with one account, which may then add and change files in it.
+
+        UC-36 main-create.2 asks for it. The design draws no message for it, and task S-SHARE-GRANT
+        calls it for each folder that a member's roles open.
+
+        Args:
+            folder: The folder's path from the store's root.
+            account: The account that signs in to the storage, which is the person's contact
+                (D-933).
+
+        Returns:
+            True once the account can add and change files; False on a network drive, where PACHA
+            shares nothing (D-812).
+
+        Raises:
+            CloudStoreRefusedError: When the storage refuses to share the folder, so a coordinator
+                must share it in the storage itself.
+            CloudStoreError: When the storage did not answer, so a later exchange may try again.
+        """
+
+    def add_drive_member(self, folder: str, account: StorageAccountId) -> bool:
+        """Make a coordinator's account a manager of the shared drive that holds a folder.
+
+        A member of the drive opens every folder in it, so nobody but a coordinator becomes one
+        (D-878). ``remove_from_drive`` undoes it. Task S-SHARE-GRANT calls it.
+
+        Args:
+            folder: The folder's path from the store's root.
+            account: The coordinator's account.
+
+        Returns:
+            True once the account is a manager; False when no shared drive holds the folder, as on
+            OneDrive and on a network drive.
+
+        Raises:
+            CloudStoreRefusedError: When the storage refuses, as for a caller that is no manager.
             CloudStoreError: When the storage did not answer.
         """
 

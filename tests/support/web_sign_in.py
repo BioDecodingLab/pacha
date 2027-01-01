@@ -33,7 +33,6 @@ from pacha.synchronisation.adapters.store_changes import (
     DRIVE_API,
     GRAPH_API,
     ApiReply,
-    ProviderApi,
     RcloneCalls,
 )
 from pacha.synchronisation.adapters.web_accounts import WebServices
@@ -43,6 +42,7 @@ from pacha.synchronisation.ports import (
     CloudStoreUnreachableError,
     SignInRefusedError,
 )
+from tests.support.shared_folder_replies import ReadingApi
 from tests.support.synchronisation import FakeStopwatch
 
 TOKEN: Final = "invented-access-token"  # noqa: S105  # An invented value of a fake storage.
@@ -404,7 +404,7 @@ def reply_with_fields(
 
 
 @dataclass
-class DocumentedApi(ProviderApi):
+class DocumentedApi(ReadingApi):
     """The API of one remote, which answers only while rclone keeps a token for that remote."""
 
     rclone: SignInRclone

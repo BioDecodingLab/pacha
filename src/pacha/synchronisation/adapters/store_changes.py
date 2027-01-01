@@ -24,6 +24,7 @@ root alone. Such a folder keeps no mark, so each look lists it whole.
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import Final, Protocol
 from urllib.parse import quote
 
@@ -130,14 +131,42 @@ class ApiReply:
     body: Mapping[str, object]
 
 
+class ApiChange(StrEnum):
+    """The HTTP methods with which PACHA changes something through a provider's API."""
+
+    POST = "POST"
+    """Asks for an act that the address names, such as a new access to a folder."""
+    PATCH = "PATCH"
+    """Sets a field of something that exists, such as a folder's sharing setting."""
+    DELETE = "DELETE"
+    """Removes what the address names, such as an access to a folder."""
+
+
 class ProviderApi(Protocol):
-    """Sends a GET request to a provider's API, with the account's token (C12 of D-1066)."""
+    """Asks a provider's API and changes through it, with the account's token (C12 of D-1066)."""
 
     def get(self, url: str, params: Mapping[str, str]) -> ApiReply:
         """Ask the API.
 
         Raises:
             CloudStoreUnreachableError: When the API did not answer.
+        """
+
+    def change(
+        self,
+        change: ApiChange,
+        url: str,
+        params: Mapping[str, str],
+        body: Mapping[str, object] | None = None,
+    ) -> ApiReply:
+        """Send one change to the API, once.
+
+        A silent API may have carried out the change, so the caller asks what is there now and
+        never sends the change again.
+
+        Raises:
+            CloudStoreUnreachableError: When the API did not answer. The error names no address of
+                the request, which may hold a person's (D-770).
         """
 
 
@@ -211,17 +240,55 @@ class RequestsApi(ProviderApi):
         Raises:
             CloudStoreUnreachableError: When the API did not answer.
         """
-        reply = self._send(url, params)
+        return self._renewing_once("GET", url, params, None)
+
+    def change(
+        self,
+        change: ApiChange,
+        url: str,
+        params: Mapping[str, str],
+        body: Mapping[str, object] | None = None,
+    ) -> ApiReply:
+        """Send a change to the API, and once more with a renewed token when it answers 401.
+
+        Args:
+            change: What the request does.
+            url: The address of what it changes.
+            params: The query's parameters.
+            body: The JSON object to send; None for a request without one.
+
+        Returns:
+            The status and the JSON object of the answer.
+
+        Raises:
+            CloudStoreUnreachableError: When the API did not answer.
+        """
+        try:
+            return self._renewing_once(change.value, url, params, body)
+        except CloudStoreUnreachableError as error:
+            # The error of ``requests`` quotes the address asked. Graph's identifier of an access
+            # may hold a person's address, and this text reaches a log (D-770).
+            cause = type(error.__cause__ or error).__name__
+            message = f"the provider's API gave no answer to a {change.value}: {cause}"
+            raise CloudStoreUnreachableError(message) from None
+
+    def _renewing_once(
+        self, method: str, url: str, params: Mapping[str, str], body: Mapping[str, object] | None
+    ) -> ApiReply:
+        """Send a request, and again after a 401, with which the API says that it did nothing."""
+        reply = self._send(method, url, params, body)
         if reply.status == _UNAUTHORISED:
             self._token.refresh()
-            reply = self._send(url, params)
+            reply = self._send(method, url, params, body)
         return reply
 
-    def _send(self, url: str, params: Mapping[str, str]) -> ApiReply:
+    def _send(
+        self, method: str, url: str, params: Mapping[str, str], body: Mapping[str, object] | None
+    ) -> ApiReply:
         headers = {"Authorization": f"Bearer {self._token.access_token()}"}
         try:
-            answer = self._session.get(
-                url, params=dict(params), headers=headers, timeout=self._seconds
+            answer = self._session.request(
+                method, url, params=dict(params), json=body, headers=headers, timeout=self._seconds
             )
         except requests.RequestException as error:
             raise CloudStoreUnreachableError(str(error)) from error

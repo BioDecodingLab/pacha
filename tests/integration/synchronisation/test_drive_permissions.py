@@ -8,7 +8,9 @@ A drive that denies the reading is tested over the real rclone, in test_signed_i
 import errno
 import os
 import stat
+from collections.abc import Callable, Mapping
 from pathlib import Path, PurePath
+from typing import Final
 
 import pytest
 
@@ -26,11 +28,23 @@ from pacha.synchronisation.ports import (
     FolderAccess,
 )
 from pacha.synchronisation.records import Audience
-from tests.support.folder_access import LINK
+from tests.support.folder_access import GRETA, LINK
 from tests.support.network_drive import FakeNetworkDrives
 from tests.support.synchronisation import FakeCloudStore
 
 _OPEN = FolderAccess(access=EVERYONE_ELSE, audience=Audience.ANYONE, account=None)
+_ON_THE_WEB: Final = "pacha-drive-0123456789abcdef/1AbC/shared"
+"""A folder of Google Drive, by its path in the store."""
+
+_CALLS: Final[Mapping[str, Callable[[RcloneStorageProvider, str], object]]] = {
+    "accesses_of": lambda provider, folder: provider.accesses_of(folder),
+    "remove_access": lambda provider, folder: provider.remove_access(folder, _OPEN),
+    "remove_from_drive": lambda provider, folder: provider.remove_from_drive(folder, _OPEN),
+    "lock_sharing": lambda provider, folder: provider.lock_sharing(folder),
+    "share_folder": lambda provider, folder: provider.share_folder(folder, GRETA),
+    "add_drive_member": lambda provider, folder: provider.add_drive_member(folder, GRETA),
+}
+"""One call of each method that reads or changes who can open a folder, by its method."""
 
 
 def _folder(tmp_path: Path, mode: int) -> tuple[Path, str]:
@@ -161,18 +175,32 @@ def test_a_network_drive_has_no_members_to_remove(tmp_path: Path) -> None:
     assert _provider(tmp_path).remove_from_drive(path, LINK)
 
 
-def test_a_web_storage_folder_waits_for_a_task_that_reads_its_accesses(tmp_path: Path) -> None:
+def test_a_network_drive_shares_a_folder_with_no_account(tmp_path: Path) -> None:
+    folder, path = _folder(tmp_path, 0o770)
     provider = _provider(tmp_path)
-    web = "Mi unidad/PACHA · X/shared"
 
-    with pytest.raises(CloudStoreError, match="web storage"):
-        provider.accesses_of(web)
-    with pytest.raises(CloudStoreError, match="web storage"):
-        provider.remove_access(web, _OPEN)
-    with pytest.raises(CloudStoreError, match="web storage"):
-        provider.remove_from_drive(web, _OPEN)
-    with pytest.raises(CloudStoreError, match="web storage"):
-        provider.lock_sharing(web)
+    assert provider.share_folder(path, GRETA) is False
+    assert provider.add_drive_member(path, GRETA) is False
+    assert stat.S_IMODE(folder.stat().st_mode) == 0o770
+
+
+@pytest.mark.parametrize("call", _CALLS.values(), ids=_CALLS.keys())
+def test_a_computer_without_rclone_reaches_the_accesses_of_no_web_storage(
+    tmp_path: Path, call: Callable[[RcloneStorageProvider, str], object]
+) -> None:
+    with pytest.raises(CloudStoreError, match="runs no rclone"):
+        call(_provider(tmp_path), _ON_THE_WEB)
+
+
+@pytest.mark.parametrize("call", _CALLS.values(), ids=_CALLS.keys())
+def test_a_drive_at_the_root_of_the_file_system_hides_no_folder_of_a_web_storage(
+    call: Callable[[RcloneStorageProvider, str], object],
+) -> None:
+    drives = FakeNetworkDrives([PurePath("/")])
+
+    # The provider looks for the web storage, which a computer without rclone cannot reach.
+    with pytest.raises(CloudStoreError, match="runs no rclone"):
+        call(RcloneStorageProvider(FakeCloudStore(), (), drives=drives), _ON_THE_WEB)
 
 
 @pytest.mark.parametrize(

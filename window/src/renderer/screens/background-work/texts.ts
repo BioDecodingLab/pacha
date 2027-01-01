@@ -759,7 +759,8 @@ const UNKNOWN_ACCOUNT = 'una cuenta desconocida';
  * @param audience - «Account», «Group» or «Anyone», as the core names it.
  * @param holder - The name of the person who holds the access, or null.
  * @param account - The account or the group's address when no person holds it. Null for an
- *   account that may be a member's whose contact this computer lacks (D-770).
+ *   account that may be a member's whose contact this computer lacks (D-770), and for one that
+ *   the storage reports without its address.
  * @returns The phrase, such as «el enlace de la carpeta compartida abierto a cualquiera».
  */
 export function accessPhrase(
@@ -839,8 +840,10 @@ export function folderAccessText(
   };
 }
 
+// Two causes leave an account unknown: this computer lacks a contact, or the storage gives the
+// account without its address. The sentence holds for both.
 function unknownAccountsText(folders: readonly string[]): string {
-  return `PACHA no pudo leer todos los contactos del equipo, así que no quitó las cuentas que no reconoce en ${joined(folders)}. Antes de quitar una, comprueba en la nube de quién es.`;
+  return `PACHA no sabe de quién son algunas cuentas con acceso a ${joined(folders)}, así que no las quitó. Antes de quitar una, comprueba en la nube de quién es.`;
 }
 
 // The frame's title says that PACHA removed an access, which holds only when it removed one.

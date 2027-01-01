@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from pacha.shared_kernel.dtos import SharedFolder
-from pacha.shared_kernel.identifiers import ComputerKeyId, OrganisationId
+from pacha.shared_kernel.identifiers import ComputerKeyId, OrganisationId, StorageAccountId
 from pacha.shared_kernel.record_files import RecordSigner
 from pacha.synchronisation.ports import FolderAccess
 
@@ -80,8 +80,9 @@ class SignerSource(Protocol):
 class FolderSharing(Protocol):
     """Reads and changes who can open a folder, all that the access check asks of the storage.
 
-    ``StorageProviderPort`` has the same four methods, so the storage adapter serves this
-    protocol too (UC-10 E10, D-595).
+    ``StorageProviderPort`` has the same six methods, so the storage adapter serves this protocol
+    too (UC-10 E10, D-595). The check calls the first four. Task S-SHARE-GRANT brings the calls of
+    the last two (UC-36 main-create.2).
     """
 
     def accesses_of(self, folder: str) -> list[FolderAccess]:
@@ -109,5 +110,21 @@ class FolderSharing(Protocol):
         """Turn off «editors can share» on a folder; False when no such setting was on.
 
         Raises:
+            CloudStoreError: When the storage did not answer, or keeps the setting on.
+        """
+
+    def share_folder(self, folder: str, account: StorageAccountId) -> bool:
+        """Let an account add and change files in a folder; False where PACHA shares nothing.
+
+        Raises:
+            CloudStoreRefusedError: When the storage refuses to share the folder.
+            CloudStoreError: When the storage did not answer.
+        """
+
+    def add_drive_member(self, folder: str, account: StorageAccountId) -> bool:
+        """Make an account a manager of a folder's shared drive; False when none holds it.
+
+        Raises:
+            CloudStoreRefusedError: When the storage refuses.
             CloudStoreError: When the storage did not answer.
         """

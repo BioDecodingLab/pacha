@@ -20,7 +20,7 @@ import subprocess  # nosec B404  # PACHA runs its own rclone binary, with no she
 import tempfile
 import threading
 import time
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from json import dumps, loads
 from pathlib import Path
@@ -67,6 +67,7 @@ from pacha.synchronisation.adapters.network_drives import (
 from pacha.synchronisation.adapters.rclone_replies import FolderListing, FsInfo, Listing
 from pacha.synchronisation.adapters.shared_folder_search import SharedFolderSearch
 from pacha.synchronisation.adapters.store_replies import error_of
+from pacha.synchronisation.adapters.web_accesses import FolderAccesses
 from pacha.synchronisation.adapters.web_accounts import WebAccounts
 from pacha.synchronisation.domain import (
     COORDINATORS_FOLDER,
@@ -208,9 +209,7 @@ _DOWNLOAD_CHUNK: Final = 1_048_576
 # rclone's name for «editors can share» in the metadata of a Google Drive folder. A storage that
 # lists the name among its writable metadata allows PACHA to switch the setting off (D-357).
 _EDITORS_CAN_SHARE: Final = "writers-can-share"
-_WAITS_FOR_ACCESS: Final = (
-    "no task reads or changes the accesses of a web storage through its own interface yet"
-)
+_NO_WEB_STORAGE: Final = "PACHA runs no rclone on this computer, so it reaches no web storage"
 
 
 class RcloneControl:
@@ -733,6 +732,7 @@ class RcloneStorageProvider(StorageProviderPort):
         kept: OrganisationFolderStore | None = None,
         web: WebAccounts | None = None,
         search: SharedFolderSearch | None = None,
+        accesses_at: Callable[[str], FolderAccesses] | None = None,
         first_download: FirstDownload | None = None,
     ) -> None:
         """Serve the port over a store.
@@ -751,6 +751,8 @@ class RcloneStorageProvider(StorageProviderPort):
                 where nobody signs in to them.
             search: Lists the folders that a web storage shares with a person; None on a computer
                 without rclone.
+            accesses_at: Gives who can open the folder at a path of a web storage; None on a
+                computer without rclone.
             first_download: Sizes and times what a new computer downloads; by default, one that
                 knows no measured download and times a file itself.
         """
@@ -763,6 +765,7 @@ class RcloneStorageProvider(StorageProviderPort):
         self._permissions = DrivePermissions()
         self._web = WebAccounts(None) if web is None else web
         self._search = search
+        self._accesses_at = accesses_at
         self._first_download = first_download or FirstDownload(
             store, RclonePace(None), MonotonicStopwatch()
         )
@@ -1182,64 +1185,91 @@ class RcloneStorageProvider(StorageProviderPort):
         """
         del organisation  # The adapter's folder already names the organisation.
         paths = self._paths()
-        # A drive mounted at the root of the file system holds every path, those of a web storage
-        # included, so the web storages come first.
         if self._web.holds(paths.path_in_storage):
             named = (paths.path_of(name) for name in (SHARED_FOLDER, COORDINATORS_FOLDER))
             return self._web.sharing_lock_of([path for path in named if path is not None])
-        if self._network.holds(paths.path_in_storage):
+        if self._on_a_drive(paths.path_in_storage):
             return SharingLock.NOT_ALLOWED
         message = "no storage of this computer holds the organisation's folders"
         raise CloudStoreError(message)
 
     def accesses_of(self, folder: str) -> list[FolderAccess]:
-        """Read a network drive's own permissions of the folder (D-812).
+        """Read who can open a folder, from the storage's own API or the drive's permissions.
 
-        ``DrivePermissions`` reports the permission for everyone else, the one access that a
-        drive's mode adds beyond the office's network account.
+        On a network drive, ``DrivePermissions`` reports the permission for everyone else, the one
+        access that a drive's mode adds beyond the office's network account (D-812).
 
         Raises:
-            CloudStoreError: For a folder on Google Drive or OneDrive, whose accesses no task
-                reads through the Drive API or Microsoft Graph yet, or when the drive does not
-                answer.
+            CloudStoreRefusedError: When the storage keeps the accesses from this account.
+            CloudStoreError: When the storage does not answer.
         """
-        if not self._network.holds(folder):
-            raise CloudStoreError(_WAITS_FOR_ACCESS)
-        return self._permissions.accesses_of(folder)
+        if self._on_a_drive(folder):
+            return self._permissions.accesses_of(folder)
+        return self._on_the_web(folder).read()
 
     def remove_access(self, folder: str, access: FolderAccess) -> bool:
-        """Clear a network drive's permission for everyone else through ``DrivePermissions``.
+        """Remove an access through the storage's own API, or from a network drive's permissions.
 
         Raises:
-            CloudStoreError: For a folder on Google Drive or OneDrive, or when the drive does not
-                answer.
+            CloudStoreError: When the storage does not answer.
         """
-        if not self._network.holds(folder):
-            raise CloudStoreError(_WAITS_FOR_ACCESS)
-        return self._permissions.remove(folder, access)
+        if self._on_a_drive(folder):
+            return self._permissions.remove(folder, access)
+        return self._on_the_web(folder).remove(access)
 
     def remove_from_drive(self, folder: str, access: FolderAccess) -> bool:
-        """Tell that a network drive has no members apart from its folders' own permissions.
+        """Take an account out of the members of the shared drive of Google that holds the folder.
+
+        A network drive has no members apart from its folders' own permissions.
 
         Raises:
-            CloudStoreError: For a folder on Google Drive or OneDrive, whose drive's members no
-                task reads or changes yet.
+            CloudStoreError: When the storage does not answer.
         """
-        del access  # No account is a member of a network drive.
-        if not self._network.holds(folder):
-            raise CloudStoreError(_WAITS_FOR_ACCESS)
-        return True
+        return self._on_a_drive(folder) or self._on_the_web(folder).remove_from_drive(access)
 
     def lock_sharing(self, folder: str) -> bool:
-        """Leave a network drive's folder as it is, since a drive has no «editors can share».
+        """Turn «editors can share» off, a setting that a network drive does not have.
 
         Raises:
-            CloudStoreError: For a folder on Google Drive or OneDrive, whose setting no task
-                changes yet.
+            CloudStoreError: When the storage does not answer, or keeps the setting on.
         """
-        if not self._network.holds(folder):
-            raise CloudStoreError(_WAITS_FOR_ACCESS)
-        return False
+        return not self._on_a_drive(folder) and self._on_the_web(folder).lock_sharing()
+
+    def share_folder(self, folder: str, account: StorageAccountId) -> bool:
+        """Share a folder of a web storage with an account; share nothing on a network drive.
+
+        Every computer reaches a network drive with the office's network account, so no account of
+        a person opens its folders (D-812).
+
+        Raises:
+            CloudStoreRefusedError: When the storage refuses to share the folder.
+            CloudStoreError: When the storage does not answer.
+        """
+        return not self._on_a_drive(folder) and self._on_the_web(folder).share(account)
+
+    def add_drive_member(self, folder: str, account: StorageAccountId) -> bool:
+        """Make an account a manager of the shared drive of Google that holds the folder, if any.
+
+        Raises:
+            CloudStoreRefusedError: When the storage refuses.
+            CloudStoreError: When the storage does not answer.
+        """
+        on_the_web = not self._on_a_drive(folder)
+        return on_the_web and self._on_the_web(folder).add_drive_member(account)
+
+    def _on_a_drive(self, folder: str) -> bool:
+        """Tell whether a network drive holds a folder, and no web storage.
+
+        A drive mounted at the root of the file system holds every path, those of a web storage
+        included, so the web storages come first.
+        """
+        return not self._web.holds(folder) and self._network.holds(folder)
+
+    def _on_the_web(self, folder: str) -> FolderAccesses:
+        """Give who can open a folder of a web storage, or fail on a computer without rclone."""
+        if self._accesses_at is None:
+            raise CloudStoreError(_NO_WEB_STORAGE)
+        return self._accesses_at(folder)
 
     def size_to_receive(self, member: PersonId) -> DiskSpace:
         """Sum the bundles and record files of each folder that the storage lets her open (D-596).

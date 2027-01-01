@@ -34,7 +34,7 @@ from pacha.synchronisation.access_check import (
     first_waiting_authors,
 )
 from pacha.synchronisation.ended_access import EndedAccess
-from pacha.synchronisation.ports import CloudStoreFullError
+from pacha.synchronisation.ports import CloudStoreFullError, FolderAccess, FolderAccessId
 from pacha.synchronisation.records import (
     FOLDER_ACCESS_REMOVAL,
     PERSON,
@@ -87,6 +87,11 @@ _LENA = "lena@example.org"
 _NADIA = "nadia@example.org"
 _OLGA = "olga@example.org"
 _STRANGER = "stranger@example.net"
+
+
+def _unnamed(audience: Audience, *, owner: bool = False) -> FolderAccess:
+    """Give an access whose account or group the storage gives without its address."""
+    return FolderAccess(FolderAccessId("7"), audience, account=None, owner=owner)
 
 
 @given(
@@ -344,6 +349,31 @@ def test_one_folder_that_could_not_be_read_keeps_the_erased_contact(tmp_path: Pa
         assert not _kept(scene)
 
 
+@pytest.mark.parametrize(
+    ("unnamed", "kept"),
+    [
+        (_unnamed(Audience.ACCOUNT), True),
+        # No storage removes the owner's own entry, so it would keep the contact for good.
+        (_unnamed(Audience.ACCOUNT, owner=True), False),
+        (_unnamed(Audience.GROUP), False),
+        # A link open to anyone has no address either, and it hides nobody's account.
+        (LINK, False),
+    ],
+    ids=["account", "owner", "group", "link"],
+)
+def test_an_erased_contact_stays_while_a_folder_hides_whose_an_account_is(
+    tmp_path: Path, unnamed: FolderAccess, *, kept: bool
+) -> None:
+    with access_scene(tmp_path) as scene:
+        iker = member(scene.greta.own, _IKER, Role.ANNOTATOR)
+        end_access(scene.greta.own, iker, deleted=True)
+        scene.script.accesses["shared"].append(unnamed)
+
+        scene.synchronise()
+
+        assert _kept(scene) == ({iker: _IKER} if kept else {})
+
+
 def test_a_replay_keeps_the_erased_contact_that_no_record_gives_back(tmp_path: Path) -> None:
     # Greta deletes Iker while the storage does not say who opens the folder. A file of Nadia's
     # that was stamped before the deletion then reaches Greta's computer after it, so the module
@@ -580,7 +610,7 @@ def test_the_first_waiting_record_with_a_language_names_who_made_a_person_known(
     assert first_waiting_authors(waiting) == {nadia: GRETAS_PERSON}
 
 
-def test_a_storage_that_does_not_answer_leaves_the_check_for_the_next_exchange(
+def test_a_silent_storage_is_asked_for_one_folder_and_the_next_exchange_checks_every_folder(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     with access_scene(tmp_path) as scene:
@@ -592,10 +622,22 @@ def test_a_storage_that_does_not_answer_leaves_the_check_for_the_next_exchange(
         scene.script.storage_answers = True
         scene.synchronise()
 
-        assert len(caplog.records) == 3
+        # The window waits for each question to a silent storage (UC-10 V1.2, D-379).
+        assert len(caplog.records) == 1
         assert LINK not in scene.remaining("coordinators")
         assert len(scene.notices.told) == 1
         assert GRETA in {each.account for each in scene.remaining("coordinators")}
+
+
+def test_a_folder_that_the_storage_does_not_find_leaves_the_others_checked(tmp_path: Path) -> None:
+    with access_scene(tmp_path) as scene:
+        # The check reads the coordinators' folder before the third, in the order of the names.
+        scene.script.absent.add("coordinators")
+        scene.script.accesses["third"].append(LINK)
+
+        scene.synchronise()
+
+        assert LINK not in scene.remaining("third")
 
 
 def test_a_removal_made_before_the_storage_fell_silent_stays_in_the_alert_and_its_record(
@@ -617,11 +659,44 @@ def test_a_removal_made_before_the_storage_fell_silent_stays_in_the_alert_and_it
         assert [access.holder for access in _removal(scene).accesses] == [iker]
 
 
+def test_a_storage_that_falls_silent_on_a_removal_is_asked_for_no_other_change(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # The window waits for each question to a silent storage (D-379). The script falls silent on
+    # Nadia alone, so whatever stays besides was never asked for.
+    with access_scene(tmp_path) as scene:
+        nadia = member(scene.greta.own, _NADIA, Role.ANNOTATOR)
+        scene.script.accesses["coordinators"] += [account(_NADIA), LINK]
+        scene.script.accesses["third"].append(LINK)
+        scene.script.editors_can_share.add("shared")
+        scene.script.silent_on.add(f"permission-{_NADIA}")
+
+        with caplog.at_level(logging.WARNING, logger="pacha.synchronisation.access_check"):
+            scene.synchronise()
+        alert = _accesses(scene)
+        link_stays = [LINK in scene.remaining(folder) for folder in ("coordinators", "third")]
+        setting_on = set(scene.script.editors_can_share)
+        scene.script.silent_on.clear()
+        scene.synchronise()
+
+        assert (link_stays, setting_on) == ([True, True], {"shared"})
+        assert [(each["folder"], each["holder"], each["removed"]) for each in alert] == [
+            ("CoordinatorsFolder", str(nadia), False),
+            ("CoordinatorsFolder", None, False),
+            ("ThirdFolder", None, False),
+        ]
+        assert len(caplog.records) == 1
+        # The next exchange makes every change that waited.
+        assert _accounts(scene, "coordinators") == _accounts(scene, "third") == {GRETA}
+        assert not scene.script.editors_can_share
+
+
 def test_a_storage_silent_on_a_drives_member_leaves_her_for_the_next_exchange(
     tmp_path: Path,
 ) -> None:
     # Iker and Nadia are inactive members of the shared drive that holds the three folders. The
-    # storage removes Iker and stops answering on Nadia.
+    # storage takes Iker out of the drive and stops answering on Nadia, so the check asks it for
+    # nothing more. Iker's two other folders left with the drive, which this check cannot know.
     with access_scene(tmp_path) as scene:
         iker, nadia = (member(scene.greta.own, who, Role.ANNOTATOR) for who in (_IKER, _NADIA))
         for person in (iker, nadia):
@@ -636,28 +711,43 @@ def test_a_storage_silent_on_a_drives_member_leaves_her_for_the_next_exchange(
         scene.synchronise()
 
         folders = ("CoordinatorsFolder", "SharedFolder", "ThirdFolder")
-        assert [(each["folder"], each["holder"], each["removed"]) for each in alert] == [
-            (folder, str(person), person == iker) for folder in folders for person in (iker, nadia)
+        assert [(each["folder"], each["holder"]) for each in alert] == [
+            (folder, str(person)) for folder in folders for person in (iker, nadia)
         ]
-        assert [access.holder for access in removal.accesses] == [iker] * 3
+        assert [each["removed"] for each in alert] == [True, False, False, False, False, False]
+        assert [(access.folder, access.holder) for access in removal.accesses] == [
+            (FolderKind.COORDINATORS_FOLDER, iker)
+        ]
         assert members_after == {_NADIA}
         assert not scene.script.drive_members
 
 
-def test_a_storage_silent_on_a_folders_setting_keeps_the_removals_in_the_alert(
-    tmp_path: Path,
-) -> None:
+def test_a_storage_silent_on_a_folders_setting_holds_back_no_removal(tmp_path: Path) -> None:
     with access_scene(tmp_path) as scene:
-        scene.script.accesses["coordinators"].append(LINK)
-        scene.script.editors_can_share.add("coordinators")
+        for folder in ("coordinators", "third"):
+            scene.script.accesses[folder].append(LINK)
+            scene.script.editors_can_share.add(folder)
         scene.script.silent_on.add("coordinators")
 
         scene.synchronise()
 
-        assert LINK not in scene.remaining("coordinators")
-        assert [(each["audience"], each["removed"]) for each in _accesses(scene)] == [
-            ("Anyone", True)
+        assert LINK not in scene.remaining("coordinators") + scene.remaining("third")
+        assert [(each["folder"], each["removed"]) for each in _accesses(scene)] == [
+            ("CoordinatorsFolder", True),
+            ("ThirdFolder", True),
         ]
+        # The check asked for no other setting after the silence.
+        assert scene.script.editors_can_share == {"coordinators", "third"}
+
+
+def test_a_setting_that_the_storage_keeps_on_leaves_the_others_to_turn_off(tmp_path: Path) -> None:
+    with access_scene(tmp_path) as scene:
+        scene.script.editors_can_share |= {"coordinators", "third"}
+        scene.script.kept.add("coordinators")
+
+        scene.synchronise()
+
+        assert _removal(scene).sharing_turned_off == (FolderKind.THIRD_FOLDER,)
 
 
 def test_a_check_that_removes_an_access_records_what_it_removed_and_turned_off(
