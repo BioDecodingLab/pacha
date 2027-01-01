@@ -16,6 +16,7 @@ from pacha.desktop_shell.domain import BackgroundTask
 from pacha.models.ports import ModelFilesPort, Outbox, RunnableModel
 from pacha.models.records import RECORD_VERSION
 from pacha.models.service import Models
+from pacha.models.timing_store import TimingStore
 from pacha.models.timings import (
     NO_PHOTOS,
     TIMING_SAMPLE_SIZE,
@@ -134,14 +135,18 @@ class _DamagedFiles:
         return self._files.runnable(model)
 
 
-def _service(
+def _model_timings(
     world: ModelsWorld,
     apart: InlineApart,
     *,
     outbox: Outbox | None = None,
     files: ModelFilesPort | None = None,
-) -> Models:
-    """Give the world's service with timings that run on the given thread apart."""
+    going: bool = False,
+) -> ModelTimings:
+    """Give the world's timings, which run on the given thread apart.
+
+    ``going`` says whether the list of background work shows each earlier timing as going.
+    """
     ports = TimingPorts(
         outbox=outbox or world.outbox,
         clock=world.clock,
@@ -150,11 +155,22 @@ def _service(
         model_files=files or world.timing_files,
         media_store=world.store,
         work=world.shell.work,
+        is_going=lambda _task: going,
         apart=apart,
     )
-    return Models(
-        world.own, dataclasses.replace(world.ports, timings=ModelTimings(world.own, ports))
-    )
+    return ModelTimings(world.own, ports)
+
+
+def _service(
+    world: ModelsWorld,
+    apart: InlineApart,
+    *,
+    outbox: Outbox | None = None,
+    files: ModelFilesPort | None = None,
+) -> Models:
+    """Give the world's service with timings that run on the given thread apart."""
+    timings = _model_timings(world, apart, outbox=outbox, files=files)
+    return Models(world.own, dataclasses.replace(world.ports, timings=timings))
 
 
 def _timing_tasks(world: ModelsWorld) -> list[BackgroundTask]:
@@ -218,6 +234,50 @@ def test_each_model_gets_a_record_of_its_minutes_and_the_task_finishes(tmp_path:
         assert (task.kind, task.state) == (TaskKind.INFERENCE, TaskState.FINISHED)
         assert task.hardware is HardwareUse.QUICK_REQUEST
         assert (task.progress.units_done, task.progress.units_total) == (2, 2)
+
+
+def test_a_retried_timing_measures_only_the_models_it_did_not_time(tmp_path: Path) -> None:
+    with ModelsWorld.open(tmp_path) as world:
+        world.import_card([2])
+        first, last = sorted(_two_detectors(world), key=str)
+        world.timing_files.absent.add(last)
+        world.worker.minutes_per_1000_media = 32.0
+        timings = _model_timings(world, InlineApart())
+        timings.time(EXPERT, [first, last])
+        (task,) = _timing_tasks(world)
+        world.timing_files.absent.discard(last)
+        world.worker.minutes_per_1000_media = 47.0
+
+        world.shell.service.retry_task(EXPERT, task.task)
+        timings.start_retried()
+
+        # An expert's timing keeps writing its records when it is retried (UC-26 E4).
+        assert _timings(world) == [(str(first), 32.0), (str(last), 47.0)]
+        store = TimingStore(world.own)
+        assert len(world.worker.measured) == 2
+        assert (store.speed_of(first), store.speed_of(last)) == (32.0, 47.0)
+        (task,) = _timing_tasks(world)
+        progress = task.progress
+        assert (task.state, progress.units_done, progress.units_total) == (TaskState.FINISHED, 2, 2)
+        # A later timing of a model replaces its speed.
+        timings.time(EXPERT, [first])
+        assert store.speed_of(first) == 47.0
+
+
+def test_a_timing_that_still_goes_holds_back_only_another_of_its_own_detector(
+    tmp_path: Path,
+) -> None:
+    with ModelsWorld.open(tmp_path) as world:
+        world.import_card([2])
+        detector, large = _two_detectors(world)
+        timings = _model_timings(world, _HeldApart(), going=True)
+
+        for asked in (detector, large, detector, large):
+            timings.time_for_plan(EXPERT, asked)
+
+        store = TimingStore(world.own)
+        assert [len(store.tasks_that_lack(model)) for model in (detector, large)] == [1, 1]
+        assert len(_timing_tasks(world)) == 2
 
 
 def test_timing_no_model_starts_no_task(tmp_path: Path) -> None:

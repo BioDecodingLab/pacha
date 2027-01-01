@@ -25,14 +25,9 @@ from pacha.desktop_shell.domain import BackgroundTask
 from pacha.desktop_shell.store import all_tasks
 from pacha.models.classification import CardClassifications, ClassificationPorts
 from pacha.models.datasets import DatasetSettings, ScopeContent
-from pacha.models.ports import (
-    ModelSourceError,
-    ModelSourcePort,
-    ModelsPorts,
-    RunnableModel,
-    ScopedSequences,
-)
+from pacha.models.ports import ModelSourceError, ModelSourcePort, ModelsPorts, RunnableModel
 from pacha.models.rules import BYTES_PER_MEGABYTE
+from pacha.models.run_ports import ScopedSequences
 from pacha.models.service import Models
 from pacha.models.subscriber import ModelsSubscriber
 from pacha.models.tables import open_own_file
@@ -482,6 +477,7 @@ def _line_ports(
         worker=fakes.worker,
         model_files=fakes.line_files,
         media_store=folder / "store",
+        left_out=lambda _sequences: frozenset(),
         journals=folder / "journals",
         fields=fakes.run_fields,
     )
@@ -497,6 +493,7 @@ def _timing_ports(line_ports: ClassificationPorts, files: FakeFiles) -> TimingPo
         model_files=files,
         media_store=line_ports.media_store,
         work=line_ports.work,
+        is_going=lambda _task: False,
         apart=InlineApart(),
     )
 

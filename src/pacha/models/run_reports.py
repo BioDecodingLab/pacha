@@ -4,7 +4,6 @@ The runs come from Models' file, and the names, the tasks and the proposals from
 modules that own them (D-1038, D-1057). The rules live in ``report_rules``.
 """
 
-from pacha.models.ports import JobKitReader, RunScopes, RunViews, ShellRun
 from pacha.models.report_rules import (
     GOING_STATES,
     RunFilter,
@@ -14,6 +13,7 @@ from pacha.models.report_rules import (
     run_name,
     sequences_not_used,
 )
+from pacha.models.run_ports import JobKitReader, RunScopes, RunViews, ShellRun
 from pacha.models.run_reads import RunReads
 from pacha.shared_kernel.dtos import (
     InferenceJobKitOffer,
@@ -233,7 +233,7 @@ class RunReports:
             duration=duration,
             progress=_progress_of(run, shell),
             # Only a finished run wrote proposals, so the others ask no view for them (D-570).
-            sequences_with_proposals=len(self._views.proposed_sequences(run.id)) if finished else 0,
+            sequences_with_proposals=self._views.proposed_sequence_count(run.id) if finished else 0,
             sequences_not_used=not_used,
             media_not_read=run.media_not_read,
             state=run.state,
@@ -283,12 +283,12 @@ def _models_of(run: StoredRun) -> tuple[RunModelUsed, ...]:
 
 
 def _progress_of(run: StoredRun, shell: ShellRun | None) -> RunProgress | None:
-    """Give the progress of a run still going, whenever the shell knows its task.
+    """Give the progress of a run still going on this computer.
 
     An interrupted run has no estimated end, and the report still shows how far it came (UC-40
-    main.2).
+    main.2). A run of another computer shows no progress, since no record carries it (D-1114).
     """
-    if run.state not in GOING_STATES or shell is None:
+    if run.state not in GOING_STATES or shell is None or shell.sequences_done is None:
         return None
     return RunProgress(
         sequences_done=shell.sequences_done,

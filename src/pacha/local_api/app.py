@@ -35,6 +35,7 @@ from pacha.local_api.operations import (
     catalog_operations,
     refusal_model,
 )
+from pacha.models.errors import ModelSpeedUnknownError
 from pacha.models.ports import ModelSourceError
 from pacha.publication.errors import CloudStoreNotSynchronised
 from pacha.shared_kernel.enumerations import StoreWrites
@@ -138,6 +139,7 @@ type UnavailableReason = Literal[
     "SecureStoreUnavailable",
     "EpicollectUnavailable",
     "ModelSourceUnavailable",
+    "ModelSpeedUnknown",
 ]
 """The name of each reason why the core cannot run an act for now, as a 503 body gives it."""
 
@@ -161,6 +163,9 @@ class UnavailableRefusal(FrozenModel):
             - ``ModelSourceUnavailable``: the download of a public model failed after its tries,
               or the file arrived damaged, so nothing is registered (B1 of import_external_model;
               UC-28 E7).
+            - ``ModelSpeedUnknown``: this computer never timed the detector of a plan, whose
+              timing then waits or runs, so the person asks again once it ends (UC-33 main.2;
+              the arbiter's ruling of 23 December 2026 under D-1114).
     """
 
     exception: UnavailableReason
@@ -204,6 +209,7 @@ UNAVAILABLE_REASONS: Final[Mapping[type[Exception], UnavailableReason]] = Mappin
         SecureStoreError: "SecureStoreUnavailable",
         EpicollectAccessError: "EpicollectUnavailable",
         ModelSourceError: "ModelSourceUnavailable",
+        ModelSpeedUnknownError: "ModelSpeedUnknown",
     }
 )
 """The errors that answer 503, each with the name of its reason; none derives from another."""

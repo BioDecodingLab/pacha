@@ -89,6 +89,7 @@ from pacha.shared_kernel.dtos import (
     SequenceStateCount,
     StationPart,
     StationPositionChange,
+    TrackProposalView,
 )
 from pacha.shared_kernel.enumerations import (
     AnswerState,
@@ -229,6 +230,7 @@ from pacha.shared_kernel.values import (
     RoleHolder,
     Schedule,
     SequenceFacts,
+    SequenceMediumReading,
     SequenceReading,
     SequenceRow,
     TaskInfo,
@@ -237,6 +239,7 @@ from pacha.shared_kernel.values import (
     height_band_of_altitude,
     most_carried,
 )
+from pacha.shared_kernel.work import HardwareUse, Progress
 
 _STATUS_OF_STATE: Final = {
     FileState.LOST: MediaFileStatus.MISSING,
@@ -1782,11 +1785,23 @@ class BatchView(ReadOnlyView):
         raise NotImplementedError
 
     def codes_of(self, batches: set[BatchId]) -> list[str]:
-        """Reads data that another module offers through this read-only view.
+        """Give the codes of batches, deleted ones included.
+
+        A run keeps the name of what it covered after a coordinator deletes the batch.
 
         Steps that call it: list_inference_runs 3.8.
+
+        Args:
+            batches: The batches.
+
+        Returns:
+            One code for each batch that the file holds, in the order of the codes.
         """
-        raise NotImplementedError
+        rows = self._owner_file.rows(
+            "SELECT code FROM batch WHERE id IN (SELECT value FROM json_each(?)) ORDER BY code",
+            (identifier_list(batches),),
+        )
+        return [str(code) for (code,) in rows]
 
     def open_batch_holds(
         self, sequences: collections.abc.Collection[SequenceId]
@@ -2059,11 +2074,44 @@ class CardView(ReadOnlyView):
     """
 
     def name_of(self, card: CardId) -> str:
-        """Reads data that another module offers through this read-only view.
+        """Give the label of a card.
 
         Steps that call it: list_inference_runs 3.5.
+
+        Args:
+            card: A card that Media holds.
+
+        Returns:
+            Its label.
+
+        Raises:
+            UnknownIdentifierError: When Media holds no such card.
         """
-        raise NotImplementedError
+        names = self.names_of({card})
+        if not names:
+            message = f"Media holds no card {card}"
+            raise UnknownIdentifierError(message)
+        return names[0]
+
+    def names_of(self, cards: collections.abc.Set[CardId]) -> list[str]:
+        """Give the labels of cards with one read, whatever their number.
+
+        The class diagrams give ``name_of`` alone, which would take one statement for each card,
+        so the task that reports the inference runs added this read (D-1114).
+
+        Steps that call it: list_inference_runs 3.5.
+
+        Args:
+            cards: The cards.
+
+        Returns:
+            One label for each card that Media holds, in the order of the labels.
+        """
+        rows = self._owner_file.rows(
+            "SELECT label FROM card WHERE id IN (SELECT value FROM json_each(?)) ORDER BY label",
+            (identifier_list(cards),),
+        )
+        return [str(label) for (label,) in rows]
 
     def is_imported(self, card: CardId) -> bool:
         """Tell whether Media has imported a card, so that a visit may name it.
@@ -2343,11 +2391,22 @@ class DeploymentView(ReadOnlyView):
     """
 
     def names_of(self, deployments: set[DeploymentId]) -> list[str]:
-        """Reads data that another module offers through this read-only view.
+        """Give the codes of deployments, which name them on screen.
 
         Steps that call it: list_inference_runs 3.6.
+
+        Args:
+            deployments: The deployments.
+
+        Returns:
+            One code for each deployment that the register holds, in the order of the codes.
         """
-        raise NotImplementedError
+        rows = self._owner_file.rows(
+            "SELECT code FROM deployment WHERE id IN (SELECT value FROM json_each(?))"
+            " ORDER BY code",
+            (identifier_list(deployments),),
+        )
+        return [str(code) for (code,) in rows]
 
     def get_deployment(self, visit: VisitId) -> Deployment:
         """Give the deployment of a visit, with its period, its UTC offset and its state.
@@ -3746,6 +3805,38 @@ class MediaView(ReadOnlyView):
         Steps that call it: open_field_disagreements 2 and get_partition_proposal 3.
         """
         raise NotImplementedError
+
+    def media_of_sequences(
+        self, sequences: collections.abc.Sequence[SequenceId]
+    ) -> list[SequenceMediumReading]:
+        """List the media of sequences with one read, whatever their number.
+
+        The class diagrams give no read of several sequences with each medium's size and state, so
+        the task that plans the inference runs added it (D-1114).
+
+        Steps that call it: get_inference_plan 3 and get_room_for_run 3.
+
+        Args:
+            sequences: The sequences.
+
+        Returns:
+            Their media, in no set order, the erased ones and those in «Papelera» included.
+        """
+        rows = self._owner_file.rows(
+            "SELECT c.id, c.sequence, m.size_bytes, m.file_state FROM card_medium AS c"
+            " JOIN media AS m ON m.id = c.id"
+            " WHERE c.sequence IN (SELECT value FROM json_each(?))",
+            (identifier_list(sequences),),
+        )
+        return [
+            SequenceMediumReading(
+                medium=MediaId(UUID(str(medium))),
+                sequence=SequenceId(UUID(str(sequence))),
+                size_bytes=int(str(size)),
+                state=FileState(str(state)),
+            )
+            for medium, sequence, size, state in rows
+        ]
 
     def media_order(self, sequence: SequenceId) -> tuple[MediaId, ...]:
         """Give the media of a sequence in the camera's order: by time, then by file name.
@@ -5393,6 +5484,37 @@ class OrganisationView(ReadOnlyView):
         ((identifier,),) = rows
         return OrganisationId(UUID(str(identifier)))
 
+    def inference_time_limit(self) -> dt.timedelta:
+        """Give the longest time that a plan of inference runs may take before it warns.
+
+        Steps that call it: get_inference_plan 4.
+
+        Returns:
+            The organisation's setting.
+
+        Raises:
+            UnknownIdentifierError: When this computer has founded or joined no organisation.
+        """
+        return self._duration('SELECT "inference_time_limit" FROM "organisation"')
+
+    def inference_frame_stride(self) -> int | None:
+        """Give the coordinator's frame stride for clips.
+
+        Steps that call it: get_inference_plan 4.
+
+        Returns:
+            The stride, or None while the coordinator set none.
+
+        Raises:
+            UnknownIdentifierError: When this computer has founded or joined no organisation.
+        """
+        rows = self._owner_file.rows('SELECT "inference_frame_stride" FROM "organisation"')
+        if not rows:
+            message = "this computer has founded or joined no organisation yet"
+            raise UnknownIdentifierError(message)
+        ((stride,),) = rows
+        return None if stride is None else int(str(stride))
+
     def recycle_bin_days(self) -> int:
         """Give the days that a file waits in «Papelera», still restorable, before PACHA erases it.
 
@@ -6427,11 +6549,58 @@ class ProposalView(ReadOnlyView):
     """
 
     def count_sequences(self, run: InferenceRunId) -> int:
-        """Reads data that another module offers through this read-only view.
+        """Count the sequences that hold a proposal of a run (A17).
 
         Steps that call it: list_inference_runs 3.2.
+
+        Args:
+            run: The run.
+
+        Returns:
+            The number of sequences.
         """
-        raise NotImplementedError
+        rows = self._owner_file.rows(
+            "SELECT count(DISTINCT o.sequence) FROM proposal AS p"
+            " JOIN observation AS o ON o.id = p.id WHERE p.inference_run = ?",
+            (to_column(run),),
+        )
+        ((count,),) = rows
+        return int(str(count))
+
+    def track_proposals(self, run: InferenceRunId, sequence: SequenceId) -> list[TrackProposalView]:
+        """List what a run proposed on each track of a sequence (A15, A17).
+
+        A proposal on a field of the whole sequence has no track, so it stays out.
+
+        Steps that call it: list_recomputed_proposals 3.
+
+        Args:
+            run: The run.
+            sequence: The sequence.
+
+        Returns:
+            The proposals in the order of the tracks, the likeliest value of each field first.
+        """
+        rows = self._owner_file.rows(
+            "SELECT s.track, s.field, v.field_value, p.classification_probability, p.proposed_by"
+            " FROM proposal AS p JOIN observation AS o ON o.id = p.id"
+            " JOIN field_of_a_sequence AS s ON s.id = o.field_of_a_sequence"
+            " JOIN observation_values AS v ON v.observation = o.id"
+            " JOIN track AS t ON t.id = s.track"
+            " WHERE p.inference_run = ? AND o.sequence = ?"
+            " ORDER BY t.number, s.field, p.classification_probability DESC, v.field_value",
+            (to_column(run), to_column(sequence)),
+        )
+        return [
+            TrackProposalView(
+                track=TrackId(UUID(str(track))),
+                field=ObservationFieldId(UUID(str(field))),
+                value=str(value),
+                probability=float(str(probability)),
+                models=frozenset({ModelId(UUID(str(model)))}),
+            )
+            for track, field, value, probability, model in rows
+        ]
 
 
 class RecordFileView(ReadOnlyView):
@@ -7075,12 +7244,36 @@ class StorageAccountView(ReadOnlyView):
     never writes it (D-1038, D-1057).
     """
 
-    def folders_opened(self, member: PersonId) -> set[FolderKind]:
-        """Reads data that another module offers through this read-only view.
+    def __init__(
+        self,
+        owner_file: OwnerFile,
+        people: "PeopleView",
+        folders_of: Callable[[collections.abc.Set[Role]], collections.abc.Set[FolderKind]],
+    ) -> None:
+        """Keep the people and the rule that gives each role its folders.
 
-        Steps that call it: get_job_kit_refusal 2.
+        Args:
+            owner_file: The file of Synchronisation and membership.
+            people: The view of the roles in force.
+            folders_of: The folders that a set of roles holds (D-354, D-955). Synchronisation and
+                membership owns the table, so the composition hands it to the view.
         """
-        raise NotImplementedError
+        super().__init__(owner_file)
+        self._people = people
+        self._folders_of = folders_of
+
+    def folders_opened(self, member: PersonId) -> set[FolderKind]:
+        """Name the folders that a person's storage account opens (D-955).
+
+        Steps that call it: get_job_kit_refusal 2 and get_inference_plan.
+
+        Args:
+            member: The person.
+
+        Returns:
+            The folders of the person's roles in force; none for a person without a role.
+        """
+        return set(self._folders_of(self._people.roles_in_force(member)))
 
 
 class SurveyView(ReadOnlyView):
@@ -7099,11 +7292,27 @@ class SurveyView(ReadOnlyView):
         raise NotImplementedError
 
     def name_of(self, survey: SurveyId | None) -> str:
-        """Reads data that another module offers through this read-only view.
+        """Give the name of a survey.
 
         Steps that call it: list_inference_runs 3.7.
+
+        Args:
+            survey: A survey that the Field register holds.
+
+        Returns:
+            Its name.
+
+        Raises:
+            UnknownIdentifierError: When the register holds no such survey, or none is named.
         """
-        raise NotImplementedError
+        rows = self._owner_file.rows(
+            'SELECT "name" FROM "survey" WHERE "id" = ?', (to_column(survey),)
+        )
+        if not rows:
+            message = f"the Field register holds no survey {survey}"
+            raise UnknownIdentifierError(message)
+        ((name,),) = rows
+        return str(name)
 
     def get_deployments(self, survey: SurveyId) -> set[DeploymentId]:
         """List the deployments that a survey groups, deleted ones left out.
@@ -7397,6 +7606,87 @@ class TaskView(ReadOnlyView):
             'SELECT "kind", "state" FROM "background_task" WHERE "id" = ?', (to_column(task),)
         )
         return (TaskKind(str(rows[0][0])), TaskState(str(rows[0][1]))) if rows else None
+
+    def waits_or_runs(self, task: TaskId) -> bool:
+        """Tell whether a task of the list waits or runs, as the list shows it.
+
+        A restart's recovery and a person's command write the new state in ``task_change`` and
+        leave the row of ``background_task``, so the change comes first, as in ``last_long_run``
+        (UC-50 V1, V3). A task that is Stopping still runs until its module stops it.
+
+        Steps that call it: get_inference_plan 3.
+
+        Args:
+            task: The task.
+
+        Returns:
+            True for a task that is Queued, Running or Stopping; False for any other task and for
+            one that the list lacks.
+        """
+        rows = self._owner_file.rows(
+            "SELECT 1 FROM background_task AS t"
+            " LEFT JOIN task_change AS c ON c.task = t.id"
+            " WHERE t.id = ? AND coalesce(c.state, t.state) IN (?, ?, ?)",
+            (
+                to_column(task),
+                TaskState.QUEUED.value,
+                TaskState.RUNNING.value,
+                TaskState.STOPPING.value,
+            ),
+        )
+        return bool(rows)
+
+    def last_long_run(self) -> TaskId | None:
+        """Give the task that a new long run would wait behind (D-255, D-1079).
+
+        Waiting long runs keep their order of arrival, so the latest one is last. Without a
+        waiting one, the run that holds the hardware is last (S7 of D-1061).
+
+        Steps that call it: get_inference_plan 3.
+
+        Returns:
+            The task, or None when a new long run would start at once.
+        """
+        rows = self._owner_file.rows(
+            "SELECT t.id FROM background_task AS t"
+            " LEFT JOIN task_change AS c ON c.task = t.id"
+            " WHERE t.hardware = ?1 AND coalesce(c.state, t.state) IN (?2, ?3, ?4)"
+            " ORDER BY coalesce(c.state, t.state) = ?2 DESC, t.started_at DESC, t.id DESC LIMIT 1",
+            (
+                HardwareUse.LONG_RUN.value,
+                TaskState.QUEUED.value,
+                TaskState.RUNNING.value,
+                TaskState.STOPPING.value,
+            ),
+        )
+        return TaskId(UUID(str(rows[0][0]))) if rows else None
+
+    def report_of(self, task: TaskId) -> tuple[Progress, dt.datetime] | None:
+        """Give how far a task got and when its module last reported it.
+
+        Steps that call it: get_inference_run 2 and list_inference_runs 3.
+
+        Args:
+            task: The task.
+
+        Returns:
+            The progress and the time of the report, or None when the list holds no report of
+            the task.
+        """
+        rows = self._owner_file.rows(
+            "SELECT units_done, units_total, elapsed, reported_at FROM progress_record"
+            " WHERE id = ?",
+            (to_column(task),),
+        )
+        if not rows:
+            return None
+        done, total, elapsed, reported = rows[0]
+        progress = Progress(
+            int(str(done)),
+            None if total is None else int(str(total)),
+            cast("dt.timedelta", from_column(dt.timedelta, elapsed)),
+        )
+        return progress, cast("dt.datetime", from_column(dt.datetime, reported))
 
     def unfinished_downloads(self) -> list[ListedDownload]:
         """Give each download of this computer's list that has not finished and names its work.

@@ -77,7 +77,7 @@ from pacha.models.job_settings import (
     CurrentModelBody,
     ThresholdBody,
 )
-from pacha.models.ports import ModelsPorts, ScopedSequences
+from pacha.models.ports import ModelsPorts
 from pacha.models.previews import category_figures, preview_of, propose_fixes
 from pacha.models.records import (
     RECORD_VERSION,
@@ -103,6 +103,7 @@ from pacha.models.rules import (
 from pacha.models.run_models import planned_models
 from pacha.models.run_options import RunOptions
 from pacha.models.run_plans import RunPlans
+from pacha.models.run_ports import ScopedSequences
 from pacha.models.run_reads import RunReads
 from pacha.models.run_reports import RunReports
 from pacha.models.runs import (
@@ -5510,7 +5511,8 @@ class Models:
         Raises:
             ModelWeightsDeleted: A model of the plan has its weights retired (UC-33 E12, UC-27).
             ValueError: The plan holds no sequence to classify that PACHA can read, which breaks
-                P5 (UC-33 E7, UC-33 E9).
+                P5 (UC-33 E7, UC-33 E9). The screen starts only a plan that it showed, so the
+                error is an InvalidInputError, which the local API answers as refused input (422).
         """
         models = planned_models(self._store, self._ports.fields, request.named_model)
         # Another computer may delete the weights after the plan was shown (UC-33 E12), so the
@@ -5519,8 +5521,9 @@ class Models:
             raise ModelWeightsDeleted
         planned = self._planned_runs(request, models, readable=self._ports.runs.readable)
         if not planned:
+            argument = "request"
             message = "the plan holds no sequence to classify that PACHA can read (UC-33 E7, E9)"
-            raise ValueError(message)
+            raise InvalidInputError(argument, message)
         for part, given in planned:
             self._ports.runs.start(
                 RunOrder(

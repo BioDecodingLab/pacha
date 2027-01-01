@@ -274,6 +274,7 @@ class ModelsWorld:
                 worker=used,
                 model_files=files,
                 media_store=folder / "store",
+                left_out=lambda _sequences: frozenset(),
                 journals=folder / "journals",
                 fields=FakeRunFields(animals={ANIMAL}),
             )
@@ -318,6 +319,7 @@ class ModelsWorld:
                 worker=fake,
                 model_files=self.files,
                 media_store=self.store,
+                left_out=lambda _sequences: frozenset(),
                 journals=self.folder / "journals",
                 fields=FakeRunFields(animals={ANIMAL}),
             )

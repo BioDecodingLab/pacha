@@ -4,7 +4,7 @@
  */
 
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { userEvent, within } from 'storybook/test';
+import { expect, userEvent, waitFor, within } from 'storybook/test';
 import { type ReactNode, useState } from 'react';
 
 import { AvatarTone } from '../../components/Avatar.tsx';
@@ -361,7 +361,11 @@ export const NothingEnters: Story = {
 };
 
 const accept: Story['play'] = async ({ canvas, userEvent }) => {
-  await userEvent.click(await canvas.findByRole('button', { name: 'Aceptar la partición' }));
+  const button = await canvas.findByRole('button', { name: 'Aceptar la partición' });
+  // The button shows before the proposal and stays disabled until the proposal arrives, so an
+  // earlier press would do nothing and the story would never reach its state (D-1119).
+  await waitFor(() => expect(button).toBeEnabled());
+  await userEvent.click(button);
 };
 
 export const Lapsed: Story = {

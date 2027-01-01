@@ -9,7 +9,7 @@ import json
 import sqlite3
 import uuid
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Collection, Iterable, Sequence
 from pathlib import Path
 from typing import Final
 
@@ -155,15 +155,23 @@ def take_sequences(own: OwnFile, sequences: Iterable[SequenceId]) -> None:
 class LineMedia:
     """Finds the media of sequences whose copy lies in this computer's store."""
 
-    def __init__(self, own: OwnFile, store: Path) -> None:
-        """Keep where the media are listed and where their copies lie.
+    def __init__(
+        self,
+        own: OwnFile,
+        store: Path,
+        left_out: Callable[[Sequence[SequenceId]], Collection[MediaId]],
+    ) -> None:
+        """Keep where the media are listed, where their copies lie and which no run reads.
 
         Args:
             own: The module's own file.
             store: The folder of Media's local store (TC-11).
+            left_out: The media of some sequences that no run reads, such as those in «Papelera»,
+                whose copies the store still holds (D-956).
         """
         self._own = own
         self._store = store
+        self._left_out = left_out
 
     def by_card(self, sequences: Iterable[SequenceId]) -> dict[CardId, list[LineMedium]]:
         """Give the media of some sequences under the card that each came from.
@@ -195,6 +203,8 @@ class LineMedia:
         # sheet of a run lists them in one fixed order and the worker scores them the same way each
         # time (UR5 of docs/design/models-and-datasets.md).
         found: list[tuple[LineMedium, CardId]] = []
+        sequences = tuple(sequences)
+        aside = set(self._left_out(sequences))
         for sequence in sequences:
             rows = self._own.connection.execute(
                 "SELECT id, card, store_path FROM imported_medium WHERE sequence = ?"
@@ -205,7 +215,7 @@ class LineMedia:
                 path = joined(self._store, str(store_path))
                 # A cancelled import removes the copies of the files it took back, so only the
                 # media whose copy stays in the store are sent (UC-14 V15).
-                if path.is_file():
+                if path.is_file() and MediaId(uuid.UUID(str(medium))) not in aside:
                     found.append(
                         (
                             LineMedium(MediaId(uuid.UUID(str(medium))), sequence, path),

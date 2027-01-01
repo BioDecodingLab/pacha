@@ -1,9 +1,8 @@
-"""Compose the service of Media, and Media's view, from the parts that the start-up gives.
+"""Compose the service of Media from the parts that the start-up gives.
 
 Media's composition keeps a file of its own, as every module's does (C13 of D-1066; the arbiter's
 ruling of 17 December 2026 under D-1114). A task that wires Media changes this file alone, so
-``core.py`` stays under Pylint's limit of 1,000 lines. The other modules' builders make Media's
-view with ``media_view`` from this file, since none may import ``core.py``, which imports them all.
+``core.py`` stays under Pylint's limit of 1,000 lines.
 """
 
 from functools import partial
@@ -41,7 +40,6 @@ from pacha.shared_kernel.views import (
     DeploymentView,
     FieldOfASequenceView,
     InferenceRunView,
-    MediaView,
     MessageView,
     OrganisationView,
     OwnerFile,
@@ -49,25 +47,6 @@ from pacha.shared_kernel.views import (
     SurveyView,
 )
 from pacha.synchronisation.held_files import HELD_FILE, HeldCopyReader
-
-
-def media_view(folder: Path) -> MediaView:
-    """Make Media's read-only view over the files of Media, Annotation and the Field register.
-
-    Args:
-        folder: PACHA's data folder, which holds one file per module.
-
-    Returns:
-        The view, which looks for each medium's file in the folder of Media's store.
-    """
-    # Media's view reads the sequences of a batch through Annotation's view and a camera's
-    # deployments through the Field register's, since only their files keep them; every view
-    # opens its file read-only (D-1057). Media's view looks for each medium's file in the
-    # folder that Media's store uses, so the view and the store agree on what lies here.
-    batches = BatchView(OwnerFile.of(folder, Module.ANNOTATION))
-    deployments = DeploymentView(OwnerFile.of(folder, Module.FIELD_REGISTER))
-    media = OwnerFile.of(folder, Module.MEDIA)
-    return MediaView(media, batches, deployments, local_store=folder / MEDIA_STORE_FOLDER)
 
 
 def record_files(folder: Path) -> tuple[RecordView, HeldCopyReader]:
