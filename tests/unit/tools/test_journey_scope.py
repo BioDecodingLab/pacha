@@ -268,6 +268,39 @@ def test_a_story_spec_that_names_no_story_reads_every_story(tmp_path: Path) -> N
 
 
 @pytest.mark.parametrize(
+    ("changed", "opened"),
+    [
+        pytest.param("src/renderer/screens/cameras/Cameras.tsx", True, id="the-start-itself"),
+        pytest.param("src/renderer/screens/cameras/Faults.tsx", True, id="a-longer-title"),
+        pytest.param("src/renderer/screens/surveys/Surveys.tsx", False, id="another-title"),
+        pytest.param("src/renderer/screens/old/Old.tsx", False, id="the-start-in-the-middle"),
+    ],
+)
+def test_a_story_spec_that_gives_a_start_of_titles_reads_the_stories_under_it(
+    tmp_path: Path, changed: str, *, opened: bool
+) -> None:
+    spec = (
+        "import { testStoriesInEnglish } from './english.ts';\n"
+        "testStoriesInEnglish({ titlePrefix: 'Screens/Cameras' });\n"
+    )
+    window = _window(
+        tmp_path,
+        {
+            "e2e/english.ts": "import './storybook.ts';\n",
+            "e2e/english.spec.ts": spec,
+            "src/renderer/screens/old/Old.tsx": "export {};\n",
+            "src/renderer/screens/old/Old.stories.tsx": (
+                "import './Old.tsx';\nexport default { title: 'Old/Screens/Cameras' };\n"
+            ),
+        },
+    )
+
+    running = _running(window, changed)
+
+    assert ("e2e/english.spec.ts" in running) is opened
+
+
+@pytest.mark.parametrize(
     "meta",
     [
         pytest.param("{}", id="no-title"),

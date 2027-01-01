@@ -20,7 +20,7 @@ from pathlib import Path, PurePosixPath
 from typing import Final
 
 from pacha.media.local_copy import LocalCopy
-from pacha.media.tables import BackupPlaceRow, CardMediumRow, CardRow
+from pacha.media.tables import BackupPlaceRow, CardMediumRow, CardRow, CoveredMediumRow
 from pacha.shared_kernel.dtos import BackupHeld, NewBackupPlace, PersonChanges, PersonData
 from pacha.shared_kernel.enumerations import BackupPlaceKind, PersonStatus, Role
 from pacha.shared_kernel.files import to_column
@@ -32,6 +32,7 @@ from tests.support.founding import FoundingWorld
 from tests.support.media import FakeComputers
 from tests.support.media_world import KEY, MediaWorld, burst, deployment_view, local
 from tests.support.people import add_person, no_changes
+from tests.support.store_check import record_card_uploads
 
 FLOWS: Final = frozenset({"V9", "V10"})
 """The flows of UC-36 that this module's steps run."""
@@ -215,8 +216,7 @@ class PeopleMedia:  # pylint: disable=too-many-instance-attributes  # Each world
         """
         self.celia = add_person(self.sync, self.beatriz, _CELIA)
         BackupScene(self.media).import_card()
-        for row in self.media.card_media():
-            self.media.holdings.held.add(MediaId(uuid.UUID(row.id)))
+        record_card_uploads(self.media)
         self.computers.people[KEY] = self.media.coordinator
         self.computers.statuses[self.media.coordinator] = PersonStatus.ACTIVE
 
@@ -256,12 +256,20 @@ class PeopleMedia:  # pylint: disable=too-many-instance-attributes  # Each world
         self.waited = self.snapshot()
 
     def _send_the_first_card(self) -> None:
-        """Let the cloud store hold the photos of the first card, as Celia's laptop sends them.
+        """Cover the first card's photos, as the arrival of the CardUpload of her laptop does.
 
-        Sending is the exchange of Synchronisation (UC-10), and Media only asks the cloud store
-        whether it holds a file (RQ8 in docs/design/media.md), so the fake store takes the files.
+        Her laptop sends the photos in the exchange of Synchronisation and then writes the record
+        (UC-10 V3.2). The season is cloned by hand and holds no recording that a CardUpload could
+        cover, so the step writes the rows that Media's handler keeps (SC14 in
+        docs/design/media.md).
         """
-        self.media.holdings.held.update(self._photos_of(_SENT_FIRST))
+        photos = self._photos_of(_SENT_FIRST)
+        upload = str(uuid.uuid4())
+        with self.media.own.transaction():
+            card = CardRow.get(CardRow.label == _SENT_FIRST).id
+            rows = [{"id": str(photo), "card": card, "upload": upload} for photo in photos]
+            # pylint: disable-next=no-value-for-parameter  # Peewee's database_required fills it.
+            CoveredMediumRow.insert_many(rows).execute()
 
     def _go_on(self) -> None:
         """Set Celia inactive through update_person, as Beatriz does once she goes on (V10.2)."""
@@ -309,11 +317,10 @@ class PeopleMedia:  # pylint: disable=too-many-instance-attributes  # Each world
         them once she is inactive (D-769).
         """
         listed = self._unsent()
-        cloud = self.media.holdings
-        unsent = [medium for card, _ in listed for medium in self._photos_of(card)]
+        unsent = {medium for card, _ in listed for medium in self._photos_of(card)}
         return (
             bool(listed)
-            and not any(cloud.holds(medium) for medium in unsent)
+            and not self.media.ports.in_store.recorded(unsent)
             and self._celias_status() is PersonStatus.ACTIVE
         )
 
@@ -325,8 +332,8 @@ class PeopleMedia:  # pylint: disable=too-many-instance-attributes  # Each world
         return kept and self._celias_status() is PersonStatus.ACTIVE
 
     def _cloud_holds_the_first(self) -> bool:
-        photos = self._photos_of(_SENT_FIRST)
-        held = len(photos) == _UNSENT and all(self.media.holdings.holds(m) for m in photos)
+        photos = set(self._photos_of(_SENT_FIRST))
+        held = len(photos) == _UNSENT and self.media.ports.in_store.recorded(photos) == photos
         return held and self._unsent() == []
 
     def _celia_is_inactive(self) -> bool:
@@ -343,12 +350,12 @@ class PeopleMedia:  # pylint: disable=too-many-instance-attributes  # Each world
         assert self.office is not None, "a When imports the card first"
         rows = self.office.card_media()
         media = [MediaId(uuid.UUID(row.id)) for row in rows]
-        store, cloud = self.office.store, self.office.holdings
+        store = self.office.store
         return (
             [card.label for card in self.office.cards()] == [_SENT_LATER]
             and len(media) == _ORIGINAL_PHOTOS
             and all(store.holds(medium) for medium in media)
-            and not any(cloud.holds(medium) for medium in media)
+            and not self.office.ports.in_store.recorded(set(media))
         )
 
     def _unsent(self) -> list[tuple[str, int]]:

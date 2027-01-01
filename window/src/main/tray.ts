@@ -8,6 +8,8 @@
 
 import type { MenuItemConstructorOptions } from 'electron';
 
+import { SHOWN_TEXTS } from './texts.ts';
+
 /** What the tray's menu can do. */
 export interface TrayActions {
   /** Opens PACHA's window, or brings the open one to the front. */
@@ -19,10 +21,10 @@ export interface TrayActions {
 /** The tray icon's tooltip, the program's name. */
 export const TRAY_TOOLTIP = 'PACHA';
 
-/** The labels of the tray's menu, in the Spanish of the screens. */
+/** The labels of the tray's menu, which `texts.ts` words. */
 export const TrayLabel = {
-  Open: 'Abrir PACHA',
-  Quit: 'Salir de PACHA',
+  Open: SHOWN_TEXTS.openPacha,
+  Quit: SHOWN_TEXTS.quitPacha,
 } as const;
 
 /**

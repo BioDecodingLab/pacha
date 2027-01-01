@@ -162,6 +162,7 @@ from pacha.shared_kernel.dtos import (
     SilentAssignment,
     SpeciesThreat,
     TargetFieldOffer,
+    TaxonomicGroupListItem,
     TextChange,
     ThreatCategoryProposalView,
     ThreatProposal,
@@ -10668,6 +10669,16 @@ class TaxonomicGroup:
             "rank": self.rank.value,
             "organisation": str(self.organisation),
         }
+
+    def summarise(self) -> TaxonomicGroupListItem:
+        """Give the group's line in the list from which a specialty is chosen (D-768).
+
+        Steps that call it: list_taxonomic_groups 4.
+
+        Returns:
+            The line.
+        """
+        return TaxonomicGroupListItem(group=self.id, name=self.name, rank=self.rank)
 
 
 class GroupConsensusSetting:

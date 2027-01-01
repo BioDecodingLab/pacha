@@ -16,19 +16,8 @@ import { EmptyState } from '../components/EmptyState.tsx';
 import { Glyph } from '../components/icons.tsx';
 import type { Opening } from './opening-checks.ts';
 import { OPENING_TEXTS } from './opening-texts.ts';
+import { HOLD_TEXTS } from './shell-texts.ts';
 import './sign-in-hold.css';
-
-/** The texts of the sign-in's two states, in the words that the background work's pill uses. */
-export const HOLD = {
-  loading: {
-    title: 'Buscando quién usa PACHA',
-    text: 'PACHA lee quién usa esta computadora.',
-  },
-  unavailable: {
-    title: 'PACHA todavía no responde',
-    text: 'Esta pantalla aparece en cuanto el núcleo de PACHA arranque. PACHA lo intenta otra vez sola.',
-  },
-} as const;
 
 /**
  * Chooses what takes the screen's place.
@@ -40,9 +29,9 @@ export const HOLD = {
 export function holdFor(state: SignInState): ReactNode {
   switch (state.kind) {
     case SignInKind.Loading:
-      return <SignInHold icon="spinner" {...HOLD.loading} />;
+      return <SignInHold icon="spinner" {...HOLD_TEXTS.loading} />;
     case SignInKind.Unavailable:
-      return <SignInHold icon="wifi-slash" {...HOLD.unavailable} />;
+      return <SignInHold icon="wifi-slash" {...HOLD_TEXTS.unavailable} />;
     case SignInKind.NoPerson:
     case SignInKind.Known:
       return undefined;
@@ -61,7 +50,7 @@ export function holdForOpening(person: SignedInPerson | undefined, opening: Open
     return undefined;
   }
   return opening.kind === 'no-answer' ? (
-    <SignInHold icon="wifi-slash" {...HOLD.unavailable} />
+    <SignInHold icon="wifi-slash" {...HOLD_TEXTS.unavailable} />
   ) : (
     <SignInHold icon="spinner" {...OPENING_TEXTS.checking} />
   );

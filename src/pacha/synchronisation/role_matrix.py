@@ -547,6 +547,7 @@ ROLE_MATRIX: Final = RoleMatrix(
             "list_survey_restore_conflicts": (_COORDINATOR,),
             "list_surveys": (_ANNOTATOR_OR_EXPERT_OR_SPECIALIST_OR_COORDINATOR_OR_ML_PRACTITIONER,),
             "list_target_fields": (_ML_PRACTITIONER,),
+            "list_taxonomic_groups": (_EXPERT_OR_SPECIALIST_OR_COORDINATOR,),
             "list_threat_category_proposals": (_COORDINATOR,),
             "list_timestamp_issue_deployments": (_EXPERT,),
             "list_tracks": (_ANNOTATOR,),

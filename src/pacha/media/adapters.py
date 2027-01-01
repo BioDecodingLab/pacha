@@ -24,7 +24,7 @@ from pacha.media.backup_destination import RemoteControl
 from pacha.media.card_files import CameraTags, CardFile, MediaDigests, fingerprint_of
 from pacha.media.change_views import OwnersChangeViews
 from pacha.media.cloud_store import RcloneCloudStore
-from pacha.media.copies import CopyAhead
+from pacha.media.copies import CopyAhead, HiddenCopy
 from pacha.media.covered_media import CoveredMedia
 from pacha.media.domain import ArchiveFolder, ArchiveTree
 from pacha.media.ports import (
@@ -34,14 +34,15 @@ from pacha.media.ports import (
     CardWork,
     ChangeViews,
     CloudStore,
+    MediaInStore,
     MediaStore,
     SourceFolder,
 )
 from pacha.media.readers import reader_for
+from pacha.media.records import recorded_path
 from pacha.media.shared_copies import shared_copy_fingerprint
 from pacha.media.store_paths import MediumPaths, PathsAmong, store_path
-from pacha.media.store_ports import MediaInStore, StoreListing
-from pacha.media.tables import CardMediumRow
+from pacha.media.store_ports import StoreListing
 from pacha.shared_kernel.dtos import (
     ArchiveSource,
     CardVisit,
@@ -296,35 +297,6 @@ class CardFolder:
         raise NotImplementedError(message)
 
 
-@dataclass(frozen=True, slots=True)
-class HiddenCopy:
-    """A checked copy in the local store that reached the disk and waits for its final name.
-
-    Attributes:
-        partial: The copy's hidden path, beside the final one.
-        target: The copy's final path, which the import records as the medium's path.
-    """
-
-    partial: Path
-    target: Path
-
-    def keep(self) -> None:
-        """Give the copy its final name.
-
-        Raises:
-            OSError: When the store cannot rename the copy, which then leaves the store.
-        """
-        try:
-            self.partial.replace(self.target)
-        except OSError:
-            self.partial.unlink(missing_ok=True)
-            raise
-
-    def drop(self) -> None:
-        """Remove the hidden copy, which never took its final name."""
-        self.partial.unlink(missing_ok=True)
-
-
 class LocalMediaStore:
     """Serves MediaStore from a folder on this computer, which holds one folder per card (TC-11)."""
 
@@ -333,8 +305,8 @@ class LocalMediaStore:
 
         Args:
             root: The folder of the local store.
-            paths_among: Gives the paths of some media's files inside the store, from the paths
-                that the import recorded with store_path.
+            paths_among: Gives the paths of some media's files inside the store, as the import
+                recorded them.
         """
         root.mkdir(parents=True, exist_ok=True)
         self._root = root
@@ -348,8 +320,8 @@ class LocalMediaStore:
         """
         return shutil.disk_usage(self._root).free
 
-    def copy_file(self, file: CardFile, card_folder: str) -> bool:
-        """Copies a file of a card folder into the store, and checks the copy (D-584).
+    def copy_file(self, file: CardFile, card_folder: str, path: PurePosixPath) -> bool:
+        """Copies a file of a card folder to a path of the store, and checks the copy (D-584).
 
         The copy reaches the disk under a hidden name, as stage_file writes it, and then takes
         its final name, so the store never shows a half-written or altered copy.
@@ -357,21 +329,24 @@ class LocalMediaStore:
         Args:
             file: The file, as the card folder's reading gave it.
             card_folder: The card folder on this computer.
+            path: The path that the medium's record carries.
 
         Returns:
             True when the copy's fingerprint equals the file's fingerprint.
 
         Raises:
             OSError: When the card or the store cannot be read or written.
-            ValueError: When the card folder has no name of its own, such as a drive root.
+            ValueError: When this computer reads the path outside the store.
         """
-        staged = self.stage_file(file, card_folder)
+        staged = self.stage_file(file, card_folder, path)
         if staged is None:
             return False
-        staged.keep()
+        staged.keep(path)
         return True
 
-    def stage_file(self, file: CardFile, card_folder: str) -> HiddenCopy | None:
+    def stage_file(
+        self, file: CardFile, card_folder: str, beside: PurePosixPath
+    ) -> HiddenCopy | None:
         """Copies a file of a card folder under a hidden name in the store, and checks the copy.
 
         The copy reads the file once and checks the bytes it writes by their SHA-256 alone, the
@@ -381,16 +356,18 @@ class LocalMediaStore:
         Args:
             file: The file, as the card folder's reading gave it.
             card_folder: The card folder on this computer.
+            beside: A path of the store in whose folder the hidden copy waits. The copy's own path
+                may differ from it in the file's name alone.
 
         Returns:
             The hidden copy, or None when the bytes differ from the file's fingerprint.
 
         Raises:
             OSError: When the card or the store cannot be read or written.
-            ValueError: When the card folder has no name of its own, such as a drive root.
+            ValueError: When this computer reads the path outside the store.
         """
         source = joined(Path(card_folder), file.file)
-        target = self._inside(store_path(card_folder, file))
+        target = self._inside(beside)
         content = source.read_bytes()
         # The check hashes the bytes that the copy writes. Reading the copy back would return
         # the same bytes from the system's file cache, so it would check nothing more and cost
@@ -412,7 +389,7 @@ class LocalMediaStore:
             # A copy cut short by an error leaves no hidden file behind.
             if not written:
                 partial.unlink(missing_ok=True)
-        return HiddenCopy(partial, target)
+        return HiddenCopy(partial, self._root)
 
     def copier(self, card_folder: str) -> AbstractContextManager[CardCopier]:
         """Opens the copier of one card folder, which copies the next file while the import records.
@@ -423,7 +400,12 @@ class LocalMediaStore:
         Returns:
             The copier, which the import closes after the card.
         """
-        return CopyAhead(lambda file: self.stage_file(file, card_folder))
+        # The import gives a file another path only by its name, so the folder of the first path
+        # that it tries holds the hidden copy whichever path it chooses (MR9 in
+        # docs/design/media.md).
+        return CopyAhead(
+            lambda file: self.stage_file(file, card_folder, store_path(card_folder, file))
+        )
 
     def holds(self, medium: MediaId) -> bool:
         """Tells whether the store holds the file of a medium.
@@ -459,7 +441,19 @@ class LocalMediaStore:
         """
         path = self._path_of(medium)
         if path is not None:
-            self._inside(path).unlink(missing_ok=True)
+            self.remove_copy(path)
+
+    def remove_copy(self, path: PurePosixPath) -> None:
+        """Removes the file at a path of the store; a path without a file changes nothing.
+
+        Args:
+            path: The path that the import chose for a copy.
+
+        Raises:
+            OSError: When this computer refuses to remove the file.
+            ValueError: When this computer reads the path outside the store.
+        """
+        self._inside(path).unlink(missing_ok=True)
 
     def receive_file(self, medium: MediaId, content: bytes) -> None:
         """Keep a medium's file that came from the cloud store, at the path the import recorded.
@@ -616,7 +610,7 @@ def recorded_paths(own: OwnRows) -> MediumPaths:
     """Gives the cloud store's lookup of a medium's path, from the path that its import recorded.
 
     Args:
-        own: Media's own file, whose ``card_medium`` rows keep each path that store_path gave.
+        own: Media's own file, whose ``card_medium`` rows keep each path that the import chose.
 
     Returns:
         The lookup, which reads the file at each call, so it knows every medium imported since.
@@ -624,15 +618,8 @@ def recorded_paths(own: OwnRows) -> MediumPaths:
     """
 
     def path_of(medium: MediaId) -> PurePosixPath | None:
-        # A freeing asks for the path of each of its files, so the query reads that column alone
-        # and not the whole row (QF7 in docs/design/media.md; D-1114).
         with own.bound():
-            row = (
-                CardMediumRow.select(CardMediumRow.store_path)
-                .where(CardMediumRow.id == str(medium))
-                .get_or_none()
-            )
-        return None if row is None else PurePosixPath(str(row.store_path))
+            return recorded_path(medium)
 
     return path_of
 

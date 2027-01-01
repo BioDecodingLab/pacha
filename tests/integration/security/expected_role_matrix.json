@@ -553,6 +553,7 @@
   "list_survey_restore_conflicts": {"roles": ["coordinator"], "any_person": false, "source": "contract"},
   "list_surveys": {"roles": ["annotator", "expert", "specialist", "coordinator", "ML practitioner"], "any_person": false, "source": "use cases"},
   "list_target_fields": {"roles": ["ML practitioner"], "any_person": false, "source": "contract"},
+  "list_taxonomic_groups": {"roles": ["expert", "specialist", "coordinator"], "any_person": false, "source": "contract"},
   "list_threat_category_proposals": {"roles": ["coordinator"], "any_person": false, "source": "contract"},
   "list_timestamp_issue_deployments": {"roles": ["expert"], "any_person": false, "source": "use cases"},
   "list_tracks": {"roles": ["annotator"], "any_person": false, "source": "contract"},

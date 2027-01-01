@@ -24,7 +24,7 @@ export const MODES = ['claro', 'oscuro'] as const;
 export type Mode = (typeof MODES)[number];
 
 /** The folder of the built Storybook. */
-const BUILD = resolve(process.env['PACHA_STORYBOOK_DIR'] ?? '.');
+export const BUILD = resolve(process.env['PACHA_STORYBOOK_DIR'] ?? '.');
 
 /**
  * The address at which a page opens the build. No server listens there, because the route of
@@ -154,6 +154,25 @@ export const test = base.extend<object, Workers>({
 });
 
 /**
+ * Loads every weight of the typeface into the page.
+ *
+ * The browser fetches a weight when the first text needs it, and the fallback font is wider, so
+ * each weight loads before any measure or screenshot.
+ *
+ * @param page - The page that shows a story.
+ */
+export async function loadTypeface(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    await Promise.all(
+      [400, 500, 600, 700, 800].map((weight) =>
+        document.fonts.load(`${String(weight)} 16px "Bricolage Grotesque"`),
+      ),
+    );
+    await document.fonts.ready;
+  });
+}
+
+/**
  * Opens one story alone in the page, in a colour mode, and waits until the story can be measured.
  *
  * The wait covers every weight of the typeface, the colour mode and the end of every animation and
@@ -182,16 +201,7 @@ export async function openStory(
     `${origin}/iframe.html?id=${id}&viewMode=story&globals=mode:${mode};a11y.manual:!true`,
   );
   await page.locator('body.sb-show-main').waitFor();
-  // The browser fetches a weight of the typeface when the first text needs it, and the fallback
-  // font is wider, so each weight loads before any measure or screenshot.
-  await page.evaluate(async () => {
-    await Promise.all(
-      [400, 500, 600, 700, 800].map((weight) =>
-        document.fonts.load(`${String(weight)} 16px "Bricolage Grotesque"`),
-      ),
-    );
-    await document.fonts.ready;
-  });
+  await loadTypeface(page);
   // The story sets the mode after its first paint. axe and the screenshots wait until the mode is
   // set and every animation and transition has ended: under reduced motion a brief notice still
   // rises for 0.01 ms, and with motion on a switch's track changes colour over 150 ms (D-1106).

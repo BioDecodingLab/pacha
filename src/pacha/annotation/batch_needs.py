@@ -3,16 +3,17 @@
 A batch asks fields of sequences, and a sequence gets the row of a field only once an answer or a
 track gives it one (D-235). A field with no row has no answer, so the rule counts it as an
 ordinary species, the outcome that needs the fewest people (UC-07 step 2). A field with a row
-needs what its judgement says. The distribution screens read the answers that each field still
-needs through this class, and the people that the batch may still take through ``ConsensusLimits``
-(pacha.annotation.consensus.limits). The counting stays apart from the queries that show it, so a
-change of the counting touches one place (C15 of D-1066).
+needs what its judgement says. The distribution screens and the figures of an annotation batch read
+the answers that each field still needs through this class, and the people that the batch may still
+take come from ``ConsensusLimits`` (pacha.annotation.consensus.limits). The counting stays apart
+from the queries that show it, so a change of the counting touches one place (C15 of D-1066).
 """
 
 import json
 import sqlite3
 import uuid
 from collections import defaultdict
+from collections.abc import Collection
 from dataclasses import dataclass
 
 from pacha.annotation.consensus.field_states import FieldStates
@@ -81,24 +82,49 @@ class BatchNeeds:
         Returns:
             The needs.
         """
-        review = a_batch.kind is BatchKind.REVIEW
         # A review batch may ask one field twice, for its Final rows and for the others, while
         # _doubtful_rows gives all of its rows at once.
-        listed = sorted({(each.sequence, each.field) for each in a_batch.open_fields}, key=str)
+        asked = {(each.sequence, each.field) for each in a_batch.open_fields}
         rows = (
             self._doubtful_rows(a_batch.id)
-            if review
-            else self._rows({sequence for sequence, _ in listed})
+            if a_batch.kind is BatchKind.REVIEW
+            else self._rows({sequence for sequence, _ in asked})
         )
+        return self._from_rows(asked, rows, exact=exact)
+
+    def of_fields(
+        self, asked: Collection[tuple[SequenceId, ObservationFieldId]]
+    ) -> list[FieldNeed]:
+        """Give the need of each field that an annotation batch asks, or would ask after a change.
+
+        The summary of a batch counts through this method, and the list to assign and the preview
+        of a change take the count from the summary. A batch that nobody answered therefore shows
+        the same answers still needed in all three (UC-06 main.4, UC-06 V9.1, UC-07 main.1).
+
+        Args:
+            asked: The fields with work left, each as its sequence and its observation field.
+
+        Returns:
+            The needs, by sequence and then by field.
+        """
+        return self._from_rows(asked, self._rows({sequence for sequence, _ in asked}), exact=False)
+
+    def _from_rows(
+        self,
+        asked: Collection[tuple[SequenceId, ObservationFieldId]],
+        rows: _RowsOfFields,
+        *,
+        exact: bool,
+    ) -> list[FieldNeed]:
         needs: list[FieldNeed] = []
-        for sequence, field in listed:
+        for sequence, field in sorted(asked, key=str):
             kept = rows.get((sequence, field))
             if not kept:
                 needs.append(FieldNeed(None, sequence, field, self._need_without_row(field)))
                 continue
             for row, state, stored in kept:
                 is_final = state is FieldState.FINAL
-                if is_final and not (review and stored):
+                if is_final and not stored:
                     continue
                 # The rule needs nothing more on a Final row, so judging it again would lose the
                 # one answer that it asks of an expert.
@@ -130,7 +156,8 @@ class BatchNeeds:
         found: _RowsOfFields = defaultdict(list)
         listed = json.dumps(sorted(str(sequence) for sequence in sequences))
         # A row that waits is on its author's computer alone (D-370), and nobody answers a row
-        # whose track a removal ended, so neither one needs an answer.
+        # whose track a removal ended, so neither one needs an answer. A track that joined another
+        # has a removal_record row too, since the answers on it count on the track that stays.
         for identifier, sequence, field, state, still in self._connection.execute(
             "SELECT f.id, f.sequence, f.field, f.state, f.answers_still_needed"
             " FROM field_of_a_sequence f WHERE f.sequence IN (SELECT value FROM json_each(?))"
@@ -139,7 +166,13 @@ class BatchNeeds:
             (listed,),
         ):
             key = (SequenceId(uuid.UUID(str(sequence))), ObservationFieldId(uuid.UUID(str(field))))
+            # An annotation batch asks nothing on a Final row, whatever need the row stores.
+            is_final = FieldState(str(state)) is FieldState.FINAL
             found[key].append(
-                (FieldOfASequenceId(uuid.UUID(str(identifier))), FieldState(str(state)), int(still))
+                (
+                    FieldOfASequenceId(uuid.UUID(str(identifier))),
+                    FieldState(str(state)),
+                    0 if is_final else int(still),
+                )
             )
         return found

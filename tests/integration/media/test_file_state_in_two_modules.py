@@ -4,7 +4,7 @@ Media shows the state of a photo's file, and Annotation sets the photo's sequenc
 file does not open. Each keeps the records in its own file and walks them by the rule of
 pacha.shared_kernel.file_standing (GF9 in docs/design/media.md). A photo that Media takes for
 damaged and Annotation for whole would reach the annotators, who never answer from damaged media
-(D-301), so the tests hand the same records to both. The last test holds Media alone, since only
+(D-301), so the tests hand the same records to both. The last two tests hold Media alone, since only
 Media reads the discarded card of a cancelled import. The photo is invented.
 """
 
@@ -14,6 +14,7 @@ from collections.abc import Callable, Sequence
 from enum import Enum
 from pathlib import Path
 
+import peewee
 import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
@@ -202,3 +203,17 @@ def test_an_import_that_a_person_cancelled_no_longer_leaves_a_whole_photo_unveri
     )
 
     assert state is FileState.AVAILABLE
+
+
+def test_a_repair_that_repeats_an_erasure_keeps_no_photo_of_a_cancelled_import(
+    tmp_path: Path,
+) -> None:
+    # Any member may sign a repair, so the state «borrado» that hers copies erases nothing, and
+    # the next import must copy the photo (D-190, UC-14 V15.2).
+    photo = PhotoRecords()
+    photo.rows[1].file_state = FileState.ERASED.value
+    photo.clock.advance(_MINUTE)
+    made = [photo.recording, photo.repaired_while_gone(), photo.discarded(photo.recording)]
+
+    with pytest.raises(peewee.DoesNotExist):
+        _state_in_media(tmp_path, made)

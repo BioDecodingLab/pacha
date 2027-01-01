@@ -2,6 +2,7 @@
 
 import dataclasses
 import threading
+from pathlib import PurePosixPath
 
 import pytest
 
@@ -17,8 +18,8 @@ class _Store:
     failing: set[str] = dataclasses.field(default_factory=set)
     differing: set[str] = dataclasses.field(default_factory=set)
     copied: list[str] = dataclasses.field(default_factory=list)
-    kept: list[str] = dataclasses.field(default_factory=list)
     removed: list[str] = dataclasses.field(default_factory=list)
+    paths: dict[str, PurePosixPath] = dataclasses.field(default_factory=dict)
     staged: dict[str, threading.Event] = dataclasses.field(default_factory=dict)
     lock: threading.Lock = dataclasses.field(default_factory=threading.Lock)
 
@@ -30,10 +31,10 @@ class _Store:
         self.done(file).set()
         return None if file.file in self.differing else _Staged(self, file.file)
 
-    def copy(self, file: CardFile) -> bool:
+    def copy(self, file: CardFile, path: PurePosixPath) -> bool:
         staged = self.stage(file)
         if staged is not None:
-            staged.keep()
+            staged.keep(path)
         return staged is not None
 
     def done(self, file: CardFile) -> threading.Event:
@@ -49,13 +50,18 @@ class _Staged:
     store: _Store
     file: str
 
-    def keep(self) -> None:
+    def keep(self, path: PurePosixPath) -> None:
         with self.store.lock:
-            self.store.kept.append(self.file)
+            self.store.paths[self.file] = path
 
     def drop(self) -> None:
         with self.store.lock:
             self.store.removed.append(self.file)
+
+
+def _path(file: CardFile) -> PurePosixPath:
+    """Give the path that the import chose for a file, which the file alone does not tell."""
+    return PurePosixPath("CAM03_R4") / file.file
 
 
 def _files(count: int) -> list[CardFile]:
@@ -66,11 +72,14 @@ def test_each_file_is_copied_once_when_the_copier_started_it_ahead() -> None:
     store, files = _Store(), _files(5)
 
     with CopyAhead(store.stage, ahead=2) as copier:
-        results = [copier.copy(file, files[n + 1 : n + 3]) for n, file in enumerate(files)]
+        results = [
+            copier.copy(file, _path(file), files[n + 1 : n + 3]) for n, file in enumerate(files)
+        ]
 
     assert results == [True] * 5
     assert sorted(store.copied) == [file.file for file in files]
-    assert store.kept == [file.file for file in files]
+    assert list(store.paths) == [file.file for file in files]
+    assert store.paths == {file.file: _path(file) for file in files}
     assert not store.removed
 
 
@@ -79,28 +88,28 @@ def test_a_copy_made_ahead_takes_its_name_only_when_the_import_asks_for_its_file
     store, files = _Store(), _files(3)
 
     with CopyAhead(store.stage, ahead=2) as copier:
-        copier.copy(files[0], files[1:])
+        copier.copy(files[0], _path(files[0]), files[1:])
         assert store.done(files[1]).wait(10)
         assert store.done(files[2]).wait(10)
 
         # Act: the import records file 0, and only then asks for file 1.
-        named_before = list(store.kept)
-        copier.copy(files[1], files[2:])
+        named_before = list(store.paths)
+        copier.copy(files[1], _path(files[1]), files[2:])
 
         # Assert: a power cut before the second ask would have left files 1 and 2 hidden.
         assert named_before == [files[0].file]
-        assert store.kept == [files[0].file, files[1].file]
+        assert list(store.paths) == [files[0].file, files[1].file]
 
 
 def test_the_copier_starts_no_more_files_than_its_window() -> None:
     store, files = _Store(), _files(6)
 
     with CopyAhead(store.stage, ahead=2) as copier:
-        copier.copy(files[0], files[1:])
+        copier.copy(files[0], _path(files[0]), files[1:])
         started = set(store.copied)
-        copier.copy(files[1], files[2:4])
-        copier.copy(files[2], files[3:4])
-        copier.copy(files[3], ())
+        copier.copy(files[1], _path(files[1]), files[2:4])
+        copier.copy(files[2], _path(files[2]), files[3:4])
+        copier.copy(files[3], _path(files[3]), ())
 
     assert started <= {file.file for file in files[:3]}
     assert sorted(store.copied) == [file.file for file in files[:4]]
@@ -113,19 +122,19 @@ def test_a_file_started_ahead_and_never_asked_for_leaves_the_store() -> None:
 
     with CopyAhead(store.stage, ahead=2) as copier:
         # Act
-        copier.copy(files[0], files[1:])
-        copier.copy(files[2], ())
+        copier.copy(files[0], _path(files[0]), files[1:])
+        copier.copy(files[2], _path(files[2]), ())
 
         # Assert: the copy leaves at the import's next file, before the copier closes.
         assert store.removed == [files[1].file]
-        assert store.kept == [files[0].file, files[2].file]
+        assert list(store.paths) == [files[0].file, files[2].file]
 
 
 def test_closing_the_copier_removes_the_copies_still_ahead_of_the_import() -> None:
     store, files = _Store(), _files(4)
 
     with CopyAhead(store.stage, ahead=3) as copier:
-        copier.copy(files[0], files[1:])
+        copier.copy(files[0], _path(files[0]), files[1:])
 
     assert sorted(store.removed) == [file.file for file in files[1:]]
 
@@ -136,7 +145,7 @@ def test_a_copy_ahead_that_failed_or_differs_has_nothing_to_remove() -> None:
     store.differing.add(files[2].file)
 
     with CopyAhead(store.stage, ahead=2) as copier:
-        copier.copy(files[0], files[1:])
+        copier.copy(files[0], _path(files[0]), files[1:])
 
     assert not store.removed
 
@@ -146,9 +155,9 @@ def test_a_failed_copy_raises_when_the_import_asks_for_its_file() -> None:
     store.failing.add(files[1].file)
 
     with CopyAhead(store.stage, ahead=2) as copier:
-        assert copier.copy(files[0], files[1:])
+        assert copier.copy(files[0], _path(files[0]), files[1:])
         with pytest.raises(OSError, match="reader came loose"):
-            copier.copy(files[1], files[2:])
+            copier.copy(files[1], _path(files[1]), files[2:])
 
     assert store.removed == [files[2].file]
 
@@ -158,17 +167,20 @@ def test_a_copy_that_differs_gives_false() -> None:
     store.differing.add(files[1].file)
 
     with CopyAhead(store.stage, ahead=1) as copier:
-        results = [copier.copy(files[0], files[1:]), copier.copy(files[1], ())]
+        results = [
+            copier.copy(files[0], _path(files[0]), files[1:]),
+            copier.copy(files[1], _path(files[1]), ()),
+        ]
 
     assert results == [True, False]
-    assert store.kept == [files[0].file]
+    assert list(store.paths) == [files[0].file]
 
 
 def test_one_at_a_time_copies_only_the_file_asked_for() -> None:
     store, files = _Store(), _files(3)
 
     with OneAtATime(store.copy) as copier:
-        result = copier.copy(files[0], files[1:])
+        result = copier.copy(files[0], _path(files[0]), files[1:])
 
     assert result
     assert store.copied == [files[0].file]

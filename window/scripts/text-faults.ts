@@ -23,6 +23,9 @@ export interface WaitingTexts {
 const NEVER_SHIPS = /(?:\.test|\.stories|fixtures)\.tsx?$|testing\//;
 // language.ts names the Spanish locales that a call may ask for.
 const LANGUAGE_FILE = 'src/renderer/language.ts';
+// The main process has no page, so this file holds both languages side by side and takes no
+// twin. Its type asks for each text in each language, so tsc refuses a missing one (ADR-0046).
+const BOTH_LANGUAGES_FILE = 'src/main/texts.ts';
 
 /**
  * Finds the faults of the window's texts.
@@ -36,7 +39,7 @@ export function textFaults(
   waiting: WaitingTexts,
 ): readonly TextFault[] {
   return [...sources].flatMap(([path, source]) => {
-    if (NEVER_SHIPS.test(path)) {
+    if (NEVER_SHIPS.test(path) || path === BOTH_LANGUAGES_FILE) {
       return [];
     }
     if (isTextFile(path)) {

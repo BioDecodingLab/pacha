@@ -191,9 +191,11 @@ def test_a_copied_file_is_held_and_reads_back_whole(world: CardWorld) -> None:
     card_folder = world.add_card("CAM03_R4", card)
     file = world.source.files(card_folder)[1]
     medium = _medium()
-    world.paths[medium] = store_path(card_folder, file)
+    # Another medium holds the first path of the file, so its record carries a path with a mark.
+    path = store_path(card_folder, file).with_name("IMG_0001-9f3a61c0.JPG")
+    world.paths[medium] = path
 
-    copied = world.store.copy_file(file, card_folder)
+    copied = world.store.copy_file(file, card_folder, path)
 
     assert copied
     assert world.store.holds(medium)
@@ -207,7 +209,7 @@ def test_a_file_changed_since_its_reading_fails_its_check_and_stays_out(world: C
     world.paths[medium] = store_path(card_folder, file)
     world.change_file(card_folder, file.file, b"bytes that a faulty card returned")
 
-    copied = world.store.copy_file(file, card_folder)
+    copied = world.store.copy_file(file, card_folder, store_path(card_folder, file))
 
     assert not copied
     assert not world.store.holds(medium)
@@ -218,7 +220,7 @@ def test_a_removed_file_leaves_its_medium_without_a_local_file(world: CardWorld)
     file = world.source.files(card_folder)[0]
     medium = _medium()
     world.paths[medium] = store_path(card_folder, file)
-    world.store.copy_file(file, card_folder)
+    world.store.copy_file(file, card_folder, store_path(card_folder, file))
 
     world.store.remove_file(medium)
 
@@ -233,7 +235,7 @@ def test_removing_a_medium_without_a_local_file_changes_nothing(world: CardWorld
     file = world.source.files(card_folder)[0]
     world.paths[held] = store_path(card_folder, file)
     world.paths[absent] = PurePosixPath("CAM03_R4/DCIM/100MEDIA/IMG_9999.JPG")
-    world.store.copy_file(file, card_folder)
+    world.store.copy_file(file, card_folder, store_path(card_folder, file))
 
     world.store.remove_file(absent)
     world.store.remove_file(unknown)
@@ -256,14 +258,18 @@ def test_free_space_counts_bytes(world: CardWorld) -> None:
     assert free >= 0
 
 
-@pytest.mark.parametrize("card_folder", ["/", "."])
-def test_a_card_folder_without_a_name_of_its_own_cannot_be_copied_from(
-    world: CardWorld, card_folder: str
-) -> None:
-    file = world.source.files(world.add_card("CAM03_R4", _invented_card()))[0]
+def test_a_copy_removed_by_its_path_leaves_the_other_copies(world: CardWorld) -> None:
+    card_folder = world.add_card("CAM03_R4", _invented_card())
+    files = world.source.files(card_folder)[:2]
+    kept, removed = _medium(), _medium()
+    for medium, file in zip((kept, removed), files, strict=True):
+        world.paths[medium] = store_path(card_folder, file)
+        world.store.copy_file(file, card_folder, world.paths[medium])
 
-    with pytest.raises(ValueError, match="no name of its own"):
-        world.store.copy_file(file, card_folder)
+    world.store.remove_copy(world.paths[removed])
+    world.store.remove_copy(PurePosixPath("CAM03_R4/DCIM/100MEDIA/IMG_9999.JPG"))
+
+    assert world.store.held_among([kept, removed]) == {kept}
 
 
 def test_copying_a_file_that_left_the_card_raises_an_os_error(world: CardWorld) -> None:
@@ -272,4 +278,4 @@ def test_copying_a_file_that_left_the_card_raises_an_os_error(world: CardWorld) 
     world.lose_file(card_folder, file.file)
 
     with pytest.raises(OSError, match="CLIP_0002"):
-        world.store.copy_file(file, card_folder)
+        world.store.copy_file(file, card_folder, store_path(card_folder, file))

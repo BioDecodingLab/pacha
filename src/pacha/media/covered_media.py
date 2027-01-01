@@ -1,10 +1,12 @@
-"""The media that a CardUpload record covers, and the port that tells them to the check.
+"""The media that a CardUpload record covers, and the adapter that serves ``MediaInStore``.
 
 The computer that imported a card writes a ``CardUpload`` record once every medium it imported
 of that card lies in the cloud store (UC-10 V3.2). A coordinator's computer looks for a missing
 or altered medium only after such a record covers it (UC-10 E20.1), because a file that is still
-on its way is no missing file. The planner fixed the reaction on 3 December 2026 under D-1114,
-and rows SC8 and SC14 of docs/design/media.md state it.
+on its way is no missing file. The list of a person's unsent media counts the media that no record
+covers, and the covered ones that are unverified or unreadable (UC-36 V10.1). The planner fixed
+the reaction on 3 December 2026 under D-1114, and rows SC8 and SC14 of docs/design/media.md state
+it.
 """
 
 import uuid
@@ -13,6 +15,7 @@ from typing import Final
 
 import peewee
 
+from pacha.media.file_changes import brought_a_file
 from pacha.media.tables import CardMediumRow, CoveredMediumRow, RowRecordRow
 from pacha.shared_kernel.files import OwnRows
 from pacha.shared_kernel.identifiers import MediaId
@@ -78,12 +81,11 @@ class CardUploadHandler:
             # The arrival check judges a malformed body; a handler that raised on it would hold
             # back every later record of the subscriber.
             return
-        # Only a recording of a file keeps a row, so a move or a regrouping that this computer made
-        # of another computer's medium never makes the medium its own (UC-10 V3.2; MC9). The
-        # outer query reads card media alone, so a brought photo's row never reaches it.
+        # A move, a regrouping or an erasure that this computer made of another computer's medium
+        # never makes the medium its own (UC-10 V3.2; MC9, MI38). The outer query reads card media
+        # alone, so a brought photo's row never reaches it.
         recorded_before = RowRecordRow.select(RowRecordRow.row).where(
-            RowRecordRow.keeps_row
-            & ~RowRecordRow.discarded
+            brought_a_file()
             & (RowRecordRow.computer == str(record.key))
             & (RowRecordRow.record < str(record.identifier))
         )
@@ -110,7 +112,7 @@ class CoveredMedia:
         """Name the given media that a CardUpload record covers.
 
         Args:
-            media: The media whose files the check or a download may look for.
+            media: The media to look up among those that a CardUpload covers.
 
         Returns:
             The media with that record.

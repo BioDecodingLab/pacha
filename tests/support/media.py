@@ -18,7 +18,7 @@ from pacha.media.copies import OneAtATime
 from pacha.media.domain import ArchiveFolder, ArchiveTree
 from pacha.media.readers import reader_for
 from pacha.media.shared_copies import shared_copy_fingerprint
-from pacha.media.store_paths import MediumPaths, PathsAmong, store_path
+from pacha.media.store_paths import MediumPaths, PathsAmong
 from pacha.shared_kernel.dtos import (
     ArchiveSource,
     IndividualAnswer,
@@ -270,24 +270,21 @@ class FakeMediaStore:
         """
         return self.free_bytes
 
-    def copy_file(self, file: CardFile, card_folder: str) -> bool:
+    def copy_file(self, file: CardFile, card_folder: str, path: PurePosixPath) -> bool:
         """Copies a file of a fake card folder, and checks the copy against the file's fingerprint.
 
         Args:
             file: The file, as the card folder's reading gave it.
             card_folder: The card folder's path.
+            path: The path of the copy inside the store.
 
         Returns:
             True when the bytes still have the file's fingerprint.
-
-        Raises:
-            ValueError: When the card folder has no name of its own, as the adapter raises.
         """
-        target = store_path(card_folder, file)
         content = self._source.content(card_folder, file.file)
         if MediaDigests.of(content).fingerprint != file.fingerprint:
             return False
-        self.copies[target] = content
+        self.copies[path] = content
         return True
 
     def copier(self, card_folder: str) -> OneAtATime:
@@ -299,7 +296,7 @@ class FakeMediaStore:
         Returns:
             The copier.
         """
-        return OneAtATime(lambda file: self.copy_file(file, card_folder))
+        return OneAtATime(lambda file, path: self.copy_file(file, card_folder, path))
 
     def holds(self, medium: MediaId) -> bool:
         """Tells whether the store holds the medium's copy.
@@ -324,6 +321,14 @@ class FakeMediaStore:
         return frozenset(
             medium for medium, path in self._paths_among(media).items() if path in self.copies
         )
+
+    def remove_copy(self, path: PurePosixPath) -> None:
+        """Removes the copy at a path; a path without a copy changes nothing.
+
+        Args:
+            path: The path of the copy inside the store.
+        """
+        self.copies.pop(path, None)
 
     def remove_file(self, medium: MediaId) -> None:
         """Removes the medium's copy; a medium without a copy changes nothing.
@@ -408,21 +413,6 @@ class FakeAssignments:
     def review_fields_of(self, member: PersonId) -> dict[FieldOfASequenceId, SequenceId]:
         """Give the review fields that the test gave the member, with their sequences."""
         return dict(self.review_fields.get(member, {}))
-
-
-@dataclasses.dataclass
-class FakeCloudHoldings:
-    """Serves CloudHoldings from the media that a test says the cloud store holds.
-
-    Attributes:
-        held: The media whose file the cloud store holds.
-    """
-
-    held: set[MediaId] = dataclasses.field(default_factory=set)
-
-    def holds(self, medium: MediaId) -> bool:
-        """Tell whether the test put the medium in the cloud store."""
-        return medium in self.held
 
 
 @dataclasses.dataclass

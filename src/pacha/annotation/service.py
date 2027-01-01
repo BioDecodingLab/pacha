@@ -80,7 +80,7 @@ from pacha.annotation.consensus.limits import ConsensusLimits
 from pacha.annotation.consensus.matching import Rectangle
 from pacha.annotation.consensus.named_species import NAMES_ANOTHER_SPECIES
 from pacha.annotation.consensus.ranges import describe, dropped_sensitive, range_violations
-from pacha.annotation.consensus.taxa import shared_group
+from pacha.annotation.consensus.taxa import RANKS, shared_group
 from pacha.annotation.consensus.validation import margin_of_error
 from pacha.annotation.consult_reads import ConsultRows, QueueRow, by_sequence
 from pacha.annotation.consult_reads import ProposalRow as ConsultProposalRow
@@ -123,9 +123,13 @@ from pacha.annotation.distribution import (
     readable,
     silent_since,
     suggestion_for,
-    time_per_answer,
 )
-from pacha.annotation.distribution_reads import AssignmentReading, DistributionReads, FieldRow
+from pacha.annotation.distribution_reads import (
+    AssignmentReading,
+    DistributionReads,
+    FieldRow,
+    KeptAnswerTime,
+)
 from pacha.annotation.domain import (
     ANSWER_FLOOR_BYTES,
     CLOSED_STATES,
@@ -200,7 +204,7 @@ from pacha.annotation.domain import (
     room_above_floor,
     room_check,
 )
-from pacha.annotation.doubt_reads import DoubtKey, DoubtRows, FieldRows
+from pacha.annotation.doubt_reads import DoubtKey, DoubtRows, FieldRows, RowInReview
 from pacha.annotation.emptied import EmptiedAssignments
 from pacha.annotation.errors import (
     AddresseeCannotRead,
@@ -552,6 +556,7 @@ from pacha.shared_kernel.dtos import (
     SilentAssignment,
     SpeciesThreat,
     TargetFieldOffer,
+    TaxonomicGroupListItem,
     ThreatCategoryProposalView,
     TrackAgreement,
     TrackAnswer,
@@ -833,7 +838,6 @@ class _FieldRow(NamedTuple):
     """One row of a field of a sequence, as the partition reads it."""
 
     state: FieldState
-    still_needed: int
     waiting: bool
 
     @property
@@ -1353,7 +1357,7 @@ def _doubt_cause(
 
 # pylint: disable-next=too-many-public-methods,too-many-instance-attributes  # The design gives each method, and the module needs each outside part.
 class Annotation:
-    """Runs the 230 operations of the catalog that Annotation owns.
+    """Runs the 232 operations of the catalog that Annotation owns.
 
     Each public method is one operation of the operations catalog, with the catalog's signature and
     the design contract in its docstring; the local API gives each operation an address of its own
@@ -1445,6 +1449,7 @@ class Annotation:
         self._field_uses = field_uses
         self._stations = stations
         self._fields_read = fields_read
+        self._answer_time = KeptAnswerTime(own.connection)
         # The last list or table that each person gave each field, which the screen reads right
         # after add_field_values. The refused rows exist on the computer that read the table
         # alone, so no record carries them, and the core keeps them in memory (UC-43 V2.2, E1.2).
@@ -4473,11 +4478,8 @@ class Annotation:
                 (C52.heldOffOffer, C85.note; UC-07 V9.1).
         """
         self._refuse_unknown_batch(batch)
-        reads = DistributionReads(self._own.connection)
         return self._to_distribute(
-            self._find_batch(batch),
-            time_per_answer(reads.answer_times()),
-            self._silent_assignments(coordinator, [batch]),
+            self._find_batch(batch), self._silent_assignments(coordinator, [batch])
         )
 
     def get_calibration_preview(
@@ -8348,10 +8350,9 @@ class Annotation:
             now = self._clock.now()
             groups = self._checked_parts(change, old)
             name, _ = self._shared_group_of(old)
-            ended = [each.id for each in old]
             return [
                 self._projected_summary(
-                    ended, group, ranks, self._new_identity(old[0], now)
+                    change.batches, group, ranks, self._new_identity(old[0], now)
                 ).model_copy(update={"species_group": name})
                 for group in groups
             ]
@@ -8405,7 +8406,6 @@ class Annotation:
             held_off: the person and note of the hand-back that held the batch off the offer
                 (C52.heldOffOffer, C85.note; UC-07 V9.1).
         """
-        answer_time = time_per_answer(DistributionReads(self._own.connection).answer_times())
         # One reading serves every batch: each silent assignment goes to the batch it belongs to.
         silent: dict[BatchId, list[SilentAssignment]] = defaultdict(list)
         for each in self._silent_assignments(coordinator, None):
@@ -8416,7 +8416,7 @@ class Annotation:
             # A batch with no field left to answer waits for nobody. A review batch leaves the list
             # once none of its fields asks an expert (UC-07 E4, D-731).
             if a_batch.open_fields:
-                found.append(self._to_distribute(a_batch, answer_time, silent[identifier]))
+                found.append(self._to_distribute(a_batch, silent[identifier]))
         return found
 
     def list_batches_with_open_fields(self, coordinator: PersonId) -> list[OpenFieldsNotice]:
@@ -9433,6 +9433,34 @@ class Annotation:
             key=lambda each: (normal_wording(each.name.original), str(each.id)),
         )
         return [each.summarise(hidden=not may_answer(each.readers, roles)) for each in listed]
+
+    def list_taxonomic_groups(self, member: PersonId) -> list[TaxonomicGroupListItem]:
+        """Lists the classes, orders and families from which people take their specialties.
+
+        Each group of the organisation's species list comes once: the classes first, then the
+        orders, then the families, and by name within a rank. The list is empty until the
+        organisation gives its species table (UC-43 V2).
+
+        Use-case steps: UC-36 main-create.1, UC-36 main-update.1, UC-36 V2.1, UC-36 V6.1.
+
+        Args:
+            member: A person with this identifier exists and holds the expert, specialist or
+                coordinator role (UC-36 pre, D-768).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            group: g.id; of two groups with one rank and one name, the one with the first identifier
+                (D-768).
+            name: g.name (C80.name), in the order of the names within a rank.
+            rank: g.rank (C80.rank): the classes first, then the orders, then the families.
+        """
+        the_organisation = self._need(self._people, "the people view").organisation_of(member)
+        groups = FieldReads(self._own.connection).taxonomic_groups(the_organisation).values()
+        # RANKS runs from the finest rank to the coarsest, and a coordinator reads the widest first.
+        listed = sorted(
+            groups, key=lambda each: (-RANKS.index(each.rank), normal_wording(each.name))
+        )
+        return [each.summarise() for each in listed]
 
     def list_offered_batches(
         self,
@@ -12659,7 +12687,9 @@ class Annotation:
         found.completed_at = None if row[9] is None else dt.datetime.fromisoformat(str(row[9]))
         found.held_sequences = self._held_sequences(batch)
         found.open_fields = (
-            self._open_doubts(batch, active_experts) if is_review else self._open_fields(batch)
+            self._open_doubts(batch, active_experts)
+            if is_review
+            else self._open_fields(batch, found.held_sequences)
         )
         self._place_people(found, apart_from)
         return found
@@ -12829,45 +12859,60 @@ class Annotation:
         )
         a_batch.held_sequences |= {each.sequence for each in opened}
 
-    def _open_fields(self, batch: BatchId) -> tuple[OpenField, ...]:
-        # A field has work left when no row of it exists yet, or when a row of it, one per animal
-        # for a field answered per animal, is not Final (D-269). A sequence in repair has none, as
-        # in a review batch. A species that went to the experts as «Especie sensible» needs no more
-        # annotators, so it leaves an annotation batch's work (D-944). Only the comparison of the
-        # states leaves out a track that joined another, since its rows never become Final.
+    def _open_fields(self, batch: BatchId, held: Collection[SequenceId]) -> tuple[OpenField, ...]:
+        return tuple(
+            OpenField(sequence, field, readers, self._answered_by(str(sequence), str(field)))
+            for (sequence, field), readers in self._find_work_left(batch, held).items()
+        )
+
+    def _find_work_left(
+        self, batch: BatchId, held: Collection[SequenceId]
+    ) -> dict[tuple[SequenceId, ObservationFieldId], FieldReaders]:
+        """Find the fields that an annotation batch still asks of the sequences that it holds.
+
+        A field has work left when no row of it exists yet, or when a row of it, one per animal for
+        a field answered per animal, is not Final (D-269). A sequence in repair has none, as in a
+        review batch. A species that went to the experts as «Especie sensible» needs no more
+        annotators, so it leaves the work of the batch (D-944). Only the comparison of the states
+        leaves out a track that joined another, since its rows never become Final.
+
+        Args:
+            batch: The batch, which gives the fields that it asks.
+            held: The sequences that it holds, or would hold after a change (UC-06 V9.1).
+
+        Returns:
+            The readers of each such field, by its sequence and its observation field.
+        """
         pairs = self._own.connection.execute(
-            "SELECT m.sequence, f.observation_field,"  # noqa: S608  # nosec B608  # Fixed text, no value.
-            " COALESCE(o.readers, ?) FROM batch_membership m"
-            " JOIN annotation_batch_asked_fields f ON f.annotation_batch = m.batch"
+            "SELECT m.value, f.observation_field,"  # noqa: S608  # nosec B608  # Fixed text, no value.
+            " COALESCE(o.readers, ?) FROM json_each(?) m"
+            " JOIN annotation_batch_asked_fields f ON f.annotation_batch = ?"
             " LEFT JOIN observation_field o ON o.id = f.observation_field"
-            " WHERE m.batch = ? AND m.held = 1"
-            " AND NOT EXISTS (SELECT 1 FROM sequence_repair r"
-            "  WHERE r.sequence = m.sequence AND r.in_repair = 1) AND ("
+            " WHERE NOT EXISTS (SELECT 1 FROM sequence_repair r"
+            "  WHERE r.sequence = m.value AND r.in_repair = 1) AND ("
             "  NOT EXISTS (SELECT 1 FROM field_of_a_sequence s"
-            "   WHERE s.sequence = m.sequence AND s.field = f.observation_field)"
+            "   WHERE s.sequence = m.value AND s.field = f.observation_field)"
             "  OR EXISTS (SELECT 1 FROM field_of_a_sequence s"
-            "   WHERE s.sequence = m.sequence AND s.field = f.observation_field"
+            "   WHERE s.sequence = m.value AND s.field = f.observation_field"
             f"   AND s.state != ? AND {joined_no_other('s')}))"
             " AND NOT EXISTS (SELECT 1 FROM field_of_a_sequence s"
             "  JOIN review_queue_entry q ON q.field_of_a_sequence = s.id"
-            "  WHERE s.sequence = m.sequence AND s.field = f.observation_field"
+            "  WHERE s.sequence = m.value AND s.field = f.observation_field"
             "  AND q.waiting = 1 AND q.reason = ?)",
             (
                 FieldReaders.EVERY_MEMBER.value,
+                json.dumps(sorted(str(sequence) for sequence in held)),
                 str(batch),
                 FieldState.FINAL.value,
                 ReviewReason.SENSITIVE_SPECIES.value,
             ),
         ).fetchall()
-        return tuple(
-            OpenField(
-                SequenceId(UUID(str(sequence))),
-                ObservationFieldId(UUID(str(field))),
-                FieldReaders(str(readers)),
-                self._answered_by(str(sequence), str(field)),
+        return {
+            (SequenceId(UUID(str(sequence))), ObservationFieldId(UUID(str(field)))): FieldReaders(
+                str(readers)
             )
             for sequence, field, readers in pairs
-        )
+        }
 
     def _answered_by(self, sequence: str, field: str) -> frozenset[PersonId]:
         # A discarded answer counts as no answer, and a superseded one is replaced by a newer
@@ -13218,7 +13263,7 @@ class Annotation:
         )
 
     def _to_distribute(
-        self, a_batch: Batch, answer_time: dt.timedelta, silent: Sequence[SilentAssignment]
+        self, a_batch: Batch, silent: Sequence[SilentAssignment]
     ) -> BatchToDistribute:
         """Describe a batch for the list of batches to distribute (UC-07 main.1, V6, V8, V9).
 
@@ -13226,8 +13271,6 @@ class Annotation:
 
         Args:
             a_batch: The batch.
-            answer_time: The median time that one answer takes in the organisation, which gives
-                the minutes still needed.
             silent: The silent assignments of the batch, oldest first.
 
         Returns:
@@ -13236,7 +13279,6 @@ class Annotation:
         summary = self._summarise_batch(a_batch.id)
         reads = DistributionReads(self._own.connection)
         needs = BatchNeeds(self._own.connection).of(a_batch)
-        answers_needed = sum(each.still_needed for each in needs)
         facts = self._reads.facts_of(a_batch.held_sequences)
         notice = self._open_fields_notice(a_batch)
         return BatchToDistribute(
@@ -13256,8 +13298,9 @@ class Annotation:
             difficulty_reasons=summary.difficulty_reasons,
             field_progress=summary.progress,
             share_complete=summary.share_complete,
-            answers_needed=answers_needed,
-            expected_minutes=answers_needed * answer_time,
+            # The page of the batches shows the same two figures, so one count gives them to both.
+            answers_needed=summary.answers_still_needed,
+            expected_minutes=summary.expected_minutes,
             holders=summary.holders,
             short_fields=frozenset(
                 each.row for each in needs if each.row is not None and each.still_needed > 0
@@ -15230,15 +15273,15 @@ class Annotation:
         """
         rows = self._own.connection.execute(
             "SELECT f.sequence, f.state,"  # noqa: S608  # nosec B608  # Fixed text, no value.
-            " f.answers_still_needed, EXISTS (SELECT 1 FROM review_queue_entry q"
+            " EXISTS (SELECT 1 FROM review_queue_entry q"
             " WHERE q.field_of_a_sequence = f.id AND q.waiting = 1)"
             f" FROM field_of_a_sequence f WHERE f.field = ? AND {joined_no_other('f')}",
             (str(field),),
         ).fetchall()
         found: dict[SequenceId, list[_FieldRow]] = {}
-        for sequence, state, needed, waiting in rows:
+        for sequence, state, waiting in rows:
             found.setdefault(SequenceId(UUID(sequence)), []).append(
-                _FieldRow(FieldState(state), int(needed), bool(waiting))
+                _FieldRow(FieldState(state), bool(waiting))
             )
         return found
 
@@ -15484,8 +15527,7 @@ class Annotation:
             progress=progress,
             share_complete=members.share_complete,
             answers_still_needed=members.still_needed,
-            # No stored fact gives the people's median times yet, so no time is promised.
-            expected_minutes=dt.timedelta(0),
+            expected_minutes=members.still_needed * self._answer_time.current(),
             holders=self._holders_of(batch),
         )
 
@@ -15538,19 +15580,16 @@ class Annotation:
             for field in sorted(asked, key=str)
         )
         complete = sum(1 for s in counted if all(_is_final(tables[f].get(s)) for f in asked))
-        still = sum(
-            row.still_needed
-            for field in asked
-            for s in counted
-            for row in tables[field].get(s, [])
-            if row.state is not FieldState.FINAL
-        )
+        # A field that nobody answered has no row and still needs answers, so the count reads the
+        # work left of the sequences that the batch holds, never the stored rows alone (UC-07
+        # step 2). A sequence that the batch freed as complete needs no more answers.
+        needs = BatchNeeds(self._own.connection).of_fields(self._find_work_left(batch, held))
         members = _Members(
             tuple(held),
             tuple(shown),
             (),
             complete / len(counted) if counted else 0.0,
-            still,
+            sum(each.still_needed for each in needs),
         )
         return asked, members, progress
 
@@ -15596,9 +15635,7 @@ class Annotation:
         held_by = DoubtRows(self._own.connection).held_by
         rows = [row for batch in batches for row in held_by(batch)]
         not_final = {row.doubt for row in rows if not row.is_final}
-        asked: defaultdict[DoubtKey, int] = defaultdict(int)
-        for row in rows:
-            asked[row.doubt] += row.answers_asked
+        asked = self._count_answers_asked(rows)
         shown = [DoubtKey(d.sequence, d.field) for d in doubtful]
         fields = frozenset(d.field for d in shown)
         progress = tuple(
@@ -15618,6 +15655,21 @@ class Annotation:
             sum(asked[d] for d in shown),
         )
         return fields, members, progress
+
+    def _count_answers_asked(self, rows: Iterable[RowInReview]) -> Counter[DoubtKey]:
+        # Nobody answers from damaged media, so a doubtful field of a sequence in repair asks for
+        # no answer until its media open again (D-301, UC-02 E1.2).
+        in_repair = {
+            SequenceId(UUID(str(sequence)))
+            for (sequence,) in self._own.connection.execute(
+                "SELECT sequence FROM sequence_repair WHERE in_repair = 1"
+            )
+        }
+        asked: Counter[DoubtKey] = Counter()
+        for row in rows:
+            if row.doubt.sequence not in in_repair:
+                asked[row.doubt] += row.answers_asked
+        return asked
 
     def _refuse_when_nothing_enters(self, scope: PartitionScope, covered: list[SequenceId]) -> None:
         """Raise NothingCanEnterBatch when no sequence, or no doubtful field, of the scope enters.

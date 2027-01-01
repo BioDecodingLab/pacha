@@ -9,6 +9,7 @@
 
 import { type ScreenId, screenId } from './navigation.ts';
 import { ROUTES, type ScreenRoute } from './routes.tsx';
+import { FAULT_TEXTS } from './shell-texts.ts';
 
 // The entries that the pictures of every screen show: those of the sidebar when this list
 // arrived. A new screen adds no identifier here, so its row changes no picture of another screen.
@@ -45,7 +46,7 @@ export function storyRows(
   rows: readonly ScreenRoute[] = ROUTES,
 ): readonly ScreenRoute[] {
   if (!rows.some((row) => row.id === own)) {
-    throw new Error(`No route has the identifier «${own}», so the story would open no screen.`);
+    throw new Error(FAULT_TEXTS.noRouteForStory(own));
   }
   // A row that the sidebar never shows changes no picture, such as the notices behind the bell.
   return rows.filter(

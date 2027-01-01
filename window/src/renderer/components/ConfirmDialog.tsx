@@ -13,6 +13,7 @@ import { type ReactNode, type SyntheticEvent, useRef, useState } from 'react';
 
 import { ActionBar, ActionBarPlacement } from './ActionBar.tsx';
 import { Button, ButtonVariant } from './Button.tsx';
+import { COMPONENT_TEXTS } from './component-texts.ts';
 import { Glyph } from './icons.tsx';
 import { TextField } from './TextField.tsx';
 import './dialog.css';
@@ -93,7 +94,7 @@ export function ConfirmDialog({ open, onOpenChange, ...form }: ConfirmDialogProp
                 name, so each opening starts with an empty field and the red decision off, and a
                 name typed for one opening never confirms the next (D-1117). */}
             <ConfirmForm {...form} />
-            <Dialog.Close className="dialog__close" aria-label="Cerrar">
+            <Dialog.Close className="dialog__close" aria-label={COMPONENT_TEXTS.close}>
               <Glyph name="close" />
             </Dialog.Close>
           </Dialog.Content>
@@ -144,7 +145,7 @@ function ConfirmForm({
       </div>
       {confirmName === undefined ? null : (
         <TextField
-          label={`Para confirmar, escribe ${confirmName}`}
+          label={COMPONENT_TEXTS.toConfirm(confirmName)}
           placeholder={confirmName}
           value={typed}
           autoComplete="off"
@@ -158,7 +159,7 @@ function ConfirmForm({
       <ActionBar placement={ActionBarPlacement.Screen}>
         <Dialog.Close asChild>
           <Button variant={ButtonVariant.Soft} icon={<Glyph name="close" />}>
-            Cancelar
+            {COMPONENT_TEXTS.cancel}
           </Button>
         </Dialog.Close>
         <Button

@@ -2,6 +2,7 @@
 
 import dataclasses
 import datetime as dt
+import itertools
 import uuid
 from pathlib import PurePosixPath
 from typing import Final
@@ -17,7 +18,9 @@ from pacha.media.later_changes import (
     changed_sequences,
     copied_again,
     files_to_copy_again,
+    first_photo,
     import_estimate,
+    medium_of_each_path,
     night_share,
     repeat_counts,
     sequence_summaries,
@@ -46,6 +49,10 @@ NADIA = PersonId(uuid.UUID(int=7))
 ELSEWHERE = DeploymentId(uuid.UUID(int=32))
 PERIOD = Interval(T0 - dt.timedelta(days=30), T0 + dt.timedelta(days=1))
 _HOUR = dt.timedelta(hours=1)
+_DAYS_AFTER: Final = 20 * 86_400
+"""The seconds from ``T0`` to a time 19 days after the end of ``PERIOD``."""
+_DAYS_BEFORE: Final = -40 * 86_400
+"""The seconds from ``T0`` to a time 10 days before the start of ``PERIOD``."""
 
 
 def invented_medium(**changes: object) -> CardMedium:
@@ -64,6 +71,7 @@ def invented_medium(**changes: object) -> CardMedium:
         time_confirmed=True,
         time_unrecoverable=False,
         marked_camera_setup=False,
+        store_path=PurePosixPath("CAM03_R4/IMG_0001.JPG"),
     )
     return dataclasses.replace(medium, **changes)  # type: ignore[arg-type]  # Each test names fields of CardMedium.
 
@@ -194,10 +202,11 @@ def test_the_night_share_counts_only_the_media_whose_night_is_measured() -> None
 
 
 def numbered(*media: CardMedium) -> list[CardMedium]:
-    """Give the media the paths IMG_0001.JPG onwards, in the order given, as a camera numbers."""
+    """Give the media the names IMG_0001.JPG onwards, in the order given, as a camera numbers."""
+    names = [f"IMG_{number:04d}.JPG" for number in range(1, len(media) + 1)]
     return [
-        dataclasses.replace(medium, store_path=PurePosixPath(f"CAM03_R4/IMG_{n:04d}.JPG"))
-        for n, medium in enumerate(media, start=1)
+        dataclasses.replace(medium, file_name=name, store_path=PurePosixPath("CAM03_R4") / name)
+        for name, medium in zip(names, media, strict=True)
     ]
 
 
@@ -244,6 +253,144 @@ def test_a_jump_needs_one_unconfirmed_time_and_a_time_off_a_jump_tells_nothing()
     assert waiting_reason(back, DEPLOYMENT, PERIOD, None) is None
     assert waiting_reason(one_lost, DEPLOYMENT, PERIOD, None) is WaitingReason.CLOCK_FAILED
     assert waiting_reason(forward, DEPLOYMENT, PERIOD, None) is None
+
+
+def taken_at(moment: dt.datetime, **changes: object) -> CardMedium:
+    """Make a medium whose time is the one that its camera wrote."""
+    return invented_medium(timestamp=moment, camera_timestamp=moment, **changes)
+
+
+def same_name(medium: CardMedium, seconds: int, **changes: object) -> CardMedium:
+    """Make the medium of another file that took a medium's name, some seconds after it."""
+    return dataclasses.replace(
+        taken_at(medium.timestamp + dt.timedelta(seconds=seconds), **changes),
+        file_name=medium.file_name,
+        store_path=medium.store_path.with_name(f"{medium.store_path.stem}-9f3a61c0.JPG"),
+    )
+
+
+def test_the_earliest_file_with_a_time_stands_for_its_path_in_any_order() -> None:
+    """A marked time stands only where every medium of the path has the mark (MI39)."""
+    [photo] = numbered(taken_at(T0))
+    later = same_name(photo, 5)
+    # The file system dated the cut photo before the camera took the whole one.
+    cut = same_name(photo, -5, time_confirmed=False, time_unrecoverable=True)
+    [path] = {medium.card_path for medium in (photo, later, cut)}
+
+    for media in itertools.permutations([photo, later, cut]):
+        assert medium_of_each_path(media) == {path: photo}
+        assert first_photo(media) == photo
+    assert medium_of_each_path([cut]) == {path: cut}
+
+
+def test_a_time_outside_the_period_stands_for_its_path_once_a_reader_gives_the_period() -> None:
+    """A second file dated after the deployment shows, although the first one is earlier (MQ5)."""
+    [photo] = numbered(taken_at(T0))
+    late = same_name(photo, _DAYS_AFTER)
+    lost = same_name(photo, _DAYS_BEFORE, time_confirmed=False, time_unrecoverable=True)
+    media = [photo, late, lost]
+    [path] = {medium.card_path for medium in media}
+
+    assert medium_of_each_path(media, PERIOD) == {path: late}
+    assert medium_of_each_path(media) == {path: photo}
+
+
+def test_the_camera_s_time_chooses_the_medium_of_a_path_after_a_correction_too() -> None:
+    """The corrected times would choose the other file in both readings (MI39)."""
+    [photo] = numbered(taken_at(T0))
+    corrected = dataclasses.replace(photo, timestamp=T0 + _HOUR)
+    second = same_name(photo, 5)
+    back_inside = dataclasses.replace(same_name(photo, _DAYS_AFTER), timestamp=T0 + _HOUR)
+    [path] = {medium.card_path for medium in (corrected, second, back_inside)}
+
+    assert medium_of_each_path([second, corrected]) == {path: corrected}
+    assert medium_of_each_path([second, back_inside], PERIOD) == {path: back_inside}
+
+
+def test_the_first_photo_is_the_first_in_the_numbering_whatever_time_it_shows() -> None:
+    """A clock that ran back dates the later photos before the first one (D-683)."""
+    first, back = numbered(taken_at(T0), taken_at(T0 - _HOUR))
+
+    assert first_photo([back, first]) == first
+
+
+@pytest.mark.parametrize("seconds", [-5, 5])
+def test_two_files_of_one_name_show_no_jump_of_the_clock(seconds: int) -> None:
+    """Neither of two files of one name follows the other, so no step between them waits (E4).
+
+    Two photos in a row, a second apart, come again. Read one file after another, their four times
+    would step back at the second name.
+    """
+    lost = {"time_confirmed": False}
+    media = numbered(taken_at(T0, **lost), taken_at(T0 + dt.timedelta(seconds=1), **lost))
+    again = [same_name(medium, seconds, **lost) for medium in media]
+
+    assert waiting_reason([*again, *media], DEPLOYMENT, PERIOD, None) is None
+
+
+def test_a_jump_holds_both_files_of_its_name() -> None:
+    """A second file without a confirmed time waits where the clock stepped back (MQ15, MI39).
+
+    The media come in the reverse order, since the camera's numbering alone shows the step back.
+    """
+    first, back = numbered(taken_at(T0), taken_at(T0 - _HOUR))
+    again = same_name(back, 5, time_confirmed=False)
+
+    assert waiting_reason([back, first], DEPLOYMENT, PERIOD, None) is None
+    assert waiting_reason([back, again, first], DEPLOYMENT, PERIOD, None) is (
+        WaitingReason.CLOCK_FAILED
+    )
+
+
+@pytest.mark.parametrize(
+    ("seconds", "confirmed", "reason"),
+    [
+        (_DAYS_AFTER, False, WaitingReason.CLOCK_FAILED),
+        (_DAYS_AFTER, True, WaitingReason.FILES_OUTSIDE_PERIOD),
+        (_DAYS_BEFORE, True, WaitingReason.FILES_OUTSIDE_PERIOD),
+    ],
+    ids=["after the end", "after the end, confirmed", "before the start, confirmed"],
+)
+def test_each_of_two_files_of_one_name_answers_for_its_own_time_outside_the_period(
+    seconds: int, reason: WaitingReason, *, confirmed: bool
+) -> None:
+    """The first file, inside the period and not confirmed, neither hides the second nor waits.
+
+    An archive card whose clock dated one file outside the period waits for her (UC-14 V9.4, E4.1).
+    """
+    lost = {"time_confirmed": False}
+    media = numbered(taken_at(T0), taken_at(T0 + _HOUR, **lost), taken_at(T0 + 2 * _HOUR, **lost))
+    again = same_name(media[1], seconds, time_confirmed=confirmed)
+
+    assert waiting_reason([*media, again], DEPLOYMENT, PERIOD, None) is reason
+
+
+@pytest.mark.parametrize("shown", [T0 - 2 * _HOUR, STOPPED], ids=["a step back", "out of it"])
+def test_a_moved_photo_counts_in_no_numbering_of_the_card_it_left(shown: dt.datetime) -> None:
+    """A photo that she moved, dated before its neighbours, makes none of them wait (V9.4, E7.2)."""
+    lost = {"time_confirmed": False}
+    media = numbered(
+        taken_at(T0),
+        taken_at(shown, deployment=ELSEWHERE, moved_from=DEPLOYMENT, **lost),
+        taken_at(T0 + _HOUR, **lost),
+    )
+
+    assert waiting_reason(media, DEPLOYMENT, PERIOD, None) is None
+
+
+def test_the_clock_rules_read_the_names_in_the_order_of_the_camera() -> None:
+    """IMG_10 follows IMG_9, though a sort of the text puts it first (MI16)."""
+    ninth, tenth = (
+        dataclasses.replace(
+            taken_at(moment, time_confirmed=False),
+            file_name=name,
+            store_path=PurePosixPath("CAM03_R4") / name,
+        )
+        for name, moment in (("IMG_9.JPG", T0), ("IMG_10.JPG", T0 + dt.timedelta(minutes=1)))
+    )
+
+    assert first_photo([tenth, ninth]) == ninth
+    assert waiting_reason([tenth, ninth], DEPLOYMENT, PERIOD, None) is None
 
 
 def test_confirmed_first_photos_before_the_start_wait_as_files_outside_the_period() -> None:

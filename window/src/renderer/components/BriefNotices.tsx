@@ -19,6 +19,7 @@ import {
   useState,
 } from 'react';
 
+import { COMPONENT_TEXTS } from './component-texts.ts';
 import { Glyph } from './icons.tsx';
 import './notice.css';
 
@@ -92,7 +93,7 @@ export function BriefNoticeProvider({
   const value = useMemo(() => ({ show }), [show]);
   return (
     <BriefNoticesContext.Provider value={value}>
-      <Toast.Provider duration={duration} swipeDirection="down" label="Aviso breve">
+      <Toast.Provider duration={duration} swipeDirection="down" label={COMPONENT_TEXTS.briefNotice}>
         {children}
         {shown.map(({ id, notice }) => (
           <Toast.Root
@@ -121,7 +122,7 @@ export function BriefNoticeProvider({
             )}
           </Toast.Root>
         ))}
-        <Toast.Viewport className="brief-notices" label="Avisos breves ({hotkey})" />
+        <Toast.Viewport className="brief-notices" label={COMPONENT_TEXTS.briefNotices} />
       </Toast.Provider>
     </BriefNoticesContext.Provider>
   );

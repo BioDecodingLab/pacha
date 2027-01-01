@@ -28,7 +28,7 @@ from pacha.shared_kernel.dtos import (
     ValueRow,
     ValueTable,
 )
-from pacha.shared_kernel.enumerations import FieldReaders, InterfaceLanguage, Role
+from pacha.shared_kernel.enumerations import FieldReaders, InterfaceLanguage, Role, TaxonRank
 from pacha.shared_kernel.identifiers import FieldValueId, ModelId, ObservationFieldId, SequenceId
 from tests.contracts.operations.contract import Call, Clause
 from tests.support.answers import insert_proposal
@@ -41,6 +41,7 @@ from tests.support.field_restriction_contract import (
 )
 from tests.support.field_update_contract import arrives_changed, change, text
 from tests.support.fields import COORDINATOR, EXPERT, FieldScene, draft, value_row
+from tests.support.value_tables import species_row, species_table
 
 BURROW: Final = "Madriguera"
 DEPENDENT: Final = "Con cría en la madriguera"
@@ -195,6 +196,25 @@ class FieldQueryBinding(FieldBinding):
             and hidden == [self.burrow]
             and (burrow.name, burrow.current_values, burrow.retired_values) == (BURROW, None, None)
         )
+
+    def _call_list_taxonomic_groups(self, clause: Clause) -> dict[str, object]:
+        del clause
+        puma = species_row(
+            "Puma", "Puma concolor", taxon_class="Mammalia", order="Carnivora", family="Felidae"
+        )
+        species = self.scene.field_named("Especie")
+        self.scene.world.service.add_field_values(EXPERT, species, species_table(puma))
+        return {"member": EXPERT}
+
+    def _read_list_taxonomic_groups(self, result: object) -> bool:
+        assert isinstance(result, list)
+        rows = self.scene.world.rows("SELECT name, id FROM taxonomic_group")
+        stored = {str(name): str(identifier) for name, identifier in rows}
+        return [(each.name, each.rank, str(each.group)) for each in result] == [
+            ("Mammalia", TaxonRank.CLASS, stored["Mammalia"]),
+            ("Carnivora", TaxonRank.ORDER, stored["Carnivora"]),
+            ("Felidae", TaxonRank.FAMILY, stored["Felidae"]),
+        ]
 
     def _call_get_observation_field(self, clause: Clause) -> dict[str, object]:
         del clause

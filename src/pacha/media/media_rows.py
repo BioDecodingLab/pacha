@@ -18,6 +18,7 @@ from typing import Final, cast
 
 import peewee
 
+from pacha.media.file_changes import brought_a_file
 from pacha.media.tables import (
     CardMediumRow,
     CardRow,
@@ -229,10 +230,11 @@ def card_labels(cards: Iterable[CardId]) -> Mapping[CardId, str]:
 def imported_cards(deployments: Collection[DeploymentId]) -> list[ImportedCardFacts]:
     """Read the cards that some deployments imported, with what the list of imports shows.
 
-    A card that holds no medium was never imported, so it is left out. The card's row has columns
-    for who imported it and when, but they stay empty, since both are derived attributes (D-235).
-    The contract derives them from the card's last medium (A195), and the record of that medium
-    names the computer, as RecordView.computerOf does (UC-52 V1.1; QR4 in docs/design/media.md).
+    A card without a medium that an import brought was never imported, so it is left out. The
+    card's row has columns for who imported it and when, but they stay empty, since both are
+    derived attributes (D-235). The contract derives them from the card's last medium (A195), and
+    the record of that medium names the computer, as RecordView.computerOf does (UC-52 V1.1; QR4
+    in docs/design/media.md).
 
     Args:
         deployments: The deployments of a survey.
@@ -254,7 +256,16 @@ def imported_cards(deployments: Collection[DeploymentId]) -> list[ImportedCardFa
 
 
 def _facts_of_card(card: CardRow) -> ImportedCardFacts | None:
-    """Read one card's media and make the facts of its import; None when it holds none."""
+    """Make the facts of one card's import from the media it brought; None when it brought none.
+
+    A photo that only its erasure keeps came with an import that a person cancelled, so it gives
+    the card no importer and no time of import (MI38 in docs/design/media.md, UC-52 V1).
+    """
+    # The query looks up the records of each medium of the card. A list of every medium that an
+    # import brought would read the records of all cards again for each card (QA-6).
+    brought = RowRecordRow.select(RowRecordRow.record).where(
+        (RowRecordRow.row == CardMediumRow.id) & brought_a_file()
+    )
     rows = (
         CardMediumRow.select(
             CardMediumRow.id,
@@ -265,7 +276,7 @@ def _facts_of_card(card: CardRow) -> ImportedCardFacts | None:
             MediaRow.file_state,
         )
         .join(MediaRow, on=MediaRow.id == CardMediumRow.id)
-        .where(CardMediumRow.card == card.id)
+        .where((CardMediumRow.card == card.id) & peewee.fn.EXISTS(brought))
         .tuples()
     )
     # peewee's tuples() yields plain tuples, which its stubs type as rows of the model.
@@ -283,7 +294,7 @@ def _facts_of_card(card: CardRow) -> ImportedCardFacts | None:
         last_file=max(dt.datetime.fromisoformat(medium[2]) for medium in media),
     )
     recorded = RowRecordRow.select(RowRecordRow.computer).where(
-        (RowRecordRow.row == last[0]) & RowRecordRow.keeps_row
+        (RowRecordRow.row == last[0]) & brought_a_file()
     )
     # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
     computers = [record.computer for record in recorded if record.computer is not None]

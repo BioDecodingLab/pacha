@@ -8696,6 +8696,17 @@
   ],
   "returns": "list[pacha.shared_kernel.dtos.TargetFieldOffer]"
  },
+ "list_taxonomic_groups": {
+  "module": "annotation",
+  "service": "Annotation",
+  "params": [
+   [
+    "member",
+    "pacha.shared_kernel.identifiers.PersonId"
+   ]
+  ],
+  "returns": "list[pacha.shared_kernel.dtos.TaxonomicGroupListItem]"
+ },
  "list_threat_category_proposals": {
   "module": "annotation",
   "service": "Annotation",
