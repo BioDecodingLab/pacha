@@ -27,7 +27,7 @@ const STATES: ReadonlyMap<string, string> = new Map([
   ['missing-data', 'Escribe el nombre completo.'],
   ['repeated-name', '¿Es otra persona con el mismo nombre?'],
   ['repeated-account', 'Abrir su registro'],
-  ['network-drive', 'unidad de red'],
+  ['network-drive', 'Registraste a Gabriel Ramos'],
   ['unsent-media', 'RIV07_R1: 12 archivos'],
   ['backups', 'Quién guarda COPIA-B7'],
   ['kept-backups', 'Anotar quién las guarda'],
@@ -36,9 +36,14 @@ const STATES: ReadonlyMap<string, string> = new Map([
   ['refused', 'La organización quedaría sin un coordinador activo'],
   ['revoked-computer', 'cuenta cuando llegue a la nube'],
   ['anonymised', 'Persona anonimizada'],
+  ['network-drive-invite', 'Correo o teléfono'],
+  ['expert-invite', 'Carnivora'],
+  ['no-species-groups', 'Registra su especialidad después'],
+  ['expert-page', 'Registrada: Mammalia y Carnivora.'],
 ]);
 
-// The states that the Figma draws, which carry a visual baseline at each width.
+// The states that the Figma draws, and those of a network drive and of a specialty, which no
+// frame draws (D-1117). Each carries a visual baseline at each width.
 const BASELINES = [
   'listing',
   'person-page',
@@ -49,6 +54,9 @@ const BASELINES = [
   'revoke',
   'anonymise',
   'delete',
+  'network-drive-invite',
+  'expert-invite',
+  'expert-page',
 ] as const;
 
 test.skip(
@@ -151,6 +159,58 @@ test('a coordinator revokes a computer with the keyboard alone', async ({
 
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByText('Computadora revocada').first()).toBeVisible();
+});
+
+test('a coordinator invites an expert with a specialty with the keyboard alone', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await open(page, { origin, storyIds }, 'listing');
+  await tabTo(page, page.getByRole('button', { name: 'Invitar persona' }));
+  await page.keyboard.press('Enter');
+  await tabTo(page, page.getByLabel('Nombre completo'));
+  await page.keyboard.type('Gabriel Ramos');
+  await tabTo(page, page.getByLabel('Correo de su cuenta de almacenamiento'));
+  await page.keyboard.type('gabriel@correo.example');
+  // A row of chips takes one Tab, and the arrows move along it (D-1106).
+  await tabTo(page, page.getByRole('button', { name: 'Anotador', exact: true }));
+  await page.keyboard.press('ArrowRight');
+  // The row moves the focus a moment after the arrow, so Space waits for it.
+  await expect(page.getByRole('button', { name: 'Experto' })).toBeFocused();
+  await page.keyboard.press('Space');
+  await tabTo(page, page.getByRole('button', { name: 'Aves' }));
+  await page.keyboard.press('ArrowRight');
+  await expect(page.getByRole('button', { name: 'Mammalia' })).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(page.getByRole('button', { name: 'Mammalia' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await tabTo(page, page.getByRole('button', { name: 'Invitar', exact: true }));
+
+  await page.keyboard.press('Enter');
+
+  await expect(page.getByRole('dialog', { name: 'Registraste a Gabriel Ramos' })).toBeVisible();
+});
+
+test('a coordinator changes a specialty with the keyboard alone', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await open(page, { origin, storyIds }, 'expert-page');
+  await tabTo(page, page.getByRole('button', { name: 'Carnivora' }));
+  await page.keyboard.press('Space');
+  await expect(page.getByRole('button', { name: 'Carnivora' })).toHaveAttribute(
+    'aria-pressed',
+    'false',
+  );
+  await tabTo(page, page.getByRole('button', { name: 'Guardar cambios' }));
+
+  await page.keyboard.press('Enter');
+
+  await expect(page.getByText('Cambios guardados').first()).toBeVisible();
 });
 
 for (const state of BASELINES) {

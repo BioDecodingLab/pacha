@@ -16,9 +16,12 @@ import { RouteTable } from '../../shell/routes.tsx';
 import { storyRows } from '../../shell/story-rows.ts';
 import {
   BACKUP,
+  CARNIVORA,
   COORDINATOR,
   done,
+  IRENE,
   LAPTOP,
+  MAMMALIA,
   MATEO,
   MATEO_DETAIL,
   NOW,
@@ -27,6 +30,7 @@ import {
   peopleApi,
   refused,
   withAnonymised,
+  withSpecialty,
 } from './fixtures.ts';
 import { People } from './People.tsx';
 import { computerName } from './people-view.ts';
@@ -159,7 +163,7 @@ export const Registered: Story = {
   play: async (context) => {
     await inviting(context);
     await within(context.canvasElement.ownerDocument.body).findByText(
-      'Gabriel Ramos quedó registrado',
+      'Registraste a Gabriel Ramos',
     );
   },
 };
@@ -192,19 +196,27 @@ export const RepeatedAccount: Story = {
 /** An organisation on a network drive, which has no join code (V11). */
 export const NetworkDrive: Story = {
   args: {
-    api: peopleApi().answer(
-      '/synchronisation/get_person_invitation',
-      done({
-        person: MATEO,
-        full_name: 'Gabriel Ramos',
-        roles: ['annotator'],
-        status: 'Active',
-        shared_folders: [],
-        join_code: null,
-      }),
-    ),
+    api: peopleApi()
+      .answer('/synchronisation/get_storage_client', done(null))
+      .answer(
+        '/synchronisation/get_person_invitation',
+        done({
+          person: MATEO,
+          full_name: 'Gabriel Ramos',
+          roles: ['annotator'],
+          status: 'Active',
+          shared_folders: [],
+          join_code: null,
+        }),
+      ),
   },
-  play: inviting,
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(await page.findByRole('button', { name: 'Invitar persona' }));
+    await userEvent.type(await page.findByLabelText('Nombre completo'), 'Gabriel Ramos');
+    await userEvent.type(await page.findByLabelText('Correo o teléfono'), '099 000 0000');
+    await userEvent.click(page.getByRole('button', { name: 'Invitar' }));
+  },
 };
 
 /** Setting inactive a person whose computer holds unsent media (V10). */
@@ -315,5 +327,51 @@ export const OwnRecord: Story = {
   args: { api: peopleApi(MARIO) },
   play: async ({ canvasElement }) => {
     await within(canvasElement).findByRole('combobox', { name: 'Idioma' });
+  },
+};
+
+// Opens the invitation of an expert, whose specialty it asks (D-768).
+const invitingExpert: NonNullable<Story['play']> = async ({ canvasElement }) => {
+  const page = within(canvasElement.ownerDocument.body);
+  await userEvent.click(await page.findByRole('button', { name: 'Invitar persona' }));
+  await userEvent.click(await page.findByRole('button', { name: 'Experto' }));
+};
+
+/** The invitation on a network drive, which has no code and no accounts (V11). */
+export const NetworkDriveInvite: Story = {
+  args: { api: peopleApi().answer('/synchronisation/get_storage_client', done(null)) },
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(await page.findByRole('button', { name: 'Invitar persona' }));
+    await page.findByLabelText('Correo o teléfono');
+  },
+};
+
+/** The specialty of an expert, chosen from the species list (D-768). */
+export const ExpertInvite: Story = {
+  play: async (context) => {
+    await invitingExpert(context);
+    const page = within(context.canvasElement.ownerDocument.body);
+    await userEvent.click(await page.findByRole('button', { name: 'Mammalia' }));
+  },
+};
+
+/** A species list with no class, order or family yet (UC-43 V2). */
+export const NoSpeciesGroups: Story = {
+  args: { api: peopleApi().answer('/annotation/list_taxonomic_groups', done([])) },
+  play: async (context) => {
+    await invitingExpert(context);
+    await within(context.canvasElement.ownerDocument.body).findByText(/todavía no tiene clases/u);
+  },
+};
+
+/** The page of an expert with her specialty (UC-36 Retrieve and Update). */
+export const ExpertPage: Story = {
+  args: { api: withSpecialty(peopleApi(), IRENE, [MAMMALIA.group, CARNIVORA.group]) },
+  play: async (context) => {
+    await pressing('Irene Vallejo')(context);
+    await within(context.canvasElement.ownerDocument.body).findByRole('button', {
+      name: 'Carnivora',
+    });
   },
 };

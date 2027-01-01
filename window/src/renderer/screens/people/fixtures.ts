@@ -197,6 +197,38 @@ export function refused<P extends OperationPath>(
   return { outcome: 'refused', refusal: { status, body: { exception } } } as OperationResult<P>;
 }
 
+const group = (
+  last: string,
+  rank: Schemas['TaxonRank'],
+  name: string,
+): Schemas['TaxonomicGroupListItem'] => ({
+  group: `cccccccc-0000-4000-8000-0000000000${last}`,
+  rank,
+  name,
+});
+
+export const MAMMALIA = group('01', 'class', 'Mammalia');
+export const CARNIVORA = group('02', 'order', 'Carnivora');
+export const FELIDAE = group('03', 'family', 'Felidae');
+
+/** The classes, orders and families of an invented species list, in the core's order. */
+export const GROUPS: Schemas['TaxonomicGroupListItem'][] = [
+  group('04', 'class', 'Aves'),
+  MAMMALIA,
+  CARNIVORA,
+  group('05', 'order', 'Rodentia'),
+  group('06', 'family', 'Canidae'),
+  FELIDAE,
+];
+
+/** The client in force of an organisation on Google Drive. */
+export const CLOUD_CLIENT: Schemas['ClientInForce'] = {
+  storage: 'GoogleDrive',
+  client_id: 'cliente-inventado',
+  audience: 'External',
+  secret_expiry: null,
+};
+
 /** A fake core whose answer about one person depends on whom the screen asks for. */
 export class PeopleApi extends FakeLocalApi {
   /** The details as this fake answers them, which a test replaces for one person. */
@@ -246,6 +278,8 @@ export function peopleApi(signedIn: Schemas['SignedInPerson'] = NORA): PeopleApi
     .answer('/synchronisation/get_person_by_contact', done(null))
     .answer('/synchronisation/get_person_by_full_name', done(null))
     .answer('/synchronisation/create_person', done(undefined))
+    .answer('/synchronisation/get_storage_client', done(CLOUD_CLIENT))
+    .answer('/annotation/list_taxonomic_groups', done(GROUPS))
     .answer(
       '/synchronisation/get_person_invitation',
       done({
@@ -296,6 +330,26 @@ export function peopleApi(signedIn: Schemas['SignedInPerson'] = NORA): PeopleApi
       ]),
     )
     .answer('/annotation/exclude_person_answers', done(undefined));
+  return api;
+}
+
+/**
+ * Gives one person of a fake a specialty.
+ *
+ * @param api - The fake that answers.
+ * @param person - Whose specialty it is.
+ * @param specialty - Her groups by identifier.
+ * @returns The same fake.
+ */
+export function withSpecialty(
+  api: PeopleApi,
+  person: string,
+  specialty: readonly string[],
+): PeopleApi {
+  const detail = api.details.get(person);
+  if (detail !== undefined) {
+    api.details.set(person, { ...detail, specialty: [...specialty] });
+  }
   return api;
 }
 

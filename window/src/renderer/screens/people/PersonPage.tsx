@@ -28,11 +28,14 @@ import {
   OpenAssignmentDialog,
   RevokeDialog,
 } from './PersonDialogs.tsx';
+import { SpecialtyField } from './SpecialtyField.tsx';
+import { SpecialtyText } from './SpecialtyText.tsx';
 import {
   agoText,
   computerName,
   dayText,
   fullNameText,
+  hasSpecialty,
   percentDone,
   type PersonDetail,
   type Role,
@@ -40,6 +43,7 @@ import {
   type RoleForm,
   ROLES,
   shownName,
+  specialtyChange,
 } from './people-view.ts';
 import {
   ASSIGNMENT_STATES,
@@ -49,6 +53,7 @@ import {
   SECURITY_ACTS,
   TEXTS,
 } from './texts.ts';
+import { useTaxonomicGroups } from './use-taxonomic-groups.ts';
 import type { components } from '../../../shared/api/schema.ts';
 
 type Schemas = components['schemas'];
@@ -124,9 +129,7 @@ export function PersonPage(props: PersonPageProps): ReactNode {
   return (
     <>
       {back}
-      {/* Keyed by the reading, so the switches start from what the person holds now (E8). */}
       <PersonForm
-        key={JSON.stringify(detail.value.roles) + detail.value.status}
         {...props}
         // Every heading and dialog of the page reads the name from here, never a blank one.
         detail={{ ...detail.value, full_name: shownName(detail.value) }}
@@ -140,6 +143,16 @@ export function PersonPage(props: PersonPageProps): ReactNode {
       />
     </>
   );
+}
+
+// The switches and fields as they start: the roles she holds, and no new specialist yet.
+function formOf(detail: PersonDetail): RoleForm {
+  return {
+    roles: detail.roles.map((one) => one.role),
+    endsOn: '',
+    escalationDays: '',
+    batchDays: '',
+  };
 }
 
 interface PersonFormProps extends PersonPageProps {
@@ -174,12 +187,18 @@ function PersonForm({
   const notices = useBriefNotices();
   const person = detail.person;
   const held = detail.roles.map((one) => one.role);
-  const [form, setForm] = useState<RoleForm>({
-    roles: held,
-    endsOn: '',
-    escalationDays: '',
-    batchDays: '',
-  });
+  const [form, setForm] = useState<RoleForm>(() => formOf(detail));
+  const [specialty, setSpecialty] = useState<readonly string[]>(detail.specialty);
+  // The switches and chips start again from what she holds whenever a new reading differs (E8).
+  // The page keeps its elements, so a save leaves the keyboard focus on its button (D-1106).
+  const reading = JSON.stringify([detail.roles, detail.specialty, detail.status]);
+  const [shownReading, setShownReading] = useState(reading);
+  if (shownReading !== reading) {
+    setShownReading(reading);
+    setForm(formOf(detail));
+    setSpecialty(detail.specialty);
+  }
+  const species = useTaxonomicGroups(coordinator);
   const [busy, setBusy] = useState(false);
   const lastAct = useLoaded(
     () => read(api, '/synchronisation/get_latest_security_act', { member: coordinator, person }),
@@ -206,7 +225,8 @@ function PersonForm({
       keeps
         ? { kind: 'ready' as const, value: [] }
         : read(api, '/media/list_backups_kept', { coordinator, person }),
-    `${person} ${String(revision)}`,
+    // The key names `keeps` too, since the reading that turns it arrives after the revision.
+    `${person} ${String(revision)} ${String(keeps)}`,
   );
 
   const done = (text: string): void => {
@@ -304,17 +324,23 @@ function PersonForm({
   };
 
   const save = async (): Promise<void> => {
-    const changes = roleChanges(held, form);
-    if (changes === null) {
-      setMessage(TEXTS.noChanges);
-      return;
-    }
-    if (changes === 'incomplete') {
+    const roles = roleChanges(held, form);
+    if (roles === 'incomplete') {
       setMessage(TEXTS.specialistMissing);
       return;
     }
+    const groupsChosen = specialtyChange(detail.specialty, specialty, form.roles);
+    if (roles === null && groupsChosen === null) {
+      setMessage(TEXTS.noChanges);
+      return;
+    }
     setBusy(true);
-    await change(changes);
+    await change({
+      roles_to_grant: roles?.roles_to_grant ?? [],
+      roles_to_remove: roles?.roles_to_remove ?? [],
+      specialty: groupsChosen,
+      status: null,
+    });
     setBusy(false);
   };
 
@@ -475,6 +501,25 @@ function PersonForm({
               </div>
             )}
           </section>
+          {hasSpecialty(form.roles) && (
+            <section className="people__card" aria-label={TEXTS.specialty}>
+              <CardHeader
+                title={TEXTS.specialty}
+                subtitle={TEXTS.specialtySubtitle}
+                icon={<Glyph name="paw" />}
+                iconTone={TileTone.Info}
+              />
+              <SpecialtyText groups={species.groups} held={detail.specialty} />
+              <SpecialtyField
+                list={species}
+                value={specialty}
+                onValueChange={(chosen) => {
+                  setMessage(null);
+                  setSpecialty(chosen);
+                }}
+              />
+            </section>
+          )}
           <section className="people__card" aria-label={TEXTS.activityTitle}>
             <CardHeader
               title={TEXTS.activityTitle}

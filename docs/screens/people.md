@@ -4,7 +4,7 @@
 
 ## Overview
 
-The people screen is «Personas», at the address `#/personas` of the group «Coordinar»; «Tu registro» also opens at `#/tu-registro`. A coordinator lists, invites, changes, sets inactive, anonymises and deletes people, gives and removes their roles, and revokes a computer, as [UC-36](../use-cases/UC-36.md) describes. Any person disconnects her own computers and chooses her language in «Tu registro» ([D-600](../decisions.md#phase-2-requirements-september-to-november-2026)). The screen follows its Figma frames ([D-1117](../decisions.md#how-the-coding-runs)), and the refinements below record where it departs.
+The people screen is «Personas», at the address `#/personas` of the group «Coordinar»; «Tu registro» also opens at `#/tu-registro`. A coordinator lists, invites, changes, sets inactive, anonymises and deletes people, gives and removes their roles and specialties, and revokes a computer, as [UC-36](../use-cases/UC-36.md) describes. Any person disconnects her own computers and chooses her language in «Tu registro» ([D-600](../decisions.md#phase-2-requirements-september-to-november-2026)). The screen follows its Figma frames ([D-1117](../decisions.md#how-the-coding-runs)), and the refinements below record where it departs.
 
 ## Background
 
@@ -17,6 +17,7 @@ The following table defines each term that this page relies on, with one example
 | join code | The short text that a coordinator sends to an invited person, who pastes it when she opens PACHA. | «BOSQUE-7K3M-Q9TD». |
 | revoke | To stop accepting what one computer signs from then on. | A lost laptop. |
 | anonymise | To erase a person's name and contact while keeping her work ([D-770](../decisions.md#phase-2-requirements-september-to-november-2026)). | A former volunteer asks to leave. |
+| specialty | The classes, orders and families that an expert or a specialist knows, chosen from the species list ([D-768](../decisions.md#phase-2-requirements-september-to-november-2026)). | «Mammalia» and «Carnivora». |
 
 ## Pages of the screen and the operations behind them
 
@@ -25,15 +26,15 @@ The following table gives each page or dialog, the flow of UC-36 it serves and t
 | Page or dialog | Flow of UC-36 | Operations |
 | --- | --- | --- |
 | Listing with figures, filters, search and pages of five | Retrieve | `get_people_listing`, `get_person`, `get_person_by_contact` |
-| «Invitar a una persona» and the join code | Create, V1, V7, V11, E1, E5 | `get_person_by_full_name`, `create_person`, `get_person_by_contact`, `get_person`, `get_person_invitation` |
-| One person: data, roles, activity, computers, assignments and kept backups | Retrieve, Update, V2, V3, V9, E6, E8, E9, E13 | `get_person`, `update_person`, `get_latest_security_act`, `list_backups_kept`, `list_active_coordinators` |
+| «Invitar a una persona» and the join code | Create, V1, V7, V11, E1, E5 | `get_storage_client`, `list_taxonomic_groups`, `get_person_by_full_name`, `create_person`, `get_person_by_contact`, `get_person`, `get_person_invitation` |
+| One person: data, roles, specialty, activity, computers, assignments and kept backups | Retrieve, Update, V2, V3, V9, E6, E8, E9, E12, E13 | `get_person`, `list_taxonomic_groups`, `update_person`, `get_latest_security_act`, `list_backups_kept`, `list_active_coordinators` |
 | Deactivation, open assignment and backups | V9, V10, E3 | `list_unsent_media`, `update_person`, `list_open_assignments`, `list_backups_kept`, `list_active_coordinators`, `record_backup_keeper`, `get_person` |
 | Removal of an expert or specialist role | V12 | `list_fields_leaving_final`, `exclude_person_answers` |
 | Revocation of a computer | V4, V10 | `get_connected_device`, `list_unsent_media`, `revoke_computer_key` |
 | Anonymising | E7 | `get_anonymisation_warning`, `anonymise_person` |
 | Deletion | Delete, E2, V10 | `list_unsent_media`, `delete_person`, `get_person_removal` |
 | «Qué puede hacer cada rol» | V5 | `list_role_permissions` |
-| «Tu registro» | V6, V8, E11 | `list_connected_devices`, `disconnect_computer`, `get_language`, `change_language` |
+| «Tu registro» | Retrieve, V6, V8, E11 | `list_connected_devices`, `disconnect_computer`, `get_language`, `change_language`, and for a coordinator who is an expert or specialist `get_person`, `list_taxonomic_groups` |
 
 A refused act shows the reason in words, and E6 names the coordinator who must act. A full cloud stops every act except the security acts, which the core saves into its reserve (E12). A person whose name the core leaves empty never shows blank.
 
@@ -41,17 +42,32 @@ No record carries a full name ([D-770](../decisions.md#phase-2-requirements-sept
 
 On a network drive, a person who signed up waits in the list with «Espera un rol» as soon as a coordinator's exchange brings her file. The coordinator then gives her a role or deletes her, as with any other person ([D-1003](../decisions.md#phase-2-requirements-september-to-november-2026), [the sign-ups that wait](../design/synchronisation-and-membership.md#how-a-new-computer-key-comes-to-be-trusted)).
 
+## The invitation and the specialty
+
+The invitation asks `get_storage_client` when it opens. The answer decides its words, as the following table shows:
+
+| Storage | What the dialog says and asks |
+| --- | --- |
+| Google Drive or OneDrive | The dialog promises the shared folder and a join code, and asks for the e-mail of the storage account. |
+| Network drive, for which the core answers nothing ([D-812](../decisions.md#phase-2-requirements-september-to-november-2026)) | The dialog says that no code exists, asks for «Correo o teléfono» and checks no e-mail form ([D-933](../decisions.md#phase-2-requirements-september-to-november-2026)). An empty or repeated contact names no account. |
+| Not read yet, or the read failed | The dialog promises neither a code nor a shared folder, uses the words of a network drive for the contact, and the coordinator can still invite. |
+
+An expert in the invitation, and an expert or specialist on a person's page, take a specialty from `list_taxonomic_groups`. The coordinator picks groups under «Clase», «Orden» and «Familia» and never types one ([D-768](../decisions.md#phase-2-requirements-september-to-november-2026)). The specialty may stay empty until later, and an invitation without the expert role sends none.
+
+`update_person` takes the whole specialty and replaces the old one, so a released group leaves it. The page sends a specialty only when it changed. A change of specialty needs room in the cloud, so a full cloud still saves the removal of a role that the page sends alone (E12).
+
 ## States
 
 The stories of the screen show the following states:
 
 - the listing, the core that does not answer, an anonymised person and the role matrix;
 - one person, a new specialist, a refusal on the page, a revoked computer and the backups she keeps;
-- the invitation, missing data, a repeated name, a repeated account, a network drive and the join code;
+- the invitation, on a cloud storage and on a network drive, missing data, a repeated name, a repeated account and the join code;
+- the specialty of an expert in the invitation and on a page, and a species list with no group;
 - the open assignment, unsent media, the backups, the exclusion, the revocation, anonymising and deletion;
 - «Tu registro».
 
-Each state passes axe in the light and dark modes. Each state that the Figma draws has a baseline at 1440, 1024 and 640 px. The listing has one in dark mode, as its dark frame draws it, and the person's page has one too.
+Each state passes axe in the light and dark modes. Each state that the Figma draws has a baseline at 1440, 1024 and 640 px. The listing has one in dark mode, as its dark frame draws it, and the person's page has one too. No frame draws a network drive or a specialty, so three states have baselines of their own: the invitation on a network drive, the specialty of an expert in the invitation and an expert's page. Two keyboard paths give and change a specialty.
 
 ## Refinements of the Figma
 
@@ -59,6 +75,11 @@ The following table records each departure from the frames and its reason:
 
 | Refinement | Reason |
 | --- | --- |
+| A specialty shows as rows of chips under «Especialidad», with its names written out above them on a person's page. | No frame draws a specialty, and the design system's chips take several choices ([D-1117](../decisions.md#how-the-coding-runs)). |
+| A species list that could not be read offers «Reintentar» in the specialty, and the focus stays on the specialty. | No frame draws this failure, and its message asks the coordinator to try again ([D-1117](../decisions.md#how-the-coding-runs)). |
+| A network drive changes the lead and the contact field, and the dialog says nothing that a network drive lacks. | No frame draws a network drive ([D-1114](../decisions.md#how-the-coding-runs)). |
+| The title of a registration reads «Registraste a Gabriel Ramos». | PACHA records no gender, so the title names the act ([D-1114](../decisions.md#how-the-coding-runs)). |
+| A group of a specialty that the species list does not name shows as a count, and a save keeps it. | Two computers may make two groups of one name, and a group may not have arrived yet. A save that dropped the group would erase it from the record unseen. |
 | The column reads «Última sincronización», not «Última actividad». | No read gives a person's last activity; her computers give their last synchronisation. |
 | Each row shows the count of open assignments, and the header the holders of the coordinators' folder. | UC-36 Retrieve asks for both. |
 | The header holds a button «Tu registro», and a person who is no coordinator sees only that page at `#/personas`. | The Figma opens the page from her name, which the sidebar's card does at `#/tu-registro` ([application frame](application-frame.md)). The button is a second way from the listing. |
@@ -86,7 +107,9 @@ The following table records each departure from the frames and its reason:
 
 The screen leaves the following points open:
 
-- No operation lists the taxonomic groups, so the screen neither sets nor shows the specialty of an expert or specialist ([D-768](../decisions.md#phase-2-requirements-september-to-november-2026)).
+- Only a coordinator reads a specialty, since `get_person` is the coordinators' read ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026)). An expert or specialist who is no coordinator therefore sees no specialty in «Tu registro», although [D-768](../decisions.md#phase-2-requirements-september-to-november-2026) says that she does. A read of her own record would close the gap.
+- A coordinator cannot remove a group that the species list does not name, such as the second of two groups called «Mammalia». The page counts the group, draws no chip for it and sends it again at each save.
+- The deletion dialog says that PACHA stops sharing folders with the contact, also on a network drive, where PACHA shares nothing.
 - The exclusion preview of V12 gives two counts and lists no field. `list_fields_leaving_final` carries identifiers only, and no operation of the screen names a field or a sequence.
 - The core marks no person as anonymised. An inactive person who has neither name therefore reads as anonymised. She also reads so while she has no display name and this computer has not read her person file.
 - `change_language` records the choice, and every screen is still in Spanish (V8).

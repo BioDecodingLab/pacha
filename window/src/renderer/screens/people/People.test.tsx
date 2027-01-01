@@ -15,13 +15,17 @@ import {
   annotatorApi,
   AUTHOR,
   BACKUP,
+  CARNIVORA,
   COORDINATOR,
   HUGO,
   done,
   ELISA,
+  FELIDAE,
+  GROUPS,
   IRENE,
   JOIN_CODE,
   LAPTOP,
+  MAMMALIA,
   MATEO,
   MATEO_DETAIL,
   NOW,
@@ -30,8 +34,9 @@ import {
   peopleApi,
   refused,
   withAnonymised,
+  withSpecialty,
 } from './fixtures.ts';
-import { People } from './People.tsx';
+import { OwnRecordScreen, People } from './People.tsx';
 import { computerName, type PersonDetail, type PersonListItem, type Role } from './people-view.ts';
 
 function open(api: PeopleApi = peopleApi()): { api: PeopleApi; user: UserEvent } {
@@ -206,14 +211,18 @@ describe('the invitation', () => {
         join_code: null,
       }),
     );
+    api.answer('/synchronisation/get_storage_client', done(null));
     const { user } = open(api);
 
-    await fill(user);
+    await press(user, 'Invitar persona');
+    await user.type(screen.getByLabelText('Nombre completo'), 'Gabriel Ramos');
+    await user.type(await screen.findByLabelText('Correo o teléfono'), '099 000 0000');
     await confirm(user, 'Invitar');
 
-    expect(await screen.findByText(/unidad de red/u)).toBeVisible();
-    expect(screen.queryByLabelText('Código de unión')).toBeNull();
-    expect(screen.queryByText(/PACHA compartió/u)).toBeNull();
+    const registered = await screen.findByRole('dialog', { name: 'Registraste a Gabriel Ramos' });
+    expect(registered).toHaveTextContent('La organización usa una unidad de red');
+    expect(within(registered).queryByLabelText('Código de unión')).toBeNull();
+    expect(registered).not.toHaveTextContent('PACHA compartió');
   });
 
   it('warns of a repeated full name and goes on once confirmed (V7)', async () => {
@@ -249,7 +258,12 @@ describe('the invitation', () => {
     await confirm(user, 'Invitar');
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Es Irene Vallejo: experto, inactivo, con gabriel@correo.example.',
+      'Ya existe una persona con esa cuenta de almacenamiento. ' +
+        'Es Irene Vallejo: experto, inactivo, con gabriel@correo.example.',
+    );
+    expect(screen.getByLabelText('Correo de su cuenta de almacenamiento')).toHaveAttribute(
+      'type',
+      'email',
     );
     expect(asked(api, '/synchronisation/get_person_by_contact')).toEqual({
       coordinator: COORDINATOR,
@@ -1835,5 +1849,528 @@ describe('a person whose person file no exchange has read yet', () => {
     await confirm(user, 'Invitar');
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Es Irene V.: anotador, activo');
+  });
+});
+
+// A chip of one rank's row, which is a pressed or released button (D-1106).
+const chip = async (rank: string, name: string): Promise<HTMLElement> =>
+  within(await screen.findByRole('toolbar', { name: rank })).getByRole('button', { name });
+
+// Every word that promises what only a cloud storage has: a code, an account or a shared folder.
+const CLOUD_WORDS = /código de unión|cuenta|carpeta/u;
+
+async function openInvitation(api: PeopleApi): Promise<UserEvent> {
+  const { user } = open(api);
+  await press(user, 'Invitar persona');
+  await user.type(screen.getByLabelText('Nombre completo'), 'Gabriel Ramos');
+  return user;
+}
+
+const createdWith = (api: PeopleApi): unknown => sent(api, '/synchronisation/create_person');
+
+describe('the invitation on each kind of storage (UC-36 V11, D-812)', () => {
+  it('asks how to reach the person on a network drive and takes a telephone number', async () => {
+    const api = peopleApi().answer('/synchronisation/get_storage_client', done(null));
+    const user = await openInvitation(api);
+    await screen.findByText(/Dale acceso con los permisos de la unidad/u);
+    const words = dialog().textContent;
+
+    const field = screen.getByLabelText('Correo o teléfono');
+    await user.type(field, '099 000 0000');
+    const form = field.getAttribute('type');
+    await confirm(user, 'Invitar');
+
+    // A telephone number has no e-mail form to check. The lead says that no code exists and
+    // promises neither an account nor a shared folder.
+    expect(form).toBe('text');
+    expect(words).toContain('así que no hay código de unión');
+    expect(words).not.toMatch(/cuenta|carpeta|te muestra/u);
+    expect(screen.queryByLabelText('Correo de su cuenta de almacenamiento')).toBeNull();
+    expect(createdWith(api)).toMatchObject([{ person: { contact: '099 000 0000' } }]);
+    expect(asked(api, '/synchronisation/get_storage_client')).toEqual({
+      coordinator: COORDINATOR,
+    });
+  });
+
+  it.each([
+    ['fails', { outcome: 'core-unavailable' } as const],
+    ['never ends', undefined],
+  ])('promises nothing and still invites while the read of the storage %s', async (_, answer) => {
+    const api = peopleApi();
+    if (answer === undefined) {
+      api.pending.add('/synchronisation/get_storage_client');
+    } else {
+      api.answer('/synchronisation/get_storage_client', answer);
+    }
+    const user = await openInvitation(api);
+    await user.type(screen.getByLabelText('Correo o teléfono'), 'gabriel@correo.example');
+    const words = dialog().textContent;
+
+    await confirm(user, 'Invitar');
+
+    expect(words).not.toMatch(CLOUD_WORDS);
+    await screen.findByDisplayValue(JOIN_CODE);
+    expect(createdWith(api)).toHaveLength(1);
+  });
+
+  it('words the registration without a gender', async () => {
+    const api = peopleApi();
+    const user = await openInvitation(api);
+    await user.type(
+      screen.getByLabelText('Correo de su cuenta de almacenamiento'),
+      'gabriel@correo.example',
+    );
+
+    await confirm(user, 'Invitar');
+
+    expect(
+      await screen.findByRole('dialog', { name: 'Registraste a Gabriel Ramos' }),
+    ).toBeVisible();
+  });
+});
+
+// A storage that was not read takes the words of a network drive, which promise no account and
+// no code (UC-36 V11).
+describe.each([
+  [
+    'on a network drive',
+    (api: PeopleApi) => api.answer('/synchronisation/get_storage_client', done(null)),
+  ],
+  [
+    'after the read of the storage failed',
+    (api: PeopleApi) =>
+      api.answer('/synchronisation/get_storage_client', { outcome: 'core-unavailable' }),
+  ],
+])('the words about the contact %s', (_, storage) => {
+  const without = (): PeopleApi => storage(peopleApi());
+
+  async function invite(api: PeopleApi): Promise<void> {
+    const user = await openInvitation(api);
+    await user.type(await screen.findByLabelText('Correo o teléfono'), '099 000 0000');
+    await confirm(user, 'Invitar');
+  }
+
+  it('asks for the e-mail or the telephone of an empty field', async () => {
+    const api = without();
+    const user = await openInvitation(api);
+    const field = await screen.findByLabelText('Correo o teléfono');
+
+    await confirm(user, 'Invitar');
+
+    expect(screen.getByText('Escribe su correo o su teléfono.')).toBeVisible();
+    expect(field).toHaveAttribute('type', 'text');
+    expect(createdWith(api)).toEqual([]);
+  });
+
+  it('names no account when a repeated contact stops the invitation', async () => {
+    await invite(
+      without().answer('/synchronisation/create_person', refused(409, 'ContactAlreadyRegistered')),
+    );
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Ya existe una persona con ese contacto.');
+    expect(alert).not.toHaveTextContent('cuenta');
+  });
+
+  it('names no join code when it cannot read the invitation', async () => {
+    await invite(
+      without().answer('/synchronisation/get_person_invitation', { outcome: 'core-unavailable' }),
+    );
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'PACHA registró a la persona, pero no pudo leer la invitación.',
+    );
+  });
+});
+
+describe('the specialty in the invitation (UC-36 Create, D-768)', () => {
+  async function expert(api: PeopleApi = peopleApi()): Promise<UserEvent> {
+    const user = await openInvitation(api);
+    await user.type(
+      screen.getByLabelText('Correo de su cuenta de almacenamiento'),
+      'gabriel@correo.example',
+    );
+    await press(user, 'Experto');
+    return user;
+  }
+
+  it('sends the groups that she picks for an expert', async () => {
+    const api = peopleApi();
+    const user = await expert(api);
+
+    await user.click(await chip('Clase', 'Mammalia'));
+    await user.click(await chip('Orden', 'Carnivora'));
+    await confirm(user, 'Invitar');
+
+    await screen.findByDisplayValue(JOIN_CODE);
+    expect(createdWith(api)).toMatchObject([
+      { person: { specialty: [MAMMALIA.group, CARNIVORA.group] } },
+    ]);
+    expect(asked(api, '/annotation/list_taxonomic_groups')).toEqual({ member: COORDINATOR });
+    expect(screen.queryByRole('textbox', { name: 'Especialidad' })).toBeNull();
+  });
+
+  it('asks nothing of an annotator and sends no specialty of a dropped expert role', async () => {
+    const api = peopleApi();
+    const user = await expert(api);
+    await user.click(await chip('Clase', 'Mammalia'));
+
+    await press(user, 'Experto');
+    const field = screen.queryByRole('toolbar', { name: 'Clase' });
+    await confirm(user, 'Invitar');
+
+    expect(field).toBeNull();
+    await screen.findByDisplayValue(JOIN_CODE);
+    expect(createdWith(api)).toMatchObject([{ person: { specialty: [] } }]);
+  });
+
+  it('says that the species list has no group and lets the invitation go on', async () => {
+    const api = peopleApi().answer('/annotation/list_taxonomic_groups', done([]));
+    const user = await expert(api);
+    const said = await screen.findByText(/todavía no tiene clases, órdenes ni familias/u);
+
+    await confirm(user, 'Invitar');
+
+    expect(said).toHaveTextContent(
+      'La lista de especies todavía no tiene clases, órdenes ni familias. Registra su ' +
+        'especialidad después, desde su página.',
+    );
+    await screen.findByDisplayValue(JOIN_CODE);
+    expect(createdWith(api)).toMatchObject([{ person: { specialty: [] } }]);
+  });
+
+  it('says that it could not read the species list and lets the invitation go on', async () => {
+    const api = peopleApi().answer('/annotation/list_taxonomic_groups', {
+      outcome: 'core-unavailable',
+    });
+    const user = await expert(api);
+    await screen.findByText('PACHA todavía no responde. Espera un momento y reintenta.');
+
+    await confirm(user, 'Invitar');
+
+    await screen.findByDisplayValue(JOIN_CODE);
+    expect(createdWith(api)).toMatchObject([{ person: { specialty: [] } }]);
+  });
+
+  it('says that it is reading the species list while the list has not arrived', async () => {
+    const api = peopleApi();
+    api.pending.add('/annotation/list_taxonomic_groups');
+
+    await expert(api);
+
+    expect(screen.getByRole('status')).toHaveTextContent('Leyendo la lista de especies');
+  });
+
+  it('reads the species list again on «Reintentar» and keeps the focus in the field', async () => {
+    const api = peopleApi().answer('/annotation/list_taxonomic_groups', {
+      outcome: 'core-unavailable',
+    });
+    const user = await expert(api);
+    // The first retry fails too, and the next one must still read.
+    await press(user, 'Reintentar');
+    api.answer('/annotation/list_taxonomic_groups', done(GROUPS));
+
+    await press(user, 'Reintentar');
+
+    await chip('Clase', 'Mammalia');
+    expect(screen.getByRole('group', { name: 'Especialidad' })).toHaveFocus();
+  });
+
+  it('draws no row for a rank that has no group', async () => {
+    const api = peopleApi().answer('/annotation/list_taxonomic_groups', done([MAMMALIA]));
+
+    await expert(api);
+
+    await chip('Clase', 'Mammalia');
+    expect(screen.queryByRole('toolbar', { name: 'Orden' })).toBeNull();
+    expect(screen.queryByRole('toolbar', { name: 'Familia' })).toBeNull();
+  });
+
+  it('keeps the picked groups when the core refuses the invitation', async () => {
+    const api = peopleApi().answer(
+      '/synchronisation/create_person',
+      refused(409, 'ContactAlreadyRegistered'),
+    );
+    const user = await expert(api);
+    await user.click(await chip('Clase', 'Mammalia'));
+
+    await confirm(user, 'Invitar');
+
+    await screen.findByRole('alert');
+    expect(await chip('Clase', 'Mammalia')).toHaveAttribute('aria-pressed', 'true');
+  });
+});
+
+// Irene, an expert who holds these groups.
+const irene = (...specialty: string[]): PeopleApi => withSpecialty(peopleApi(), IRENE, specialty);
+
+const changesSent = (api: PeopleApi): unknown =>
+  sent(api, '/synchronisation/update_person').map(
+    (input) => (input as { changes: unknown }).changes,
+  );
+
+describe('the specialty on a page (UC-36 Update and V2, D-768)', () => {
+  it('shows her groups by name and saves a change with her whole specialty', async () => {
+    // Held in the other order, so the sentence shows that it follows the order of the list.
+    const api = irene(CARNIVORA.group, MAMMALIA.group);
+    const { user } = await openPerson('Irene Vallejo', api);
+    await screen.findByText('Registrada: Mammalia y Carnivora.');
+
+    await user.click(await chip('Orden', 'Carnivora'));
+    await user.click(await chip('Familia', 'Felidae'));
+    // The sentence names what is recorded, so a choice that is not saved leaves it as it was.
+    expect(screen.getByText('Registrada: Mammalia y Carnivora.')).toBeVisible();
+    await press(user, 'Guardar cambios');
+
+    await screen.findByText('Cambios guardados');
+    expect(changesSent(api)).toEqual([
+      {
+        roles_to_grant: [],
+        roles_to_remove: [],
+        specialty: [MAMMALIA.group, FELIDAE.group],
+        status: null,
+      },
+    ]);
+  });
+
+  it('empties her specialty when she releases every group', async () => {
+    const api = irene(MAMMALIA.group);
+    const { user } = await openPerson('Irene Vallejo', api);
+
+    await user.click(await chip('Clase', 'Mammalia'));
+    await press(user, 'Guardar cambios');
+
+    await screen.findByText('Cambios guardados');
+    expect(changesSent(api)).toMatchObject([{ specialty: [] }]);
+  });
+
+  it.each([
+    [1, '1 grupo que la lista de especies no nombra'],
+    [2, '2 grupos que la lista de especies no nombra'],
+  ])('counts and keeps %i of her groups that the list does not name', async (count, words) => {
+    const unnamed = [
+      'dddddddd-0000-4000-8000-000000000001',
+      'dddddddd-0000-4000-8000-000000000002',
+    ].slice(0, count);
+    const api = irene(...unnamed);
+    const { user } = await openPerson('Irene Vallejo', api);
+    await screen.findByText(`Registrada: ${words}.`);
+
+    await user.click(await chip('Familia', 'Felidae'));
+    await press(user, 'Guardar cambios');
+
+    await screen.findByText('Cambios guardados');
+    expect(changesSent(api)).toMatchObject([{ specialty: [...unnamed, FELIDAE.group] }]);
+  });
+
+  it('keeps the focus on «Guardar cambios» once the saved specialty is read back', async () => {
+    const api = irene(MAMMALIA.group);
+    const { user } = await openPerson('Irene Vallejo', api);
+    await user.click(await chip('Familia', 'Felidae'));
+    withSpecialty(api, IRENE, [MAMMALIA.group, FELIDAE.group]);
+
+    await press(user, 'Guardar cambios');
+
+    await screen.findByText('Registrada: Mammalia y Felidae.');
+    expect(screen.getByRole('button', { name: 'Guardar cambios' })).toHaveFocus();
+  });
+
+  it('drops the message of the page once she picks a group', async () => {
+    const { user } = await openPerson('Irene Vallejo', irene(MAMMALIA.group));
+    await press(user, 'Guardar cambios');
+    await screen.findByRole('alert');
+
+    await user.click(await chip('Familia', 'Felidae'));
+
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('saves nothing when the groups are as they were', async () => {
+    const api = irene(MAMMALIA.group);
+    const { user } = await openPerson('Irene Vallejo', api);
+    const mammalia = await chip('Clase', 'Mammalia');
+    await user.click(mammalia);
+    await user.click(mammalia);
+
+    await press(user, 'Guardar cambios');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('No hay cambios que guardar.');
+    expect(changesSent(api)).toEqual([]);
+  });
+
+  it('sends no specialty with a role removed, which a full cloud still takes (E12)', async () => {
+    const api = irene(MAMMALIA.group);
+    const { user } = await openPerson('Irene Vallejo', api);
+    await user.click(await chip('Familia', 'Felidae'));
+
+    await user.click(screen.getByRole('switch', { name: 'Experto' }));
+    const field = screen.queryByRole('toolbar', { name: 'Clase' });
+    await press(user, 'Guardar cambios');
+
+    await waitFor(() => {
+      expect(changesSent(api)).toMatchObject([{ roles_to_remove: ['expert'], specialty: null }]);
+    });
+    expect(field).toBeNull();
+  });
+
+  it('shows the specialty that someone else recorded meanwhile (E8)', async () => {
+    const api = irene(MAMMALIA.group).answer(
+      '/synchronisation/update_person',
+      refused(409, 'PersonChangedMeanwhile'),
+    );
+    const { user } = await openPerson('Irene Vallejo', api);
+    await user.click(await chip('Familia', 'Felidae'));
+    withSpecialty(api, IRENE, [CARNIVORA.group]);
+
+    await press(user, 'Guardar cambios');
+
+    expect(await screen.findByText('Registrada: Carnivora.')).toBeVisible();
+    expect(await chip('Orden', 'Carnivora')).toHaveAttribute('aria-pressed', 'true');
+    expect(await chip('Familia', 'Felidae')).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('drops her unsaved choices when someone else set her inactive meanwhile (E8)', async () => {
+    const api = irene(MAMMALIA.group).answer(
+      '/synchronisation/update_person',
+      refused(409, 'PersonChangedMeanwhile'),
+    );
+    const { user } = await openPerson('Irene Vallejo', api);
+    await user.click(await chip('Familia', 'Felidae'));
+    const detail = api.details.get(IRENE);
+    if (detail !== undefined) {
+      api.details.set(IRENE, { ...detail, status: 'Inactive' });
+    }
+
+    await press(user, 'Guardar cambios');
+
+    await screen.findByRole('button', { name: 'Reactivar' });
+    expect(await chip('Familia', 'Felidae')).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('asks a new specialist for the specialty too', async () => {
+    const { api, user } = await openPerson('Mateo Ibarra');
+    const before = screen.queryByRole('toolbar', { name: 'Clase' });
+
+    await user.click(screen.getByRole('switch', { name: 'Especialista' }));
+    await user.type(screen.getByLabelText('Fecha de fin'), '2027-04-19');
+    await user.type(screen.getByLabelText('Días para cada escalamiento'), '7');
+    await user.type(screen.getByLabelText('Días para cada lote de revisión'), '10');
+    await user.click(await chip('Orden', 'Carnivora'));
+    await press(user, 'Guardar cambios');
+
+    expect(before).toBeNull();
+    await waitFor(() => {
+      expect(changesSent(api)).toMatchObject([
+        { roles_to_grant: [{ role: 'specialist' }], specialty: [CARNIVORA.group] },
+      ]);
+    });
+  });
+
+  it('says that it could not read the species list and still saves a role', async () => {
+    const api = irene(MAMMALIA.group).answer('/annotation/list_taxonomic_groups', {
+      outcome: 'core-unavailable',
+    });
+    const { user } = await openPerson('Irene Vallejo', api);
+    await screen.findByText('PACHA todavía no responde. Espera un momento y reintenta.');
+
+    // A list that was not read names no group, so the page must not count hers as unnamed.
+    expect(screen.queryByText(/^Registrada/u)).toBeNull();
+    await user.click(screen.getByRole('switch', { name: 'Practicante de ML' }));
+    await press(user, 'Guardar cambios');
+
+    await waitFor(() => {
+      expect(changesSent(api)).toMatchObject([{ specialty: null }]);
+    });
+  });
+});
+
+describe('the specialty in her own record (D-768)', () => {
+  // The listing reads each person's devices too, so only the reads of «Tu registro» count.
+  async function ownRecord(api: PeopleApi): Promise<unknown[]> {
+    const { user } = open(api);
+    await screen.findByText('mateo.ibarra@correo.example');
+    const before = sent(api, '/synchronisation/get_person').length;
+    await press(user, 'Tu registro');
+    await screen.findByRole('heading', { name: 'Tu registro' });
+    return sent(api, '/synchronisation/get_person').slice(before);
+  }
+
+  // «Tu registro» on its own address, which the card of her name opens (UC-36 V6).
+  function openOwnAddress(api: PeopleApi): void {
+    render(
+      <SignInProvider api={api}>
+        <LocalApiProvider api={api}>
+          <OwnRecordScreen now={NOW} />
+        </LocalApiProvider>
+      </SignInProvider>,
+    );
+  }
+
+  const specialtyCard = (): Promise<HTMLElement> =>
+    screen.findByRole('region', { name: 'Tu especialidad' });
+
+  it('shows her groups at the address that the card of her name opens', async () => {
+    openOwnAddress(withSpecialty(peopleApi(), COORDINATOR, [MAMMALIA.group]));
+
+    expect(await screen.findByText('Registrada: Mammalia.')).toBeVisible();
+  });
+
+  it('says that it is reading while her record has not arrived', async () => {
+    const api = peopleApi();
+    api.pending.add('/synchronisation/get_person');
+
+    openOwnAddress(api);
+
+    expect(within(await specialtyCard()).getByRole('status')).toHaveTextContent('Leyendo');
+  });
+
+  it.each([
+    ['her record', (api: PeopleApi) => api.details.delete(COORDINATOR)],
+    [
+      'the species list',
+      (api: PeopleApi) =>
+        api.answer('/annotation/list_taxonomic_groups', { outcome: 'core-unavailable' }),
+    ],
+  ])('says why no specialty shows when %s cannot be read', async (_, fail) => {
+    const api = peopleApi();
+    fail(api);
+
+    openOwnAddress(api);
+
+    expect(await within(await specialtyCard()).findByRole('alert')).toBeVisible();
+  });
+
+  it('shows a coordinator who is an expert her groups by name', async () => {
+    const api = withSpecialty(peopleApi(), COORDINATOR, [MAMMALIA.group]);
+
+    const reads = await ownRecord(api);
+
+    expect(await screen.findByText('Registrada: Mammalia.')).toBeVisible();
+    expect(screen.getByRole('region', { name: 'Tu especialidad' })).toBeVisible();
+    expect(reads).toContainEqual({ coordinator: COORDINATOR, person: COORDINATOR });
+  });
+
+  it('says that none is recorded yet', async () => {
+    await ownRecord(peopleApi());
+
+    expect(await screen.findByText('Todavía no está registrada.')).toBeVisible();
+  });
+
+  it('reads no person for a coordinator who judges no species', async () => {
+    const reads = await ownRecord(peopleApi({ ...NORA, roles: ['coordinator'] }));
+
+    expect(reads).toEqual([]);
+    expect(screen.queryByRole('region', { name: 'Tu especialidad' })).toBeNull();
+  });
+
+  // get_person is the coordinators' read, so no other person can ask it (D-190).
+  it('reads no person for an expert who is no coordinator', async () => {
+    const api = peopleApi({ ...MARIO, roles: ['expert'] });
+    open(api);
+
+    await screen.findByRole('heading', { name: 'Tu registro' });
+
+    expect(sent(api, '/synchronisation/get_person')).toEqual([]);
+    expect(screen.queryByRole('region', { name: 'Tu especialidad' })).toBeNull();
   });
 });

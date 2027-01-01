@@ -285,6 +285,36 @@ export function roleChanges(
   };
 }
 
+/**
+ * Says whether any of the roles judges species, which is what a specialty is recorded for (D-768).
+ *
+ * @param roles - The roles held or chosen.
+ * @returns True for an expert or a specialist.
+ */
+export function hasSpecialty(roles: readonly Role[]): boolean {
+  return roles.includes('expert') || roles.includes('specialist');
+}
+
+/**
+ * Gives the specialty that a save sends, which the core takes whole in place of the old one.
+ *
+ * Only a real change is sent. A change of specialty needs room in the cloud, so sending it with a
+ * removed role would make a full cloud refuse that security act (UC-36 E12).
+ *
+ * @param held - The groups she holds.
+ * @param chosen - The groups that the page has chosen.
+ * @param roles - The roles that the page has switched on.
+ * @returns The chosen groups, or null to leave her specialty alone.
+ */
+export function specialtyChange(
+  held: readonly string[],
+  chosen: readonly string[],
+  roles: readonly Role[],
+): string[] | null {
+  const same = chosen.length === held.length && chosen.every((one) => held.includes(one));
+  return hasSpecialty(roles) && !same ? [...chosen] : null;
+}
+
 /** One row of the role matrix: an action and the use cases that hold it. */
 export interface MatrixRow {
   readonly action: string;

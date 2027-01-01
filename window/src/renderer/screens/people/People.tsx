@@ -106,7 +106,12 @@ export function OwnRecordScreen({ now }: PeopleProps): ReactNode {
         {member === undefined ? (
           <p role="status">{TEXTS.reading}</p>
         ) : (
-          <OwnRecord person={member.person} thisComputer={member.thisComputer} now={opened} />
+          <OwnRecord
+            person={member.person}
+            roles={member.roles}
+            thisComputer={member.thisComputer}
+            now={opened}
+          />
         )}
       </div>
     </BriefNoticeProvider>
@@ -130,11 +135,19 @@ function PeopleContent({
     return <p role="status">{TEXTS.reading}</p>;
   }
   if (!member.roles.includes('coordinator')) {
-    return <OwnRecord person={member.person} thisComputer={member.thisComputer} now={now} />;
+    return (
+      <OwnRecord
+        person={member.person}
+        roles={member.roles}
+        thisComputer={member.thisComputer}
+        now={now}
+      />
+    );
   }
   return (
     <Coordination
       coordinator={member.person}
+      roles={member.roles}
       organisation={member.organisationName}
       thisComputer={member.thisComputer}
       now={now}
@@ -146,6 +159,8 @@ function PeopleContent({
 
 interface CoordinationProps {
   readonly coordinator: string;
+  /** Her roles in force, which «Tu registro» reads. */
+  readonly roles: readonly Role[];
   readonly organisation: string;
   readonly thisComputer: string;
   readonly now: Date;
@@ -155,6 +170,7 @@ interface CoordinationProps {
 
 function Coordination({
   coordinator,
+  roles,
   organisation,
   thisComputer,
   now,
@@ -183,7 +199,15 @@ function Coordination({
     return <RoleMatrix coordinator={coordinator} onBack={back} />;
   }
   if (view.kind === 'own') {
-    return <OwnRecord person={coordinator} thisComputer={thisComputer} now={now} onBack={back} />;
+    return (
+      <OwnRecord
+        person={coordinator}
+        roles={roles}
+        thisComputer={thisComputer}
+        now={now}
+        onBack={back}
+      />
+    );
   }
   if (view.kind === 'person') {
     return (
