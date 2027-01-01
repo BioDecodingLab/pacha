@@ -23,20 +23,25 @@ from pacha.shared_kernel.identifiers import (
     SequenceId,
     TaskId,
 )
-from pacha.shared_kernel.views import BatchView, ObservationView, OwnerFile, StationView, TaskView
+from pacha.shared_kernel.views import (
+    BatchView,
+    DatasetVersionView,
+    ObservationView,
+    OwnerFile,
+    StationView,
+    TaskView,
+)
 
 
 @dataclass(frozen=True)
 class OwnersChangeViews:
     """Serves ChangeViews from the views of the modules that own the data.
 
-    ``dataset_marks`` raises NotImplementedError until a task gives it a view of Models and
-    datasets, and the local API answers 501 for it (D-1114).
-
     Attributes:
         answers: The view of the observations, over Annotation's file.
         batches: The view of the batches, over Annotation's file.
         stations: The view of the stations, over the Field register's file.
+        versions: The view of the dataset versions, over the file of Models and datasets.
         tasks: The view of the list of background work, over the shell's file, where that list
             lives (D-1059).
     """
@@ -44,6 +49,7 @@ class OwnersChangeViews:
     answers: ObservationView
     batches: BatchView
     stations: StationView
+    versions: DatasetVersionView
     tasks: TaskView
 
     @classmethod
@@ -51,8 +57,8 @@ class OwnersChangeViews:
         """Make the adapter over the owners' files of a data folder.
 
         Args:
-            folder: The data folder, which holds the files of Annotation, the Field register and
-                the shell; the views only read them.
+            folder: The data folder, which holds the files of Annotation, the Field register,
+                Models and datasets and the shell; the views only read them.
 
         Returns:
             The adapter.
@@ -62,6 +68,7 @@ class OwnersChangeViews:
             answers=ObservationView(annotation),
             batches=BatchView(annotation),
             stations=StationView(OwnerFile.of(folder, Module.FIELD_REGISTER)),
+            versions=DatasetVersionView(OwnerFile.of(folder, Module.MODELS)),
             tasks=TaskView(OwnerFile.of(folder, Module.DESKTOP_SHELL)),
         )
 
@@ -109,17 +116,15 @@ class OwnersChangeViews:
         return self.stations.is_protected_at(deployment)
 
     def dataset_marks(self, media: frozenset[MediaId]) -> tuple[DatasetVersionMark, ...]:
-        """Refuse to mark dataset versions, since no view of Models and datasets serves Media.
+        """Give each dataset version that holds one of the media now at another station.
 
         Args:
-            media: The moved media.
+            media: The media that a move moved.
 
-        Raises:
-            NotImplementedError: Always.
+        Returns:
+            One mark per such version, with its evaluations and those media.
         """
-        del media  # No view reads the dataset versions.
-        message = "no view gives Media the dataset versions of moved media yet"
-        raise NotImplementedError(message)
+        return tuple(self.versions.marks_for(set(media)))
 
     def import_started_at(self, card_label: str) -> dt.datetime:
         """Give when the card's latest import on this computer started, its archive's included.

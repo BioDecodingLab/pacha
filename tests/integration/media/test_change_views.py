@@ -1,13 +1,11 @@
 """Contract tests of ChangeViews: the adapter over the owners' views gives what its fake gives.
 
 Media reads the authors and the batches from Annotation's file, a station's protection from the
-Field register's file, and the import tasks from the Desktop shell's list of background work. Each
-read goes through the owner's view, opened read-only (D-1038, D-1057, D-1059). In each test the
-owner's own service or subscriber writes the rows, and the test asks both the adapter and the fake
-of tests/support/media_world.py.
-
-The dataset versions have no view yet, so the adapter refuses that read as not built, and the local
-API answers 501. Every card, archive and person is invented.
+Field register's file, the dataset versions from the file of Models and datasets, and the import
+tasks from the Desktop shell's list of background work. Each read goes through the owner's view,
+opened read-only (D-1038, D-1057, D-1059). In each test the owner's own service or subscriber
+writes the rows, and the test asks both the adapter and the fake of tests/support/media_world.py.
+Every card, archive and person is invented.
 """
 
 import datetime as dt
@@ -20,14 +18,15 @@ import pytest
 
 from pacha.media.adapters import ADAPTERS
 from pacha.media.ports import ChangeViews
-from pacha.shared_kernel.dtos import ArchiveSource
+from pacha.shared_kernel.dtos import ArchiveSource, DatasetVersionMark
 from pacha.shared_kernel.enumerations import BatchState, TaskKind, TaskState
 from pacha.shared_kernel.errors import UnknownIdentifierError
-from pacha.shared_kernel.identifiers import BatchCode, BatchId, MediaId
+from pacha.shared_kernel.identifiers import BatchCode, BatchId
 from pacha.shared_kernel.records import archive_named, card_named
 from tests.support.annotation import PartitionWorld
 from tests.support.batch_acts import ActScene
 from tests.support.consensus import FoundedBatch
+from tests.support.datasets import generate, medium_id, scope, station_id
 from tests.support.desktop_shell import ShellSetup, shell_in
 from tests.support.field_register_reactions import (
     PACA,
@@ -40,6 +39,7 @@ from tests.support.field_register_reactions import (
 )
 from tests.support.media_archive import MAPPED, PATTERNED, SOURCE, arrange_archive, confirmation
 from tests.support.media_world import FakeChangeViews, MediaWorld
+from tests.support.models import ModelsWorld
 from tests.support.module_files import ModuleFiles
 
 LABEL: Final = "ST05_R3"
@@ -216,10 +216,39 @@ def test_both_tell_the_station_that_an_answer_naming_a_sensitive_species_protect
     assert after == [[True, False], [True, False]]
 
 
-def test_the_adapter_refuses_the_dataset_versions_that_no_owner_s_view_gives_yet(
-    module_files: ModuleFiles,
+def test_both_mark_the_version_that_models_and_datasets_generated_over_a_moved_medium(
+    tmp_path: Path, shell: ShellSetup
 ) -> None:
-    adapter = ADAPTERS.changes(module_files.folder)
+    asked, not_asked, stays = medium_id(1, 0), medium_id(1, 1), medium_id(3, 0)
+    home, target = str(uuid.UUID(int=2001)), str(uuid.uuid4())
+    with ModelsWorld.open(tmp_path / "models") as world:
+        version = generate(world, content=scope())
+        adapter = ADAPTERS.changes(world.folder)
+        before = adapter.dataset_marks(frozenset({asked, not_asked, stays}))
 
-    with pytest.raises(NotImplementedError, match="no view gives Media"):
-        adapter.dataset_marks(frozenset({MediaId(uuid.UUID(int=4))}))
+        # The records of the Field register and of Media reach the subscriber as they are made, so
+        # the mark is there before the exchange sends them (D-370, D-1056).
+        world.outbox.append(
+            world.record("Deployment", {"id": target, "station": str(station_id(2))}),
+            *(
+                world.record(
+                    "CardMedium", {"id": str(moved), "deployment": target, "moved_from": home}
+                )
+                for moved in (asked, not_asked)
+            ),
+        )
+
+        whole = DatasetVersionMark(
+            dataset_version=version,
+            evaluations=frozenset(),
+            media_now_elsewhere=frozenset({asked, not_asked}),
+        )
+        fake = FakeChangeViews(shell, marks=(whole,))
+        answers = [
+            [views.dataset_marks(frozenset(media)) for media in ({asked, stays}, {stays})]
+            for views in (adapter, fake)
+        ]
+
+    narrowed = whole.model_copy(update={"media_now_elsewhere": frozenset({asked})})
+    assert before == ()
+    assert answers == [[(narrowed,), ()], [(narrowed,), ()]]

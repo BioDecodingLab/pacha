@@ -972,13 +972,15 @@ class ChangeViews(Protocol):
         """
 
     def dataset_marks(self, media: frozenset[MediaId]) -> tuple[DatasetVersionMark, ...]:
-        """Give each dataset version that holds the media, marked with those now elsewhere.
+        """Give each dataset version that holds one of the media now at another station.
 
         Args:
             media: The media that a move moved.
 
         Returns:
-            One mark per dataset version, with its evaluations (DatasetVersionView, UC-14 V12.3).
+            One mark per such version that is not removed, with its evaluations and those media
+            (DatasetVersionView, UC-14 V12.3). The tuple is empty when no version holds any of the
+            media, or when each one stands at the station where the versions found it.
         """
 
     def import_started_at(self, card_label: str) -> dt.datetime:

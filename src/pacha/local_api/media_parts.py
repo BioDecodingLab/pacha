@@ -102,9 +102,10 @@ def media_wiring(parts: ComposedModule) -> MediaService:
             AssignmentView(OwnerFile.of(parts.folder, Module.ANNOTATION)),
             BatchView(OwnerFile.of(parts.folder, Module.ANNOTATION)),
         ),
-        # Annotation owns the answers and the batches, the register the stations and the shell the
-        # import tasks, so Media reads what they hold on changed media through their views, opened
-        # read-only (D-1057; UC-14 V1, V3.2, V9.4, E12.1).
+        # Annotation owns the answers and the batches, the register the stations, Models and
+        # datasets the dataset versions and the shell the import tasks, so Media reads what they
+        # hold on changed media through their views, opened read-only (D-1057; UC-14 V1, V3.2,
+        # V9.4, V12.3, E12.1).
         changes=MEDIA_ADAPTERS.changes(parts.folder),
         # Synchronisation registers each computer's key with its person, so Media reads whose
         # computer this is through its view, opened read-only (D-1057; UC-07 main.4).
