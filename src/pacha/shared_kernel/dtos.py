@@ -464,6 +464,7 @@ class AccessReach(FrozenModel):
 
     wording: str
     blocked_by_administrator: bool
+    client_may_be_full: bool = False
 
 
 class ActivityLine(FrozenModel):

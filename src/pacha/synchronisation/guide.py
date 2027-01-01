@@ -297,6 +297,39 @@ def client_guide_steps(
     ]
 
 
+def page_of(instruction: GuideInstruction) -> str:
+    """Give the console page on which the founder follows an instruction of the guide.
+
+    The check of the client opens this page to mend a problem (UC-46 E11.1).
+
+    Args:
+        instruction: The instruction.
+
+    Returns:
+        The page's address, the same one that the guide shows.
+    """
+    return next(page for steps in _GUIDE.values() for page, step in steps if step is instruction)
+
+
+def is_external_google_client(storage: StorageKind | None, audience: ClientAudience | None) -> bool:
+    """Tell whether anyone outside a Google Workspace organisation signs in through the client.
+
+    The founder publishes such a client, and Google admits ``PEOPLE_LIMIT`` people through it. An
+    Internal client of a Workspace organisation has neither step nor limit (D-772).
+
+    Args:
+        storage: The storage of the client; None where this computer does not know it yet.
+        audience: The client's audience. A Google client whose audience nobody gave counts as
+            External, the audience that the guide sets up for it. An Azure application has none.
+
+    Returns:
+        True for a Google client of audience External or of an unnamed audience.
+    """
+    if audience is None:
+        return storage is StorageKind.GOOGLE_DRIVE
+    return audience is ClientAudience.EXTERNAL and storage in (None, StorageKind.GOOGLE_DRIVE)
+
+
 def founding_checklist(
     *, committed: bool, invited: bool, done_elsewhere: frozenset[ChecklistStep] = frozenset()
 ) -> tuple[ChecklistItem, ...]:

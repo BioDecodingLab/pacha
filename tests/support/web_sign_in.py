@@ -38,7 +38,11 @@ from pacha.synchronisation.adapters.store_changes import (
 )
 from pacha.synchronisation.adapters.web_accounts import WebServices
 from pacha.synchronisation.adapters.web_storages import WEB_STORAGES
-from pacha.synchronisation.ports import CloudStoreError, SignInRefusedError
+from pacha.synchronisation.ports import (
+    CloudStoreError,
+    CloudStoreUnreachableError,
+    SignInRefusedError,
+)
 from tests.support.synchronisation import FakeStopwatch
 
 TOKEN: Final = "invented-access-token"  # noqa: S105  # An invented value of a fake storage.
@@ -206,6 +210,15 @@ def _listens(port: int) -> bool:
 def token_text(token: str) -> str:
     """Write a token as rclone's configuration file keeps it, in JSON."""
     return json.dumps({"access_token": token, "token_type": "Bearer"})
+
+
+def chain_of(error: BaseException | None) -> str:
+    """Write an error with every error behind it, as a log would."""
+    texts = []
+    while error is not None:
+        texts.append(f"{error!r} {error}")
+        error = error.__cause__ or error.__context__
+    return "\n".join(texts)
 
 
 def refused_with(words: str) -> str:
@@ -436,8 +449,27 @@ def refusals_without_a_token() -> dict[str, int]:
     return {web.account_address: 401 for web in WEB_STORAGES.values()}
 
 
+def replies_about_a_right_client() -> dict[str, ApiReply]:
+    """Give each storage's answer to the question about a client that it recognises, by address."""
+    refused_token = {"error": "invalid_grant", "error_description": "Bad Request"}
+    device_code = {
+        "device_code": "invented-device-code",
+        "user_code": "INVENTED1",
+        "verification_uri": "https://microsoft.com/devicelogin",
+        "expires_in": 900,
+        "interval": 5,
+        "message": "To sign in, use a web browser to open the page.",
+    }
+    return {
+        WEB_STORAGES[StorageKind.GOOGLE_DRIVE].client_question.address: ApiReply(
+            400, refused_token
+        ),
+        WEB_STORAGES[StorageKind.ONE_DRIVE].client_question.address: ApiReply(200, device_code),
+    }
+
+
 @dataclass
-class SignInWorld:
+class SignInWorld:  # pylint: disable=too-many-instance-attributes  # One field per outside part.
     """The parts outside PACHA of one sign-in, joined.
 
     Attributes:
@@ -447,12 +479,17 @@ class SignInWorld:
         replies: The storages' answers by address, which a test may replace.
         statuses: The status that each address gives without a token, the documented refusal unless
             a test changes it; a missing one is silent.
+        client_replies: The answer of each address to a question about a client; a missing one is
+            silent.
+        asked: Each question about a client, with its address and its fields.
     """
 
     rclone: SignInRclone = field(default_factory=SignInRclone)
     stopwatch: FakeStopwatch = field(default_factory=FakeStopwatch)
     replies: dict[str, ApiReply] = field(default_factory=documented_replies)
     statuses: dict[str, int] = field(default_factory=refusals_without_a_token)
+    client_replies: dict[str, ApiReply] = field(default_factory=replies_about_a_right_client)
+    asked: list[tuple[str, dict[str, str]]] = field(default_factory=list)
     person: PersonAtBrowser = field(init=False)
 
     def __post_init__(self) -> None:
@@ -467,4 +504,12 @@ class SignInWorld:
             pause=self.stopwatch.advance,
             api=lambda _, remote: DocumentedApi(self.rclone, remote, self.replies),
             status=self.statuses.get,
+            send_form=self._answer_about_client,
         )
+
+    def _answer_about_client(self, address: str, fields: Mapping[str, str]) -> ApiReply:
+        self.asked.append((address, dict(fields)))
+        if address not in self.client_replies:
+            message = "nothing answered in time"
+            raise CloudStoreUnreachableError(message)
+        return self.client_replies[address]

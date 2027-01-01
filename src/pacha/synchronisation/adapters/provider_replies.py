@@ -1,7 +1,8 @@
 """The forms of the Drive API's and Microsoft Graph's answers that PACHA reads.
 
-``store_changes`` reads the lists of changes, ``web_storages`` the account and its drives, and
-``shared_folders`` the folders that others share with the account.
+``store_changes`` reads the lists of changes, ``web_storages`` the account, its drives and a
+folder's sharing setting, ``shared_folders`` the folders that others share with the account, and
+``client_check`` what Google and Microsoft answer about a client.
 
 Pydantic checks each answer at the boundary in strict mode (D-1047), so an answer in a form that
 PACHA does not read fails there instead of inside PACHA's rules. Each form names only the
@@ -184,6 +185,38 @@ class GraphDrive(BaseModel):
     drive: str = Field(alias="id", min_length=1)
     kind: str = Field(alias="driveType", min_length=1)
     name: str | None = None
+
+
+class DriveSharing(BaseModel):
+    """Whether the editors of a folder may share it, which Drive leaves out in a shared drive."""
+
+    model_config = _STRICT
+
+    editors_can_share: bool | None = Field(default=None, alias="writersCanShare")
+
+
+class GoogleRefusal(BaseModel):
+    """The refusal of Google's address for tokens, by a code of OAuth 2.0 (RFC 6749, 5.2)."""
+
+    model_config = _PRIVATE
+
+    error: str = Field(min_length=1)
+
+
+class MicrosoftRefusal(BaseModel):
+    """The refusal of Microsoft's sign-in, by the numbers of its «AADSTS» codes."""
+
+    model_config = _PRIVATE
+
+    error_codes: list[int] = Field(min_length=1)
+
+
+class MicrosoftDeviceCode(BaseModel):
+    """Microsoft's answer to a client that it recognises, of which PACHA keeps nothing."""
+
+    model_config = _PRIVATE
+
+    device_code: str = Field(min_length=1, repr=False)
 
 
 class DrivePerson(BaseModel):

@@ -4,7 +4,7 @@
 
 ## Overview
 
-The founding screens let the first coordinator create her organisation in PACHA (UC-46). She picks her storage and kind of account, creates the organisation's client with PACHA's guide, signs in, picks the place of the folder, gives the organisation's name and her names, and founds it. The screens cover the main flow and the flows V1, V2, V4, E2, E3, E4 and E9 to E13 of UC-46, and they record nothing before the last act, `found_organisation`. The ready card then lets the founder write the organisation's confidentiality commitment from the first step of its checklist ([D-959](../decisions.md#phase-2-requirements-september-to-november-2026), [D-992](../decisions.md#phase-2-requirements-september-to-november-2026)). A card at its own address replaces the organisation's client later (V3): the coordinator creates the new client or secret with the same guide, pastes what the console gives, and reads the new join code. The screens follow the Figma frames of «Fundar la organización» ([D-1117](../decisions.md#how-the-coding-runs)), meet WCAG 2.2 level AA ([D-1106](../decisions.md#rules-of-the-code)), and keep the brand panel plain «Marca/bosque» until the organisation grants the tapir photo in writing ([D-1082](../decisions.md#repository-release-and-documents), [D-1113](../decisions.md#repository-release-and-documents)). The founding records twenty-seven refinements and the card of V3 seventeen, where they depart from the Figma.
+The founding screens let the first coordinator create her organisation in PACHA (UC-46). She picks her storage and kind of account, creates the organisation's client with PACHA's guide, signs in, picks the place of the folder, gives the organisation's name and her names, and founds it. The screens cover the main flow and the flows V1, V2, V4, E2, E3, E4 and E9 to E13 of UC-46, and they record nothing before the last act, `found_organisation`. The ready card then lets the founder write the organisation's confidentiality commitment from the first step of its checklist ([D-959](../decisions.md#phase-2-requirements-september-to-november-2026), [D-992](../decisions.md#phase-2-requirements-september-to-november-2026)). A card at its own address replaces the organisation's client later (V3): the coordinator creates the new client or secret with the same guide, pastes what the console gives, and reads the new join code. The screens follow the Figma frames of «Fundar la organización» ([D-1117](../decisions.md#how-the-coding-runs)), meet WCAG 2.2 level AA ([D-1106](../decisions.md#rules-of-the-code)), and keep the brand panel plain «Marca/bosque» until the organisation grants the tapir photo in writing ([D-1082](../decisions.md#repository-release-and-documents), [D-1113](../decisions.md#repository-release-and-documents)). The founding records twenty-nine refinements and the card of V3 seventeen, where they depart from the Figma.
 
 ## Background
 
@@ -62,7 +62,7 @@ Every call goes to one address of the local API (S1 of [D-1061](../decisions.md#
 | `write_confidentiality_commitment` | «Guardar el compromiso» in the dialog of the checklist's first step | Saves the text, without the white space around it, for the person whom `get_signed_in_person` names, and marks the step once the core answers 204. A refusal shows its reason in the dialog and keeps the text. |
 | `get_connection_state` | When the cloud store does not answer | Shows whether the network and the storage answer (E3). The issue did not list it; UC-46 E3.1 calls it. |
 
-## The screens have twenty-four states
+## The screens have twenty-five states
 
 The following table lists the states, each shown by a story of `FoundOrganisation.stories.tsx`:
 
@@ -86,7 +86,8 @@ The following table lists the states, each shown by a story of `FoundOrganisatio
 | Folder taken | V1 | The organisation and its founder, checked against the founding record. |
 | Folder invalid | E12 | The places with the folder «PACHA · …» under the place she picked, marked «sin registro de fundación», with «Elegir otro lugar» and «Usar otro nombre». |
 | Summary unread | main.4 | «Tu organización está fundada», a failed read and «Leer el resumen otra vez»; no text says that nothing was recorded. |
-| Ready | main.4 | The folder, the sharing warning of a shared drive, the join code, the keys, the recovery code and the checklist of seven steps, whose first step, «Escribir el compromiso de confidencialidad», is a button. |
+| Ready | main.4 | The folder, a warning unless «editores pueden compartir» is off, the join code, the keys, the recovery code and the checklist of seven steps, whose first step, «Escribir el compromiso de confidencialidad», is a button. |
+| Ready, sharing on | main.4 | The ready card with the warning that whoever edits the organisation's folders can share them, and where she turns that off. |
 | Ready, commitment saved | main.4 | The first step shows its tick and reads «…, hecho» to a screen reader; it stays a button. |
 | Commitment | main.4 | The dialog «Escribir el compromiso de confidencialidad» over the ready card: the empty field «Texto del compromiso», «Cancelar» and «Guardar el compromiso», which stays off until the text holds a character beyond white space. |
 | Commitment written | main.4 | The same dialog with a text; «Guardar el compromiso» is on. |
@@ -215,6 +216,8 @@ The story `JourneyReplace` runs the replacement against a fake core, two more jo
 | The card of a founding whose summary failed takes the ready card's stage, with a «Leer el resumen otra vez» button. | No frame draws the state, which the planner's ruling of 25 November 2026 under [D-1114](../decisions.md#how-the-coding-runs) requires. |
 | «Cómo contactarte» carries the mark «opcional». | E10 and precondition P3 of `found_organisation` require only the organisation's name, the full name and the display name; frame 49:1782 marks no field. |
 | The place card shows only the warnings of the chosen kind of place; frame 179:15228 also shows the own drive's warnings as quiet text below a shared drive's advice. | `get_place_advice` answers for one kind of place, so the card shows each warning when she chooses the place it concerns: the own drive's warnings on «Mi unidad» ([D-779](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| On OneDrive and on a network drive, the ready card says that PACHA cannot turn off «editores pueden compartir» there, and names no shared drive of Google. | Frame 935:152825 words the warning for Google's shared drive alone, and UC-46 main.4 asks for it wherever the storage does not allow the setting. |
+| The ready card warns that «editores pueden compartir» is on and says where to turn it off. | No frame draws the state. PACHA creates the folders with the setting off ([D-357](../decisions.md#privacy-and-storage)), so the founder must learn when Drive kept it on. |
 
 ## Open points
 
@@ -226,4 +229,4 @@ The following points wait for other tasks or for the planner:
 - No operation lets the founder read the commitment she saved, so the dialog opens empty and says only that a new text replaces the saved one. A read of the saved text would let the dialog open on it.
 - The six other checklist steps stay plain text until their tasks give each an act: `stepActions` of `ReadyCard` takes one row for each step, in the core's key.
 - The baselines of the ready card and of the dialog's states wait for a reviewer's comparison with frame 935:152825, and the Figma gains the dialog when it is reconciled ([D-1117](../decisions.md#how-the-coding-runs)).
-- No frame draws a way into the card other than the reminder. The card opens at `#/reemplazar-cliente`, the address that the [home](home.md) gives its item `ClientSecretRenewal`.
+- The card opens at `#/reemplazar-cliente`, the address that the [home](home.md) gives two items: the reminder `ClientSecretRenewal` and the count of the client's places, `ClientPlacesUsed`. A coordinator whose home shows neither has no way into the card, although a client may also change for another cause, such as a founder's project that is lost (UC-46 V3.1). No frame draws a way for her.

@@ -8,6 +8,7 @@ hold no test account (choice 6 of the test strategy).
 import json
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from io import BytesIO
 from typing import cast
 
 import pytest
@@ -22,6 +23,7 @@ from pacha.synchronisation.adapters.store_changes import (
     RcloneChanges,
     RcloneToken,
     RequestsApi,
+    api_reply_of,
 )
 from pacha.synchronisation.ports import (
     CloudStoreError,
@@ -680,6 +682,14 @@ def test_an_expired_token_is_renewed_once_and_the_request_sent_again() -> None:
 
     assert reply == ApiReply(200, {"startPageToken": "7"})
     assert session.headers_seen == ["Bearer old", "Bearer new"]
+
+
+def test_an_answer_whose_json_is_no_object_has_an_empty_body() -> None:
+    answer = requests.Response()
+    answer.status_code = 200
+    answer.raw = BytesIO(b'["a list"]')
+
+    assert api_reply_of(answer) == ApiReply(200, {})
 
 
 def test_an_api_that_does_not_answer_is_an_unreachable_store() -> None:

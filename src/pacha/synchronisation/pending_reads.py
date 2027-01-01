@@ -20,7 +20,7 @@ from typing import Final, Protocol, cast
 
 from pacha.shared_kernel.bus import WaitingRecord
 from pacha.shared_kernel.dtos import PendingItem
-from pacha.shared_kernel.enumerations import ItemWarning, PendingItemKind, Role
+from pacha.shared_kernel.enumerations import PendingItemKind, Role
 from pacha.shared_kernel.files import from_column, to_column
 from pacha.shared_kernel.identifiers import PersonId
 from pacha.shared_kernel.pending_items import PendingItems
@@ -28,7 +28,7 @@ from pacha.shared_kernel.records import Verdict
 from pacha.shared_kernel.role_grants import role_grant_at
 from pacha.shared_kernel.values import Interval, UncountedAnswer
 from pacha.synchronisation.access_check import first_waiting_authors
-from pacha.synchronisation.client_places import PLACES_WARNING, client_places_used
+from pacha.synchronisation.client_places import client_places_used, places_warning
 from pacha.synchronisation.client_rows import ClientRows
 from pacha.synchronisation.commitments import CommitmentRows
 from pacha.synchronisation.exchange_reports import ExchangeReads
@@ -206,11 +206,11 @@ class PendingReads:
         ]
 
     def client_places(self) -> list[PendingItem]:
-        """Give the places used of an unverified Google client, with a warning from 80 on."""
+        """Give the places used of an unverified Google client, with the warning they call for."""
         used = client_places_used(self._files.own)
         if used is None:
             return []
-        warning = ItemWarning.CLIENT_PLACES_NEAR_LIMIT if used >= PLACES_WARNING else None
+        warning = places_warning(used)
         return [self._item(PendingItemKind.CLIENT_PLACES_USED, used, warning=warning)]
 
     def founding_steps_left(self) -> list[PendingItem]:

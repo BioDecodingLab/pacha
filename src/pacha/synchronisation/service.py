@@ -922,6 +922,9 @@ class Synchronisation:
             Each field of the result and the data it comes from:
             wording: what the access reaches, as the storage words it.
             blocked_by_administrator: whether the organisation's storage account blocks the access.
+            client_may_be_full: whether the last sign-in through a Google client that anyone may use
+                ended without an answer, as one does when Google admits no more people through the
+                client (UC-44 E14).
         """
         return self._collaborators.storage.access_reach(storage)
 
@@ -972,7 +975,7 @@ class Synchronisation:
             P2: The storage has accounts, so it needs a client (UC-46 E2, UC-46 main.1).
 
         Effects outside PACHA's files:
-            Asks the storage's console about the client the founder pasted (UC-46 E11.1).
+            Asks the storage about the client the founder pasted (UC-46 E11.1).
 
         Args:
             storage: The contract states no precondition on this argument.
@@ -981,8 +984,8 @@ class Synchronisation:
 
         Returns:
             Each field of the result and the data it comes from:
-            problems: the answer of the storage's console to PACHA's check: client not published,
-                interface for programs not switched on (UC-46 E11.1).
+            problems: the storage's answer to PACHA's check: client not recognised, client not
+                published, interface for programs not switched on (UC-46 E11.1).
             page_to_open: the console page where the founder fixes the first problem.
         """
         return self._collaborators.storage.check_client(storage, client)

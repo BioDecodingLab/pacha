@@ -4,8 +4,8 @@ Each handler acts on the world of uc_44_world.py. A person arrives without a joi
 with a cut one (E11), with an account that nobody invited (E4), or with a storage that refuses her
 (E10, E14). In each case PACHA records nothing, and all but V3 go on to the form once the code or
 the account is right. The window words what each query returns, and its component tests check the
-Spanish sentences (D-1047). E14 passes up to Google's refusal and waits where PACHA would tell her
-that the client is full.
+Spanish sentences (D-1047). In E14, Google keeps her on its own page, so PACHA knows only that the
+client may be full.
 """
 
 import datetime as dt
@@ -39,7 +39,6 @@ from tests.scenario_bindings.synchronisation.uc_44_world import (
     INVITEES,
     SignUpWorld,
     Steps,
-    wait,
 )
 from tests.support.founding import CLIENT, NEW_CLIENT, FoundingWorld
 from tests.support.module_files import ModuleFiles
@@ -64,14 +63,10 @@ _CUT_LENGTH: Final = 12
 """How many characters of the join code Noa's e-mail program cuts off."""
 _SEASON: Final = dt.timedelta(days=365)
 """The time from one season to the next; the first starts at the founding."""
-_FULL_CLIENT: Final = (
-    "an operation that tells a full client from an access that the person declined: a refused"
-    " sign-in carries no reason, and no task on the board gives it one"
+_UNANSWERED: Final = AccessReach(
+    wording=DRIVE_ACCESS.wording, blocked_by_administrator=False, client_may_be_full=True
 )
-_FULL_CLIENT_ALERT: Final = (
-    "an alert to the coordinators from a computer that Google refused, which reaches no folder of"
-    " the organisation; no operation sends one and no task on the board builds it"
-)
+"""What PACHA reports after Google kept a person on its own page and sent no answer (UC-44 E14)."""
 
 
 def _sign_in_refused(world: SignUpWorld, name: str) -> None:
@@ -406,7 +401,9 @@ def _the_client_is_full(world: SignUpWorld, found: re.Match[str]) -> None:
     # Google keeps the count, so the scripted storage refuses the next account through the client.
     world.invite("Mía", Role.ANNOTATOR)
     world.share_with("Mía")
-    world.computer("Mía").console.refused.add(CLIENT.client_id)
+    console = world.computer("Mía").console
+    console.refused.add(CLIENT.client_id)
+    console.reach[StorageKind.GOOGLE_DRIVE] = _UNANSWERED
 
 
 @ACCESS.step(Keyword.WHEN, r"Mía Carrasco, a new volunteer, pastes the join code and signs in")
@@ -424,14 +421,21 @@ def _mia_was_refused(world: SignUpWorld, found: re.Match[str]) -> None:
 
 @ACCESS.step(Keyword.THEN, r"PACHA tells her that the organisation's client is full, .*")
 def _mia_learns_the_client_is_full(world: SignUpWorld, found: re.Match[str]) -> None:
-    del world
-    wait(found, _FULL_CLIENT)
+    del found
+    laptop = world.computer("Mía")
+    reach = laptop.service.get_access_reach(StorageKind.GOOGLE_DRIVE)
+    # The window words the two sentences of the step from this mark.
+    assert (reach.client_may_be_full, reach.blocked_by_administrator) == (True, False)
+    assert_nothing_recorded(laptop)
 
 
 @ACCESS.step(Keyword.THEN, r"PACHA alerts the coordinators at once")
 def _the_coordinators_are_alerted(world: SignUpWorld, found: re.Match[str]) -> None:
-    del world
-    wait(found, _FULL_CLIENT_ALERT)
+    del found
+    # Google took the client's last place before Mía came, so Celia's first screen already tells
+    # her. Mía's computer reaches no folder of the organisation and sends nothing.
+    places = _places_after(world, newcomers=0)
+    assert (places.count, places.warning) == (100, ItemWarning.CLIENT_FULL)
 
 
 @ACCESS.step(Keyword.WHEN, r"Celia replaces the client and sends Mía the new join code")

@@ -76,9 +76,15 @@ def _member(membership: WaitingMembership, name: str = "Celso Rivas") -> PersonI
 
 
 @pytest.mark.parametrize(
-    ("used", "warning"), [(79, None), (80, ItemWarning.CLIENT_PLACES_NEAR_LIMIT)]
+    ("used", "warning"),
+    [
+        (79, None),
+        (80, ItemWarning.CLIENT_PLACES_NEAR_LIMIT),
+        (99, ItemWarning.CLIENT_PLACES_NEAR_LIMIT),
+        (100, ItemWarning.CLIENT_FULL),
+    ],
 )
-def test_the_places_used_warn_from_the_80th_on(
+def test_the_places_used_warn_from_the_80th_on_and_call_the_client_full_at_the_100th(
     work: WaitingWork,
     membership: WaitingMembership,
     coordinator: PersonId,
@@ -165,6 +171,7 @@ def test_a_refused_change_of_status_gives_no_place_back(
         (ClientAudience.INTERNAL, StorageKind.GOOGLE_DRIVE, False),
         (None, StorageKind.GOOGLE_DRIVE, True),
         (None, StorageKind.ONE_DRIVE, False),
+        (None, None, False),
     ],
 )
 def test_only_an_external_google_client_has_places(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One per table column.

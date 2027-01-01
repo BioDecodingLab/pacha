@@ -54,7 +54,13 @@ export const SIGN_UP_TEXTS = {
       `PACHA necesita acceso a tu ${storage} para abrir la carpeta de tu organización. PACHA no guardó nada.`,
     reachLabel: (company: string) => `Lo que alcanza, según ${company}`,
     blocked: 'El administrador de tu organización bloquea este acceso.',
-    full: 'Si la página de permisos dijo que la aplicación llegó a su límite de personas, pide a la coordinación el código nuevo y pégalo aquí.',
+  },
+
+  mayBeFull: {
+    message:
+      'Google no le respondió a PACHA. Si la página de Google te dijo que la aplicación llegó a su límite de personas, el cliente de tu organización ya admitió a todas las que permite. PACHA no guardó nada.',
+    wait: 'En ese caso, espera el código nuevo para unirte: la coordinación te lo enviará.',
+    codePlaceholder: 'Pega aquí el código nuevo',
   },
 
   confirm: {

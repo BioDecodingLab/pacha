@@ -1,6 +1,6 @@
 /** The sign-up flows of UC-44 against a fake core. */
 
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
 import { type ReactNode, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -272,7 +272,11 @@ describe('the sign-up of an invited person', WALK, () => {
       .answer(`${P}get_storage_account`, refused(500))
       .answer(
         `${P}get_access_reach`,
-        done({ wording: 'Los archivos que usas con PACHA', blocked_by_administrator: true }),
+        done({
+          wording: 'Los archivos que usas con PACHA',
+          blocked_by_administrator: true,
+          client_may_be_full: false,
+        }),
       );
     const { user } = draw(api);
 
@@ -280,8 +284,37 @@ describe('the sign-up of an invited person', WALK, () => {
 
     expect(await screen.findByText('Los archivos que usas con PACHA')).toBeVisible();
     expect(screen.getByText(SIGN_UP_TEXTS.declined.blocked)).toBeVisible();
-    expect(screen.getByText(SIGN_UP_TEXTS.declined.full)).toBeVisible();
     expect(paths(api)).not.toContain('list_organisations_found');
+  });
+
+  it('draws the card of a full client, which asks for the new code (E14)', async () => {
+    const api = invitedApi()
+      .answer(`${P}get_storage_account`, refused(500))
+      .answer(
+        `${P}get_access_reach`,
+        done({ wording: 'Tu Drive', blocked_by_administrator: false, client_may_be_full: true }),
+      );
+    const { user } = draw(api);
+
+    await signIn(user);
+
+    const told = await screen.findByRole('alert');
+    expect(within(told).getByText(SIGN_UP_TEXTS.mayBeFull.message)).toBeVisible();
+    expect(within(told).getByText(SIGN_UP_TEXTS.mayBeFull.wait)).toBeVisible();
+    // The words of a person who refused the access herself would blame the wrong cause (E10).
+    expect(
+      screen.queryByText(SIGN_UP_TEXTS.declined.message('Google Drive')),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText('Tu Drive')).not.toBeInTheDocument();
+    // Her code stays, because she may only have left Google's page open.
+    const code = screen.getByRole('textbox', { name: 'Código para unirse' });
+    expect(code).toHaveValue(joinCode());
+    expect(code).toHaveAttribute('placeholder', SIGN_UP_TEXTS.mayBeFull.codePlaceholder);
+    await press(user, SIGN_UP_TEXTS.join.addCode);
+    expect(screen.getByRole('textbox', { name: 'Código para unirse 2' })).toHaveAttribute(
+      'placeholder',
+      SIGN_UP_TEXTS.join.codePlaceholder,
+    );
   });
 
   it('stops at a computer login that another account uses (E7)', async () => {
@@ -1018,7 +1051,7 @@ describe('what the flow keeps, forgets and sends once', WALK, () => {
     const { user } = draw(api);
 
     await signIn(user);
-    const declined = await screen.findByText(SIGN_UP_TEXTS.declined.full);
+    const declined = await screen.findByText(SIGN_UP_TEXTS.declined.message('Google Drive'));
     await type(user, 'Código para unirse', 'x');
     await press(user, /^Entrar con/u);
     const invalid = screen.getByText(SIGN_UP_TEXTS.join.invalidCode);
@@ -1086,18 +1119,27 @@ describe('what the flow keeps, forgets and sends once', WALK, () => {
     expect(screen.getByRole('button', { name: 'Entrar con Microsoft' })).toBeVisible();
   });
 
-  it('names no administrator when none blocks the access, and no rule for one organisation', async () => {
+  it('names no administrator and no full client without their marks, and no rule for one organisation', async () => {
     const api = invitedApi()
       .answer(`${P}get_storage_account`, refused(500))
       .answer(
         `${P}get_access_reach`,
-        done({ wording: 'Tu Drive', blocked_by_administrator: false }),
+        done({
+          wording: 'Tu Drive',
+          blocked_by_administrator: false,
+          client_may_be_full: false,
+        }),
       );
     const { user } = draw(api);
 
     await signIn(user);
     await screen.findByText('Tu Drive');
     expect(screen.queryByText(SIGN_UP_TEXTS.declined.blocked)).not.toBeInTheDocument();
+    expect(screen.queryByText(SIGN_UP_TEXTS.mayBeFull.message)).not.toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Código para unirse' })).toHaveAttribute(
+      'placeholder',
+      SIGN_UP_TEXTS.join.codePlaceholder,
+    );
     api.answer(`${P}get_storage_account`, done(ACCOUNT));
     await press(user, /^Entrar con/u);
     await see('Confirma tu organización');
@@ -1219,7 +1261,7 @@ describe('a refused call says why on the card that made it', WALK, () => {
 
     await signIn(user);
 
-    expect(await screen.findByText(SIGN_UP_TEXTS.declined.full)).toBeVisible();
+    expect(await screen.findByText(SIGN_UP_TEXTS.declined.message('Google Drive'))).toBeVisible();
   });
 
   it('names Microsoft and OneDrive for an Azure client that is refused (E10, E5)', async () => {
@@ -1227,7 +1269,11 @@ describe('a refused call says why on the card that made it', WALK, () => {
       .answer(`${P}get_storage_account`, refused(500))
       .answer(
         `${P}get_access_reach`,
-        done({ wording: 'Tus archivos', blocked_by_administrator: false }),
+        done({
+          wording: 'Tus archivos',
+          blocked_by_administrator: false,
+          client_may_be_full: false,
+        }),
       );
     const { user } = draw(api);
 

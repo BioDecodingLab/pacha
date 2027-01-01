@@ -12,7 +12,7 @@ import pytest
 import requests
 from cryptography import x509
 
-from pacha.shared_kernel.enumerations import StorageKind
+from pacha.shared_kernel.enumerations import ClientProblem, StorageKind
 from pacha.shared_kernel.services import TimeMark
 from pacha.shared_kernel.values import Fingerprint
 from pacha.synchronisation.adapters.clock import (
@@ -32,9 +32,10 @@ from pacha.synchronisation.adapters.notaries import (
     Rfc3161StampChecker,
     RootSource,
 )
-from pacha.synchronisation.adapters.web_accounts import status_of
+from pacha.synchronisation.adapters.web_accounts import WebAccounts, status_of
 from pacha.synchronisation.adapters.web_storages import WEB_STORAGES
 from tests.support.synchronisation import FakeClockErrors
+from tests.support.web_sign_in import WEB_CLIENT
 
 pytestmark = pytest.mark.network
 
@@ -71,6 +72,13 @@ def test_a_web_storage_refuses_a_request_without_a_token_and_so_answers(
     storage: StorageKind,
 ) -> None:
     assert status_of(WEB_STORAGES[storage].account_address) == 401
+
+
+@pytest.mark.parametrize("storage", sorted(WEB_STORAGES))
+def test_a_web_storage_does_not_recognise_an_invented_client(storage: StorageKind) -> None:
+    check = WebAccounts(None).client_check(storage, WEB_CLIENT)
+
+    assert check.problems == {ClientProblem.CLIENT_NOT_RECOGNISED}
 
 
 ROOT_PAGES = {"FreeTSA": "https://freetsa.org/files/cacert.pem"}

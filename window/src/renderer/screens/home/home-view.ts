@@ -20,7 +20,7 @@ import {
   LATE_REASON,
   ITEM_VERB,
   OPEN,
-  PLACES_WARNING,
+  PLACES_NOTE,
 } from './texts.ts';
 
 type Role = components['schemas']['Role'];
@@ -90,11 +90,12 @@ const TARGET: Readonly<Record<ItemKind, ScreenId | null>> = {
   RefusedActs: null,
   MemberAwaitingRole: screenId('personas'),
   FieldNeedingAnotherExpert: screenId('lotes'),
-  ClientPlacesUsed: null,
+  // Both items open the card of UC-46 V3, since a new client ends a lack of places as it ends a
+  // secret that expires. The card stands outside the frame (App's REPLACE_CLIENT_SCREEN).
+  ClientPlacesUsed: screenId('reemplazar-cliente'),
+  ClientSecretRenewal: screenId('reemplazar-cliente'),
   FoundingStepsLeft: null,
   RegisterNotesYearlyLine: null,
-  // The card of UC-46 V3 stands outside the frame (App's REPLACE_CLIENT_SCREEN).
-  ClientSecretRenewal: screenId('reemplazar-cliente'),
   RunInProgress: screenId('modelos'),
   EvaluationFinished: screenId('modelos'),
   PendingRetrainingRequest: screenId('modelos'),
@@ -311,7 +312,7 @@ export function namedOf(kind: ItemKind, subject: string): string {
  */
 export function detailOf(item: PendingItem): string {
   const usual = (item.count === 1 ? ITEM_NOTE_ONE[item.kind] : undefined) ?? ITEM_NOTE[item.kind];
-  const note = item.warning === 'ClientPlacesNearLimit' ? PLACES_WARNING : (usual ?? '');
+  const note = item.warning === null ? (usual ?? '') : PLACES_NOTE[item.warning];
   const times = [
     item.time_limit === null ? '' : HOME_PHRASES.due(limitText(item.kind, item.time_limit)),
     item.waited_days === null ? '' : HOME_PHRASES.waited(item.waited_days),

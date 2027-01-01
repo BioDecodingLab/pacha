@@ -1,4 +1,4 @@
-"""The person's browser and the test of a storage's address, each against a real part.
+"""The person's browser, the test of a storage's address and a form sent to it, on real parts.
 
 The browser is a program on the PATH that notes how PACHA started it, and the storage's address is
 a web server on the loopback address (C12 of D-1066, D-1119).
@@ -14,13 +14,15 @@ import webbrowser
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Final
+from urllib.parse import parse_qsl
 
 import pytest
 
 from pacha.local_api.loopback import bind_loopback_socket
 from pacha.synchronisation.adapters.browser import LINUX_OPENER, SystemBrowser
-from pacha.synchronisation.adapters.web_accounts import status_of
-from pacha.synchronisation.ports import CloudStoreError
+from pacha.synchronisation.adapters.store_changes import ApiReply
+from pacha.synchronisation.adapters.web_accounts import send_form, status_of
+from pacha.synchronisation.ports import CloudStoreError, CloudStoreUnreachableError
 from tests.support.web_server import serve_http
 
 _PAGE: Final = "http://127.0.0.1:53682/auth?state=invented"
@@ -194,3 +196,51 @@ def test_an_address_that_takes_the_request_and_stays_silent_gives_no_status() ->
         asked_enough.set()
 
     assert status is None
+
+
+# send_form --------------------------------------------------------------------------------------
+
+
+def test_a_form_reaches_the_storage_and_its_refusal_comes_back_with_its_reason() -> None:
+    received: list[dict[str, str]] = []
+
+    def refuse(form: bytes) -> tuple[int, bytes]:
+        received.append(dict(parse_qsl(form.decode())))
+        return 401, b'{"error": "invalid_client"}'
+
+    with serve_http("POST", refuse) as address:
+        reply = send_form(address, {"client_id": "un cliente", "client_secret": "a&b=ñ"})
+
+    assert received == [{"client_id": "un cliente", "client_secret": "a&b=ñ"}]
+    assert reply == ApiReply(401, {"error": "invalid_client"})
+
+
+def test_a_redirect_takes_the_client_s_secret_to_no_other_address() -> None:
+    received: list[bytes] = []
+
+    def take(form: bytes) -> tuple[int, bytes]:
+        received.append(form)
+        return 200, b"{}"
+
+    with (
+        serve_http("POST", take) as elsewhere,
+        # A redirect of 307 asks the sender to repeat its form at the new address.
+        serve_http("POST", lambda _: (307, b""), location=elsewhere) as address,
+    ):
+        reply = send_form(address, {"client_secret": "invented"})
+
+    assert reply == ApiReply(307, {})
+    assert not received
+
+
+def test_a_form_that_nobody_answers_in_time_finds_the_storage_unreachable() -> None:
+    asked_enough = threading.Event()
+
+    def late(_: bytes) -> tuple[int, bytes]:
+        asked_enough.wait(_WAIT_SECONDS)
+        return 200, b"{}"
+
+    with serve_http("POST", late) as address:
+        with pytest.raises(CloudStoreUnreachableError):
+            send_form(address, {}, seconds=0.2)
+        asked_enough.set()

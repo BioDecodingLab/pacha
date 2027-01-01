@@ -25,6 +25,7 @@ function arrange(
       <CurrentPersonProvider person={person ?? undefined}>
         <ReadyStep
           summary={SUMMARY}
+          storage="GoogleDrive"
           placeName={SHARED_DRIVE.name}
           onCopyCode={vi.fn()}
           onGoHome={vi.fn()}
@@ -56,6 +57,42 @@ async function saveTheCommitment(user: UserEvent): Promise<void> {
   await user.type(screen.getByRole('textbox', { name: COMMITMENT_TEXTS.field }), COMMITMENT);
   await user.click(screen.getByRole('button', { name: COMMITMENT_TEXTS.save }));
 }
+
+describe('ReadyStep, what the storage says of «editores pueden compartir» (UC-46 main.4)', () => {
+  const GOOGLE_NOTICE =
+    'Google no permite apagar «editores pueden compartir» en las carpetas de una unidad compartida: se aplican los ajustes de «Fauna», y la comprobación de acceso avisa de cualquier acceso extra.';
+  const ONE_DRIVE_NOTICE =
+    'PACHA no puede apagar «editores pueden compartir» en OneDrive: se aplican los ajustes de «Fauna», y la comprobación de acceso avisa de cualquier acceso extra.';
+  const NETWORK_NOTICE =
+    'PACHA no puede apagar «editores pueden compartir» en la unidad de red: se aplican los ajustes de «Fauna», y la comprobación de acceso avisa de cualquier acceso extra.';
+  const ON_NOTICE =
+    '«Editores pueden compartir» está activado en las carpetas de la organización: quien puede editarlas puede compartirlas con cualquier persona. Desactívalo en los ajustes de compartir de cada carpeta.';
+
+  it.each([
+    ['GoogleDrive', 'NotAllowed', GOOGLE_NOTICE],
+    ['OneDrive', 'NotAllowed', ONE_DRIVE_NOTICE],
+    ['NetworkDrive', 'NotAllowed', NETWORK_NOTICE],
+    ['GoogleDrive', 'On', ON_NOTICE],
+    ['GoogleDrive', 'Off', undefined],
+  ] as const)('on %s, where the setting is %s', (storage, sharing, notice) => {
+    render(
+      <LocalApiProvider api={foundingApi()}>
+        <ReadyStep
+          summary={{ ...SUMMARY, sharing_lock: sharing }}
+          storage={storage}
+          placeName="Fauna"
+          onCopyCode={vi.fn()}
+          onGoHome={vi.fn()}
+        />
+      </LocalApiProvider>,
+    );
+
+    const shown = screen.queryAllByText(/editores pueden compartir/iu);
+    expect(shown.map((element) => element.textContent)).toEqual(
+      notice === undefined ? [] : [notice],
+    );
+  });
+});
 
 describe('ReadyStep, the checklist of the ready organisation', () => {
   it('offers the commitment as a button, and keeps the six other steps as plain text', () => {
@@ -162,6 +199,7 @@ describe('ReadyStep, the checklist of the ready organisation', () => {
         <CurrentPersonProvider person={person}>
           <ReadyStep
             summary={SUMMARY}
+            storage="GoogleDrive"
             placeName={SHARED_DRIVE.name}
             onCopyCode={vi.fn()}
             onGoHome={vi.fn()}
@@ -192,7 +230,13 @@ describe('ReadyStep, the checklist of the ready organisation', () => {
     };
     render(
       <LocalApiProvider api={foundingApi()}>
-        <ReadyStep summary={marked} placeName="Fauna" onCopyCode={vi.fn()} onGoHome={vi.fn()} />
+        <ReadyStep
+          summary={marked}
+          storage="GoogleDrive"
+          placeName="Fauna"
+          onCopyCode={vi.fn()}
+          onGoHome={vi.fn()}
+        />
       </LocalApiProvider>,
     );
 
@@ -213,7 +257,13 @@ describe('ReadyStep, the checklist of the ready organisation', () => {
     };
     render(
       <LocalApiProvider api={foundingApi()}>
-        <ReadyStep summary={other} placeName="Fauna" onCopyCode={vi.fn()} onGoHome={vi.fn()} />
+        <ReadyStep
+          summary={other}
+          storage="GoogleDrive"
+          placeName="Fauna"
+          onCopyCode={vi.fn()}
+          onGoHome={vi.fn()}
+        />
       </LocalApiProvider>,
     );
 

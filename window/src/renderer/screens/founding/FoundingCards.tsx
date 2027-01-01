@@ -1004,6 +1004,8 @@ export function SummaryUnreadCard(props: SummaryUnreadCardProps): ReactNode {
 /** What the last card shows and reports. */
 export interface ReadyCardProps {
   readonly summary: FoundingSummary;
+  /** The storage of the organisation's folders, which decides why their sharing stays open. */
+  readonly storage: StorageKind;
   /** The place's name as the founder picked it, such as «Fauna». */
   readonly placeName: string;
   readonly headingRef?: Ref<HTMLHeadingElement> | undefined;
@@ -1027,6 +1029,7 @@ export interface ReadyCardProps {
  */
 export function ReadyCard({
   summary,
+  storage,
   placeName,
   headingRef,
   stepActions,
@@ -1061,7 +1064,12 @@ export function ReadyCard({
       </div>
       {summary.sharing_lock === 'NotAllowed' ? (
         <Notice kind={NoticeKind.Warning} icon={<Glyph name="info" />}>
-          {texts.sharingNotAllowed(placeName)}
+          {texts.sharingNotAllowed(storage, placeName)}
+        </Notice>
+      ) : null}
+      {summary.sharing_lock === 'On' ? (
+        <Notice kind={NoticeKind.Warning} icon={<Glyph name="warning" />}>
+          {texts.sharingOn}
         </Notice>
       ) : null}
       {summary.disk_lock === 'NotLocked' ? (
