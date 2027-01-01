@@ -25,7 +25,12 @@ import {
   startCore,
   tabTo,
 } from './keyboard-founding.ts';
-import { CORE_CAN_RUN, expectNoViolation, relayToCore } from './running-core.ts';
+import {
+  CORE_CAN_RUN,
+  expectNoUnknownFailure,
+  expectNoViolation,
+  relayToCore,
+} from './running-core.ts';
 
 // The core opens its seven files and starts rclone before it reports its port, and each step of
 // the founding writes through rclone to the drive. On the loaded node the whole journey may need
@@ -126,6 +131,7 @@ test('a computer that knows nobody founds from the first screen, with the keyboa
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(pill).toBeFocused();
+    await expectNoUnknownFailure(application);
   } finally {
     await application.close();
     await core.stop();

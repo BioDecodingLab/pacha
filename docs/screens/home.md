@@ -74,7 +74,7 @@ The following table gives what the person meets in each flow:
 | Main | Draws the frame of their roles from `get_pending_work`, and names the next thing of an annotator whatever its kind. Opening the home records nothing. |
 | V1 | A pending item, or its button, opens the screen of its use case, and the held batch opens at `#/seguir` on its canvas. An item whose use case has no screen yet has no control. |
 | V2 | The home shows two unread notices, each with the title that «Avisos» gives it, and leads to «Avisos». There the person filters and marks them. |
-| V3 | Ctrl K or the box of the top bar opens the search. A match opens the screen of its kind, and one without a screen says «Todavía sin pantalla». |
+| V3 | Ctrl K or the box of the top bar opens the search. A match opens the screen of its kind, and one without a screen says «Todavía sin pantalla»; until version 0.5.0 the window [hides the search](application-frame.md#the-window-hides-each-part-that-a-later-version-brings). |
 | V4 | A card says «No te espera nada» and counts the batches on offer, with PACHA's recommendation only when the core sends one. An annotator's greeting then says «No tienes trabajo pendiente.» |
 | V5 | The card of a member awaiting a role. |
 | V6 | «Sí» records the answer at once. «No» first shows the visits, typed notes and recordings that would go, and records after «Confirmar». |

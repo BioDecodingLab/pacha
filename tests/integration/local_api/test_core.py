@@ -646,6 +646,27 @@ def test_the_shell_lists_background_work_while_only_an_evaluation_s_warning_is_u
     assert their_task == (404, {"exception": "UnknownIdentifier"})
 
 
+def test_a_call_to_an_unbuilt_operation_logs_its_name_and_no_value_of_the_call(
+    data_folder: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    clock = FakeClock()
+    _imported, evaluation, _theirs = _start_tasks(data_folder, clock)
+    history = NoRecordFileRead()
+    ports = KernelPorts(history, history, history, clock, KEY)
+    feed = ChangeFeed()
+
+    with (
+        CoreThread(lambda: Core.open(data_folder, ports, feed)) as core,
+        TestClient(create_app(LaunchKey(THE_KEY), core, feed)) as test_client,
+    ):
+        status, _body = _ask_shell(test_client, "get_cancel_warning", task=evaluation)
+
+    assert status == 501
+    (line,) = [record for record in caplog.records if record.name == "pacha.local_api.faults"]
+    assert line.getMessage() == "get_cancel_warning is not built yet"
+    assert str(evaluation) not in caplog.text
+
+
 def test_the_shell_reads_access_from_the_roles_in_force(module_files: ModuleFiles) -> None:
     _grant(module_files, ANNOTATOR, Role.ANNOTATOR, RoleGrantState.GRANTED)
     _grant(module_files, COORDINATOR, Role.COORDINATOR, RoleGrantState.EXPIRED)

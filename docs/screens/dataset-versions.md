@@ -4,7 +4,7 @@
 
 ## Overview
 
-The dataset screen is the Figma screen «Conjuntos de datos», at the address `#/conjuntos` of the group «Analizar». A coordinator or an ML practitioner lists the dataset versions with their reports, generates a version from a scope, reads its preview, and saves, abandons or exports it. The screen covers [UC-38](../use-cases/UC-38.md) and the main flow of [UC-08](../use-cases/UC-08.md) with its variants V2, V3 and V5 and its exceptions E1 to E5 and E7. Extending, deleting and rebalancing a version have no screen yet.
+The dataset screen is the Figma screen «Conjuntos de datos», at the address `#/conjuntos` of the group «Analizar». Until version 0.2.0 the window [hides the screen](application-frame.md#the-window-hides-each-part-that-a-later-version-brings). A coordinator or an ML practitioner lists the dataset versions with their reports, generates a version from a scope, reads its preview, and saves, abandons or exports it. The screen covers [UC-38](../use-cases/UC-38.md) and the main flow of [UC-08](../use-cases/UC-08.md) with its variants V2, V3 and V5 and its exceptions E1 to E5 and E7. Extending, deleting and rebalancing a version have no screen yet.
 
 ## Background
 

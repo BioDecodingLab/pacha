@@ -15,12 +15,27 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { _electron as electron, expect, type Locator, type Page, test } from '@playwright/test';
+import {
+  _electron as electron,
+  type ElectronApplication,
+  expect,
+  type Locator,
+  type Page,
+  test,
+} from '@playwright/test';
 
+import { pressEveryScreen } from './every-screen.ts';
 import { type Hands, keyboard, pointer } from './hands.ts';
 import { type JourneyComputer, type JourneyWorld, startWorld } from './journey-world.ts';
 import { fixVaryingTexts } from './pictures.ts';
-import { CORE_CAN_RUN, expectNoViolation, relayToCore } from './running-core.ts';
+import {
+  CORE_CAN_RUN,
+  expectNoUnknownFailure,
+  expectNoViolation,
+  failedAnswers,
+  relayToCore,
+  windowSettled,
+} from './running-core.ts';
 
 // Five cores start and every act travels through rclone and two notaries, so on the loaded node
 // the whole journey takes minutes (D-1119). A step still ends the moment its wait holds, and no
@@ -42,6 +57,7 @@ const PICTURE_STYLE = fileURLToPath(new URL('./main-journey.css', import.meta.ur
 test.skip(!CORE_CAN_RUN, 'The journey needs uv, rclone and openssl on the PATH.');
 
 interface Session {
+  readonly application: ElectronApplication;
   readonly page: Page;
   readonly hands: Hands;
   /** Whether the run compares the pictures of the screens. */
@@ -84,6 +100,7 @@ async function openWindow(
       await expect(understood).toHaveCount(0);
     }
     return {
+      application,
       page,
       hands,
       // The baselines are drawn on Linux, as those of every other journey.
@@ -327,6 +344,7 @@ async function journey(folder: string, world: JourneyWorld, withKeyboard: boolea
   try {
     await importTheCard(office, world.card);
     await world.run('cut-annotation-batch');
+    await expectNoUnknownFailure(office.application);
   } finally {
     await office.close();
   }
@@ -337,6 +355,7 @@ async function journey(folder: string, world: JourneyWorld, withKeyboard: boolea
     await world.run('send-the-annotator-records');
     await world.run('answer-for-the-others');
     await world.run('cut-review-batch');
+    await expectNoUnknownFailure(annotator.application);
   } finally {
     await annotator.close();
   }
@@ -344,6 +363,7 @@ async function journey(folder: string, world: JourneyWorld, withKeyboard: boolea
   try {
     await reviewTheField(expert);
     await world.run('send-the-expert-records');
+    await expectNoUnknownFailure(expert.application);
   } finally {
     await expert.close();
   }
@@ -352,14 +372,48 @@ async function journey(folder: string, world: JourneyWorld, withKeyboard: boolea
     await exportTheDataset(again, world.export);
     await readTheFinishedExport(again);
     await world.run('check-export');
+    await expectNoUnknownFailure(again.application);
   } finally {
     await again.close();
   }
 }
 
+// Once the journey ended, every screen of each person is opened and every control pressed, so
+// that a control that leads to a later part fails the journey (D-1114). The presses run after
+// the journey, so that none disturbs one of its steps.
+async function pressEveryScreenOfEach(folder: string, world: JourneyWorld): Promise<void> {
+  const { office, annotator, expert } = world.computers;
+  // One report of the three windows, so that a run shows every control to mend at once.
+  const found = [];
+  for (const computer of [office, annotator, expert]) {
+    const window = await openWindow(folder, computer, false);
+    try {
+      const { application, page } = window;
+      await expect(page.getByRole('button', { name: /Ver la sincronización$/u })).toBeVisible({
+        timeout: CORE_WORK_MS,
+      });
+      // The helper blames no control for an answer that the window got at its start.
+      await windowSettled(application, page);
+      await expectNoUnknownFailure(application);
+      const findings = await pressEveryScreen(page, {
+        failures: () => failedAnswers(application),
+        settled: () => windowSettled(application, page),
+      });
+      found.push(...findings);
+    } finally {
+      await window.close();
+    }
+  }
+  expect(found).toEqual([]);
+}
+
 for (const withKeyboard of [false, true]) {
   const hands = withKeyboard ? 'the keyboard alone' : 'the pointer';
   test(`the main journey with ${hands}: import, take, answer, review and export`, async () => {
+    // The pointer run presses every control of three windows once the journey ended.
+    if (!withKeyboard) {
+      test.setTimeout(2 * JOURNEY_LIMIT_MS);
+    }
     // The screens write the folders that the person typed, so on Linux, where the pictures are
     // compared, the folder's path has one length whatever the checkout and TMPDIR are.
     const root = process.platform === 'linux' ? '/tmp' : tmpdir();
@@ -368,6 +422,9 @@ for (const withKeyboard of [false, true]) {
       const world = await startWorld(folder);
       try {
         await journey(folder, world, withKeyboard);
+        if (!withKeyboard) {
+          await pressEveryScreenOfEach(folder, world);
+        }
       } finally {
         await world.stop();
       }

@@ -1,7 +1,8 @@
 /**
  * What PACHA asks a member at its start, after her sign-up: another display name when an
  * earlier member took hers (UC-44 E13), and whether she joins another organisation that shared
- * its folder with her (V6).
+ * its folder with her (V6). The second question waits for version 1.0.0, when a computer holds
+ * two organisations (`shell/later-parts.ts`, D-1114).
  */
 
 import { type ReactNode, useEffect, useRef, useState } from 'react';
@@ -10,6 +11,7 @@ import type { PersonId } from '../../api/current-person.tsx';
 import { useLocalApi } from '../../api/LocalApiContext.tsx';
 import { CallOutcome } from '../../api/local-api.ts';
 import type { SignedInPerson } from '../../api/sign-in.tsx';
+import { LaterPart, useIsLater } from '../../shell/later-parts.ts';
 import { ScreenCovered } from '../../shell/screen-cover.ts';
 import { FoundingLayout } from '../founding/FoundingLayout.tsx';
 import { readActRefusal } from './sign-up.ts';
@@ -60,6 +62,7 @@ export function FollowUps({
 }: FollowUpsProps): ReactNode {
   const api = useLocalApi();
   const person = member?.person;
+  const secondOrganisationIsLater = useIsLater(LaterPart.SecondOrganisation);
   const [taken, setTaken] = useState<string | null>(null);
   const [offered, setOffered] = useState(false);
   const [question, setQuestion] = useState<Question | undefined>(undefined);
@@ -83,15 +86,18 @@ export function FollowUps({
         setTaken(result.answer);
       }
     });
-    void api.call('/synchronisation/list_organisations_offered', { person }).then((result) => {
-      if (current && result.outcome === CallOutcome.Done) {
-        setOffered(result.answer.length > 0);
-      }
-    });
+    // A computer holds one organisation until a later part, so PACHA offers no other one.
+    if (!secondOrganisationIsLater) {
+      void api.call('/synchronisation/list_organisations_offered', { person }).then((result) => {
+        if (current && result.outcome === CallOutcome.Done) {
+          setOffered(result.answer.length > 0);
+        }
+      });
+    }
     return () => {
       current = false;
     };
-  }, [api, person]);
+  }, [api, person, secondOrganisationIsLater]);
 
   // The name comes before the offer, and neither card takes the place of the other.
   if (question === undefined && member !== undefined) {

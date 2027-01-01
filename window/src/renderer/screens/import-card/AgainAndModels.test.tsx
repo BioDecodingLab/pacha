@@ -33,6 +33,8 @@ import {
   resultOf,
 } from './fixtures.ts';
 import { ImportCardScreen } from './ImportCardScreen.tsx';
+import { EveryPart } from '../../testing/every-part.tsx';
+import { tabStops } from '../../testing/tab-stops.ts';
 
 class SilentResizeObserver {
   observe = vi.fn();
@@ -51,13 +53,14 @@ afterEach(() => {
 
 type User = ReturnType<typeof userEvent.setup>;
 
-async function readTheCard(api: LocalApi): Promise<User> {
+async function readTheCard(api: LocalApi, { everyPart = true } = {}): Promise<User> {
   render(
     <CurrentPersonProvider person={COORDINATOR}>
       <LocalApiProvider api={api}>
         <ImportCardScreen />
       </LocalApiProvider>
     </CurrentPersonProvider>,
+    everyPart ? { wrapper: EveryPart } : undefined,
   );
   const user = userEvent.setup();
   await user.type(screen.getByRole('textbox', { name: 'Carpeta de la tarjeta' }), FOLDER);
@@ -66,8 +69,8 @@ async function readTheCard(api: LocalApi): Promise<User> {
   return user;
 }
 
-async function importTheCard(api: LocalApi): Promise<User> {
-  const user = await readTheCard(api);
+async function importTheCard(api: LocalApi, options = {}): Promise<User> {
+  const user = await readTheCard(api, options);
   await user.click(screen.getByRole('button', { name: 'Importar y verificar' }));
   await screen.findByRole('button', { name: 'Importar otra tarjeta' });
   return user;
@@ -691,6 +694,15 @@ describe('a card that nobody will annotate (UC-14 V13)', () => {
 
     expect(screen.queryByRole('button', { name: 'Analizar solo con los modelos' })).toBeNull();
     expect(screen.queryByRole('region', { name: /^Los modelos/u })).toBeNull();
+  });
+
+  it('draws no button to read the card with the models alone until version 0.2.0', async () => {
+    const user = await importTheCard(mainFlowApi(), { everyPart: false });
+
+    expect(screen.queryByRole('button', { name: 'Analizar solo con los modelos' })).toBeNull();
+    const stops = await tabStops(user);
+    expect(stops).toContain('Importar otra tarjeta');
+    expect(stops).not.toContain('Analizar solo con los modelos');
   });
 
   it('follows the run, reads no proposal before it ends, and cancels it through its task', async () => {

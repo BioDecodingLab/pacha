@@ -398,6 +398,7 @@ export const TEXTS = {
   noSequences: 'Ninguna: no cambias el rango aceptado de ningún grupo.',
   sequenceLine: (done: boolean) => (done ? 'se cerraría' : 'se reabriría'),
   notCalculated: 'PACHA todavía no calcula esta parte.',
+  narrowedInLaterVersion: 'PACHA calculará esta parte en la versión 0.5.0.',
   boxCount: (count: number) =>
     people(count, 'caja o tramo cambiaría.', 'cajas o tramos cambiarían.'),
   fieldCount: (count: number) =>

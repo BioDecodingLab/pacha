@@ -11,6 +11,7 @@ import type { SignedInPerson } from '../api/sign-in.tsx';
 import { COORDINATOR, type FieldsCore } from '../screens/observation-fields/fixtures.ts';
 import { ObservationFields } from '../screens/observation-fields/ObservationFields.tsx';
 import { SpeciesList } from '../screens/observation-fields/SpeciesList.tsx';
+import { EveryPart } from './every-part.tsx';
 import { renderWithAnswers } from './render-with-answers.ts';
 
 export const ADD = '/annotation/add_field_values';
@@ -26,6 +27,8 @@ export async function openFields(
       <LocalApiProvider api={api}>
         <ObservationFields person={person} />
       </LocalApiProvider>,
+      // The page's tests cover the acts of the mark too, which the window hides until 0.4.0.
+      { wrapper: EveryPart },
     );
   });
 }

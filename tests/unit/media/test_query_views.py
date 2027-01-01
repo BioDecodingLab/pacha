@@ -15,13 +15,11 @@ from pacha.media.query_views import MediaQueryViews
 from pacha.shared_kernel.dtos import PartitionScope, PreparationStage
 from pacha.shared_kernel.enumerations import (
     EvaluationLevel,
-    InferenceRunState,
     StageName,
 )
 from pacha.shared_kernel.identifiers import (
     BatchCode,
     BatchId,
-    CardId,
     ComputerKeyId,
     DatasetVersionId,
     DeploymentId,
@@ -126,26 +124,18 @@ class _Versions(DatasetVersionView):  # pylint: disable=abstract-method  # It an
         return self.versions
 
 
-class _Runs(InferenceRunView):  # pylint: disable=abstract-method  # It answers the three reads that Media makes.
-    """The view of the runs, which gives the stages, states and runs that the test chose."""
+class _Runs(InferenceRunView):  # pylint: disable=abstract-method  # It answers the two reads that Media makes here.
+    """The view of the runs, which gives the stages and runs that the test chose."""
 
     def __init__(self) -> None:
         super().__init__(_UNUSED)
         self.stages: list[PreparationStage] = []
-        self.state: InferenceRunState | None = None
         self.reading: list[InferenceRun] = []
         self.reading_asked: list[tuple[set[MediaId], ComputerKeyId]] = []
 
     def stages_of(self, sequence: SequenceId) -> list[PreparationStage]:
         del sequence
         return self.stages
-
-    def state_after(self, card: CardId) -> InferenceRunState:
-        del card
-        if self.state is None:
-            message = "no run covered the card"
-            raise LookupError(message)
-        return self.state
 
     def reading_on_this_computer(
         self, media: set[MediaId], this_computer: ComputerKeyId
@@ -228,18 +218,6 @@ def test_the_stages_of_a_sequence_keep_the_order_that_the_view_gives() -> None:
     stages = _adapter(runs=runs).stages_of(SequenceId(uuid.uuid4()))
 
     assert stages == tuple(runs.stages)
-
-
-def test_a_card_gives_the_state_of_its_run_and_none_when_no_run_covered_it() -> None:
-    runs = _Runs()
-    adapter = _adapter(runs=runs)
-    card = CardId(uuid.uuid4())
-
-    without = adapter.run_state_after(card)
-    runs.state = InferenceRunState.RUNNING
-    with_run = adapter.run_state_after(card)
-
-    assert (without, with_run) == (None, InferenceRunState.RUNNING)
 
 
 def test_the_batches_that_need_some_files_come_as_codes_of_the_coordinators_own() -> None:

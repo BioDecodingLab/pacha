@@ -34,6 +34,7 @@ import { SignUp } from './screens/sign-up/SignUp.tsx';
 import { SIGN_UP_TEXTS } from './screens/sign-up/texts.ts';
 import { SynchronisationTools } from './screens/synchronisation/SynchronisationTools.tsx';
 import { APPLICATION_NAME, ApplicationFrame } from './shell/ApplicationFrame.tsx';
+import { LaterPart, useIsLater } from './shell/later-parts.ts';
 import { screenId } from './shell/navigation.ts';
 import { useOpeningChecks } from './shell/opening-checks.ts';
 import { OpeningNotice } from './shell/OpeningNotice.tsx';
@@ -134,6 +135,7 @@ function Screens({ api, onHeavyWorkChange, routes }: ScreensProps): ReactNode {
   // lives here (UC-44 V6.1).
   const [offerAnswered, setOfferAnswered] = useState(false);
   const [searching, setSearching] = useState(false);
+  const searchIsLater = useIsLater(LaterPart.Search);
   const signingUp = addressed === SIGN_UP_SCREEN;
   const founding = addressed === FOUNDING_SCREEN;
   const replacing = addressed === REPLACE_CLIENT_SCREEN;
@@ -206,9 +208,10 @@ function Screens({ api, onHeavyWorkChange, routes }: ScreensProps): ReactNode {
       roles={roles}
       holding={holdFor(signIn) ?? holdForOpening(person, checks.opening)}
       notice={<OpeningNotice {...checks} />}
-      // Without a person there is nobody whose roles bound the search (UC-51 V3).
+      // Without a person there is nobody whose roles bound the search (UC-51 V3), and until the
+      // search arrives the bar has neither its box nor Ctrl K (D-1117).
       onSearch={
-        person === undefined || !checked
+        searchIsLater || person === undefined || !checked
           ? undefined
           : () => {
               setSearching(true);

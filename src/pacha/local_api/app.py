@@ -412,7 +412,7 @@ async def answer(operation: Operation, request: Request) -> Response:
     try:
         result = await calls.run(operation, checked)
     except REFUSED as refused:
-        return _refusal_of(refused)
+        return _refusal_of(operation.name, refused)
     try:
         written = _written_result(operation, result)
     except (ValidationError, PydanticSerializationError):
@@ -438,7 +438,7 @@ def _written_result(operation: Operation, result: object) -> bytes:
     return operation.result.dump_json(result, warnings="error")
 
 
-def _refusal_of(refused: Exception) -> Response:
+def _refusal_of(operation: str, refused: Exception) -> Response:
     """Give a refused call its status and the body that names its exception."""
     if isinstance(refused, ContractError):
         name = {"exception": type(refused).__name__}
@@ -453,6 +453,10 @@ def _refusal_of(refused: Exception) -> Response:
     for error, reason in UNAVAILABLE_REASONS.items():
         if isinstance(refused, error):
             return _refusal(UNAVAILABLE_STATUS, UnavailableRefusal(exception=reason))
+    # The log of an installed PACHA then names the part that a person reached. The line leaves
+    # out the call's values and the error's message, which may hold a coordinate or a contact
+    # (QA-0).
+    FAULTS.warning("%s is not built yet", operation)
     return _refusal(NOT_BUILT_STATUS, NotBuiltRefusal())
 
 

@@ -11,6 +11,7 @@ import type { FakeLocalApi } from '../../api/fake-local-api.ts';
 import { CallOutcome } from '../../api/local-api.ts';
 import { done, SIGNED_IN_PATH } from '../../api/sign-in-fixtures.ts';
 import { homeCore, MARIO, NORA, NOW, WAITING } from './fixtures.ts';
+import { EveryPart } from '../../testing/every-part.tsx';
 
 const MATCHES = '/desktop_shell/list_matches';
 
@@ -44,7 +45,7 @@ function searchCore(person: typeof NORA): FakeLocalApi {
 async function openSearch(api: FakeLocalApi): Promise<UserEvent> {
   vi.useFakeTimers({ toFake: ['Date'], now: NOW });
   const user = userEvent.setup();
-  render(<App api={api} onHeavyWorkChange={() => undefined} />);
+  render(<App api={api} onHeavyWorkChange={() => undefined} />, { wrapper: EveryPart });
   await screen.findByRole('button', { name: /Buscar en PACHA/u });
   await user.keyboard('{Control>}k{/Control}');
   await screen.findByRole('combobox', { name: 'Buscar en PACHA' });
@@ -198,7 +199,7 @@ describe('the search', () => {
   it('gives no search to a computer with no person', async () => {
     const api = searchCore(NORA).answer(SIGNED_IN_PATH, done(null));
     const user = userEvent.setup();
-    render(<App api={api} onHeavyWorkChange={() => undefined} />);
+    render(<App api={api} onHeavyWorkChange={() => undefined} />, { wrapper: EveryPart });
     await screen.findByRole('heading', { level: 1, name: 'Falta saber quién eres' });
 
     await user.keyboard('{Control>}k{/Control}');
@@ -210,7 +211,7 @@ describe('the search', () => {
   it('closes with Escape and gives the focus back', async () => {
     const api = searchCore(NORA);
     const user = userEvent.setup();
-    render(<App api={api} onHeavyWorkChange={() => undefined} />);
+    render(<App api={api} onHeavyWorkChange={() => undefined} />, { wrapper: EveryPart });
     const opener = await screen.findByRole('button', { name: /Buscar en PACHA/u });
     await user.click(opener);
     await screen.findByRole('dialog');

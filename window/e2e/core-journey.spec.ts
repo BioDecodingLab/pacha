@@ -26,7 +26,12 @@ import { type Hands, keyboard, pointer } from './hands.ts';
 import { type JourneyWorld, startWorld } from './journey-world.ts';
 import { CORE_READY_MS, foundThroughTheWindow } from './keyboard-founding.ts';
 import { fixVaryingTexts, type StandIn } from './pictures.ts';
-import { CORE_CAN_RUN, expectNoViolation, relayToCore } from './running-core.ts';
+import {
+  CORE_CAN_RUN,
+  expectNoUnknownFailure,
+  expectNoViolation,
+  relayToCore,
+} from './running-core.ts';
 
 // Three cores start, and the acts of their people travel through rclone and two notaries, so on
 // the loaded node the journey takes minutes (D-1119). A step ends the moment its wait holds, and
@@ -410,6 +415,7 @@ async function journey(folder: string, world: CoreWorld, withKeyboard: boolean):
       },
       world,
     );
+    await expectNoUnknownFailure(application);
   } finally {
     // A window left open would write into the journey's folder after the test removed it
     // (C18 of D-1066).

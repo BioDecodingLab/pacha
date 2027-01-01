@@ -16,6 +16,7 @@ import { CardHeader } from '../../components/CardHeader.tsx';
 import { ChoiceChips } from '../../components/ChoiceChips.tsx';
 import { Glyph } from '../../components/icons.tsx';
 import { TextField } from '../../components/TextField.tsx';
+import { LaterPart, useIsLater } from '../../shell/later-parts.ts';
 import { screenId } from '../../shell/navigation.ts';
 import { open } from '../home/Cards.tsx';
 import { type Asked, exceptionOf, explain, type Field, isRestricted } from './calls.ts';
@@ -131,6 +132,8 @@ export function FieldDetail({
   const { view, item } = field;
   const context: Asked = { ...asked, field: item.field };
   const [dialog, setDialog] = useState<Dialog>();
+  // Nobody can restrict a field until the core builds the acts of the mark (D-1114).
+  const marksLater = useIsLater(LaterPart.FieldRestriction);
   const removals = useRemovals(context, onDone, onRefused);
   const fixed = view.fixed;
   const editable = !fixed && !view.hidden && view.retired !== true;
@@ -514,7 +517,7 @@ export function FieldDetail({
                     </Button>
                   </>
                 ) : null}
-                {coordinator && !fixed && view.retired !== true ? (
+                {coordinator && !fixed && view.retired !== true && !marksLater ? (
                   <Button
                     variant={ButtonVariant.Text}
                     icon={<Glyph name="lock" />}
@@ -555,7 +558,7 @@ export function FieldDetail({
                   </Button>
                 ) : null}
               </div>
-              {!coordinator && !fixed ? (
+              {!coordinator && !fixed && !marksLater ? (
                 <p className="fields-note">{TEXTS.onlyCoordinator}</p>
               ) : null}
             </>

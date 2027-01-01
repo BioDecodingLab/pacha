@@ -49,6 +49,7 @@ import {
   StartToAnnotate,
 } from '../screens/start-to-annotate/StartToAnnotate.tsx';
 import { ROUTE_LABEL } from '../screens/take-a-batch/texts.ts';
+import { LaterPart, type LaterPartRow } from './later-parts.ts';
 import { type NavigationGroup, type ScreenId, screenId } from './navigation.ts';
 import { FAULT_TEXTS, GROUP_TEXTS, SCREEN_TEXTS } from './shell-texts.ts';
 
@@ -103,6 +104,11 @@ export interface ScreenRoute {
   readonly listed?: boolean | undefined;
   /** The entry that the sidebar marks while a screen without one of its own is on view. */
   readonly shownUnder?: ScreenId | undefined;
+  /**
+   * The later part that the screen belongs to. While the table of later parts names it, the
+   * window drops the screen, so its address opens the first screen (D-1114).
+   */
+  readonly laterPart?: LaterPart | undefined;
 }
 
 /** The screens that exist; each screen task adds its row here. */
@@ -206,6 +212,7 @@ export const ROUTES: readonly ScreenRoute[] = [
     label: SCREEN_TEXTS.datasets,
     icon: <Glyph name="database" />,
     Screen: DatasetVersionsScreen,
+    laterPart: LaterPart.DatasetVersions,
   },
   {
     id: screenId('exportar'),
@@ -305,6 +312,20 @@ export class RouteTable {
       seen.add(id);
     }
     this.#routes = GROUP_ORDER.flatMap((group) => routes.filter((route) => route.group === group));
+  }
+
+  /**
+   * Leaves out the screens of later parts, whose entries and addresses the window does not
+   * have yet.
+   *
+   * @param later - The rows of the later parts.
+   * @returns The table of the screens that the rows do not name.
+   */
+  without(later: readonly LaterPartRow[]): RouteTable {
+    const parts = new Set(later.map(({ part }) => part));
+    return new RouteTable(
+      this.#routes.filter(({ laterPart }) => laterPart === undefined || !parts.has(laterPart)),
+    );
   }
 
   /** The first screen of the sidebar, which the window opens at its start, if any exists. */

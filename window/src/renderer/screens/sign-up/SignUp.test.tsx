@@ -23,6 +23,8 @@ import {
 } from './sign-up.fixtures.ts';
 import { SignUp } from './SignUp.tsx';
 import { SIGN_UP_TEXTS } from './texts.ts';
+import { EveryPart } from '../../testing/every-part.tsx';
+import { tabStops } from '../../testing/tab-stops.ts';
 
 const P = '/synchronisation/';
 
@@ -74,7 +76,7 @@ interface Drawn {
   readonly onFound: ReturnType<typeof vi.fn<() => void>>;
 }
 
-function draw(api: FakeLocalApi): Drawn {
+function draw(api: FakeLocalApi, { everyPart = true } = {}): Drawn {
   const onDone = vi.fn<() => void>();
   const onFound = vi.fn<() => void>();
   const onRegistered = vi.fn<() => void>();
@@ -82,6 +84,7 @@ function draw(api: FakeLocalApi): Drawn {
     <LocalApiProvider api={api}>
       <SignUp onDone={onDone} onFoundInstead={onFound} onRegistered={onRegistered} />
     </LocalApiProvider>,
+    everyPart ? { wrapper: EveryPart } : undefined,
   );
   return { user: userEvent.setup(), onDone, onFound, onRegistered };
 }
@@ -1431,6 +1434,7 @@ describe('what PACHA asks a member at its start', WALK, () => {
   function start(
     api: FakeLocalApi,
     behind: ReactNode = note,
+    { everyPart = true } = {},
   ): {
     user: UserEvent;
     onChanged: () => void;
@@ -1444,7 +1448,7 @@ describe('what PACHA asks a member at its start', WALK, () => {
         </Questions>
       </LocalApiProvider>
     );
-    const { rerender } = render(drawn(member));
+    const { rerender } = render(drawn(member), everyPart ? { wrapper: EveryPart } : undefined);
     const read = (now: typeof member | undefined): void => {
       rerender(drawn(now));
     };
@@ -1647,6 +1651,23 @@ describe('what PACHA asks a member at its start', WALK, () => {
     expect(onChanged).toHaveBeenCalledOnce();
   });
 
+  it('offers no other organisation and asks the core for none until version 1.0.0', async () => {
+    const api = invitedApi().answer(`${P}list_organisations_offered`, done([NUBE]));
+    const { user } = start(api, note, { everyPart: false });
+
+    await waitFor(() => {
+      expect(api.calls.map(({ path }) => path)).toContain(`${P}get_display_name_conflict`);
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(api.calls.map(({ path }) => path)).not.toContain(`${P}list_organisations_offered`);
+    expect(screen.queryByRole('heading', { name: SIGN_UP_TEXTS.offered.title })).toBeNull();
+    const stops = await tabStops(user);
+    expect(stops).not.toContain(SIGN_UP_TEXTS.offered.join);
+  });
+
   it('offers another organisation, and leaves it when she does not join (V6)', async () => {
     const api = invitedApi().answer(`${P}list_organisations_offered`, done([NUBE]));
     const { user } = start(api);
@@ -1667,5 +1688,18 @@ describe('what PACHA asks a member at its start', WALK, () => {
 
     expect(screen.getByText('La ventana')).toBeVisible();
     expect(paths(api)).not.toContain('get_storage_account');
+  });
+});
+
+describe('a computer that holds one organisation until version 1.0.0', () => {
+  it('draws no button that adds a second code, and no keyboard stop for one', async () => {
+    const { user } = draw(invitedApi(), { everyPart: false });
+
+    await screen.findByRole('heading', { name: SIGN_UP_TEXTS.join.title });
+
+    expect(screen.queryByRole('button', { name: SIGN_UP_TEXTS.join.addCode })).toBeNull();
+    const stops = await tabStops(user);
+    expect(stops).toContain(SIGN_UP_TEXTS.join.signIn('Google'));
+    expect(stops).not.toContain(SIGN_UP_TEXTS.join.addCode);
   });
 });

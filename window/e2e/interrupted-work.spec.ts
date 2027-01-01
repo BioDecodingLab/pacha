@@ -23,7 +23,12 @@ import {
   startCore,
   tabTo,
 } from './keyboard-founding.ts';
-import { CORE_CAN_RUN, expectNoViolation, relayToCore } from './running-core.ts';
+import {
+  CORE_CAN_RUN,
+  expectNoUnknownFailure,
+  expectNoViolation,
+  relayToCore,
+} from './running-core.ts';
 
 // The journey starts the core and the window twice and founds an organisation through rclone and
 // two notaries, so on the loaded node it needs more than the 30 s of playwright.config.ts and
@@ -54,7 +59,9 @@ async function openPacha<Result>(
     const page = await application.firstWindow();
     await page.setViewportSize({ width: 1440, height: 900 });
     await relayToCore(application, core.origin, key);
-    return await steps(page, core);
+    const result = await steps(page, core);
+    await expectNoUnknownFailure(application);
+    return result;
   } finally {
     await application.close();
     await core.stop();

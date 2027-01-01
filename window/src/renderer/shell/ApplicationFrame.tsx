@@ -9,7 +9,14 @@
  * «Tu registro».
  */
 
-import { type ComponentType, type ReactNode, useEffect, useMemo, useState } from 'react';
+import {
+  type ComponentType,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
 
 import { LocalApiProvider } from '../api/LocalApiContext.tsx';
 import type { LocalApi } from '../api/local-api.ts';
@@ -22,6 +29,7 @@ import {
 } from '../components/PersonCard.tsx';
 import { TEXTS as PEOPLE_TEXTS } from '../screens/people/texts.ts';
 import { AppShell, type SidebarFooter } from './AppShell.tsx';
+import { LaterPartsContext } from './later-parts.ts';
 import { OWN_RECORD_SCREEN, type RouteTable, trailOf } from './routes.tsx';
 import { type ScreenBar, ScreenBarHost } from './screen-bar.tsx';
 import { useScreenAddress } from './screen-route.ts';
@@ -103,7 +111,10 @@ export function ApplicationFrame({
 }: ApplicationFrameProps): ReactNode {
   const layout = useWindowLayout();
   const [addressed, openScreen] = useScreenAddress();
-  const route = routes.find(addressed) ?? routes.first;
+  // A screen of a later part has no row here, so its address opens the start screen.
+  const later = useContext(LaterPartsContext);
+  const shown = useMemo(() => routes.without(later), [routes, later]);
+  const route = shown.find(addressed) ?? shown.first;
 
   // The window's title names the screen, so the system's window list and a screen reader tell
   // the person where PACHA stands (WCAG 2.2 criterion 2.4.2, D-1106).
@@ -121,9 +132,7 @@ export function ApplicationFrame({
     <LocalApiProvider api={api}>
       <AppShell
         layout={layout}
-        groups={
-          roles === undefined ? routes.navigation : navigationOfRoles(routes.navigation, roles)
-        }
+        groups={roles === undefined ? shown.navigation : navigationOfRoles(shown.navigation, roles)}
         activeId={route?.shownUnder ?? route?.id}
         onNavigate={openScreen}
         topBar={
