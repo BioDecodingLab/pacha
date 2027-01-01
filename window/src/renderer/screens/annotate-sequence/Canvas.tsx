@@ -312,7 +312,7 @@ export function SequenceCanvas({
       work?.tool === Tool.Draw && newBox === undefined
         ? () => {
             if (work.held) {
-              work.notify({ text: TRACK_TEXTS.stillPreparing, problem: true });
+              work.notify({ text: work.heldText, problem: true });
             } else {
               setNewBox(CENTRED_DRAFT);
             }

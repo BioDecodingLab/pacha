@@ -1,0 +1,106 @@
+/* The view that changes an earlier answer (UC-02 V10; Figma frame 182:17340). The frame keeps
+   the card of the current answer on a pale green ground with a leaf-green border, and the
+   explanation on a pale blue ground. */
+
+/* The white card fills the column down to its foot, as the frame draws it. */
+.revise-panel {
+  flex: 1;
+  background: var(--color-neutros-superficie);
+}
+
+.revise-panel p,
+.revise-panel ul {
+  margin: 0;
+}
+
+.revise-panel__heading {
+  /* The ring of the focus that the heading takes hugs its words. */
+  align-self: flex-start;
+  margin: 0;
+  color: var(--color-neutros-tinta);
+  font: var(--text-subtitulo-16-negrita);
+}
+
+.revise-panel__place {
+  color: var(--color-neutros-tinta-2);
+  font: var(--text-etiqueta-13-regular);
+}
+
+.revise-panel__limits {
+  color: var(--color-estados-informacion-tinta-2);
+  font: var(--text-etiqueta-13-regular);
+}
+
+.revise-panel__answer {
+  display: flex;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-marca-hoja);
+  border-radius: 12px;
+  background: var(--color-estados-exito-tenue);
+  color: var(--color-neutros-tinta);
+  font: var(--text-cuerpo-14-regular);
+}
+
+/* The clock keeps its 16 px beside the answer, which takes the rest of the card. */
+.revise-panel__answer > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--color-marca-hoja-texto);
+}
+
+.revise-panel__groups ul {
+  padding: 0;
+  list-style: none;
+}
+
+.revise-panel__animals {
+  font: var(--text-etiqueta-13-regular);
+}
+
+.revise-panel__species {
+  font: var(--text-cuerpo-14-seminegrita);
+}
+
+.revise-panel__explanation {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--color-estados-informacion-suave-2);
+  color: var(--color-estados-informacion-tinta-2);
+  font: var(--text-etiqueta-13-regular);
+}
+
+.revise-panel__needs {
+  padding-left: 18px;
+  color: var(--color-neutros-tinta);
+  font: var(--text-cuerpo-14-regular);
+}
+
+.revise-panel__steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* The band above the answer panel while she answers a sequence again. */
+.revise-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 20px;
+  background: var(--color-estados-informacion-suave);
+  color: var(--color-neutros-tinta);
+  font: var(--text-etiqueta-13-regular);
+}
+
+.revise-bar p {
+  margin: 0;
+}
+
+/* The warning of a removal takes a line of its own under the line and «Cancelar». */
+.revise-bar__note {
+  flex-basis: 100%;
+}

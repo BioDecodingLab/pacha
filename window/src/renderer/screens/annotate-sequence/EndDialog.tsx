@@ -111,8 +111,10 @@ export interface QuestionDialogProps {
   readonly read:
     | { readonly kind: 'ready'; readonly facts: EndFacts }
     | { readonly kind: 'failed'; readonly message: string };
-  /** Closes the question without ending: «Revisar mis respuestas», Escape. */
+  /** Leaves the question by «Revisar mis respuestas», without ending. */
   readonly onReview: () => void;
+  /** Closes the question by Escape or the cross, without ending. */
+  readonly onDismiss: () => void;
   /** Reads her counts again, after a read that failed. */
   readonly onRetry: () => void;
   /** Receives what «Lote terminado» shows, once the core ended the batch; keep it stable. */
@@ -135,6 +137,7 @@ export function QuestionDialog({
   assignment,
   read,
   onReview,
+  onDismiss,
   onRetry,
   onEnded,
   onClosed,
@@ -152,7 +155,7 @@ export function QuestionDialog({
       title={END_TEXTS.question}
       onOpenChange={(open) => {
         if (!open && !ending) {
-          onReview();
+          onDismiss();
         }
       }}
       onClosed={onClosed}

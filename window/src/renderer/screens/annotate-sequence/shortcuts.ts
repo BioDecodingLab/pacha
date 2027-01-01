@@ -88,3 +88,23 @@ export const EDIT_ROWS: readonly ShortcutRow[] = [
   { keys: 'T', text: BOX_ROWS.behaviour, controls: ['T'] },
   { keys: BOX_KEYS.history, text: BOX_ROWS.history, controls: ['Control+Z', 'Control+Y'] },
 ];
+
+// The keys that change nothing: those of the view and of the way through the media.
+const LOOKING_TEXTS: ReadonlySet<string> = new Set([
+  SHORTCUT_TEXTS.keys.zoom,
+  SHORTCUT_TEXTS.keys.play,
+  SHORTCUT_TEXTS.keys.magnifier,
+  SHORTCUT_TEXTS.keys.brightness,
+  BOX_ROWS.pan,
+  BOX_ROWS.fit,
+  BOX_ROWS.escape,
+  BOX_ROWS.arrows,
+  BOX_ROWS.longArrows,
+  BOX_ROWS.placed,
+  BOX_ROWS.ends,
+]);
+
+/** The keys that work while she only looks at a sequence, as at an earlier answer (UC-02 V10). */
+export const LOOKING_ROWS: readonly ShortcutRow[] = [...SHORTCUT_ROWS, ...EDIT_ROWS].filter((row) =>
+  LOOKING_TEXTS.has(row.text),
+);

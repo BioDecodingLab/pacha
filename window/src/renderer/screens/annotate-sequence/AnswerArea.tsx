@@ -41,6 +41,7 @@ import {
 } from './answer-draft.ts';
 import { durationMs } from './duration.ts';
 import { workAsBrought, withOpeningMarks, workOfSequence } from './kept-work.ts';
+import { REVISE_TEXTS } from './revise-texts.ts';
 import { ANSWER_TEXTS } from './answer-texts.ts';
 import { COMMENT_TEXTS } from './changes-texts.ts';
 import { CommentBox, type CommentDraft, NO_COMMENT } from './CommentBox.tsx';
@@ -149,6 +150,8 @@ export interface MarkedSequence {
   readonly touched: boolean;
   /** The comment that she reviewed and kept, or null. */
   readonly comment: string | null;
+  /** Whether the box of her comment is open, whose text is not kept yet. */
+  readonly writing: boolean;
   /** Her camera setup mark. */
   readonly cameraSetup: boolean;
   /** Reads how long the sequence has been on her screen so far, in milliseconds. */
@@ -188,6 +191,11 @@ export interface AnswerAreaProps extends OtherActions, PreparationProps {
   readonly scope: RefObject<HTMLElement | null>;
   /** Shows the next sequence once her answer is saved and she has seen the confirmation. */
   readonly onNext: () => void;
+  /**
+   * Whether she answers an earlier sequence again. She does not set it aside, so the footer offers
+   * no «Luego», and the panel keeps no unsaved work of it (UC-02 V10).
+   */
+  readonly revising?: boolean | undefined;
   /**
    * The place at the foot of the stage where the band that names a missing field belongs, or null
    * where the canvas gives none, such as in a test of the panel alone.
@@ -241,6 +249,7 @@ export function AnswerArea({
   opened,
   boxActs,
   onAct,
+  revising,
   fieldsVersion,
   onRestricted,
   acting,
@@ -273,6 +282,7 @@ export function AnswerArea({
       actions={actions}
       scope={scope}
       onNext={onNext}
+      revising={revising}
       noticeSlot={noticeSlot}
       preparation={preparation}
       unread={unread}
@@ -318,10 +328,19 @@ function SequenceAnswer({
   opened,
   boxActs = 0,
   onAct,
+  revising = false,
 }: PreparationProps &
   Pick<
     AnswerAreaProps,
-    'acting' | 'picked' | 'onPick' | 'tracksTab' | 'handle' | 'opened' | 'boxActs' | 'onAct'
+    | 'acting'
+    | 'picked'
+    | 'onPick'
+    | 'tracksTab'
+    | 'handle'
+    | 'opened'
+    | 'boxActs'
+    | 'onAct'
+    | 'revising'
   > & {
     readonly annotator: string;
     readonly assignment: string;
@@ -555,6 +574,7 @@ function SequenceAnswer({
         accepted: marks.accepted,
         touched,
         comment: comment.kept,
+        writing: comment.written !== null,
         cameraSetup,
         timeOnScreen,
       });
@@ -569,6 +589,7 @@ function SequenceAnswer({
     marks.accepted,
     touched,
     comment.kept,
+    comment.written,
     cameraSetup,
     timeOnScreen,
   ]);
@@ -740,8 +761,12 @@ function SequenceAnswer({
   const [actsAtOpening] = useState(boxActs);
   // Keeps her work after each change of hers, on her answer or on the boxes, an undo and a redo
   // included (UC-02 E2.1). The tracks that a stage of the preparation brings are no act of hers.
+  // An earlier sequence keeps none: the core gives a sequence with kept work as the next one, and
+  // no operation drops that work after «Cancelar» (UC-02 V10, D-1114).
   const keepWork = useEffectEvent(() => {
-    keeping.keep(workSoFar(), touched || boxActs > actsAtOpening, boxActs);
+    if (!revising) {
+      keeping.keep(workSoFar(), touched || boxActs > actsAtOpening, boxActs);
+    }
   });
   useEffect(() => {
     keepWork();
@@ -881,7 +906,7 @@ function SequenceAnswer({
         onDoubt={doubt}
         doubtDisabled={nothingToFlag}
         onBlank={blank}
-        onLater={later}
+        onLater={revising ? undefined : later}
         // A save or the clearing before a blank excludes setting aside, which is no answer of
         // hers (UC-02 V11.2). An open comment box holds text that she has not kept yet (V20). Only
         // the fields tell the counts that she raised in a saved answer, so only a sequence in
@@ -963,6 +988,7 @@ function SequenceAnswer({
           tracks={sequence.tracks}
           overrodeProposals={hasProposals}
           onNext={onNext}
+          nextLabel={revising ? REVISE_TEXTS.seeNeeds : undefined}
         />
       )}
     </>

@@ -7,6 +7,8 @@ import { ApplicationFrame } from '../../shell/ApplicationFrame.tsx';
 import { screenId } from '../../shell/navigation.ts';
 import { ROUTES, RouteTable, ScreenGroup } from '../../shell/routes.tsx';
 import { endingCore } from '../annotate-sequence/fixtures.ts';
+import { OLDER, withEarlierAnswers } from '../annotate-sequence/revise-fixtures.ts';
+import { REVISE_TEXTS } from '../annotate-sequence/revise-texts.ts';
 import { TEXTS } from '../annotate-sequence/texts.ts';
 import {
   ANNOTATOR,
@@ -84,8 +86,9 @@ async function showRow(
   instant: boolean,
   api: LocalApi = core,
   address = '#/anotar',
+  screens?: RouteTable,
 ): Promise<ReturnType<typeof userEvent.setup>> {
-  const table = instant
+  const built = instant
     ? new RouteTable([
         {
           id: screenId('anotar'),
@@ -96,6 +99,7 @@ async function showRow(
         },
       ])
     : new RouteTable(ROUTES);
+  const table = screens ?? built;
   window.location.hash = address;
   await renderWithAnswers(() => {
     render(
@@ -133,12 +137,19 @@ function coreWithOpenBatch(): StartCore {
   );
 }
 
-// She takes the recommended batch and presses «Empezar a anotar», which opens the canvas.
-async function start(core: StartCore): Promise<ReturnType<typeof userEvent.setup>> {
-  const user = await showRow(core, true);
-  await user.click(screen.getByRole('button', { name: 'Tomar este lote' }));
+async function takeAndStart(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+  await user.click(await screen.findByRole('button', { name: 'Tomar este lote' }));
   await screen.findByRole('heading', { level: 1, name: `El lote ${RECOMMENDED.code} es tuyo` });
   await user.click(await screen.findByRole('button', { name: 'Empezar a anotar' }));
+}
+
+// She takes the recommended batch and presses «Empezar a anotar», which opens the canvas.
+async function start(
+  core: StartCore,
+  table?: RouteTable,
+): Promise<ReturnType<typeof userEvent.setup>> {
+  const user = await showRow(core, true, core, '#/anotar', table);
+  await takeAndStart(user);
   return user;
 }
 
@@ -383,6 +394,102 @@ describe('«Ir a mi lote» opens the canvas on the batch that she already holds 
   });
 });
 
+// The row «Anotar» reached through an address that names the older sequence.
+const named = new RouteTable([
+  {
+    id: screenId('anotar'),
+    group: ScreenGroup.MyWork,
+    label: 'Anotar',
+    icon: null,
+    Screen: () => <StartToAnnotate addressed={OLDER} settleMs={0} retryMs={0} />,
+  },
+]);
+
+describe('the address `#/seguir/<sequence>` opens her earlier answer (UC-51 V3)', () => {
+  it('opens the view of the sequence that the address names, on her held batch', async () => {
+    const core = new StartCore(PLAIN_CONTENTS, (setup) => {
+      Object.assign(setup, mainFlowSetup(), { open: OPEN });
+    });
+    withEarlierAnswers(core.canvas);
+
+    await showRow(core, false, core, `#/seguir/${OLDER}`);
+
+    expect(await screen.findByRole('heading', { name: REVISE_TEXTS.heading })).toBeVisible();
+    expect(screen.getByText(REVISE_TEXTS.position(2, 2))).toBeVisible();
+  });
+
+  it('opens the view when the address changes while her canvas is up', async () => {
+    const core = new StartCore(PLAIN_CONTENTS, (setup) => {
+      Object.assign(setup, mainFlowSetup(), { open: OPEN });
+    });
+    withEarlierAnswers(core.canvas);
+    await followHome(core);
+    expect(screen.queryByRole('heading', { name: REVISE_TEXTS.heading })).toBeNull();
+
+    await renderWithAnswers(() => {
+      window.location.hash = `#/seguir/${OLDER}`;
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    });
+
+    expect(await screen.findByText(REVISE_TEXTS.position(2, 2))).toBeVisible();
+  });
+
+  it('opens no view on the batch that she takes after the named one', async () => {
+    const core = new StartCore(PLAIN_CONTENTS, undefined, 0, endingCore(PLAIN_CONTENTS));
+    withEarlierAnswers(core.canvas);
+    const user = await start(core, named);
+    await user.click(await screen.findByRole('button', { name: REVISE_TEXTS.back }));
+    const question = await screen.findByRole('dialog', { name: '¿Quieres terminar el lote?' });
+    await user.click(within(question).getByRole('button', { name: 'Terminar el lote' }));
+    const ended = await screen.findByRole('dialog', { name: '¡Terminaste tu lote!' });
+
+    await user.click(within(ended).getByRole('button', { name: 'Tomar otro lote' }));
+    await takeAndStart(user);
+
+    // The next canvas shows its own batch, which has nothing left in the fake core.
+    expect(await screen.findByText(TEXTS.nothingLeft, undefined, { timeout: 5000 })).toBeVisible();
+    expect(screen.queryByRole('heading', { name: REVISE_TEXTS.heading, hidden: true })).toBeNull();
+    expect(
+      screen.queryByRole('heading', { name: REVISE_TEXTS.notInBatch, hidden: true }),
+    ).toBeNull();
+  });
+
+  it('opens no view on the batch that she takes after she handed the named one back', async () => {
+    let held: { open?: unknown } = {};
+    const core = new StartCore(
+      PLAIN_CONTENTS,
+      (setup) => {
+        setup.open = OPEN;
+        held = setup;
+      },
+      106,
+    );
+    withEarlierAnswers(core.canvas);
+    const user = await showRow(
+      core,
+      true,
+      answeringHandBack(core, handBackCore()),
+      '#/anotar',
+      named,
+    );
+    const open = screen.getByRole('dialog', { name: 'Ya tienes un lote abierto' });
+    await user.click(within(open).getByRole('button', { name: 'Ir a mi lote' }));
+    await user.click(await screen.findByRole('button', { name: REVISE_TEXTS.back }));
+    await user.click(await screen.findByRole('button', { name: 'Devolver el lote' }));
+    const dialog = await screen.findByRole('dialog', { name: `Devolver ${OPEN.code ?? ''}` });
+    await user.click(await within(dialog).findByRole('radio', { name: 'No tengo tiempo' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Devolver el lote' }));
+    const done = await screen.findByRole('dialog', { name: `Devolviste ${OPEN.code ?? ''}` });
+    delete held.open;
+    await user.click(await within(done).findByRole('button', { name: 'Elegir otro lote' }));
+
+    await takeAndStart(user);
+
+    expect(await screen.findByRole('button', { name: REVISE_TEXTS.openLabel })).toBeVisible();
+    expect(screen.queryByRole('heading', { name: REVISE_TEXTS.heading, hidden: true })).toBeNull();
+  });
+});
+
 describe('the row «Anotar» asks who she is before anything else', () => {
   it.each(['#/anotar', '#/seguir'])(
     'shows no canvas at %s while nobody has signed in',
@@ -489,67 +596,88 @@ describe('«Devolver el lote» on the canvas opens the hand-back (UC-05 step 1)'
 });
 
 describe('«Seguir con …» opens her other batch (UC-02 E3 step 2)', () => {
-  it('shows the canvas of the other batch, with nothing of the first one on it', async () => {
-    const core = new StartCore(PLAIN_CONTENTS, (setup) => {
-      setup.open = OPEN;
-    });
-    const asked: string[] = [];
-    let repaired = false;
-    // The first photo of the first sequence is broken. Once it went to repair, the next one is
-    // not on this computer, which has no connection.
-    const api: LocalApi = {
-      call: async (path, input) => {
-        const { assignment, medium } = input as {
-          readonly assignment?: string;
-          readonly medium?: string;
-        };
-        const answer = (value: unknown) => ({ outcome: 'done', answer: value }) as never;
-        if (path === '/media/get_medium') {
-          return answer({ medium, kind: 'still', content: repaired ? null : 'AAEC', opens: false });
-        }
-        if (path === '/media/send_sequence_to_repair') {
-          repaired = true;
-          return answer(undefined);
-        }
-        if (path === '/synchronisation/get_exchange_status' && repaired) {
-          return exchangeOf('NotConnected') as never;
-        }
-        if (path === '/media/get_media_wait') {
-          return waitOf(assignment === OTHER_BATCH.assignment ? 0 : 12) as never;
-        }
-        if (path === '/annotation/list_open_assignments') {
-          return answer([OTHER_BATCH]);
-        }
-        if (path === '/annotation/get_next_sequence') {
-          asked.push(assignment ?? '');
-          const next = await core.call(path, input);
-          return repaired && next.outcome === 'done'
-            ? answer({
-                ...(next.answer as unknown as Record<string, unknown>),
-                sequence: OTHER_BATCH.batch,
-              })
-            : next;
-        }
-        return core.call(path, input);
-      },
-      onListChanged: (listener) => core.onListChanged(listener),
-    };
-    const user = await showRow(core, true, api);
-    const open = screen.getByRole('dialog', { name: 'Ya tienes un lote abierto' });
-    // The canvas shows the broken photo, sends it to repair and reads the next sequence, with a
-    // render at each answer. A timed wait for the last render ran past its 1 s on the node's loaded
-    // checks (rule 12 of docs/testing.md, D-1119).
-    await renderWithAnswers(() => {
-      fireEvent.click(within(open).getByRole('button', { name: 'Ir a mi lote' }));
-    });
-    const other = screen.getByRole('button', { name: `Seguir con ${OTHER_BATCH.code}` });
-    expect(screen.getByText(/fue a reparación/u)).toBeVisible();
+  it.each([
+    ['from her batch', undefined],
+    ['from an address that names a sequence', named],
+  ])(
+    'shows the canvas of the other batch, with nothing of the first one on it, %s',
+    async (_, screens) => {
+      const core = new StartCore(PLAIN_CONTENTS, (setup) => {
+        setup.open = OPEN;
+      });
+      const asked: string[] = [];
+      let repaired = false;
+      // The first photo of the first sequence is broken. Once it went to repair, the next one is
+      // not on this computer, which has no connection.
+      const api: LocalApi = {
+        call: async (path, input) => {
+          const { assignment, medium } = input as {
+            readonly assignment?: string;
+            readonly medium?: string;
+          };
+          const answer = (value: unknown) => ({ outcome: 'done', answer: value }) as never;
+          if (path === '/media/get_medium') {
+            return answer({
+              medium,
+              kind: 'still',
+              content: repaired ? null : 'AAEC',
+              opens: false,
+            });
+          }
+          if (path === '/media/send_sequence_to_repair') {
+            repaired = true;
+            return answer(undefined);
+          }
+          if (path === '/synchronisation/get_exchange_status' && repaired) {
+            return exchangeOf('NotConnected') as never;
+          }
+          if (path === '/media/get_media_wait') {
+            return waitOf(assignment === OTHER_BATCH.assignment ? 0 : 12) as never;
+          }
+          if (path === '/annotation/list_open_assignments') {
+            return answer([OTHER_BATCH]);
+          }
+          if (path === '/annotation/get_next_sequence') {
+            asked.push(assignment ?? '');
+            const next = await core.call(path, input);
+            return repaired && next.outcome === 'done'
+              ? answer({
+                  ...(next.answer as unknown as Record<string, unknown>),
+                  sequence: OTHER_BATCH.batch,
+                })
+              : next;
+          }
+          return core.call(path, input);
+        },
+        onListChanged: (listener) => core.onListChanged(listener),
+      };
+      if (screens !== undefined) {
+        withEarlierAnswers(core.canvas);
+      }
+      const user = await showRow(core, true, api, '#/anotar', screens);
+      const open = screen.getByRole('dialog', { name: 'Ya tienes un lote abierto' });
+      // The canvas shows the broken photo, sends it to repair and reads the next sequence, with a
+      // render at each answer. A timed wait for the last render ran past its 1 s on the node's loaded
+      // checks (rule 12 of docs/testing.md, D-1119).
+      await renderWithAnswers(() => {
+        fireEvent.click(within(open).getByRole('button', { name: 'Ir a mi lote' }));
+      });
+      const other = screen.getByRole('button', { name: `Seguir con ${OTHER_BATCH.code}` });
+      expect(screen.getByText(/fue a reparación/u)).toBeVisible();
 
-    await user.click(other);
+      await user.click(other);
 
-    await waitFor(() => {
-      expect(asked.at(-1)).toBe(OTHER_BATCH.assignment);
-    });
-    expect(screen.queryByText(/fue a reparación/u)).toBeNull();
-  });
+      await waitFor(() => {
+        expect(asked.at(-1)).toBe(OTHER_BATCH.assignment);
+      });
+      expect(screen.queryByText(/fue a reparación/u)).toBeNull();
+      // The other batch opens on its own next sequence, never on the one of the address.
+      expect(
+        screen.queryByRole('heading', { name: REVISE_TEXTS.heading, hidden: true }),
+      ).toBeNull();
+      expect(
+        screen.queryByRole('heading', { name: REVISE_TEXTS.notInBatch, hidden: true }),
+      ).toBeNull();
+    },
+  );
 });

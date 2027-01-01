@@ -41,6 +41,8 @@ import {
   VEHICLE_TRACK,
 } from './fixtures.ts';
 import { keepingCore } from './kept-fixtures.ts';
+import { EARLIER_ANSWERS, EARLIER_MEDIA, withEarlierAnswers } from './revise-fixtures.ts';
+import { REVISE_TEXTS } from './revise-texts.ts';
 import {
   assignmentIn,
   changesCore,
@@ -1411,5 +1413,159 @@ export const BoxFilling: Story = {
     await expect(
       await canvas.findByRole('button', { name: TRACK_TEXTS.suggestionLabel('Animal 1') }),
     ).toBeVisible();
+  },
+};
+
+// Opens «Mis respuestas» from the top bar and waits for her current answer to take the focus.
+async function openEarlier(canvasElement: HTMLElement): Promise<void> {
+  const canvas = within(canvasElement);
+  await userEvent.click(await canvas.findByRole('button', { name: REVISE_TEXTS.openLabel }));
+  await expect(await canvas.findByRole('heading', { name: REVISE_TEXTS.heading })).toHaveFocus();
+}
+
+/** She answered a sequence through this assignment, so the top bar offers «Mis respuestas». */
+export const EarlierOffered: Story = {
+  args: { api: withEarlierAnswers(sequenceCore(CONTENTS)) },
+  play: async ({ canvasElement }) => {
+    await within(canvasElement).findByRole('button', { name: REVISE_TEXTS.openLabel });
+  },
+};
+
+/**
+ * Her current answer on the sequence that she answered last, with «Responder de nuevo», as frame
+ * 182:17340 draws it (UC-02 V10 steps 1 and 2).
+ */
+export const EarlierAnswer: Story = {
+  args: { api: withEarlierAnswers(sequenceCore(CONTENTS)) },
+  play: async ({ canvasElement }) => {
+    await openEarlier(canvasElement);
+  },
+};
+
+/** One of her answers came through another batch, which shows as done (UC-02 V10 step 5). */
+export const EarlierElsewhere: Story = {
+  args: {
+    api: withEarlierAnswers(sequenceCore(CONTENTS), {
+      answers: [
+        ...EARLIER_ANSWERS,
+        { ...required(EARLIER_ANSWERS[0]), field: FIELD_IDS.lifeStage },
+      ],
+    }),
+  },
+  play: async ({ canvasElement }) => {
+    await openEarlier(canvasElement);
+    await expect(within(canvasElement).getByText(REVISE_TEXTS.elsewhere(1))).toBeVisible();
+  },
+};
+
+/** A medium of the sequence does not open, so she cannot answer it again (UC-02 E1). */
+export const EarlierInRepair: Story = {
+  args: {
+    api: withEarlierAnswers(sequenceCore(CONTENTS)).answer('/media/list_sequence_media', {
+      outcome: CallOutcome.Done,
+      answer: EARLIER_MEDIA.map((medium) => ({ ...medium, status: 'Damaged' as const })),
+    }),
+  },
+  play: async ({ canvasElement }) => {
+    await openEarlier(canvasElement);
+    await expect(within(canvasElement).getByText(REVISE_TEXTS.inRepair)).toBeVisible();
+  },
+};
+
+/** «Responder de nuevo» opens the fields with her answer (UC-02 V10 step 3). */
+export const EarlierAnswering: Story = {
+  args: { api: withEarlierAnswers(sequenceCore(CONTENTS)) },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await openEarlier(canvasElement);
+    await userEvent.click(
+      canvas.getByRole('button', { name: new RegExp(REVISE_TEXTS.answerAgain) }),
+    );
+    await canvas.findByText(REVISE_TEXTS.answering);
+    await canvas.findByRole('button', { name: /^Listo, siguiente/u });
+  },
+};
+
+/** Her new answer is saved, and the panel says what each field still needs (UC-02 V10 step 4). */
+export const EarlierNeeds: Story = {
+  args: { api: withEarlierAnswers(sequenceCore(CONTENTS)) },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await openEarlier(canvasElement);
+    await userEvent.click(
+      canvas.getByRole('button', { name: new RegExp(REVISE_TEXTS.answerAgain) }),
+    );
+    await userEvent.click(await canvas.findByRole('button', { name: /^Listo, siguiente/u }));
+    const saved = await within(document.body).findByRole('dialog');
+    await userEvent.click(within(saved).getByRole('button', { name: REVISE_TEXTS.seeNeeds }));
+    await expect(
+      await canvas.findByRole('heading', { name: REVISE_TEXTS.needsTitle }),
+    ).toHaveFocus();
+  },
+};
+
+/** The core did not give her earlier answer, so the canvas offers to read again or to go back. */
+export const EarlierReadFailed: Story = {
+  args: {
+    api: withEarlierAnswers(sequenceCore(CONTENTS)).answer('/annotation/list_tracks', {
+      outcome: CallOutcome.CoreUnavailable,
+    }),
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(await canvas.findByRole('button', { name: REVISE_TEXTS.openLabel }));
+    await expect(await canvas.findByRole('button', { name: TEXTS.retry })).toBeVisible();
+    await expect(canvas.getByRole('button', { name: REVISE_TEXTS.back })).toBeVisible();
+  },
+};
+
+/** Her new answer is saved, and the core does not give what each field still needs. */
+export const EarlierNeedsFailed: Story = {
+  args: { api: withEarlierAnswers(sequenceCore(CONTENTS)) },
+  play: async ({ canvasElement, args }) => {
+    const canvas = within(canvasElement);
+    await openEarlier(canvasElement);
+    await userEvent.click(
+      canvas.getByRole('button', { name: new RegExp(REVISE_TEXTS.answerAgain) }),
+    );
+    const done = await canvas.findByRole('button', { name: /^Listo, siguiente/u });
+    (args.api as AnnotationCore).answer('/annotation/list_field_needs', {
+      outcome: CallOutcome.CoreUnavailable,
+    });
+    await userEvent.click(done);
+    const saved = await within(document.body).findByRole('dialog');
+    await userEvent.click(within(saved).getByRole('button', { name: REVISE_TEXTS.seeNeeds }));
+    await expect(await canvas.findByRole('button', { name: TEXTS.retry })).toBeVisible();
+  },
+};
+
+/** She removed the only animal of her answer and cancelled, so her answer is gone. */
+export const EarlierAnswerGone: Story = {
+  args: { api: withEarlierAnswers(sequenceCore(CONTENTS)) },
+  play: async ({ canvasElement, args }) => {
+    const canvas = within(canvasElement);
+    await openEarlier(canvasElement);
+    await userEvent.click(
+      canvas.getByRole('button', { name: new RegExp(REVISE_TEXTS.answerAgain) }),
+    );
+    await canvas.findByText(REVISE_TEXTS.removal);
+    // As the core, which lists the sequence no more once she removed its only animal.
+    (args.api as AnnotationCore).answer('/annotation/list_sequences_answered_in_assignment', {
+      outcome: CallOutcome.Done,
+      answer: [],
+    });
+    await userEvent.click(canvas.getByRole('button', { name: REVISE_TEXTS.cancel }));
+    await canvas.findByRole('heading', { name: REVISE_TEXTS.answerGone });
+  },
+};
+
+/** An address that names a sequence she did not answer through this assignment. */
+export const EarlierNotInBatch: Story = {
+  args: {
+    api: withEarlierAnswers(sequenceCore(CONTENTS)),
+    addressed: '0190f2a4-7c3e-7d1a-9b2c-3d4e5f600999',
+  },
+  play: async ({ canvasElement }) => {
+    await within(canvasElement).findByRole('heading', { name: REVISE_TEXTS.notInBatch });
   },
 };

@@ -152,19 +152,21 @@ export type BoxTools = Pick<
   | 'shownAt'
   | 'size'
   | 'tool'
-> & {
-  /** Places a new box. */
-  readonly draw: (box: Box) => unknown;
-  /** Moves or resizes the box of a track. */
-  readonly move: (track: string, box: Box) => unknown;
-  /**
-   * Tells that a track's box takes no change, so it shows without handles and follows neither
-   * the pointer nor the arrows. Every box may change where a screen gives no such rule.
-   */
-  readonly fixed?: (track: string) => boolean;
-  /** The tracks whose boxes may show; the layer reads only their identifiers. */
-  readonly tracks: readonly Pick<TrackEditing['tracks'][number], 'track'>[];
-};
+> &
+  // Absent for review, whose boxes are held only while PACHA prepares the sequence.
+  Partial<Pick<TrackEditing, 'heldText' | 'readOnly'>> & {
+    /** Places a new box. */
+    readonly draw: (box: Box) => unknown;
+    /** Moves or resizes the box of a track. */
+    readonly move: (track: string, box: Box) => unknown;
+    /**
+     * Tells that a track's box takes no change, so it shows without handles and follows neither
+     * the pointer nor the arrows. Every box may change where a screen gives no such rule.
+     */
+    readonly fixed?: (track: string) => boolean;
+    /** The tracks whose boxes may show; the layer reads only their identifiers. */
+    readonly tracks: readonly Pick<TrackEditing['tracks'][number], 'track'>[];
+  };
 
 /** What the layer needs. */
 export interface BoxLayerProps {
@@ -337,7 +339,7 @@ export function BoxLayer(props: BoxLayerProps): ReactNode {
           return;
         }
         if (editing.held) {
-          editing.notify({ text: TRACK_TEXTS.stillPreparing, problem: true });
+          editing.notify({ text: editing.heldText ?? TRACK_TEXTS.stillPreparing, problem: true });
           return;
         }
         event.currentTarget.setPointerCapture(event.pointerId);
@@ -433,7 +435,10 @@ export function BoxLayer(props: BoxLayerProps): ReactNode {
                   return;
                 }
                 if (editing.held) {
-                  editing.notify({ text: TRACK_TEXTS.stillPreparing, problem: true });
+                  editing.notify({
+                    text: editing.heldText ?? TRACK_TEXTS.stillPreparing,
+                    problem: true,
+                  });
                   return;
                 }
                 const handle = HANDLES.find(
@@ -452,7 +457,11 @@ export function BoxLayer(props: BoxLayerProps): ReactNode {
               <span className="annotate-box__label" aria-hidden="true">
                 {one.label}
               </span>
-              {chosen && !one.suggestion && editing.fixed?.(one.track) !== true
+              {/* A box that she only looks at draws no handle, which would invite a drag. */}
+              {chosen &&
+              !one.suggestion &&
+              editing.readOnly !== true &&
+              editing.fixed?.(one.track) !== true
                 ? HANDLES.map((handle) => (
                     <span
                       key={handle}
