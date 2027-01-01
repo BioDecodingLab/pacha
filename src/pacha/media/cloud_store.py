@@ -23,7 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from pacha.media.backup_destination import MEDIA_FOLDER, RemoteControl
 from pacha.media.card_files import CardFile
 from pacha.media.domain import CardMedium
-from pacha.media.store_paths import MediumPaths, store_path
+from pacha.media.store_paths import MediumPaths
 from pacha.media.store_ports import StoredFile
 from pacha.shared_kernel.enumerations import FolderKind
 from pacha.shared_kernel.identifiers import MediaId
@@ -97,12 +97,15 @@ class RcloneCloudStore:
         self._folders = MappingProxyType(dict(folders))
         self._paths = paths
 
-    def copy_file(self, file: CardFile, card_folder: str, folder: FolderKind) -> bool:
+    def copy_file(
+        self, file: CardFile, card_folder: str, path: PurePosixPath, folder: FolderKind
+    ) -> bool:
         """Copy a file of a card folder into a folder of the cloud store, then check the copy.
 
         Args:
             file: The file, as the card folder's reading gave it.
             card_folder: The card folder on this computer.
+            path: The path that the medium's record carries, under the media folder.
             folder: The folder that takes the copy.
 
         Returns:
@@ -110,12 +113,11 @@ class RcloneCloudStore:
 
         Raises:
             OSError: When the card folder cannot be read.
-            ValueError: When the card folder has no name of its own, such as a drive root.
         """
         content = joined(Path(card_folder), file.file).read_bytes()
         # The import may copy the file before it records the medium, so the lookup may not know
-        # the medium yet. The path comes from the card folder, as the import's own record does.
-        place = PurePosixPath(MEDIA_FOLDER) / store_path(card_folder, file)
+        # the medium yet, and the caller gives the path that the import chose.
+        place = PurePosixPath(MEDIA_FOLDER) / path
         return self._write(CardMedium.id_of(file.fingerprint), place, content, folder)
 
     def free_space(self) -> int:

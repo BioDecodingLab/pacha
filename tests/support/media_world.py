@@ -612,18 +612,19 @@ class WatchedStore(FakeMediaStore):
         self.after_copy: Callable[[int], None] | None = None
         self.spoiled: set[str] = set()
 
-    def copy_file(self, file: CardFile, card_folder: str) -> bool:
+    def copy_file(self, file: CardFile, card_folder: str, path: PurePosixPath) -> bool:
         """Copy a file as the fake does, then run the test's hook.
 
         Args:
             file: The file.
             card_folder: The card folder's path.
+            path: The path of the copy inside the store.
 
         Returns:
             Whether the copy matched the file's fingerprint.
         """
         # A spoiled file fails its check, as a copy cut short does (UC-14 E3.1).
-        matched = super().copy_file(file, card_folder) and file.file not in self.spoiled
+        matched = super().copy_file(file, card_folder, path) and file.file not in self.spoiled
         self.copied += 1
         if self.after_copy is not None:
             self.after_copy(self.copied)

@@ -49,6 +49,7 @@ from pacha.shared_kernel.identifiers import (
     VerifiedCopyId,
     VisitId,
 )
+from pacha.shared_kernel.numbering import path_on_card
 from pacha.shared_kernel.records import Record, card_named, sequence_opened_by
 from pacha.shared_kernel.values import Fingerprint, Interval
 
@@ -557,12 +558,13 @@ class Card:  # pylint: disable=too-many-instance-attributes  # The class diagram
         nothing can rebuild keeps the camera's time, marked unrecoverable, and leaves its sequence
         for one of its own (UC-14 E4.3, D-981). The medium stays when an answer or an open batch
         holds that sequence (UC-14 V14.3) or when it is alone there already. A file that no reading
-        reaches stays as it is.
+        reaches stays as it is, and so does the time of a medium already marked unrecoverable (MC6
+        there).
 
         Steps that call it: correct_clock 8.
 
         Args:
-            plan: What the clock's readings decide for each file, by its path in the store.
+            plan: What the clock's readings decide for each file, by its path in the card folder.
             control_photos: The media that she picked as control photos (UC-14 E4.1).
             answered: The sequences that an answer or an open batch holds.
             media: Every medium of the card, as it is.
@@ -622,12 +624,17 @@ def _retimed(
     """Give the media whose time or marks a clock correction changes, as they end (UC-14 E4.3)."""
     changed: list[CardMedium] = []
     for medium in media:
-        correction = plan.correction_of(str(medium.store_path))
         after = medium
-        if correction.unrecoverable:
-            after = after.mark_time_unrecoverable()
-        elif correction.confirmed:
-            after = after.correct_time(correction.shift)
+        # A marked time may be the file system's date, as for a photo that a faulty reader cut
+        # short. The plan of its path then comes from the whole photo that took the same name
+        # later, and it would confirm a time that no camera wrote (MC6 and MI40 in
+        # docs/design/media.md).
+        if not medium.time_unrecoverable:
+            correction = plan.correction_of(medium.card_path)
+            if correction.unrecoverable:
+                after = after.mark_time_unrecoverable()
+            elif correction.confirmed:
+                after = after.correct_time(correction.shift)
         if medium.id in control_photos:
             # A picked control photo becomes a camera setup file, so that a later import of the
             # deployment offers it among the control photos again (UC-14 E4.1, D-650).
@@ -769,6 +776,11 @@ class CardMedium(Media):  # pylint: disable=too-many-instance-attributes  # The 
         """
         return Firing(self.timestamp, self.timestamp + (self.duration or dt.timedelta(0)))
 
+    @property
+    def card_path(self) -> str:
+        """The file's path inside its card folder, under the camera's name (path_on_card)."""
+        return path_on_card(str(self.store_path), self.file_name)
+
     @classmethod
     def create(  # noqa: PLR0913, PLR0917  # pylint: disable=too-many-arguments,too-many-positional-arguments  # The class diagram fixes this method's parameters.
         cls,
@@ -785,6 +797,7 @@ class CardMedium(Media):  # pylint: disable=too-many-instance-attributes  # The 
         time_confirmed: bool,
         time_unrecoverable: bool,
         marked_camera_setup: bool,
+        store_path: PurePosixPath,
     ) -> Self:
         """Creates a medium for one file of a card, not yet in a sequence.
 
@@ -809,6 +822,8 @@ class CardMedium(Media):  # pylint: disable=too-many-instance-attributes  # The 
             time_confirmed: The mark of E2.1 and E4.3.
             time_unrecoverable: The mark of E4.3.
             marked_camera_setup: The mark of E19.3.
+            store_path: The path that the import chose for the file's copy in both stores (MR9 in
+                docs/design/media.md); the class diagram gives the medium no path (MI6 there).
 
         Returns:
             The medium, with no sequence yet.
@@ -846,7 +861,7 @@ class CardMedium(Media):  # pylint: disable=too-many-instance-attributes  # The 
             deployment=deployment,
             sequence=None,
             card=card.id,
-            store_path=PurePosixPath(card.label) / file.file,
+            store_path=store_path,
         )
 
     def replace_deployment(self, deployment: DeploymentId) -> "CardMedium":

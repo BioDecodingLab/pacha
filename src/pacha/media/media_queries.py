@@ -113,22 +113,26 @@ def time_bounds(media: Sequence[CardMedium], card_labels: Mapping[CardId, str]) 
     unconfirmed sets nothing, since its clock may be wrong: a clock that fell back to its factory
     date puts the photo years before the first one (UC-13 E6.1; D-664). The kernel's
     ``MediaView.first_medium_time`` follows the same rule, so the refusal of a new start and the
-    time that the screen states agree. Several media may share the last confirmed time, and the
-    one with the smallest path names the card, so the answer stays the same on every computer.
+    time that the screen states agree. A photo whose card has no label is one that only its erasure
+    kept when a person cancelled the import, which leaves the deployment as it was, so the photo
+    sets nothing (UC-14 V15.3; MI37 in docs/design/media.md). Several media may share the last
+    confirmed time, and the one with the smallest path names the card, so the answer stays the
+    same on every computer.
 
     Args:
         media: The media of one deployment.
-        card_labels: The label of each card that the media name.
+        card_labels: The label of each card that Media holds, among those that the media name.
 
     Returns:
         The bounds; each field is None when no medium of the deployment has a confirmed time.
     """
-    confirmed = [medium.timestamp for medium in media if medium.time_confirmed]
+    imported = [medium for medium in media if medium.card in card_labels]
+    confirmed = [medium.timestamp for medium in imported if medium.time_confirmed]
     if not confirmed:
         return MediaTimeBounds(first_medium_time=None, last_confirmed_medium_time=None, card=None)
     last = max(confirmed)
     holder = min(
-        (medium for medium in media if medium.timestamp == last),
+        (medium for medium in imported if medium.timestamp == last),
         key=lambda medium: str(medium.store_path),
     )
     return MediaTimeBounds(

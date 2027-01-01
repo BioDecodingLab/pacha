@@ -132,7 +132,9 @@ def _place(name: str = "Invented disk A") -> BackupPlace:
 
 
 CLOUD_ACTS: Final[dict[str, Callable[[SignedInMediaCloud], object]]] = {
-    "copy_file": lambda cloud: cloud.copy_file(A_FILE, "/cards/CARD01", FolderKind.SHARED_FOLDER),
+    "copy_file": lambda cloud: cloud.copy_file(
+        A_FILE, "/cards/CARD01", PurePosixPath("CARD01/IMG_0001.JPG"), FolderKind.SHARED_FOLDER
+    ),
     "free_space": lambda cloud: cloud.free_space(),
     "restore_file": lambda cloud: cloud.restore_file(MEDIUM, b"x", FolderKind.SHARED_FOLDER),
     "hash_of": lambda cloud: cloud.hash_of(MEDIUM, FolderKind.SHARED_FOLDER),

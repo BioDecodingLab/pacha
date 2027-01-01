@@ -42,9 +42,8 @@ from pacha.shared_kernel.identifiers import (
     SequenceId,
     SurveyId,
 )
-from tests.support.freeing_season import arrange_season_to_free
 from tests.support.media import FakeAssignments
-from tests.support.media_world import MediaWorld
+from tests.support.media_world import FIRST_PHOTO, MediaWorld, jpeg
 from tests.support.partition_data import request_of
 from tests.support.restores import GPS_PHOTO, RestoreScene, restore_scene_in
 
@@ -385,13 +384,13 @@ def test_a_card_whose_period_is_open_ends_on_the_day_of_its_last_file(
 
 def test_the_cards_of_a_survey_come_in_the_order_of_their_labels(scene: RestoreScene) -> None:
     world = scene.world
-    original = scene.deployment()
-    scene.back_up()
     # The cards come in the opposite order of their labels, so only the sort puts them right (QR10).
-    later = arrange_season_to_free(scene, label="ZED03_R1", files=2, size=10, with_gps=0)
-    earlier = arrange_season_to_free(scene, label="ABE03_R1", files=2, size=10, with_gps=0)
+    for label in ("ZED03_R1", "ABE03_R1"):
+        world.source.add_card(f"/cards/{label}", {f"DCIM/{FIRST}": jpeg(FIRST_PHOTO)})
+        world.shell.later()
+        world.import_card(f"/cards/{label}")
     survey = SurveyId(uuid.UUID(int=6))
-    world.queries.surveys[survey] = {original, later.deployment, earlier.deployment}
+    world.queries.surveys[survey] = {scene.deployment()}
 
     listed = world.service.list_imports(world.coordinator, survey)
 

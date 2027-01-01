@@ -18,7 +18,7 @@ import datetime as dt
 import json
 import uuid
 from collections.abc import Callable, Mapping
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 from typing import Final
 
@@ -152,6 +152,7 @@ def photo_rows() -> tuple[CardMediumRow, MediaRow]:
         time_confirmed=True,
         time_unrecoverable=False,
         marked_camera_setup=False,
+        store_path=PurePosixPath("CAM03_R1/DCIM/IMG_0001.JPG"),
     )
     # Media writes a photo only once it belongs to a sequence.
     held = dataclasses.replace(photo, sequence=SequenceId(uuid.uuid4()))

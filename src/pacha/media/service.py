@@ -116,6 +116,7 @@ from pacha.media.later_changes import (
     files_to_copy_again,
     first_photo,
     import_estimate,
+    medium_of_each_path,
     night_share,
     proposed_deployment,
     repeat_counts,
@@ -160,6 +161,7 @@ from pacha.media.rules import (
     suggest_interval,
 )
 from pacha.media.shared_copies import shared_copy_of
+from pacha.media.store_paths import free_path, store_path
 from pacha.media.tables import CardFailureRow, CardMediumRow, CardRow, MediaRow, SequenceRow
 from pacha.media.wait_rows import STORE_FLOOR_BYTES, decodes
 from pacha.shared_kernel.backup_holdings import holdings_text
@@ -293,7 +295,7 @@ from pacha.shared_kernel.identifiers import (
     TrackId,
     VisitId,
 )
-from pacha.shared_kernel.numbering import camera_numbering, natural_key
+from pacha.shared_kernel.numbering import camera_numbering, natural_key, path_on_card
 from pacha.shared_kernel.records import Record, archive_named, folder_label
 from pacha.shared_kernel.values import Fingerprint, Interval
 from pacha.shared_kernel.views import Visit
@@ -354,8 +356,8 @@ def _overlaps(period: Interval[dt.datetime], other: Interval[dt.datetime]) -> bo
 
 
 def _path_of(medium: CardMediumRow) -> str:
-    """Give a medium's path in its card folder: its path in the store, less the card's folder."""
-    return str(PurePosixPath(*PurePosixPath(str(medium.store_path)).parts[1:]))
+    """Give a medium's path in its card folder, under the name that the camera gave the file."""
+    return path_on_card(str(medium.store_path), str(medium.file_name))
 
 
 def _medium_view(medium: CardMediumRow, row: MediaRow) -> FileView:
@@ -523,11 +525,6 @@ def _cards_before(cards: int) -> Callable[[int], int]:
     return lambda _files: cards
 
 
-def _card_path(medium: CardMedium) -> str:
-    """Give a medium's path inside its card folder, as a file of the card folder names it."""
-    return medium.store_path.relative_to(medium.store_path.parts[0]).as_posix()
-
-
 def _members_by_sequence(media: list[CardMedium]) -> dict[SequenceId, list[CardMedium]]:
     """Gather a card's media by the sequence that holds each."""
     members: dict[SequenceId, list[CardMedium]] = {}
@@ -542,7 +539,7 @@ def _control_photos(
 ) -> set[MediaId]:
     """Find the media that she named as control photos, by identifier or by path (UC-14 E4.1)."""
     named = {str(control.control_photo) for control in control_photo_times}
-    return {m.id for m in media if str(m.id) in named or _card_path(m) in named}
+    return {m.id for m in media if str(m.id) in named or m.card_path in named}
 
 
 # pylint: disable-next=too-many-public-methods  # The design gives each method.
@@ -1906,21 +1903,23 @@ class MediaService:
                 raise UnknownIdentifierError(message)
             deployment_id = found.deployment
             deployment = self._ports.visits.find_deployment(deployment_id)
-            held = {_path_of(medium): medium for medium, _ in self._media_of_card(found.id)}
-            shown = {
-                path: dt.datetime.fromisoformat(str(medium.camera_timestamp))
-                for path, medium in held.items()
-            }
+            with self._own.bound():
+                media = records.card_media(found.id)
+            chosen = medium_of_each_path(media, deployment.period)
+            shown = {path: medium.camera_timestamp for path, medium in chosen.items()}
             numbering = camera_numbering(shown)
             times = [shown[path] for path in numbering]
+            # The check reads one time for each path (MI39), but she may pick either photo of one
+            # path as a control photo, so both stay among the offers.
+            place = {path: position for position, path in enumerate(numbering)}
             offers = [
                 ControlPhotoOffer(
-                    control_photo=MediaId(uuid.UUID(str(medium.id))),
+                    control_photo=medium.id,
                     source=ControlPhotoSource.MARKED_CAMERA_SETUP,
                     visit=None,
-                    time_shown=dt.datetime.fromisoformat(str(medium.camera_timestamp)),
+                    time_shown=medium.camera_timestamp,
                 )
-                for medium in (held[path] for path in numbering)
+                for medium in sorted(media, key=lambda medium: place[medium.card_path])
                 if medium.marked_camera_setup
             ]
             errors = self._visit_answers(deployment_id, found.taken_out_at)
@@ -3046,8 +3045,13 @@ class MediaService:
             False when a person cancelled the task, else True.
         """
         for number, file in enumerate(files, start=1):
-            if self._ports.store.copy_file(file, run.card_folder):
-                self._record_available(run.coordinator, CardMedium.id_of(file.fingerprint))
+            medium = CardMedium.id_of(file.fingerprint)
+            with self._own.bound():
+                path = records.recorded_path(medium)
+            # The copy goes where the medium's record says, also when the card folder now gives the
+            # file another name, so every store still finds it (MQ13 in docs/design/media.md).
+            if path is not None and self._ports.store.copy_file(file, run.card_folder, path):
+                self._record_available(run.coordinator, medium)
             if not progress.advance(done + number):
                 return False
         return True
@@ -4737,9 +4741,10 @@ class MediaService:
         """Fetch a medium's file from the cloud store, as long as it is the one imported.
 
         Anyone with edit rights on the shared folder can put another photo in the file's place.
-        The upload of a second file with the same card folder and name replaces the first file
-        too. Neither may show as the medium's, because the annotator would answer from another
-        photo (UC-10 E20.1, D-584).
+        Two computers that import different files of one card folder and name, each before it
+        receives the other's records, record one path, and the later upload replaces the earlier
+        file there (MR9 in docs/design/media.md). Neither photo may show as the medium's, because
+        the annotator would answer from another photo (UC-10 E20.1, D-584).
 
         Returns:
             The file's bytes, or None when the cloud store holds no file of the medium or one
@@ -5249,21 +5254,23 @@ class MediaService:
             offset: The deployment's UTC offset, which a typed time lacks.
 
         Returns:
-            The plan, by each medium's path in the store.
+            The plan, by each file's path in the card folder. Two media of one path hold one
+            place in the camera's numbering, so one correction serves both, except a medium
+            already marked unrecoverable, which takes none (MI40).
         """
         timed = [m for m in media if not m.time_unrecoverable]
-        path_of = {m.id: str(m.store_path) for m in timed}
+        by_path = medium_of_each_path(timed)
+        named = {str(m.id): m for m in timed} | by_path
         readings = visit_readings(visits)
         for control in control_photo_times:
-            name = str(control.control_photo)
-            photo = next((m for m in timed if str(m.id) == name or _card_path(m) == name), None)
+            photo = named.get(str(control.control_photo))
             if photo is None or control.real_time is None:
                 continue
             error = photo.camera_timestamp - with_offset(control.real_time, offset)
             readings.append(
-                ClockReading(photo.camera_timestamp, error, ReadingKind.CONTROL, path_of[photo.id])
+                ClockReading(photo.camera_timestamp, error, ReadingKind.CONTROL, photo.card_path)
             )
-        return plan_times({path_of[m.id]: m.camera_timestamp for m in timed}, readings)
+        return plan_times({p: m.camera_timestamp for p, m in by_path.items()}, readings)
 
     def _card_visits(self, request: CardImportRequest, files: list[CardFile]) -> list[CardVisit]:
         """Find the visits that may have taken the card out, the one that did first (UC-14 main.2).
@@ -5809,7 +5816,7 @@ class MediaService:
         with self._ports.store.copier(run.card_folder) as copier:
             while file is not None:
                 try:
-                    copy = functools.partial(copier.copy, file, queue.peek(COPIES_AHEAD))
+                    copy = functools.partial(copier.copy, file, then=queue.peek(COPIES_AHEAD))
                     recorded = self._import_file(file, run, card, made, copy)
                 except OSError:
                     # A failed copy still records its medium, unverified (UC-14 E3.1). When that
@@ -5855,7 +5862,7 @@ class MediaService:
         run: ImportRun,
         card: Card,
         made: list[Record],
-        copy: Callable[[], bool],
+        copy: Callable[[PurePosixPath], bool],
     ) -> bool:
         """Copy one file and record its medium; the checkpoint of an import (IFR-1).
 
@@ -5871,7 +5878,8 @@ class MediaService:
             run: What the import decided before it copied.
             card: The card that holds the file.
             made: Every record that this import appended so far, which gains the file's.
-            copy: Copies the file into the store through the card's copier, and checks the copy.
+            copy: Copies the file to a path of the store through the card's copier, and checks the
+                copy.
 
         Returns:
             Whether this import recorded the file; False when the other computer's record of it
@@ -5882,16 +5890,19 @@ class MediaService:
                 medium was recorded as unverified.
         """
         now = self._ports.clock.now()
+        # The path is chosen here and nowhere else. The earlier files of this import have their
+        # records by now, so the choice sees the paths of those files too.
+        path = free_path(store_path(run.card_folder, file), file.fingerprint, self._is_path_taken)
         failure: OSError | None = None
         try:
-            copied = copy()
+            copied = copy(path)
         except OSError as error:
             copied, failure = False, error
-        medium_id = CardMedium.id_of(file.fingerprint)
         if failure is None and self._recorded([str(file.fingerprint)]):
             # The other computer recorded the file while this one copied it: its record keeps
             # the medium, so this copy and a second record would only repeat it (UC-14 E16.1).
-            self._ports.store.remove_file(medium_id)
+            # That record may carry another path, so the copy goes by the path chosen here.
+            self._ports.store.remove_copy(path)
             return False
         if file.reading.unreadable is not None:
             state = FileState.UNREADABLE
@@ -5913,6 +5924,7 @@ class MediaService:
             time_confirmed=marks.time_confirmed,
             time_unrecoverable=marks.time_unrecoverable,
             marked_camera_setup=marks.marked_camera_setup,
+            store_path=path,
         )
         entities: list[Card | CardMedium] = []
         # The records of each import start with the card's record, also when the import found
@@ -5931,6 +5943,11 @@ class MediaService:
         """Tell whether a medium of the card names a sequence that no row holds yet."""
         with self._own.bound():
             return records.left_ungrouped(card)
+
+    def _is_path_taken(self, path: PurePosixPath) -> bool:
+        """Tell whether a medium of Media's file already keeps its copy at a path."""
+        with self._own.bound():
+            return records.is_path_taken(path)
 
     def _recorded(self, fingerprints: list[str]) -> set[str]:
         """Tell which of some fingerprints a medium of Media's file already holds."""

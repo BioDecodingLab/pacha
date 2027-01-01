@@ -87,7 +87,7 @@ def test_a_copy_lies_in_the_folder_of_its_card_with_no_temporary_file_left(
     [file] = CardFolder().files(str(card))
     store = LocalMediaStore(tmp_path / "store", lambda _media: {})
 
-    store.copy_file(file, str(card))
+    store.copy_file(file, str(card), store_path(str(card), file))
 
     root = tmp_path / "store"
     kept = [path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_file()]
@@ -101,7 +101,7 @@ def test_a_copy_that_fails_its_check_leaves_no_file(tmp_path: Path) -> None:
     (card / "IMG_0001.JPG").write_bytes(b"bytes that a faulty card returned")
     store = LocalMediaStore(tmp_path / "store", lambda _media: {})
 
-    store.copy_file(file, str(card))
+    store.copy_file(file, str(card), store_path(str(card), file))
 
     assert [path for path in (tmp_path / "store").rglob("*") if path.is_file()] == []
 

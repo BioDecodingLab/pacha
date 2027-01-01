@@ -445,6 +445,68 @@ def test_a_correction_leaves_a_time_already_lost_as_it_is(tmp_path: Path) -> Non
         assert _gap(after["IMG_0001.JPG"]) == HOUR
 
 
+def _import_a_clock_that_ran_ahead(world: MediaWorld) -> None:
+    """Import six photos whose clock ran an hour ahead before the fourth, the second one cut short.
+
+    The camera wrote the minutes 0, 10, 20, 90, 100 and 110. The cut photo lost its own date, so
+    its medium takes the file system's date, marked unrecoverable (UC-14 E5.2).
+    """
+    files = burst(FIRST_PHOTO, [600, 600, 4200, 600, 600])
+    cut = "DCIM/100MEDIA/IMG_0002.JPG"
+    files[cut] = files[cut][:100]
+    world.source.add_card(CARD, files)
+    world.import_card(CARD)
+    world.shell.later()
+
+
+def _correct_by_the_first_and_the_last_photo(world: MediaWorld, error: dt.timedelta) -> None:
+    """Give the first photo no error and the last one this error, each by its real time."""
+    last = FIRST_PHOTO + dt.timedelta(minutes=110)
+    readings = [
+        _shown(dt.timedelta(0)),
+        ControlPhotoTime(control_photo="DCIM/100MEDIA/IMG_0006.JPG", real_time=last - error),
+    ]
+    world.service.correct_clock(world.coordinator, Card.id_of("CAM03_R4"), readings)
+    world.shell.later()
+
+
+def _confirmed_gaps(world: MediaWorld) -> list[dt.timedelta | None]:
+    """Give the gap of each photo, in the order of the names; None for a time not confirmed."""
+    return [_gap(row) if row.time_confirmed else None for row in world.card_media()]
+
+
+def test_the_date_of_a_cut_photo_hides_no_failure_of_the_clock(tmp_path: Path) -> None:
+    """The plan leaves a marked time out, so the one step of an hour still shows (MC6, MI40).
+
+    With the file system's date among the times, no single step would explain the failure, and
+    three photos would stay «hora no recuperable» for good.
+    """
+    with MediaWorld.open(tmp_path) as world:
+        _import_a_clock_that_ran_ahead(world)
+
+        _correct_by_the_first_and_the_last_photo(world, HOUR)
+
+        right = dt.timedelta(0)
+        assert _confirmed_gaps(world) == [right, None, right, HOUR, HOUR, HOUR]
+
+
+def test_a_second_correction_plans_with_the_times_that_the_camera_wrote(tmp_path: Path) -> None:
+    """She mistypes a real time by half an hour and then gives the right one (UC-14 E4.3).
+
+    The times of the first correction would show no step of an hour any more.
+    """
+    with MediaWorld.open(tmp_path) as world:
+        _import_a_clock_that_ran_ahead(world)
+        _correct_by_the_first_and_the_last_photo(world, HOUR / 2)
+        mistyped = _confirmed_gaps(world)
+
+        _correct_by_the_first_and_the_last_photo(world, HOUR)
+
+        right = dt.timedelta(0)
+        assert mistyped == [right, None, right, HOUR / 2, HOUR / 2, HOUR / 2]
+        assert _confirmed_gaps(world) == [right, None, right, HOUR, HOUR, HOUR]
+
+
 def test_a_file_before_the_first_reading_keeps_its_time(tmp_path: Path) -> None:
     """A file that no pair of readings encloses keeps the time it had (Q1 of correct_clock).
 

@@ -115,7 +115,7 @@ TABLES: Final = Tables(
             '  "sequence" TEXT NOT NULL, -- A5: Sequence\n'
             '  "card" TEXT NOT NULL, -- A55: Card\n'
             "  -- PurePosixPath: the path of the copy in the local store\n"
-            '  "store_path" TEXT NOT NULL,\n'
+            '  "store_path" TEXT COLLATE NOCASE NOT NULL,\n'
             "  -- Optional[DeploymentId]: the deployment it left at its latest move\n"
             '  "moved_from" TEXT,\n'
             '  "camera_make" TEXT, -- Optional[str]: the make its file names\n'

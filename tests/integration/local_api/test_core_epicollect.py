@@ -358,6 +358,7 @@ def test_the_preview_marks_the_stretch_whose_times_media_could_not_rebuild(
                 "card": card,
                 "deployment": deployment,
                 "store_path": f"ST41_R1/IMG_{number}.JPG",
+                "file_name": f"IMG_{number}.JPG",
                 "camera_timestamp": time,
                 "timestamp": time,
                 "time_confirmed": time != fallen,

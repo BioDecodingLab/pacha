@@ -18,7 +18,7 @@ its own in the data folder (UC-15 V2.1).
 
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 from typing import Final, Protocol
 
@@ -136,12 +136,15 @@ class SignedInMediaCloud:
         self._folders = folders
         self._paths = paths
 
-    def copy_file(self, file: CardFile, card_folder: str, folder: FolderKind) -> bool:
+    def copy_file(
+        self, file: CardFile, card_folder: str, path: PurePosixPath, folder: FolderKind
+    ) -> bool:
         """Copy a card file into a folder of the cloud store, then check the copy.
 
         Args:
             file: The file, as the card folder's reading gave it.
             card_folder: The card folder on this computer.
+            path: The path that the medium's record carries, under the media folder.
             folder: The folder that takes the copy.
 
         Returns:
@@ -150,7 +153,7 @@ class SignedInMediaCloud:
         Raises:
             StoreOutOfReachError: Before a sign-in, or for a folder that this computer may not read.
         """
-        return self._store(folder).copy_file(file, card_folder, folder)
+        return self._store(folder).copy_file(file, card_folder, path, folder)
 
     def free_space(self) -> int:
         """Give the bytes free in the shared folder's account.

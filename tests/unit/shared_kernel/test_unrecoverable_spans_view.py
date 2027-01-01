@@ -51,6 +51,7 @@ def _clock_medium(
         "card": str(card),
         "deployment": str(deployment),
         "store_path": f"ST07_R1/IMG_{number}.JPG",
+        "file_name": f"IMG_{number}.JPG",
         "camera_timestamp": timestamp + CLOCK_DAYS_FAST_BY,
         "timestamp": timestamp,
         "time_confirmed": not unrecoverable,
@@ -429,7 +430,11 @@ def test_a_wrapped_folder_is_ordered_by_the_times_that_the_camera_wrote(
         "card_medium",
         *(
             _clock_medium(CARD, 1, _march_noon(day), unrecoverable=name == "03050001")
-            | {"store_path": f"ST07_R1/{name}.JPG", "camera_timestamp": _march_noon(camera_day)}
+            | {
+                "store_path": f"ST07_R1/{name}.JPG",
+                "file_name": f"{name}.JPG",
+                "camera_timestamp": _march_noon(camera_day),
+            }
             for name, camera_day, day in (
                 ("03029999", 2, 8),
                 ("03050001", 5, 5),
@@ -441,6 +446,35 @@ def test_a_wrapped_folder_is_ordered_by_the_times_that_the_camera_wrote(
     found = media_view(module_files).unrecoverable_spans(DEPLOYMENT, None)
 
     assert found == [Period(start=dt.date(2029, 3, 8), end=dt.date(2029, 3, 12))]
+
+
+def test_a_second_file_of_one_name_shows_no_wrapped_counter(module_files: ModuleFiles) -> None:
+    # The import gave the second file of one name a path of its own (MR9). The counter 0001 did not
+    # wrap, so the folder goes by its names, and the clock's fall to 1 March reorders no file.
+    arrange_register(module_files)
+    module_files.arrange(Module.MEDIA, "card", _card_row(CARD, RETRIEVAL, Interval(PLACED, None)))
+    module_files.arrange(
+        Module.MEDIA,
+        "card_medium",
+        *(
+            _clock_medium(CARD, 1, _march_noon(day), unrecoverable=name == "03050002")
+            | {
+                "store_path": f"ST07_R1/{stored}.JPG",
+                "file_name": f"{name}.JPG",
+                "camera_timestamp": _march_noon(camera_day),
+            }
+            for stored, name, camera_day, day in (
+                ("03050001", "03050001", 5, 5),
+                ("03050001-9f3a61c0", "03050001", 6, 6),
+                ("03050002", "03050002", 1, 1),
+                ("03050003", "03050003", 12, 12),
+            )
+        ),
+    )
+
+    found = media_view(module_files).unrecoverable_spans(DEPLOYMENT, None)
+
+    assert found == [Period(start=dt.date(2029, 3, 6), end=dt.date(2029, 3, 12))]
 
 
 def test_a_card_without_a_mark_bounds_the_next_one_and_another_deployment_s_files_do_not(

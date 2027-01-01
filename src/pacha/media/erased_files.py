@@ -75,10 +75,6 @@ class _ErasedPath:
     claims: Mapping[FolderKind, PathClaims]
 
 
-_NOWHERE: Final = _ErasedPath("", {})
-"""Where the files of a medium lie that a cancelled import withdrew: in no folder."""
-
-
 @dataclass(eq=False)
 class _Removal:
     """The removal of the files that one kind of erasure still owes to the cloud store.
@@ -315,11 +311,11 @@ class ErasedFiles:
         """Read where a medium's files lie and which media in use claim that path by now.
 
         Returns:
-            The path with its claims. A medium whose import was cancelled has neither, since
-            nothing of a cancelled card goes up (D-574), so the store owes it no deletion.
+            The path with its claims. The erasure keeps the medium's row, also when a person
+            cancelled its import (MI18 in docs/design/media.md), so every erased medium has them.
         """
         with self._own.bound():
-            return _paths_of([medium]).get(medium, _NOWHERE)
+            return _paths_of([medium])[medium]
 
     def _removed(self, removal: _Removal, medium: MediaId) -> None:
         """Keep that a medium's files left the store, and advance the task."""
