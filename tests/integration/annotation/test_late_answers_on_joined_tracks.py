@@ -6,6 +6,7 @@ first of them shows the coordinator her preview.
 """
 
 import datetime as dt
+import json
 import uuid
 from pathlib import Path
 
@@ -13,7 +14,7 @@ import pytest
 
 from pacha.annotation.late_answers import LATE_ACTS_DECISION
 from pacha.shared_kernel.dtos import FieldEffect, RuleEffect
-from pacha.shared_kernel.enumerations import FieldState, LateActsChoice, Role
+from pacha.shared_kernel.enumerations import BoxChangeKind, FieldState, LateActsChoice, Role
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     ObservationFieldId,
@@ -60,7 +61,10 @@ def _preview(scene: AnimalsApart, *answers: RecordId) -> RuleEffect:
 
 
 def _work_on_one_animal(
-    scene: AnimalsApart, *behaviours: str, detected: TrackId | None = None
+    scene: AnimalsApart,
+    *behaviours: str,
+    detected: TrackId | None = None,
+    shares: tuple[float, ...] = (),
 ) -> list[TrackId]:
     """Let each person answer one animal, on the track that she draws for it.
 
@@ -71,6 +75,7 @@ def _work_on_one_animal(
         scene: The scene.
         behaviours: The behaviour that each person chooses.
         detected: A track of the detector that the first person keeps in place of drawing one.
+        shares: How much of the whole box each person's box covers; all of it by default.
 
     Returns:
         The track of each person.
@@ -78,7 +83,8 @@ def _work_on_one_animal(
     tracks: list[TrackId] = []
     for who, behaviour in enumerate(behaviours):
         kept = detected if who == 0 else None
-        tracks.append(scene.box(who) if kept is None else kept)
+        share = shares[who] if shares else 1.0
+        tracks.append(scene.box(who, share) if kept is None else kept)
         scene.pass_a_minute()
         scene.answer(who, tracks[-1], behaviour)
         scene.pass_a_minute()
@@ -123,6 +129,36 @@ def test_counting_discarded_answers_again_joins_their_track_to_the_animal(
     assert (_fields(effect.becoming_final), effect.leaving_final) == (asked, ())
     assert [each.becomes_done for each in effect.sequences_done_changing] == [True]
     assert len(digests) == 1
+
+
+def test_the_preview_tells_that_a_late_answer_moves_the_box_of_its_animal(tmp_path: Path) -> None:
+    with AnimalsApart.open(tmp_path, people=4) as scene:
+        _work_on_one_animal(scene, *["Camina"] * 4, shares=(1.0, 0.9, 0.8, 0.7))
+        discarded = _answers_of(scene, scene.voters[0].person)
+        scene.land_everywhere(discard_record(scene.computers[0], COORDINATOR, *discarded))
+        without_hers = _heights(scene)
+
+        effect = _preview(scene, *discarded)
+        after_the_preview = _heights(scene)
+        scene.land_everywhere(_count(scene, *discarded))
+
+        with_hers = _heights(scene)
+        # Her answers count from the decision on, so the second person's are the first to count.
+        first_to_count = _answers_of(scene, scene.voters[1].person)
+
+    # Her track arrived first, so the animal counts on it again, and its box still only moves: the
+    # middle of 0.9, 0.8 and 0.7 gives way to the midpoint of 0.9 and 0.8.
+    assert without_hers == after_the_preview == [pytest.approx(0.4 * 0.80)]
+    assert with_hers == [pytest.approx(0.4 * 0.85)]
+    (moved,) = effect.boxes_changing
+    assert (moved.change, moved.frames) == (BoxChangeKind.MOVE, 1)
+    assert moved.observation in first_to_count
+
+
+def _heights(scene: AnimalsApart) -> list[float]:
+    """Read the height of each box in force on the first computer."""
+    rows = scene.computers[0].rows("SELECT box FROM box_in_force")
+    return [float(json.loads(str(box))[3]) for (box,) in rows]
 
 
 def test_the_preview_tells_that_a_final_field_opens_when_a_late_answer_joins_its_track(
