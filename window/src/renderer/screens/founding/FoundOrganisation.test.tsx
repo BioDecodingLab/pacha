@@ -275,6 +275,8 @@ describe('FoundOrganisation, main flow', WALK, () => {
     expect(inputOf(api, '/synchronisation/get_founding_summary')).toEqual(folder);
     expect(screen.getByText(SUMMARY.join_code ?? '')).toBeVisible();
     expect(screen.getByText(SUMMARY.recovery_code)).toBeVisible();
+    // The printed page names the founder as she typed her full name.
+    expect(screen.getByText('Valeria Montes')).toBeInTheDocument();
     expect(screen.getByText(/se aplican los ajustes de «Fauna»/u)).toBeVisible();
     // A locked disk needs no warning (UC-46 main.4).
     expect(screen.queryByText(/no está cifrado/u)).toBeNull();
@@ -793,6 +795,12 @@ describe('FoundOrganisation, E2: a network drive without accounts', WALK, () => 
 
     await user.click(screen.getByRole('radio', { name: 'Una unidad de red' }));
     expect(screen.getByText(/no necesita cliente: PACHA se salta la guía/u)).toBeVisible();
+    expect(
+      screen.getByText(
+        'PACHA guarda todo en la carpeta de tu organización. Una unidad de red no necesita cliente.',
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText(/creas el cliente/u)).toBeNull();
     expect(screen.queryByRole('radiogroup', { name: 'Tu cuenta' })).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Seguir' }));
     await user.click(screen.getByRole('button', { name: 'Seguir' }));
@@ -1334,6 +1342,21 @@ describe('FoundOrganisation, E13: her computer login already holds an account', 
     await user.click(screen.getByRole('button', { name: 'Entendido' }));
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.getByRole('button', { name: 'Crear el cliente con la guía' })).toBeVisible();
+  });
+
+  it('says on the same card that a network drive needs no client (E2)', async () => {
+    const api = foundingApi().answer('/synchronisation/get_storage_account', {
+      outcome: CallOutcome.Refused,
+      refusal: { status: 409, body: { exception: 'ComputerLoginInUse' } },
+    });
+    const { user } = arrange(api);
+
+    await passTheGuide(user);
+    await user.click(await screen.findByRole('button', { name: 'Entrar con Google' }));
+    await user.click(await screen.findByRole('radio', { name: 'Una unidad de red' }));
+
+    expect(screen.getByText(/Una unidad de red no necesita cliente\./u)).toBeVisible();
+    expect(screen.queryByText(/creas el cliente/u)).toBeNull();
   });
 });
 

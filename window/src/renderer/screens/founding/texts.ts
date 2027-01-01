@@ -26,6 +26,13 @@ export const STORAGE_COMPANY: Readonly<Record<Schemas['StorageKind'], string>> =
   NetworkDrive: 'la unidad',
 };
 
+/**
+ * What the recovery code is for (UC-46 main.4, D-1004). The ready card says it, and so does the
+ * page that the founder prints, since she reads that page when every trusted computer is lost.
+ */
+const RECOVERY_USE =
+  'Si se pierden todas las computadoras de coordinadoras de confianza, con ese código tu clave de repuesto firma una clave nueva tuya.';
+
 /** The texts of the founding screens. */
 export const FOUNDING_TEXTS = {
   tagline: 'Fototrampeo con ayuda de la inteligencia artificial.',
@@ -40,6 +47,9 @@ export const FOUNDING_TEXTS = {
     title: 'Empieza con PACHA',
     intro:
       'PACHA guarda todo en la carpeta de tu organización. Elige tu almacenamiento y tu tipo de cuenta; luego creas el cliente de la organización con la guía de PACHA.',
+    // A network drive has no accounts, so PACHA asks for no client (UC-46 E2, D-812).
+    introNetworkDrive:
+      'PACHA guarda todo en la carpeta de tu organización. Una unidad de red no necesita cliente.',
     storageLabel: 'Tu almacenamiento',
     accountLabel: 'Tu cuenta',
     personal: 'Personal',
@@ -243,7 +253,9 @@ export const FOUNDING_TEXTS = {
     copyCode: 'Copiar el código',
     codeCopied: 'Código copiado.',
     codeNotCopied: 'No se pudo copiar el código; selecciónalo y cópialo a mano.',
-    keys: 'La clave de esta computadora quedó en el almacén seguro del sistema: es la primera clave de confianza de la organización. PACHA también hizo tu clave de repuesto, de confianza desde el inicio, y la imprimió como tu código de recuperación: guárdalo en papel. Si se pierden todas las computadoras de coordinadoras de confianza, con ese código tu clave de repuesto firma una clave nueva tuya.',
+    keys: `La clave de esta computadora quedó en el almacén seguro del sistema: es la primera clave de confianza de la organización. PACHA también hizo tu clave de repuesto, de confianza desde el inicio. Imprime su código de recuperación y guárdalo en papel. ${RECOVERY_USE}`,
+    recoveryUse: RECOVERY_USE,
+    printCode: 'Imprimir el código',
     recoveryCode: 'Código de recuperación',
     recoveryCodeNote: 'PACHA lo muestra solo esta vez.',
     diskNotLocked:

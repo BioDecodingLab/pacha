@@ -21,7 +21,6 @@ import { _electron as electron, expect, test } from '@playwright/test';
 import {
   CORE_READY_MS,
   foundWithTheKeyboard,
-  press,
   startAtTheTop,
   startCore,
   tabTo,
@@ -60,7 +59,7 @@ test('a computer that knows nobody founds from the first screen, with the keyboa
     await relayToCore(application, core.origin, key);
 
     // The core knows nobody on a computer that has founded nothing, so the sign-up is the first
-    // screen. It offers the founding once she asks to sign in with no join code (UC-44 V3).
+    // screen. It offers the founding from the start, so one press reaches it (UC-44 V3).
     await expect(
       page.getByRole('heading', {
         level: 1,
@@ -70,8 +69,6 @@ test('a computer that knows nobody founds from the first screen, with the keyboa
     await expect(page.getByRole('navigation', { name: 'Navegación principal' })).toHaveCount(0);
     await expectNoViolation(page);
     await page.bringToFront();
-    const signIn = page.getByRole('button', { name: /^Entrar con/u });
-    await press(page, signIn);
     const found = page.getByRole('button', { name: 'Fundar una organización' });
     await expect(found).toBeVisible();
     await startAtTheTop(page);

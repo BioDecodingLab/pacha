@@ -67,8 +67,8 @@ Each state has a story in `SignUp.stories.tsx`. The following table lists them:
 
 | State | Flow | What she sees |
 | --- | --- | --- |
-| Start | main.1 | The code's field, the sign-in and what the record files keep. |
-| Missing code | V3 | Who sends the code, and «Fundar una organización». |
+| Start | main.1, V3 | The code's field, the sign-in and what the record files keep. Below them, the offer «Fundar una organización». |
+| Missing code | V3 | Who sends the code. The offer to found stands once, below the ways to join. |
 | Invalid code | E11 | The field takes the focus over «Este código no es válido. PACHA no guardó nada.», and no call leaves. |
 | Declined | E10 | What the access reaches, and the administrator's block. |
 | Client may be full | E14 | That Google did not answer PACHA, and that the client is full if Google's page said so. She signs up with the new code that the coordination sends. |
@@ -77,6 +77,7 @@ Each state has a story in `SignUp.stories.tsx`. The following table lists them:
 | Ready | main.4 | The disk, the key, the folders and who can read her work. A disk that PACHA could not check says so. |
 | Ready unlocked, coordinator, returning, awaiting | V7, V8, V4, E2 | The warning of the disk, the three folders, the added computer or the wait for a role. |
 | Network, Network found | E3 | The folder with PACHA's own user name and password, then the organisation that the folder holds. |
+| Network no organisation | E3, V3 | The message that the folder has no signed founding record, and «Fundar una organización» under it. |
 | No organisation, Unsigned, Mismatch, Login in use | E4, E5, E12, E7 | Why nothing was recorded, and the way on. |
 | Confirm, Unsigned and Mismatch without a sharer | main.2, E5, E12 | The same cards for a folder whose sharer the storage does not name, such as one in her own drive. |
 | Unread | main.4 | «Tu registro se guardó», «Leer el resumen otra vez» and «Ir al inicio». |
@@ -100,6 +101,8 @@ Each departure keeps the design system ([D-1117](../decisions.md#how-the-coding-
 | No «Español / English» switch. | The texts of this screen have no English twin yet, so a switch would change nothing (point 3 below). |
 | «Añadir el código de otra organización» on the first card. | The frame has one field, and V5 needs two codes. |
 | «La carpeta de mi organización está en una unidad de red» on the first card. | No frame leads to the card of the network drive (E3). |
+| «Si tu organización todavía no usa PACHA, fúndala aquí.» and «Fundar una organización» stand below the ways to join from the start. Frame 237:75818 draws the button only under the message of a missing code. | A newcomer cannot guess that a sign-in with no code brings up the offer ([the ruling of 31 December 2026](../decisions.md#how-the-coding-runs)). |
+| The card of a network drive offers «Fundar una organización» under the message of a folder without a founding record. | The founder of a network drive reaches that message with her own folder, and no frame draws it. [UC-44](../use-cases/UC-44.md) V3.1 makes the same offer on a storage with accounts ([the ruling of 31 December 2026](../decisions.md#how-the-coding-runs)). |
 | The sign-in names Microsoft for an Azure client, carries no brand icon and warns only for Google. | Version 1.0 works with Google Drive and OneDrive, and the icon set holds no brand. |
 | The header of the third step names no role. | No operation gives the role before `sign_up`. |
 | «Tu cuenta coincide con tu registro» shows only when a record matches her account. | A person whom nobody recorded has no record to match (E2). |
@@ -146,6 +149,6 @@ The following files under `window/` prove the screens:
 | `screens/sign-up/sign-up.test.ts` | The join code, read from the core's own output and cut at every length, the refusals and the folders of each role. |
 | `screens/sign-up/SignUp.test.tsx` | Each flow of UC-44 that the screens cover, each refused call and the two start-up questions, against a fake core. |
 | `App.sign-up.test.tsx` | The address, the reading of the person after the sign-up and the offer at the start. |
-| `e2e/sign-up.spec.ts` | Axe on every card at 1440, 1024 and 640 px, one path with the keyboard alone and the visual baselines. |
+| `e2e/sign-up.spec.ts` | Axe on every card at 1440, 1024 and 640 px, two paths with the keyboard alone and the visual baselines. |
 
 The paths of the first three files start at `src/renderer/`. The acceptance scenarios of UC-44 test the service layer and are not changed here.

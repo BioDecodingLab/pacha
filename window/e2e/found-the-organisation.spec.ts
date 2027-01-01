@@ -248,6 +248,10 @@ test('the keyboard alone founds the organisation, with no violation on any card'
   await expect(page.getByText('pacha-union-2f9c-81ad-77e0')).toBeVisible();
   await expectNoViolation(page);
 
+  // The founder reaches the button that prints her recovery code. No test opens the system's
+  // print dialog.
+  await tabTo(page, 'Imprimir el código');
+
   // The checklist's first step opens the dialog of the commitment, and saving marks the step
   // (UC-46 main.4). Radix focuses the field, and the focus returns to the step when the dialog
   // closes.
@@ -263,6 +267,42 @@ test('the keyboard alone founds the organisation, with no violation on any card'
   await expect(page.getByRole('button', { name: STEP_DONE })).toBeFocused();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expectNoViolation(page);
+});
+
+test('the printed page of the ready card holds the recovery code and its names alone', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openStory(page, origin, storyIds, `${STORY}--ready`);
+  await page.emulateMedia({ media: 'print' });
+
+  for (const line of [
+    'Fundación Páramo Vivo',
+    'Valeria Montes',
+    'Código de recuperación',
+    'TAPIR-4821-QUINUA-0937-NEBLINA-5512',
+    'Si se pierden todas las computadoras de coordinadoras de confianza, con ese código tu clave de repuesto firma una clave nueva tuya.',
+  ]) {
+    await expect(page.getByText(line, { exact: true })).toBeVisible();
+  }
+  for (const hidden of [
+    page.getByRole('heading', { name: 'Tu organización está lista' }),
+    page.getByRole('img', { name: 'PACHA' }),
+    page.getByText('pacha-union-2f9c-81ad-77e0'),
+    page.getByText('PACHA lo muestra solo esta vez.'),
+    page.getByRole('button', { name: 'Imprimir el código' }),
+    page.getByRole('button', { name: 'Ir al inicio' }),
+    page.getByRole('list', { name: /Lo que falta/u }),
+  ]) {
+    await expect(hidden).toBeHidden();
+  }
+  // The paper holds one sheet: at the width of A4 the page is no taller than the sheet.
+  await page.setViewportSize({ width: 794, height: 1123 });
+  expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeLessThanOrEqual(
+    1123,
+  );
 });
 
 test('the keyboard alone picks the client of a Workspace account and opens its guide (V4)', async ({
@@ -475,6 +515,24 @@ test.describe('the journeys of the exceptions', () => {
 test.describe('visual baselines', () => {
   // A baseline holds only once a reviewer approved it against the Figma frame (D-1117).
   test.skip(process.platform !== 'linux', 'The baselines hold the text as Linux draws it.');
+
+  // The printed sheet in the dark mode: black on white, with the block at its top corner and no
+  // card around it.
+  test('the printed page of the ready card matches its baseline', async ({
+    page,
+    origin,
+    storyIds,
+  }) => {
+    await page.setViewportSize({ width: 794, height: 1123 });
+    await openStory(page, origin, storyIds, `${STORY}--ready`, 'oscuro');
+    await page.emulateMedia({ media: 'print' });
+
+    await expect(page).toHaveScreenshot('founding-ready-print.png', {
+      animations: 'disabled',
+      fullPage: true,
+      maxDiffPixelRatio: 0.001,
+    });
+  });
 
   for (const card of FIGMA_CARDS) {
     for (const width of WIDTHS) {

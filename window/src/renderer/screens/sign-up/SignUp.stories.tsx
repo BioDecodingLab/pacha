@@ -26,6 +26,7 @@ import {
   JoinCard,
   type JoinCardProps,
   NetworkCard,
+  type NetworkCardProps,
   ReadyCard,
   type ReadyCardProps,
   StopCard,
@@ -217,7 +218,7 @@ export const ReadyAwaiting: Story = {
   render: () => <>{ready({ roles: [], recorded: false, networkDrive: true })}</>,
 };
 
-function network(found: boolean): ReactNode {
+function network(found: boolean, props: Partial<NetworkCardProps> = {}): ReactNode {
   return framed(
     0,
     <NetworkCard
@@ -231,6 +232,8 @@ function network(found: boolean): ReactNode {
       onOpen={nothing}
       onNext={nothing}
       onBack={nothing}
+      onFound={nothing}
+      {...props}
     />,
   );
 }
@@ -240,6 +243,11 @@ export const Network: Story = { render: () => <>{network(false)}</> };
 
 /** The folder's organisation and PACHA's own login (E3). */
 export const NetworkFound: Story = { render: () => <>{network(true)}</> };
+
+/** A folder without a signed founding record, which may be the founder's own (E3, V3.1). */
+export const NetworkNoOrganisation: Story = {
+  render: () => <>{network(false, { failure: SIGN_UP_TEXTS.network.noOrganisation })}</>,
+};
 
 const FOLDERS = [{ folder: 'PACHA · Fundación Páramo Vivo', shared_by: 'Mateo Lara' }];
 
