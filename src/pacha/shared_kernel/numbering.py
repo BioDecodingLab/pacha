@@ -19,6 +19,26 @@ _DIGITS: Final = re.compile(r"(\d+)")
 _DATED_COUNTER: Final = re.compile(r"(0[1-9]|1[0-2])(0[1-9]|[12][0-9]|3[01])([0-9]{4})")
 
 
+def path_on_card(store_path: str, file_name: str) -> str:
+    """Give the path that a recorded file had inside its card folder, under the camera's own name.
+
+    The local store keeps a file under a name of its own when another medium already held its path
+    (MR9 in docs/design/media.md; D-1114). The added part of the fingerprint holds digits that the
+    camera never wrote, and the counter then stands in two names of one folder, as it does after a
+    wrap. The camera's numbering therefore reads this path, never the store's (MI36 there).
+
+    Args:
+        store_path: The path of the file's copy in the local store, which starts with the card's
+            folder, such as ``CAM03_R4/DCIM/IMG_0042-9f3a61c0.JPG``.
+        file_name: The name that the camera gave the file, such as ``IMG_0042.JPG``.
+
+    Returns:
+        The path, such as ``DCIM/IMG_0042.JPG``.
+    """
+    folder, slash, _ = store_path.partition("/")[2].rpartition("/")
+    return f"{folder}{slash}{file_name}"
+
+
 def natural_key(path: str) -> tuple[tuple[int, int | str], ...]:
     """Order file paths as a camera numbers them: IMG_9 before IMG_10.
 

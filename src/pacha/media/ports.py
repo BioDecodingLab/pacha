@@ -12,6 +12,7 @@ import datetime as dt
 from collections.abc import Collection, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 from typing import Protocol
 
 from pacha.media.card_files import CameraTags, CardFile
@@ -113,8 +114,11 @@ class CardCopier(Protocol):
     for.
     """
 
-    def copy(self, file: CardFile, then: Sequence[CardFile]) -> bool:
+    def copy(self, file: CardFile, path: PurePosixPath, then: Sequence[CardFile]) -> bool:
         """Copies a file into the store and checks the copy, as MediaStore.copy_file does (D-584).
+
+        The import chooses ``path`` once and records it with the medium, so the copy never replaces
+        another medium's (MR9 in docs/design/media.md).
 
         The copier may start copying ``then``, the files that the import expects to ask for next,
         while the import records this one.
@@ -139,17 +143,19 @@ class MediaStore(Protocol):
         Steps that call it: import_card 7, import_archive 8 and get_free_space_check 3.
         """
 
-    def copy_file(self, file: CardFile, card_folder: str) -> bool:
-        """Copies a file of a card folder into the store, and checks the copy (D-584).
+    def copy_file(self, file: CardFile, card_folder: str, path: PurePosixPath) -> bool:
+        """Copies a file of a card folder to a path of the store, and checks the copy (D-584).
 
-        Returns True when the copy's fingerprint equals the file's; a copy that differs leaves
-        the store.
+        The path is the one that the medium's record carries, or will carry: the store never
+        builds it from the card folder, whose file may since hold another name (MR9 and MQ13 in
+        docs/design/media.md). Returns True when the copy's fingerprint equals the file's; a copy
+        that differs leaves the store.
 
         Steps that call it: import_card 11.
 
         Raises:
-            ValueError: When the card folder has no name of its own, such as a drive root, since
-                the store keeps one folder per card, named after it (TC-11).
+            OSError: When the card or the store cannot be read or written.
+            ValueError: When this computer reads the path outside the store.
         """
 
     def copier(self, card_folder: str) -> AbstractContextManager[CardCopier]:
@@ -199,6 +205,18 @@ class MediaStore(Protocol):
             OSError: When this computer refuses to remove the file.
         """
 
+    def remove_copy(self, path: PurePosixPath) -> None:
+        """Removes the file at a path that the import chose; a path without a file changes nothing.
+
+        An import drops its copy so when another computer recorded the file meanwhile. That record
+        may carry another path, so the medium's identifier would not find this copy (UC-14 E16.1).
+
+        Steps that call it: import_card 11.
+
+        Raises:
+            OSError: When this computer refuses to remove the file.
+        """
+
     def read(self, medium: MediaId) -> bytes:
         """Reads the local file of a medium, and changes nothing.
 
@@ -235,11 +253,14 @@ class CloudStore(Protocol):
     effects of the contracts.
     """
 
-    def copy_file(self, file: CardFile, card_folder: str, folder: FolderKind) -> bool:
+    def copy_file(
+        self, file: CardFile, card_folder: str, path: PurePosixPath, folder: FolderKind
+    ) -> bool:
         """Copy a file of a card folder into a folder of the cloud store, then check the copy.
 
         The class diagram passes a FileView; the port takes the whole CardFile, because its
-        path in the card names the copy and its fingerprint checks it (D-227, D-584). The folder
+        fingerprint checks the copy (D-584), and the path that the medium's record carries, so the
+        copy never replaces another medium's (D-227, MR9 in docs/design/media.md). The folder
         is the caller's, since an original with GPS may reach only the coordinators' folder
         (D-354).
 
@@ -248,6 +269,7 @@ class CloudStore(Protocol):
         Args:
             file: The file, as the card folder's reading gave it.
             card_folder: The card folder on this computer.
+            path: The path of the medium's file in both stores, which the import chose.
             folder: The folder of the cloud store that takes the copy.
 
         Returns:

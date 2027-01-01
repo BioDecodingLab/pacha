@@ -173,6 +173,7 @@ from pacha.shared_kernel.identifiers import (
     VisitId,
 )
 from pacha.shared_kernel.model_results import RunSettings
+from pacha.shared_kernel.numbering import path_on_card
 from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.package_lines import FIRST_VERSION, PublishedFacts, next_number
 from pacha.shared_kernel.paths import inside
@@ -4187,7 +4188,9 @@ class MediaView(ReadOnlyView):
         unconfirmed; the answer is 4 March. When no control photo, visit's answer or arrival
         photo shows the clock's error, Media confirms the 214 times too (UC-14 E2.1), and the
         answer is 1 January 2019. The state of the file changes nothing, since an erased file
-        keeps its record (D-956).
+        keeps its record (D-956). A photo whose card has no row sets no date: only its erasure
+        kept it when a person cancelled the import, which leaves the deployment as it was (UC-14
+        V15.3; MI37 in docs/design/media.md).
 
         Steps that call it: update_deployment 9.
 
@@ -4202,7 +4205,7 @@ class MediaView(ReadOnlyView):
         # (files.to_column), so the smallest text is the earliest time.
         ((earliest,),) = self._owner_file.rows(
             'SELECT MIN("timestamp") FROM "card_medium" WHERE "deployment" = ?'
-            ' AND "time_confirmed" = 1',
+            ' AND "time_confirmed" = 1 AND "card" IN (SELECT "id" FROM "card")',
             (to_column(deployment),),
         )
         return None if earliest is None else dt.datetime.fromisoformat(str(earliest))
@@ -4213,6 +4216,7 @@ class MediaView(ReadOnlyView):
         The camera worked at least until that photo or clip, so the Field register lets no
         failure of the camera start earlier (D-664). The class diagram returns a time; the
         planner gave None to a deployment without such a medium on 18 November 2026 (D-1114).
+        A photo whose card has no row counts no more than it does for ``first_medium_time``.
 
         Steps that call it: update_deployment 10 and get_allowed_event_dates 4. The Field
         register also reads it when it adds a visit by hand (UC-13 V11).
@@ -4228,7 +4232,7 @@ class MediaView(ReadOnlyView):
         # (files.to_column), so the largest text is the latest time.
         ((latest,),) = self._owner_file.rows(
             'SELECT MAX("timestamp") FROM "card_medium" WHERE "deployment" = ?'
-            ' AND "time_confirmed" = 1',
+            ' AND "time_confirmed" = 1 AND "card" IN (SELECT "id" FROM "card")',
             (to_column(deployment),),
         )
         return None if latest is None else dt.datetime.fromisoformat(str(latest))
@@ -4454,8 +4458,8 @@ class MediaView(ReadOnlyView):
         with the visit that its row names.
         """
         rows = self._owner_file.rows(
-            'SELECT m."card", c."taken_out_at", m."store_path", m."camera_timestamp",'
-            ' m."timestamp", m."time_confirmed", m."time_unrecoverable"'
+            'SELECT m."card", c."taken_out_at", m."store_path", m."file_name",'
+            ' m."camera_timestamp", m."timestamp", m."time_confirmed", m."time_unrecoverable"'
             ' FROM "card_medium" m JOIN "card" c ON c."id" = m."card"'
             ' WHERE m."deployment" = ?1 AND EXISTS (SELECT 1 FROM "card_medium" x'
             ' WHERE x."deployment" = ?1 AND x."time_unrecoverable" = 1)'
@@ -4463,7 +4467,7 @@ class MediaView(ReadOnlyView):
             (to_column(deployment),),
         )
         cards: dict[CardId, tuple[VisitId | None, list[CardFileTime]]] = {}
-        for card_text, visit, path, camera_time, time, confirmed, unrecoverable in rows:
+        for card_text, visit, path, name, camera_time, time, confirmed, unrecoverable in rows:
             if unrecoverable:
                 status = TimeStatus.UNRECOVERABLE
             elif confirmed:
@@ -4474,7 +4478,7 @@ class MediaView(ReadOnlyView):
             _, files = cards.setdefault(CardId(UUID(str(card_text))), (named, []))
             files.append(
                 CardFileTime(
-                    path=str(path),
+                    path=path_on_card(str(path), str(name)),
                     camera_time=dt.datetime.fromisoformat(str(camera_time)),
                     time=dt.datetime.fromisoformat(str(time)),
                     status=status,

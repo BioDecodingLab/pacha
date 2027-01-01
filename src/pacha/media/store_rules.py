@@ -76,9 +76,9 @@ class StoreMedium:
 class PathClaims:
     """Which SHA-256 tell whose file lies at the path of an erased medium.
 
-    Two imports may bring two different files with one card folder and one name. Both media then
-    record one path, and the last upload or download there decided whose bytes the file holds
-    (SC22 in docs/design/media.md).
+    Two computers may import different files of one card folder and one name before either receives
+    the other's records. Both media then record one path, and the last upload or download there
+    decided whose bytes the file holds (SC22 in docs/design/media.md).
 
     Attributes:
         erased: The SHA-256 of the erased medium's files.
@@ -369,9 +369,10 @@ def judge(
     The file of a medium that is not erased counts at one name alone: a card's file at the path
     that its import recorded, and a brought photo's under its identifier. The upload, a restore
     and a download use no other name (D-227; SC13 in docs/design/media.md), so a photo that
-    someone moved is missing, as it is for every computer that wants to download it. Two files
-    of one card folder and one name share a path, so each medium is compared with the file that
-    lies there.
+    someone moved is missing, as it is for every computer that wants to download it. Two media
+    share a path only when two computers imported different files of one name before either
+    received the other's records (UC-10 E20; MR9 there), and each medium is then compared with
+    the file that lies there.
 
     Args:
         checked: Every medium that Media holds, a card's or a brought photo, as its records left

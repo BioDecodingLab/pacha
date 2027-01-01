@@ -7,7 +7,7 @@ the coordinators' folder of their own. Every photo is invented.
 import dataclasses
 from collections.abc import Iterator
 from enum import Enum
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 
@@ -213,7 +213,7 @@ def test_a_removal_that_the_silent_store_missed_happens_after_the_next_exchange(
 
 
 class _Second(Enum):
-    """What the second import of a card folder brought at the path of an earlier photo."""
+    """What the laptop's import of a card folder brought at the path of an earlier photo."""
 
     WHOLE = "another photo, which went up over the earlier one"
     WITHOUT_GPS = "another photo, which carries no GPS and has not gone up yet"
@@ -224,7 +224,7 @@ class _Second(Enum):
 
 @dataclasses.dataclass(frozen=True)
 class _OnePath:
-    """Two photos that two imports recorded at one path, the first of them with GPS.
+    """Two photos that two computers recorded at one path, the first of them with GPS.
 
     Attributes:
         path: The path.
@@ -238,7 +238,7 @@ class _OnePath:
 
 
 def _import_twice(restore: RestoreScene, store: CloudStore, second: _Second) -> _OnePath:
-    """Import a card and send it up, then import another folder of its name with one other photo."""
+    """Import a card and send it up, then let a laptop import one photo at the path of another."""
     world, path = restore.world, _path_of(restore)
     scene = StoreScene.over(world)
     scene.upload(store)
@@ -257,11 +257,20 @@ def _import_twice(restore: RestoreScene, store: CloudStore, second: _Second) -> 
 
 
 def _import_over(world: MediaWorld, path: str, content: bytes) -> MediaId:
-    """Import a card folder of the same name whose file at a path is another photo."""
+    """Let a laptop import another photo at a path before it receives this computer's records.
+
+    Each import takes a path that is free among the media that its own computer knows (MR9), so
+    only an import that misses the first one's records puts two photos at one path.
+    """
     card, file = path.split("/", maxsplit=1)
-    world.source.change_file(f"/cards/{card}", file, content)
-    world.import_card(f"/cards/{card}")
-    world.shell.later()
+    with MediaWorld.open(world.folder / "laptop", key=OTHER_KEY) as laptop:
+        laptop.source.add_card(f"/cards/{card}", {file: content})
+        laptop.store.spoiled |= world.store.spoiled
+        laptop.import_card(f"/cards/{card}")
+        for record in laptop.outbox.appended:
+            _receive(world, record)
+    # This computer's download of the photo replaces the file that lay at the path.
+    world.store.copies[PurePosixPath(path)] = content
     return CardMedium.id_of(fingerprint_of(content))
 
 
@@ -319,11 +328,12 @@ def test_an_erased_photo_that_never_went_up_owes_nothing_at_the_path_of_a_photo_
     assert not _remove(world, store), "a file that never went up is no file that stays"
 
 
-def test_an_erased_photo_whose_import_was_cancelled_owes_the_store_nothing(
+def test_an_erased_photo_whose_import_was_cancelled_stays_erased_and_owes_the_store_nothing(
     control: RcloneControl, folders: dict[FolderKind, Path], restore: RestoreScene
 ) -> None:
-    # Another computer cancels the import whose records arrived here before, so the photo has no
-    # row left once the discarded card arrives (UC-14 E16.1).
+    # Another computer cancels the import whose records arrived here before. The erasure keeps the
+    # photo's row when the discarded card arrives, also after the grouping put the photo in
+    # another photo's sequence, so no later import copies the file (UC-14 E16.1, UC-10 V7.2).
     world, store = restore.world, _store(control, folders, restore.world)
     StoreScene.over(world)
     [card], imported = world.cards(), list(world.outbox.appended)
@@ -337,7 +347,9 @@ def test_an_erased_photo_whose_import_was_cancelled_owes_the_store_nothing(
         body={"card": card.id, "records": [str(record.identifier) for record in imported]},
     )
     _receive(world, discarded)
-    assert "IMG_0002.JPG" not in world.media_by_name()
+    assert {name: row.file_state for name, row in world.media_by_name().items()} == {
+        "IMG_0002.JPG": FileState.ERASED.value
+    }
 
     started = _remove(world, store)
 

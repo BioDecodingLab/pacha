@@ -79,10 +79,16 @@ def plan_move(
 def _cut_each_card(
     cut: Mapping[CardId, list[CardMedium]], cards: Mapping[CardId, Card]
 ) -> CardChange:
-    """Ask each card to cut its own sequences by its own interval, and gather the changes."""
+    """Ask each card to cut its own sequences by its own interval, and gather the changes.
+
+    A card without a row cuts none: a photo that only its erasure keeps outlives the card of its
+    cancelled import, so no card gives the interval, and the photo keeps the sequence that its
+    record names (MI37 in docs/design/media.md).
+    """
     changes = [
         cards[card].cut_again(cards[card].grouping_interval, cut[card])
         for card in sorted(cut, key=str)
+        if card in cards
     ]
     return CardChange(
         sequences=tuple(s for change in changes for s in change.sequences),
