@@ -536,8 +536,11 @@ class Computer:  # pylint: disable=too-many-instance-attributes  # A test reache
         """The computer's key."""
         return self.signer.key
 
-    def record(self, record_type: str = "Answer", **body: JsonValue) -> Record:
+    def record(self, record_type: str = "Answer", /, **body: JsonValue) -> Record:
         """Make a record of this computer, as its key signs it; it joins no outbox yet.
+
+        The slash keeps every name free for the body, since a drawn body may hold any key, such
+        as «self».
 
         Args:
             record_type: The record's type.

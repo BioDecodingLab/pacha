@@ -121,13 +121,14 @@ benchmarks() {
 # and it fails when mutmut wrote no .meta file, since mutmut then never read the code and the
 # score of D-1119 would go unchecked. The variables have the reasons and the values of
 # check_tests in scripts/check.sh: one thread for each library that would start one per CPU, and
-# no reading of git's configuration in the home folder as each mutant's pytest starts. The
-# 18 workers keep about twelve cores at work, the nightly run's share of the node, because a
-# mutant's tests also wait for timers, for other programs and for the disk: sixteen kept 10.5
-# cores at work on 24 December 2026 (D-1119).
+# no reading of git's configuration in the home folder as each mutant's pytest starts. On
+# 1 January 2027, 18 workers had tested 9,232 of 10,259 mutants when the program stopped the run
+# at its limit of 360 minutes, and the whole step would have taken about 410. At the same rate,
+# 28 workers need about 270 minutes. They keep about 19 of the job's 120 processors at work, since
+# a mutant's tests also wait for timers, for other programs and for the disk (D-1119).
 mutation() {
   local -x OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 RAYON_NUM_THREADS=1 GIT_CONFIG_GLOBAL=/dev/null
-  ${OTHER_PIN[@]+"${OTHER_PIN[@]}"} uv run --no-sync python -m tools.mutation_run 18
+  ${OTHER_PIN[@]+"${OTHER_PIN[@]}"} uv run --no-sync python -m tools.mutation_run 28
   run mutmut export-cicd-stats
   run python -m tools.mutation_score mutants
 }

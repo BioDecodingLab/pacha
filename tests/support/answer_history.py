@@ -130,28 +130,31 @@ class OneComputer:
         """Read rows of the module's own file."""
         return self.own.connection.execute(query).fetchall()
 
-    def land(self, record: Record, minute: int, folder: str = "shared") -> Fingerprint:
+    def land(
+        self, record: Record, minute: int, folder: str = "shared", beside: Sequence[Record] = ()
+    ) -> Fingerprint:
         """Accept a file with one record, stamped at a minute; nothing judges the record yet.
 
         Args:
             record: The record.
             minute: The minute of the file's stamp, which also tells two files of one record apart.
             folder: The folder that the file's first line names.
+            beside: Other records that the same file holds after the first one.
 
         Returns:
             The file's fingerprint.
         """
-        line = encode_record(record)
-        named = fingerprint_of(f"{folder} {minute} ".encode() + line)
+        lines = [encode_record(each) for each in (record, *beside)]
+        named = fingerprint_of(f"{folder} {minute} ".encode() + b"\n".join(lines))
         file = dataclasses.replace(
             waiting_file(str(named), str(named)),
             key=record.key,
             folder=folder,
             number=len(self.rows("SELECT path FROM received_file")) + 1,
-            # Only the record's line is read again, so the first and the last line stay stand-ins.
-            content=b"first line\n" + line + b"\nlast line\n",
+            # Only the records' lines are read again, so the first and the last stay stand-ins.
+            content=b"\n".join((b"first line", *lines, b"last line", b"")),
         )
-        self.store.settle(file, [ReadRecord.read(line)], stamp_at(minute))
+        self.store.settle(file, [ReadRecord.read(line) for line in lines], stamp_at(minute))
         return named
 
     def repeat(self, file: Fingerprint, path: str) -> None:

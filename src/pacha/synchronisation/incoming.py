@@ -810,7 +810,7 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
         arrival = arrival_of(self._stamps, fingerprint, parts.last.stamps)
         applied = self._store.accepted_with(fingerprint)
         held = self._held_copy(applied)
-        if not blanked and _lost_texts(content, held):
+        if not blanked and _lost_texts(content, records, held):
             # The file holds its place in its series while it waits, as a file without stamps does
             # (UC-10 E11.1, E14.2), and none of its records counts (E5, D-987).
             self._check_successor(base)
@@ -1110,10 +1110,13 @@ def _only_blanked(checked: Checked, content: bytes) -> bool:
     return all(matches or line.is_blanked for matches, line in pairs)
 
 
-def _lost_texts(content: bytes, held: bytes | None) -> bool:
+def _lost_texts(content: bytes, records: Sequence[ReadRecord], held: bytes | None) -> bool:
     """Tell whether a copy lacks the body of a record that the held copy, if any, still has."""
-    lost = blanked_records_of(content) if held is None else blanked_beyond(content, held)
-    return bool(lost)
+    if held is None:
+        # The records of the content were read already, and a second reading of each one would
+        # take a tenth of a first exchange's time (QA-4).
+        return any(read.blanked for read in records)
+    return bool(blanked_beyond(content, held))
 
 
 def _listed_records_of(content: bytes) -> list[ReadRecord]:

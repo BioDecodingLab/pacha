@@ -241,7 +241,7 @@ PACHA's own lock guards every SQLite file of the data folder and every record fi
 
 1. `data_folder_unlocked` in `src/pacha/local_api/data_folder_lock.py` reads the folder's identifier from `data-folder.json` and asks the operating system's secure store for its key, before anything else of the core starts.
 2. The same function hands the key to `unlocked` in the shared kernel, which holds it until the core stops.
-3. A module, a view or the outbox calls `open_file` with a path. `open_file` finds the key by the folder, gives it to SQLCipher, sets the size of the cache and keeps temporary tables in memory. The setting of the cache reads the file's schema, so a wrong key fails there with `WrongKeyError`.
+3. A module, a view or the outbox calls `open_file` with a path. `open_file` finds the key by the folder, gives it to SQLCipher, sets how many prepared statements the connection keeps and the size of its cache, and keeps temporary tables in memory. The setting of the cache reads the file's schema, so a wrong key fails there with `WrongKeyError`.
 
 `open_file` hands out SQLCipher's connection under the type of Python's own `sqlite3`, whose interface it copies. The errors of that connection are classes of `sqlcipher3.dbapi2`, so an `except sqlite3.Error` around it passes mypy and catches nothing. `tests/unit/architecture/test_one_place_opens_sqlite.py` therefore refuses every error class of `sqlite3` in `src/`. The key never appears in a log line, an error or the printed form of `FileKey` ([QA-0](quality-attributes.md#qa-0-and-the-two-folders)).
 

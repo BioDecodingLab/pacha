@@ -14,7 +14,7 @@ The pull-request profile draws up to 100 files of each kind; the nightly profile
 import tempfile
 from pathlib import Path
 
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from pacha.shared_kernel.enumerations import SynchronisationTrigger
@@ -71,6 +71,8 @@ def test_no_file_with_one_changed_byte_before_its_stamps_counts(
         max_size=4,
     )
 )
+# A body may hold any key, and the names of the helper's own parameters are keys like any other.
+@example(bodies=[{"self": None, "record_type": 1}])
 def test_no_untouched_file_is_rejected(bodies: list[dict[str, int | str | bool | None]]) -> None:
     with tempfile.TemporaryDirectory() as folder, world_in(Path(folder)) as world:
         writer, reader = world.computer("writer"), world.computer("reader")

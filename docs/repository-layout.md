@@ -460,7 +460,7 @@ Each changed file then decides as the following table gives:
 
 The program runs `bash scripts/nightly.sh` on main once a night, with twelve test workers. The script runs the following steps and exits 1 when any step fails or leaves no status:
 
-1. mutmut over the consensus rule and the record checks, through `tools/mutation_run.py` with 18 workers, then `tools/mutation_score.py`. This step starts first and runs beside steps 2 to 9. The run writes its byte-code into `build/pycache/`, so no test step changes a file of `src/` or `tests/` while mutmut copies them at its start.
+1. mutmut over the consensus rule and the record checks, through `tools/mutation_run.py` with 28 workers, then `tools/mutation_score.py`. This step starts first and runs beside steps 2 to 9. The run writes its byte-code into `build/pycache/`, so no test step changes a file of `src/` or `tests/` while mutmut copies them at its start.
 2. The Python tests twice, with two seeds, the network and `private_data` tests included and the Hypothesis profile `nightly`, so a flaky test shows.
 3. The benchmarks, the `nightly` ones included, pinned as in the check benchmarks; mutmut runs only on the other physical cores, so neither thread of a timed core works for it.
 4. pip-audit, for flaws published since the last change, judged by the same filter and conditions as the check pip-audit.
@@ -520,7 +520,7 @@ pytest by itself keeps the files of all runs of one user in one folder, where ea
 
 Every pytest run of the tool, that of each mutant included, therefore keeps its tests' files in a folder of its own and removes the folder as it ends. Only a mutant that mutmut stops at its time limit leaves its folder behind. The tool keeps these folders in one folder of its own, under the system's temporary folder, and removes that folder at the end. When the tool itself is killed, that folder stays.
 
-mutmut then tests the mutants with 18 workers. A mutant's tests also wait for timers, for other programs and for the disk, so sixteen workers kept only 10.5 cores at work on 24 December 2026. The 18 workers use the twelve cores of the nightly run.
+mutmut then tests the mutants with 28 workers. On 1 January 2027, 18 workers had tested 9,232 of 10,259 mutants when the program stopped the run at its limit of 360 minutes, and the whole step would have taken about 410. At the same rate, 28 workers need about 270 minutes. They keep about 19 processors at work, because a mutant's tests also wait for timers, for other programs and for the disk.
 
 mutmut stops a mutant after six times the estimated time of its tests, plus one minute, and counts it as caught ([D-1119](decisions.md#rules-of-the-code)). `timeout_multiplier` and `timeout_constant` of `[tool.mutmut]` set this limit. mutmut's defaults allow fifteen times the estimate, 85 minutes for the median mutant of 24 December 2026. A mutant that survives runs its tests once, and the slowest of that day's 403 survivors reached 43% of the new limit. The lower limit therefore changes no verdict.
 

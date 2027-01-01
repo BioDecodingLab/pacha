@@ -146,6 +146,33 @@ def test_a_connection_keeps_its_temporary_tables_in_memory(folder: Path) -> None
     assert "TEMP_STORE=0" not in options
 
 
+def test_two_new_statements_that_alternate_after_many_others_are_prepared_once(
+    folder: Path,
+) -> None:
+    # The exchange runs about 140 statements on one connection, and this test runs more.
+    many = 300
+    add = "INSERT INTO station VALUES (?)"
+    find = "SELECT 1 FROM station WHERE place = ?"
+    prepared: list[int] = []
+
+    def note(action: int, *_names: str | None) -> int:
+        # SQLite asks the authoriser once for each INSERT or SELECT that it prepares.
+        if action in {sqlite3.SQLITE_INSERT, sqlite3.SQLITE_SELECT}:
+            prepared.append(action)
+        return sqlite3.SQLITE_OK
+
+    with closing(open_file(folder / "register.sqlite3")) as connection:
+        for number in range(many):
+            connection.execute(f"SELECT {number}").fetchall()
+        connection.set_authorizer(note)
+
+        for place in ("first", "second", "third"):
+            connection.execute(add, (place,))
+            connection.execute(find, (place,)).fetchall()
+
+    assert prepared == [sqlite3.SQLITE_INSERT, sqlite3.SQLITE_SELECT]
+
+
 def test_a_plain_file_does_not_open_as_a_locked_one(folder: Path) -> None:
     path = folder / "plain.sqlite3"
     with closing(sqlite3.connect(path)) as plain:

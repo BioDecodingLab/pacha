@@ -39,6 +39,13 @@ _NONCE_BYTES: Final = 12
 # over 100,000 sequences took 104 ms with SQLCipher's own 8 MB and 32 ms with 32 MB, under the
 # 36 ms of QA-8. SQLite fills the cache only with pages that a query read.
 _CACHE_KIB: Final = 32_000
+# SQLCipher's driver keeps the statements that a connection prepared, 100 of them by default, and
+# gives the place of the one used least often to a new one. Once the 100 places are taken, new
+# statements that take turns push one another out, and SQLite prepares each again at every run. A
+# first exchange runs about 140 statements on one connection. With 100 places, each record that
+# arrived paid for six preparations, up to a third of its time (QA-4). 1,000 places hold the 140
+# seven times over.
+_KEPT_STATEMENTS: Final = 1_000
 
 
 class FolderLockedError(RuntimeError):
@@ -189,6 +196,7 @@ def open_file(
         isolation_level=isolation_level,
         check_same_thread=check_same_thread,
         uri=read_only,
+        cached_statements=_KEPT_STATEMENTS,
     )
     with ExitStack() as opening:
         # Windows neither moves nor deletes a file that a connection holds, so an opening that

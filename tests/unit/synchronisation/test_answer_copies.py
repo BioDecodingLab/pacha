@@ -4,10 +4,12 @@ The tests of the history write its rows directly, as an exchange does, so that a
 any order of files. The rules come from UC-43 V7.4, UC-10 V7, E13 and E17, D-694 and D-1091.
 """
 
+import dataclasses
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Final
+from uuid import UUID
 
 import pytest
 from hypothesis import given
@@ -15,14 +17,17 @@ from hypothesis import strategies as st
 from pydantic import ValidationError
 
 from pacha.shared_kernel.bus import ReusedCopy
+from pacha.shared_kernel.identifiers import ObservationFieldId
 from pacha.shared_kernel.records import Record, encode_record, fingerprint_of
 from pacha.shared_kernel.values import ArrivalKey, Fingerprint
-from pacha.synchronisation.answer_copies import AnswerCopyBody, keep_answer_rows
+from pacha.synchronisation.answer_copies import AnswerCopyBody, note_answered_fields
 from pacha.synchronisation.answer_moves import FieldVersionHandler
+from pacha.synchronisation.exchange_store import ReadRecord
+from pacha.synchronisation.records import MESSAGE
 from pacha.synchronisation.restricted_fields import OBSERVATION_FIELD
-from pacha.synchronisation.tables import open_own_file
 from tests.support.answer_history import (
     FIELD,
+    OneComputer,
     answer,
     copy_body,
     copy_of,
@@ -334,25 +339,106 @@ def test_an_answer_leaves_with_the_copy_whose_identifier_an_earlier_record_takes
         # One record joined and one answer left before this place. The count still grows, so a
         # module that a power cut stopped here replays (C52 of D-1079).
         assert computer.history.count_through(between) > before
+        # A count over the number of listed arrivals would make every module replay at each start.
+        arrivals = [item.key for item in computer.history.after(None)]
+        assert computer.history.count_through(arrivals[-1]) == len(arrivals)
 
 
 def test_a_copy_that_lands_notes_its_field_for_the_next_exchange(tmp_path: Path) -> None:
-    version = answer(2).model_copy(
-        update={
-            "type": OBSERVATION_FIELD,
-            "body": {"field": str(FIELD), "version": 2, "readers": "coordinators only"},
-        }
-    )
-    with open_own_file(tmp_path) as own:
-        with own.transaction() as connection:
-            FieldVersionHandler(own).handle(version, None)
-            connection.execute("DELETE FROM field_to_move")
+    with one_computer(tmp_path) as computer:
+        _change_readers(computer, FIELD)
 
-            keep_answer_rows(connection, copy_of(answer(1), 5))
+        computer.land(copy_of(answer(1), 5), _COPIED_AT)
 
         # The signer of a later change may hold the answer by this copy alone (UC-43 V7.4).
-        noted = own.connection.execute("SELECT field FROM field_to_move").fetchall()
-        assert noted == [(str(FIELD),)]
+        assert _noted(computer) == [str(FIELD)]
+
+
+def test_a_file_notes_each_changed_field_that_its_answers_name(tmp_path: Path) -> None:
+    other, unchanged, asked = (ObservationFieldId(UUID(int=number)) for number in (1, 2, 3))
+    with one_computer(tmp_path) as computer:
+        _change_readers(computer, FIELD, other, asked)
+        # A message names the field that it asks about, and it is no answer to copy.
+        message = _about(3, asked).model_copy(update={"type": MESSAGE})
+        records = [answer(1), _about(2, other), _about(4, unchanged), message]
+
+        with computer.own.transaction() as connection:
+            note_answered_fields(connection, records)
+
+        assert _noted(computer) == sorted([str(FIELD), str(other)])
+
+
+def test_an_answer_whose_file_moves_to_another_arrival_notes_its_field_again(
+    tmp_path: Path,
+) -> None:
+    other = ObservationFieldId(UUID(int=1))
+    first, second = answer(1), _about(2, other)
+    with one_computer(tmp_path) as computer:
+        file = computer.store.accepted_with(computer.land(first, _COPIED_AT, beside=[second]))
+        assert file is not None
+        _change_readers(computer, FIELD, other)
+
+        # A witness dates the file earlier than its stamps did (D-908).
+        earlier = dataclasses.replace(file, arrived_at=stamp_at(_COPIED_AT - 5))
+        records = [ReadRecord.read(encode_record(each)) for each in (first, second)]
+        computer.store.move(file, earlier, records)
+
+        assert _noted(computer) == sorted([str(FIELD), str(other)])
+
+
+@pytest.mark.parametrize(
+    ("minute", "noted"),
+    [(_COPIED_AT - 1, [str(FIELD)]), (_COPIED_AT + 1, [])],
+    ids=["at an earlier stamp", "at a later stamp"],
+)
+def test_an_answer_that_a_second_file_brings_notes_its_field_only_when_it_moves(
+    tmp_path: Path, minute: int, noted: list[str]
+) -> None:
+    with one_computer(tmp_path) as computer:
+        computer.land(answer(1), _COPIED_AT)
+        _change_readers(computer, FIELD)
+
+        computer.land(answer(1), minute)
+
+        # Of two copies of one record, the earliest counts (UC-10 E17.1), so the history takes
+        # nothing from a later file.
+        assert _noted(computer) == noted
+
+
+@pytest.mark.parametrize("value", ["Bebe", "Se baña"], ids=["the same line", "another line"])
+def test_an_answer_that_counts_again_after_a_withdrawal_notes_its_field(
+    tmp_path: Path, value: str
+) -> None:
+    with one_computer(tmp_path) as computer:
+        # The later file holds the same line (UC-10 E17.1) or reuses the identifier with other
+        # content (E17.2). Its answer counts once the first file leaves.
+        file = computer.land(answer(1, "Bebe"), _COPIED_AT)
+        computer.land(answer(1, value), _COPIED_AT + 1)
+        _change_readers(computer, FIELD)
+
+        computer.withdraw(file)
+
+        assert _noted(computer) == [str(FIELD)]
+
+
+def _about(number: int, field: ObservationFieldId) -> Record:
+    """Make an answer to a field of the test's own."""
+    return answer(number).model_copy(update={"body": {"field": str(field), "value": "Bebe"}})
+
+
+def _change_readers(computer: OneComputer, *fields: ObservationFieldId) -> None:
+    """Keep a version of each field, after an exchange that already looked for its copies."""
+    with computer.own.transaction() as connection:
+        for number, field in enumerate(fields, start=500):
+            body = {"field": str(field), "version": 2, "readers": "coordinators only"}
+            version = answer(number).model_copy(update={"type": OBSERVATION_FIELD, "body": body})
+            FieldVersionHandler(computer.own).handle(version, None)
+        connection.execute("DELETE FROM field_to_move")
+
+
+def _noted(computer: OneComputer) -> list[object]:
+    """List the fields that the next exchange looks at, in the order of their identifiers."""
+    return [field for (field,) in computer.rows("SELECT field FROM field_to_move ORDER BY field")]
 
 
 _MINUTES: Final = st.integers(min_value=0, max_value=20)
