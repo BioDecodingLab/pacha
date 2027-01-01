@@ -85,6 +85,11 @@ class CountedControl:
     spoil_next: bool = False
     drop_next: bool = False
 
+    @property
+    def address(self) -> str:
+        """Where the running daemon listens."""
+        return self.control.address
+
     def call(self, command: str, params: Mapping[str, object]) -> dict[str, object]:
         """Run one command of the remote control."""
         return self.control.call(command, params)

@@ -174,7 +174,7 @@ def running_parts(outside: OutsideServices, control: RcloneControl | None, folde
 
     Args:
         outside: The services outside PACHA.
-        control: The control of the rclone that runs with the core, or None when none runs.
+        control: The control of the rclone that runs with the core, or None when PACHA has none.
         folder: PACHA's data folder, whose Annotation file gives the readers of each field.
 
     Returns:
@@ -285,7 +285,7 @@ def open_running_core(  # pylint: disable=too-many-arguments  # One per part tha
         folder: PACHA's data folder.
         outside: The services outside PACHA.
         changes: Where the Desktop shell names each list that changed.
-        control: The control of the rclone that runs with the core, or None when none runs.
+        control: The control of the rclone that runs with the core, or None when PACHA has none.
         running: The version of PACHA that runs, which the window handed the core.
 
     Returns:

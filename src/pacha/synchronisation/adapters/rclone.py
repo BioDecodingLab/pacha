@@ -1,31 +1,27 @@
 """The adapters that reach the cloud store through rclone's remote control (D-263, D-1050).
 
-rclone is PACHA's single connection to the cloud store, so PACHA starts it as a daemon on the
-loopback address and commands it over its local HTTP interface, one call per act (D-264).
+rclone is PACHA's single connection to the cloud store, so PACHA keeps it running as a daemon on
+the loopback address and commands it over its local HTTP interface, one call per act (D-264).
 requests makes these calls, as it makes all of PACHA's own HTTP calls (D-1051). A password made
 for each start keeps other programs of the computer from driving it, as the launch key keeps
-them from the local API (S9 of D-1061).
+them from the local API (S9 of D-1061). The daemon starts rclone again once it has ended, below
+the store's port, so no operation knows of it (C15 of D-1066, D-1114).
 """
 
 # pylint: disable=too-many-lines  # The storage adapter serves every method of its port.
 
 import contextlib
 import datetime as dt
+import functools
 import hmac
-import os
-import queue
-import re
-import secrets
-import subprocess  # nosec B404  # PACHA runs its own rclone binary, with no shell (D-263).
 import tempfile
 import threading
-import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from json import dumps, loads
 from pathlib import Path
 from types import TracebackType
-from typing import IO, Final
+from typing import Final
 from urllib.parse import quote
 from uuid import UUID
 
@@ -63,6 +59,11 @@ from pacha.synchronisation.adapters.folder_lookup import (
 from pacha.synchronisation.adapters.network_drives import (
     DrivePlaces,
     SystemNetworkDrives,
+)
+from pacha.synchronisation.adapters.rclone_process import (
+    RCLONE_USER,
+    RcloneAddress,
+    RcloneProcess,
 )
 from pacha.synchronisation.adapters.rclone_replies import FolderListing, FsInfo, Listing
 from pacha.synchronisation.adapters.shared_folder_search import SharedFolderSearch
@@ -194,14 +195,6 @@ def _person_of(fields: Mapping[str, object]) -> PersonId:
     return PersonId(UUID(str(fields["person"])))
 
 
-_HOST: Final = "127.0.0.1"
-_USER: Final = "pacha"
-# rclone finds its own configuration folder and its cache through these variables, which point
-# into the person's home folder. The daemon leaves them out, so both follow the home that it
-# sets (D-263).
-_HOME_VARIABLES: Final = frozenset({"XDG_CONFIG_HOME", "XDG_CACHE_HOME"})
-# rclone logs this line once its remote control listens; the port is the one the system chose.
-_LISTENING: Final = re.compile(r"Serving remote control on (http://127\.0\.0\.1:\d+/)")
 _NOT_FOUND: Final = 404
 _LEFT_OUT: Final = "an answer left out here"
 # One mebibyte keeps a large file out of memory and still reports a copy's progress often.
@@ -212,38 +205,39 @@ _EDITORS_CAN_SHARE: Final = "writers-can-share"
 _NO_WEB_STORAGE: Final = "PACHA runs no rclone on this computer, so it reaches no web storage"
 
 
+type RunningRclone = Callable[[], RcloneAddress]
+"""Gives where rclone listens; CloudStoreUnreachableError says that no rclone runs or starts."""
+
+
 class RcloneControl:
     """Calls the commands of a running rclone daemon's remote control.
 
     Each command answers in JSON. rclone states a failure with an HTTP status and an «error»
-    text, which this class turns into the cloud store's exceptions.
+    text, which this class turns into the cloud store's exceptions. The control asks for rclone's
+    address at every call, because an rclone that starts again listens at another port.
     """
 
     def __init__(
         self,
-        address: str,
-        password: str,
+        running: RunningRclone,
         session: requests.Session | None = None,
         timeout: float = 300.0,
     ) -> None:
         """Point the control at a daemon.
 
         Args:
-            address: The daemon's address, ending in «/», such as http://127.0.0.1:5572/.
-            password: The password of this start of the daemon.
+            running: Gives the daemon's address and password at each call.
             session: The HTTP session to reuse; a new one by default.
             timeout: The seconds to wait for each answer; an upload of a large file needs many.
         """
-        self._address = address
-        self._password = password
+        self._running = running
         self._session = session or requests.Session()
-        self._session.auth = (_USER, password)
         self._timeout = timeout
 
     @property
     def address(self) -> str:
-        """The daemon's address, ending in «/»."""
-        return self._address
+        """The address of the rclone that runs now, ending in «/»."""
+        return self._running().url
 
     def giving_up_after(self, seconds: float) -> "RcloneControl":
         """Give a control of the same daemon that waits less for each answer.
@@ -257,7 +251,7 @@ class RcloneControl:
         Returns:
             The control, with an HTTP session of its own.
         """
-        return RcloneControl(self._address, self._password, timeout=seconds)
+        return RcloneControl(self._running, timeout=seconds)
 
     def call(self, command: str, params: Mapping[str, object]) -> dict[str, object]:
         """Run one command of the remote control, such as «operations/list».
@@ -348,16 +342,7 @@ class RcloneControl:
         """
         answer = self._send("GET", _served(fs, path), stream=True)
         with contextlib.closing(answer):
-            yield self._chunks_of(answer)
-
-    def _chunks_of(self, answer: requests.Response) -> Iterator[bytes]:
-        # A connection that breaks between two chunks reaches the caller as the store's failure,
-        # as a refused request does.
-        try:
-            yield from answer.iter_content(_DOWNLOAD_CHUNK)
-        except requests.RequestException as error:
-            message = f"rclone's remote control stopped answering at {self._address}: {error}"
-            raise CloudStoreUnreachableError(message) from error
+            yield _chunks_of(answer)
 
     def _send(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One per HTTP request part.
         self,
@@ -369,7 +354,8 @@ class RcloneControl:
         files: dict[str, tuple[str, bytes]] | None = None,
         stream: bool = False,
     ) -> requests.Response:
-        url = self._address + resource
+        rclone = self._running()
+        url = rclone.url + resource
         try:
             answer = self._session.request(
                 method,
@@ -377,11 +363,14 @@ class RcloneControl:
                 json=json,
                 params=params,
                 files=files,
+                # Each start of rclone makes a password of its own, and several threads share
+                # this session, so each request carries the one of its rclone.
+                auth=(RCLONE_USER, rclone.password),
                 timeout=self._timeout,
                 stream=stream,
             )
         except requests.RequestException as error:
-            message = f"rclone's remote control did not answer at {self._address}: {error}"
+            message = f"rclone's remote control did not answer at {rclone.url}: {error}"
             raise CloudStoreUnreachableError(message) from error
         if answer.ok:
             return answer
@@ -393,12 +382,22 @@ class RcloneControl:
 
 
 class RcloneDaemon:
-    """Runs rclone's remote control as a child process for as long as a with block lasts.
+    """Keeps rclone's remote control running for as long as a with block lasts.
 
-    The daemon listens on the loopback address at a port that the system chooses, so two
-    starts never collide (D-1119). The daemon reads the remotes, with their sign-ins, from
-    PACHA's own rclone configuration file (D-772), and the folder of that file is rclone's home
-    folder (D-263).
+    rclone may end while PACHA stays open for days, and an antivirus may keep it from starting.
+    The next call of the store then starts it again, so the records that wait leave at the next
+    exchange and not at PACHA's next start (UC-10 E1, D-1060, D-1114). The daemon holds to the
+    following rules:
+
+    - At most one rclone runs. One thread starts it, and the others wait for that start.
+    - A call makes one try. When the start fails, the call raises CloudStoreUnreachableError, and
+      the next call tries again.
+    - Once PACHA quits, nothing starts rclone again, and no process stays behind. The daemon
+      therefore serves one with block only.
+
+    rclone listens on the loopback address at a port that the system chooses, so two starts never
+    collide (D-1119). It reads the remotes, with their sign-ins, from PACHA's own rclone
+    configuration file (D-772), and the folder of that file is rclone's home folder (D-263).
     """
 
     def __init__(
@@ -408,72 +407,38 @@ class RcloneDaemon:
         start_timeout: float = 30.0,
         stop_timeout: float = 10.0,
     ) -> None:
-        """Prepare a start of the daemon.
+        """Prepare the daemon, which starts rclone at its first use.
 
         Args:
             binary: The rclone program that PACHA bundles (D-263).
             config: rclone's configuration file in PACHA's data folder; it may not exist yet.
-            start_timeout: The seconds to wait for the daemon to listen.
-            stop_timeout: The seconds to wait for the daemon to quit before it is ended.
+            start_timeout: The seconds to wait for rclone to listen.
+            stop_timeout: The seconds to wait for rclone to quit before it is ended.
         """
-        self._binary = binary
-        self._config = config
-        self._start_timeout = start_timeout
+        self._start = functools.partial(RcloneProcess, binary, config, start_timeout)
         self._stop_timeout = stop_timeout
-        self._process: subprocess.Popen[str] | None = None
-        self._reader: threading.Thread | None = None
-        self._control: RcloneControl | None = None
+        # A thread holds the lock only while it looks for the process or creates one. It waits
+        # without the lock until rclone listens, so PACHA can quit during that wait.
+        self._lock = threading.Lock()
+        self._process: RcloneProcess | None = None
+        self._may_start = True
+        self._control = RcloneControl(self.ensure_running)
+
+    @property
+    def control(self) -> RcloneControl:
+        """The control of the daemon, whose every call starts rclone first when none runs."""
+        return self._control
 
     def __enter__(self) -> RcloneControl:
-        """Start the daemon and wait until its remote control listens.
+        """Start rclone and wait until its remote control listens.
 
         Returns:
-            The control of this start of the daemon.
+            The control of the daemon, which outlives each single rclone.
 
         Raises:
-            CloudStoreUnreachableError: When rclone ends or stays silent before it listens; the
-                message says which, and gives the code of an rclone that ended.
+            CloudStoreUnreachableError: When rclone does not start, as ``ensure_running`` says.
         """
-        password = secrets.token_urlsafe(32)
-        environment = _daemon_environment(os.environ, self._config.parent, password)
-        arguments = [
-            str(self._binary),
-            "rcd",
-            f"--rc-addr={_HOST}:0",
-            "--rc-serve",
-            f"--config={self._config}",
-            "--log-level=NOTICE",
-        ]
-        self._process = subprocess.Popen(  # noqa: S603  # nosec B603  # PACHA's own binary, no shell.
-            arguments,
-            env=environment,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-        lines: queue.Queue[str | None] = queue.Queue()
-        # A thread reads rclone's log for as long as rclone runs, so the pipe never fills and
-        # stops rclone; the queue lets the start wait for the listening line until a deadline.
-        self._reader = threading.Thread(
-            target=_read_lines, args=(self._process.stderr, lines), daemon=True
-        )
-        self._reader.start()
-        process = self._process
-        start = _wait_for_address(lines, self._start_timeout)
-        if start.address is None:
-            self._stop()
-            # The message leaves out rclone's own log lines, since an error in the file of
-            # sign-ins could repeat a token there, and no log may hold a key (QA-0).
-            if start.ended:
-                message = f"rclone ended with code {process.returncode} before it listened"
-            else:
-                message = (
-                    f"rclone did not start its remote control within {self._start_timeout} s, "
-                    "although it kept running"
-                )
-            raise CloudStoreUnreachableError(message)
-        self._control = RcloneControl(start.address, password)
+        self.ensure_running()
         return self._control
 
     def __exit__(
@@ -482,30 +447,53 @@ class RcloneDaemon:
         error: BaseException | None,
         trace: TracebackType | None,
     ) -> None:
-        """Ask the daemon to quit, and end it when it does not."""
-        self._stop()
+        """Ask rclone to quit, and end it when it does not."""
+        self.start_no_more()
+        # An rclone that has ended or cannot answer is waited for below all the same.
+        with contextlib.suppress(CloudStoreError):
+            self._control.call("core/quit", {})
+        if self._process is not None:
+            self._process.end(self._stop_timeout)
 
-    def _stop(self) -> None:
-        process = self._process
-        if process is None:
-            return
-        if self._control is not None:
-            # A daemon that cannot answer is ended below all the same.
-            with contextlib.suppress(CloudStoreError):
-                self._control.call("core/quit", {})
+    def ensure_running(self) -> RcloneAddress:
+        """Give where rclone listens, after starting it when it has ended or never started.
+
+        Returns:
+            The address and the password of the rclone that runs now.
+
+        Raises:
+            CloudStoreUnreachableError: When the system does not run the program, when rclone ends
+                or stays silent before it listens, or when PACHA quits and no rclone runs.
+        """
+        with self._lock:
+            if self._process is None or self._process.ended:
+                self._process = self._new_process()
+            process = self._process
+        return process.address()
+
+    def start_no_more(self) -> None:
+        """Keep rclone from starting again, since PACHA quits.
+
+        An rclone that listens keeps running until the with block ends, for the last exchange. One
+        that still starts ends at once: the window ends the core after ten seconds, and a start
+        may take longer, so its process could outlive PACHA.
+        """
+        with self._lock:
+            self._may_start = False
+            process = self._process
+        if process is not None and not process.listens:
+            process.end()
+
+    def _new_process(self) -> RcloneProcess:
+        if not self._may_start:
+            message = "PACHA quits, so it starts rclone no more"
+            raise CloudStoreUnreachableError(message)
         try:
-            process.wait(timeout=self._stop_timeout)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
-        # The reader ends at the end of rclone's log, and only then may the pipe close.
-        if self._reader is not None:
-            self._reader.join()
-        if process.stderr is not None:
-            process.stderr.close()
-        self._process = None
-        self._reader = None
-        self._control = None
+            return self._start()
+        except OSError as error:
+            # An antivirus may remove or block the bundled program.
+            message = f"the system did not run rclone: {error}"
+            raise CloudStoreUnreachableError(message) from error
 
 
 class RcloneStore(CloudStore):
@@ -1309,55 +1297,13 @@ class RcloneStorageProvider(StorageProviderPort):
         return self._first_download.time(self._paths())
 
 
-def _daemon_environment(parent: Mapping[str, str], home: Path, password: str) -> dict[str, str]:
-    """Give rclone the computer's variables, with a home folder of its own and its sign-in.
-
-    At every start, rclone looks in the person's home folder for a configuration file of its
-    own, even when it receives PACHA's file. A home folder on a network server that stops
-    answering then holds rclone back before it listens, so the folder of PACHA's file becomes
-    rclone's home. On Linux and macOS, rclone's cache follows that home. The user and the
-    password travel in rclone's own variables, so no other program of the computer reads them
-    from the list of running processes.
-
-    Args:
-        parent: The variables of PACHA's own process.
-        home: The folder of PACHA's rclone configuration file.
-        password: The password of this start of the daemon.
-
-    Returns:
-        The variables of rclone's process.
-    """
-    environment = {name: value for name, value in parent.items() if name not in _HOME_VARIABLES}
-    environment.update(HOME=str(home), RCLONE_RC_USER=_USER, RCLONE_RC_PASS=password)
-    return environment
-
-
-@dataclass(frozen=True)
-class _Start:
-    """How the wait for rclone's remote control ended: its address, or whether rclone ended."""
-
-    address: str | None
-    ended: bool
-
-
-def _wait_for_address(lines: "queue.Queue[str | None]", timeout: float) -> _Start:
-    deadline = time.monotonic() + timeout
-    while True:
-        try:
-            line = lines.get(timeout=max(deadline - time.monotonic(), 0.0))
-        except queue.Empty:
-            return _Start(address=None, ended=False)
-        if line is None:
-            return _Start(address=None, ended=True)
-        match = _LISTENING.search(line)
-        if match is not None:
-            return _Start(address=match.group(1), ended=False)
-
-
-def _read_lines(stream: IO[str] | None, lines: "queue.Queue[str | None]") -> None:
-    for line in stream or ():
-        lines.put(line)
-    lines.put(None)
+def _chunks_of(answer: requests.Response) -> Iterator[bytes]:
+    """Give the chunks of an answer, and the store's failure when the connection breaks."""
+    try:
+        yield from answer.iter_content(_DOWNLOAD_CHUNK)
+    except requests.RequestException as error:
+        message = f"rclone's remote control stopped answering a download: {error}"
+        raise CloudStoreUnreachableError(message) from error
 
 
 def _served(fs: str, path: str) -> str:

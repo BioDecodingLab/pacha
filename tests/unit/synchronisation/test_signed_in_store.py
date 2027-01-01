@@ -27,11 +27,12 @@ from pacha.synchronisation.ports import (
     StoredFileMissingError,
 )
 from tests.support.network_drive import FakeNetworkDrives
+from tests.support.rclones import listening_at
 from tests.support.shared_folder_replies import ScriptedApi
 
 _DRIVE: Final = PurePosixPath("/mnt/office")
 # Port 9 is the discard port, which nothing on the node serves, so a call there would fail.
-_NOWHERE: Final = RcloneControl("http://127.0.0.1:9/", "an-invented-password")
+_NOWHERE: Final = RcloneControl(listening_at("http://127.0.0.1:9/"))
 _ACTS: Final[dict[str, Callable[[CloudStore, str], object]]] = {
     "write_file": lambda store, path: store.write_file(path, b"{}"),
     "read_file": lambda store, path: store.read_file(path),
@@ -174,7 +175,7 @@ class _Rclone(RcloneControl):
     """rclone with one folder at the root of each remote, which notes each remote it is asked."""
 
     def __init__(self) -> None:
-        super().__init__("http://127.0.0.1:9/", "an-invented-password")
+        super().__init__(listening_at("http://127.0.0.1:9/"))
         self.asked: list[tuple[str, str, object]] = []
 
     def call(self, command: str, params: Mapping[str, object]) -> dict[str, object]:

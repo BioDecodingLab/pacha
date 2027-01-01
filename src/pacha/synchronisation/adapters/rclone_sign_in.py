@@ -10,6 +10,10 @@ asking it in a terminal when «nonInteractive» is set. The following steps make
 3. PACHA opens the page in the person's browser and looks at the job until it ends.
 4. rclone writes the token into the trial remote, or the job ends with the storage's refusal.
 
+The page and the job end with the rclone that runs them. When that rclone ends, the daemon starts
+another one for the next question, and the sign-in fails as it does when rclone does not answer:
+the person starts it again (D-1114).
+
 The trial remote goes at the end, whatever happened, so a refused sign-in never replaces a remote
 that works (UC-46 E9). rclone's questions after the token, such as the kind of OneDrive, stay
 unanswered: ``WebAccounts`` gives those settings itself.
@@ -35,7 +39,12 @@ from pacha.synchronisation.adapters.rclone_replies import (
     StartedJob,
 )
 from pacha.synchronisation.adapters.store_changes import RcloneCalls
-from pacha.synchronisation.ports import CloudStoreError, SignInRefusedError, Stopwatch
+from pacha.synchronisation.ports import (
+    CloudStoreError,
+    CloudStoreUnreachableError,
+    SignInRefusedError,
+    Stopwatch,
+)
 
 TRIAL_REMOTE: Final = "pacha-sign-in"
 """The remote that lasts as long as one sign-in; the core signs in one person at a time."""
@@ -125,8 +134,8 @@ class RcloneSignIn:
                 accept.
             SignInUnansweredError: When the person leaves the page open for ``SIGN_IN_SECONDS``, or
                 the sign-in is stopped.
-            CloudStoreError: When rclone or the storage did not answer, the storage names no code,
-                or this computer has no browser.
+            CloudStoreError: When rclone or the storage did not answer, rclone ended before the
+                person finished, the storage names no code, or this computer has no browser.
         """
         try:
             self._sign_in(remote_type, settings, blocks)
@@ -150,7 +159,7 @@ class RcloneSignIn:
         if not ended.success:
             raise _refusal_of(ended.error, blocks)
 
-    def _start(self, remote_type: str, settings: Mapping[str, str]) -> int:
+    def _start(self, remote_type: str, settings: Mapping[str, str]) -> StartedJob:
         """Create the trial remote and answer that this computer has a browser."""
         remote = {"name": TRIAL_REMOTE, "type": remote_type}
         question = self._ask(
@@ -169,18 +178,28 @@ class RcloneSignIn:
             "opt": {**_NO_TERMINAL, "continue": True, "state": question.state, "result": "true"},
             "_async": True,
         }
-        return self._ask(StartedJob, "config/create", answer).job
+        return self._ask(StartedJob, "config/create", answer)
 
-    def _wait_for_person(self, job: int) -> JobStatus:
+    def _wait_for_person(self, job: StartedJob) -> JobStatus:
         """Open the page once rclone has it, then look at the job until it ends."""
         deadline = self._stopwatch.seconds() + SIGN_IN_SECONDS
         opened = False
-        while not (status := self._ask(JobStatus, "job/status", {"jobid": job})).finished:
+        while not (status := self._status_of(job)).finished:
             if self._stopwatch.seconds() >= deadline:
                 message = "the person left the storage's sign-in page open"
                 raise SignInUnansweredError(message)
             opened = opened or self._open_page()
             self._pause(_LOOK_SECONDS)
+        return status
+
+    def _status_of(self, job: StartedJob) -> JobStatus:
+        """Look at the job, and fail when the rclone that ran it has ended."""
+        status = self._ask(JobStatus, "job/status", {"jobid": job.job})
+        if status.rclone_run != job.rclone_run:
+            # Another command of the new rclone may carry the number of the sign-in, and its end
+            # would count as the person's answer.
+            message = "rclone ended while the person signed in, and its page ended with it"
+            raise CloudStoreUnreachableError(message)
         return status
 
     def _open_page(self) -> bool:

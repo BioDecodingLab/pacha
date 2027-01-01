@@ -453,6 +453,20 @@ def test_a_sign_in_that_loses_rclone_midway_still_closes_the_page(silent: str) -
     assert world.rclone.calls[-2:] == ["config/oauthstop", "config/delete"]
 
 
+@pytest.mark.parametrize("finished", [True, False], ids=["a command that ended", "one that runs"])
+def test_a_sign_in_fails_once_a_later_run_of_rclone_answers_for_its_job(*, finished: bool) -> None:
+    # rclone ended while the person read the page. The run that follows counts its commands from 1
+    # again, so one of them carries the number of the sign-in (D-1114).
+    other = {"executeId": "a later run", "finished": finished, "success": finished, "error": ""}
+    world = SignInWorld(SignInRclone(odd={"job/status": other}))
+
+    error = _failure_of(lambda: _accounts(world).signed_in_account(_GOOGLE, WEB_CLIENT))
+
+    assert isinstance(error, CloudStoreUnreachableError)
+    assert world.stopwatch.seconds() == 0
+    assert not world.rclone.remotes
+
+
 @pytest.mark.parametrize("asks", ["config_type", None], ids=["another question", "no question"])
 def test_an_unexpected_reply_of_rclone_gets_no_answer(asks: str | None) -> None:
     world = SignInWorld(SignInRclone(asks=asks))
@@ -467,7 +481,10 @@ def test_an_unexpected_reply_of_rclone_gets_no_answer(asks: str | None) -> None:
     [
         ("config/create", {"State": TOKEN}),
         ("config/oauthstatus", {"authUrl": [TOKEN]}),
-        ("job/status", {"finished": True, "success": True, "error": {"token": TOKEN}}),
+        (
+            "job/status",
+            {"executeId": "r", "finished": True, "success": True, "error": {"token": TOKEN}},
+        ),
     ],
 )
 def test_an_answer_of_rclone_in_another_form_is_the_storage_s_failure(

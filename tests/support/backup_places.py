@@ -26,6 +26,7 @@ from pacha.shared_kernel.enumerations import BackupPlaceProblemReason, FolderKin
 from pacha.shared_kernel.identifiers import BackupPlaceId, MediaId
 from pacha.shared_kernel.values import Fingerprint
 from pacha.synchronisation.adapters.rclone import RcloneControl
+from tests.support.rclones import listening_at
 
 PLENTY: Final = 10**12
 """The room free on a fake place unless a test sets less."""
@@ -408,4 +409,4 @@ def silent_rclone_control() -> RcloneControl:
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
-    return RcloneControl(f"http://127.0.0.1:{port}/", "no password", timeout=5.0)
+    return RcloneControl(listening_at(f"http://127.0.0.1:{port}/"), timeout=5.0)

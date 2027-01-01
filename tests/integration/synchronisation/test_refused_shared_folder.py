@@ -60,6 +60,7 @@ from tests.support.exchange_world import SHARED
 from tests.support.founded_upload import FoundedUploader, founded_uploader
 from tests.support.media_upload import FakeMediaFiles, InlineApart
 from tests.support.network_drive import FakeNetworkDrives
+from tests.support.rclones import listening_at
 from tests.support.records import sample_record
 from tests.support.store_acts import send_held
 from tests.support.store_room import ROOMY, FakeRoom, answers_of, keep_silence, writes_of
@@ -457,7 +458,7 @@ def test_an_rclone_that_cannot_reach_google_drive_gives_no_answer() -> None:
     )
     failure = json.dumps({"error": error, "status": 500, "path": "operations/list"}).encode()
     with serve_http("POST", lambda _: (500, failure)) as address:
-        control = RcloneControl(address, "an-invented-password")
+        control = RcloneControl(listening_at(address))
         store = SignedInStore(control, FakeNetworkDrives())
 
         answer = ask_for_folder(store, WatchedFolder("pacha-drive-0123456789abcdef/1AbC", None))

@@ -34,6 +34,7 @@ from pacha.synchronisation.ports import (
 from pacha.synchronisation.records import Audience
 from pacha.synchronisation.room_ports import Room
 from tests.support.media_upload import StoreHashes
+from tests.support.rclones import listening_at
 from tests.support.store_changes import NetworkListing
 from tests.support.synchronisation import FakeCloudStore
 
@@ -61,7 +62,7 @@ class MountedStore(StoreByPath, FolderSharing):
     accesses: dict[str, list[FolderAccess]] = field(default_factory=dict)
     drive_members: list[StorageAccountId] = field(default_factory=list)
     control: RcloneControl = field(
-        default_factory=lambda: RcloneControl("http://127.0.0.1:9/", "an-invented-password")
+        default_factory=lambda: RcloneControl(listening_at("http://127.0.0.1:9/"))
     )
     listing_of: Callable[[FakeCloudStore], StoreChanges] = NetworkListing
 

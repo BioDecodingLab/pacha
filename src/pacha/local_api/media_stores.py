@@ -60,7 +60,7 @@ class RcloneNames(Protocol):
             The control of the rclone that runs with the core, and rclone's name of the path.
 
         Raises:
-            CloudStoreError: When no rclone runs, this computer has founded or joined no
+            CloudStoreError: When PACHA has no rclone, this computer has founded or joined no
                 organisation, or no signed-in storage holds the path.
         """
 
@@ -95,7 +95,7 @@ def _reached(names: RcloneNames | None, folders: FolderPlan) -> _Reached:
     """Ask the store of the sign-in for rclone's names of the organisation's folders.
 
     Raises:
-        StoreOutOfReachError: When no rclone runs, this computer has founded or joined no
+        StoreOutOfReachError: When PACHA has no rclone, this computer has founded or joined no
             organisation, or no signed-in storage holds the organisation's folder.
     """
     if names is None:
@@ -140,8 +140,8 @@ class SignedInMediaCloud:
         """Keep where each call reads the sign-in, and the path of each card's file.
 
         Args:
-            names: rclone's name of each path of the store of the sign-in, or None when the core
-                runs no rclone.
+            names: rclone's name of each path of the store of the sign-in, or None when PACHA has
+                no rclone.
             folders: The folders that this computer exchanges, which follow its founding.
             paths: Gives the path that the import of each card's medium recorded, where the
                 upload put the file (D-227).
@@ -322,8 +322,8 @@ class SignedInBackupPlaces:
         """Keep where each call reads the sign-in, and the data folder.
 
         Args:
-            names: rclone's name of each path of the store of the sign-in, or None when the core
-                runs no rclone.
+            names: rclone's name of each path of the store of the sign-in, or None when PACHA has
+                no rclone.
             folders: The folders that this computer exchanges, which follow its founding.
             data: PACHA's data folder, which holds the local store and the file of locations.
         """

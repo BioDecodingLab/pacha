@@ -11,6 +11,7 @@ import datetime as dt
 import shutil
 import uuid
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -34,8 +35,10 @@ from pacha.shared_kernel.enumerations import (
 )
 from pacha.shared_kernel.identifiers import BackupPlaceId, MediaId
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneDaemon
+from pacha.synchronisation.ports import CloudStoreUnreachableError
 from tests.contract_bindings.media.backups import PASSWORD, BackupScene
 from tests.support.media_world import MediaWorld
+from tests.support.rclones import rclone_that_ends
 from tests.support.restores import GPS_PHOTO, RestoreScene
 
 
@@ -50,6 +53,13 @@ def control(tmp_path_factory: pytest.TempPathFactory) -> Iterator[RcloneControl]
 
 @pytest.fixture
 def scene(tmp_path: Path, control: RcloneControl) -> Iterator[BackupScene]:
+    with _scene_over(tmp_path, control) as made:
+        yield made
+
+
+@contextmanager
+def _scene_over(tmp_path: Path, control: RcloneControl) -> Iterator[BackupScene]:
+    """Open Media with a card and the backup password, over the rclone of a control."""
     with MediaWorld.open(tmp_path / "pacha", real_outbox=True) as world:
         destination = RcloneBackupDestination(
             control,
@@ -157,6 +167,27 @@ def test_checking_again_fails_a_locked_original_that_rclone_cannot_read(
     assert "IMG_0003.JPG" in scene.world.failure_of(failed)
     assert counting == set(_ids(scene).values()) - {_ids(scene)["IMG_0003.JPG"]}
     assert not scene.world.cards()[0].backed_up
+
+
+def test_every_copy_keeps_counting_when_rclone_ends_while_one_is_read_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with (
+        rclone_that_ends(tmp_path, monkeypatch) as (control, session),
+        _scene_over(tmp_path, control) as scene,
+    ):
+        place = _place(scene, tmp_path / "place", BackupPlaceKind.DISK)
+        scene.world.service.back_up_media(scene.world.coordinator, scene.request(place))
+        session.end_at(f"/{MEDIA_FOLDER}/{_ids(scene)['IMG_0001.JPG']}")
+
+        # Each copy is whole, so the run fails and no copy is judged (UC-15 V1; D-863).
+        with pytest.raises(CloudStoreUnreachableError):
+            scene.world.service.back_up_media(
+                scene.world.coordinator, scene.request(place, verify_again=True)
+            )
+
+        assert [row.counts_as_verified for row in scene.copies()] == [True, True, True]
+        assert scene.world.cards()[0].backed_up
 
 
 @pytest.mark.parametrize("kind", list(BackupPlaceKind))
@@ -327,6 +358,30 @@ def test_only_the_password_that_locked_the_originals_opens_the_coordinators_part
 
     assert destination.opens_coordinators_part(place, PASSWORD)
     assert not destination.opens_coordinators_part(place, "another invented phrase")
+
+
+@pytest.mark.parametrize(
+    "listing",
+    ["place'", "coordinators'", ":crypt,"],
+    ids=["the place", "the locked names", "the names that the password opens"],
+)
+def test_a_password_stays_unjudged_when_rclone_ends_during_one_of_the_three_listings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, listing: str
+) -> None:
+    with (
+        rclone_that_ends(tmp_path, monkeypatch) as (control, session),
+        _scene_over(tmp_path, control) as scene,
+    ):
+        place = _place(scene, tmp_path / "place", BackupPlaceKind.DISK)
+        scene.world.service.back_up_media(scene.world.coordinator, scene.request(place))
+        destination = scene.world.ports.destination
+        session.end_at(listing)
+
+        with pytest.raises(CloudStoreUnreachableError):
+            destination.opens_coordinators_part(place, "another invented phrase")
+
+        # The next rclone lists the part, which the wrong password does not open.
+        assert not destination.opens_coordinators_part(place, "another invented phrase")
 
 
 def test_a_place_that_holds_no_locked_original_is_opened_by_any_password(

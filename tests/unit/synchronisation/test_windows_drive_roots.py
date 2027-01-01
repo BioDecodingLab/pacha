@@ -52,6 +52,7 @@ from tests.support.network_drive import (
     founding_file,
     record_path,
 )
+from tests.support.rclones import listening_at
 from tests.support.synchronisation import FakeCloudStore
 
 _Y: Final = PureWindowsPath("Y:\\")
@@ -73,7 +74,7 @@ class _RootsControl(RcloneControl):
     """
 
     def __init__(self, *roots: str) -> None:
-        super().__init__("http://127.0.0.1:9/", "an-invented-password")
+        super().__init__(listening_at("http://127.0.0.1:9/"))
         self.roots = {root: FakeCloudStore() for root in roots}
         self.reached: list[tuple[str, str]] = []
 

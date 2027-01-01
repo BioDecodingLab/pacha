@@ -33,6 +33,7 @@ from pacha.synchronisation.ports import CloudStoreError
 from tests.support.backup_places import no_recorded_path
 from tests.support.mounted_store import over_drives
 from tests.support.network_drive import FakeNetworkDrives
+from tests.support.rclones import listening_at
 
 if TYPE_CHECKING:
     from pacha.media.card_files import CardFile
@@ -56,10 +57,12 @@ class FakeControl:
     Attributes:
         calls: Each command with its parameters, in order.
         free: The free bytes that operations/about reports.
+        address: Where the invented rclone listens.
     """
 
     calls: list[tuple[str, dict[str, object]]] = field(default_factory=list)
     free: int = 5_000_000
+    address: str = "http://127.0.0.1:9/"
 
     def call(self, command: str, params: Mapping[str, object]) -> dict[str, object]:
         """Keep the command, then answer it as rclone would for an empty folder."""
@@ -216,7 +219,7 @@ def test_a_drive_that_is_not_mounted_refuses_through_the_running_core_s_store(
 ) -> None:
     # The store of the running core holds a path only inside a drive (D-812); the control's
     # address answers nothing, so a call that reached rclone would fail otherwise.
-    control = RcloneControl("http://127.0.0.1:9/", "invented")
+    control = RcloneControl(listening_at("http://127.0.0.1:9/"))
     store = over_drives(control, ROOT, FakeNetworkDrives())
     places = SignedInBackupPlaces(store, FakeFolders([SHARED]), tmp_path)
 

@@ -108,7 +108,18 @@ def found_organisation(computers: Computers) -> Member:
     Returns:
         The founder, a coordinator, at ``office``.
     """
-    office = computers.start("office")
+    return found_at(computers.start("office"))
+
+
+def found_at(office: Computer) -> Member:
+    """Found the organisation at a core that runs already, and send its founding record.
+
+    Args:
+        office: The founder's computer, which belongs to no organisation yet.
+
+    Returns:
+        The founder, a coordinator, at that computer.
+    """
     access = dtos.StorageAccess(
         storage=enumerations.StorageKind.NETWORK_DRIVE,
         client=None,

@@ -10,7 +10,7 @@ from pathlib import Path
 from hypothesis import given
 from hypothesis import strategies as st
 
-from pacha.synchronisation.adapters.rclone import _daemon_environment
+from pacha.synchronisation.adapters.rclone_process import RcloneAddress, _daemon_environment
 
 _HOME = Path("/data/pacha")
 _NAMES = st.one_of(
@@ -47,3 +47,10 @@ def test_the_computers_variables_stay_as_they_were() -> None:
         "XDG_CACHE_HOME": "/home/iris/.cache",
         "PATH": "/usr/bin",
     }
+
+
+def test_the_text_of_an_address_leaves_out_the_password() -> None:
+    address = RcloneAddress("http://127.0.0.1:5572/", "an-invented-password")
+
+    # An error that quotes the address may reach PACHA's log, where no password belongs (QA-0).
+    assert "an-invented-password" not in f"{address} {address!r}"

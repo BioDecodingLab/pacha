@@ -21,6 +21,7 @@ from pacha.synchronisation.ports import (
     StoredFile,
     StoredFileMissingError,
 )
+from tests.support.rclones import listening_at
 from tests.support.synchronisation import FakeCloudStore
 
 type StoreMaker = Callable[[Path], CloudStore]
@@ -182,7 +183,7 @@ def _silent_fake() -> CloudStore:
 
 def _silent_rclone() -> CloudStore:
     # A port that nobody listens on: rclone has stopped, as after a crash.
-    stopped = RcloneControl("http://127.0.0.1:9/", "any-password", timeout=5.0)
+    stopped = RcloneControl(listening_at("http://127.0.0.1:9/"), timeout=5.0)
     return RcloneStore(stopped, "/nowhere")
 
 
@@ -201,7 +202,7 @@ def test_a_store_that_does_not_answer_raises_unreachable(silent: Callable[[], Cl
 
 
 def test_the_daemon_refuses_a_caller_without_its_password(rclone_control: RcloneControl) -> None:
-    impostor = RcloneControl(rclone_control.address, "a-guessed-password", timeout=5.0)
+    impostor = RcloneControl(listening_at(rclone_control.address), timeout=5.0)
 
     with pytest.raises(CloudStoreError, match="401"):
         impostor.call("core/version", {})

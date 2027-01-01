@@ -40,6 +40,7 @@ from tests.support.founding import (
     founding_world,
     waiting_records,
 )
+from tests.support.rclones import listening_at
 from tests.support.record_check import FileVerdict, check_file
 
 
@@ -163,7 +164,7 @@ class _ClaimsEditorSharing(RcloneControl):
     """
 
     def __init__(self, daemon: RcloneControl) -> None:
-        super().__init__(daemon.address, "unused")
+        super().__init__(listening_at(daemon.address))
         self._daemon = daemon
         self.commands: list[str] = []
 
