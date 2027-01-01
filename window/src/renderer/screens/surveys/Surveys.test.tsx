@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -6,6 +6,9 @@ import { CurrentPersonProvider } from '../../api/current-person.tsx';
 import type { FakeLocalApi } from '../../api/fake-local-api.ts';
 import { LocalApiProvider } from '../../api/LocalApiContext.tsx';
 import type { OperationInput, OperationPath, OperationResult } from '../../api/local-api.ts';
+import { SignInProvider } from '../../api/sign-in.tsx';
+import type { components } from '../../../shared/api/schema.ts';
+import { CampaignsScreen } from '../deployments/CampaignsScreen.tsx';
 import {
   ADDITION_CHANGE,
   conflict,
@@ -21,9 +24,11 @@ import {
   TO_ADD,
   TODAY,
 } from './fixtures.ts';
-import { Surveys, SurveysScreen, type SurveysProps } from './Surveys.tsx';
+import { Surveys, type SurveysProps } from './Surveys.tsx';
 import { SurveyAccess } from './survey-view.ts';
 import { FAILURE_TEXTS } from './texts.ts';
+
+type Schemas = components['schemas'];
 
 // Radix's select asks the browser for pointer capture and scrolls its options into view, and its
 // radio group measures itself with ResizeObserver; jsdom lacks all four, so the stand-ins exist
@@ -174,30 +179,62 @@ describe('the list of surveys', () => {
 
   it('asks the person to enter before it reads anything', () => {
     const api = surveysApi();
-    render(
-      <LocalApiProvider api={api}>
-        <CurrentPersonProvider person={undefined}>
-          <SurveysScreen />
-        </CurrentPersonProvider>
-      </LocalApiProvider>,
-    );
+    show(api, { member: undefined });
 
     expect(screen.getByText('Entra con tu cuenta para ver las campañas.')).toBeInTheDocument();
     expect(api.calls).toHaveLength(0);
   });
+});
 
-  it('reads the surveys for the person who entered', async () => {
-    const api = surveysApi();
+// The route draws the surveys inside «Campañas y despliegues», which reads the person's roles.
+describe('the surveys of «Campañas y despliegues»', () => {
+  // The core gives the survey's members to a coordinator alone.
+  function enter(roles: Schemas['Role'][]): FakeLocalApi {
+    const api = surveysApi(roles.includes('coordinator') ? SURVEY : EXPERT_SURVEY).answer(
+      '/synchronisation/get_signed_in_person',
+      done({
+        person: MEMBER,
+        organisation: '7d2e41c8-5b3a-4f19-a6c0-91e8d4b25f37',
+        organisation_name: 'Grupo Bosque Nublado',
+        display_name: 'Nora Salcedo',
+        roles,
+        this_computer: 'b3c1f0a7d94e2685',
+      }),
+    );
     render(
       <LocalApiProvider api={api}>
-        <CurrentPersonProvider person={MEMBER}>
-          <SurveysScreen />
-        </CurrentPersonProvider>
+        <SignInProvider api={api}>
+          <CurrentPersonProvider person={MEMBER}>
+            <CampaignsScreen />
+          </CurrentPersonProvider>
+        </SignInProvider>
       </LocalApiProvider>,
     );
+    return api;
+  }
 
-    await screen.findByRole('button', { name: 'Monitoreo 2026' });
-    expect(calls(api, '/field_register/list_surveys')).toEqual([{ member: MEMBER }]);
+  it.each([
+    ['a coordinator', ['expert', 'coordinator'], ['Nueva campaña'], ['Editar', 'Añadir']],
+    ['an expert', ['expert', 'annotator'], [], ['Editar el diseño']],
+    ['a specialist', ['specialist'], [], []],
+  ] as const)('offers %s the acts of her role (D-606)', async (_who, roles, onList, onSurvey) => {
+    const api = enter([...roles]);
+    const user = userEvent.setup({ delay: null });
+    const opener = await screen.findByRole('button', { name: 'Monitoreo 2025' });
+    const acts = (names: readonly string[]) =>
+      names.filter((name) => screen.queryByRole('button', { name }) !== null);
+
+    // The read of the roles may end after the read of the list.
+    await waitFor(() => {
+      expect(acts(['Nueva campaña'])).toEqual(onList);
+    });
+    expect(calls(api, '/field_register/list_surveys')[0]).toEqual({ member: MEMBER });
+    await user.click(opener);
+    await screen.findByRole('heading', { name: 'Monitoreo 2025' });
+
+    await waitFor(() => {
+      expect(acts(['Editar', 'Editar el diseño', 'Añadir'])).toEqual(onSurvey);
+    });
   });
 });
 
@@ -508,6 +545,32 @@ describe('creating a survey', { timeout: 20_000 }, () => {
     expect(within(dialog).queryByRole('listitem')).toBeNull();
     await user.keyboard('{ArrowDown}');
     expect(offered()).toEqual(['Nora Salcedo', 'Norberto Quiroga']);
+  });
+
+  it('lets her leave the contributors out, which the name field says', async () => {
+    const { user } = show(surveysApi());
+    await user.click(await screen.findByRole('button', { name: 'Nueva campaña' }));
+
+    const group = await screen.findByRole('group', { name: 'Colaboradores' });
+
+    expect(within(group).getByText('opcional')).toBeInTheDocument();
+  });
+
+  it('keeps two chips apart when she adds the same contributor twice', async () => {
+    const errors = vi.spyOn(console, 'error');
+    const { user } = show(surveysApi());
+    await user.click(await screen.findByRole('button', { name: 'Nueva campaña' }));
+    const group = await screen.findByRole('group', { name: 'Colaboradores' });
+
+    for (const role of ['Socio', 'Socio']) {
+      await user.type(within(group).getByRole('combobox'), 'Reserva Alisos');
+      await user.type(within(group).getByLabelText('Rol'), `${role}{Enter}`);
+    }
+
+    expect(within(group).getAllByRole('listitem')).toHaveLength(2);
+    // React reports two children of a list that share a key.
+    expect(errors).not.toHaveBeenCalled();
+    errors.mockRestore();
   });
 
   it('takes off the contributor that she presses, and keeps the others', async () => {
@@ -1530,5 +1593,455 @@ describe('deleting and restoring a survey', { timeout: 20_000 }, () => {
     expect(calls(api, '/field_register/get_survey_restore_undo_preview')).toHaveLength(2);
     expect(calls(api, '/field_register/undo_survey_restore')).toHaveLength(1);
     expect(within(dialog).getByRole('button', { name: 'Confirmar' })).toBeDisabled();
+  });
+});
+
+describe('the card «Colaboradores» of a survey', { timeout: 20_000 }, () => {
+  // The three contributors of MON25 as a change must send them back: the account by its member,
+  // and each typed name with its mark.
+  const KEPT = [
+    {
+      member: null,
+      typed_name: 'Fermín Olaizola',
+      typed_kind: 'person',
+      role: 'Técnico de campo',
+    },
+    {
+      member: null,
+      typed_name: 'Instituto Andino de Fauna',
+      typed_kind: 'institution',
+      role: 'Socio',
+    },
+    { member: MEMBER, typed_name: null, typed_kind: null, role: 'Investigadora principal' },
+  ] as const;
+  const BY_NAME = [...SURVEY.contributors].sort((left, right) =>
+    left.name.localeCompare(right.name, 'es'),
+  );
+  const ORDERED: typeof SURVEY = { ...SURVEY, contributors: BY_NAME };
+  const NORBERTO = PEOPLE[1]?.person ?? '';
+
+  async function openCard(api = surveysApi(ORDERED)) {
+    const { user } = show(api, { openSurvey: SURVEY.survey });
+    const card = await screen.findByRole('group', { name: 'Colaboradores' });
+    return { api, user, card };
+  }
+
+  function name(card: HTMLElement): HTMLElement {
+    return within(card).getByRole('combobox', { name: 'Persona o institución' });
+  }
+
+  function chips(card: HTMLElement): readonly string[] {
+    return within(card)
+      .queryAllByRole('listitem')
+      .map((chip) => chip.textContent);
+  }
+
+  async function addTyped(user: User, card: HTMLElement, typed: string): Promise<void> {
+    await user.type(name(card), typed);
+    await user.type(within(card).getByLabelText('Rol'), 'Socio');
+    await user.click(within(card).getByRole('button', { name: 'Añadir' }));
+  }
+
+  // Keeps every call to an operation open until the test lets them end, all or the nth alone.
+  function hold(api: FakeLocalApi, path: OperationPath): (nth?: number) => void {
+    const call = api.call.bind(api);
+    const opened: (() => void)[] = [];
+    api.call = <Q extends OperationPath>(
+      target: Q,
+      input: OperationInput<Q>,
+    ): Promise<OperationResult<Q>> => {
+      const result = call(target, input);
+      return target === path
+        ? new Promise((resolve) => {
+            opened.push(() => {
+              resolve(result);
+            });
+          })
+        : result;
+    };
+    return (nth) => {
+      act(() => {
+        const ended = nth === undefined ? opened.splice(0) : opened.splice(nth, 1);
+        ended.forEach((open) => {
+          open();
+        });
+      });
+    };
+  }
+
+  it('saves the kept list and the member she picks at once, then reads the survey again', async () => {
+    const { api, user, card } = await openCard();
+    const reads = calls(api, '/field_register/get_survey').length;
+
+    await user.type(name(card), 'norb');
+    await user.keyboard('{ArrowDown}{Enter}');
+    await user.type(within(card).getByLabelText('Rol'), ' Fotógrafo ');
+    await user.click(within(card).getByRole('button', { name: 'Añadir' }));
+
+    await notice('Norberto Quiroga quedó entre los colaboradores de Monitoreo 2025.');
+    expect(updates(api)).toEqual([
+      {
+        member: MEMBER,
+        survey: SURVEY.survey,
+        warning_confirmed: false,
+        changes: {
+          name: null,
+          period: null,
+          design: null,
+          contributors: [
+            ...KEPT,
+            { member: NORBERTO, typed_name: null, typed_kind: null, role: 'Fotógrafo' },
+          ],
+          deployments_to_add: [],
+          deployments_to_remove: [],
+        },
+      },
+    ]);
+    expect(calls(api, '/field_register/get_survey')).toHaveLength(reads + 1);
+    expect(name(card)).toHaveValue('');
+    expect(name(card)).toHaveFocus();
+  });
+
+  it('sends a typed name with its mark and role after the kept ones', async () => {
+    const { api, user, card } = await openCard();
+
+    await user.type(name(card), ' Reserva Alisos ');
+    await user.click(within(card).getByRole('radio', { name: 'Institución' }));
+    await user.type(within(card).getByLabelText('Rol'), 'Anfitriona');
+    await user.click(within(card).getByRole('button', { name: 'Añadir' }));
+
+    await waitFor(() => {
+      expect(updates(api)).toHaveLength(1);
+    });
+    expect(updates(api)[0]?.changes.contributors).toEqual([
+      ...KEPT,
+      {
+        member: null,
+        typed_name: 'Reserva Alisos',
+        typed_kind: 'institution',
+        role: 'Anfitriona',
+      },
+    ]);
+  });
+
+  it('saves the list without the contributor whose «Quitar» she presses', async () => {
+    const { api, user, card } = await openCard();
+
+    await user.click(
+      within(card).getByRole('button', { name: 'Quitar a Instituto Andino de Fauna' }),
+    );
+
+    await notice('Instituto Andino de Fauna ya no está entre los colaboradores de Monitoreo 2025.');
+    expect(updates(api)[0]?.changes.contributors).toEqual([KEPT[0], KEPT[2]]);
+    expect(name(card)).toHaveFocus();
+  });
+
+  it('keeps what she typed and says why when the save fails', async () => {
+    const api = surveysApi(ORDERED).answer('/field_register/update_survey', {
+      outcome: 'core-unavailable',
+    });
+    const { user, card } = await openCard(api);
+
+    await addTyped(user, card, 'Reserva Alisos');
+
+    expect(await screen.findByText(FAILURE_TEXTS.noCore)).toBeInTheDocument();
+    expect(name(card)).toHaveValue('Reserva Alisos');
+    expect(within(card).getByLabelText('Rol')).toHaveValue('Socio');
+    api.answer('/field_register/update_survey', done(undefined));
+    await user.click(within(card).getByRole('button', { name: 'Añadir' }));
+    await notice(/Reserva Alisos quedó entre los colaboradores/);
+    expect(screen.queryByText(FAILURE_TEXTS.noCore)).toBeNull();
+  });
+
+  it('says that a survey credits nobody, and still offers the field', async () => {
+    const { card } = await openCard(surveysApi({ ...SURVEY, contributors: [] }));
+
+    expect(within(card).getByText('Sin colaboradores.')).toBeInTheDocument();
+    expect(name(card)).toBeInTheDocument();
+    // «Añadir» waits for a name, so the field cannot read as one she may skip.
+    expect(within(card).queryByText('opcional')).toBeNull();
+    expect(name(card)).not.toBeRequired();
+  });
+
+  it('shows the survey as it is now when someone changed it meanwhile (UC-35 E5)', async () => {
+    const api = surveysApi(ORDERED).answer(
+      '/field_register/update_survey',
+      conflict('SurveyEditedMeanwhile'),
+    );
+    const { user, card } = await openCard(api);
+    api.answer(
+      '/field_register/get_survey',
+      done({ ...ORDERED, contributors: BY_NAME.slice(0, 1) }),
+    );
+
+    await addTyped(user, card, 'Reserva Alisos');
+
+    expect(await screen.findByText(/Otra persona cambió esta campaña/)).toBeInTheDocument();
+    await waitFor(() => {
+      expect(chips(card)).toEqual(['Fermín Olaizola · Técnico de campo · Persona']);
+    });
+    expect(updates(api)).toHaveLength(1);
+    expect(screen.queryByRole('region', { name: /Avisos breves/ })?.textContent ?? '').not.toMatch(
+      /quedó entre/,
+    );
+    api.answer('/field_register/update_survey', done(undefined));
+    await user.click(within(card).getByRole('button', { name: 'Añadir' }));
+    await notice(/Reserva Alisos quedó entre los colaboradores/);
+    expect(screen.queryByText(/Otra persona cambió esta campaña/)).toBeNull();
+  });
+
+  it('refuses a second act while the save is in progress', async () => {
+    const api = surveysApi(ORDERED);
+    const release = hold(api, '/field_register/update_survey');
+    const { user, card } = await openCard(api);
+
+    await addTyped(user, card, 'Reserva Alisos');
+
+    expect(screen.getByText('Guardando los colaboradores…')).toHaveAttribute('role', 'status');
+    expect(within(card).getByRole('button', { name: 'Quitar a Fermín Olaizola' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+    expect(name(card)).toHaveAttribute('readonly');
+    expect(within(card).getByLabelText('Rol')).toHaveAttribute('readonly');
+    expect(within(card).getByRole('button', { name: 'Añadir' })).toHaveAttribute('aria-busy');
+    await user.click(within(card).getByRole('button', { name: 'Añadir' }));
+    await user.type(within(card).getByLabelText('Rol'), '{Enter}');
+    await user.click(within(card).getByRole('button', { name: 'Quitar a Fermín Olaizola' }));
+    expect(updates(api)).toHaveLength(1);
+    release();
+    await notice(/quedó entre los colaboradores/);
+  });
+
+  it('waits for the survey as it is now before another act', async () => {
+    const api = surveysApi(ORDERED);
+    const { user, card } = await openCard(api);
+    api.answer('/field_register/get_survey', done({ ...ORDERED, contributors: BY_NAME.slice(1) }));
+    const release = hold(api, '/field_register/get_survey');
+
+    await user.click(within(card).getByRole('button', { name: 'Quitar a Fermín Olaizola' }));
+    await notice(/Fermín Olaizola ya no está/);
+
+    // The card still draws the list that she read before her save, which a second save would
+    // send back whole.
+    await user.click(within(card).getByRole('button', { name: 'Quitar a Nora Salcedo' }));
+    expect(updates(api)).toHaveLength(1);
+    release();
+    await waitFor(() => {
+      expect(chips(card)).toHaveLength(2);
+    });
+    await user.click(within(card).getByRole('button', { name: 'Quitar a Nora Salcedo' }));
+    expect(updates(api)).toHaveLength(2);
+  });
+
+  it('removes one of two contributors who share a name', async () => {
+    const guide = {
+      name: 'Fermín Olaizola',
+      kind: 'person',
+      is_account: false,
+      role: 'Guía',
+      member: null,
+    } as const;
+    const api = surveysApi({ ...ORDERED, contributors: [...BY_NAME, guide] });
+    const { user, card } = await openCard(api);
+
+    const [, second] = within(card).getAllByRole('button', { name: 'Quitar a Fermín Olaizola' });
+    await user.click(second ?? card);
+
+    await notice(/Fermín Olaizola ya no está/);
+    expect(updates(api)[0]?.changes.contributors).toEqual(KEPT);
+  });
+
+  it('moves the focus to the name when the pressed contributor is gone (UC-35 E5)', async () => {
+    const api = surveysApi(ORDERED).answer(
+      '/field_register/update_survey',
+      conflict('SurveyEditedMeanwhile'),
+    );
+    const { user, card } = await openCard(api);
+    api.answer(
+      '/field_register/get_survey',
+      done({ ...ORDERED, contributors: BY_NAME.slice(0, 2) }),
+    );
+
+    await user.click(within(card).getByRole('button', { name: 'Quitar a Nora Salcedo' }));
+
+    await waitFor(() => {
+      expect(chips(card)).toHaveLength(2);
+    });
+    expect(name(card)).toHaveFocus();
+  });
+
+  it('keeps the focus on a «Quitar» while contributors before it leave the list', async () => {
+    const api = surveysApi(ORDERED);
+    const { user, card } = await openCard(api);
+    api.answer('/field_register/get_survey', done({ ...ORDERED, contributors: BY_NAME.slice(2) }));
+    const release = hold(api, '/field_register/get_survey');
+    await user.click(within(card).getByRole('button', { name: 'Quitar a Fermín Olaizola' }));
+    await notice(/Fermín Olaizola ya no está/);
+    const kept = within(card).getByRole('button', { name: 'Quitar a Nora Salcedo' });
+    kept.focus();
+
+    release();
+
+    await waitFor(() => {
+      expect(chips(card)).toHaveLength(1);
+    });
+    expect(kept).toHaveFocus();
+  });
+
+  it('names an account without a name by its role', async () => {
+    const unnamed = BY_NAME.map((each) => (each.is_account ? { ...each, name: '' } : each));
+    const api = surveysApi({ ...ORDERED, contributors: unnamed });
+    const { user, card } = await openCard(api);
+
+    expect(chips(card)[2]).toContain('Cuenta sin nombre · Investigadora principal');
+    await user.click(
+      within(card).getByRole('button', {
+        name: 'Quitar a Cuenta sin nombre, Investigadora principal',
+      }),
+    );
+
+    await notice(/Cuenta sin nombre ya no está/);
+    expect(updates(api)[0]?.changes.contributors).toEqual(KEPT.slice(0, 2));
+  });
+
+  // Each save asks for its own read, whichever of the two ends first.
+  it.each([
+    ['the card', 0],
+    ['the dialog', 1],
+  ])('reads the survey after each of two saves when %s ends first', async (_first, nth) => {
+    const api = surveysApi(ORDERED);
+    const release = hold(api, '/field_register/update_survey');
+    const { user, card } = await openCard(api);
+    const reads = calls(api, '/field_register/get_survey').length;
+    await user.click(within(card).getByRole('button', { name: 'Quitar a Fermín Olaizola' }));
+    await user.click(screen.getByRole('button', { name: 'Editar' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Editar Monitoreo 2025' });
+    await user.type(within(dialog).getByLabelText('Nombre'), ' norte');
+    await user.click(within(dialog).getByRole('button', { name: 'Guardar' }));
+    await waitFor(() => {
+      expect(updates(api)).toHaveLength(2);
+    });
+
+    release(nth);
+    await waitFor(() => {
+      expect(calls(api, '/field_register/get_survey')).toHaveLength(reads + 1);
+    });
+    release();
+
+    await waitFor(() => {
+      expect(calls(api, '/field_register/get_survey')).toHaveLength(reads + 2);
+    });
+  });
+
+  const FAILURES = [
+    ['a refusal of E5', conflict('SurveyEditedMeanwhile'), /Otra persona cambió esta campaña/],
+    ['a failed save', { outcome: 'core-unavailable' } as const, FAILURE_TEXTS.noCore],
+  ] as const;
+
+  it.each(FAILURES)('forgets %s once «Editar» saves the survey', async (_case, result, said) => {
+    const api = surveysApi(ORDERED).answer('/field_register/update_survey', result);
+    const { user, card } = await openCard(api);
+    await addTyped(user, card, 'Reserva Alisos');
+    expect(await screen.findByText(said)).toBeInTheDocument();
+    api.answer('/field_register/update_survey', done(undefined));
+
+    await user.click(screen.getByRole('button', { name: 'Editar' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Editar Monitoreo 2025' });
+    await user.type(within(dialog).getByLabelText('Nombre'), ' norte');
+    await user.click(within(dialog).getByRole('button', { name: 'Guardar' }));
+
+    await notice(/quedó guardada/);
+    expect(screen.queryByText(said)).toBeNull();
+  });
+
+  it.each(FAILURES)('tells her of %s after she left the page', async (_case, result, said) => {
+    const api = surveysApi(ORDERED).answer('/field_register/update_survey', result);
+    const release = hold(api, '/field_register/update_survey');
+    const { user, card } = await openCard(api);
+    await addTyped(user, card, 'Reserva Alisos');
+    await user.click(screen.getByRole('button', { name: 'Todas las campañas' }));
+
+    release();
+
+    await notice(/No se guardaron los colaboradores de Monitoreo 2025\./);
+    expect(screen.getByRole('region', { name: /Avisos breves/ })).toHaveTextContent(said);
+  });
+
+  it('offers no member who is already a contributor', async () => {
+    const { user, card } = await openCard();
+
+    await user.type(name(card), 'nor');
+
+    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual([
+      'Norberto Quiroga',
+    ]);
+  });
+
+  it('holds back a picked member who became a contributor meanwhile (UC-35 E5)', async () => {
+    const api = surveysApi(ORDERED).answer(
+      '/field_register/update_survey',
+      conflict('SurveyEditedMeanwhile'),
+    );
+    const { user, card } = await openCard(api);
+    api.answer(
+      '/field_register/get_survey',
+      done({
+        ...ORDERED,
+        contributors: [
+          ...BY_NAME,
+          {
+            name: 'Norberto Quiroga',
+            kind: 'person',
+            is_account: true,
+            role: 'Fotógrafo',
+            member: NORBERTO,
+          },
+        ],
+      }),
+    );
+    await user.type(name(card), 'norb');
+    await user.keyboard('{ArrowDown}{Enter}');
+    await user.type(within(card).getByLabelText('Rol'), 'Fotógrafo');
+
+    await user.click(within(card).getByRole('button', { name: 'Añadir' }));
+
+    await waitFor(() => {
+      expect(chips(card)).toHaveLength(4);
+    });
+    expect(within(card).getByRole('button', { name: 'Añadir' })).toBeDisabled();
+    expect(name(card)).toHaveFocus();
+    expect(
+      within(card).getByText('Norberto Quiroga ya está entre los colaboradores.'),
+    ).toHaveAttribute('role', 'status');
+  });
+
+  it('discards what she typed and did not add when she leaves the page (UC-35 V1)', async () => {
+    const { api, user, card } = await openCard();
+    await user.type(name(card), 'Reserva Alisos');
+
+    await user.click(screen.getByRole('button', { name: 'Todas las campañas' }));
+    await user.click(await screen.findByRole('button', { name: 'Monitoreo 2025' }));
+
+    const again = await screen.findByRole('group', { name: 'Colaboradores' });
+    expect(name(again)).toHaveValue('');
+    expect(updates(api)).toHaveLength(0);
+  });
+
+  // The last row is a window that still takes her for a coordinator while the core does not:
+  // a save from that list would send an account as a typed name.
+  it.each([
+    ['an expert', SurveyAccess.Expert],
+    ['an annotator', SurveyAccess.Reader],
+    ['a coordinator whom the core takes for an expert', SurveyAccess.Coordinator],
+  ])('shows %s the chips alone, and reads no members (D-606)', async (_role, access) => {
+    const api = surveysApi(EXPERT_SURVEY);
+    show(api, { access, openSurvey: SURVEY.survey });
+
+    expect(await screen.findByText('Instituto Andino de Fauna · Socio')).toBeInTheDocument();
+    expect(screen.getByText('(cuenta de PACHA)')).toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'Persona o institución' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Quitar a/ })).toBeNull();
+    expect(calls(api, '/synchronisation/get_people_listing')).toEqual([]);
   });
 });

@@ -22,6 +22,11 @@ const STATES = [
   'core-unavailable',
   'no-member',
   'survey',
+  'survey-suggestions',
+  'survey-saving',
+  'survey-meanwhile',
+  'survey-save-failed',
+  'survey-without-deployments',
   'expert',
   'reader',
   'create',
@@ -49,6 +54,14 @@ const DIALOGS: ReadonlyMap<string, string> = new Map([
   ['delete', 'Borrar de todos modos'],
   ['restore', 'Restaurar'],
   ['undo-restore', 'Confirmar'],
+]);
+
+// The states of the survey's page that a story reaches by an act, each with the text that shows
+// once the act has run.
+const ACTED: ReadonlyMap<string, RegExp> = new Map([
+  ['survey-saving', /Guardando los colaboradores/],
+  ['survey-meanwhile', /Otra persona cambió esta campaña/],
+  ['survey-save-failed', /PACHA todavía no responde/],
 ]);
 
 // The states that the Figma draws, which carry a visual baseline at each width: frames 699:95893
@@ -130,6 +143,13 @@ async function settled(page: Page, state: string): Promise<void> {
     await expect(page.getByRole('button', { name: 'Monitoreo 2026' })).toBeVisible();
   } else {
     await expect(page.getByRole('heading', { name: 'Monitoreo 2025', level: 2 })).toBeVisible();
+    const acted = ACTED.get(state);
+    if (acted !== undefined) {
+      await expect(page.getByText(acted)).toBeVisible();
+    }
+    if (state === 'survey-suggestions') {
+      await expect(page.getByRole('option', { name: 'Norberto Quiroga' })).toBeVisible();
+    }
   }
   await page.waitForFunction(() => document.getAnimations().length === 0);
 }
@@ -313,6 +333,51 @@ test('a coordinator creates a survey with a member’s account by the keyboard a
   await expect(dialog).toHaveCount(0);
   await expect(
     page.getByRole('region', { name: /Avisos breves/ }).getByText(/quedó creada como/),
+  ).toBeVisible();
+  await axe();
+});
+
+test('a coordinator adds a contributor to a survey and removes her, by the keyboard alone (UC-35 Update)', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openStory(page, origin, storyIds, `${STORY}survey-keeping`);
+  await settled(page, 'survey-keeping');
+  await startAtTheTop(page);
+  const axe = async (): Promise<void> => {
+    const results = await scanAccessibility(page);
+    expect(results.violations).toEqual([]);
+  };
+  await axe();
+
+  const card = page.getByRole('group', { name: 'Colaboradores' });
+  const name = card.getByRole('combobox', { name: 'Persona o institución' });
+  await tabTo(page, name);
+  await page.keyboard.type('Reserva Alisos');
+  await tabTo(page, card.getByRole('radio', { name: 'Persona' }));
+  // Radix checks the radio that an arrow reaches only while the key is still held, and moves the
+  // focus in a timer. A person holds a key for a moment, so the press does too (D-1119).
+  await page.keyboard.press('ArrowRight', { delay: 100 });
+  await expect(card.getByRole('radio', { name: 'Institución' })).toBeChecked();
+  await tabTo(page, card.getByRole('textbox', { name: 'Rol' }));
+  await page.keyboard.type('Anfitriona');
+  await tabTo(page, card.getByRole('button', { name: 'Añadir', exact: true }));
+  await page.keyboard.press('Enter');
+
+  const added = card.getByRole('listitem').filter({ hasText: 'Reserva Alisos' });
+  await expect(added).toHaveText('Reserva Alisos · Anfitriona · Institución');
+  await expect(name).toBeFocused();
+  await axe();
+  await tabTo(page, card.getByRole('button', { name: 'Quitar a Reserva Alisos' }));
+  await page.keyboard.press('Enter');
+
+  await expect(added).toHaveCount(0);
+  await expect(card.getByRole('listitem')).toHaveCount(3);
+  await expect(name).toBeFocused();
+  await expect(
+    page.getByRole('region', { name: /Avisos breves/ }).getByText(/Reserva Alisos ya no está/),
   ).toBeVisible();
   await axe();
 });

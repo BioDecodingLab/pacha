@@ -6,10 +6,17 @@
  * screen, so a component test and a property test check them without a core.
  */
 
+import type { Role } from '../../api/sign-in.tsx';
 import type { components } from '../../../shared/api/schema.ts';
 
 /** A survey's period as the core gives it: two days in the form 2026-07-01. */
 export type Period = components['schemas']['Period'];
+
+/** One contributor as the screen holds her: what the core receives and the name her chip shows. */
+export interface ChosenContributor {
+  readonly name: string;
+  readonly entry: components['schemas']['ContributorEntry'];
+}
 
 /** What the person may do on the screen, which follows her role (D-606, D-791). */
 export const SurveyAccess = {
@@ -23,6 +30,20 @@ export const SurveyAccess = {
 
 /** One of the three kinds of access. */
 export type SurveyAccess = (typeof SurveyAccess)[keyof typeof SurveyAccess];
+
+/**
+ * Gives what a person may do with surveys, from the roles of her grants (D-606, D-791).
+ *
+ * @param roles - The roles of the person's grants in force now.
+ * @returns Every act for a coordinator, the design alone for an expert, and consulting for
+ *     every other role.
+ */
+export function surveyAccessOf(roles: readonly Role[]): SurveyAccess {
+  if (roles.includes('coordinator')) {
+    return SurveyAccess.Coordinator;
+  }
+  return roles.includes('expert') ? SurveyAccess.Expert : SurveyAccess.Reader;
+}
 
 /** Where a survey's period stands against today. */
 export const SurveyStatus = {
@@ -167,4 +188,31 @@ export function suggestedMembers<M extends Member>(
   return members
     .filter((member) => !added.includes(member.person) && folded(member.full_name).includes(sought))
     .toSorted((left, right) => left.full_name.localeCompare(right.full_name, 'es'));
+}
+
+/**
+ * Gives a recorded contributor in the form that a change sends back.
+ *
+ * `update_survey` replaces the whole list, so a contributor that stays goes back as she was: an
+ * account by its member, and a typed name with its mark of person or institution (D-928).
+ * `get_survey` gives the member of each account to a coordinator alone, so the page draws no
+ * editor over a list that lacks one. The name is empty for a member who has not signed up or whom
+ * a coordinator deleted, and the chip then says so.
+ *
+ * @param contributor - The contributor as `get_survey` gives her to a coordinator.
+ * @param unnamed - What the screen calls an account without a name.
+ * @returns The contributor as the screen holds her.
+ */
+export function keptContributor(
+  contributor: components['schemas']['ContributorView'],
+  unnamed: string,
+): ChosenContributor {
+  const { name, kind, role, member } = contributor;
+  return {
+    name: name === '' ? unnamed : name,
+    entry:
+      member === null
+        ? { member: null, typed_name: name, typed_kind: kind, role }
+        : { member, typed_name: null, typed_kind: null, role },
+  };
 }

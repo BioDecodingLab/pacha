@@ -161,6 +161,15 @@ export const TEXTS = {
   contributorRole: 'Rol',
   contributorRoleHint: 'necesario para añadir',
   addContributor: 'Añadir',
+  savingContributors: 'Guardando los colaboradores…',
+  unnamedAccount: 'Cuenta sin nombre',
+  alreadyContributor: (name: string): string => `${name} ya está entre los colaboradores.`,
+  contributorsNotSaved: (survey: string, reason: string): string =>
+    `No se guardaron los colaboradores de ${survey}. ${reason}`,
+  contributorAdded: (name: string, survey: string): string =>
+    `${name} quedó entre los colaboradores de ${survey}.`,
+  contributorRemoved: (name: string, survey: string): string =>
+    `${name} ya no está entre los colaboradores de ${survey}.`,
   create: 'Crear la campaña',
   save: 'Guardar',
   saveAnyway: 'Guardar de todos modos',

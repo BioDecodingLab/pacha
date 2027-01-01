@@ -1,6 +1,6 @@
 /**
- * The field «Persona o institución» of a new survey: a text field that offers the members of
- * the organisation while she types (UC-35 main-create, step 1).
+ * The field «Persona o institución» of a survey's contributors: a text field that offers the
+ * members of the organisation while she types (UC-35 main-create and main-update, step 1).
  *
  * The field follows the combobox pattern of WAI-ARIA: the focus stays in the text, and the arrow
  * keys move over the suggestions (D-1106). Radix Popover holds the list: Escape closes the list
@@ -25,6 +25,10 @@ export interface MemberNameFieldProps {
   readonly suggestions: readonly PersonListItem[];
   /** Whether the field holds the full name of a member that she picked. */
   readonly picked: boolean;
+  /** Whether the field takes no typing, while the survey's page saves a change. */
+  readonly readOnly?: boolean;
+  /** Whether the label reads «opcional». */
+  readonly optional?: boolean;
   /** Receives what she types, which drops any pick. */
   readonly onType: (text: string) => void;
   /** Receives the member that she picks. */
@@ -44,7 +48,7 @@ function stepped(active: number | undefined, step: 1 | -1, count: number): numbe
 /**
  * Draws the text field with its list of suggestions.
  *
- * Enter never sends the form from this field: a survey saved at that moment would leave out the
+ * Enter never sends a form from this field: a survey saved at that moment would leave out the
  * contributor that the field still holds.
  *
  * @param props - The value, the suggestions, the mark of a pick and the two handlers.
@@ -54,6 +58,8 @@ export function MemberNameField({
   value,
   suggestions,
   picked,
+  readOnly = false,
+  optional = false,
   onType,
   onPick,
   ref,
@@ -104,7 +110,11 @@ export function MemberNameField({
           <TextField
             label={TEXTS.contributorName}
             value={value}
-            optional
+            optional={optional}
+            // The browser must not require a name, because a survey may credit nobody and the
+            // card's field stays empty after each act.
+            required={false}
+            readOnly={readOnly}
             role="combobox"
             autoComplete="off"
             aria-autocomplete="list"

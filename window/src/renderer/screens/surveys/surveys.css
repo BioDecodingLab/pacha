@@ -191,6 +191,11 @@ section.surveys__card[aria-labelledby] {
   color: var(--color-neutros-tinta-2);
 }
 
+/* The line of a table with no row stands inside the card, level with its title. */
+.data-table > .surveys__text {
+  padding: 0 20px 20px;
+}
+
 .surveys__failure {
   display: flex;
   flex-direction: column;
@@ -306,6 +311,13 @@ section.surveys__card[aria-labelledby] {
 
 .survey-contributors > .surveys__legend {
   margin-top: 0;
+}
+
+/* The card «Colaboradores» of a survey's page stacks its banners, its editor and its status. */
+.survey-card-contributors {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 /* The button that takes a contributor off her chip, at the least size of a target (D-1106). */
