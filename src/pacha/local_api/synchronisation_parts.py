@@ -11,6 +11,7 @@ from typing import Final
 from pacha.annotation.answer_records import ANSWER_RECORD_TYPES
 from pacha.field_register.records import at_protected_position
 from pacha.local_api.composed_module import ComposedModule
+from pacha.local_api.exchange_announcements import AnnouncedExchange, exchange_announcer
 from pacha.local_api.media_parts import media_view
 from pacha.local_api.person_assignments import PersonAssignments
 from pacha.media.shared_copies import shared_copy_of
@@ -53,7 +54,8 @@ def synchronisation_wiring(parts: ComposedModule) -> Synchronisation:
         parts: What the start-up gives every module's service.
 
     Returns:
-        The service, whose founding and exchange reach one cloud store.
+        The service, whose founding and exchange reach one cloud store and whose exchanges every
+        window hears of.
     """
     adapters = SYNCHRONISATION_ADAPTERS
     secrets = parts.secrets
@@ -87,6 +89,9 @@ def synchronisation_wiring(parts: ComposedModule) -> Synchronisation:
             ),
         )
     )
+    # Every exchange is named to the window at its start and at its end, so the pill reads its
+    # standing again however the exchange ends (UC-10, D-1114).
+    announced = AnnouncedExchange(exchange, exchange_announcer(parts.changes))
     collaborators = Collaborators(
         storage=parts.storage,
         secrets=secrets,
@@ -96,7 +101,7 @@ def synchronisation_wiring(parts: ComposedModule) -> Synchronisation:
         bus=parts.bus,
         assignments=PersonAssignments(OwnerFile.of(parts.folder, Module.ANNOTATION), parts.people),
         disk_lock=OsDiskLock(parts.folder),
-        exchange=exchange,
+        exchange=announced,
         activity=person_activity(parts.folder, parts.people),
         waiting=ThisComputersWaiting(parts.own, parts.outbox, parts.exchange.folders),
         # Annotation knows the answers that arrived and do not count. The list of late acts reads

@@ -1430,12 +1430,17 @@ describe('she moves the edges of a behaviour (UC-02 V13, D-299)', () => {
 
       await undo();
 
+      // The pressed button can show one render before the stretch is back on the timeline (D-1119).
       expect(await screen.findByRole('button', { name: 'Come', pressed: true })).toBeVisible();
-      expect(edge(end)).toHaveAttribute('aria-valuetext', '0:00,4');
+      await waitFor(() => {
+        expect(edge(end)).toHaveAttribute('aria-valuetext', '0:00,4');
+      });
 
       await stepped('z');
 
-      expect(edge(end)).toHaveAttribute('aria-valuetext', '0:00,3');
+      await waitFor(() => {
+        expect(edge(end)).toHaveAttribute('aria-valuetext', '0:00,3');
+      });
     },
     WALK,
   );

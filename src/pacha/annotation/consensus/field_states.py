@@ -96,6 +96,7 @@ from pacha.annotation.ports import ModelReads
 from pacha.annotation.reopenings import Reopenings
 from pacha.annotation.sequence_fields import read_sequence_field
 from pacha.annotation.shown_records import lock_work_answer
+from pacha.annotation.voted_boxes import VotedBoxes
 from pacha.shared_kernel.bus import RecordHandler, reaction_name
 from pacha.shared_kernel.enumerations import (
     AnswerKind,
@@ -1323,6 +1324,7 @@ class FieldJudge:
         return (
             f"{reaction_name(self._inner)} judged by {kind.__module__}.{kind.__qualname__}"
             f" matching by {_qualified(MatchedTracks)}"
+            f" boxing by {_qualified(VotedBoxes)}"
             f" queued by {_qualified(ReviewQueue)}"
             f" corrected by {_qualified(CorrectionQueue)}"
             f" freeing by {_qualified(CompleteSequences)}"
@@ -1376,12 +1378,13 @@ class FieldJudge:
             # The vote reads the records that arrived, so only an arrival takes a field out of
             # Final, and every computer notes the same authors to tell (D-943).
             reopenings.note(were_final, arrival)
-        # A field that becomes Final may bring the Final sequences to the number at which the
-        # experts' check starts, and a record that waits brings none (UC-47 V6, D-726).
-        if arrival is not None:
-            ExpertsChecks(self._connection, self._experts).follow(
-                sequences_of(self._connection, judged), arrival
-            )
+            of_judged = sequences_of(self._connection, judged)
+            # The vote on the boxes reads the answers on the tracks that the match just wrote. A
+            # box touches no field, so the sequence that its record names votes too (D-366, D-687).
+            VotedBoxes(self._connection, self._models).keep({*sequences, *of_judged}, states)
+            # A field that becomes Final may bring the Final sequences to the number at which the
+            # experts' check starts, and a record that waits brings none (UC-47 V6, D-726).
+            ExpertsChecks(self._connection, self._experts).follow(of_judged, arrival)
 
     def _judge(
         self,

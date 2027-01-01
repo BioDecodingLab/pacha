@@ -336,7 +336,7 @@ function CoordinatorFrame({ person, now, reads, work }: FrameProps): ReactNode {
       <div className="home-columns">
         <div className="home-column">
           {idle ? <NothingAwaits person={person} /> : <NextByRole cards={cards} />}
-          <NoticesCard unread={reads.unread} />
+          <NoticesCard unread={reads.unread} person={person} now={now} />
         </div>
         <div className="home-column">
           {work === undefined ? null : (
@@ -540,7 +540,7 @@ function AnnotatorFrame({ person, now, reads, work, held }: FrameProps): ReactNo
             <TodayRows items={others} />
           </Card>
         )}
-        <NoticesCard unread={reads.unread} marked />
+        <NoticesCard unread={reads.unread} person={person} now={now} marked />
         <WorkCard now={now} />
       </div>
       {handingBack === undefined ? null : (
@@ -701,7 +701,7 @@ function ReviewerFrame({ person, now, reads, work }: FrameProps): ReactNode {
           <WeekCard figures={work?.week_figures ?? []} />
           <ActivityCard lines={work?.recent_activity ?? []} now={now} />
           {reads.unread === undefined || reads.unread.length === 0 ? null : (
-            <NoticesCard unread={reads.unread} />
+            <NoticesCard unread={reads.unread} person={person} now={now} />
           )}
         </div>
       </div>

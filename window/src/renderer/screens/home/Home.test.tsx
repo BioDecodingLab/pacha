@@ -6,11 +6,13 @@ import { act, cleanup, render, screen, waitFor, within } from '@testing-library/
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { CurrentPersonProvider, personId } from '../../api/current-person.tsx';
 import { LocalApiProvider } from '../../api/LocalApiContext.tsx';
 import type { FakeLocalApi } from '../../api/fake-local-api.ts';
 import { CallOutcome, type LocalApi } from '../../api/local-api.ts';
 import { SignInProvider } from '../../api/sign-in.tsx';
 import { done } from '../../api/sign-in-fixtures.ts';
+import type { components } from '../../../shared/api/schema.ts';
 import { ShellList } from '../../../shared/api/shell-lists.ts';
 import {
   ANNOTATOR_WORK,
@@ -31,11 +33,28 @@ import {
   PRACTITIONER,
   WAITING,
 } from './fixtures.ts';
-import { aTask } from '../background-work/fixtures.ts';
+import {
+  ACCESS,
+  ADDED,
+  aKindNotice,
+  aTask,
+  AWAITING_ROLE,
+  COPIES_LOST,
+  FORGED_FILE,
+  ITEMS,
+  KEPT,
+  NEW_KEY,
+  REFUSED_KEY,
+  SILENCE,
+  TANIA,
+} from '../background-work/fixtures.ts';
+import { NoticesScreen } from '../background-work/NoticesScreen.tsx';
 import { noticeTitle } from '../background-work/notice-view.ts';
 import { answeringHandBack, ASSIGNMENT, handBackCore } from '../hand-back/fixtures.ts';
 import { TEXTS as HAND_BACK } from '../hand-back/texts.ts';
 import { HomeScreen } from './Home.tsx';
+
+type Schemas = components['schemas'];
 
 afterEach(() => {
   window.location.hash = '';
@@ -65,6 +84,97 @@ const notice = (kind: string, text: string) => ({
   read: false,
   reason: null,
   text,
+});
+
+// Each notice that the window words, with the title that both screens give it. The text of each
+// is the one that the core writes for its kind, JSON or a number.
+const WORDED_NOTICES: readonly (readonly [string, Schemas['Notice'], string])[] = [
+  ['a computer added', ADDED, 'Computadora nueva'],
+  ['a new key', NEW_KEY, 'Llave nueva'],
+  ['a rejected file', FORGED_FILE, 'Archivo rechazado'],
+  ['a refused registration', REFUSED_KEY, 'Registro de llave rechazado'],
+  ['items left in the cloud', ITEMS, 'Quedan pocos elementos en la nube'],
+  ['lost copies', COPIES_LOST, 'Se perdió un lugar de respaldo'],
+  ['silent coordinators', SILENCE, 'Ninguna computadora de coordinación sincronizó en tres días'],
+  ['an access removed', ACCESS, 'PACHA quitó un acceso que no debería existir'],
+  [
+    'a role that ended',
+    aKindNotice('451', 'FolderAccess', { role: 'annotator' }),
+    'Tu rol de anotadora terminó',
+  ],
+  ['members who wait for a role', AWAITING_ROLE, 'Alguien sin invitación espera un rol'],
+  ['kept acts', KEPT, 'Actos guardados que no cuentan'],
+];
+
+// A brace or an identifier would show that a screen printed the core's text instead of words.
+const RAW_TEXT = /[{}]|[0-9a-f]{8}-[0-9a-f]{4}-/u;
+
+describe('the notices of the home and of «Avisos» (UC-10 E10, UC-44 E2)', () => {
+  function listing(...notices: Schemas['Notice'][]): FakeLocalApi {
+    return homeCore(NORA, COORDINATOR_WORK).answer('/desktop_shell/list_notices', {
+      outcome: CallOutcome.Done,
+      answer: notices,
+    });
+  }
+
+  it.each(WORDED_NOTICES)('word %s in the same way', async (_name, notice, title) => {
+    const api = listing(notice);
+
+    await openHome(api, /^Hola, Nora$/u);
+
+    const home = card('Avisos · 1 sin leer');
+    expect(await within(home).findByText(title)).toBeVisible();
+    expect(home.textContent).not.toMatch(RAW_TEXT);
+    cleanup();
+
+    render(
+      <LocalApiProvider api={api}>
+        <SignInProvider api={api}>
+          <CurrentPersonProvider person={personId(NORA.person)}>
+            <NoticesScreen now={NOW} />
+          </CurrentPersonProvider>
+        </SignInProvider>
+      </LocalApiProvider>,
+    );
+
+    expect(await screen.findByText(title)).toBeVisible();
+    expect(document.body.textContent).not.toMatch(RAW_TEXT);
+  });
+
+  it('asks the names that the shown notices need, once each, for a coordinator alone', async () => {
+    // The home shows the first two notices, both about Tania, so the third, about Bruno, asks
+    // for no name.
+    const alsoTania = aKindNotice('453', 'MemberAwaitingRole', { members: [TANIA] });
+    const api = listing(AWAITING_ROLE, alsoTania, NEW_KEY);
+
+    await openHome(api, /^Hola, Nora$/u);
+
+    await waitFor(() => {
+      expect(calls(api, '/synchronisation/get_person')).toEqual([
+        { coordinator: NORA.person, person: TANIA },
+      ]);
+    });
+  });
+
+  it('asks no name for a person who is no coordinator', async () => {
+    const api = homeCore(EXPERT, EXPERT_WORK).answer('/desktop_shell/list_notices', {
+      outcome: CallOutcome.Done,
+      answer: [AWAITING_ROLE],
+    });
+
+    await openHome(api, /^Buenos días, Celia$/u);
+
+    await screen.findByText('Alguien sin invitación espera un rol');
+    expect(calls(api, '/synchronisation/get_person')).toEqual([]);
+  });
+
+  it('keeps the core’s text for a kind without words', async () => {
+    const api = listing(aKindNotice('452', 'Completed', 'Las fotos de tu lote llegaron'));
+
+    await openHome(api, /^Hola, Nora$/u);
+
+    expect(await screen.findByText('Las fotos de tu lote llegaron')).toBeVisible();
+  });
 });
 
 describe('the coordinator’s home (UC-51 main)', () => {

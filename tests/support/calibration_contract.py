@@ -10,6 +10,7 @@ give it, with one drawing weight, one model precision and one audit finding besi
 """
 
 import datetime as dt
+import sqlite3
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -30,7 +31,7 @@ from pacha.shared_kernel.dtos import (
     ModelPrecisionFigure,
     PersonWeights,
 )
-from pacha.shared_kernel.enumerations import AuditModel, Role
+from pacha.shared_kernel.enumerations import AnswerKind, AuditModel, Role
 from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import (
     CalibrationId,
@@ -38,16 +39,56 @@ from pacha.shared_kernel.identifiers import (
     FieldValueId,
     ModelId,
     ObservationFieldId,
+    ObservationId,
     PersonId,
     SequenceId,
 )
 from pacha.shared_kernel.records import Record, make_record, new_record_id
 from tests.contracts.operations.contract import Call, Clause
 from tests.support.annotation import SEEDED_ARRIVAL, PartitionWorld
+from tests.support.by_hand import RowsByHand
 from tests.support.rule_contract import RuleScene
 
 _MODEL = ModelId(uuid.UUID("6f0b4a9e-31c7-4f55-9d0e-2b7a1c5e8d30"))
 """An invented model whose precision the preview carries."""
+
+
+def answer_by_hand(
+    rows: sqlite3.Connection | RowsByHand,
+    place: tuple[SequenceId, FieldOfASequenceId],
+    voter: tuple[PersonId, Role],
+    at: str,
+    value: FieldValueId | None,
+) -> ObservationId:
+    """Write a counted answer, as its handler and the judge would.
+
+    Args:
+        rows: Writes the rows, inside a transaction.
+        place: The sequence and the field that it answers.
+        voter: Who answers, and the role that the answer keeps.
+        at: The instant at which she gave it and at which it arrived.
+        value: The value that it names, or None for «No se ve».
+
+    Returns:
+        The answer.
+    """
+    answer = ObservationId(uuid.uuid4())
+    rows.execute(
+        "INSERT INTO observation (id, classification_method, classification_timestamp, arrived_at,"
+        " number_value, sequence, field_of_a_sequence, named_individual)"
+        " VALUES (?, 'human', ?, ?, NULL, ?, ?, NULL)",
+        (str(answer), at, at, str(place[0]), str(place[1])),
+    )
+    kind = AnswerKind.NOT_VISIBLE if value is None else AnswerKind.VALUE
+    rows.execute(
+        "INSERT INTO answer (id, answer_kind, flagged, time_estimated, author_role, counted,"
+        " accepted_proposal, locked, not_blind, blanked, state, classified_by, picked_views,"
+        " accepted_from) VALUES (?, ?, 0, 0, ?, 1, 0, 0, 0, 0, 'Current', ?, '[]', '[]')",
+        (str(answer), kind.value, voter[1].value, str(voter[0])),
+    )
+    if value is not None:
+        rows.execute("INSERT INTO observation_values VALUES (?, ?)", (str(answer), str(value)))
+    return answer
 
 
 @dataclass
@@ -141,25 +182,8 @@ class CalibrationScene:
                 (str(field), str(value)),
             )
             given = voters or ((self.expert, Role.EXPERT), (self.annotator, Role.ANNOTATOR))
-            for person, role in given:
-                answer = str(uuid.uuid4())
-                connection.execute(
-                    "INSERT INTO observation (id, classification_method,"
-                    " classification_timestamp, arrived_at, number_value, sequence,"
-                    " field_of_a_sequence, named_individual)"
-                    " VALUES (?, 'human', ?, ?, NULL, ?, ?, NULL)",
-                    (answer, arrived, arrived, str(sequence), str(field)),
-                )
-                connection.execute(
-                    "INSERT INTO answer (id, answer_kind, flagged, time_estimated, author_role,"
-                    " counted, accepted_proposal, locked, not_blind, blanked, state,"
-                    " classified_by, picked_views, accepted_from) VALUES (?, 'value', 0, 0, ?,"
-                    " 1, 0, 0, 0, 0, 'Current', ?, '[]', '[]')",
-                    (answer, role.value, str(person)),
-                )
-                connection.execute(
-                    "INSERT INTO observation_values VALUES (?, ?)", (answer, str(value))
-                )
+            for voter in given:
+                answer_by_hand(connection, (sequence, field), voter, str(arrived), value)
         return field
 
     def preview(self) -> CalibrationPreview:
@@ -433,19 +457,32 @@ def calibration_of(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # A 
     """
     weighed = scene.rules.field(field_role)
     values = domain.CalibrationValues(
-        field_reliabilities=tuple(
-            domain.FieldReliability(
-                person=person,
-                value=value,
-                easy_score=value,
-                hard_score=value,
-                at_bound=False,
-                field=weighed,
-            )
-            for person in people
-        )
+        field_reliabilities=tuple(one_figure(person, value, weighed) for person in people)
     )
     return signed_calibration(scene.rules, values, replaced, author=author)
+
+
+def one_figure(
+    person: PersonId, value: float, field: ObservationFieldId
+) -> domain.FieldReliability:
+    """Give a person the same figure on a field for its easy and its hard answers.
+
+    Args:
+        person: The person.
+        value: Her figure.
+        field: The observation field that it weighs.
+
+    Returns:
+        The figure, which no bound of her role's range holds.
+    """
+    return domain.FieldReliability(
+        person=person,
+        value=value,
+        easy_score=value,
+        hard_score=value,
+        at_bound=False,
+        field=field,
+    )
 
 
 def signed_calibration(

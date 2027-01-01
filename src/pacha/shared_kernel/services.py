@@ -22,7 +22,7 @@ import datetime as dt
 import sqlite3
 import threading
 import uuid
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from enum import StrEnum
@@ -298,6 +298,10 @@ class KeyMemory(Protocol):
         """
 
 
+def _heard_by_nobody() -> None:
+    """Tell nobody of the new records, as an outbox that no window follows does."""
+
+
 class RecordOutbox:
     """Holds the records that wait to be sent, in the order they were made.
 
@@ -311,13 +315,21 @@ class RecordOutbox:
     serialises its calls, so the local API's threads may share it.
     """
 
-    def __init__(self, database: Path, folders: FolderRule) -> None:
+    def __init__(
+        self,
+        database: Path,
+        folders: FolderRule,
+        on_new_records: Callable[[], None] = _heard_by_nobody,
+    ) -> None:
         """Open the outbox's SQLite file and create its tables if they do not exist.
 
         Args:
             database: The outbox's own file, ``OUTBOX_FILE`` in PACHA's data folder, never the
                 file of Synchronisation and membership that an update rebuilds.
             folders: The rule that names each record's folder.
+            on_new_records: What runs once after each append that brought records which the
+                outbox did not hold, on the thread that appended, after the commit (D-1114). It
+                must not raise, since the records are on disk by then and the act stands.
         """
         self._folders = folders
         self._lock = threading.Lock()
@@ -325,6 +337,7 @@ class RecordOutbox:
         self._connection = open_file(database, isolation_level=None, check_same_thread=False)
         self._store_act: StoreActId | None = None
         self._store_act_uses_reserve = False
+        self._on_new_records = on_new_records
         for statement in (*_PRAGMAS, *_TABLES, _KEYS_OF_AN_EARLIER_VERSION):
             self._connection.execute(statement)
 
@@ -392,6 +405,7 @@ class RecordOutbox:
             for folder, record in filed
         ]
         keys = {record.key for _, record in filed}
+        entered = False
         with self._transaction() as connection:
             connection.executemany(
                 "INSERT OR IGNORE INTO outbox_keys (key) VALUES (?)", [(key,) for key in keys]
@@ -406,6 +420,7 @@ class RecordOutbox:
                         " VALUES (?, ?, ?, ?)",
                         (identifier, folder, line, fingerprint_of(line)),
                     )
+                    entered = True
                     if self._store_act is not None:
                         connection.execute(
                             "INSERT INTO outbox_store_acts (identifier, act, uses_reserve)"
@@ -415,6 +430,8 @@ class RecordOutbox:
                 elif kept[0] != line:
                     message = f"the outbox already holds another record {identifier}"
                     raise ValueError(message)
+        if entered:
+            self._on_new_records()
 
     @contextmanager
     def act_needing_store(self, *, uses_reserve: bool = False) -> Iterator[StoreActId]:

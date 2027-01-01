@@ -33,17 +33,21 @@ _MATCHED_TRACKS: Final = (
 )
 
 
-def _counts_on_its_animal(table: str) -> Addition:
+def _counts_on_its_animal(table: str, *further_indexes: tuple[str, ...]) -> Addition:
     """Keep the field that a row's record names while the row counts on another track's field.
 
     ``count_rows_elsewhere`` of ``pacha.annotation.sequence_fields`` writes the column.
+
+    Args:
+        table: The table.
+        *further_indexes: The columns of each index that other reads of the table need.
     """
     note = "Optional[FieldOfASequenceId]: its record's, once matched"
     return Addition(
         table,
         _MATCHED_TRACKS,
         (optional("named_field", "TEXT", note),),
-        indexes=(("named_field",),),
+        indexes=(("named_field",), *further_indexes),
     )
 
 
@@ -104,6 +108,13 @@ _FINAL_SEQUENCES: Final = (
 _SHOWN: Final = (
     "D-744, D-782 and D-1018: a shown field links its field to the coordinator who showed it and "
     "says whether she showed the whole sequence"
+)
+
+# The consensus decides an animal's boxes and behaviour spans, no record carries them, and every
+# computer derives the same rows from the records that arrived (C52 of D-1079).
+_IN_FORCE: Final = (
+    "D-366, D-687 and D-689: the vote puts one box of an animal on a photo, and one span of a "
+    "behaviour, in force, and Annotation keeps them so that an effect compares with them"
 )
 
 ADDITIONS: Final[tuple[Addition, ...]] = (
@@ -301,6 +312,12 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         # The experts' check reads the surveys of one sequence at each judged record (UC-47 V6).
         indexes=(("sequence",),),
     ),
+    Addition(
+        "behaviour_span",
+        "D-370 and D-689: the vote on the spans reads the ones whose record arrived, so that every "
+        "computer puts the same spans in force",
+        (optional("arrived_at", "TEXT", "Optional[DateTime] (D-371): none while it waits"),),
+    ),
     # The match reads the latest box that a person placed on a frame, and no box that still waits.
     Addition(
         "bounding_box",
@@ -310,6 +327,19 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             optional("arrived_at", "TEXT", "Optional[DateTime] (D-371): none while it waits"),
         ),
         indexes=(("drawn_track",),),
+    ),
+    Addition(
+        "box_in_force",
+        _IN_FORCE,
+        (
+            required("id", "TEXT", "UUID: derived from the track and the frame"),
+            required("sequence", "TEXT", "SequenceId: the animal's sequence"),
+            required("track", "TEXT", "TrackId: the track on which the animal's answers count"),
+            required("medium", "TEXT", "MediaId: the photo or the clip"),
+            optional("instant", "INTEGER", "Optional[Duration]: microseconds into the clip"),
+            required("box", "TEXT", "Box"),
+        ),
+        indexes=(("sequence",),),
     ),
     Addition(
         "calibration",
@@ -621,7 +651,9 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         (optional("arrived", "INTEGER", "Optional[bool]: 1 once its record arrived"),),
     ),
     _counts_on_its_animal("message"),
-    _counts_on_its_animal("observation"),
+    # A new version of the rule votes the boxes of every sequence again, and QA-8 leaves each one
+    # 36 ms. The vote therefore finds the answers and the tracks of a sequence by an index.
+    _counts_on_its_animal("observation", ("sequence",)),
     # The draw of the experts' check hashes the arrival stamp of the record that set the check, and
     # each settings record carries the whole check, so the row keeps which record changed it last
     # (UC-47 V6, D-1114).
@@ -759,6 +791,18 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
     ),
     _counts_on_its_animal("shown_field"),
     Addition(
+        "span_in_force",
+        _IN_FORCE,
+        (
+            required("id", "TEXT", "UUID: derived from the track, the behaviour and the span"),
+            required("sequence", "TEXT", "SequenceId: the animal's sequence"),
+            required("track", "TEXT", "TrackId: the track on which the animal's answers count"),
+            required("value", "TEXT", "FieldValueId: the behaviour"),
+            required("span", "TEXT", "Interval[DateTime]"),
+        ),
+        indexes=(("sequence",),),
+    ),
+    Addition(
         "species_in_group",
         "the arbiter's ruling of 22 December 2026 under D-1114: a version of the rule places the "
         "species in its groups, and the vote reads the groups of each version, so a later version "
@@ -785,6 +829,7 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         "track",
         _MATCHED_TRACKS,
         (optional("arrived_at", "TEXT", "Optional[DateTime] (D-371): none while it waits"),),
+        indexes=(("sequence",),),
     ),
     Addition(
         "uncounted_calibration",

@@ -1,13 +1,15 @@
 /**
- * The lists of the Desktop shell that the core announces over its WebSocket (D-1059).
+ * The names that the core announces over its WebSocket (D-1059): the lists of the Desktop shell
+ * and the exchange.
  *
  * The core keeps the lists, and its socket `/changes` sends one message per changed list, such
- * as `{"list": "notices"}`. A page then reads that list again through its address. The names
+ * as `{"list": "notices"}`, or `{"list": "exchange"}` for the exchange. A page then reads that
+ * list, or the exchange's standing, again through its address. The names
  * mirror the core's enumeration ShellList, which a test reads from the core's source, so the two
  * cannot drift apart unnoticed.
  */
 
-/** The four lists of the Desktop shell. */
+/** The four lists of the Desktop shell, and the exchange. */
 export const ShellList = {
   /** The background work of UC-50, with its progress and time left. */
   BackgroundTasks: 'background_tasks',
@@ -17,9 +19,12 @@ export const ShellList = {
   Notices: 'notices',
   /** The log of measured times. */
   MeasurementEvents: 'measurement_events',
+  // No list of the shell: records entered the outbox, or an exchange started or ended, so the
+  // pill reads its standing again (UC-10, D-1114).
+  Exchange: 'exchange',
 } as const;
 
-/** One of the lists of the Desktop shell. */
+/** One of the names that the core announces. */
 export type ShellList = (typeof ShellList)[keyof typeof ShellList];
 
 const SHELL_LISTS: ReadonlySet<string> = new Set(Object.values(ShellList));
@@ -29,10 +34,10 @@ function isShellList(value: unknown): value is ShellList {
 }
 
 /**
- * Reads the list that one message of the core names.
+ * Reads the name that one message of the core carries.
  *
  * @param text - The message's text, as the socket delivered it.
- * @returns The list, or undefined when the text is no message of a changed list.
+ * @returns The name, or undefined when the text is no message of a change.
  */
 export function readListChanged(text: string): ShellList | undefined {
   let message: unknown;

@@ -192,10 +192,14 @@ class _MessageBody(_Body):
 
 
 class _SpanBody(_Body):
-    """The keys of a behaviour span's body, as BehaviourSpan.body writes them."""
+    """The keys of a behaviour span's body, as BehaviourSpan.body writes them.
+
+    A span has both ends, since she marks both (UC-02 V13.1). A record without an end therefore
+    marks nothing, and no reader of a span meets one.
+    """
 
     start: AwareDatetime
-    end: AwareDatetime | None
+    end: AwareDatetime
     observation: ObservationId
     value: FieldValueId
 
@@ -808,9 +812,8 @@ class BehaviourSpanHandler:
 
         Args:
             record: The span's record.
-            arrival: The record's arrival key, which the span does not read.
+            arrival: The record's arrival key, or None while the record waits.
         """
-        del arrival  # The answer that names the behaviour carries the verdict.
         body = _read(_SpanBody, record)
         if body is None:
             return
@@ -824,6 +827,13 @@ class BehaviourSpanHandler:
                 to_column(body.value),
             ),
         )
+        # The answer that names the behaviour carries the verdict, and the span keeps its arrival
+        # alone. The vote reads no span that still waits, because no other computer has it (D-370).
+        if arrival is not None:
+            self._connection.execute(
+                "UPDATE behaviour_span SET arrived_at = ? WHERE id = ?",
+                (to_column(arrival.stamp), str(record.identifier)),
+            )
 
 
 class NotPublicMarkHandler:

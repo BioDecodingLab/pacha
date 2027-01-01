@@ -59,9 +59,11 @@ from pacha.annotation.rule_reading import values_of
 from pacha.annotation.rule_records import RuleReads
 from pacha.annotation.sequence_fields import joined_no_other
 from pacha.annotation.species_groups import NO_GROUPS, SpeciesGroups
+from pacha.annotation.voted_boxes import VotedBoxes
 from pacha.shared_kernel.dtos import (
     AssignmentEffect,
     BatchEffect,
+    BoxChange,
     FeasibilityWarning,
     FieldEffect,
     RuleEffect,
@@ -417,8 +419,8 @@ class RuleEffects:
                 expert reads (D-273, D-947); None where no reader is wired.
             people: Reads who had held a role by an arrival, which tells the late answers that no
                 decision counts (UC-10 E23). The rule page counts no answer, so it gives None.
-            models: Reads the detectors' thresholds, which tell the boxes that the author of a late
-                answer saw and kept (UC-09 main.2). The rule page gives None for the same reason.
+            models: Reads the detectors' thresholds, which tell the boxes of the detector that a
+                person saw and kept (UC-09 main.2); None where no reader is wired.
         """
         self._connection = connection
         self._experts = experts
@@ -435,7 +437,7 @@ class RuleEffects:
         *,
         positions_under: Callable[[SpeciesId], Iterable[StationPositionChange]],
     ) -> RuleEffect:
-        """Give the fields, held batches, assignments and stations that the values would change.
+        """Give the fields, batches, assignments, stations and boxes that the values would change.
 
         Args:
             organisation: The organisation whose rule the coordinator sets.
@@ -448,9 +450,10 @@ class RuleEffects:
         Returns:
             The fields that would become Final or leave it, the held batches that would need
             more people or hold more than they need, the assignments that would become Complete,
-            the sequences that a changed species group would complete or reopen, and the stations
-            of the species that join or leave the sensitive ones. Boxes and number fields ended by a
-            narrowed range stay empty (docs/design/annotation.md, UC-37).
+            the sequences that a changed species group would complete or reopen, the stations of the
+            species that join or leave the sensitive ones, and the animals whose boxes would
+            appear, disappear or move. Number fields ended by a narrowed range stay empty
+            (docs/design/annotation.md, UC-37).
 
         Raises:
             InvalidInputError: The species groups break a rule of SpeciesGroups.
@@ -489,7 +492,9 @@ class RuleEffects:
             sequences_done_changing=()
             if _group_alike(groups, in_force)
             else tuple(self._done_changing(judged, self._proposed(parameters, in_force, now))),
-            boxes_changing=(),
+            boxes_changing=self._boxes_changing(
+                organisation, proposed, parameters.box_match_overlap
+            ),
             number_fields_leaving_final=(),
             stations_changing=_stations_changing(
                 marked=RuleReads(self._connection).sensitive_species(organisation),
@@ -525,10 +530,10 @@ class RuleEffects:
         Returns:
             The fields that would become Final or leave it, the held batches that would need more
             people or hold more than they need, the assignments that would become Complete, the
-            sequences that would be done or no longer done, and the stations that a sensitive
-            species of the answers would protect. Late answers change no box and no range of a
-            number field, so those two parts stay empty. A number field that leaves Final stands
-            among the fields that leave it.
+            sequences that would be done or no longer done, the animals whose boxes would appear,
+            disappear or move, and the stations that a sensitive species of the answers would
+            protect. Late answers change no range of a number field, so that part stays empty. A
+            number field that leaves Final stands among the fields that leave it.
         """
         counting = with_left_out_answers(self._connection, acts)
         named = json.dumps(sorted(str(act) for act in counting))
@@ -544,6 +549,8 @@ class RuleEffects:
         # what is left for each holder without them is read first.
         lacked = [self._people_lacking(batch, self._states) for batch in held]
         unfinished = self._unfinished(held)
+        voted = VotedBoxes(self._connection, self._models)
+        boxes_before = voted.in_force(sequences)
         decided = ArrivalKey(now, LAST_RECORD)
         with counted_for_now(self._connection, self._roles, counting, decided):
             # Two late answers have no role until a decision counts them, and without one they add
@@ -558,6 +565,7 @@ class RuleEffects:
             matched.keep(matched.animals_of(sequences, decided), decided)
             states = FieldStates(self._connection, self._experts)
             judged = self._derive(self._fields_in(sequences), states, decided)
+            boxes_changing = voted.changes(boxes_before, states)
             # A Final field keeps its place in a review batch while an entry of the queue waits on
             # it, so the entries follow the judgements before the people are counted (UC-16 V14).
             ReviewQueue(self._connection).keep_without_a_draw(
@@ -595,9 +603,18 @@ class RuleEffects:
                     if (becomes_done := (each.sequence, each.batch) in done)
                     is not each.is_done(_as_stored)
                 ),
+                "boxes_changing": boxes_changing,
                 "stations_changing": self._newly_protected(named, positions_if_named),
             }
         )
+
+    def _boxes_changing(
+        self, organisation: OrganisationId, proposed: FieldStates, least_overlap: float
+    ) -> tuple[BoxChange, ...]:
+        """Give the animals whose boxes in force would change under the version being set."""
+        voted = VotedBoxes(self._connection, self._models)
+        in_force = voted.in_force(voted.boxed_sequences(organisation))
+        return voted.changes(in_force, proposed, least_overlap)
 
     def _newly_protected(
         self,

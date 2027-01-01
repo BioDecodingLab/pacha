@@ -17,7 +17,7 @@ function coreShellLists(): readonly string[] {
 }
 
 describe('ShellList', () => {
-  it('names the same four lists as the core’s enumeration, in its order', () => {
+  it('names what the core’s enumeration names, in its order', () => {
     expect(Object.values(ShellList)).toEqual(coreShellLists());
   });
 });
