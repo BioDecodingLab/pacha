@@ -12,6 +12,7 @@ import datetime as dt
 from collections.abc import Collection, Mapping
 
 from pacha.local_api.stand_ins import not_built
+from pacha.models.domain import BoxResult
 from pacha.models.ports import HeldMediaReading, SequenceFacts, StationTexts, VersionAuthor
 from pacha.shared_kernel.dtos import (
     CategoryCount,
@@ -22,6 +23,7 @@ from pacha.shared_kernel.dtos import (
 from pacha.shared_kernel.identifiers import (
     BatchId,
     CardId,
+    DetectorId,
     InferenceRunId,
     MediaId,
     ObservationFieldId,
@@ -33,7 +35,30 @@ from pacha.shared_kernel.identifiers import (
 
 
 class ModelsViewsNotBuilt:
-    """Serves ``VersionViews`` and ``SequenceViews`` until the views of the owners exist."""
+    """Serves ``VersionViews``, ``SequenceViews`` and ``DetectorResults`` until their views exist.
+
+    Annotation keeps no Proposal record yet, so nothing holds a detector's stored boxes.
+    """
+
+    def stored_results(self, detector: DetectorId) -> set[BoxResult]:
+        """Refuse to read the stored boxes of a detector, since no file keeps them yet.
+
+        Args:
+            detector: The detector.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del detector  # No file keeps the boxes of a Proposal record.
+        not_built("the stored results of a detector")
+
+    def unanswered(self) -> set[SequenceId]:
+        """Refuse to list the unanswered sequences, since no view serves them yet.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        not_built("the sequences nobody has answered")
 
     def places_of(
         self, stations: Collection[StationId], reader: PersonId

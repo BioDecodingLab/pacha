@@ -10,7 +10,14 @@ from pathlib import Path
 from typing import Protocol
 
 from pacha.models.datasets import DatasetSettings, ScopeContent
-from pacha.models.domain import Evaluation, InferenceRun, JobSheet, RunSettings, TrainingRun
+from pacha.models.domain import (
+    BoxResult,
+    Evaluation,
+    InferenceRun,
+    JobSheet,
+    RunSettings,
+    TrainingRun,
+)
 from pacha.models.job_settings import Setting, SettingShown
 from pacha.models.run_fields import RunFields
 from pacha.models.run_options import OptionViews
@@ -39,6 +46,7 @@ from pacha.shared_kernel.identifiers import (
     CardId,
     ComputerKeyId,
     DeploymentId,
+    DetectorId,
     EvaluationId,
     FieldValueId,
     InferenceRunId,
@@ -365,6 +373,64 @@ class JobValues(Protocol):
         """
 
 
+class RetiredValues(Protocol):
+    """The values that the organisation retired, which FieldValueView reads from Annotation.
+
+    A port of its own, so that the view serves it while the rest of ``JobValues`` waits for its
+    task (D-1038, C12 of D-1066).
+    """
+
+    def retired_among(self, values: set[FieldValueId]) -> set[FieldValueId]:
+        """Keep the values that the organisation retired (UC-26 E3, UC-43).
+
+        Args:
+            values: The values that a model's categories map to.
+
+        Returns:
+            The retired ones among them.
+        """
+
+
+class TimingLog(Protocol):
+    """The measurement log of the Desktop shell, which MeasurementLogView reads (D-1038, D-1059)."""
+
+    def minutes_per_1000(self, models: set[ModelId]) -> Mapping[ModelId, dt.timedelta]:
+        """Give the latest time that this computer measured for each model (IFR-10).
+
+        Args:
+            models: The models.
+
+        Returns:
+            The time for 1,000 media of each model that this computer timed; another computer's
+            timing says nothing of this one.
+        """
+
+
+class DetectorResults(Protocol):
+    """The stored results of a detector and the sequences nobody has answered (D-965).
+
+    A run records its boxes as Proposal records, which Annotation keeps as observations, and
+    the views of Annotation and Media serve them (D-1038).
+    """
+
+    def stored_results(self, detector: DetectorId) -> set[BoxResult]:
+        """Give what the detector's stored results found in each sequence (UC-26 V3.2).
+
+        Args:
+            detector: The detector.
+
+        Returns:
+            One entry for each sequence and stored result; a sequence may hold several.
+        """
+
+    def unanswered(self) -> set[SequenceId]:
+        """List the sequences that nobody has answered (UC-26 V3.2).
+
+        Returns:
+            The sequences.
+        """
+
+
 class HardwareFit(Protocol):
     """What a model to import needs of the hardware, and how this computer fares with it.
 
@@ -660,6 +726,9 @@ class ModelsPorts:
         option_views: The cards, deployments, batches and fields that a person picks from.
         job_kits: The job kits of the runs sent to an HPC.
         timings: The timings of models on this computer (time_models).
+        timing_log: The times that the timings measured, as the Desktop shell keeps them.
+        detector_results: The stored results of a detector and the unanswered sequences.
+        retired_values: The values that the organisation retired (UC-43).
         shown: The value of each setting that each expert last saw, so that PACHA refuses a change
             over one that another expert made (UC-26 E2, E6).
     """
@@ -686,4 +755,7 @@ class ModelsPorts:
     option_views: OptionViews
     job_kits: JobKitReader
     timings: TimingLine
+    timing_log: TimingLog
+    detector_results: DetectorResults
+    retired_values: RetiredValues
     shown: SeenVersions[Setting, SettingShown]

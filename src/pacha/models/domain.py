@@ -139,10 +139,15 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, slots=True)
 class BoxResult:
-    """The class diagrams name this type without its fields.
+    """One stored result of a detector on one sequence, as the threshold preview reads it (D-965).
 
-    Models uses it. The task that first needs its fields gives them.
+    Attributes:
+        sequence: The sequence.
+        best_score: The highest score of the result's boxes, or None when it found no box.
     """
+
+    sequence: SequenceId
+    best_score: float | None
 
 
 @dataclass(frozen=True, slots=True)

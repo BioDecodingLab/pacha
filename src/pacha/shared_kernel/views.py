@@ -3084,11 +3084,24 @@ class FieldValueView(ReadOnlyView):
     """
 
     def retired_among(self, values: set[FieldValueId]) -> set[FieldValueId]:
-        """Reads data that another module offers through this read-only view.
+        """Give the values that the organisation retired from their field (UC-43).
+
+        Models and datasets reads it to warn that a model still proposes a retired value (UC-26 E3).
 
         Steps that call it: list_retired_values_proposed 3.
+
+        Args:
+            values: The values to look up.
+
+        Returns:
+            The retired ones among them.
         """
-        raise NotImplementedError
+        rows = self._owner_file.rows(
+            'SELECT "id" FROM "field_value" WHERE "retired" = 1'
+            ' AND "id" IN (SELECT "value" FROM json_each(?))',
+            (identifier_list(values),),
+        )
+        return {FieldValueId(UUID(str(row[0]))) for row in rows}
 
     def closest_to(self, category: FieldValueId, job: ObservationFieldId) -> FieldValueId:
         """Reads data that another module offers through this read-only view.
@@ -3709,13 +3722,41 @@ class MeasurementLogView(ReadOnlyView):
         """
         raise NotImplementedError
 
-    def minutes_per_1000(self, models: set[ModelId]) -> set[ModelTiming]:
-        """Reads data that another module offers through this read-only view.
+    def minutes_per_1000(self, models: set[ModelId], computer: ComputerKeyId) -> set[ModelTiming]:
+        """Give the latest timing of each model that one computer measured (IFR-10, D-1059).
 
-        Steps that call it: list_model_timings 2.
+        A timing says how fast one computer is, so another computer's rows do not count (UC-26
+        E4).
+
+        Steps that call it: get_model_comparison 4 and list_model_timings 2.
+
+        Args:
+            models: The models.
+            computer: The computer whose timings count.
+
+        Returns:
+            One timing for each model that the computer timed.
         """
-        raise NotImplementedError
+        if not self._owner_file.exists():
+            return set()
+        named = to_column(models)
+        # The rows come oldest first, so the latest timing of a model overwrites the earlier ones.
+        latest = {
+            str(model): dt.timedelta(microseconds=int(str(per_1000)))
+            for model, per_1000 in self._owner_file.rows(LATEST_TIMINGS, (str(computer), named))
+        }
+        return {
+            ModelTiming(model=ModelId(UUID(model)), minutes_per1000_media=value)
+            for model, value in latest.items()
+        }
 
+
+LATEST_TIMINGS: Final = (
+    'SELECT "model", "per_1000_media" FROM "measurement_event"'
+    ' WHERE "computer" = ? AND "model" IN (SELECT "value" FROM json_each(?))'
+    ' AND "per_1000_media" IS NOT NULL ORDER BY "measured_at", "record"'
+)
+"""The query of ``MeasurementLogView.minutes_per_1000``: a computer's timings, oldest first."""
 
 FINISHED_CARDS: Final = (
     'SELECT k."id" FROM "card" k WHERE k."id" IN (SELECT "value" FROM json_each(?))'

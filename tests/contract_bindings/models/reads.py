@@ -62,10 +62,12 @@ class QueryBinding:
     Attributes:
         plain: The arrangement of a plain successful call, with the result it must give.
         meets: The reading of each precondition, by clause code; P1 is read by default.
+        refuses: The arrangement that makes each exception's condition hold, by clause code.
     """
 
     plain: Arranger
     meets: Mapping[str, Reading] = field(default_factory=dict)
+    refuses: Mapping[str, Arranger] = field(default_factory=dict)
 
     def reading_of(self, code: str) -> Reading:
         """Give the reading of a precondition, or the shared reading of P1."""
@@ -84,9 +86,9 @@ class QueryWorld:
     arranged: list[Arrangement] = field(default_factory=list)
 
     def arrange(self, clause: Clause) -> Call:
-        """Build the plain state; no clause of a query asks for another."""
-        del clause  # A query has no exception and no guarded postcondition here.
-        arrangement = self.binding.plain(self.world)
+        """Build the state that a clause asks for: the plain one, or an exception's."""
+        build = self.binding.refuses.get(clause.identifier, self.binding.plain)
+        arrangement = build(self.world)
         self.arranged.append(arrangement)
         return Call(self.world.service, arrangement.arguments)
 

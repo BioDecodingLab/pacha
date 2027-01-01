@@ -209,9 +209,9 @@ def _set_threshold(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # On
     record = str(uuid.uuid4())
     with own.transaction() as connection:
         connection.execute(
-            "INSERT INTO setting_record (record, setting, subject, threshold, superseded,"
+            "INSERT INTO setting_record (record, author, setting, subject, threshold, superseded,"
             " refused, made_at, arrived_at)"
-            " VALUES (?, 'DetectionThreshold', ?, ?, ?, ?, ?, ?)",
+            " VALUES (?, 'an expert', 'DetectionThreshold', ?, ?, ?, ?, ?, ?)",
             (
                 record,
                 str(detector),

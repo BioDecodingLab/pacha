@@ -92,8 +92,8 @@ decide from what their screen shows, so PACHA refuses the act of an expert who s
 
 _KEEP: Final = """
 INSERT INTO setting_record
-  (record, setting, subject, model, threshold, superseded, refused, made_at, arrived_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  (record, author, setting, subject, model, threshold, superseded, refused, made_at, arrived_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (record) DO UPDATE SET
   refused = excluded.refused, arrived_at = excluded.arrived_at
 """
@@ -199,6 +199,7 @@ class SettingRecorded[B: FrozenModel]:
             _KEEP,
             (
                 str(record.identifier),
+                str(record.author),
                 self._table.setting.value,
                 str(value.subject),
                 None if value.model is None else str(value.model),

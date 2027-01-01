@@ -375,6 +375,7 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         "first change to reach the cloud store stays (UC-26 E2, E6)",
         (
             required("record", "TEXT", "RecordId: the change's record"),
+            required("author", "TEXT", "PersonId: who made the change, whom UC-26 E2 names"),
             required("setting", "TEXT", "SettingKind"),
             required("subject", "TEXT", "ObservationFieldId or DetectorId"),
             optional("model", "TEXT", "ModelId: the current or comparison model set"),

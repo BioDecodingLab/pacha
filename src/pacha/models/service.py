@@ -17,6 +17,15 @@ from typing import Final
 
 from pydantic import JsonValue
 
+from pacha.models.comparison import (
+    count_moves,
+    may_be_compared,
+    may_do_the_job,
+    model_row,
+    suggested_trade_off,
+    threshold_in_force,
+)
+from pacha.models.comparison_reads import ComparisonReads
 from pacha.models.datasets import (
     BegunVersionId,
     DatasetDraft,
@@ -69,6 +78,7 @@ from pacha.models.errors import (
     ModelWeightsDeleted,
     ModelWeightsInUse,
     NoRoomForModelWeights,
+    ThresholdOutOfRange,
     WeightsAlreadyDeleted,
 )
 from pacha.models.job_settings import (
@@ -108,13 +118,15 @@ from pacha.models.run_reads import RunReads
 from pacha.models.run_reports import RunReports
 from pacha.models.runs import (
     ENDED_RUN_STATES,
+    JobChoice,
     OrderedModel,
     RunOrder,
     run_detector,
     sequences_to_classify,
 )
 from pacha.models.setting_rows import SettingReads
-from pacha.models.store import ModelFacts, ModelStore, StoredSummary
+from pacha.models.setting_rules import slot_change
+from pacha.models.store import ModelFacts, ModelStore
 from pacha.models.version_reads import VersionReads
 from pacha.models.version_records import (
     BegunBody,
@@ -293,13 +305,18 @@ _STATES_KEEPING_WEIGHTS: Final = frozenset(
 )
 
 
+def _is_kept_score(threshold: float) -> bool:
+    """Tell whether a stored result holds boxes down to a threshold; false for a NaN."""
+    return LOWEST_KEPT_SCORE <= threshold <= 1
+
+
 def _require_kept_score(threshold: float) -> None:
     """Refuse a threshold below the lowest score that a stored result keeps, or above 1 (P3).
 
     No stored result holds a box below that score, so such a threshold would show nothing more
-    (UC-26 E7). The comparison is also false for a NaN.
+    (UC-26 E7).
     """
-    if not LOWEST_KEPT_SCORE <= threshold <= 1:
+    if not _is_kept_score(threshold):
         argument, problem = "detection_threshold", f"a threshold lies in {LOWEST_KEPT_SCORE} to 1"
         raise InvalidInputError(argument, problem)
 
@@ -316,17 +333,14 @@ def _usable(facts: ModelFacts) -> bool:
     return facts.state is ModelState.REGISTERED and facts.imported_public and facts.untested
 
 
-def _threshold_shown(stored: StoredSummary) -> float | None:
-    """Give the detection threshold of a detector's summary: the one set, else the default.
-
-    A classifier has no threshold, and a public detector without a default has none until an
-    expert types one (UC-28 main.2, D-965).
-    """
-    if not stored.detector:
-        return None
-    if stored.detection_threshold is not None:
-        return stored.detection_threshold
-    return default_detection_threshold(stored.name, stored.version, stored.model_size)
+def _out_of_range(threshold: float) -> str:
+    """Say why the preview refuses a threshold that no stored result can show (UC-26 E7)."""
+    if threshold < LOWEST_KEPT_SCORE:
+        return (
+            f"the stored results keep boxes only down to {LOWEST_KEPT_SCORE}, so a lower "
+            "threshold could be neither previewed nor shown"
+        )
+    return f"a threshold lies from {LOWEST_KEPT_SCORE} to 1"
 
 
 def _every_sequence(sequences: list[SequenceId]) -> list[SequenceId]:
@@ -363,6 +377,7 @@ class Models:
         self._run_plans = RunPlans(runs, ports.plan_views, ports.scopes, ports.room)
         self._run_options = RunOptions(ports.option_views)
         self._settings = SettingReads(own)
+        self._comparisons = ComparisonReads(own)
         self._shown = ports.shown
         self._ports = ports
 
@@ -422,6 +437,14 @@ class Models:
             message = f"no field {job}"
             raise UnknownIdentifierError(message)
 
+    def _choice_in_use(self, job: ObservationFieldId) -> JobChoice:
+        """Give what the experts chose for a job, in which a removed model counts as no choice.
+
+        A choice and the removal of its model can come from two computers, in either order (D-228).
+        """
+        choices = self._store.job_choices()
+        return next((each for each in choices if each.job == job), JobChoice(job, None, None))
+
     def _show_settings(self, expert: PersonId, job: ObservationFieldId) -> None:
         """Keep what the expert sees on opening the choice of a job (UC-26 main.1)."""
         choice = self._settings.choice_of(job)
@@ -462,12 +485,7 @@ class Models:
         that is current for another job is refused too, since an imported public model becomes
         current without an acceptance (D-851).
         """
-        if (
-            facts.state is not ModelState.ACCEPTED
-            or facts.weights_retired
-            or facts.id == current
-            or species not in facts.jobs
-        ):
+        if not may_be_compared(facts, species, current):
             problem = "only an accepted species model that is not current can be compared"
             argument = "comparison_model"
             raise InvalidInputError(argument, problem)
@@ -1542,6 +1560,9 @@ class Models:
     def get_comparison_setting(self, expert: PersonId) -> ComparisonSetting:
         """Returns the species model and the comparison model now in use.
 
+        The local API answers 404 while no species model is current, and when no expert ever set or
+        removed a comparison model, since the result names who did.
+
         Use-case steps: UC-26 V2.4, UC-26 E6.1.
 
         Args:
@@ -1551,10 +1572,26 @@ class Models:
             Each field of the result and the data it comes from:
             current_species_model: species.currentModel.id (A210).
             comparison_model: species.comparisonModel.id (A211), empty when none is set.
-            set_by: the signer of the record that set A211 (envelope, D-580).
-            set_at: when that record was made (envelope, D-580).
+            set_by: the author of the choice that left the slot as it is (envelope, D-580): the
+                one that set or removed the comparison model, or the one that emptied the slot by
+                making a model current (UC-26 V2.5). After a counted removal of the comparison
+                model (D-228), the slot is empty and this stays the expert who filled it.
+            set_at: when that choice was made (envelope, D-580).
         """
-        raise NotImplementedError
+        del expert  # The local API offers the screen to an expert only (D-190).
+        species = self._ports.values.species_field()
+        choice = self._choice_in_use(species)
+        comparison = self._settings.comparison_changes(species)
+        if choice.current is None or not comparison:
+            message = "no comparison model was set beside a current species model"
+            raise UnknownIdentifierError(message)
+        change = slot_change(self._settings.current_changes(species), comparison)
+        return ComparisonSetting(
+            current_species_model=choice.current,
+            comparison_model=choice.comparison,
+            set_by=self._settings.author_of(change.record),
+            set_at=change.made_at,
+        )
 
     def get_continuation_proposal(
         self, ml_practitioner: PersonId, continued_from: TrainingRunId
@@ -1643,7 +1680,23 @@ class Models:
             set_by: the signer of the record that set A210 (envelope, D-580).
             set_at: when that record was made (envelope, D-580).
         """
-        raise NotImplementedError
+        del member  # Any identified member may read the model in use (D-190).
+        self._require_job(job)
+        changes = self._settings.current_changes(job)
+        # The job's row follows from these changes and reads a removed model as none (D-228), so
+        # a job with a model in use has a change.
+        if self._choice_in_use(job).current is None:
+            message = f"no model is current for {job}"
+            raise UnknownIdentifierError(message)
+        latest = changes[-1]
+        return CurrentModelSummary(
+            job=job,
+            current=latest.value,
+            # The change before the latest one names the model that the latest one replaced.
+            superseded=changes[-2].value if len(changes) > 1 else None,
+            set_by=self._settings.author_of(latest.record),
+            set_at=latest.made_at,
+        )
 
     def get_dataset_export(
         self, member: PersonId, dataset_version: DatasetVersionId, *, for_publication: bool
@@ -1808,7 +1861,20 @@ class Models:
             set_by: the signer of the record that set the threshold (envelope, D-580).
             set_at: when that record was made (envelope, D-580).
         """
-        raise NotImplementedError
+        del expert  # The local API offers the screen to an expert only (D-190).
+        self._require_detector(detector)
+        changes = self._settings.threshold_changes(detector)
+        if not changes:
+            # A default threshold was set by nobody, and the result names who set it.
+            message = f"no expert set a threshold of {detector}"
+            raise UnknownIdentifierError(message)
+        latest = changes[-1]
+        return DetectionSetting(
+            detector=detector,
+            detection_threshold=latest.value,
+            set_by=self._settings.author_of(latest.record),
+            set_at=latest.made_at,
+        )
 
     def get_download_outcome(
         self, ml_practitioner: PersonId, model_to_import: ModelToImport
@@ -2555,7 +2621,27 @@ class Models:
             suggestion: the model with fewer errors and its extra minutes, derived from the rows
                 (D-818).
         """
-        raise NotImplementedError
+        self._require_job(job)
+        current = self._settings.choice_of(job).current
+        listed = (self._store.facts(row.model) for row in self._listed_models())
+        fit = [facts for facts in listed if may_do_the_job(facts, job)]
+        minutes = self._ports.timing_log.minutes_per_1000({facts.id for facts in fit})
+        rows = tuple(
+            model_row(
+                facts,
+                self._comparisons.latest_evaluation(facts.id),
+                current=current,
+                minutes=minutes.get(facts.id),
+                accepted=self._comparisons.was_accepted(facts.id),
+            )
+            for facts in fit
+        )
+        return ModelComparison(
+            job=job,
+            models=rows,
+            other_chooser=self._comparisons.latest_other_chooser(job, expert),
+            suggestion=suggested_trade_off(rows, {facts.id for facts in fit if _usable(facts)}),
+        )
 
     def get_model_decision(self, expert: PersonId, model: ModelId) -> ModelDecisionView:
         """Returns the acceptance or rejection of the model and who made it.
@@ -2627,7 +2713,14 @@ class Models:
             weights_deleted: m.weightsRetired (C13.weightsRetired).
             imported_public: m.importedPublic (C13, derived).
         """
-        raise NotImplementedError
+        del member  # Any identified member may read why a model may not be used (D-190).
+        facts = self._store.facts(model)
+        return ModelStateNotice(
+            model=model,
+            state=facts.state,
+            weights_deleted=facts.weights_retired,
+            imported_public=facts.imported_public,
+        )
 
     def get_model_summary(
         self, ml_practitioner: PersonId, model_name: str, model_version: str, model_size: str
@@ -2679,7 +2772,7 @@ class Models:
             mapping=mapping_lines(stored.mapping),
             declared_training=declared_training(stored.declared),
             training_can_start=stored.trainable,
-            detection_threshold=_threshold_shown(stored),
+            detection_threshold=threshold_in_force(stored),
         )
 
     def get_out_of_memory_proposal(
@@ -2967,13 +3060,33 @@ class Models:
                 none at the old (A15, A17).
             moving_to_nothing_found: unanswered sequences with a stored box at the old threshold and
                 none at the new.
-            sequences_with_stored_result: sequences that hold the detector's stored result (A140).
+            sequences_with_stored_result: unanswered sequences that hold a stored result of the
+                detector (A140; UC-26 V3).
 
         Raises:
             ThresholdOutOfRange: The threshold lies below the lowest score the stored results keep,
                 or above 1 (UC-26 E7).
         """
-        raise NotImplementedError
+        del expert  # The local API offers the screen to an expert only (D-190).
+        self._require_detector(detector)
+        facts = self._store.facts(ModelId(detector))
+        if not _is_kept_score(detection_threshold):
+            raise ThresholdOutOfRange(_out_of_range(detection_threshold))
+        views = self._ports.detector_results
+        moves = count_moves(
+            views.stored_results(detector),
+            views.unanswered(),
+            old=threshold_in_force(facts),
+            new=detection_threshold,
+        )
+        return ThresholdPreview(
+            detector=detector,
+            detection_threshold=detection_threshold,
+            moving_to_detection=moves.to_detection,
+            moving_to_nothing_found=moves.to_nothing_found,
+            # UC-26 V3 counts only the unanswered sequences that hold a stored result.
+            sequences_with_stored_result=moves.with_result,
+        )
 
     def get_training_dataset_version(self, expert: PersonId, model: ModelId) -> DatasetVersionId:
         """Returns the dataset version that the model was trained on.
@@ -3580,7 +3693,17 @@ class Models:
             model: m.id.
             model_size: m.modelSize (C13.modelSize).
         """
-        raise NotImplementedError
+        species = self._ports.values.species_field()
+        choice = self._settings.choice_of(species)
+        # The list opens the choice of the comparison model, so the slot that it shows counts as
+        # seen. A comparison model that another expert sets meanwhile then refuses this expert's
+        # choice (UC-26 E6).
+        self._shown.note_read(expert, (SettingKind.COMPARISON_MODEL, species), choice.comparison)
+        return [
+            ModelOffer(model=row.model, model_size=row.model_size or "")
+            for row in self._listed_models()
+            if may_be_compared(self._store.facts(row.model), species, choice.current)
+        ]
 
     def list_configuration_problems(
         self, ml_practitioner: PersonId, configuration: TrainingRunConfiguration
@@ -3953,7 +4076,14 @@ class Models:
             minutes_per1000_media: the measurement event of time_models for the model (IFR-10;
                 D-1059).
         """
-        raise NotImplementedError
+        del expert  # The local API offers the screen to an expert only (D-190).
+        for model in models:
+            self._store.facts(model)  # P2: an unknown model answers 404.
+        minutes = self._ports.timing_log.minutes_per_1000(models)
+        return {
+            ModelTiming(model=model, minutes_per1000_media=value)
+            for model, value in minutes.items()
+        }
 
     def list_model_uses(self, ml_practitioner: PersonId, model: ModelId) -> list[ModelUseView]:
         """Lists what keeps the model from deletion.
@@ -4162,7 +4292,9 @@ class Models:
             Each field of the result and the data it comes from:
             value: v.id of a value of A134 mappedValue whose FieldValue is retired (UC-43).
         """
-        raise NotImplementedError
+        del expert  # The local API offers the screen to an expert only (D-190).
+        facts = self._store.facts(model)
+        return self._ports.retired_values.retired_among(set(facts.mapping.values()))
 
     def list_reviewed_evaluations(
         self, expert: PersonId, model: ModelId
@@ -4263,7 +4395,12 @@ class Models:
             value: c.id of a species model with no evaluation that has the detector in use (A244
                 detectorInUse).
         """
-        raise NotImplementedError
+        del expert  # The local API offers the screen to an expert only (D-190).
+        self._require_detector(detector)
+        current = self._choice_in_use(self._ports.values.species_field()).current
+        if current is None or self._settings.evaluated_on(current, ModelId(detector)):
+            return set()
+        return {current}
 
     def list_species_models_reading_boxes(
         self, member: PersonId, detector: DetectorId
@@ -4463,7 +4600,14 @@ class Models:
             value: v.id of a value that the job's current model proposes (A134) and the selected
                 model does not.
         """
-        raise NotImplementedError
+        del expert  # The local API offers the screen to an expert only (D-190).
+        self._require_job(job)
+        selected = self._store.facts(model)
+        current = self._choice_in_use(job).current
+        if current is None:
+            return set()
+        proposed = self._store.facts(current).mapping.values()
+        return set(proposed) - set(selected.mapping.values())
 
     def post_choice_notice(self, expert: PersonId, job: ObservationFieldId) -> None:
         """Posts the notice that the expert is choosing the model of the job.

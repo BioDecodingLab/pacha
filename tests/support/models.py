@@ -73,6 +73,7 @@ from tests.support.bus import History, Waiting, arrival
 from tests.support.by_hand import RowsByHand
 from tests.support.classification import ImportedCard, card_records
 from tests.support.clock import FakeClock
+from tests.support.comparison import FakeDetectorResults, FakeTimingLog
 from tests.support.desktop_shell import ShellSetup, shell_in
 from tests.support.media_upload import InlineApart
 from tests.support.run_fields import FakeRunFields
@@ -272,6 +273,7 @@ class FakeFields:
 
     Attributes:
         values: The value of each field by its lower-case name.
+        retired: The values that the organisation retired (UC-43).
     """
 
     values: dict[ObservationFieldId, dict[str, FieldValueId]] = dataclasses.field(
@@ -280,6 +282,12 @@ class FakeFields:
             SPECIES: {"animal, sin especie": NO_SPECIES},
         }
     )
+
+    retired: set[FieldValueId] = dataclasses.field(default_factory=set)
+
+    def retired_among(self, values: set[FieldValueId]) -> set[FieldValueId]:
+        """Keep the values that the test retired."""
+        return values & self.retired
 
     def has_job(self, job: ObservationFieldId) -> bool:
         """Tell whether the test arranged the field."""
@@ -434,6 +442,7 @@ class _Fakes:
     """The fakes of one world that a test reads or arranges, each one new for the world."""
 
     line_files: FakeFiles
+    timing_log: FakeTimingLog
     source: FakeSource = dataclasses.field(default_factory=FakeSource)
     cloud: FakeCloud = dataclasses.field(default_factory=FakeCloud)
     room: FakeRoom = dataclasses.field(default_factory=FakeRoom)
@@ -445,6 +454,7 @@ class _Fakes:
     )
     hardware: FakeHardware = dataclasses.field(default_factory=FakeHardware)
     sources: FakeSources = dataclasses.field(default_factory=FakeSources)
+    detector_results: FakeDetectorResults = dataclasses.field(default_factory=FakeDetectorResults)
     versions: FakeVersionViews = dataclasses.field(default_factory=FakeVersionViews)
     sequence_views: FakeSequenceViews = dataclasses.field(default_factory=FakeSequenceViews)
     run_views: FakeRunViews = dataclasses.field(default_factory=FakeRunViews)
@@ -532,6 +542,8 @@ class ModelsWorld:
         timing_files: The weights files that the timings of models read.
         line_files: The weights files that the line of runs reads.
         signers: The person of each computer's key, who signs the runs that a restart takes up.
+        timing_log: The measurement log of the shell, which the comparison reads.
+        detector_results: The stored results of the detectors and the unanswered sequences.
     """
 
     folder: Path
@@ -562,6 +574,8 @@ class ModelsWorld:
     timing_files: FakeFiles
     line_files: FakeFiles
     signers: dict[ComputerKeyId, PersonId]
+    timing_log: FakeTimingLog
+    detector_results: FakeDetectorResults
     rows_by_hand: RowsByHand = dataclasses.field(init=False)
 
     def __post_init__(self) -> None:
@@ -588,7 +602,7 @@ class ModelsWorld:
         (folder / "shell").mkdir(parents=True, exist_ok=True)
         with open_own_file(folder) as own, shell_in(folder / "shell") as shell:
             history, outbox, clock = _recording(own, accepting=accepting)
-            fakes = _Fakes(FakeFiles(folder / "weights"))
+            fakes = _Fakes(FakeFiles(folder / "weights"), FakeTimingLog(outbox.waiting.made, KEY))
             line_ports = _line_ports(folder, shell, fakes, outbox, clock)
             runs = CardClassifications(own, line_ports)
             people = {
@@ -621,6 +635,9 @@ class ModelsWorld:
                 option_views=fakes.option_views,
                 job_kits=fakes.run_views,
                 timings=ModelTimings(own, _timing_ports(line_ports, timing_files)),
+                timing_log=fakes.timing_log,
+                retired_values=fakes.fields,
+                detector_results=fakes.detector_results,
                 shown=SeenVersions.following(outbox.bus),
             )
             yield cls(
@@ -652,6 +669,8 @@ class ModelsWorld:
                 timing_files,
                 fakes.line_files,
                 fakes.signers,
+                fakes.timing_log,
+                fakes.detector_results,
             )
 
     def restart(self) -> None:

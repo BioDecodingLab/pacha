@@ -21,9 +21,11 @@ from pacha.models.option_views import RunOptionViews
 from pacha.models.ports import ModelsPorts
 from pacha.models.run_fields import AnnotationRunFields
 from pacha.models.service import Models
+from pacha.models.timing_log import ShellTimingLog
 from pacha.models.timings import ModelTimings, TimingPorts
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.views import (
+    FieldValueView,
     OrganisationView,
     OwnerFile,
     StorageAccountView,
@@ -87,6 +89,9 @@ def models_wiring(parts: ComposedModule) -> Models:
         option_views=RunOptionViews.in_folder(parts.folder),
         job_kits=kits,
         timings=timings,
+        timing_log=ShellTimingLog.in_folder(parts.folder, parts.key),
+        detector_results=views,
+        retired_values=FieldValueView(OwnerFile.of(parts.folder, Module.ANNOTATION)),
         shown=parts.seen.settings,
     )
     # The lines and the timings look for owed work when PACHA opens, once records arrived and
