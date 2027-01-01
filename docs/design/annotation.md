@@ -758,7 +758,7 @@ The following table gives the rule:
 | The time of a vote | A new version of the rule votes every sequence again within the 36 ms a sequence of [QA-8](../quality-attributes.md). The vote finds the answers and the tracks of a sequence by an index, and the nightly benchmark measures it on ten boxed photos a sequence. |
 | The same boxes everywhere | No record carries a box in force and no person's box changes ([D-241](../decisions.md#phase-2-requirements-september-to-november-2026)). Each computer derives the rows from the records that arrived, so a replay writes them again (C52 of [D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). |
 
-No screen and no export shows the boxes in force yet: each screen goes on showing each person's box.
+The export writes the boxes and the behaviour spans in force, as [The rows of a box and of a span](publication-and-analysis.md#the-rows-of-a-box-and-of-a-span) says. No screen shows the boxes in force yet: each screen goes on showing each person's box.
 
 ## How a rank of a species field becomes Final
 

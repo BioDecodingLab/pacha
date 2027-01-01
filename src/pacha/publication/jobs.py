@@ -21,6 +21,7 @@ from pacha.shared_kernel.copied_tables import CopiedTables
 from pacha.shared_kernel.dtos import ExportRequest, Position
 from pacha.shared_kernel.enumerations import SamplingDesign
 from pacha.shared_kernel.identifiers import (
+    DeploymentId,
     ObservationFieldId,
     PersonId,
     RuleVersionNumber,
@@ -41,6 +42,8 @@ class PackagePlan:
         contributors: The people and institutions that the package's surveys credit.
         files: The files that leave and the reason for each that stays.
         published: The package that PACHA keeps for it when it is for publication, else None.
+        boxed: The deployments whose box rows PACHA keeps for the package, in the order that it
+            writes them.
     """
 
     exact: tuple[Position, ...]
@@ -48,6 +51,7 @@ class PackagePlan:
     contributors: tuple[Contributor, ...]
     files: FilePlan
     published: PublishedPackage | None
+    boxed: tuple[DeploymentId, ...]
 
 
 type PlanSource = CopiedTables | tuple[PackagePlan, ...]

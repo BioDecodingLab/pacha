@@ -6,6 +6,10 @@ the plain folder goes (D-880). A retry unlocks the finished files into a new sta
 copies only the others. The job holds rows with exact places, so it is locked too. It holds no
 password: the key that locks a locked package stands in for it (QA-0).
 
+The box rows of a package wait here too, one locked file for each deployment. PACHA reads them
+while the session is open and writes them after the session closes. It holds one deployment at a
+time, so a season of files never sits in memory (QA-6, TC-4).
+
 Each export keeps one folder, named by its task in the list of background work, so a retry of
 that task finds it, and so does the next start after a power cut. The request is kept before the
 work goes apart, without plans until PACHA has read the rows, so an export that stops at any later
@@ -18,7 +22,7 @@ import dataclasses
 import logging
 import shutil
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import Final
 
@@ -27,7 +31,9 @@ from pydantic import ConfigDict, TypeAdapter, ValidationError, with_config
 from pacha.publication.facts import RestartFacts
 from pacha.publication.jobs import ExportAttemptId, ExportJob, PackagePlan
 from pacha.publication.package import MEDIA_FOLDER
-from pacha.shared_kernel.identifiers import TaskId
+from pacha.publication.rows import BoxRow
+from pacha.shared_kernel.enumerations import SamplingDesign
+from pacha.shared_kernel.identifiers import DeploymentId, TaskId
 from pacha.shared_kernel.own_lock import WrongKeyError, read_locked, save_locked
 from pacha.shared_kernel.record_files import PARTIAL_SUFFIX, save_whole
 
@@ -37,6 +43,7 @@ KEPT_FOLDER: Final = "kept"
 """The folder of the staging folder that holds what stopped exports keep (UC-11 E6)."""
 _JOB: Final = "export.locked"
 _FILES: Final = "files"
+_BOXES: Final = "boxes"
 _FACTS: Final = "facts.locked"
 
 
@@ -57,6 +64,7 @@ class KeptExport:
 
 _ADAPTER: Final = TypeAdapter(KeptExport)
 _FACTS_ADAPTER: Final = TypeAdapter(RestartFacts)
+_BOX_ADAPTER: Final = TypeAdapter(list[BoxRow])
 
 # The kept request goes without its password, so no kept file holds it (QA-0, D-951).
 _NO_PASSWORD: Final = {"password": None}  # nosec B105  # The update removes a password.
@@ -93,6 +101,60 @@ class KeptExports:
         content = _ADAPTER.dump_json(dataclasses.replace(export, job=job), warnings="error")
         save_locked(folder / _JOB, content)
         save_locked(folder / _FACTS, _FACTS_ADAPTER.dump_json(job.facts, warnings="error"))
+
+    def keep_boxes(
+        self,
+        task: TaskId,
+        attempt: ExportAttemptId,
+        design: SamplingDesign,
+        groups: Iterable[tuple[DeploymentId, list[BoxRow]]],
+    ) -> tuple[DeploymentId, ...]:
+        """Keep the box rows of one package, locked, as its deployments are read.
+
+        Args:
+            task: The export's task.
+            attempt: The start that read the rows.
+            design: The package's sampling design, since a deployment may sit in two packages.
+            groups: Each deployment with its rows, which this call takes one at a time.
+
+        Returns:
+            The deployments that it kept, in the order given.
+        """
+        folder = self._boxes_of(task, attempt, design)
+        kept: list[DeploymentId] = []
+        for deployment, rows in groups:
+            folder.mkdir(parents=True, exist_ok=True)
+            save_locked(folder / deployment.hex, _BOX_ADAPTER.dump_json(rows, warnings="error"))
+            kept.append(deployment)
+        return tuple(kept)
+
+    def read_boxes(
+        self,
+        task: TaskId,
+        attempt: ExportAttemptId,
+        design: SamplingDesign,
+        deployments: Iterable[DeploymentId],
+    ) -> Iterator[list[BoxRow]]:
+        """Read the box rows that an export kept, one deployment at a time.
+
+        A file that is lost or does not open ends the export with its error, because a package
+        without those rows would look whole.
+
+        Args:
+            task: The export's task.
+            attempt: The start that read the rows.
+            design: The package's sampling design.
+            deployments: The deployments whose rows ``keep_boxes`` kept.
+
+        Yields:
+            The rows of each deployment, in the order given.
+        """
+        folder = self._boxes_of(task, attempt, design)
+        for deployment in deployments:
+            yield _BOX_ADAPTER.validate_json(read_locked(folder / deployment.hex))
+
+    def _boxes_of(self, task: TaskId, attempt: ExportAttemptId, design: SamplingDesign) -> Path:
+        return self._kept / task.hex / _BOXES / attempt.hex / design.value
 
     def load(self, task: TaskId) -> KeptExport | None:
         """Read what an export kept.
@@ -177,14 +239,15 @@ class KeptExports:
             save_whole(package / MEDIA_FOLDER / path.name, content)
 
     def discard_files(self, task: TaskId) -> None:
-        """Remove the finished files that the export kept, and keep its request.
+        """Remove the finished files and box rows that the export kept, and keep its request.
 
         Args:
             task: The export's task.
         """
-        folder = self._kept / task.hex / _FILES
-        if folder.exists():
-            shutil.rmtree(folder, onexc=_log_leftover)
+        for name in (_FILES, _BOXES):
+            folder = self._kept / task.hex / name
+            if folder.exists():
+                shutil.rmtree(folder, onexc=_log_leftover)
 
     def discard(self, task: TaskId) -> None:
         """Remove everything that the export kept, which ends its retry.

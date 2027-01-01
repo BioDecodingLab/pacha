@@ -7,7 +7,7 @@ staging folder, the records and the list of background work (UC-11 main.3, main.
 import datetime as dt
 import json
 import uuid
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import closing
 from pathlib import Path
 
@@ -22,7 +22,7 @@ from pacha.publication.exporting import contributors_of
 from pacha.publication.gps import holds_gps
 from pacha.publication.metadata import Contributor, PackageMetadata
 from pacha.publication.records import RecordType
-from pacha.publication.rows import PackageSources
+from pacha.publication.rows import BoxRow, PackageSources
 from pacha.publication.staging import FileCopy, StagedExport, StagedPackage
 from pacha.shared_kernel.copied_tables import CopiedTables
 from pacha.shared_kernel.dtos import ExportRequest, Position
@@ -257,10 +257,17 @@ def test_the_contributors_of_every_package_are_read_before_the_first_file_is_cop
         copy: FileCopy | None = None,
         exact_places: Iterable[Position] = (),
         restore: Callable[[Path], None] | None = None,
+        boxes: Iterable[Sequence[BoxRow]] = (),
     ) -> StagedPackage:
         steps.append("build")
         return built(
-            staged, sources, metadata, copy=copy, exact_places=exact_places, restore=restore
+            staged,
+            sources,
+            metadata,
+            copy=copy,
+            exact_places=exact_places,
+            restore=restore,
+            boxes=boxes,
         )
 
     # The service calls the name that it imported, so the patch replaces that name.

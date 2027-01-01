@@ -26,7 +26,9 @@ because the coordinator fixes the package at that deployment (UC-11 E3).
 ``scan_for_exact_coordinates`` is the second check of a package that carries no exact places
 (UC-11 E8, QA-0). It reads every cell of every table, every text and number of the descriptor,
 the GPS block of every still and the tags and tracks of every clip, because a coordinate leaks as
-easily through a note that a person typed as through a column that the writer fills.
+easily through a note that a person typed as through a column that the writer fills. The four
+columns of a box in ``observations.csv`` are the one exception: they hold shares of a photo, such
+as 0.451 of its width, and never a place.
 """
 
 import csv
@@ -45,7 +47,7 @@ from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT4
 
 from pacha.publication import standard
-from pacha.publication.camtrap_dp import MediaColumn
+from pacha.publication.camtrap_dp import MediaColumn, ObservationsTableColumn
 from pacha.publication.cell_text import number_text
 from pacha.publication.clips import UnreadableClipError, clip_holds_gps
 from pacha.publication.gps import UnreadableStillError, holds_gps
@@ -76,6 +78,18 @@ _MOST_DECIMALS: Final = 15
 _GRID: Final = Decimal("0.1")
 _FOUND: Final = "holds an exact coordinate of a station of the package"
 _GPS_FIELD: Final = "GPS metadata"
+# The box columns hold shares of the photo's width and height, which PACHA computes from the
+# boxes in force. A share such as 0.451 would match a station at 0.4512 degrees south of
+# the equator and stop an export that holds no place in those cells.
+_BOX_COLUMNS: Final = frozenset(
+    column.value
+    for column in (
+        ObservationsTableColumn.BBOX_X,
+        ObservationsTableColumn.BBOX_Y,
+        ObservationsTableColumn.BBOX_WIDTH,
+        ObservationsTableColumn.BBOX_HEIGHT,
+    )
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -337,6 +351,7 @@ def _is_still(name: str) -> bool:
 def _scan_table(path: Path, name: str, known: Collection[Decimal]) -> list[Problem]:
     """Read each cell of a table, naming the row and the column that holds a coordinate."""
     table = next((item for item in Table if item.file_name == name), None)
+    shares = _BOX_COLUMNS if table is Table.OBSERVATIONS else frozenset()
     problems: list[Problem] = []
     try:
         with path.open(encoding="utf-8", newline="") as handle:
@@ -347,7 +362,7 @@ def _scan_table(path: Path, name: str, known: Collection[Decimal]) -> list[Probl
                 problems.extend(
                     Problem(name, number, _column(header, index), _named(table, record), _FOUND)
                     for index, cell in enumerate(cells)
-                    if _holds_exact(cell, known)
+                    if _column(header, index) not in shares and _holds_exact(cell, known)
                 )
     except (OSError, ValueError, csv.Error) as error:
         problems.append(Problem(name, None, None, None, f"cannot be read as a table: {error}"))

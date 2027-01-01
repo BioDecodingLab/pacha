@@ -26,6 +26,7 @@ Media, Annotation and, at the level «models only», Models and datasets.
 them, `levels.py` picks the values that each level of evidence lets a field
 give, `observations.py` makes the observations from those values, and `rows.py`
 holds the frozen rows that these four exchange.
+`box_rows.py` makes the rows of the boxes in force, one deployment at a time.
 `camtrap_dp.py`, `descriptor.py`, `metadata.py` and `cell_text.py` write one
 Camtrap DP package from those rows. `standard.py` reads the copy of Camtrap DP
 1.0.2 in `camtrap_dp_1_0_2/`, `checks.py` validates a package against it without

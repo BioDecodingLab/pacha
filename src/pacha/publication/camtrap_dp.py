@@ -6,10 +6,11 @@ The writer decides nothing about what leaves PACHA: it writes the rows it gets, 
 what leaves (``places`` and ``package``) hand it rows that already follow them. It copies no media
 file.
 
-The writer fills only the columns that PACHA has facts for, and leaves the others empty. Two stay
-empty by rule: ``setupBy`` in every package, because a package for publication names no person
-and a task adds the names to internal packages, and ``mediaID`` of an observation, because every
-observation sits at the level «event» with its sequence as the event (UC-11 main.2, V1).
+The writer fills only the columns that PACHA has facts for, and leaves the others empty. One stays
+empty by rule in every package: ``setupBy``, because a package for publication names no person and
+a task adds the names to internal packages (UC-11 V1). ``observations.csv`` holds the rows of the
+level «event», with the sequence as the event, and then the rows of the level «media», one for
+each box, which alone fill ``mediaID`` and the four columns of the box (UC-11 main.2).
 
 A medium's ``filePath`` is where the package holds the file, when ``pacha.publication.package``
 copied it, and the file's name otherwise, which is the reference that a package without the file
@@ -18,8 +19,9 @@ carries.
 
 import csv
 import datetime as dt
+import itertools
 import json
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
 from typing import Final
@@ -28,6 +30,7 @@ from pacha.publication.cell_text import flag_text, instant_text, number_text, wh
 from pacha.publication.descriptor import package_descriptor
 from pacha.publication.metadata import PackageMetadata
 from pacha.publication.rows import (
+    BoxRow,
     DeploymentRow,
     MediumRow,
     ObservationRow,
@@ -127,7 +130,12 @@ COLUMNS: Final[Mapping[Table, type[StrEnum]]] = {
 _FAMILIES: Final = {MediaKind.STILL: "image/*", MediaKind.CLIP: "video/*"}
 
 
-def write_package(folder: Path, sources: PackageSources, metadata: PackageMetadata) -> None:
+def write_package(
+    folder: Path,
+    sources: PackageSources,
+    metadata: PackageMetadata,
+    boxes: Iterable[Sequence[BoxRow]] = (),
+) -> None:
     """Write the three tables and the descriptor of one package into an existing folder.
 
     The files are ``deployments.csv``, ``media.csv``, ``observations.csv`` and
@@ -137,6 +145,8 @@ def write_package(folder: Path, sources: PackageSources, metadata: PackageMetada
         folder: The folder of the package, which must exist.
         sources: What the package holds, as the reads of the export give it.
         metadata: What no table holds: the title, the licences, the version and the rest.
+        boxes: The box rows, one group for each deployment. The writer asks for one group at a
+            time, so a season of files never sits in memory at once (QA-6).
 
     Raises:
         ValueError: When a medium or an observation names a deployment that the package lacks,
@@ -153,25 +163,42 @@ def write_package(folder: Path, sources: PackageSources, metadata: PackageMetada
         MediaColumn,
         (_medium_cells(item, _listed(listed, item.deployment)) for item in sources.media),
     )
-    _write_table(
+    written = _write_table(
         folder / Table.OBSERVATIONS.file_name,
         ObservationsTableColumn,
-        (
-            _observation_cells(item, _listed(listed, item.deployment), metadata)
-            for item in sources.observations
+        itertools.chain(
+            (
+                _observation_cells(item, _listed(listed, item.deployment), metadata)
+                for item in sources.observations
+            ),
+            (
+                _box_cells(item, _listed(listed, item.observation.deployment), metadata)
+                for group in boxes
+                for item in group
+            ),
         ),
     )
-    text = json.dumps(package_descriptor(sources, metadata), ensure_ascii=False, indent=2)
+    descriptor = package_descriptor(
+        sources, metadata, media_level=written > len(sources.observations)
+    )
+    text = json.dumps(descriptor, ensure_ascii=False, indent=2)
     (folder / DESCRIPTOR_FILE).write_text(f"{text}\n", encoding="utf-8")
 
 
-def _write_table[C: StrEnum](path: Path, columns: type[C], rows: Iterable[Mapping[C, str]]) -> None:
-    """Write a table's header and rows as UTF-8 CSV, an empty cell where a row gives no value."""
+def _write_table[C: StrEnum](path: Path, columns: type[C], rows: Iterable[Mapping[C, str]]) -> int:
+    """Write a table's header and rows as UTF-8 CSV, an empty cell where a row gives no value.
+
+    Returns:
+        How many rows the table holds, which the writer learns only as it writes them.
+    """
+    written = 0
     with path.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.writer(handle, lineterminator="\n")
         writer.writerow([column.value for column in columns])
         for row in rows:
             writer.writerow([row.get(column, "") for column in columns])
+            written += 1
+    return written
 
 
 def _listed(
@@ -294,6 +321,25 @@ def _observation_cells(
         ObservationsTableColumn.CLASSIFICATION_PROBABILITY,
         observation.classification_probability,
         number_text,
+    )
+    return cells
+
+
+def _box_cells(
+    item: BoxRow, deployment: DeploymentRow, metadata: PackageMetadata
+) -> dict[ObservationsTableColumn, str]:
+    """Write the row of the level «media» of one box, from the facts of its animal's row."""
+    cells = _observation_cells(item.observation, deployment, metadata)
+    box = item.box
+    cells.update(
+        {
+            ObservationsTableColumn.OBSERVATION_LEVEL: "media",
+            ObservationsTableColumn.MEDIA_ID: str(item.medium),
+            ObservationsTableColumn.BBOX_X: number_text(box.bbox_x),
+            ObservationsTableColumn.BBOX_Y: number_text(box.bbox_y),
+            ObservationsTableColumn.BBOX_WIDTH: number_text(box.bbox_width),
+            ObservationsTableColumn.BBOX_HEIGHT: number_text(box.bbox_height),
+        }
     )
     return cells
 

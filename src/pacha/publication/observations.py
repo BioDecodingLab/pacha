@@ -22,11 +22,14 @@ The module decides the following points that the design leaves open. The planner
   neighbour, since Camtrap DP counts animals.
 - An observation names a machine as its classification method only when every field that gave it
   values came from a model, as at the level «models only» (D-204).
+- A behaviour with spans in force gives one observation for each span, from the span's start to
+  its end, instead of the one from the sequence's first medium to its last (D-689). A behaviour
+  whose spans all lie outside the export's period gives none (D-764).
 """
 
 import uuid
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from typing import Final
 
@@ -38,24 +41,46 @@ from pacha.publication.rows import (
     ObservationTag,
     ObservationType,
     SequenceRow,
+    SpanRow,
     TrackRow,
     ValueFacts,
 )
 from pacha.shared_kernel.enumerations import ClassificationMethod, FinalKind
-from pacha.shared_kernel.identifiers import SequenceId
+from pacha.shared_kernel.identifiers import FieldValueId, SequenceId, TrackId
 
 _TYPE_TERMS: Final = frozenset(item.value for item in ObservationType)
 
 _NAMESPACE: Final = uuid.uuid5(uuid.NAMESPACE_OID, "pacha.publication.observation")
 """Fixes the identifiers of the observations, so that an export of the same facts repeats them."""
 
+type AnimalBehaviour = tuple[TrackId, FieldValueId]
+"""One behaviour value of one animal, which the animal's track names."""
 
-def observations_of(
+type _Spans = Mapping[AnimalBehaviour, Sequence[SpanRow]]
+"""The spans in force of each behaviour of each animal, in the order of their starts."""
+
+
+def observation_id(name: str) -> CamtrapObservationId:
+    """Derive the identifier of an observation from the name of the facts that it holds.
+
+    Args:
+        name: The facts that tell the observation from every other one, such as its sequence and
+            its track.
+
+    Returns:
+        The identifier, the same for the same name on every export.
+    """
+    return CamtrapObservationId(uuid.uuid5(_NAMESPACE, name))
+
+
+def observations_of(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One per kind of fact that gives a row.
     sequences: Iterable[SequenceRow],
     tracks: Iterable[TrackRow],
     fields: Iterable[FieldValues],
     *,
     unclassified: AbstractSet[SequenceId] = frozenset(),
+    spans: Iterable[SpanRow] = (),
+    cut_away: AbstractSet[AnimalBehaviour] = frozenset(),
 ) -> list[ObservationRow]:
     """Make the observations of the sequences from the values that their fields gave.
 
@@ -66,11 +91,21 @@ def observations_of(
         unclassified: The sequences that the level covers and that no field classified, such as
             a sequence of a category that no model automated. Each gives one observation of type
             «unclassified», unless a field reached it.
+        spans: The behaviour spans in force, none at the level «models only». A span counts only
+            for a behaviour that a field gives, so the span of a field that stays out goes with
+            it (D-360).
+        cut_away: The behaviours whose spans in force all lie outside the export's period. They
+            give no observation.
 
     Returns:
         The observations in the order of the sequences, then of the tracks, then of the behaviour
-        values. A sequence that no field reached gives none, unless it is in ``unclassified``.
+        values, then of their spans. A sequence that no field reached gives none, unless it is in
+        ``unclassified``.
     """
+    spans_of = _grouped(
+        sorted(spans, key=lambda item: (item.start, item.end)),
+        lambda item: (item.track, item.value),
+    )
     fields_of = _grouped(fields, lambda item: item.sequence)
     tracks_of = _grouped(tracks, lambda item: item.sequence)
     rows: list[ObservationRow] = []
@@ -79,7 +114,7 @@ def observations_of(
         if not animals and sequence.id in unclassified:
             animals = [(None, [])]
         for track, own in animals:
-            rows.extend(_observations_of(sequence, track, own))
+            rows.extend(_observations_of(sequence, track, own, spans_of, cut_away))
     return rows
 
 
@@ -106,9 +141,17 @@ def _animals(
 
 
 def _observations_of(
-    sequence: SequenceRow, track: TrackRow | None, own: Sequence[FieldValues]
+    sequence: SequenceRow,
+    track: TrackRow | None,
+    own: Sequence[FieldValues],
+    spans_of: _Spans,
+    cut_away: AbstractSet[AnimalBehaviour],
 ) -> list[ObservationRow]:
-    """Make the observations of one animal: one for each behaviour value, or one without."""
+    """Make the observations of one animal.
+
+    Each behaviour value that the period keeps gives one observation, or one for each of its
+    spans. An animal with no such value gives one observation.
+    """
     by_column = {item.field.column: item for item in own if item.field.column is not None}
     species_field = by_column.get(ObservationColumn.SCIENTIFIC_NAME)
     species = _scientific_name(species_field)
@@ -124,31 +167,40 @@ def _observations_of(
         else ClassificationMethod.HUMAN
     )
     rows: list[ObservationRow] = []
-    for behaviour in _behaviours(by_column.get(ObservationColumn.BEHAVIOR)):
-        # Each behaviour value is its own observation, so the value joins the identifier (D-808).
-        name = (
-            f"{sequence.id}/{'' if track is None else track.id}/{behaviour.id if behaviour else ''}"
-        )
-        rows.append(
-            ObservationRow(
-                observation_id=CamtrapObservationId(uuid.uuid5(_NAMESPACE, name)),
-                deployment=sequence.deployment,
-                sequence=sequence.id,
-                event_start=sequence.start,
-                event_end=sequence.end,
-                observation_type=_type_of(
-                    by_column.get(ObservationColumn.OBSERVATION_TYPE), species_field, species
-                ),
-                scientific_name=species,
-                count=_count(by_column.get(ObservationColumn.COUNT)),
-                life_stage=_term(by_column.get(ObservationColumn.LIFE_STAGE)),
-                sex=_term(by_column.get(ObservationColumn.SEX)),
-                behavior=None if behaviour is None else behaviour.name,
-                individual=None if track is None else track.individual,
-                classification_method=method,
-                tags=tags,
+    for behaviour in _behaviours(by_column.get(ObservationColumn.BEHAVIOR), track, cut_away):
+        marked: Sequence[SpanRow] = ()
+        if track is not None and behaviour is not None:
+            marked = spans_of.get((track.id, behaviour.id), ())
+        for span in marked or (None,):
+            # Each behaviour value is its own observation, so the value joins the identifier
+            # (D-808). So do a span's ends: two spans of one value differ, even from one start.
+            name = (
+                f"{sequence.id}/{'' if track is None else track.id}/"
+                f"{behaviour.id if behaviour else ''}"
             )
-        )
+            if span is not None:
+                name = f"{name}/{span.start.isoformat()}/{span.end.isoformat()}"
+            rows.append(
+                ObservationRow(
+                    observation_id=observation_id(name),
+                    deployment=sequence.deployment,
+                    sequence=sequence.id,
+                    event_start=sequence.start if span is None else span.start,
+                    event_end=sequence.end if span is None else span.end,
+                    observation_type=_type_of(
+                        by_column.get(ObservationColumn.OBSERVATION_TYPE), species_field, species
+                    ),
+                    scientific_name=species,
+                    count=_count(by_column.get(ObservationColumn.COUNT)),
+                    life_stage=_term(by_column.get(ObservationColumn.LIFE_STAGE)),
+                    sex=_term(by_column.get(ObservationColumn.SEX)),
+                    behavior=None if behaviour is None else behaviour.name,
+                    individual=None if track is None else track.individual,
+                    classification_method=method,
+                    tags=tags,
+                    track=None if track is None else track.id,
+                )
+            )
     return rows
 
 
@@ -206,9 +258,18 @@ def _type_of(
     return ObservationType.ANIMAL if species is not None else ObservationType.UNCLASSIFIED
 
 
-def _behaviours(item: FieldValues | None) -> list[ValueFacts | None]:
-    """Give each behaviour value in the order of its name, or one empty entry when none."""
-    behaviours: list[ValueFacts | None] = list(_values(item))
+def _behaviours(
+    item: FieldValues | None, track: TrackRow | None, cut_away: AbstractSet[AnimalBehaviour]
+) -> list[ValueFacts | None]:
+    """Give the animal's behaviour values that the period keeps, in the order of their names.
+
+    The vote puts a behaviour with spans at those moments alone (D-689), so a value whose spans all
+    lie outside the period gives no observation (D-764). One empty entry stands for an animal with
+    no value left, so its count still goes out.
+    """
+    behaviours: list[ValueFacts | None] = [
+        value for value in _values(item) if track is None or (track.id, value.id) not in cut_away
+    ]
     return behaviours or [None]
 
 

@@ -21,6 +21,7 @@ from pydantic import JsonValue
 
 from pacha.publication import domain
 from pacha.publication.analysis_files import files_for, species_name
+from pacha.publication.box_rows import read_box_rows
 from pacha.publication.checks import Problem, scan_for_exact_coordinates
 from pacha.publication.destination import PackageLock
 from pacha.publication.domain import (
@@ -1427,7 +1428,7 @@ class Publication:
             # The copying and the writing can take half an hour, so the session closes before
             # they start and the core can empty the write-ahead logs again.
             with contextlib.closing(source):
-                plans = self._plans(job, source)
+                plans = self._plans(job, task, source)
             # Kept before the first copy, so that a stop at any file, a power cut included,
             # leaves what a retry goes on from (UC-11 E6.2).
             self._kept.save(task, KeptExport(job, plans))
@@ -1450,12 +1451,15 @@ class Publication:
                 copy=files,
                 exact_places=plan.exact,
                 restore=partial(self._kept.restore, task, job.attempt),
+                boxes=self._kept.read_boxes(task, job.attempt, plan.sources.design, plan.boxed),
             )
             run.one_more()
         return [plan.published for plan in plans if plan.published is not None]
 
-    def _plans(self, job: ExportJob, session: CopiedTables) -> tuple[PackagePlan, ...]:
-        """Read the rows of each design's package and decide what leaves, before any file moves."""
+    def _plans(
+        self, job: ExportJob, task: TaskId, session: CopiedTables
+    ) -> tuple[PackagePlan, ...]:
+        """Read each design's rows and box rows, and decide what leaves, before a file moves."""
         request = job.request
         read = read_packages(
             session,
@@ -1489,6 +1493,12 @@ class Publication:
                     contributors=contributors_of(session, protected.surveys),
                     files=plan_files(protected, request, job.choices),
                     published=published,
+                    boxed=self._kept.keep_boxes(
+                        task,
+                        job.attempt,
+                        design,
+                        read_box_rows(session, protected, request.evidence_level),
+                    ),
                 )
             )
         return tuple(plans)

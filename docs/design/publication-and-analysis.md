@@ -28,7 +28,7 @@ The following table defines each technical term this page relies on, with one ex
 | descriptor | The JSON file `datapackage.json` that names a package's tables, called resources, with their schemas, its licences and its metadata. | `write_package` writes it beside `deployments.csv`, `media.csv` and `observations.csv`. |
 | profile | The JSON Schema that a descriptor must satisfy; a descriptor names its profile by address in its `profile` key. | The check reads Camtrap DP's `camtrap-dp-profile.json` and reports a descriptor without `created`. |
 | table schema | The JSON file that lists the columns of a table, in order, with their types and rules. | `media-table-schema.json` lists the 11 columns of `media.csv`. |
-| kept files | What a stopped export keeps under `export-staging/kept/`, encrypted with the data folder's key: its request, its plans, what a retry compares and its finished photos and clips. | A retry of an export that stopped after 200 of 300 photos copies the other 100. |
+| kept files | What a stopped export keeps under `export-staging/kept/`, encrypted with the data folder's key: its request, its plans, its box rows, what a retry compares and its finished photos and clips. | A retry of an export that stopped after 200 of 300 photos copies the other 100. |
 | staging folder | The folder of the data folder where an export builds and checks its packages before anything reaches the destination. | `Staging` gives each export a folder there and deletes it when the export ends. |
 | protected station | A station where an answer or a program's guess named a sensitive species, and which stays protected ([D-949](../decisions.md#privacy-and-storage)). | A station whose first puma sighting made it protected keeps its code hidden in every package for publication. |
 | thread apart | A thread of its own that runs long work, so that the core's thread, which answers every call of the local API one at a time, stays free ([D-1059](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). | The export builds and writes its packages on a thread apart and hands its reports back to the core's thread. |
@@ -354,9 +354,53 @@ The design leaves the following points open, and the code decides them. The plan
 | The detector beside the species model | Open: UC-21 V12 counts a tapir where both models agree, the detector and the species model, which answer different fields. The code compares models field by field, so a detector that found nothing never stands against the classifier's tapir, and the planner settles whether it should, since `export_package` passes no automated category yet ([D-1114](../decisions.md#how-the-coding-runs)). |
 | The automated categories | The export does not yet read them from Models and datasets, so the caller of `read_packages` hands in the mapping, each category with its threshold. A model that is not in it automates nothing ([D-851](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | The level's name | `level_name` writes «model-only» for the models' level, in the package's description too ([D-204](../decisions.md#phase-2-requirements-september-to-november-2026), [D-316](../decisions.md#phase-2-requirements-september-to-november-2026)). |
-| The observation's identifier | A UUID derived from the sequence, the track and the behaviour value, so an export of the same facts repeats it. |
+| The observation's identifier | A UUID derived from the sequence, the track and the behaviour value, so an export of the same facts repeats it. A span's row adds the span's start and end, and a box row adds the medium and the instant. |
 
-The reads leave out the splits of a deployment, the median box of an observation, the classification timestamp, the classification probability and the behaviour spans. Each waits for the task that builds it.
+The reads leave out the splits of a deployment, the classification timestamp and the classification probability. Each waits for the task that builds it.
+
+### The rows of a box and of a span
+
+A package holds the box of each animal, and the start and end of each stretch of a behaviour, called a behaviour span (UC-11 main.2). The sequence's rows, of the level «event», still hold the animals and their counts. Camtrap DP takes a box only in a row that names its photo or clip, so each box gives a row of the level «media». `read_box_rows` in `publication/box_rows.py` makes those rows from the boxes that the vote of Annotation put in force.
+
+A sequence of two photos, taken five seconds apart, shows a deer whose count is 2, with a box on each photo. The export writes the following rows:
+
+| `observationLevel` | `mediaID` | `count` | `bboxX`, `bboxY`, `bboxWidth`, `bboxHeight` | `eventStart` |
+|---|---|---|---|---|
+| event | empty | 2 | empty | 09:00:00 |
+| media | first photo | empty | 0.45, 0.2, 0.3, 0.4 | 09:00:00 |
+| media | second photo | empty | 0.46, 0.2, 0.3, 0.4 | 09:00:05 |
+
+A behaviour with spans gives one «event» row for each span. A deer that walks from 09:00:01 to 09:00:02 and again from 09:00:06 to 09:00:09 gives two rows of walking, each with its own `eventStart` and `eventEnd`. A behaviour with no span in force keeps its one row, from the sequence's first medium to its last.
+
+The arbiter decided the following points under [D-1114](../decisions.md#how-the-coding-runs), reopenable:
+
+| Point | Decision |
+|---|---|
+| What a box row repeats | A box row repeats the type, the species, the life stage, the sex and the individual of the animal's «event» row. Its count and its behaviour stay empty, so no reader counts one animal twice ([D-208](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Its moment | `eventStart` and `eventEnd` both hold the moment of the photo, or of the box's frame in a clip. The standard has no other column for that moment. |
+| Which boxes go in | A box goes in when the vote put the box in force, `media.csv` holds its photo or clip and its animal has an «event» row. A box that is not in force stays out at every level of evidence. |
+| The level «models only» | That level writes no box and no span, since only people's answers give them. |
+| A restricted behaviour field | The field gives no span, as it gives no value ([D-360](../decisions.md#phase-2-requirements-september-to-november-2026), [D-955](../decisions.md#privacy-and-storage)). |
+| A protected station and a person | A box row holds the random code of a protected station, as the «event» row does (UC-11 V1). A person's box goes in too, and a package for publication still carries no photo of her ([D-760](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| The preview | The preview's count of observations leaves the box rows out. The count holds the «event» rows, one for each behaviour value or span of an animal. |
+
+The code decides the following points too, and the planner may reopen each ([D-1114](../decisions.md#how-the-coding-runs)):
+
+| Point | Decision of the code |
+|---|---|
+| Memory | PACHA reads the box rows of one deployment at a time and keeps each deployment's rows in a locked file until the table is written. A season of 390,000 files therefore never sits in memory at once (QA-6, TC-4). |
+| The period | A span that lies wholly outside the export's period, by the clock of its deployment, stays out ([D-764](../decisions.md#phase-2-requirements-september-to-november-2026)). A behaviour whose spans all lie outside the period gives no row, and its animal still goes out with its count. |
+| A span across an edge | The span keeps both its ends, so its `eventStart` can lie before the `deploymentStart` that the period cut. |
+| Tags and comments | A box row carries no observation tag, so a reader counts each tag once. The box row keeps the comment of its «event» row. |
+| The descriptor | `observationLevel` of the project names «media» only when the package holds a box row. |
+
+The rows of a box and of a span have the following limits:
+
+| Limit | What a reader sees |
+|---|---|
+| Whole seconds | The tables write whole seconds, so a box 3.5 seconds into a clip that starts at 09:00:00 reads 09:00:03. Two boxed frames of one second show the same moment. |
+| Time ranges of other fields | A field that an organisation adds may take time ranges ([D-804](../decisions.md#phase-2-requirements-september-to-november-2026)). The export writes the values of such a field as tags, without their ranges. |
+| A corrected clock | A span keeps the instants at which the person marked it. A clock correction of the card (UC-14 V14) moves the photos and not the span, so the span can stand apart from its sequence, and a period can then leave it out. |
 
 ## What an export writes into a staging folder
 
@@ -448,7 +492,7 @@ The scan also reports a clip that nobody can check: one that FFmpeg cannot open,
 
 Every file of `media/` is a still unless `media.csv` lists it as a clip, and a file elsewhere is one when its suffix names a still. Media reads every video format that FFmpeg reads ([D-1048](../decisions.md#technology-of-the-modules)), so a clip may end in «.mpg», in «.ts» or in nothing, and the writer gives it a media type that starts with «video/».
 
-A number is an exact coordinate when it has three decimals or more, lies off the grid of 0.1 degree and copies the exact latitude or longitude of one of the package's stations, rounded or cut at its own decimals. A still with a GPS block is a finding whatever the places are. Each problem names the file, the row and the column, never the coordinate, and the export raises `ExactCoordinateFound` when the scan returns any ([D-355](../decisions.md#privacy-and-storage)).
+A number is an exact coordinate when it has three decimals or more, lies off the grid of 0.1 degree and copies the exact latitude or longitude of one of the package's stations, rounded or cut at its own decimals. The four box columns of `observations.csv` are the exception: they hold shares of a photo, so a share of 0.451 is no latitude. A still with a GPS block is a finding whatever the places are. Each problem names the file, the row and the column, never the coordinate, and the export raises `ExactCoordinateFound` when the scan returns any ([D-355](../decisions.md#privacy-and-storage)).
 
 The design leaves the following points open, and the code decides them. The planner may reopen each ([D-1114](../decisions.md#how-the-coding-runs)):
 
