@@ -189,6 +189,24 @@ def test_an_answer_and_an_open_batch_each_block_a_regrouping() -> None:
     ]
 
 
+def test_each_sequence_shows_the_code_of_its_own_batch_and_each_batch_is_read_once() -> None:
+    larger, smaller = BatchId(uuid.UUID(int=8)), BatchId(uuid.UUID(int=9))
+    codes = {larger: BatchCode("B-2"), smaller: BatchCode("B-1")}
+    third = SequenceId(uuid.UUID(int=3))
+    reads: list[BatchId] = []
+
+    def code_of(asked: BatchId) -> BatchCode:
+        reads.append(asked)
+        return codes[asked]
+
+    blocked = blocked_sequences(
+        [FIRST, SECOND, third], (), {FIRST: larger, SECOND: smaller, third: larger}, code_of
+    )
+
+    assert [b.open_batch for b in blocked] == ["B-2", "B-1", "B-2"]
+    assert sorted(reads, key=str) == [larger, smaller]
+
+
 def test_the_night_share_counts_only_the_media_whose_night_is_measured() -> None:
     """A medium no task measured counts in neither part of the share (D-874)."""
     media = [

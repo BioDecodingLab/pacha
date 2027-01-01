@@ -35,7 +35,7 @@ from pacha.media.adapters import ADAPTERS as MEDIA_ADAPTERS
 from pacha.media.adapters import MEDIA_STORE_FOLDER
 from pacha.media.covered_media import CARD_UPLOAD
 from pacha.models.tables import open_own_file
-from pacha.shared_kernel.bus import ArrivedRecords
+from pacha.shared_kernel.bus import Arrival, ArrivedRecords
 from pacha.shared_kernel.dtos import (
     ArchiveConfirmation,
     ArchiveSource,
@@ -62,19 +62,22 @@ from pacha.shared_kernel.identifiers import (
     DeploymentId,
     ObservationFieldId,
     PersonId,
+    SequenceId,
     SurveyId,
     TaskId,
     VisitId,
 )
 from pacha.shared_kernel.own_lock import open_file
-from pacha.shared_kernel.records import card_named, make_record
+from pacha.shared_kernel.records import Verdict, card_named, make_record
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
 from tests.contract_bindings.field_register.scenes import change
-from tests.support.annotation import KEY, SHARED_FOLDER
+from tests.support.annotation import KEY, SHARED_FOLDER, PartitionWorld
+from tests.support.answers import AnswerScene
 from tests.support.bus import History, arrival
 from tests.support.card_queries import plain_request
 from tests.support.classification import CATEGORIES, DETECTOR, add_current_detector
 from tests.support.clock import START, FakeClock
+from tests.support.consensus import take_batch
 from tests.support.detectors import place_tiny_detector
 from tests.support.field_register import camera_details, new_deployment, new_visit
 from tests.support.media_samples import exif, photo
@@ -699,6 +702,95 @@ def test_the_result_of_a_card_s_first_import_names_its_task_and_counts_no_repeat
     # replaced no file and added none to an earlier import (UC-14 main.4; MQ16 of media.md).
     assert (result["import_task"], result["media_recorded"]) == (listed, 3)
     assert (result["replaced_files"], result["added_files"]) == (0, 0)
+
+
+def _changed_sequences(journey: Journey) -> Response:
+    """Ask which sequences the card's latest import changed (UC-14 V1.4)."""
+    ((visit,),) = journey.register("SELECT id FROM visit WHERE action = 'retrieval'")
+    return journey.ask("/media/list_changed_sequences", card_label=CARD_LABEL, visit=str(visit))
+
+
+def test_a_first_import_lists_its_sequence_as_new_and_answered_by_nobody(journey: Journey) -> None:
+    _import_three_photos(journey)
+    ((sequence,),) = journey.files.owner_file(Module.MEDIA).rows("SELECT id FROM sequence")
+
+    response = _changed_sequences(journey)
+
+    assert response.status_code == 200
+    assert response.json() == [
+        {
+            "sequence": sequence,
+            "gained_or_changed_photos": True,
+            "is_new": True,
+            "carries_answers": False,
+            "authors": [],
+        }
+    ]
+
+
+@dataclass(frozen=True)
+class AnnotatedElsewhere:
+    """What two annotators did to one sequence on another computer.
+
+    Attributes:
+        arrivals: The arrivals of the batch, of its two takes and of the answers.
+        author: The annotator whose answers count.
+        batch: The code of the batch that holds the sequence.
+    """
+
+    arrivals: tuple[Arrival, ...]
+    author: PersonId
+    batch: str
+
+
+def _annotate_elsewhere(folder: Path, sequence: SequenceId) -> AnnotatedElsewhere:
+    """Cut a batch over the sequence on another computer, where two annotators answer.
+
+    The arrival check refuses the second annotator's answers, as it does once her key is revoked.
+    """
+    with PartitionWorld.open(folder) as world:
+        scene = AnswerScene.take(world, held=(sequence,))
+        scene.record()
+        revoked = take_batch(world, scene.offer)
+        world.service.record_sequence_answers(
+            revoked.person, revoked.assignment, sequence, scene.answer()
+        )
+        written = [record for act in world.outbox.appended for record in act]
+        ((code,),) = world.rows("SELECT code FROM batch")
+    refused = [r.type == "Answer" and r.author == revoked.person for r in written]
+    assert any(refused)
+    arrivals = tuple(
+        arrival(record, minute, Verdict.NOT_COUNTED if refuses else Verdict.COUNTS)
+        for minute, (record, refuses) in enumerate(zip(written, refused, strict=True), start=1)
+    )
+    return AnnotatedElsewhere(arrivals, scene.holder, str(code))
+
+
+def test_an_answered_sequence_names_its_batch_and_only_the_author_whose_answer_was_accepted(
+    data_folder: ModuleFiles, tmp_path: Path
+) -> None:
+    history = History()
+    cards = tmp_path / "cards"
+    with _journey_over(data_folder, cards, history) as journey:
+        _import_three_photos(journey)
+    media = data_folder.owner_file(Module.MEDIA)
+    ((card,),) = media.rows("SELECT id FROM card")
+    ((sequence,),) = media.rows("SELECT id FROM sequence")
+    elsewhere = _annotate_elsewhere(tmp_path / "another", SequenceId(UUID(str(sequence))))
+    history.land(*elsewhere.arrivals)
+
+    with _journey_over(data_folder, cards, history) as journey:
+        changed = _changed_sequences(journey)
+        blocking = journey.ask("/media/list_sequences_blocking_regroup", card=str(card))
+
+    # Media noted both holds from the records, and Annotation's file gave the author and the code
+    # through its views (UC-14 V1.4, E12.1; D-1057).
+    assert (changed.status_code, blocking.status_code) == (200, 200)
+    [shown] = changed.json()
+    assert (shown["carries_answers"], shown["authors"]) == (True, [str(elsewhere.author)])
+    assert blocking.json() == [
+        {"sequence": sequence, "carries_answers": True, "open_batch": elsewhere.batch}
+    ]
 
 
 def _wait_for_the_run(journey: Journey) -> dict[str, object]:

@@ -533,11 +533,23 @@ class FakeChangeViews:
         return self.authors.get(sequence, frozenset())
 
     def code_of(self, batch: BatchId) -> BatchCode:
-        """Give the code that the test set for the batch."""
+        """Give the code that the test set for the batch.
+
+        Raises:
+            UnknownIdentifierError: When the test set no code, as for a batch that Annotation lacks.
+        """
+        if batch not in self.codes:
+            message = f"the test set no code for the batch {batch}"
+            raise UnknownIdentifierError(message)
         return self.codes[batch]
 
     def station_protected(self, deployment: DeploymentId) -> bool:
-        """Tell whether the test protected the deployment's station."""
+        """Tell whether the test protected the deployment's station.
+
+        The fake knows only the protected deployments. It therefore answers False for a deployment
+        that the register lacks, which the adapter refuses. ``get_media_move_result``, the one
+        caller, looks the deployment up first and never reaches that case.
+        """
         return deployment in self.protected
 
     def dataset_marks(self, media: frozenset[MediaId]) -> tuple[DatasetVersionMark, ...]:

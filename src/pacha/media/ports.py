@@ -936,6 +936,8 @@ class ChangeViews(Protocol):
     def authors_of(self, sequence: SequenceId) -> frozenset[PersonId]:
         """Give the people who answered a sequence (ObservationView, UC-14 V1.4).
 
+        An answer that the arrival check refused names nobody, since it holds no sequence either.
+
         Args:
             sequence: The sequence.
 
@@ -951,6 +953,9 @@ class ChangeViews(Protocol):
 
         Returns:
             The batch's code.
+
+        Raises:
+            UnknownIdentifierError: When Annotation's file holds no such batch.
         """
 
     def station_protected(self, deployment: DeploymentId) -> bool:
@@ -961,6 +966,9 @@ class ChangeViews(Protocol):
 
         Returns:
             True when the station has a protection date.
+
+        Raises:
+            UnknownIdentifierError: When the Field register holds no such deployment.
         """
 
     def dataset_marks(self, media: frozenset[MediaId]) -> tuple[DatasetVersionMark, ...]:
