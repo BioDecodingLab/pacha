@@ -4,7 +4,7 @@
  * PACHA asks nothing of it (UC-02 step 3; Figma frame 46:841).
  */
 
-import { type ReactNode, useId } from 'react';
+import { type ReactNode, useId, useRef } from 'react';
 
 import { CardHeader } from '../../components/CardHeader.tsx';
 import { Glyph } from '../../components/icons.tsx';
@@ -186,6 +186,8 @@ function NumberSection({
   const noteId = useId();
   const { draft, selected, onDraftChange } = editing;
   const shared = numberOfSelection(draft, selected, field);
+  // The keys of one typed number share a gesture, so undo takes the whole number back (D-296).
+  const typing = useRef<symbol | undefined>(undefined);
   const notVisible = markOfNotVisible(draft, selected, field.field);
   const range = field.range;
   return (
@@ -205,9 +207,14 @@ function NumberSection({
           value={shared.kind === 'same' ? shared.value : ''}
           onChange={(event) => {
             const typed = event.target.value;
+            typing.current ??= Symbol('typed number');
             onDraftChange(
               enterNumber(draft, selected, field, typed === '' ? undefined : Number(typed)),
+              typing.current,
             );
+          }}
+          onBlur={() => {
+            typing.current = undefined;
           }}
         />
         {field.unit === null || field.unit === '' ? null : (

@@ -69,11 +69,11 @@ export interface AnswerPanelProps {
   /** What she marked on each animal. */
   readonly draft: AnswerDraft;
   /** Called with the new draft after each choice. */
-  readonly onDraftChange: (draft: AnswerDraft) => void;
+  readonly onDraftChange: (draft: AnswerDraft, gesture?: symbol) => void;
   /** The counts she raised above the tracks of a species (UC-02 step 3, E5). */
   readonly raised: RaisedCounts;
   /** Called with the new counts after she raises one, lowers one or takes one away. */
-  readonly onRaisedChange: (raised: RaisedCounts) => void;
+  readonly onRaisedChange: (raised: RaisedCounts, gesture?: symbol) => void;
   /** The camera setup mark, which stands above the note on persons (frame 47:3888). */
   readonly setup?: ReactNode;
   /** What ends the card «Tu respuesta»: her comment. */
@@ -285,7 +285,7 @@ function YourAnswerCard({
   readonly statuses: readonly FieldStatus[];
   readonly draft: AnswerDraft;
   readonly raised: RaisedCounts;
-  readonly onRaisedChange: (raised: RaisedCounts) => void;
+  readonly onRaisedChange: (raised: RaisedCounts, gesture?: symbol) => void;
 }): ReactNode {
   const species = speciesFieldOf(fields);
   const speciesDone = species !== undefined && isDone(statuses, species);
@@ -350,8 +350,11 @@ function YourAnswerCard({
                   species={title}
                   tracks={group.tracks.length}
                   count={total}
-                  onCountChange={(next) => {
-                    onRaisedChange(raiseCount(raised, raisable, group.tracks.length, next));
+                  onCountChange={(next, gesture) => {
+                    onRaisedChange(
+                      raiseCount(raised, raisable, group.tracks.length, next),
+                      gesture,
+                    );
                   }}
                 />
               )

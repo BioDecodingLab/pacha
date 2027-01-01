@@ -1,7 +1,8 @@
 /**
- * The acts on a sequence that wait for the core: an acceptance of proposals, the removal of an
- * animal and «Luego» (UC-02 V5 and E7). They are kept apart from the drawing of the answer area,
- * since each one holds the panel until the core answers.
+ * The acts of the proposals card and of «Luego»: an acceptance, the removal of an animal and
+ * setting the sequence aside (UC-02 V5 and E7). They are kept apart from the drawing of the answer
+ * area, since a removal and «Luego» hold the panel until the core answers, and each press of the
+ * card takes its button away with the focus.
  */
 
 import { type RefObject, useEffect, useRef, useState } from 'react';
@@ -10,16 +11,12 @@ import { CallOutcome } from '../../api/local-api.ts';
 import { useLocalApi } from '../../api/LocalApiContext.tsx';
 import type { FieldToAnswer } from './answer-draft.ts';
 import { failure } from './failure.ts';
-import { PREPARING_TEXTS, PROPOSAL_TEXTS } from './proposal-texts.ts';
+import { PREPARING_TEXTS } from './proposal-texts.ts';
 import {
   type AcceptedDraft,
-  acceptInDraft,
-  callsFor,
-  keepingHers,
-  openCells,
+  acceptedBy,
   type ProposalAcceptance,
   proposalCells,
-  takenBy,
 } from './proposals.ts';
 import type { SequenceAnswer } from './save-answer.ts';
 import type { SequenceToAnswer } from './sequence-view.ts';
@@ -35,9 +32,9 @@ export interface CardActsContext {
   readonly sequence: SequenceToAnswer;
   /** The fields that she answers, once they are read. */
   readonly fields: readonly FieldToAnswer[] | undefined;
-  /** Her marks of this moment, which an answer of the core reads once it arrives. */
+  /** Her marks of this moment, on which an acceptance writes. */
   readonly latest: RefObject<AcceptedDraft>;
-  /** Writes her marks. */
+  /** Writes her marks as one act that undo reverses. */
   readonly write: (marks: AcceptedDraft) => void;
   /** The panel, which takes the focus once a pressed button goes. */
   readonly panel: RefObject<HTMLElement | null>;
@@ -47,8 +44,6 @@ export interface CardActsContext {
   readonly onNext: () => void;
   /** The keeping of her work, which stops before «Luego» ends it (UC-02 E2). */
   readonly keeping: Pick<WorkKeeping, 'settle' | 'resume'>;
-  /** Whether the core may hold proposals of the sequence that the screen has not read. */
-  readonly behind: boolean;
 }
 
 /** What the hook gives. */
@@ -57,8 +52,8 @@ export interface CardActs {
   readonly waiting: boolean;
   /** Why the last act failed; none while none has failed. */
   readonly problem: string | undefined;
-  /** Records each acceptance in turn, then writes what they took into her draft (UC-02 V5.3). */
-  readonly accept: (acceptances: readonly ProposalAcceptance[]) => Promise<void>;
+  /** Writes what the press accepts into her draft, as one act (UC-02 V5.3). */
+  readonly accept: (acceptances: readonly ProposalAcceptance[]) => void;
   /** Removes an animal with its track (UC-02 V5). */
   readonly remove: (track: string) => Promise<void>;
   /** Sets the sequence aside with what she marked and shows the next one (UC-02 V11, E7.2). */
@@ -66,7 +61,7 @@ export interface CardActs {
 }
 
 /**
- * Gives the acts that wait for the core, one at a time: while one waits, the others do nothing.
+ * Gives the acts, one at a time: while one waits for the core, the others do nothing.
  *
  * @param context - The sequence, her marks and the acts of the screen.
  * @returns The acts, with whether one is waiting and why the last one failed.
@@ -82,7 +77,6 @@ export function useCardActs({
   onRemoveAnimal,
   onNext,
   keeping,
-  behind,
 }: CardActsContext): CardActs {
   const api = useLocalApi();
   const [waiting, setWaiting] = useState(false);
@@ -91,6 +85,8 @@ export function useCardActs({
   // focus to the page, where no key of the screen works. The focus then returns to the panel
   // (WCAG 2.2, 2.4.3; D-1106).
   const fromPanel = useRef(false);
+  // An acceptance waits for nothing, so this count tells the effect below that she pressed.
+  const [presses, setPresses] = useState(0);
   const rememberFocus = (): void => {
     fromPanel.current = panel.current?.contains(document.activeElement) === true;
   };
@@ -101,55 +97,22 @@ export function useCardActs({
         panel.current?.focus();
       }
     }
-  }, [waiting, panel]);
+  }, [waiting, presses, panel]);
 
-  // Gives why the core refused a call, or undefined once every acceptance is recorded.
-  const record = async (
-    acceptances: readonly ProposalAcceptance[],
-    asked: readonly FieldToAnswer[],
-  ): Promise<string | undefined> => {
-    const cells = proposalCells(sequence.proposals);
-    for (const acceptance of acceptances) {
-      const atPress = latest.current.draft;
-      const open = openCells(cells, asked, sequence.fields, atPress);
-      const taken = takenBy(acceptance, open, asked);
-      // Her own answers stay in place (UC-02 V5.4).
-      const fills = keepingHers(taken, atPress, asked);
-      if (fills.length === 0) {
-        continue;
-      }
-      for (const call of callsFor(acceptance, cells, asked, fills, behind)) {
-        // Of several calls, one that has not left yet is dropped once her own answer takes the
-        // place of its value, or the core would record the model's value over hers (UC-02 V5.4).
-        if (keepingHers(call.fills, latest.current.draft, asked).length < call.fills.length) {
-          continue;
-        }
-        const result = await api.call('/annotation/accept_proposals', {
-          annotator,
-          sequence: sequence.sequence,
-          acceptance: call.acceptance,
-        });
-        if (result.outcome !== CallOutcome.Done) {
-          return `${PROPOSAL_TEXTS.acceptFailed} ${failure(result)}`;
-        }
-        // Her cards stay live while the core answers, so what she chose meanwhile stays hers
-        // too (UC-02 V5.4).
-        const now = latest.current;
-        write(acceptInDraft(now, keepingHers(call.fills, now.draft, asked), asked));
-      }
-    }
-    return undefined;
-  };
-
-  const accept = async (acceptances: readonly ProposalAcceptance[]): Promise<void> => {
+  const accept = (acceptances: readonly ProposalAcceptance[]): void => {
     if (fields === undefined || waiting) {
       return;
     }
     rememberFocus();
-    setWaiting(true);
+    setPresses((earlier) => earlier + 1);
     setProblem(undefined);
-    setProblem(await record(acceptances, fields));
-    setWaiting(false);
+    const marks = latest.current;
+    const cells = proposalCells(sequence.proposals);
+    const accepted = acceptedBy(marks, acceptances, cells, fields, sequence.fields);
+    // A press that only meets her own answers changes nothing (UC-02 V5.4).
+    if (accepted !== marks) {
+      write(accepted);
+    }
   };
 
   // The card's bin is disabled while an act waits, so a removal needs no check of its own.

@@ -1,4 +1,4 @@
-import { render, renderHook, screen, waitFor, within } from '@testing-library/react';
+import { act, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -31,6 +31,8 @@ import { PREPARING_TEXTS } from './proposal-texts.ts';
 import type { SequenceAnswer } from './save-answer.ts';
 import type { SequenceToAnswer } from './sequence-view.ts';
 import { TEXTS } from './texts.ts';
+import { BOXED, boxCore, HER_TRACKS } from './track-fixtures.ts';
+import { TRACK_TEXTS } from './track-texts.ts';
 import { useRecoveredWork } from './use-recovered-work.ts';
 
 // Each medium's file is a few invented bytes; jsdom decodes no image, so any bytes serve.
@@ -507,6 +509,51 @@ describe('a sequence comes back with her work (UC-02 V11 and E2)', () => {
       time_on_screen: 'PT45S',
     });
     expect(answer.track_answers[0]?.field_answers[0]?.value).toBe(TAPIR);
+  });
+
+  it('saves the kept work when the sequence returns after a box act and «Luego»', async () => {
+    const boxed: SequenceToAnswer = { ...BOXED, tracks: [...HER_TRACKS] };
+    // What the core gives back after «Luego»: her work, without the animal that she removed.
+    const returned: SequenceToAnswer = {
+      ...boxed,
+      tracks: [
+        { ...required(HER_TRACKS[0]), field_answers: required(KEPT.tracks[0]).field_answers },
+      ],
+      kept: { ...required(KEPT.kept ?? undefined), raised_counts: [{ species: TAPIR, count: 3 }] },
+    };
+    const core = await arrange(boxCore(CONTENTS, boxed).answer(KEEP, DONE).answer(SET_ASIDE, DONE));
+    await chooseTapir();
+    await userEvent.click(screen.getByRole('button', { name: ANSWER_TEXTS.biggerGroup }));
+    await userEvent.click(screen.getByRole('button', { name: ANSWER_TEXTS.raiseCount }));
+    // She removes Animal 2, the act on a box after which the canvas holds its own copy.
+    await userEvent.click(screen.getByRole('checkbox', { name: TRACK_TEXTS.mark(2) }));
+    await userEvent.click(screen.getByRole('checkbox', { name: TRACK_TEXTS.mark(1) }));
+    act(() => {
+      screen.getByRole('region', { name: /^Vista de la secuencia/u }).focus();
+    });
+    await userEvent.keyboard('{Shift>}{Delete}{/Shift}');
+    await screen.findByText(/Quitaste Animal 2/u);
+    core.answer('/annotation/get_next_sequence', {
+      outcome: CallOutcome.Done,
+      answer: returned,
+    });
+    await userEvent.click(laterButton());
+    await waitFor(() => {
+      expect(inputsOf(core, '/annotation/get_next_sequence')).toHaveLength(2);
+    });
+    await species();
+
+    await userEvent.click(doneButton());
+
+    await waitFor(() => {
+      expect(inputsOf(core, RECORD)).toHaveLength(1);
+    });
+    expect(required(inputsOf(core, RECORD)[0]).answer).toMatchObject({
+      comment: 'La cola se ve larga.',
+      marked_camera_setup: true,
+      raised_counts: [{ species: TAPIR, count: 3 }],
+      time_on_screen: 'PT42S',
+    });
   });
 
   it('says that PACHA recovered the work that her saved answer does not hold', async () => {

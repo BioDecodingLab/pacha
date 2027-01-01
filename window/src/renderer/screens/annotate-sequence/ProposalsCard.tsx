@@ -6,9 +6,9 @@
  *
  * Nothing here is chosen for her: two models that disagree show both values, neither as the
  * default (UC-02 E6). A field that is Done shows as done and takes no proposal (UC-02 step 2).
- * The screen records an acceptance through accept_proposals and then writes the values into her
- * draft, which the saved answer carries with the model that made each one. A list on the card
- * says of each result of a recompute how it was made (UC-02 V16.2).
+ * An acceptance writes the values into her draft, and her saved answer names the model of each.
+ * Until she saves, undo takes the press back (D-296). A list on the card says of each result of a
+ * recompute how it was made (UC-02 V16.2).
  */
 
 import { type ReactNode, useId } from 'react';
@@ -75,9 +75,9 @@ export interface ProposalsCardProps {
   readonly draft: AnswerDraft;
   /** Which of those values she accepted from a model. */
   readonly accepted: AcceptedValues;
-  /** Whether an acceptance or a removal is waiting for the core. */
+  /** Whether a removal, «Luego» or an act on boxes waits for the core. */
   readonly busy: boolean;
-  /** Why the last acceptance or removal failed; none while none has failed. */
+  /** Why the last removal or «Luego» failed; none while none has failed. */
   readonly problem: string | undefined;
   /** Accepts what she clicked. */
   readonly onAccept: (acceptance: ProposalAcceptance) => void;

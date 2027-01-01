@@ -903,6 +903,41 @@ test('an annotator passes the guide and accepts what agrees with the keyboard al
   );
 });
 
+test('an annotator accepts proposals, takes them back with Ctrl+Z and marks another species with the keyboard alone (UC-02 V5 step 4)', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await openStory(page, origin, storyIds, `${STORY}proposals`);
+  await settled(page, 'proposals');
+  await startAtTheTop(page);
+
+  const accept = page.getByRole('button', { name: 'Aceptar lo que coincide (2)' });
+  await tabTo(page, accept);
+  await page.keyboard.press('Enter');
+  const proposals = page.getByRole('region', { name: 'Propuestas de los modelos' });
+  await expect(proposals.getByText('aceptada', { exact: true })).toHaveCount(2);
+
+  await page.keyboard.press('Control+z');
+  await expect(proposals.getByText('aceptada', { exact: true })).toHaveCount(0);
+
+  await tabTo(page, page.getByRole('button', { name: 'Marcar todas' }));
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('/');
+  await page.keyboard.type('puma');
+  const puma = page
+    .getByRole('radiogroup', { name: 'Resultados de la búsqueda' })
+    .getByRole('radio', { name: /Puma/ });
+  await tabTo(page, puma);
+  await page.keyboard.press('Space');
+  await expect(puma).toBeChecked();
+  expect(await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()).toHaveProperty(
+    'violations',
+    [],
+  );
+});
+
 test('an annotator ends her batch with the keyboard alone (UC-02 V12)', async ({
   page,
   origin,

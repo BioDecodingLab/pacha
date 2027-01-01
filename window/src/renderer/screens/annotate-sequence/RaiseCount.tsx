@@ -22,8 +22,11 @@ export interface RaiseCountProps {
   readonly tracks: number;
   /** The count that the answer holds now: the tracks, or what she raised above them. */
   readonly count: number;
-  /** Called with the count she gives; a count that does not pass the tracks takes the raise away. */
-  readonly onCountChange: (count: number) => void;
+  /**
+   * Called with the count she gives; a count that does not pass the tracks takes the raise away.
+   * The keys of one typed number share a gesture, so undo takes the whole number back (D-296).
+   */
+  readonly onCountChange: (count: number, gesture?: symbol) => void;
 }
 
 /**
@@ -47,6 +50,7 @@ export function RaiseCount({
   const changed = useRef(false);
   // What she typed in the box, until she leaves it: a half-typed number never moves the count.
   const [typed, setTyped] = useState<string | undefined>(undefined);
+  const typing = useRef<symbol | undefined>(undefined);
   useEffect(() => {
     if (changed.current) {
       changed.current = false;
@@ -99,10 +103,12 @@ export function RaiseCount({
               setTyped(text);
               const number = Number(text);
               if (text !== '' && Number.isInteger(number) && number > tracks) {
-                onCountChange(number);
+                typing.current ??= Symbol('typed count');
+                onCountChange(number, typing.current);
               }
             }}
             onBlur={() => {
+              typing.current = undefined;
               setTyped(undefined);
             }}
           />

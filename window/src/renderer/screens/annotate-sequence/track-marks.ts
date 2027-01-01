@@ -6,12 +6,18 @@
 
 import type { AnswerDraft, FieldDraft, FieldToAnswer } from './answer-draft.ts';
 import type { BehaviourSpans, BehaviourStretch } from './behaviour-spans.ts';
+import type { AcceptedValues } from './proposals.ts';
 
 /** Her marks on one animal: the fields named here, and its stretches of behaviour. */
 export interface TrackMarks {
   /** A field with no mark holds undefined, so that writing the marks clears it. */
   readonly values: Readonly<Record<string, FieldDraft | undefined>>;
   readonly spans: readonly BehaviourStretch[];
+  /**
+   * The model of each value that she accepted, by field and value. A join, an undo and a redo
+   * carry it with the value, so her saved answer still names the model (UC-02 V5.4).
+   */
+  readonly accepted?: AcceptedValues[string] | undefined;
 }
 
 /** Her marks on some animals, by track. */
@@ -38,11 +44,16 @@ export interface MarksPort {
 
 const NO_MARKS: TrackMarks = { values: {}, spans: [] };
 
+// Marks with no accepted value carry no record of models.
+const modelsOrNone = (models: AcceptedValues[string]): AcceptedValues[string] | undefined =>
+  Object.keys(models).length === 0 ? undefined : models;
+
 /** Takes her marks on the tracks, each with every field that one of them has marked. */
 export function marksOf(
   draft: AnswerDraft,
   spans: BehaviourSpans,
   tracks: readonly string[],
+  accepted: AcceptedValues = {},
 ): Marks {
   const fields = [...new Set(tracks.flatMap((track) => Object.keys(draft[track] ?? {})))];
   return Object.fromEntries(
@@ -51,6 +62,7 @@ export function marksOf(
       {
         values: Object.fromEntries(fields.map((field) => [field, draft[track]?.[field]])),
         spans: spans[track] ?? [],
+        accepted: accepted[track],
       },
     ]),
   );
@@ -65,6 +77,14 @@ export function draftWith(draft: AnswerDraft, marks: Marks): AnswerDraft {
     return [track, Object.fromEntries(entries)] as const;
   });
   return { ...draft, ...Object.fromEntries(written) };
+}
+
+/** Writes the models of the marked fields and leaves those of the other fields as they are. */
+export function acceptedWith(accepted: AcceptedValues, marks: Marks): AcceptedValues {
+  const written = Object.entries(marks).map(
+    ([track, one]) => [track, { ...accepted[track], ...one.accepted }] as const,
+  );
+  return { ...accepted, ...Object.fromEntries(written) };
 }
 
 /** Gives each marked animal the stretches of its marks. */
@@ -99,10 +119,15 @@ export function joinedMarks(marks: Marks, first: string, second: string): Marks 
     ([field, value]) => value !== undefined && kept.values[field] === undefined,
   );
   const behaviours = taken.flatMap(([, value]) => (value?.kind === 'values' ? value.values : []));
+  const models = taken.flatMap(([field]) => {
+    const named = other.accepted?.[field];
+    return named === undefined ? [] : [[field, named] as const];
+  });
   return {
     [first]: {
       values: { ...kept.values, ...Object.fromEntries(taken) },
       spans: [...kept.spans, ...other.spans.filter((span) => behaviours.includes(span.behaviour))],
+      accepted: modelsOrNone({ ...kept.accepted, ...Object.fromEntries(models) }),
     },
   };
 }
@@ -114,6 +139,14 @@ export function renamedMarks(marks: Marks, named: (track: string) => string): Ma
 
 const listOf = (entry: FieldDraft | undefined): readonly string[] =>
   entry?.kind === 'values' ? entry.values : [];
+
+// Whether two entries say the same. The order of a field's values says nothing, and an acceptance
+// appends a value where a step writes the values in the order of the field's choices.
+function sameEntry(one: FieldDraft | undefined, other: FieldDraft | undefined): boolean {
+  const meant = (entry: FieldDraft | undefined): string =>
+    JSON.stringify(entry?.kind === 'values' ? [...entry.values].toSorted() : entry);
+  return meant(one) === meant(other);
+}
 
 // The stretches that the other list lacks.
 const without = (
@@ -132,6 +165,7 @@ function filled(held: TrackMarks, found: TrackMarks): TrackMarks {
   return {
     values: { ...found.values, ...Object.fromEntries(marked) },
     spans: [...held.spans, ...found.spans],
+    accepted: modelsOrNone({ ...found.accepted, ...held.accepted }),
   };
 }
 
@@ -199,7 +233,7 @@ function steppedEntry(
   needed: readonly string[],
   madeWhole: boolean,
 ): FieldDraft | undefined {
-  const changed = madeWhole || JSON.stringify(now) !== JSON.stringify(was);
+  const changed = madeWhole || !sameEntry(now, was);
   if (field?.several_values !== true) {
     const entry = changed ? now : becomes;
     return entry === undefined && needed.length > 0 ? { kind: 'values', values: needed } : entry;
@@ -218,6 +252,30 @@ function steppedEntry(
   }
   const values = field.choices.map((one) => one.value).filter((value) => held.includes(value));
   return { kind: 'values', values };
+}
+
+// The values that an entry holds, as the models of accepted values name them.
+function valuesOfEntry(entry: FieldDraft | undefined): readonly string[] {
+  return entry?.kind === 'number' ? [String(entry.value)] : listOf(entry);
+}
+
+// The models of an animal's values after a step: a value that she holds now keeps the model that
+// it has, and a value that the step brings back takes the model that it had.
+function steppedModels(
+  values: TrackMarks['values'],
+  held: TrackMarks,
+  to: TrackMarks,
+): AcceptedValues[string] {
+  return Object.fromEntries(
+    Object.entries(values).flatMap(([field, entry]) => {
+      const now = valuesOfEntry(held.values[field]);
+      const models = valuesOfEntry(entry).flatMap((value) => {
+        const model = (now.includes(value) ? held : to).accepted?.[field]?.[value];
+        return model === undefined ? [] : [[value, model] as const];
+      });
+      return models.length === 0 ? [] : [[field, Object.fromEntries(models)] as const];
+    }),
+  );
 }
 
 // One animal after a step: what the step changes goes onto the marks that it has now.
@@ -252,7 +310,11 @@ function steppedTrack(
     }),
   );
   // A stretch whose field cannot take its behaviour back, as under a doubt, stays away.
-  return { values, spans: inForce({ values: { ...held.values, ...values }, spans }).spans };
+  return {
+    values,
+    spans: inForce({ values: { ...held.values, ...values }, spans }).spans,
+    accepted: modelsOrNone(steppedModels(values, held, to)),
+  };
 }
 
 /**

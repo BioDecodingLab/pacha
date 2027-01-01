@@ -834,8 +834,11 @@ export interface FieldEditing {
   readonly selected: readonly string[];
   /** The progress of each field on the sequence. */
   readonly statuses: readonly FieldStatus[];
-  /** Called with the new draft after each choice. */
-  readonly onDraftChange: (draft: AnswerDraft) => void;
+  /**
+   * Called with the new draft after each choice. The keys of one typed number share a gesture, so
+   * undo takes the whole number back (D-296).
+   */
+  readonly onDraftChange: (draft: AnswerDraft, gesture?: symbol) => void;
 }
 
 /**

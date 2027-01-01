@@ -4,8 +4,9 @@
  *
  * PACHA counts the tracks of each species, and she never types that count. She may raise it for a
  * group that she cannot mark animal by animal, never below the tracks. A raised count belongs to
- * a species value, so it stays while she changes the species of other animals, and it leaves once
- * the tracks of its species reach it. Each rule returns a new value and reads no screen.
+ * a species value, so it stays while she changes the species of other animals, and also while the
+ * animals of the species are removed. It leaves once the tracks of its species reach it, or once
+ * she takes the species off its last animal. Each rule returns a new value and reads no screen.
  */
 
 import {
@@ -67,8 +68,8 @@ export function countOfSpecies(raised: RaisedCounts, species: string, tracks: nu
 }
 
 /**
- * Keeps the raised counts that still pass the tracks of their species, so a count that the tracks
- * caught up with, or whose species no animal holds, never comes back.
+ * Keeps the raised counts that still pass the tracks of their species, and drops a count whose
+ * species no animal holds.
  *
  * @param raised - The counts she raised.
  * @param groups - The animals grouped by their species answer.
@@ -83,6 +84,30 @@ export function keepRaised(raised: RaisedCounts, groups: readonly SpeciesGroup[]
     }
   }
   return kept;
+}
+
+/**
+ * Gives the raised counts to hold after a write of her marks. A count leaves once the tracks of
+ * its species reach it, or once the write takes the species off its last animal. A species that no
+ * animal holds before or after the write keeps its count: its animals are away, such as a removed
+ * one, and an undo brings the count back with them (D-296). The answer leaves such a count out.
+ *
+ * @param raised - The counts she raised, as the write leaves them.
+ * @param found - The animals grouped by species as the write found her marks.
+ * @param left - The animals grouped by species as the write leaves her marks.
+ * @returns The counts to hold.
+ */
+export function heldCounts(
+  raised: RaisedCounts,
+  found: readonly SpeciesGroup[],
+  left: readonly SpeciesGroup[],
+): RaisedCounts {
+  const holds = (groups: readonly SpeciesGroup[], species: string): boolean =>
+    groups.some((group) => group.species === species);
+  const away = Object.entries(raised).filter(
+    ([species]) => !holds(found, species) && !holds(left, species),
+  );
+  return { ...keepRaised(raised, left), ...Object.fromEntries(away) };
 }
 
 /**

@@ -47,6 +47,14 @@ import { CommentBox, type CommentDraft, NO_COMMENT } from './CommentBox.tsx';
 import { type DoubtChoice, DoubtDialog } from './DoubtDialog.tsx';
 import { AnswerPanel } from './AnswerPanel.tsx';
 import {
+  type HistoryPort,
+  type PanelChange,
+  panelChange,
+  type PanelState,
+  settledState,
+  steppedPanel,
+} from './panel-history.ts';
+import {
   rangedFieldsOf,
   type BehaviourSpans,
   type BehaviourStretch,
@@ -54,10 +62,9 @@ import {
   valuesOn,
 } from './behaviour-spans.ts';
 import {
+  acceptedWith,
   draftWith,
-  keptSpans,
   type MarksChange,
-  type MarksPort,
   marksOf,
   spansWith,
   steppedMarks,
@@ -70,7 +77,6 @@ import { PREPARING_TEXTS } from './proposal-texts.ts';
 import { type AcceptedDraft, acceptedOfSaved, keepAccepted } from './proposals.ts';
 import { BlindCard, ProposalsCard } from './ProposalsCard.tsx';
 import {
-  keepRaised,
   NO_RAISED,
   raisedCountsOf,
   raisedOfSavedAnswers,
@@ -107,8 +113,6 @@ export interface PreparationProps {
   readonly preparation?: PreparationProgress | undefined;
   /** Set while the unread stages of the preparation hold the save (UC-02 E7.2). */
   readonly unread?: StagesUnread | undefined;
-  /** Whether the core may hold proposals of the sequence that the screen has not read. */
-  readonly behind?: boolean | undefined;
   /** Removes an animal with its track; gives why the core refused (UC-02 V5). */
   readonly onRemoveAnimal?: ((track: string) => Promise<string | undefined>) | undefined;
   /** Whether an act on boxes still runs, which holds her saves until the core answers. */
@@ -151,8 +155,8 @@ export interface MarkedSequence {
   readonly timeOnScreen: () => number;
 }
 
-/** What the timeline and the repair ask of the answer, which this area holds. */
-export interface AnswerHandle extends MarksPort {
+/** What the timeline, the history and the repair ask of the answer, which this area holds. */
+export interface AnswerHandle extends HistoryPort {
   /** The keeping of her work, which a repair stops before it sends her work away (UC-02 E1). */
   readonly keeping: Pick<WorkKeeping, 'settle' | 'resume'>;
   /**
@@ -196,10 +200,18 @@ export interface AnswerAreaProps extends OtherActions, PreparationProps {
   readonly tracksTab?: ReactNode;
   /** Receives what the timeline may ask of her answer. */
   readonly handle?: RefObject<AnswerHandle | null> | undefined;
-  /** The sequence as it opened, whose tracks alone carry the answers that PACHA kept (E2). */
+  /**
+   * The sequence as it opened, which holds the work that PACHA kept. A later `list_tracks` gives
+   * her saved answers alone, and the canvas may hold a copy read before «Luego» (UC-02 V11, E2).
+   */
   readonly opened?: SequenceToAnswer | undefined;
   /** How many of her acts on the boxes and tracks of the sequence the core took. */
   readonly boxActs?: number | undefined;
+  /**
+   * Receives each act of hers in the panel, so that undo and redo reverse it (D-296). A change
+   * with the gesture of the one before replaces it, and no change takes that one away.
+   */
+  readonly onAct?: ((change: PanelChange | undefined, gesture?: symbol) => void) | undefined;
 }
 
 /**
@@ -217,7 +229,6 @@ export function AnswerArea({
   noticeSlot,
   preparation,
   unread,
-  behind,
   onRemoveAnimal,
   onMarked,
   made,
@@ -229,6 +240,7 @@ export function AnswerArea({
   handle,
   opened,
   boxActs,
+  onAct,
   fieldsVersion,
   onRestricted,
   acting,
@@ -264,7 +276,6 @@ export function AnswerArea({
       noticeSlot={noticeSlot}
       preparation={preparation}
       unread={unread}
-      behind={behind}
       acting={acting}
       onRemoveAnimal={onRemoveAnimal}
       onMarked={onMarked}
@@ -277,6 +288,7 @@ export function AnswerArea({
       handle={handle}
       opened={opened}
       boxActs={boxActs}
+      onAct={onAct}
     />
   );
 }
@@ -293,7 +305,6 @@ function SequenceAnswer({
   noticeSlot,
   preparation,
   unread,
-  behind = false,
   acting = false,
   onRemoveAnimal,
   onMarked,
@@ -306,10 +317,11 @@ function SequenceAnswer({
   handle,
   opened,
   boxActs = 0,
+  onAct,
 }: PreparationProps &
   Pick<
     AnswerAreaProps,
-    'acting' | 'picked' | 'onPick' | 'tracksTab' | 'handle' | 'opened' | 'boxActs'
+    'acting' | 'picked' | 'onPick' | 'tracksTab' | 'handle' | 'opened' | 'boxActs' | 'onAct'
   > & {
     readonly annotator: string;
     readonly assignment: string;
@@ -346,6 +358,9 @@ function SequenceAnswer({
     () => withOpeningMarks(sequence.tracks, opened),
     [sequence.tracks, opened],
   );
+  // The kept work comes from the sequence as it opened too. When the sequence returns after
+  // «Luego», the copy on the canvas may be the one read before that press (UC-02 V11.2).
+  const keptWork = (opened ?? sequence).kept ?? undefined;
   const saved = useMemo(
     (): AcceptedDraft => ({
       draft: fields === undefined ? EMPTY_DRAFT : draftOfSavedAnswers(marked, fields),
@@ -355,27 +370,48 @@ function SequenceAnswer({
   );
   const marks = edited ?? saved;
   const draft = marks.draft;
-  // The acceptance answers of the core arrive later, so they write into the marks of that moment.
-  const latest = useRef(marks);
-  useEffect(() => {
-    latest.current = marks;
-  }, [marks]);
   // The counts she raised above the tracks of a species (UC-02 step 3, E5): her saved counts until
-  // she changes one, as for the draft.
+  // she changes one.
   const [editedRaised, setRaised] = useState<RaisedCounts | undefined>(undefined);
-  // Kept work carries its raised counts apart from the tracks (UC-02 V11 and E2).
-  const keptRaised = sequence.kept?.raised_counts;
+  // Kept work carries its raised counts apart from the tracks (UC-02 V11 and E2). Without it,
+  // her saved counts are read from the tracks that the sequence opened with, since a removal
+  // takes its animal off `sequence.tracks`, and the count must come back with an undo (D-296).
+  // A track that a later stage or a recompute brings carries no saved answer of hers.
+  const keptRaised = keptWork?.raised_counts;
+  const [openingTracks] = useState(sequence.tracks);
   const savedRaised = useMemo(() => {
     if (keptRaised !== undefined) {
       return Object.fromEntries(keptRaised.map((one) => [one.species, one.count]));
     }
-    return fields === undefined ? NO_RAISED : raisedOfSavedAnswers(saved.draft, marked, fields);
-  }, [fields, saved, marked, keptRaised]);
+    return fields === undefined
+      ? NO_RAISED
+      : raisedOfSavedAnswers(draftOfSavedAnswers(openingTracks, fields), openingTracks, fields);
+  }, [fields, openingTracks, keptRaised]);
   const raised = editedRaised ?? savedRaised;
   const body = useRef<HTMLDivElement | null>(null);
   const [editedSpans, setSpans] = useState<BehaviourSpans | undefined>(undefined);
   const savedSpans = useMemo(() => spansOfSaved(marked), [marked]);
   const spans = editedSpans ?? savedSpans;
+  // Both stay undefined until her first act on them, as `edited` and `editedRaised` do, and
+  // until then they show what PACHA kept of her work (UC-02 V11 and E2).
+  const [herComment, setComment] = useState<CommentDraft | undefined>(undefined);
+  const comment = herComment ?? { ...NO_COMMENT, kept: keptWork?.comment ?? null };
+  const [herSetupMark, setCameraSetup] = useState<boolean | undefined>(undefined);
+  const cameraSetup = herSetupMark ?? keptWork?.marked_camera_setup ?? false;
+  const current: PanelState = {
+    draft,
+    accepted: marks.accepted,
+    spans,
+    raised,
+    comment: comment.kept,
+    cameraSetup,
+  };
+  // Undo, redo and the timeline ask of her marks between two drawings of the panel, so they read
+  // the marks that the latest write left.
+  const latest = useRef(current);
+  useEffect(() => {
+    latest.current = current;
+  });
   const speciesField = fields === undefined ? undefined : speciesFieldOf(fields);
   const groupsOf = (from: AnswerDraft) =>
     speciesField === undefined ? [] : speciesGroups(from, animals, speciesField);
@@ -392,24 +428,47 @@ function SequenceAnswer({
     dismiss,
   } = useSaveAnswer(annotator, assignment, sequence.sequence, keeping);
   // The time goes on from what PACHA kept with her work, so it counts only the time on screen.
-  const timeOnScreen = useTimeOnScreen(durationMs(sequence.kept?.time_on_screen ?? ''));
+  const timeOnScreen = useTimeOnScreen(durationMs(keptWork?.time_on_screen ?? ''));
   // Why the core refused to clear the proposals before a blank (UC-02 V6).
   const [blankProblem, setBlankProblem] = useState<string | undefined>(undefined);
   const clearing = useRef(false);
   // The footer shows that the clearing is under way, so no save starts between it and the blank.
   const [clearingNow, setClearingNow] = useState(false);
-  const write = (next: AcceptedDraft): void => {
+  // Writes her marks and gives them as the panel holds them. Only a choice in the panel gives
+  // `found`, her draft as the choice found it, so that a choice that takes a species off its last
+  // animal ends the raise. An undo, a redo and an act on boxes or on the timeline leave it out,
+  // since the raised count of an animal that returns must wait for it (D-296).
+  const apply = (next: PanelState, found?: AnswerDraft): PanelState => {
+    const before = latest.current;
+    const settled = settledState(next, sequence.tracks, fields ?? [], found);
     dismiss();
     setBlankProblem(undefined);
-    latest.current = next;
-    setEdited(next);
-    setSpans((edited) => keptSpans(edited ?? savedSpans, next.draft));
-    // A count that the tracks reached, or whose species no animal holds now, is no raise. An
-    // answer of the core writes later, so the counts are those of that moment.
-    setRaised((earlier) => keepRaised(earlier ?? savedRaised, groupsOf(next.draft)));
+    latest.current = settled;
+    setEdited({ draft: settled.draft, accepted: settled.accepted });
+    setSpans(settled.spans);
+    setRaised(settled.raised);
+    if (settled.comment !== before.comment) {
+      setComment((box) => ({ written: box?.written ?? null, kept: settled.comment }));
+    }
+    if (settled.cameraSetup !== before.cameraSetup) {
+      setCameraSetup(settled.cameraSetup);
+    }
+    return settled;
   };
-  const change = (next: AnswerDraft): void => {
-    write({ draft: next, accepted: keepAccepted(latest.current.accepted, next) });
+  // The number that she is typing, with the panel as her first key found it, so that the whole
+  // number is one act.
+  const typing = useRef<{ readonly gesture: symbol; readonly before: PanelState } | undefined>(
+    undefined,
+  );
+  // An act of hers in the panel, which the history keeps so that undo reverses it (D-296).
+  const act = (part: Partial<PanelState>, gesture?: symbol): void => {
+    const before = latest.current;
+    const started =
+      gesture !== undefined && typing.current?.gesture === gesture ? typing.current.before : before;
+    typing.current = gesture === undefined ? undefined : { gesture, before: started };
+    // Applied before the call, which a panel with no history skips together with its arguments.
+    const after = apply({ ...before, ...part }, before.draft);
+    onAct?.(panelChange(started, after), gesture);
   };
   // The field whose choices hold a behaviour.
   const fieldOfBehaviour = (value: string | undefined) =>
@@ -417,9 +476,14 @@ function SequenceAnswer({
       one.choices.some((choice) => choice.value === value),
     );
   // The marks of an animal as an act found or left them, which undo and redo compare: the value
-  // of the field goes with its stretches, so that neither returns without the other (D-688).
+  // of the field goes with its stretches, so that neither returns without the other (D-688), and
+  // with its model, so that an accepted value returns as accepted (UC-02 V5.4).
   const behaviourMarks = (track: string, field: string, held: readonly BehaviourStretch[]) => ({
-    [track]: { values: { [field]: latest.current.draft[track]?.[field] }, spans: held },
+    [track]: {
+      values: { [field]: latest.current.draft[track]?.[field] },
+      spans: held,
+      accepted: latest.current.accepted[track],
+    },
   });
   useImperativeHandle(handle, () => ({
     keeping,
@@ -428,49 +492,52 @@ function SequenceAnswer({
       if (field === undefined) {
         return undefined;
       }
-      const before = behaviourMarks(track, field.field, spans[track] ?? []);
+      const now = latest.current;
+      const before = behaviourMarks(track, field.field, now.spans[track] ?? []);
       // Choosing a value that she already holds would unmark it.
-      if (!valuesOn(latest.current.draft, track, field.field).includes(value)) {
-        change(chooseValue(latest.current.draft, [track], field, value));
-      }
+      const marked = valuesOn(now.draft, track, field.field).includes(value)
+        ? now.draft
+        : chooseValue(now.draft, [track], field, value);
       // With no marked stretch she means the whole track, so the value's stretches go (V13.1).
       const held =
         stretch === undefined
-          ? (spans[track] ?? []).filter((span) => span.behaviour !== value)
-          : [...(spans[track] ?? []), { behaviour: value, ...stretch }];
-      setSpans((edited) => ({ ...(edited ?? savedSpans), [track]: held }));
+          ? (now.spans[track] ?? []).filter((span) => span.behaviour !== value)
+          : [...(now.spans[track] ?? []), { behaviour: value, ...stretch }];
+      apply({ ...now, draft: marked, spans: { ...now.spans, [track]: held } });
       return { before, after: behaviourMarks(track, field.field, held) };
     },
-    snapshot: (tracks) => marksOf(latest.current.draft, spans, tracks),
+    snapshot: (tracks) =>
+      marksOf(latest.current.draft, latest.current.spans, tracks, latest.current.accepted),
     restore: (step) => {
-      const present = marksOf(latest.current.draft, spans, Object.keys(step.to));
+      const now = latest.current;
+      const present = marksOf(now.draft, now.spans, Object.keys(step.to), now.accepted);
       const written = steppedMarks(present, step, fields ?? []);
-      change(draftWith(latest.current.draft, written));
-      setSpans((edited) => spansWith(edited ?? savedSpans, written));
+      apply({
+        ...now,
+        draft: draftWith(now.draft, written),
+        accepted: acceptedWith(now.accepted, written),
+        spans: spansWith(now.spans, written),
+      });
+    },
+    restorePanel: (step) => {
+      apply(steppedPanel(latest.current, step, sequence.tracks, fields ?? []));
     },
     moveBehaviour: (track, place, ends) => {
-      const held = spans[track] ?? [];
+      const now = latest.current;
+      const held = now.spans[track] ?? [];
       const field = fieldOfBehaviour(held[place]?.behaviour);
       if (field === undefined) {
         return undefined;
       }
       const moved = held.map((span, at) => (at === place ? { ...span, ...ends } : span));
-      setSpans((edited) => ({ ...(edited ?? savedSpans), [track]: moved }));
-      return {
-        before: behaviourMarks(track, field.field, held),
-        after: behaviourMarks(track, field.field, moved),
-      };
+      const before = behaviourMarks(track, field.field, held);
+      apply({ ...now, spans: { ...now.spans, [track]: moved } });
+      return { before, after: behaviourMarks(track, field.field, moved) };
     },
   }));
   const [previewed, setPreviewed] = useState<string | undefined>(undefined);
   const [doubting, setDoubting] = useState(false);
-  // Both stay undefined until her first act on them, as `edited` and `editedRaised` do, and
-  // until then they show what PACHA kept of her work (UC-02 V11 and E2).
-  const [herComment, setComment] = useState<CommentDraft | undefined>(undefined);
-  const comment = herComment ?? { ...NO_COMMENT, kept: sequence.kept?.comment ?? null };
-  const [herSetupMark, setCameraSetup] = useState<boolean | undefined>(undefined);
-  const cameraSetup = herSetupMark ?? sequence.kept?.marked_camera_setup ?? false;
-  // Each choice in the fields sets `editedRaised` too, through `write`, so it stands for `edited`.
+  // Each choice in the fields sets `editedRaised` too, through `apply`, so it stands for `edited`.
   // A stretch that she moves, or marks for a value that she already holds, changes `editedSpans`
   // alone. Without `editedSpans` in this list, a wait for a file would take that change away
   // (UC-02 E3, V13).
@@ -530,26 +597,24 @@ function SequenceAnswer({
     sequence,
     fields,
     latest,
-    write,
+    write: act,
     panel: body,
     onRemoveAnimal,
     onNext,
     keeping,
-    behind,
   });
   const preparing = preparation !== undefined;
   // The footer offers «Luego» and says what it waits for while the sequence is prepared, and
   // where the core refused to say whether it is.
   const pending = preparing || unread === 'refused';
-  // A save before the core answers would leave out what she accepts, removes or changes on the
-  // boxes, and a save before it says that every stage ended would leave out what a stage still
-  // brings.
+  // A save before the core answers would leave out what she removes or changes on the boxes, and
+  // a save before it says that every stage ended would leave out what a stage still brings.
   const unready = preparing || unread !== undefined || waiting || acting;
   // While the box of her comment is open, no act saves an answer without it (UC-02 V20).
   const writing = comment.written !== null;
   const held = unready || writing || clearingNow;
   const acceptSelected = (): void => {
-    void accept(
+    accept(
       selected.map((track) => ({
         scope: 'AnimalValues',
         track,
@@ -643,7 +708,7 @@ function SequenceAnswer({
       choice.all ? toFlag : [],
       choice.words,
     );
-    change(marked);
+    act({ draft: marked });
     setDoubting(false);
     // With nothing left to answer, the doubt goes to the experts at once; else she answers the
     // rest and presses «Listo, siguiente» (UC-02 V4 steps 3 and 4).
@@ -682,9 +747,9 @@ function SequenceAnswer({
     keepWork();
   }, [fields, draft, raised, marks.accepted, spans, comment.kept, cameraSetup, touched, boxActs]);
   // At «Luego», keeps her work and sets the sequence aside (UC-02 V11 and E7). The core returns
-  // it at the end of the batch unless she accepted a value, which counts the sequence as
-  // answered. A sequence still in preparation may have no fields read, and the work that it
-  // brought then goes back as it came.
+  // it at the end of the batch, since an accepted value stays in her marks and is no answer
+  // until she saves. A sequence still in preparation may have no fields read, and the work that
+  // it brought then goes back as it came.
   const later = (): void => {
     const brought = { tracks: marked, raised, comment: comment.kept, cameraSetup };
     void setAside(workSoFar() ?? workAsBrought(sequence, brought, timeOnScreen()));
@@ -717,7 +782,7 @@ function SequenceAnswer({
             busy={waiting || acting}
             problem={problem}
             onAccept={(acceptance) => {
-              void accept([acceptance]);
+              accept([acceptance]);
             }}
             onPreview={setPreviewed}
             onRemove={(track) => {
@@ -749,11 +814,12 @@ function SequenceAnswer({
           selected={selected}
           onSelectedChange={setSelected}
           draft={draft}
-          onDraftChange={change}
+          onDraftChange={(next, gesture) => {
+            act({ draft: next }, gesture);
+          }}
           raised={raised}
-          onRaisedChange={(next) => {
-            dismiss();
-            setRaised(next);
+          onRaisedChange={(next, gesture) => {
+            act({ raised: next }, gesture);
           }}
           setup={
             withPeople ? (
@@ -762,7 +828,7 @@ function SequenceAnswer({
                   type="checkbox"
                   checked={cameraSetup}
                   onChange={(event) => {
-                    setCameraSetup(event.target.checked);
+                    act({ cameraSetup: event.target.checked });
                   }}
                 />
                 {COMMENT_TEXTS.cameraSetup}
@@ -774,7 +840,13 @@ function SequenceAnswer({
               annotator={annotator}
               sequence={sequence.sequence}
               comment={comment}
-              onChange={setComment}
+              onChange={(next) => {
+                setComment(next);
+                // What she is still writing is no act; the comment counts once she keeps it.
+                if (next.kept !== latest.current.comment) {
+                  act({ comment: next.kept });
+                }
+              }}
             />
           }
         />

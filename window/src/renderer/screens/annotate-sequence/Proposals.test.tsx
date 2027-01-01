@@ -7,6 +7,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { components } from '../../../shared/api/schema.ts';
 import { ShellList } from '../../../shared/api/shell-lists.ts';
 import { CallOutcome, type OperationPath, type OperationResult } from '../../api/local-api.ts';
 import { ApplicationFrame } from '../../shell/ApplicationFrame.tsx';
@@ -187,17 +188,6 @@ async function card(): Promise<HTMLElement> {
   return screen.findByRole('region', { name: PROPOSAL_TEXTS.cardLabel });
 }
 
-// The card once the core has answered on the stages. Before that answer the screen may not have
-// read every proposal, so a wide acceptance travels one value at a time. The fake answers at
-// once, so the answer is in as soon as the read is made and React has drawn it.
-async function cardOnceTold(api: AnnotationCore): Promise<HTMLElement> {
-  await waitFor(() => {
-    expect(inputs(api, '/media/get_preparation_progress')).not.toHaveLength(0);
-  });
-  await act(() => Promise.resolve());
-  return card();
-}
-
 function animal(region: HTMLElement, number: number) {
   return within(within(region).getByRole('group', { name: `Animal ${String(number)}` }));
 }
@@ -210,10 +200,28 @@ const UNREAD: OperationResult<'/media/get_preparation_progress'> = {
 const blank = (): HTMLElement =>
   screen.getByRole('button', { name: new RegExp(`^${TEXTS.blank}`) });
 
-const REFUSED: OperationResult<'/annotation/accept_proposals'> = {
-  outcome: CallOutcome.Refused,
-  refusal: { status: 503, body: { exception: 'CloudStoreUnavailable' } },
-};
+// Presses «Listo, siguiente» and gives the values of the answer that she saves, one line for
+// each: the animal by its number, the field, the value, how she answered it and the model.
+async function savedValues(api: AnnotationCore): Promise<readonly string[]> {
+  await user.click(done());
+  await waitFor(() => {
+    expect(inputs(api, '/annotation/list_rule_violations')).toHaveLength(1);
+  });
+  const [checked] = inputs(api, '/annotation/list_rule_violations') as [
+    components['schemas']['ListRuleViolationsInput'],
+  ];
+  return checked.answer.track_answers.flatMap((track) => {
+    const number = THREE_ANIMALS.tracks.findIndex((one) => one.track === track.track) + 1;
+    return track.field_answers
+      .filter((given) => given.origin === 'AcceptedProposal')
+      .map(
+        (given) => `${String(number)} ${given.field} ${String(given.value)} ${String(given.model)}`,
+      );
+  });
+}
+
+const acceptedRows = (region: HTMLElement, number: number): number =>
+  animal(region, number).queryAllByText(PROPOSAL_TEXTS.accepted).length;
 
 describe('the proposals of two models (UC-02 E6)', () => {
   it(
@@ -221,7 +229,7 @@ describe('the proposals of two models (UC-02 E6)', () => {
     WALK,
     async () => {
       const api = arrange();
-      const region = await cardOnceTold(api);
+      const region = await card();
 
       expect(
         animal(region, 1).getByRole('button', { name: /^Oso andino .*aceptar en Especie/ }),
@@ -232,23 +240,10 @@ describe('the proposals of two models (UC-02 E6)', () => {
       expect(animal(region, 2).getByText(PROPOSAL_TEXTS.waits)).toBeVisible();
       await user.click(within(region).getByRole('button', { name: /Aceptar lo que coincide/ }));
 
-      await waitFor(() => {
-        expect(animal(region, 1).getAllByText(PROPOSAL_TEXTS.accepted)).not.toHaveLength(0);
-      });
-      expect(inputs(api, '/annotation/accept_proposals')).toEqual([
-        {
-          annotator: ANNOTATOR,
-          sequence: PROPOSED.sequence,
-          acceptance: {
-            scope: 'AgreedValues',
-            track: null,
-            field: null,
-            value: null,
-            model: null,
-          },
-        },
-      ]);
-      expect(animal(region, 2).queryByText(PROPOSAL_TEXTS.accepted)).toBeNull();
+      expect(acceptedRows(region, 1)).toBe(2);
+      expect(acceptedRows(region, 2)).toBe(0);
+      // An acceptance waits for the save, so no answer reaches the core yet (D-296).
+      expect(inputs(api, '/annotation/accept_proposals')).toEqual([]);
     },
   );
 
@@ -256,67 +251,35 @@ describe('the proposals of two models (UC-02 E6)', () => {
     const api = arrange();
     const region = await card();
 
+    await user.click(animal(region, 1).getByRole('button', { name: /^Aceptar el animal/ }));
     await user.click(animal(region, 2).getByRole('button', { name: /Zorro.*modelo 2/ }));
-    await waitFor(() => {
-      expect(animal(region, 2).getByText(PROPOSAL_TEXTS.accepted)).toBeVisible();
-    });
 
-    expect(inputs(api, '/annotation/accept_proposals')).toMatchObject([
-      { acceptance: { scope: 'OneValue', model: MODEL.second } },
-    ]);
-    await user.click(screen.getByRole('button', { name: new RegExp(`^${TEXTS.done}`) }));
-    await waitFor(() => {
-      expect(inputs(api, '/annotation/list_rule_violations')).toHaveLength(1);
-    });
-    const saved = JSON.stringify(inputs(api, '/annotation/list_rule_violations'));
-    expect(saved).toContain(`"origin":"AcceptedProposal","model":"${MODEL.second}"`);
+    expect(animal(region, 2).getByText(PROPOSAL_TEXTS.accepted)).toBeVisible();
+    expect(await savedValues(api)).toContainEqual(
+      expect.stringMatching(new RegExp(`^2 ${FIELD_IDS.species} .+ ${MODEL.second}$`)),
+    );
+    expect(inputs(api, '/annotation/accept_proposals')).toEqual([]);
   });
 
   it('accepts one animal, then one field on every animal, at their buttons', WALK, async () => {
-    const api = arrange();
-    const region = await cardOnceTold(api);
+    arrange();
+    const region = await card();
 
     await user.click(animal(region, 1).getByRole('button', { name: /^Aceptar el animal \(2\)/ }));
-    await waitFor(() => {
-      expect(animal(region, 1).getAllByText(PROPOSAL_TEXTS.accepted)).toHaveLength(2);
-    });
-    expect(animal(region, 2).queryByText(PROPOSAL_TEXTS.accepted)).toBeNull();
 
+    expect(acceptedRows(region, 1)).toBe(2);
+    expect(acceptedRows(region, 2)).toBe(0);
     // Every animal whose species the models agree on has its answer, so the act has nothing left.
     expect(
       within(region).queryByRole('button', {
         name: PROPOSAL_TEXTS.acceptFieldInAll('Especie'),
       }),
     ).toBeNull();
-    expect(inputs(api, '/annotation/accept_proposals')).toMatchObject([
-      { acceptance: { scope: 'AnimalValues', track: PROPOSED.tracks[0]?.track } },
-    ]);
   });
 
-  it(
-    'sends nothing at Enter once the selected animal has no field left to take',
-    WALK,
-    async () => {
-      const api = arrange();
-      const region = await cardOnceTold(api);
-      const view = screen.getByRole('region', { name: /^Vista de la secuencia/ });
-      view.focus();
-      await user.keyboard('{Enter}');
-      await waitFor(() => {
-        expect(animal(region, 1).getAllByText(PROPOSAL_TEXTS.accepted)).toHaveLength(2);
-      });
-
-      view.focus();
-      await user.keyboard('{Enter}');
-
-      expect(inputs(api, '/annotation/accept_proposals')).toHaveLength(1);
-      expect(screen.getByRole('button', { name: new RegExp(`^${TEXTS.done}`) })).toBeEnabled();
-    },
-  );
-
   it('accepts a field on every animal at «Aceptar en todos»', WALK, async () => {
-    const api = arrange();
-    const region = await cardOnceTold(api);
+    arrange();
+    const region = await card();
 
     await user.click(
       within(region).getByRole('button', {
@@ -324,80 +287,40 @@ describe('the proposals of two models (UC-02 E6)', () => {
       }),
     );
 
-    await waitFor(() => {
-      expect(animal(region, 1).getByText(PROPOSAL_TEXTS.accepted)).toBeVisible();
-    });
-    expect(animal(region, 2).queryByText(PROPOSAL_TEXTS.accepted)).toBeNull();
-    expect(inputs(api, '/annotation/accept_proposals')).toMatchObject([
-      { acceptance: { scope: 'FieldForAllAnimals' } },
-    ]);
+    expect(animal(region, 1).getByText(PROPOSAL_TEXTS.accepted)).toBeVisible();
+    expect(acceptedRows(region, 2)).toBe(0);
   });
 
   it('accepts the proposals of the selected animal alone with Enter', WALK, async () => {
-    const api = arrange(proposalsCore(CONTENTS, TWO_AGREED));
-    await cardOnceTold(api);
+    arrange(proposalsCore(CONTENTS, TWO_AGREED));
+    const region = await card();
 
     view().focus();
     await user.keyboard('{Enter}');
 
-    await waitFor(() => {
-      expect(done()).toBeEnabled();
-    });
-    expect(inputs(api, '/annotation/accept_proposals')).toMatchObject([
-      { acceptance: { scope: 'AnimalValues', track: FIRST } },
-    ]);
+    expect(acceptedRows(region, 1)).toBeGreaterThan(0);
+    expect(acceptedRows(region, 2)).toBe(0);
   });
 
   it('accepts every selected animal with Enter', WALK, async () => {
-    const api = arrange(proposalsCore(CONTENTS, TWO_AGREED));
-    await card();
-
-    await user.click(screen.getByRole('button', { name: ANSWER_TEXTS.markAll }));
-    view().focus();
-    await user.keyboard('{Enter}');
-
-    await waitFor(() => {
-      expect(inputs(api, '/annotation/accept_proposals')).toMatchObject([
-        { acceptance: { track: FIRST } },
-        { acceptance: { track: SECOND } },
-      ]);
-    });
-  });
-
-  it('stops at the first refusal of several acceptances', WALK, async () => {
-    const api = arrange(
-      proposalsCore(CONTENTS, TWO_AGREED).answer('/annotation/accept_proposals', REFUSED),
-    );
+    arrange(proposalsCore(CONTENTS, TWO_AGREED));
     const region = await card();
 
     await user.click(screen.getByRole('button', { name: ANSWER_TEXTS.markAll }));
     view().focus();
     await user.keyboard('{Enter}');
 
-    expect(await within(region).findByRole('alert')).toHaveTextContent(PROPOSAL_TEXTS.acceptFailed);
-    expect(inputs(api, '/annotation/accept_proposals')).toHaveLength(1);
+    expect(acceptedRows(region, 1)).toBeGreaterThan(0);
+    expect(acceptedRows(region, 2)).toBeGreaterThan(0);
   });
 
-  it('sends no model with a value on which both models agree', WALK, async () => {
+  it('names the first model of a value on which both models agree', WALK, async () => {
     const api = arrange(proposalsCore(CONTENTS, TWO_AGREED));
     const region = await card();
 
     await user.click(animal(region, 1).getByRole('button', { name: /^Oso andino/ }));
 
-    expect(inputs(api, '/annotation/accept_proposals')).toMatchObject([
-      { acceptance: { scope: 'OneValue', model: null } },
-    ]);
-  });
-
-  it('says why when the core refuses an acceptance and accepts nothing', WALK, async () => {
-    const api = arrange(proposalsCore(CONTENTS).answer('/annotation/accept_proposals', REFUSED));
-    const region = await card();
-
-    await user.click(within(region).getByRole('button', { name: /Aceptar lo que coincide/ }));
-
-    expect(await within(region).findByRole('alert')).toHaveTextContent(PROPOSAL_TEXTS.acceptFailed);
-    expect(within(region).queryByText(PROPOSAL_TEXTS.accepted)).toBeNull();
-    expect(inputs(api, '/annotation/accept_proposals')).toHaveLength(1);
+    expect(await savedValues(api)).toEqual([`1 ${FIELD_IDS.species} ${BEAR} ${MODEL.first}`]);
   });
 });
 
@@ -487,6 +410,22 @@ describe('a removal that the core refuses (UC-02 V5)', () => {
 
     expect(await within(region).findByRole('alert')).toHaveTextContent(PROPOSAL_TEXTS.removeFailed);
     expect(within(region).getByRole('group', { name: 'Animal 2' })).toBeVisible();
+  });
+
+  it('drops the message of the refusal once she accepts', WALK, async () => {
+    arrange(
+      proposalsCore(CONTENTS).answer('/annotation/delete_boxes', {
+        outcome: CallOutcome.Refused,
+        refusal: { status: 503, body: { exception: 'CloudStoreUnavailable' } },
+      }),
+    );
+    const region = await card();
+    await user.click(animal(region, 2).getByRole('button', { name: 'Quitar Animal 2' }));
+    await within(region).findByRole('alert');
+
+    await user.click(animal(region, 1).getByRole('button', { name: /^Aceptar el animal/ }));
+
+    expect(within(region).queryByRole('alert')).toBeNull();
   });
 });
 
@@ -781,14 +720,12 @@ describe('what an acceptance and a preparation leave alone', () => {
       expect(animal(region, 1).getAllByText(PROPOSAL_TEXTS.accepted)).toHaveLength(1);
     });
     expect(animal(region, 1).getByText(PROPOSAL_TEXTS.chosen)).toBeVisible();
-    // A wide call would also take the species that she replaced.
-    expect(inputs(api, '/annotation/accept_proposals')).toMatchObject([
-      { acceptance: { scope: 'OneValue', track: FIRST, field: FIELD_IDS.behaviour } },
-    ]);
+    // Her species stays in place of the model's.
+    expect(await savedValues(api)).toEqual([expect.stringContaining(`1 ${FIELD_IDS.behaviour} `)]);
   });
 
   it('offers a second behaviour beside the one that she marked, and takes it', WALK, async () => {
-    const api = arrange();
+    arrange();
     const region = await card();
 
     // A behaviour takes several values, so each of its choices is a button that stays pressed.
@@ -804,28 +741,22 @@ describe('what an acceptance and a preparation leave alone', () => {
     // She chose one of the two values, so the row does not call the pair accepted.
     expect(animal(region, 1).queryByText(PROPOSAL_TEXTS.accepted)).toBeNull();
     expect(animal(region, 1).queryByRole('button', { name: /^Camina/ })).toBeNull();
-    expect(inputs(api, '/annotation/accept_proposals')).toHaveLength(1);
   });
 
-  it('saves nothing while the core has not answered an acceptance', WALK, async () => {
+  it('saves nothing while the core has not answered a removal', WALK, async () => {
     const api = proposalsCore(CONTENTS);
-    holding(api, '/annotation/accept_proposals');
+    holding(api, '/annotation/delete_boxes');
     arrange(api);
     const region = await card();
 
-    await user.click(within(region).getByRole('button', { name: /Aceptar lo que coincide/ }));
+    await user.click(animal(region, 1).getByRole('button', { name: 'Quitar Animal 1' }));
     view().focus();
     await user.keyboard('adb{Enter}');
 
-    expect(inputs(api, '/annotation/accept_proposals')).toHaveLength(1);
-    expect(animal(region, 1).getByRole('button', { name: 'Quitar Animal 1' })).toBeDisabled();
-    expect(
-      within(region).getByRole('button', {
-        name: PROPOSAL_TEXTS.acceptFieldInAll('Especie'),
-      }),
-    ).toBeDisabled();
-
-    expect(screen.getByRole('button', { name: new RegExp(`^${TEXTS.done}`) })).toBeDisabled();
+    expect(animal(region, 2).getByRole('button', { name: 'Quitar Animal 2' })).toBeDisabled();
+    expect(done()).toBeDisabled();
+    // Enter accepts nothing either while the removal waits.
+    expect(animal(region, 1).queryByText(PROPOSAL_TEXTS.accepted)).toBeNull();
     expect(screen.queryByText(/No lo sé/)).toBeNull();
     expect(inputs(api, '/annotation/list_rule_violations')).toEqual([]);
     expect(inputs(api, '/annotation/record_sequence_answers')).toEqual([]);
@@ -934,12 +865,7 @@ describe('what an acceptance and a preparation leave alone', () => {
     // The proposals stay those of this sequence, since the next one's are not asked for.
     await user.click(animal(region, 1).getByRole('button', { name: /^Aceptar el animal/ }));
 
-    // The core may hold later proposals of this sequence, which a wide call would also take.
-    await waitFor(() => {
-      expect(inputs(api, '/annotation/accept_proposals')).toHaveLength(2);
-    });
-    const one = { acceptance: { scope: 'OneValue', track: FIRST } };
-    expect(inputs(api, '/annotation/accept_proposals')).toMatchObject([one, one]);
+    expect(animal(region, 1).getAllByText(PROPOSAL_TEXTS.accepted)).toHaveLength(2);
   });
 
   it('reopens a guide of four parts on a blind batch', WALK, async () => {
@@ -955,7 +881,7 @@ describe('what an acceptance and a preparation leave alone', () => {
 
 describe('the fields that are closed to a proposal (UC-02 step 2 and E6)', () => {
   it('keeps what depends on the species out while the models name two', WALK, async () => {
-    const api = arrange(proposalsCore(CONTENTS, WITH_SEX));
+    arrange(proposalsCore(CONTENTS, WITH_SEX));
     const region = await card();
 
     expect(region).toHaveTextContent('«Sexo» espera tu especie.');
@@ -964,12 +890,8 @@ describe('the fields that are closed to a proposal (UC-02 step 2 and E6)', () =>
     expect(animal(region, 2).queryByRole('button', { name: /^Aceptar el animal/ })).toBeNull();
     await user.click(within(region).getByRole('button', { name: PROPOSAL_TEXTS.acceptAgreed(3) }));
 
-    await waitFor(() => {
-      expect(animal(region, 1).getAllByText(PROPOSAL_TEXTS.accepted)).toHaveLength(3);
-    });
-    // One call for each value, or the core would also take the sex of the second animal.
-    const call = { acceptance: { scope: 'OneValue', track: FIRST, model: null } };
-    expect(inputs(api, '/annotation/accept_proposals')).toMatchObject([call, call, call]);
+    expect(animal(region, 1).getAllByText(PROPOSAL_TEXTS.accepted)).toHaveLength(3);
+    // The sex of the second animal waits for her species, so the press leaves it out.
     expect(animal(region, 2).queryByText(PROPOSAL_TEXTS.accepted)).toBeNull();
   });
 
@@ -992,62 +914,41 @@ describe('the fields that are closed to a proposal (UC-02 step 2 and E6)', () =>
     // A Final species is answered, so the sex of the second animal no longer waits.
     await user.click(within(region).getByRole('button', { name: PROPOSAL_TEXTS.acceptAgreed(3) }));
 
-    await waitFor(() => {
-      expect(animal(region, 2).getByText(PROPOSAL_TEXTS.accepted)).toBeVisible();
-    });
-    const sent = JSON.stringify(inputs(api, '/annotation/accept_proposals'));
-    expect(sent).not.toContain(FIELD_IDS.species);
+    expect(animal(region, 2).getByText(PROPOSAL_TEXTS.accepted)).toBeVisible();
+    expect((await savedValues(api)).join()).not.toContain(FIELD_IDS.species);
   });
 });
 
-describe('what she chooses while the core answers (UC-02 V5.4)', () => {
+describe('what she chooses after an acceptance (UC-02 V5.4)', () => {
   it('keeps the species that she chose after accepting what agrees', WALK, async () => {
-    const api = proposalsCore(CONTENTS);
-    const release = holding(api, '/annotation/accept_proposals');
-    arrange(api);
+    arrange();
     const region = await card();
     await user.click(within(region).getByRole('button', { name: /Aceptar lo que coincide/ }));
+
     await chooseTigrillo();
 
-    release();
-
-    await waitFor(() => {
-      expect(animal(region, 1).getAllByText(PROPOSAL_TEXTS.accepted)).toHaveLength(1);
-    });
+    expect(animal(region, 1).getAllByText(PROPOSAL_TEXTS.accepted)).toHaveLength(1);
     expect(animal(region, 1).getByText('Tigrillo')).toBeVisible();
   });
 
   it('keeps the species that she chose after pressing one value', WALK, async () => {
-    const api = proposalsCore(CONTENTS);
-    const release = holding(api, '/annotation/accept_proposals');
-    arrange(api);
+    arrange();
     const region = await card();
     await user.click(animal(region, 1).getByRole('button', { name: /^Oso andino/ }));
+
     await chooseTigrillo();
 
-    release();
-
-    await waitFor(() => {
-      expect(done()).toBeEnabled();
-    });
     expect(animal(region, 1).getByText('Tigrillo')).toBeVisible();
     expect(animal(region, 1).queryByText(PROPOSAL_TEXTS.accepted)).toBeNull();
   });
 
   it('keeps a count that she raised, which the note of the card gives', WALK, async () => {
-    const api = proposalsCore(CONTENTS);
-    const release = holding(api, '/annotation/accept_proposals');
-    arrange(api);
+    arrange();
     const region = await card();
     await chooseTigrillo();
     await user.click(animal(region, 1).getByRole('button', { name: /^Camina/ }));
     await user.click(screen.getByRole('button', { name: ANSWER_TEXTS.biggerGroup }));
 
-    release();
-
-    await waitFor(() => {
-      expect(done()).toBeEnabled();
-    });
     expect(region).toHaveTextContent('Cuántos sale de las pistas: 2 tigrillo.');
   });
 
@@ -1359,31 +1260,6 @@ describe('the frames of one animal play once (UC-02 V5.2)', () => {
   });
 });
 
-describe('a wide acceptance while the core may hold more proposals (UC-02 E7)', () => {
-  it('sends one value at a time and drops the one that she answered meanwhile', WALK, async () => {
-    const api = running(TWO_AGREED);
-    const release = holding(api, '/annotation/accept_proposals');
-    arrange(api);
-    const region = await card();
-    await screen.findByText(PREPARING_TEXTS.ring('2 de 6: pistas'));
-
-    await user.click(within(region).getByRole('button', { name: /Aceptar lo que coincide/ }));
-    await user.click(animal(region, 2).getByRole('button', { name: 'Otra: Especie de Animal 2' }));
-    await chooseTigrillo();
-    // A press on «Luego» now would be lost, so its button waits.
-    expect(screen.getByRole('button', { name: TEXTS.later })).toBeDisabled();
-    release();
-
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: TEXTS.later })).toBeEnabled();
-    });
-    expect(inputs(api, '/annotation/accept_proposals')).toMatchObject([
-      { acceptance: { scope: 'OneValue', track: FIRST } },
-    ]);
-    expect(animal(region, 2).getByText('Tigrillo')).toBeVisible();
-  });
-});
-
 describe('a preparation that the core has not told of yet (UC-02 E7.2)', () => {
   it('holds the save, says why and asks again after a refused first read', WALK, async () => {
     const api = proposalsCore(CONTENTS, NO_TRACKS).answer(
@@ -1460,13 +1336,9 @@ describe('a preparation that the core has not told of yet (UC-02 E7.2)', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(PREPARING_TEXTS.unreadable);
     expect(screen.getByText(PREPARING_TEXTS.answerUnknown)).toBeVisible();
     expect(done()).toBeDisabled();
-    // A stage may still bring proposals, so an animal is accepted one value at a time.
+    // She accepts while the stages are unread, and the value stays in her draft.
     await user.click(animal(region, 1).getByRole('button', { name: /^Aceptar el animal/ }));
-    await waitFor(() => {
-      expect(inputs(api, '/annotation/accept_proposals')).toHaveLength(2);
-    });
-    const one = { acceptance: { scope: 'OneValue' } };
-    expect(inputs(api, '/annotation/accept_proposals')).toMatchObject([one, one]);
+    expect(animal(region, 1).getAllByText(PROPOSAL_TEXTS.accepted)).toHaveLength(2);
 
     // The stages ended meanwhile, so the save opens only on what they brought.
     api
@@ -1514,36 +1386,6 @@ describe('a preparation that the core has not told of yet (UC-02 E7.2)', () => {
       expect(inputs(api, '/media/get_preparation_progress')).toHaveLength(1);
     },
   );
-
-  it.each([
-    {
-      core: 'has no such read',
-      arrangeCore: (): AnnotationCore =>
-        proposalsCore(CONTENTS).answer('/media/get_preparation_progress', {
-          outcome: CallOutcome.Refused,
-          refusal: { status: 501, body: { exception: 'OperationNotBuilt' } },
-        }),
-    },
-    {
-      core: 'has not answered the first read yet',
-      arrangeCore: (): AnnotationCore => {
-        const api = proposalsCore(CONTENTS);
-        holding(api, '/media/get_preparation_progress');
-        return api;
-      },
-    },
-  ])('accepts one value at a time where the core $core', WALK, async ({ arrangeCore }) => {
-    const api = arrange(arrangeCore());
-    const region = await card();
-
-    // Later proposals may exist that the screen has not read.
-    await user.click(animal(region, 1).getByRole('button', { name: /^Aceptar el animal/ }));
-
-    const one = { acceptance: { scope: 'OneValue' } };
-    await waitFor(() => {
-      expect(inputs(api, '/annotation/accept_proposals')).toMatchObject([one, one]);
-    });
-  });
 
   it('says in the footer why «Luego» failed, before why the save waits', WALK, async () => {
     const api = proposalsCore(CONTENTS, NO_TRACKS)

@@ -2222,13 +2222,10 @@ describe('a doubt flags the fields that she chooses (UC-02 V4)', () => {
       proposals: PROPOSED.proposals.filter((one) => one.track === only.track),
     };
     const saving = withChanges(sequenceCore(CONTENTS, alone, undefined, new SavingCore()));
-    const core = await arrange(saving.answer('/annotation/accept_proposals', done(undefined)));
+    const core = await arrange(saving);
     await panel();
     screen.getByRole('region', { name: /^Vista de la secuencia/u }).focus();
     await userEvent.keyboard('{Enter}');
-    await waitFor(() => {
-      expect(inputsOf(core, '/annotation/accept_proposals')).toHaveLength(1);
-    });
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /^Duda/u })).toBeEnabled();
     });
@@ -2286,9 +2283,7 @@ describe('«No hay animal» clears the proposals first (UC-02 V6)', () => {
   });
 
   it('says nothing of replaced proposals after an answer that is no blank', async () => {
-    await arrange(
-      changesCore(CONTENTS, PROPOSED).answer('/annotation/accept_proposals', done(undefined)),
-    );
+    await arrange(changesCore(CONTENTS, PROPOSED));
     await panel();
     await chooseTapir();
 

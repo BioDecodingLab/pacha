@@ -185,7 +185,6 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
     progress,
     preparing,
     unread,
-    behind,
     removeAnimal,
     restoreAnimal,
     readTracks,
@@ -233,6 +232,9 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
       snapshot: (tracks) => answer.current?.snapshot(tracks) ?? {},
       restore: (step) => {
         answer.current?.restore(step);
+      },
+      restorePanel: (step) => {
+        answer.current?.restorePanel(step);
       },
     },
     onRemoveAnimal: removeAnimal,
@@ -564,15 +566,13 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
           onRestricted={changes.restrict}
           preparation={preparing ? progress : undefined}
           unread={unread}
-          // The core may not take a recomputed proposal in a wide acceptance, so each value
-          // then travels by itself, also while a run may bring proposals that nobody read.
-          behind={behind || recompute.behind}
           made={added?.made}
           recompute={recompute.outcome}
           refusal={recomputeOpen ? undefined : recompute.refusal}
           // The bin of the proposals card removes as «Quitar el animal» does, so undo brings
           // the animal back (UC-02 V14.3, D-437).
           onRemoveAnimal={work.takeOut}
+          onAct={work.recordPanel}
           acting={work.busy}
           onMarked={setMarked}
           picked={work.selected}
