@@ -5,7 +5,8 @@ card that the retrieval took out, and imports it alone or in an archive. She the
 import's result and follows the import and the run over the card in the list of background work
 (D-1071, UC-13, UC-14, UC-33, UC-50). After the import she deletes, restores and corrects the
 deployment, whose photos decide what the register refuses (UC-13 E3, E6 and E12), and opens a
-survey that names its members (UC-35).
+survey that names its members (UC-35). She also moves a photo to another deployment and reads
+which dataset versions the move marked (UC-14 V3, V12).
 
 The core gives the Field register and Media the views of each other's files and of
 Synchronisation's file, so every read goes to a real file opened read-only (D-1038, D-1057), and
@@ -41,6 +42,7 @@ from pacha.shared_kernel.dtos import (
     ArchiveSource,
     ClassificationTask,
     ContributorEntry,
+    NewStation,
     Period,
     SurveyData,
 )
@@ -79,7 +81,7 @@ from tests.support.classification import CATEGORIES, DETECTOR, add_current_detec
 from tests.support.clock import START, FakeClock
 from tests.support.consensus import take_batch
 from tests.support.detectors import place_tiny_detector
-from tests.support.field_register import camera_details, new_deployment, new_visit
+from tests.support.field_register import NEAR, camera_details, new_deployment, new_visit
 from tests.support.media_samples import exif, photo
 from tests.support.media_world import plain_confirmation
 from tests.support.module_files import ModuleFiles
@@ -790,6 +792,85 @@ def test_an_answered_sequence_names_its_batch_and_only_the_author_whose_answer_w
     assert (shown["carries_answers"], shown["authors"]) == (True, [str(elsewhere.author)])
     assert blocking.json() == [
         {"sequence": sequence, "carries_answers": True, "open_batch": elsewhere.batch}
+    ]
+
+
+def _place_at_another_station(journey: Journey) -> DeploymentId:
+    """Register a second camera and its deployment at a new station, over the same dates."""
+    ((survey,),) = journey.register("SELECT id FROM survey")
+    camera = camera_details("CAM 216")
+    created = journey.act("/field_register/create_camera", details=camera.model_dump(mode="json"))
+    ((camera_id,),) = journey.register("SELECT id FROM camera WHERE identifier = 'CAM 216'")
+    placement = new_deployment(
+        CameraId(UUID(str(camera_id))),
+        frozenset({SurveyId(UUID(str(survey)))}),
+        start=PLACED,
+        place=NewStation(code="ST23", location_name="Lower ridge", coordinates=NEAR),
+    )
+    placed = journey.act(
+        "/field_register/create_deployment", new_deployment=placement.model_dump(mode="json")
+    )
+    assert (created, placed) == (204, 204)
+    ((deployment,),) = journey.register(
+        "SELECT id FROM deployment WHERE camera = ?", str(camera_id)
+    )
+    return DeploymentId(UUID(str(deployment)))
+
+
+def _photos(journey: Journey) -> list[str]:
+    """Give the identifiers of the card's three photos, in the order of their names."""
+    media = journey.files.owner_file(Module.MEDIA)
+    return [str(photo) for (photo,) in media.rows("SELECT id FROM card_medium ORDER BY file_name")]
+
+
+def _move(journey: Journey, *media: str) -> Response:
+    """Move media to a deployment at another station, and ask for the result of the move."""
+    act = {"media": list(media), "deployment": str(_place_at_another_station(journey))}
+    assert journey.act("/media/move_media", **act) == 204
+    return journey.ask("/media/get_media_move_result", **act)
+
+
+def test_the_result_of_a_move_marks_nothing_while_no_dataset_version_holds_the_photo(
+    journey: Journey,
+) -> None:
+    _import_three_photos(journey)
+    first, *_ = _photos(journey)
+
+    result = _move(journey, first)
+
+    assert result.status_code == 200
+    shown = result.json()
+    figures = (shown["source"]["media_count"], shown["target"]["media_count"])
+    assert (shown["moved_media"], figures) == (1, (2, 1))
+    assert shown["marked_dataset_versions"] == []
+
+
+def test_the_result_of_a_move_marks_the_dataset_version_that_holds_the_moved_photo(
+    journey: Journey,
+) -> None:
+    deployment = _import_three_photos(journey)
+    first, second, third = _photos(journey)
+    ((station,),) = journey.register("SELECT station FROM deployment WHERE id = ?", str(deployment))
+    # A version saved before the move holds two of the photos at the station where they stood.
+    version = str(uuid4())
+    held = [
+        {"dataset_version": version, "medium": photo, "station_when_saved": station}
+        for photo in (first, second)
+    ]
+    journey.files.arrange(Module.MODELS, "held_medium", *held)
+    [evaluation] = journey.files.arrange(Module.MODELS, "evaluation", {"dataset_version": version})
+
+    result = _move(journey, first, third)
+
+    # Models and datasets kept the move and both stations from the records of Media and of the
+    # register, and Media read the mark through its view at once (UC-14 V12.3, D-1056, D-1057).
+    assert result.status_code == 200
+    assert result.json()["marked_dataset_versions"] == [
+        {
+            "dataset_version": version,
+            "evaluations": [evaluation],
+            "media_now_elsewhere": [first],
+        }
     ]
 
 

@@ -2332,6 +2332,38 @@ class ConsensusRuleView(ReadOnlyView):
         return RuleVersionNumber(int(str(number)))
 
 
+# The held media that stand at another station today, by version: a moved medium stands in the
+# deployment of its latest record, and a deployment at the station of its latest record. A record's
+# trusted time orders two records of one row, and its identifier breaks a tie (D-371, D-1091).
+# MATERIALIZED makes SQLite pick the held rows of the moved media first. Otherwise it indexes every
+# held row of a season at each move, which takes three times as long on the core's thread (QA-6).
+_MOVED_ELSEWHERE: Final = """
+WITH held AS MATERIALIZED (
+    SELECT dataset_version, medium, station_when_saved
+    FROM held_medium WHERE medium IN (SELECT value FROM json_each(?1))
+), now AS (
+    SELECT medium, deployment, ROW_NUMBER() OVER (
+        PARTITION BY medium ORDER BY recorded_at DESC, record DESC
+    ) AS latest
+    FROM moved_medium WHERE medium IN (SELECT value FROM json_each(?1))
+), place AS (
+    SELECT deployment, station, ROW_NUMBER() OVER (
+        PARTITION BY deployment ORDER BY recorded_at DESC, record DESC
+    ) AS latest
+    FROM deployment_station
+)
+SELECT held.dataset_version, json_group_array(held.medium),
+    (SELECT json_group_array(id) FROM evaluation WHERE dataset_version = held.dataset_version)
+FROM held
+JOIN now ON now.medium = held.medium AND now.latest = 1
+JOIN place ON place.deployment = now.deployment AND place.latest = 1
+WHERE place.station <> held.station_when_saved
+AND held.dataset_version NOT IN (SELECT version FROM version_removal WHERE counted)
+GROUP BY held.dataset_version
+ORDER BY held.dataset_version
+"""
+
+
 class DatasetVersionView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
@@ -2359,11 +2391,34 @@ class DatasetVersionView(ReadOnlyView):
         return [DatasetVersionReading(name=str(name)) for (name,) in rows]
 
     def marks_for(self, media: set[MediaId]) -> list[DatasetVersionMark]:
-        """Reads data that another module offers through this read-only view.
+        """Mark each version that holds one of the media now at another station.
 
-        Steps that call it: get_media_move_result 5.
+        The mark names the version, every evaluation made on it and those media (UC-14 V3.2,
+        V12.3; D-681). A medium that stands at the station where the version found it marks
+        nothing, whichever deployment holds it. A version whose removal counts gets no mark.
+
+        Steps that call it: get_media_move_result 5, through Media's ChangeViews.dataset_marks.
+
+        Args:
+            media: The media that a coordinator moved.
+
+        Returns:
+            One mark for each such version, in the order of the versions' identifiers.
         """
-        raise NotImplementedError
+        return [
+            DatasetVersionMark(
+                dataset_version=DatasetVersionId(UUID(str(version))),
+                evaluations=frozenset(
+                    EvaluationId(UUID(each)) for each in json.loads(str(evaluations))
+                ),
+                media_now_elsewhere=frozenset(
+                    MediaId(UUID(each)) for each in json.loads(str(moved))
+                ),
+            )
+            for version, moved, evaluations in self._owner_file.rows(
+                _MOVED_ELSEWHERE, (identifier_list(media),)
+            )
+        ]
 
     def referencing(self, media: set[MediaId]) -> list[DatasetVersion]:
         """Reads data that another module offers through this read-only view.

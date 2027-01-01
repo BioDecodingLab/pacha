@@ -100,12 +100,12 @@ _EXPERTS_LOOK: Final = (
 )
 _PROTECTION: Final = (
     "the move's later steps need the Field register's stations (D-949) and the models' new run "
-    "beside Media, a world that this binding does not open; the result of the move also needs the "
-    "dataset versions' marks, which the adapter of ChangeViews does not read yet (issue 505)"
+    "beside Media, a world that this binding does not open"
 )
 _MOVE_RESULT: Final = (
-    "get_media_move_result reads the dataset versions' marks through ChangeViews, whose adapter "
-    "in pacha.media.change_views raises NotImplementedError for them (issue 505)"
+    "the later steps need the station that the Field register protects (D-949) and the dataset "
+    "version that Models and datasets marks (D-681), two modules that this binding does not open "
+    "beside Media; the journey through the local API binds the flow (issue 106)"
 )
 _CARD_RESULT: Final = (
     "the first Then step needs the run of a species model at the end of an import (D-833) beside "

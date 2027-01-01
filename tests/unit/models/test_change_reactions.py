@@ -22,7 +22,6 @@ from pacha.models.change_records import (
     SequenceRemoved,
 )
 from pacha.models.subscriber import ModelsSubscriber
-from pacha.models.version_store import VersionStore
 from pacha.shared_kernel.bus import RecordBus
 from pacha.shared_kernel.dtos import DatasetVersionMark
 from pacha.shared_kernel.enumerations import Role
@@ -40,7 +39,7 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey
-from pacha.shared_kernel.views import ExchangeLogView, ModelsView, OwnerFile
+from pacha.shared_kernel.views import DatasetVersionView, ExchangeLogView, ModelsView, OwnerFile
 from tests.support.bus import arrival, by_decision
 from tests.support.classification import (
     KEY,
@@ -300,6 +299,12 @@ def _move_to_station_two(
     return medium
 
 
+def _marks(world: VersionsWorld, *media: MediaId) -> list[DatasetVersionMark]:
+    """Read the marks as Media does, through the view over the file of Models and datasets."""
+    versions = DatasetVersionView(OwnerFile.of(world.folder, Module.MODELS))
+    return versions.marks_for(set(media))
+
+
 def test_a_medium_moved_to_another_station_marks_its_versions_and_their_evaluations(
     tmp_path: Path,
 ) -> None:
@@ -313,13 +318,13 @@ def test_a_medium_moved_to_another_station_marks_its_versions_and_their_evaluati
         medium = _move_to_station_two(world)
         _move_to_station_two(world, copy=1)  # Moved too, but not asked for.
 
-        assert VersionStore(world.own).marks_of([medium, medium_id(3, 0)]) == (
+        assert _marks(world, medium, medium_id(3, 0)) == [
             DatasetVersionMark(
                 dataset_version=version,
                 evaluations=frozenset({evaluation}),
                 media_now_elsewhere=frozenset({medium}),
-            ),
-        )
+            )
+        ]
 
 
 @pytest.mark.parametrize("flaw", list(_Flaw))
@@ -329,7 +334,7 @@ def test_a_move_that_does_not_count_marks_nothing(tmp_path: Path, flaw: _Flaw) -
 
         medium = _move_to_station_two(world, flaw=flaw)
 
-        assert not VersionStore(world.own).marks_of([medium])
+        assert not _marks(world, medium)
 
 
 def test_a_version_whose_removal_still_waits_keeps_its_mark(tmp_path: Path) -> None:
@@ -339,7 +344,7 @@ def test_a_version_whose_removal_still_waits_keeps_its_mark(tmp_path: Path) -> N
 
         world.write("version_removal", version=str(version), counted=0)
 
-        (mark,) = VersionStore(world.own).marks_of([medium])
+        (mark,) = _marks(world, medium)
         assert mark.dataset_version == version
 
 
@@ -408,7 +413,7 @@ def test_the_ranking_record_of_a_move_or_a_station_decides_in_either_order(
         for record in records if winner_first else reversed(records):
             _handle(world, handler, record)
 
-        assert VersionStore(world.own).marks_of([medium])
+        assert _marks(world, medium)
 
 
 def test_a_medium_moved_back_and_a_removed_version_carry_no_mark(tmp_path: Path) -> None:
@@ -416,7 +421,7 @@ def test_a_medium_moved_back_and_a_removed_version_carry_no_mark(tmp_path: Path)
         version, _ = _version_with_an_evaluation(world)
         medium = _move_to_station_two(world)
         home, away = _deployment_of(world, 1), _deployment_of(world, 2)
-        store, handler = VersionStore(world.own), MediumMoved(world.own)
+        handler = MediumMoved(world.own)
 
         _handle(
             world,
@@ -424,12 +429,12 @@ def test_a_medium_moved_back_and_a_removed_version_carry_no_mark(tmp_path: Path)
             _station_record(world, home, station(1).station),
         )
         _handle(world, handler, _move_record(world, medium, home, away))
-        back = store.marks_of([medium])
+        back = _marks(world, medium)
         _handle(world, handler, _move_record(world, medium, away, home))
         world.write("version_removal", version=str(version), counted=1)
 
         assert not back
-        assert not store.marks_of([medium])
+        assert not _marks(world, medium)
 
 
 def test_a_later_station_of_a_deployment_replaces_the_earlier_one(tmp_path: Path) -> None:
@@ -440,7 +445,7 @@ def test_a_later_station_of_a_deployment_replaces_the_earlier_one(tmp_path: Path
         renamed = _station_record(world, _deployment_of(world, 2), station(1).station)
         _handle(world, DeploymentStationKept(world.own), renamed)
 
-        assert not VersionStore(world.own).marks_of([medium])
+        assert not _marks(world, medium)
 
 
 def test_a_removal_of_a_sequence_is_kept_wherever_it_was_made(tmp_path: Path) -> None:

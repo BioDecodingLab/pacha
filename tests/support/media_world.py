@@ -519,7 +519,7 @@ class FakeChangeViews:
         authors: The people who answered each sequence.
         codes: The code of each batch.
         protected: The deployments whose station is protected.
-        marks: The dataset versions that a move marks.
+        marks: The marks of the dataset versions, each with its media now at another station.
     """
 
     shell: ShellSetup
@@ -547,15 +547,18 @@ class FakeChangeViews:
         """Tell whether the test protected the deployment's station.
 
         The fake knows only the protected deployments. It therefore answers False for a deployment
-        that the register lacks, which the adapter refuses. ``get_media_move_result``, the one
-        caller, looks the deployment up first and never reaches that case.
+        that the register lacks, which the adapter refuses. In the running core,
+        ``get_media_move_result``, the one caller, looks the deployment up first, and that read
+        refuses it.
         """
         return deployment in self.protected
 
     def dataset_marks(self, media: frozenset[MediaId]) -> tuple[DatasetVersionMark, ...]:
-        """Give the marks that the test set, for any media."""
-        del media
-        return self.marks
+        """Give the marks that the test set, each with its media among those asked for."""
+        named = [(mark, mark.media_now_elsewhere & media) for mark in self.marks]
+        return tuple(
+            mark.model_copy(update={"media_now_elsewhere": moved}) for mark, moved in named if moved
+        )
 
     def import_started_at(self, card_label: str) -> dt.datetime:
         """Give the start of the card's latest import in the shell's list, an archive's too."""
