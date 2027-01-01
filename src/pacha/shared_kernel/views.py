@@ -5018,6 +5018,35 @@ class ModelsView(ReadOnlyView):
         )
         return bool(rows)
 
+    def current_models_of(
+        self, fields: collections.abc.Iterable[ObservationFieldId]
+    ) -> dict[ObservationFieldId, ModelId]:
+        """Give the current model of each of some fields; a field with none is left out.
+
+        A job is the field that its models fill, so the current model of a field is the one of
+        its job. A model that an expert removed is no longer current. The partition's filter by a
+        proposed value reads it, since only the current model's proposals count (UC-06 main.1).
+
+        Steps that call it: get_partition_proposal 4, list_left_out_groups 1 and
+        get_held_sequences 2, through Annotation's PartitionReads.
+
+        Args:
+            fields: The fields.
+
+        Returns:
+            The current model of each field that has one.
+        """
+        rows = self._owner_file.rows(
+            'SELECT "job", "current_model" FROM "job_setting"'
+            ' WHERE "current_model" IS NOT NULL'
+            ' AND "job" IN (SELECT "value" FROM json_each(?))'
+            ' AND "current_model" NOT IN (SELECT "model" FROM "model_removal" WHERE "counted")',
+            (identifier_list(fields),),
+        )
+        return {
+            ObservationFieldId(UUID(str(job))): ModelId(UUID(str(model))) for job, model in rows
+        }
+
     def is_untested(self, model: ModelId) -> bool:
         """Tell whether a model is marked untested, so that the screens say «sin probar».
 

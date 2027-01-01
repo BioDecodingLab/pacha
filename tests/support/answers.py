@@ -27,6 +27,7 @@ from pacha.shared_kernel.identifiers import (
     DeploymentId,
     FieldOfASequenceId,
     FieldValueId,
+    InferenceRunId,
     MediaId,
     ModelId,
     ObservationFieldId,
@@ -599,7 +600,9 @@ def insert_proposal(
     world: PartitionWorld,
     sequence: SequenceId,
     row: str,
-    proposed: tuple[FieldValueId, float, ModelId],
+    proposed: tuple[FieldValueId | None, float | None, ModelId],
+    *,
+    run: InferenceRunId | None = None,
 ) -> str:
     """Seed a model's proposal of a value on one row of a field of a sequence (A80).
 
@@ -607,7 +610,9 @@ def insert_proposal(
         world: The wired module.
         sequence: The sequence.
         row: The identifier of the row of the field, as the file keeps it.
-        proposed: The value the model proposes, how sure it is and the model.
+        proposed: The value the model proposes, or None for a category that no value stands for,
+            how sure it is, or None, and the model.
+        run: The inference run that made it, or None for a run of its own.
 
     Returns:
         The proposal's identifier.
@@ -624,10 +629,11 @@ def insert_proposal(
         rows.execute(
             "INSERT INTO proposal (id, classification_probability, model_category,"
             " proposed_by, inference_run) VALUES (?, ?, NULL, ?, ?)",
-            (proposal, probability, str(model), str(uuid.uuid4())),
+            (proposal, probability, str(model), str(run or uuid.uuid4())),
         )
-        rows.execute(
-            "INSERT INTO observation_values (observation, field_value) VALUES (?, ?)",
-            (proposal, str(value)),
-        )
+        if value is not None:
+            rows.execute(
+                "INSERT INTO observation_values (observation, field_value) VALUES (?, ?)",
+                (proposal, str(value)),
+            )
     return proposal

@@ -278,7 +278,7 @@ the reason it gives
 | The list of a take-out asks for a reason. | The core keeps a reason with every freeing, and the frame draws no field for it. |
 | The list of a take-out has no line that counts the rows below. | How many rows fit depends on the window. |
 | The delete dialog says that the batch has no answer that shows, and drops «no hay ninguna». | An answer that still waits for its time stamp shows in no read. |
-| «Partir estos campos» chooses only the survey. | The reminder of V11 names no field, and the core applies no filter by field state. |
+| «Partir estos campos» chooses only the survey. | The window does not yet pass on the sequences and fields that the reminder of V11 names. |
 | The reminder of V11 names no card. | The reminder gives each card as an identifier without a code. |
 | The move dialog shows no difficulty of each sequence. | No operation gives the difficulty of one sequence. |
 | The panel «Entran» has no line on sequences that enter for one field only, and the difficulty words give no share of videos. | No operation gives either number. |
@@ -296,8 +296,6 @@ The following points stay open, and each one is reopenable ([D-1114](../decision
 - No query gives a coordinator a set that another person released. The screen
   offers a set only when `get_latest_prioritised_set` answers, and it answers
   only with a set that the coordinator released as an expert.
-- The core applies no filter by species or type or by field state. The screen
-  then shows the core's refusal in plain words.
 - `list_askable_fields` answers `Restricted` both for a restricted field and for
   a field kept to the coordinators. The screen disables both, so a coordinator
   cannot ask the second in a batch of its own, which UC-06 main.1 and

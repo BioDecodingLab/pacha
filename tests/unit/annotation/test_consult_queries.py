@@ -28,6 +28,7 @@ from pacha.shared_kernel.enumerations import (
     FieldProgress,
     FieldReaders,
     FieldState,
+    FieldStateFilter,
     FileState,
     InferenceRunState,
     NoProposalsReason,
@@ -37,7 +38,9 @@ from pacha.shared_kernel.enumerations import (
     Role,
     SequenceOrder,
     SequenceWhere,
+    SpeciesBasis,
     StopReason,
+    TrackKind,
 )
 from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.identifiers import (
@@ -112,12 +115,21 @@ def test_an_empty_listing_names_the_filter_that_leaves_out_the_most(scene: Consu
     assert nothing.nothing_matches.matches_without_it == 3  # Iker answered three.
 
 
-def test_the_listing_refuses_a_filter_that_waits_for_the_tasks_that_record_answers(
-    scene: ConsultScene,
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("species", "deer"),
+        ("observation_type", TrackKind.ANIMAL),
+        ("species_basis", SpeciesBasis.FINAL),
+        ("field_state", FieldStateFilter.ALREADY_FINAL),
+    ],
+)
+def test_the_listing_refuses_a_filter_that_it_does_not_judge(
+    scene: ConsultScene, name: str, value: object
 ) -> None:
-    inner = NO_FILTERS.partition_filters.model_copy(update={"species": "deer"})
+    inner = NO_FILTERS.partition_filters.model_copy(update={name: value})
 
-    with pytest.raises(NotImplementedError, match="species"):
+    with pytest.raises(NotImplementedError, match=name):
         _listing(scene, partition_filters=inner)
 
 

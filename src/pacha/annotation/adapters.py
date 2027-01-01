@@ -51,6 +51,8 @@ from pacha.shared_kernel.identifiers import (
     BatchId,
     DeploymentId,
     MessageId,
+    ModelId,
+    ObservationFieldId,
     OrganisationId,
     PersonId,
     PrioritisedSetId,
@@ -517,6 +519,19 @@ class PartitionViews:
             The band, or None while the station has no altitude (D-874).
         """
         return self._views.deployments.height_band_of(deployment)
+
+    def current_models(
+        self, fields: Collection[ObservationFieldId]
+    ) -> dict[ObservationFieldId, ModelId]:
+        """Read the current models of the fields through Models' view.
+
+        Args:
+            fields: The fields.
+
+        Returns:
+            The current model of each field that has one.
+        """
+        return self._views.models.current_models_of(fields)
 
     def model_untested(self, request: PartitionRequest) -> bool:
         """Tell whether a model whose proposals the request's batches carry is marked untested.
