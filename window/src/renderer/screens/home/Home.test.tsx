@@ -50,7 +50,9 @@ import {
 } from '../background-work/fixtures.ts';
 import { NoticesScreen } from '../background-work/NoticesScreen.tsx';
 import { noticeTitle } from '../background-work/notice-view.ts';
+import { COMMITMENT_TEXTS } from '../founding/texts.ts';
 import { answeringHandBack, ASSIGNMENT, handBackCore } from '../hand-back/fixtures.ts';
+import { HoldingLocalApi } from '../import-card/fixtures.ts';
 import { TEXTS as HAND_BACK } from '../hand-back/texts.ts';
 import { HomeScreen } from './Home.tsx';
 
@@ -100,7 +102,7 @@ const WORDED_NOTICES: readonly (readonly [string, Schemas['Notice'], string])[] 
   [
     'a role that ended',
     aKindNotice('451', 'FolderAccess', { role: 'annotator' }),
-    'Tu rol de anotadora terminó',
+    'Tu rol de anotador terminó',
   ],
   ['members who wait for a role', AWAITING_ROLE, 'Alguien sin invitación espera un rol'],
   ['kept acts', KEPT, 'Actos guardados que no cuentan'],
@@ -187,7 +189,7 @@ describe('the coordinator’s home (UC-51 main)', () => {
     expect(calls(api, '/annotation/get_open_assignment')).toEqual([]);
 
     const next = within(card('Lo siguiente, por rol'));
-    expect(next.getByText('Coordinadora')).toBeVisible();
+    expect(next.getByText('Coordinador')).toBeVisible();
     expect(
       next.getByText('Asignación sin respuesta desde hace 19 días: es lo que más esperó.'),
     ).toBeVisible();
@@ -247,27 +249,6 @@ describe('the coordinator’s home (UC-51 main)', () => {
     expect(next.getByText('Conectar Epicollect')).toBeVisible();
     expect(next.getByText('Paso que falta para preparar la organización.')).toBeVisible();
     expect(screen.queryByRole('list', { name: 'Trabajo por etapa' })).not.toBeInTheDocument();
-  });
-
-  it('opens the species list from the step «Dar la tabla de especies»', async () => {
-    const work = pendingWork([
-      {
-        role: 'coordinator',
-        next_thing: nextThing('FoundingStepsLeft', 'GiveSpeciesTable'),
-        items: [
-          item('FoundingStepsLeft', { subject: 'GiveSpeciesTable' }),
-          item('FoundingStepsLeft', { subject: 'ConnectEpicollect' }),
-        ],
-      },
-    ]);
-    await openHome(homeCore(NORA, work), /^Hola, Nora$/u);
-    const steps = within(card('Prepara tu organización'));
-
-    await userEvent.click(steps.getByRole('button', { name: 'Dar la tabla de especies' }));
-
-    expect(window.location.hash).toBe('#/especies');
-    expect(steps.queryByRole('button', { name: 'Conectar Epicollect' })).not.toBeInTheDocument();
-    window.location.hash = '';
   });
 
   it('draws the week and the activity that the core sends a coordinator (UC-51 main.2)', async () => {
@@ -467,7 +448,7 @@ describe('the other homes (UC-51 main)', () => {
     expect(today.getByText('EST03_R1-0377 · hoy.')).toBeVisible();
     expect(
       screen.getByRole('heading', {
-        name: 'Especialista invitada hasta el 31 de diciembre de 2026',
+        name: 'Especialista invitado hasta el 31 de diciembre de 2026',
       }),
     ).toBeVisible();
   });
@@ -499,8 +480,8 @@ describe('the other homes (UC-51 main)', () => {
 
     expect(screen.getByRole('heading', { name: '5 dudas esperan tu revisión' })).toBeVisible();
     expect(screen.getByRole('heading', { name: '2 secuencias escaladas a ti' })).toBeVisible();
-    expect(screen.getByText(/como experta\.$/u)).toBeVisible();
-    const expert = within(card('Lo siguiente: Experta'));
+    expect(screen.getByText(/como experto\.$/u)).toBeVisible();
+    const expert = within(card('Lo siguiente: Experto'));
     const specialist = within(card('Lo siguiente: Especialista'));
     expect(expert.getByRole('button')).toHaveClass('button--primary');
     expect(specialist.getByRole('button')).not.toHaveClass('button--primary');
@@ -546,7 +527,7 @@ describe('an item of «Para ti hoy» and a next thing (UC-51 V1)', () => {
       'expert' as const,
       'SequencesToPrioritise' as const,
       /Celia$/u,
-      'Lo siguiente: Experta',
+      'Lo siguiente: Experto',
       'Para ti hoy',
     ],
     [
@@ -612,7 +593,7 @@ describe('the last day of a specialist’s access (D-371)', () => {
 
     expect(
       await screen.findByRole('heading', {
-        name: 'Especialista invitada hasta el 31 de diciembre de 2026',
+        name: 'Especialista invitado hasta el 31 de diciembre de 2026',
       }),
     ).toBeVisible();
   });
@@ -1013,7 +994,7 @@ describe('the yearly line of the field register (UC-51 V6)', () => {
     const dialog = within(await screen.findByRole('dialog'));
     expect(calls(api, PREVIEW)).toEqual([{ coordinator: NORA.person }]);
     expect(
-      dialog.getByText(/marcados «borrado».*Respondes con tu firma: Nora .*\(coordinadora\)\.$/u),
+      dialog.getByText(/marcados «borrado».*Respondes con tu firma: Nora .*\(coordinador\)\.$/u),
     ).toBeVisible();
     expect(dialog.getByText('45 notas escritas de las visitas')).toBeVisible();
     expect(dialog.getByText('14 audios grabados de las visitas')).toBeVisible();
@@ -1331,7 +1312,7 @@ describe('a person who holds two batches (UC-07 main.3)', () => {
       'expert' as const,
       EXPERT,
       /Celia$/u,
-      'Lo siguiente: Anotadora',
+      'Lo siguiente: Anotador',
       'Quedan 57 secuencias',
       'Para ti hoy',
     ],
@@ -1358,4 +1339,170 @@ describe('a person who holds two batches (UC-07 main.3)', () => {
       expect(rows.getByText(`Lote ${NEWEST} · hace 3 días.`)).toBeVisible();
     },
   );
+});
+
+describe('the founding steps left on the home (UC-46 main.4, UC-51)', () => {
+  const COMMITMENT = 'Escribir el compromiso de confidencialidad';
+  const ALL_STEPS = [
+    'WriteConfidentialityCommitment',
+    'InvitePeople',
+    'GiveSpeciesTable',
+    'ImportCameraRegister',
+    'ConnectEpicollect',
+    'ImportCardArchive',
+    'ReviewConsensusRule',
+  ];
+
+  // The core ranks the first step left as the next thing.
+  function stepsWork(...steps: readonly string[]): Schemas['PendingWork'] {
+    return pendingWork([
+      {
+        role: 'coordinator',
+        next_thing: nextThing('FoundingStepsLeft', steps[0] ?? ''),
+        items: steps.map((step) => item('FoundingStepsLeft', { subject: step })),
+      },
+    ]);
+  }
+
+  const stepCard = () => within(card('Prepara tu organización'));
+  const nextCard = () => within(card('Lo siguiente, por rol'));
+
+  async function saveCommitment(
+    api: FakeLocalApi,
+    user: ReturnType<typeof userEvent.setup>,
+    after: Schemas['PendingWork'],
+  ): Promise<void> {
+    const dialog = within(screen.getByRole('dialog', { name: COMMITMENT_TEXTS.title }));
+    api.answer('/desktop_shell/get_pending_work', { outcome: CallOutcome.Done, answer: after });
+    await user.type(dialog.getByRole('textbox'), 'No compartimos las coordenadas.');
+    await user.click(dialog.getByRole('button', { name: COMMITMENT_TEXTS.save }));
+  }
+
+  const committingCore = (work: Schemas['PendingWork']): FakeLocalApi =>
+    homeCore(NORA, work).answer('/synchronisation/write_confidentiality_commitment', {
+      outcome: CallOutcome.Done,
+      answer: undefined,
+    });
+
+  it.each([
+    ['Invitar personas', '#/personas'],
+    ['Dar la tabla de especies', '#/especies'],
+    ['Importar el registro de cámaras', '#/camaras'],
+    ['Conectar Epicollect', '#/campanas'],
+    ['Importar el archivo de tarjetas', '#/tarjetas'],
+    ['Revisar la regla de consenso', '#/regla'],
+  ])('opens «%s» at %s', async (step, hash) => {
+    await openHome(homeCore(NORA, stepsWork(...ALL_STEPS)), /^Hola, Nora$/u);
+
+    await userEvent.click(stepCard().getByRole('button', { name: step }));
+
+    expect(window.location.hash).toBe(hash);
+  });
+
+  it('keeps a step whose key the window does not know as text', async () => {
+    await openHome(homeCore(NORA, stepsWork('PrintPosters')), /^Hola, Nora$/u);
+
+    expect(stepCard().getByText('PrintPosters')).toBeVisible();
+    expect(stepCard().queryByRole('button')).not.toBeInTheDocument();
+    expect(nextCard().queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('writes the commitment over the home, then reads the pending work again', async () => {
+    const api = committingCore(stepsWork('WriteConfidentialityCommitment', 'InvitePeople'));
+    await openHome(api, /^Hola, Nora$/u);
+    const user = userEvent.setup();
+
+    await user.click(stepCard().getByRole('button', { name: COMMITMENT }));
+    await saveCommitment(api, user, stepsWork('InvitePeople'));
+
+    await waitFor(() => {
+      expect(stepCard().queryByText(COMMITMENT)).not.toBeInTheDocument();
+    });
+    expect(calls(api, '/synchronisation/write_confidentiality_commitment')).toEqual([
+      { coordinator: NORA.person, text: 'No compartimos las coordenadas.' },
+    ]);
+    expect(calls(api, '/desktop_shell/get_pending_work')).toHaveLength(2);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Prepara tu organización' })).toHaveFocus();
+    expect(window.location.hash).toBe('');
+  });
+
+  it('gives the focus to the greeting once the commitment was the last step left', async () => {
+    const api = committingCore(stepsWork('WriteConfidentialityCommitment'));
+    await openHome(api, /^Hola, Nora$/u);
+    const user = userEvent.setup();
+
+    await user.click(stepCard().getByRole('button', { name: COMMITMENT }));
+    await saveCommitment(api, user, pendingWork([]));
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { level: 1 })).toHaveFocus();
+    });
+  });
+
+  it('leaves the focus on the button of «Lo siguiente», which stays after the save', async () => {
+    const api = new HoldingLocalApi(
+      committingCore(stepsWork('WriteConfidentialityCommitment', 'InvitePeople')),
+      '/desktop_shell/get_pending_work',
+    );
+    render(
+      <SignInProvider api={api}>
+        <LocalApiProvider api={api}>
+          <HomeScreen now={NOW} />
+        </LocalApiProvider>
+      </SignInProvider>,
+    );
+    await waitFor(() => {
+      api.release();
+      expect(screen.getByRole('region', { name: 'Lo siguiente, por rol' })).toBeVisible();
+    });
+    const user = userEvent.setup();
+    const next = nextCard().getByRole('button');
+
+    await user.click(next);
+    await saveCommitment(api.fake, user, stepsWork('InvitePeople'));
+    // The dialog gives the focus back before the new read arrives, as with a slow core.
+    await waitFor(() => {
+      expect(next).toHaveFocus();
+    });
+    act(() => {
+      api.release();
+    });
+
+    await waitFor(() => {
+      expect(stepCard().queryByText(COMMITMENT)).not.toBeInTheDocument();
+    });
+    expect(next).toHaveFocus();
+  });
+
+  it('gives the focus back to the step when the founder cancels the dialog', async () => {
+    await openHome(homeCore(NORA, stepsWork(...ALL_STEPS)), /^Hola, Nora$/u);
+    const user = userEvent.setup();
+    const step = stepCard().getByRole('button', { name: COMMITMENT });
+
+    await user.click(step);
+    await user.click(screen.getByRole('button', { name: COMMITMENT_TEXTS.cancel }));
+
+    await waitFor(() => {
+      expect(step).toHaveFocus();
+    });
+  });
+
+  it('opens the commitment from «Lo siguiente, por rol» too', async () => {
+    await openHome(homeCore(NORA, stepsWork(...ALL_STEPS)), /^Hola, Nora$/u);
+
+    await userEvent.click(nextCard().getByRole('button', { name: /Escribir el compromiso/u }));
+
+    expect(screen.getByRole('dialog', { name: COMMITMENT_TEXTS.title })).toBeVisible();
+  });
+
+  it('opens from «Lo siguiente» the screen of the step that the core ranks first', async () => {
+    const work = stepsWork('ConnectEpicollect', 'ReviewConsensusRule');
+    await openHome(homeCore(NORA, work), /^Hola, Nora$/u);
+
+    // Opening the home moves no focus, even with no commitment left to write.
+    expect(document.body).toHaveFocus();
+    await userEvent.click(nextCard().getByRole('button', { name: /Conectar Epicollect/u }));
+    expect(window.location.hash).toBe('#/campanas');
+  });
 });

@@ -49,16 +49,16 @@ describe('navigationOfRoles', () => {
 });
 
 describe('rolesLine', () => {
-  it('writes the frame’s «Coordinadora · experta», whatever order the core gives the roles', () => {
-    expect(rolesLine(['expert', 'coordinator'])).toBe('Coordinadora · experta');
+  it('puts the coordinator first, as the frame does, whatever order the core gives the roles', () => {
+    expect(rolesLine(['expert', 'coordinator'])).toBe('Coordinador · experto');
   });
 
   it('gives each role the glossary’s Spanish word', () => {
     expect(ROLES.map((role) => rolesLine([role]))).toEqual([
-      'Anotadora',
-      'Experta',
+      'Anotador',
+      'Experto',
       'Especialista',
-      'Coordinadora',
+      'Coordinador',
       'Especialista en aprendizaje automático',
     ]);
   });

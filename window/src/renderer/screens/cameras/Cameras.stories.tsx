@@ -41,10 +41,10 @@ const CAMERAS_ID = screenId('camaras');
 const PERSON_OF_ACCESS: Readonly<Record<CameraAccess, PersonCardProps>> = {
   [CameraAccess.Coordinator]: {
     name: 'Nora Salcedo',
-    roles: 'Coordinadora',
+    roles: 'Coordinador',
     tone: AvatarTone.Amber,
   },
-  [CameraAccess.Reader]: { name: 'Clara Benítez', roles: 'Experta', tone: AvatarTone.Amber },
+  [CameraAccess.Reader]: { name: 'Clara Benítez', roles: 'Experto', tone: AvatarTone.Amber },
 };
 
 function CamerasInFrame({ api, ...props }: StoryProps): ReactNode {

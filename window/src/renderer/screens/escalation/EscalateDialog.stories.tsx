@@ -58,8 +58,8 @@ function EscalationInFrame({ api, reviewer }: StoryProps): ReactNode {
   );
   const person =
     reviewer === Reviewer.Expert
-      ? { name: 'Greta Ibarra', roles: 'Experta', tone: AvatarTone.Violet }
-      : { name: 'Wanda Ruiz', roles: 'Especialista invitada', tone: AvatarTone.Violet };
+      ? { name: 'Greta Ibarra', roles: 'Experto', tone: AvatarTone.Violet }
+      : { name: 'Wanda Ruiz', roles: 'Especialista', tone: AvatarTone.Violet };
   return <ApplicationFrame routes={routes} api={api} person={person} />;
 }
 

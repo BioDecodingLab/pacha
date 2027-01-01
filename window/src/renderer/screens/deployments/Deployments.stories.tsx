@@ -43,10 +43,10 @@ const CAMPAIGNS_ID = screenId('campanas');
 const PERSON_OF_ACCESS: Readonly<Record<DeploymentAccess, PersonCardProps>> = {
   [DeploymentAccess.Coordinator]: {
     name: 'Nora Salcedo',
-    roles: 'Coordinadora',
+    roles: 'Coordinador',
     tone: AvatarTone.Amber,
   },
-  [DeploymentAccess.Reader]: { name: 'Clara Benítez', roles: 'Experta', tone: AvatarTone.Amber },
+  [DeploymentAccess.Reader]: { name: 'Clara Benítez', roles: 'Experto', tone: AvatarTone.Amber },
 };
 
 function CampaignsInFrame({ api, ...props }: StoryProps): ReactNode {

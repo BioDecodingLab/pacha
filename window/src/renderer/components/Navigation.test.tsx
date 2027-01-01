@@ -30,7 +30,7 @@ describe('PersonCard', () => {
     render(
       <PersonCard
         name="Nora Salcedo"
-        roles="Coordinadora · experta"
+        roles="Coordinador · experto"
         tone={AvatarTone.Amber}
         pageName="Tu registro"
         onOpen={vi.fn()}
@@ -38,11 +38,11 @@ describe('PersonCard', () => {
     );
 
     expect(screen.getByText('Nora Salcedo')).toBeVisible();
-    expect(screen.getByText('Coordinadora · experta')).toBeVisible();
+    expect(screen.getByText('Coordinador · experto')).toBeVisible();
     expect(screen.queryByRole('img')).toBeNull();
     // The button's name keeps the words on screen and ends with the page that a press opens.
     expect(
-      screen.getByRole('button', { name: 'Nora Salcedo Coordinadora · experta Tu registro' }),
+      screen.getByRole('button', { name: 'Nora Salcedo Coordinador · experto Tu registro' }),
     ).toBeVisible();
   });
 });
@@ -56,7 +56,7 @@ describe('PersonRailButton', () => {
       <Tooltip.Provider>
         <PersonRailButton
           name="Nora Salcedo"
-          roles="Coordinadora · experta"
+          roles="Coordinador · experto"
           tone={AvatarTone.Amber}
           pageName="Tu registro"
           onOpen={vi.fn()}

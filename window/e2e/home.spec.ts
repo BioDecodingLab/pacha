@@ -1,6 +1,7 @@
 /**
  * The journey of UC-51 on the built stories: axe on every state in both modes, the keyboard
- * alone from the home to a pending item and through the search to a camera, and the baselines
+ * alone from the home to a pending item, to a founding step through the commitment and through
+ * the search to a camera, and the baselines
  * (D-1106, D-1117).
  */
 
@@ -16,9 +17,11 @@ const STATES = {
   coordinator: 'Lo siguiente, por rol',
   annotator: 'Devolver el lote',
   expert: 'Para ti hoy',
-  specialist: 'Especialista invitada hasta el',
+  specialist: 'Especialista invitado hasta el',
   practitioner: 'Seguir la ejecución',
   'awaiting-role': 'Eres un miembro que espera un rol',
+  'founding-steps': 'Dar la tabla de especies',
+  commitment: 'Cada persona lo lee y lo acepta al registrarse.',
   'nothing-awaits': 'hay 3 en oferta',
   offline: 'Trabajas sin conexión.',
   'not-built': 'PACHA todavía no puede mostrar lo que te espera.',
@@ -124,6 +127,50 @@ test('a keyboard reaches a pending item with Tab and opens it', async ({
   await page.keyboard.press('Enter');
 
   await expect(page).toHaveURL(/#\/reemplazar-cliente$/u);
+});
+
+test('a keyboard opens and leaves the commitment, then opens the next founding step', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await open(page, origin, storyIds, 'founding-steps', 1440);
+  const steps = page.getByRole('region', { name: 'Prepara tu organización' });
+  const commitment = steps.getByRole('button', {
+    name: 'Escribir el compromiso de confidencialidad',
+  });
+
+  await tabTo(page, commitment);
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('dialog').getByRole('textbox')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(commitment).toBeFocused();
+
+  await page.keyboard.press('Tab');
+  await expect(steps.getByRole('button', { name: 'Invitar personas' })).toBeFocused();
+  await page.keyboard.press('Enter');
+
+  await expect(page).toHaveURL(/#\/personas$/u);
+});
+
+test('the titles that take the focus after a save keep their ring off the line below', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await open(page, origin, storyIds, 'founding-steps', 1440);
+  // A key first, so that the browser draws the ring of the focus that the test then gives.
+  await page.keyboard.press('Tab');
+
+  for (const title of [
+    page.getByRole('heading', { level: 1 }),
+    page.getByRole('heading', { name: 'Prepara tu organización' }),
+  ]) {
+    await title.focus();
+
+    await expect(title).toHaveCSS('outline-style', 'solid');
+    await expect(title).toHaveCSS('outline-offset', '0px');
+  }
 });
 
 test('a keyboard finds a camera with Ctrl K and opens it', async ({ page, origin, storyIds }) => {

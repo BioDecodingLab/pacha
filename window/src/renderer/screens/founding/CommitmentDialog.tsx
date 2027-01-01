@@ -1,6 +1,7 @@
 /**
  * The dialog in which the founder writes the organisation's confidentiality commitment, which
- * the first step of the founding checklist opens (UC-46 main.4, D-959, D-992).
+ * the first step of the founding checklist opens on the founding's last card and on the home
+ * (UC-46 main.4, D-959, D-992).
  *
  * No Figma frame draws where the founder writes the text, so the dialog is a refinement that
  * keeps the design system: ConfirmDialog's look and focus rules, the form's field and the amber

@@ -586,7 +586,7 @@ export const COORDINATOR = {
  * @returns The line.
  */
 export function dialogLine(name: string): string {
-  return `En la computadora de ${name}, coordinadora. Cada coordinadora recibe estos avisos en la suya.`;
+  return `En la computadora de ${name}, coordinador. Cada coordinador recibe estos avisos en la suya.`;
 }
 
 /** The title and the sentence of one notice, as a row and as a card draw them. */

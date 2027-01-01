@@ -284,8 +284,8 @@ export const RESULT = {
     Ingested: 'Ingestado',
     Archived: 'Archivado',
   } satisfies Record<Schemas['DeploymentState'], string>,
-  retrieval: 'la visita de la tarjeta es una recogida',
-  revision: 'la visita de la tarjeta es una revisión',
+  retrieval: 'La visita de la tarjeta es una recogida.',
+  revision: 'La visita de la tarjeta es una revisión.',
   night: 'Medios de noche',
   nightShare: (share: number, station: string): string =>
     `${shareLabel(share)}. PACHA mide su parte desde la posición generalizada de ${station} y su franja de altura de 500 m: la misma cifra para todos.`,

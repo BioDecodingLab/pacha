@@ -70,7 +70,7 @@ const meta = {
   title: 'Screens/Conversations',
   component: ConversationsInFrame,
   parameters: { layout: 'fullscreen' },
-  args: { makeApi: () => conversationApi(), name: 'Celia Ríos', role: 'Coordinadora' },
+  args: { makeApi: () => conversationApi(), name: 'Celia Ríos', role: 'Coordinador' },
   beforeEach: () => {
     window.location.hash = conversationHash(SEQUENCE);
     return () => {
@@ -93,7 +93,7 @@ const press = async (name: string | RegExp): Promise<void> => {
 /** The coordinator's view: the doubt and a reply that cites a photo (frame 193:15599). */
 export const Coordinator: Story = {};
 
-const expert = { name: 'Irene Paz', role: 'Experta' } as const;
+const expert = { name: 'Irene Paz', role: 'Experto' } as const;
 
 /** An expert who answered the species and not the count (frame 51:2216). */
 export const Expert: Story = {
@@ -122,7 +122,7 @@ export const Specialist: Story = {
 
 /** The annotator reads that opening the reply closes her answers (V3). */
 export const AnnotatorBeforeOpening: Story = {
-  args: { name: 'Alba Ferrer', role: 'Anotadora', makeApi: () => conversationApi(ANNOTATOR) },
+  args: { name: 'Alba Ferrer', role: 'Anotador', makeApi: () => conversationApi(ANNOTATOR) },
 };
 
 /** The annotator reads the reply, read only (frame 193:15222). */
@@ -137,7 +137,7 @@ export const Annotator: Story = {
 export const Unreplied: Story = {
   args: {
     name: 'Alba Ferrer',
-    role: 'Anotadora',
+    role: 'Anotador',
     makeApi: () =>
       conversationApi(ANNOTATOR)
         .answer('/annotation/list_answered_doubts', { outcome: CallOutcome.Done, answer: [] })

@@ -19,7 +19,9 @@ import {
   homeCore,
   EXPERT,
   heldAssignment,
+  item,
   MARIO,
+  nextThing,
   NORA,
   NOW,
   pendingWork,
@@ -67,6 +69,42 @@ export const Coordinator: Story = {
   play: shows('Lo siguiente, por rol'),
 };
 
+// An organisation founded today: every step of UC-46 step 4 is left.
+const STEPS_LEFT = pendingWork([
+  {
+    role: 'coordinator',
+    next_thing: nextThing('FoundingStepsLeft', 'WriteConfidentialityCommitment'),
+    items: [
+      'WriteConfidentialityCommitment',
+      'InvitePeople',
+      'GiveSpeciesTable',
+      'ImportCameraRegister',
+      'ConnectEpicollect',
+      'ImportCardArchive',
+      'ReviewConsensusRule',
+    ].map((step) => item('FoundingStepsLeft', { subject: step })),
+  },
+]);
+
+export const FoundingSteps: Story = {
+  args: { api: homeCore(NORA, STEPS_LEFT) },
+  play: shows('Dar la tabla de especies'),
+};
+
+export const Commitment: Story = {
+  args: { api: homeCore(NORA, STEPS_LEFT) },
+  play: async ({ canvasElement }) => {
+    const steps = await within(canvasElement).findByRole('region', {
+      name: 'Prepara tu organización',
+    });
+    await userEvent.click(
+      within(steps).getByRole('button', { name: 'Escribir el compromiso de confidencialidad' }),
+    );
+    // The dialog stands in a portal at the end of the page, outside the canvas.
+    await expect(await within(document.body).findByRole('dialog')).toBeVisible();
+  },
+};
+
 export const Annotator: Story = {
   args: {
     api: homeCore(MARIO, ANNOTATOR_WORK).answer(
@@ -84,7 +122,7 @@ export const Expert: Story = {
 
 export const Specialist: Story = {
   args: { api: homeCore(SPECIALIST, SPECIALIST_WORK) },
-  play: shows(/Especialista invitada hasta el/u),
+  play: shows(/Especialista invitado hasta el/u),
 };
 
 export const Practitioner: Story = {

@@ -43,7 +43,7 @@ function ReportInFrame({
     <ApplicationFrame
       routes={routes}
       api={api}
-      person={{ name: 'Celia Mora', roles: 'Coordinadora', tone: AvatarTone.Amber }}
+      person={{ name: 'Celia Mora', roles: 'Coordinador', tone: AvatarTone.Amber }}
     />
   );
 }

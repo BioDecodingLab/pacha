@@ -197,7 +197,7 @@ describe('App, the four states of the reading of the person', () => {
     expect(navigation.getAllByRole('list')).toHaveLength(1);
     expect(navigation.getByRole('list', { name: 'Mi trabajo' })).toBeVisible();
     expect(navigation.getByText('Mario Cevallos')).toBeVisible();
-    expect(navigation.getByText('Anotadora')).toBeVisible();
+    expect(navigation.getByText('Anotador')).toBeVisible();
   });
 
   it('drops from the menu the work of a role that a coordinator takes away (UC-36 Update)', async () => {

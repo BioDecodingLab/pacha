@@ -112,7 +112,7 @@ function AnnotateInFrame({ api, ...props }: StoryProps): ReactNode {
     <ApplicationFrame
       routes={routes}
       api={api}
-      person={{ name: 'Nora Salcedo', roles: 'Anotadora', tone: AvatarTone.Leaf }}
+      person={{ name: 'Nora Salcedo', roles: 'Anotador', tone: AvatarTone.Leaf }}
     />
   );
 }

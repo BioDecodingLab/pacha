@@ -186,7 +186,7 @@ test('the keyboard walks an annotator’s sidebar, which holds «Mi trabajo» al
   await startAtTheTop(page);
   const navigation = page.getByRole('navigation', { name: 'Navegación principal' });
   await expect(navigation.getByRole('list')).toHaveCount(1);
-  await expect(navigation.getByText('Anotadora')).toBeVisible();
+  await expect(navigation.getByText('Anotador')).toBeVisible();
 
   await page.keyboard.press('Tab');
   for (const label of ['Inicio', 'Anotar', 'Revisar', 'Conversaciones']) {

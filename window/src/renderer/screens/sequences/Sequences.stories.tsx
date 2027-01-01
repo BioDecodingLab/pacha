@@ -55,7 +55,7 @@ function SequencesInFrame({ makeApi }: StoryProps): ReactNode {
       <ApplicationFrame
         routes={routes}
         api={api}
-        person={{ name: 'Valeria Montes', roles: 'Coordinadora', tone: AvatarTone.Amber }}
+        person={{ name: 'Valeria Montes', roles: 'Coordinador', tone: AvatarTone.Amber }}
       />
     </LocalApiProvider>
   );

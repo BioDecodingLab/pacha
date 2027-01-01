@@ -140,7 +140,7 @@ describe('the dialog of the coordinators’ notices', () => {
       { member: NORA_ID, notices: [ADDED.notice] },
     ]);
     expect(dialog).toHaveTextContent(
-      'En la computadora de Nora Salcedo, coordinadora. Cada coordinadora recibe estos avisos en la suya.',
+      'En la computadora de Nora Salcedo, coordinador. Cada coordinador recibe estos avisos en la suya.',
     );
   });
 

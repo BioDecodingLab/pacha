@@ -3,11 +3,11 @@
  * role (UC-51; frames 52:2415, 48:1489, 191:16621, 191:16740, 191:16815 and 961:187317).
  *
  * The home is the first screen of the sidebar, so a volunteer sees the next step with no click
- * or search (QA-1). It calls only reads, except the yearly line that a coordinator signs and the
- * hand-back that an annotator asks for (UC-05).
+ * or search (QA-1). It calls only reads, except the yearly line and the confidentiality commitment
+ * that a coordinator signs and the hand-back that an annotator asks for (UC-05).
  */
 
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, type Ref, useEffect, useRef, useState } from 'react';
 
 import { type SignedInPerson, useSignedInPerson } from '../../api/sign-in.tsx';
 import { Banner, BannerTone } from '../../components/Banner.tsx';
@@ -19,6 +19,8 @@ import { TileTone } from '../../components/IconTile.tsx';
 import type { components } from '../../../shared/api/schema.ts';
 import { screenId } from '../../shell/navigation.ts';
 import { CONVERSATIONS_SCREEN } from '../conversation/address.ts';
+import { COMMITMENT_STEP } from '../founding/commitment.ts';
+import { CommitmentDialog } from '../founding/CommitmentDialog.tsx';
 import { HandBackDialog } from '../hand-back/HandBackDialog.tsx';
 import { RESUME_SCREEN } from '../start-to-annotate/address.ts';
 import {
@@ -33,6 +35,9 @@ import {
 } from './Cards.tsx';
 import { HomeGlyph } from './glyphs.tsx';
 import {
+  type Act,
+  actOf,
+  actOfStep,
   beyondCards,
   countedDays,
   estimateText,
@@ -46,7 +51,6 @@ import {
   limitText,
   listedItems,
   namedOf,
-  screenOfStep,
   type NextCard,
   nextCards,
   nothingAwaits,
@@ -82,31 +86,6 @@ const MODELS = screenId('modelos');
 export interface HomeScreenProps {
   /** The present moment, which a test or a story fixes; the computer's clock by default. */
   readonly now?: Date | undefined;
-}
-
-// A step that a screen does opens it; any other step stays text.
-function StepName({
-  subject,
-  text,
-}: {
-  readonly subject: string | null;
-  readonly text: string;
-}): ReactNode {
-  const target = screenOfStep(subject);
-  if (target === undefined) {
-    return text;
-  }
-  return (
-    <button
-      type="button"
-      className="home-step-open"
-      onClick={() => {
-        open(target);
-      }}
-    >
-      {text}
-    </button>
-  );
 }
 
 /**
@@ -167,17 +146,22 @@ function Greeting({
   title,
   summary,
   actions,
+  titleRef,
 }: {
   readonly date?: string | undefined;
   readonly title: string;
   readonly summary: string;
   readonly actions?: ReactNode;
+  /** The title, which a frame focuses once the control that held the focus has left. */
+  readonly titleRef?: Ref<HTMLHeadingElement> | undefined;
 }): ReactNode {
   return (
     <header className="home-greeting">
       <div>
         {date === undefined ? null : <p className="home-greeting__date">{date}</p>}
-        <h1>{title}</h1>
+        <h1 ref={titleRef} tabIndex={-1}>
+          {title}
+        </h1>
         <p className="home-greeting__summary">{summary}</p>
       </div>
       {actions === undefined ? null : <div className="home-greeting__actions">{actions}</div>}
@@ -303,9 +287,30 @@ function CoordinatorFrame({ person, now, reads, work }: FrameProps): ReactNode {
   const steps = itemsOfKind(roles, 'FoundingStepsLeft');
   const idle = work !== undefined && nothingAwaits(roles);
   const resumed = resumedBatchOf(roles);
+  const [writing, setWriting] = useState(false);
+  const savedHere = useRef(false);
+  const stepsTitle = useRef<HTMLHeadingElement>(null);
+  const greetingTitle = useRef<HTMLHeadingElement>(null);
+  const commitmentLeft = steps.some((step) => step.subject === COMMITMENT_STEP);
+  // The read after a save drops the step's button, and this effect runs once the step has left the
+  // list. A browser leaves the focus of a removed button on the page's body, where a keyboard user
+  // would start again from the top (D-1106).
+  useEffect(() => {
+    if (savedHere.current && document.activeElement === document.body) {
+      (stepsTitle.current ?? greetingTitle.current)?.focus();
+    }
+  }, [commitmentLeft]);
+  const run = (act: Act): void => {
+    if (act.kind === 'screen') {
+      open(act.screen);
+    } else {
+      setWriting(true);
+    }
+  };
   return (
     <>
       <Greeting
+        titleRef={greetingTitle}
         title={HOME_PHRASES.greeting(HOME.coordinatorHello, firstNameOf(person.displayName))}
         summary={HOME.coordinatorSummary}
         actions={
@@ -344,7 +349,9 @@ function CoordinatorFrame({ person, now, reads, work }: FrameProps): ReactNode {
       {steps.length === 0 ? null : (
         <section className="home-card home-steps" aria-label={HOME.prepare}>
           <div>
-            <h2>{HOME.prepare}</h2>
+            <h2 ref={stepsTitle} tabIndex={-1}>
+              {HOME.prepare}
+            </h2>
             <p className="home-note">
               {HOME_PHRASES.stepsLeft(steps.reduce((total, step) => total + step.count, 0))}
             </p>
@@ -352,8 +359,11 @@ function CoordinatorFrame({ person, now, reads, work }: FrameProps): ReactNode {
           <ul>
             {steps.map((step, index) => (
               <li key={step.subject ?? index}>
-                <Glyph name="circle-dashed" />
-                <StepName subject={step.subject} text={namedOf(step.kind, step.subject ?? '')} />
+                <FoundingStep
+                  name={namedOf(step.kind, step.subject ?? '')}
+                  act={actOfStep(step.subject ?? '')}
+                  onAct={run}
+                />
               </li>
             ))}
           </ul>
@@ -361,7 +371,7 @@ function CoordinatorFrame({ person, now, reads, work }: FrameProps): ReactNode {
       )}
       <div className="home-columns">
         <div className="home-column">
-          {idle ? <NothingAwaits person={person} /> : <NextByRole cards={cards} />}
+          {idle ? <NothingAwaits person={person} /> : <NextByRole cards={cards} onAct={run} />}
           <NoticesCard unread={reads.unread} person={person} now={now} />
         </div>
         <div className="home-column">
@@ -381,7 +391,55 @@ function CoordinatorFrame({ person, now, reads, work }: FrameProps): ReactNode {
           <ActivityCard lines={work?.recent_activity ?? []} now={now} />
         </div>
       </div>
+      {writing ? (
+        <CommitmentDialog
+          person={person.person}
+          saved={false}
+          onSaved={() => {
+            setWriting(false);
+            savedHere.current = true;
+            reads.reread();
+          }}
+          onClose={() => {
+            setWriting(false);
+          }}
+        />
+      ) : null}
     </>
+  );
+}
+
+// One step left of the founding (UC-46 step 4). A step whose key the window does not know is text
+// alone, so that no control leads nowhere.
+function FoundingStep({
+  name,
+  act,
+  onAct,
+}: {
+  readonly name: string;
+  readonly act: Act | null;
+  readonly onAct: (act: Act) => void;
+}): ReactNode {
+  if (act === null) {
+    return (
+      <span className="home-step">
+        <Glyph name="circle-dashed" />
+        {name}
+      </span>
+    );
+  }
+  return (
+    <button
+      type="button"
+      className="home-step"
+      onClick={() => {
+        onAct(act);
+      }}
+    >
+      <Glyph name="circle-dashed" />
+      {name}
+      <Glyph name="arrow-right" />
+    </button>
   );
 }
 
@@ -401,7 +459,13 @@ function coordinatorRows(roles: readonly RoleWork[]): ReturnType<typeof listedIt
   ];
 }
 
-function NextByRole({ cards }: { readonly cards: readonly NextCard[] }): ReactNode {
+function NextByRole({
+  cards,
+  onAct,
+}: {
+  readonly cards: readonly NextCard[];
+  readonly onAct: (act: Act) => void;
+}): ReactNode {
   if (cards.length === 0) {
     return null;
   }
@@ -409,7 +473,7 @@ function NextByRole({ cards }: { readonly cards: readonly NextCard[] }): ReactNo
     <Card title={HOME.nextByRole} icon={<Glyph name="arrow-right" />}>
       <ul className="home-next">
         {cards.map((card) => {
-          const target = targetOf(card.kind);
+          const act = actOf(card.kind, card.subject);
           return (
             <li key={card.role}>
               <div>
@@ -417,13 +481,13 @@ function NextByRole({ cards }: { readonly cards: readonly NextCard[] }): ReactNo
                 <p className="home-row__title">{card.title}</p>
                 <p className="home-row__detail">{card.reason}</p>
               </div>
-              {target === null ? null : (
+              {act === null ? null : (
                 <Button
                   variant={ButtonVariant.Soft}
                   icon={<Glyph name="arrow-right" />}
                   aria-label={HOME_PHRASES.itemName(OPEN, card.title)}
                   onClick={() => {
-                    open(target);
+                    onAct(act);
                   }}
                 >
                   {OPEN}

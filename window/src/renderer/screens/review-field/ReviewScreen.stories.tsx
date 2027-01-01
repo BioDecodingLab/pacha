@@ -71,7 +71,7 @@ const meta = {
   parameters: { layout: 'fullscreen' },
   args: {
     makeApi: () => new ReviewRowCore({ contents: CONTENTS, taken: [MAIN] }),
-    roleName: 'Experta',
+    roleName: 'Experto',
   },
   beforeEach: () => {
     window.location.hash = '#/revisar';

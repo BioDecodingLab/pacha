@@ -93,7 +93,7 @@ test('a computer that knows nobody founds from the first screen, with the keyboa
     // The founder's card ends the sidebar, and a founder coordinates.
     const navigation = page.getByRole('navigation', { name: 'Navegación principal' });
     await expect(navigation.getByText('Marta', { exact: true })).toBeVisible();
-    await expect(navigation.getByText('Coordinadora')).toBeVisible();
+    await expect(navigation.getByText('Coordinador')).toBeVisible();
     await expectNoViolation(page);
     // Parallel journeys share one display, so the window takes the focus of the system first.
     await page.bringToFront();

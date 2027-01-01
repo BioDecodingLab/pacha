@@ -19,7 +19,7 @@ The following table defines the terms this page uses:
 
 ## The route and the frames
 
-The home is the route `#/inicio` and the first row of «Mi trabajo», so a volunteer sees the next step with no click. An address that names no screen opens it. The founding step «Dar la tabla de especies» opens the [species list](observation-fields.md). The following table gives the frame that each set of roles sees:
+The home is the route `#/inicio` and the first row of «Mi trabajo», so a volunteer sees the next step with no click. An address that names no screen opens it. The following table gives the frame that each set of roles sees:
 
 | Roles | Frame | Figma frame |
 |---|---|---|
@@ -34,17 +34,36 @@ The following table gives each call and when the window makes it:
 
 | Operation | When |
 |---|---|
-| `get_pending_work` | The home opens, and again when the core announces new notices or background tasks. |
+| `get_pending_work` | The home opens, again when the core announces new notices or background tasks, and after a coordinator saves the commitment. |
 | `list_notices`, filter `Unread` | With the same moments. |
 | `get_last_synchronisation` | With the same moments; a figure that may be out of date brings up the offline band. |
 | `get_person` | A coordinator's home shows a notice whose words name a person, once for each person; the core admits coordinators alone ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | `get_open_assignment` | The work holds a batch to annotate, and again when the held batches or their counts change. The card and «Seguir anotando» speak of that batch, and «Devolver el lote» closes it ([UC-05](../use-cases/UC-05.md)). |
 | `get_what_to_start` | Nothing awaits an annotator or an expert, who may take a batch or a review batch ([D-414](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | `get_register_erasure_preview` | A coordinator answers «No» to the yearly line. |
+| `write_confidentiality_commitment` | A coordinator saves the confidentiality commitment in its dialog over the home ([UC-46](../use-cases/UC-46.md), step 4; [D-959](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | `answer_register_notes_line` | The person answers «Sí», or confirms the preview of a «No» ([D-900](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | `list_matches` | Each new text in the search, for a person with a role ([D-866](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 
 The card «Lo que PACHA está haciendo» and its dialog come from the [background-work screens](background-work-and-notices.md), which call `list_background_tasks`. The screen «Avisos» of the same page marks notices read, so the home calls no `mark_notices_read`. The hand-back dialog makes its own calls, which [its page](hand-back-a-batch.md) lists.
+
+## The steps left of the founding
+
+The card «Prepara tu organización» lists the steps of [UC-46](../use-cases/UC-46.md) step 4 that are left, and each one is a button. The following table gives what each step opens ([D-1114](../decisions.md#how-the-coding-runs), the ruling of 31 December 2026, which stays reopenable):
+
+| Step | What it opens |
+|---|---|
+| «Escribir el compromiso de confidencialidad» | The [commitment dialog](found-the-organisation.md) over the home. |
+| «Invitar personas» | `#/personas` |
+| «Dar la tabla de especies» | `#/especies`, the [species list](observation-fields.md). |
+| «Importar el registro de cámaras» | `#/camaras` |
+| «Conectar Epicollect» | `#/campanas` |
+| «Importar el archivo de tarjetas» | `#/tarjetas` |
+| «Revisar la regla de consenso» | `#/regla` |
+
+After a save, the home reads the pending work again, and the step leaves the list. When the button that held the focus leaves with it, the focus goes to the title of the card, or to the greeting if no step is left. A button of «Lo siguiente, por rol» stays on the screen and keeps the focus while the next thing of its role still has a button.
+
+The core ranks the first step left as the next thing, and the card of «Lo siguiente, por rol» opens that step. On the last card of the [founding](found-the-organisation.md), only the commitment has a button. The other steps stay text there, because leaving the card loses the recovery code, which PACHA shows once.
 
 ## How the screen covers UC-51
 
@@ -76,6 +95,8 @@ Each state has a Storybook story in `screens/home/Home.stories.tsx`, except «Fa
 | The core shows no pending work | A band says so. The greeting keeps a button to the person's screen, and the notices stay. |
 | No person has entered | «Falta saber quién eres» and no search, until the window opens the [sign-up](sign-up.md). |
 | A refused yearly answer | A red band says why, and the question stays. |
+| Every founding step left | The seven steps, each as a button (story `FoundingSteps`). |
+| The commitment | The dialog over the home (story `Commitment`). |
 
 ## Refinements of the Figma, with their reasons
 
@@ -86,6 +107,8 @@ The window departs from the frames where no operation gives the data or a frame 
 | The coordinator's greeting says «Lo que espera a tu coordinación.» | No operation gives the progress of the monitoring that the frame's sentence names. |
 | No «Personas anotando» card, table of batches, stage notes or bar of the founding steps. | `get_pending_work` carries none of these figures. |
 | The founding card lists only the steps left. | The items name no finished step. |
+| Each step with a screen or a dialog is a button with an arrow after its name, where frame [52:2415] draws chips with no control. | A founder finds the screen of the next step ([D-1114](../decisions.md#how-the-coding-runs), the ruling of 31 December 2026), and the arrow tells the button without colour ([D-1106](../decisions.md#rules-of-the-code)). |
+| The role chips read «Coordinador» and «Experto», where frame [52:2415] writes «Coordinadora» and «Experta». The expert's greeting says «como experto» and the access card «Especialista invitado», where frames [191:16621] and [191:16740] write the feminine forms. | PACHA records no gender, so a role reads in one form ([D-1114](../decisions.md#how-the-coding-runs), the same ruling). |
 | The strip shows three stages, «Lotes abiertos», «Dudas en revisión» and «Campos Final», where frame [52:2415] draws five. | Media holds the cards to import and the sequences without a batch, and no view counts them yet. The window writes each name from the identifier that the core sends ([D-1063](../decisions.md#rules-of-the-code)) and draws no stage that it cannot name. |
 | The annotator's greeting and panel name the batch and no next sequence, and the chip gives no difficulty. | For a held batch, `get_pending_work` sends its code alone ([D-1114](../decisions.md#how-the-coding-runs)). |
 | The annotator's panel is plain forest, without the photo or a progress bar. | The photo waits for the organisation's grant ([D-1082](../decisions.md#repository-release-and-documents)), and no figure gives the batch's size. |
@@ -150,7 +173,8 @@ The following files hold the tests of the screen:
 
 - `screens/home/Home.test.tsx` and `Search.test.tsx` run each flow against a fake core, and «Devolver el lote» against that of the hand-back.
 - `Home.test.tsx` also shows each notice that the window words on the home and on «Avisos», with no brace and no identifier.
+- `Home.test.tsx` also opens each founding step, saves the commitment and checks where the focus goes.
 - `screens/home/home-view.test.ts` checks the pure rules.
 - `screens/start-to-annotate/StartToAnnotate.test.tsx` checks that `#/seguir` opens the held batch.
 - The story `SearchScrolls` checks in a browser that the list follows the active row.
-- `e2e/home.spec.ts` runs axe on each state, and in the dark mode on the frames of the roles and the search. The journey also runs two keyboard-only paths and the baselines at 1440, 1024 and 640 px.
+- `e2e/home.spec.ts` runs axe on each state, and in the dark mode on the frames of the roles and the search. The journey also runs three keyboard-only paths and the baselines at 1440, 1024 and 640 px.
