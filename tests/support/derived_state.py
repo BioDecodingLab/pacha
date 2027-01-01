@@ -51,6 +51,12 @@ OWN_PARTS: Final = (
         for module in Module
     ),
     OwnPart(Module.ANNOTATION, "last_batch_size", (), "the size a coordinator typed here (D-498)"),
+    OwnPart(
+        Module.SYNCHRONISATION,
+        "access_to_withdraw",
+        (),
+        "the erased contact of a person, which only a coordinator's computer held (D-770)",
+    ),
     OwnPart(Module.SYNCHRONISATION, "clock_error", (), "the error of this computer's clock"),
     OwnPart(Module.SYNCHRONISATION, "exchange_log", (), "the exchanges this computer ran"),
     OwnPart(

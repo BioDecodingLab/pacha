@@ -44,7 +44,23 @@ _TEXT_AGAIN: Final = (
     "E17.3)"
 )
 
+_ENDED_ACCESS: Final = (
+    "task S-ENDED-FOLDERS under D-1114: a deleted or anonymised person leaves every folder, and "
+    "the act that ends her access erases the contact that names her account (D-769, D-770)"
+)
+
 ADDITIONS: Final[tuple[Addition, ...]] = (
+    # The access check erases the row once no access of hers is left, so the table holds an
+    # erased contact only as long as a folder may still be open to her.
+    Addition(
+        "access_to_withdraw",
+        _ENDED_ACCESS,
+        (
+            required("person", "TEXT", "PersonId: whom an act deleted or anonymised"),
+            required("account", "TEXT", "StorageAccountId: the contact that the act erased"),
+        ),
+        key=("person",),
+    ),
     Addition(
         "blanked_record",
         _BLANKING,

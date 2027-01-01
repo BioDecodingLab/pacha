@@ -11,7 +11,9 @@ Greta's computer, a coordinator's, reads who can open each folder from the stora
 at once a non-coordinator's access to the coordinators' folder, access to the third folder outside
 coordinators, experts and specialists, and any link open to anyone, and it alerts her. Any other
 extra access stays in the alert of every exchange until a coordinator removes it in the storage
-(D-357, D-595, D-877, D-955). Each test asserts what PACHA removes, what the alert says and which
+(D-357, D-595, D-877, D-955). A person who was deleted or set inactive loses every access to the
+three folders, so that she reads nothing sent after she left (UC-10 E8, D-769). Each test asserts
+what PACHA removes, what the alert says and which
 folders each member keeps.
 """
 
@@ -24,6 +26,8 @@ from contextlib import closing
 from dataclasses import replace
 from pathlib import Path, PurePath
 from typing import Any, Final
+
+import pytest
 
 from pacha.desktop_shell.subscriber import DesktopShellSubscriber
 from pacha.local_api.data_folder_lock import kept_key
@@ -38,7 +42,7 @@ from pacha.shared_kernel.enumerations import (
     SynchronisationTrigger,
 )
 from pacha.shared_kernel.files import Module, own_file_path
-from pacha.shared_kernel.identifiers import ObservationFieldId, PersonId
+from pacha.shared_kernel.identifiers import ObservationFieldId, PersonId, StorageAccountId
 from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.views import OwnerFile
 from pacha.synchronisation.adapters.folder_access import EVERYONE_ELSE
@@ -52,7 +56,15 @@ from tests.support.desktop_shell import shell_in
 from tests.support.exchange_world import PERSON, SHARED, world_in
 from tests.support.field_register import camera_details, new_deployment
 from tests.support.file_keyring import FileKeyring, keyring_file
-from tests.support.folder_access import GRETA, LINK, AccessScene, access_scene, account, member
+from tests.support.folder_access import (
+    GRETA,
+    LINK,
+    AccessScene,
+    access_scene,
+    account,
+    end_access,
+    member,
+)
 from tests.support.misplaced_copy import COORDINATORS, THIRD
 from tests.support.network_drive import FakeNetworkDrives
 from tests.support.notice_audience import FakeAudience
@@ -73,6 +85,7 @@ _OLGA = "olga@example.org"
 _STRANGER = "stranger@example.net"
 _BEA = PersonId(uuid.UUID("b0b0b0b0-0000-4000-8000-00000000be00"))
 """Bea, a second coordinator, whose computer reads the coordinators' folder."""
+_BEAS_ACCOUNT = "bea@example.org"
 
 OPEN: Final = ListedPosition(name="ST22", latitude=-0.612345, longitude=-78.298765, protected=False)
 """An invented station, which every member may see at about 1 km."""
@@ -284,6 +297,15 @@ def _accounts(scene: AccessScene, folder: str) -> set[str | None]:
     return {access.account for access in scene.remaining(folder)}
 
 
+def _removed_from(alert: dict[str, Any], person: PersonId) -> dict[str, bool]:
+    """Tell of each folder where an alert names a person whether her access was removed."""
+    return {
+        each["folder"]: each["removed"]
+        for each in alert["accesses"]
+        if each["holder"] == str(person)
+    }
+
+
 def test_an_annotators_access_to_the_coordinators_folder_is_removed_at_once(
     tmp_path: Path,
 ) -> None:
@@ -418,6 +440,75 @@ def test_an_access_that_the_storage_keeps_is_reported_at_every_exchange(tmp_path
                 ("CoordinatorsFolder", False),
                 ("ThirdFolder", False),
             ]
+
+
+@pytest.mark.parametrize("deleted", [True, False])
+@pytest.mark.parametrize("in_drive", [True, False])
+def test_a_deleted_or_inactive_member_loses_the_three_folders(
+    tmp_path: Path, *, deleted: bool, in_drive: bool
+) -> None:
+    # Bea was a coordinator, so her grants still name every folder. The storage reports them as
+    # shared with her one by one, or through her membership of the drive that holds them.
+    with access_scene(tmp_path) as scene:
+        bea = member(scene.greta.own, _BEAS_ACCOUNT, Role.COORDINATOR, person=_BEA)
+        member(scene.greta.own, _OLGA, Role.EXPERT)
+        for folder in ("shared", "third", "coordinators"):
+            if not in_drive:
+                scene.script.accesses[folder].append(account(_BEAS_ACCOUNT))
+        if in_drive:
+            scene.script.drive_members.add(StorageAccountId(_BEAS_ACCOUNT))
+        scene.script.accesses["shared"].append(account(_OLGA))
+        end_access(scene.greta.own, bea, deleted=deleted)
+
+        scene.synchronise()
+        scene.synchronise()
+
+        assert _accounts(scene, "coordinators") == _accounts(scene, "third") == {GRETA}
+        assert _accounts(scene, "shared") == {GRETA, _OLGA}
+        assert not scene.script.drive_members
+        # The alert names her by her identifier, once, and the second exchange finds nothing.
+        (alert,) = _alerts(scene.notices)
+        assert [(a["folder"], a["holder"], a["removed"]) for a in alert["accesses"]] == [
+            ("CoordinatorsFolder", str(_BEA), True),
+            ("SharedFolder", str(_BEA), True),
+            ("ThirdFolder", str(_BEA), True),
+        ]
+        assert _BEAS_ACCOUNT not in json.dumps(alert)
+
+
+@pytest.mark.parametrize(
+    ("kept", "opens_the_folder", "in_the_drive"),
+    [("permission", {_IKER}, set()), ("member", set(), {_IKER})],
+)
+def test_an_ended_access_that_the_storage_keeps_repeats_the_alert(
+    tmp_path: Path, kept: str, opens_the_folder: set[str], in_the_drive: set[str]
+) -> None:
+    # The storage keeps the access that the folder gives, or Iker's membership of the drive. The
+    # check removes the other one all the same.
+    with access_scene(tmp_path) as scene:
+        iker = member(scene.greta.own, _IKER, Role.ANNOTATOR)
+        scene.script.accesses["shared"].append(account(_IKER))
+        scene.script.drive_members.add(StorageAccountId(_IKER))
+        scene.script.kept.add(f"{kept}-{_IKER}")
+        end_access(scene.greta.own, iker, deleted=True)
+
+        scene.synchronise()
+        scene.synchronise()
+
+        first, second = (_removed_from(alert, iker) for alert in _alerts(scene.notices))
+        assert first["SharedFolder"] is second["SharedFolder"] is False
+        assert _accounts(scene, "shared") - {GRETA} == opens_the_folder
+        assert scene.script.drive_members == in_the_drive
+
+
+def test_a_member_who_lost_a_role_alone_stays_in_the_shared_drive(tmp_path: Path) -> None:
+    with access_scene(tmp_path) as scene:
+        member(scene.greta.own, _IKER, Role.ANNOTATOR)
+        scene.script.drive_members.add(StorageAccountId(_IKER))
+
+        scene.synchronise()
+
+        assert scene.script.drive_members == {_IKER}
 
 
 def test_editors_can_share_is_turned_off_on_each_folder(tmp_path: Path) -> None:

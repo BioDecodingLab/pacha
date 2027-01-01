@@ -160,6 +160,12 @@ class MountedStore(StoreByPath, FolderSharing):
         self.accesses[self._inside(folder)].remove(access)
         return True
 
+    def remove_from_drive(self, folder: str, access: FolderAccess) -> bool:
+        """Report that the account is no member of the drive that holds the folder."""
+        del access
+        self._inside(folder)
+        return True
+
     def lock_sharing(self, folder: str) -> bool:
         """Report that «editors can share» was on for a folder that this computer reaches."""
         self._inside(folder)

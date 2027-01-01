@@ -19,6 +19,13 @@ TABLES: Final = Tables(
     module=Module.SYNCHRONISATION,
     statements=(
         (
+            'CREATE TABLE "access_to_withdraw" (\n'
+            "  -- PersonId: whom an act deleted or anonymised\n"
+            '  "person" TEXT NOT NULL PRIMARY KEY,\n'
+            '  "account" TEXT NOT NULL -- StorageAccountId: the contact that the act erased\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "blanked_record" (\n'
             '  "line" TEXT NOT NULL, -- Fingerprint: the line as its author signed it\n'
             '  "file" TEXT NOT NULL, -- Fingerprint: the file that holds the record blanked\n'

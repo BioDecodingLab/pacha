@@ -7,25 +7,45 @@ write them. Every person, account and organisation is invented.
 """
 
 import datetime as dt
+import json
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
+from pydantic import JsonValue
+
 from pacha.shared_kernel.enumerations import (
     FolderKind,
+    InterfaceLanguage,
     PersonStatus,
     Role,
     SynchronisationTrigger,
 )
-from pacha.shared_kernel.files import OwnFile
+from pacha.shared_kernel.files import OwnFile, to_column
 from pacha.shared_kernel.identifiers import PersonId, StorageAccountId
+from pacha.shared_kernel.records import Verdict
 from pacha.synchronisation.exchange_sources import FolderList
-from pacha.synchronisation.ports import FolderAccess, FolderAccessId
-from pacha.synchronisation.records import Audience, OrganisationBody, PersonBody, RemovedAccess
+from pacha.synchronisation.ports import (
+    CloudStore,
+    CloudStoreRefusedError,
+    FolderAccess,
+    FolderAccessId,
+    StoredFile,
+)
+from pacha.synchronisation.records import PERSON as PERSON_RECORD
+from pacha.synchronisation.records import (
+    PERSON_REMOVAL,
+    Audience,
+    OrganisationBody,
+    PersonBody,
+    PersonRemovalBody,
+    RemovedAccess,
+)
 from pacha.synchronisation.store import MembershipRows
+from tests.support.clock import START
 from tests.support.exchange_world import ORGANISATION, PERSON, SHARED, Computer, World, world_in
 from tests.support.misplaced_copy import COORDINATORS, KINDS, THIRD
 from tests.support.storage_console import ConsoleScript, ScriptedStorage
@@ -124,6 +144,185 @@ def member(
     for role in roles:
         grant_role(own, who, role)
     return who
+
+
+def person_record(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # Each varies one part of the record.
+    own: OwnFile,
+    *,
+    about: PersonId,
+    author: PersonId = PERSON,
+    minute: int = 1,
+    verdict: Verdict = Verdict.COUNTS,
+    status: PersonStatus | None = None,
+    identifier: uuid.UUID | None = None,
+) -> None:
+    """Keep a Person record about a person, as its arrival leaves it, a minute after the start.
+
+    Args:
+        own: The computer's Synchronisation file.
+        about: The person whom the record names.
+        author: Who wrote it; the coordinator of the computer by default.
+        minute: The minute of its arrival after the start.
+        verdict: What the arrival check found.
+        status: The status that the record sets; None for a record that names a language alone,
+            as the one that creates a person does.
+        identifier: The record's identifier, which orders two records of one stamp; a random one
+            by default.
+    """
+    body: dict[str, JsonValue] = {"person": str(about)}
+    if status is None:
+        body["language"] = InterfaceLanguage.SPANISH
+    else:
+        body["status"] = status
+    keep_record(
+        own,
+        PERSON_RECORD,
+        body,
+        author=author,
+        minute=minute,
+        verdict=verdict,
+        identifier=identifier,
+    )
+
+
+def keep_record(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # Each is one column of the row.
+    own: OwnFile,
+    kind: str,
+    body: Mapping[str, JsonValue],
+    *,
+    author: PersonId = PERSON,
+    minute: int = 1,
+    verdict: Verdict = Verdict.COUNTS,
+    identifier: uuid.UUID | None = None,
+) -> None:
+    """Keep the row of one record that arrived, without handing it to a module.
+
+    Args:
+        own: The computer's Synchronisation file.
+        kind: The record's type.
+        body: The record's body.
+        author: Who wrote it.
+        minute: The minute of its arrival after the start.
+        verdict: What the arrival check found.
+        identifier: The record's identifier; a random one by default.
+    """
+    record = str(identifier or uuid.uuid4())
+    arrived = to_column(START + dt.timedelta(minutes=minute))
+    with own.transaction() as connection:
+        connection.execute(
+            'INSERT INTO "record" ("id", "identifier", "type", "version", "author", "key", "time",'
+            ' "body", "verdict", "arrived_at", "file", "line")'
+            " VALUES (?, ?, ?, 1, ?, 'key', ?, ?, ?, ?, 'file', 'line')",
+            (
+                record,
+                record,
+                kind,
+                str(author),
+                arrived,
+                json.dumps(body),
+                verdict.value,
+                arrived,
+            ),
+        )
+
+
+def count_late(own: OwnFile, act: uuid.UUID, *, minute: int) -> None:
+    """Count an act that arrived too late, as a coordinator's decision does (CE-7).
+
+    Args:
+        own: The computer's Synchronisation file, which holds the act's row as counted.
+        act: The identifier of the act's record.
+        minute: The minute of the decision's arrival after the start, from which the act counts.
+    """
+    counted_from = to_column(START + dt.timedelta(minutes=minute))
+    with own.transaction() as connection:
+        connection.execute(
+            'INSERT INTO "late_count" ("id", "counted_from", "reason")'
+            " VALUES (?, ?, 'her role had ended')",
+            (str(act), counted_from),
+        )
+
+
+def end_access(own: OwnFile, person: PersonId, *, deleted: bool) -> None:
+    """Delete a member or set her inactive, by a coordinator's act that arrived and counts.
+
+    Args:
+        own: The computer's Synchronisation file.
+        person: The member.
+        deleted: Whether the act deletes her; otherwise it sets her inactive.
+    """
+    with own.transaction() as connection:
+        rows = MembershipRows(connection)
+        if deleted:
+            rows.put_person_removal(PersonRemovalBody(person=person, organisation=ORGANISATION))
+        else:
+            rows.put_person(
+                PersonBody(person=person, organisation=ORGANISATION, status=PersonStatus.INACTIVE)
+            )
+    if deleted:
+        keep_record(own, PERSON_REMOVAL, {"person": str(person)})
+    else:
+        person_record(own, about=person, status=PersonStatus.INACTIVE)
+
+
+class SharedStore:
+    """The store as one person's computer reaches it: only the folders that her account opens.
+
+    A web storage answers under the account that signed in, so a folder whose access was removed
+    refuses every reading and writing of that account at once (UC-10 E8, D-769).
+    """
+
+    def __init__(self, store: CloudStore, script: ConsoleScript, contact: str) -> None:
+        """Serve one account over the store.
+
+        Args:
+            store: The whole store.
+            script: What the storage says of who can open each folder.
+            contact: The account that signed in on the computer.
+        """
+        self._store = store
+        self._script = script
+        self._account = StorageAccountId(contact)
+
+    def write_file(self, path: str, content: bytes) -> None:
+        """Write a file into a folder that the account opens."""
+        self._store.write_file(self._opened(path), content)
+
+    def read_file(self, path: str) -> bytes:
+        """Give a file of a folder that the account opens."""
+        return self._store.read_file(self._opened(path))
+
+    def list_files(self, folder: str) -> list[StoredFile]:
+        """List the files under a folder that the account opens."""
+        return self._store.list_files(self._opened(folder))
+
+    def list_folders(self, folder: str) -> list[str]:
+        """List the folders inside a folder that the account opens."""
+        return self._store.list_folders(self._opened(folder))
+
+    def remove_file(self, path: str) -> None:
+        """Remove a file of a folder that the account opens."""
+        self._store.remove_file(self._opened(path))
+
+    def make_folder(self, path: str) -> None:
+        """Make a folder inside one that the account opens."""
+        self._store.make_folder(self._opened(path))
+
+    def make_folders(self, parent: str, names: Sequence[str]) -> None:
+        """Make folders inside one that the account opens."""
+        self._store.make_folders(self._opened(parent), names)
+
+    def remove_folder(self, path: str) -> None:
+        """Remove a folder inside one that the account opens."""
+        self._store.remove_folder(self._opened(path))
+
+    def _opened(self, path: str) -> str:
+        """Give the path back, unless the storage no longer shares its folder with the account."""
+        folder = path.partition("/")[0]
+        if self._account not in {a.account for a in self._script.accesses.get(folder, [])}:
+            message = f"{self._account} may not open {folder}"
+            raise CloudStoreRefusedError(message)
+        return path
 
 
 @dataclass(frozen=True)

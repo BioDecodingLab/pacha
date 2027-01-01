@@ -95,9 +95,9 @@ _EVA: Final = "Eva Durán"
 _FELIX: Final = "Félix N."
 _FELIX_ADDRESS: Final = "felix.n@correo.example"
 _DELETION_UNREAD: Final = (
-    f"{PENDING} UC-36 flow main-delete waits for the withdrawal of a former member's folders"
-    " (S-ENDED-FOLDERS), the erasure on his own laptop (S-LOST-ERASE), the backup run that drops"
-    " his person files (M11) and the end of his key, which the design page keeps open"
+    f"{PENDING} UC-36 flow main-delete waits for the erasure on a former member's own laptop"
+    " (S-LOST-ERASE), the backup run that drops his person files (M11) and the end of his key,"
+    " which the design page keeps open"
 )
 _HUGOS_BATCH: Final = "LOM25-1010-4c1d"
 _SARAS_BATCH: Final = "LOM25-1002-7f3a"
@@ -870,7 +870,8 @@ class _Uc36:
         return removal.withdrawn_folders
 
     def _felix_removed(self) -> bool:
-        # The result names the folder to withdraw; S-ENDED-FOLDERS makes the storage withdraw it.
+        # The result names the folder to withdraw, and the access check of a coordinator's next
+        # exchange withdraws it.
         listing = self._world.service.get_people_listing(self._coordinator, None, None)
         removed = self._people[_FELIX] not in {item.person for item in listing.people}
         return removed and FolderKind.SHARED_FOLDER in self._folders_withdrawn()

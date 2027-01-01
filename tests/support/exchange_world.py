@@ -689,6 +689,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
         bundles: bool = False,
         hashes: ProviderHashes | None = None,
         sharing: StorageProviderPort | None = None,
+        storage: StorageProviderPort | None = None,
         backup: Path | None = None,
         coordinators: CoordinatorRoles | None = None,
         clock_error: ClockErrorCheck | None = None,
@@ -726,6 +727,8 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
                 reads each bundle back (D-584).
             sharing: The storage that the access check reads, with ``kinds`` and ``notices``;
                 None runs no access check (UC-10 E10).
+            storage: The storage adapter of the service, such as one that knows the organisation's
+                folders; one that knows no folder by default.
             backup: A folder that ``back_up`` wrote, whose files the computer opens as a restore
                 leaves them (UC-10 E12); None gives new files.
             coordinators: Who held the coordinator role, which decides whether a witness counts
@@ -955,7 +958,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
             service=Synchronisation(
                 own,
                 Collaborators(
-                    storage=RcloneStorageProvider(cloud, ()),
+                    storage=storage or RcloneStorageProvider(cloud, ()),
                     secrets=secrets,
                     clock=clock,
                     settings=LocalSettings(FakeInterfaceLocale("en_US")),

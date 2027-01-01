@@ -60,6 +60,7 @@ _CALLS: Final[Mapping[str, Callable[[_Store], object]]] = {
     "changes_since": lambda store: store.changes_since("shared/records", ListingMark("7")),
     "accesses_of": lambda store: store.accesses_of("coordinators"),
     "remove_access": lambda store: store.remove_access("coordinators", LINK),
+    "remove_from_drive": lambda store: store.remove_from_drive("coordinators", LINK),
     "lock_sharing": lambda store: store.lock_sharing("coordinators"),
     "rclone_name": lambda store: store.rclone_name("shared"),
 }

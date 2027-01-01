@@ -9,6 +9,7 @@ the kept path, from the root of the drive that holds it, as the store reads its 
 """
 
 import dataclasses
+import datetime as dt
 import uuid
 from collections.abc import Mapping
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
@@ -21,7 +22,7 @@ from pacha.local_api.no_record_file_read import OrganisationFolderUnknownError
 from pacha.local_api.running import KeptFolderRule, running_parts
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.enumerations import FieldReaders, StorageKind
-from pacha.shared_kernel.identifiers import ObservationFieldId, StorageAccountId
+from pacha.shared_kernel.identifiers import ObservationFieldId, PersonId, StorageAccountId
 from pacha.synchronisation.adapters.key_store import KeyringSecretStore
 from pacha.synchronisation.adapters.network_drives import store_path
 from pacha.synchronisation.adapters.organisation_folder import KeptOrganisationFolder
@@ -195,6 +196,36 @@ def test_the_exchange_reads_who_can_open_a_folder_from_the_drive_s_own_permissio
     assert sharing is not None
     found = sharing.accesses_of(COORDINATORS_FOLDER)
     assert [access.audience for access in found] == [Audience.ANYONE]
+
+
+class _DownloadControl(RcloneControl):
+    """A control whose storage holds one bundle of 2 MB, after rclone moved 1 MB in 10 seconds."""
+
+    def __init__(self) -> None:
+        super().__init__("http://127.0.0.1:9/", "an-invented-password")
+
+    def call(self, command: str, params: Mapping[str, object]) -> dict[str, object]:
+        if command == "core/stats":
+            return {"bytes": 1_000_000, "transferTime": 10.0}
+        assert command == "operations/list"
+        folder = str(params["remote"])
+        if folder != "shared/bundles":
+            return {"list": []}
+        return {"list": [{"Path": f"{folder}/2030-01-07-{'a' * 16}.zip", "Size": 2_000_000}]}
+
+
+def test_the_plan_of_a_first_exchange_takes_the_speed_that_the_running_rclone_measured(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("keyring.get_keyring", InMemoryKeyring)
+    with open_own_file(tmp_path) as own:
+        kept = WholeFolder("pacha-drive-0123456789abcdef/1AbC")
+        KeptOrganisationFolder(own).keep(kept, StorageKind.GOOGLE_DRIVE)
+        storage = running_parts(NO_OUTSIDE, _DownloadControl(), tmp_path)(own).storage
+
+    # The control gives no file, so a plan without the measured speed would fail here instead of
+    # reading and timing one (UC-10 V2.1).
+    assert storage.time_to_receive(PersonId(uuid.uuid4())) == dt.timedelta(seconds=20)
 
 
 class _TwoControls(RcloneControl):

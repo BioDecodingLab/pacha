@@ -52,6 +52,8 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.values import SentFile
+from pacha.synchronisation.adapters.clock import MonotonicStopwatch
+from pacha.synchronisation.adapters.first_download import FirstDownload, RclonePace
 from pacha.synchronisation.adapters.folder_access import DrivePermissions
 from pacha.synchronisation.adapters.folder_lookup import (
     drive_folder_reading,
@@ -731,6 +733,7 @@ class RcloneStorageProvider(StorageProviderPort):
         kept: OrganisationFolderStore | None = None,
         web: WebAccounts | None = None,
         search: SharedFolderSearch | None = None,
+        first_download: FirstDownload | None = None,
     ) -> None:
         """Serve the port over a store.
 
@@ -748,6 +751,8 @@ class RcloneStorageProvider(StorageProviderPort):
                 where nobody signs in to them.
             search: Lists the folders that a web storage shares with a person; None on a computer
                 without rclone.
+            first_download: Sizes and times what a new computer downloads; by default, one that
+                knows no measured download and times a file itself.
         """
         self._store = store
         self._folders = tuple(folders)
@@ -758,6 +763,9 @@ class RcloneStorageProvider(StorageProviderPort):
         self._permissions = DrivePermissions()
         self._web = WebAccounts(None) if web is None else web
         self._search = search
+        self._first_download = first_download or FirstDownload(
+            store, RclonePace(None), MonotonicStopwatch()
+        )
 
     def files_of_key(self, this_key: ComputerKeyId) -> list[SentFile]:
         """Waits for the task of synchronise, step 2.
@@ -1210,6 +1218,18 @@ class RcloneStorageProvider(StorageProviderPort):
             raise CloudStoreError(_WAITS_FOR_ACCESS)
         return self._permissions.remove(folder, access)
 
+    def remove_from_drive(self, folder: str, access: FolderAccess) -> bool:
+        """Tell that a network drive has no members apart from its folders' own permissions.
+
+        Raises:
+            CloudStoreError: For a folder on Google Drive or OneDrive, whose drive's members no
+                task reads or changes yet.
+        """
+        del access  # No account is a member of a network drive.
+        if not self._network.holds(folder):
+            raise CloudStoreError(_WAITS_FOR_ACCESS)
+        return True
+
     def lock_sharing(self, folder: str) -> bool:
         """Leave a network drive's folder as it is, since a drive has no «editors can share».
 
@@ -1222,12 +1242,37 @@ class RcloneStorageProvider(StorageProviderPort):
         return False
 
     def size_to_receive(self, member: PersonId) -> DiskSpace:
-        """Waits for the task that sums the bundles and record files that a person may read."""
-        raise NotImplementedError
+        """Sum the bundles and record files of each folder that the storage lets her open (D-596).
+
+        Args:
+            member: The person of this computer. The store answers under her sign-in, so it
+                refuses each folder that is not shared with her.
+
+        Returns:
+            The size.
+
+        Raises:
+            CloudStoreError: When the adapter knows no folder of the organisation, or when the
+                store did not answer.
+        """
+        del member  # The store's sign-in already names her account.
+        return self._first_download.size(self._paths())
 
     def time_to_receive(self, member: PersonId) -> dt.timedelta:
-        """Waits for the task that measures the speed of the store's downloads (UC-10 V2.1)."""
-        raise NotImplementedError
+        """Give the time that the files of ``size_to_receive`` take to download (UC-10 V2.1).
+
+        Args:
+            member: The person of this computer.
+
+        Returns:
+            The time at the pace that this computer measured.
+
+        Raises:
+            CloudStoreError: When the adapter knows no folder of the organisation, or when the
+                store or rclone did not answer.
+        """
+        del member  # The store's sign-in already names her account.
+        return self._first_download.time(self._paths())
 
 
 def _daemon_environment(parent: Mapping[str, str], home: Path, password: str) -> dict[str, str]:

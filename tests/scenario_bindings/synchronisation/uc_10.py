@@ -16,7 +16,8 @@ tests decide when a task is done (D-1114). Each step waits for the following tas
 The steps of E20 and E24 that tell the coordinators about what the check of the store found run in
 uc_10_store, and the steps of E10, the access check, run in uc_10_access; both read the alerts
 through the shell's ``list_notices``. The steps of V4 and E25, which pack and receive the weekly
-bundles, run in uc_10_bundles. The steps of E19, a laptop's clock set back, run in uc_10_clock.
+bundles, run in uc_10_bundles, and those of V2, a new laptop's first exchange, in uc_10_first. The
+steps of E19, a laptop's clock set back, run in uc_10_clock.
 The steps of V8 and the last ones of E17 run in uc_10_blanking.
 
 V7 reports pending before its first step. Its step «Greta instead sends 3 other photos to
@@ -48,6 +49,7 @@ from tests.scenario_bindings.synchronisation import (
     uc_10_coordinators,
     uc_10_erasure,
     uc_10_failures,
+    uc_10_first,
     uc_10_refusals,
     uc_10_status,
     uc_10_store,
@@ -65,6 +67,7 @@ from tests.scenario_bindings.synchronisation.uc_10_clock import CLOCK_FLOWS, Clo
 from tests.scenario_bindings.synchronisation.uc_10_coordinators import COORDINATOR_FLOWS
 from tests.scenario_bindings.synchronisation.uc_10_erasure import ERASURE_FLOWS, ErasureEpisode
 from tests.scenario_bindings.synchronisation.uc_10_failures import FAILURE_FLOWS
+from tests.scenario_bindings.synchronisation.uc_10_first import FIRST_FLOWS, FirstEpisode
 from tests.scenario_bindings.synchronisation.uc_10_refusals import REFUSAL_FLOWS
 from tests.scenario_bindings.synchronisation.uc_10_status import STATUS_FLOWS
 from tests.scenario_bindings.synchronisation.uc_10_store import STORE_FLOWS, StoreEpisode
@@ -86,6 +89,7 @@ if TYPE_CHECKING:
     from pacha.shared_kernel.records import Record
     from tests.support.catalog_calls import Api, SpyingCalls
     from tests.support.desktop_shell import ShellSetup
+    from tests.support.storage_console import ConsoleScript
     from tests.support.store_room import FakeRoom
 
 _FLOWS: Final = (
@@ -103,6 +107,7 @@ _FLOWS: Final = (
     | CLOCK_FLOWS
     | COORDINATOR_FLOWS
     | FAILURE_FLOWS
+    | FIRST_FLOWS
 )
 _DAY: Final = START.replace(hour=0, minute=0)
 # Seven seconds after the world's clock, so a time read from the servers differs from it.
@@ -143,10 +148,6 @@ _FLOWS_WAITING: Final = {
     "main": (
         "Annotation's FieldView.changed_by, still a skeleton, which step 25 reads for the species "
         "that became Final"
-    ),
-    "V2": (
-        "Annotation's FieldView.changed_by, still a skeleton, which get_exchange_report reads "
-        "for what the first exchange shows"
     ),
 }
 _NOTICE_TASK: Final = "task S3-FILES, which tells the coordinators about a rejected file"
@@ -194,6 +195,8 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         self.store: StoreEpisode | None = None
         self.erasure: ErasureEpisode | None = None
         self.bundles: BundleEpisode | None = None
+        self.first: FirstEpisode | None = None
+        self.storage: ConsoleScript
         self.blanking: BlankingEpisode | None = None
         self.access: AccessEpisode | None = None
         self.sent: dict[str, list[Record]] = {}
@@ -535,6 +538,7 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         **uc_10_refusals.GIVEN,
         **uc_10_coordinators.GIVEN,
         **uc_10_failures.GIVEN,
+        **uc_10_first.GIVEN,
         **uc_10_tamper.GIVEN,
         **uc_10_witness.GIVEN,
         "at 10:00 Greta, a coordinator, removes Olga's expert role": (
@@ -562,6 +566,7 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         **uc_10_refusals.WHEN,
         **uc_10_coordinators.WHEN,
         **uc_10_failures.WHEN,
+        **uc_10_first.WHEN,
         **uc_10_tamper.WHEN,
         **uc_10_witness.WHEN,
         **uc_10_clock.WHEN,
@@ -601,6 +606,7 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         **uc_10_refusals.THEN,
         **uc_10_coordinators.THEN,
         **uc_10_failures.THEN,
+        **uc_10_first.THEN,
         **uc_10_tamper.THEN,
         **uc_10_witness.THEN,
         **uc_10_clock.THEN,

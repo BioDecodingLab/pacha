@@ -9,6 +9,12 @@ lets it, and the alert tells every coordinator what it removed (D-877, D-955):
   specialist;
 - an access open to anyone, on any folder.
 
+A person whom a coordinator deleted or set inactive also loses every access to the three folders,
+the shared one too, and her membership of the shared drive that holds them (UC-36 main-update.2 and
+main-delete.2, UC-10 E8, D-769). Her accesses leave only once that act arrived and counts, so an
+act that still waits, or that the arrival check refuses, shuts nobody out (D-370). ``ended_access``
+tells who these people are and keeps the account of one whose contact the act erased.
+
 A member keeps the shared folder. Any other extra access, such as a person outside the
 organisation on the shared folder, and any access that the storage keeps, such as an owner's,
 stays in the alert of every exchange until a coordinator removes it in the storage (D-357). The
@@ -32,17 +38,18 @@ coordinator what the check removed and turned off, as the removal of a misplaced
 import datetime as dt
 import json
 import logging
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final
 
 from pacha.shared_kernel.bus import WaitingRecord, WaitingRecords
-from pacha.shared_kernel.enumerations import FolderKind, NoticeKind, PersonStatus, Role
+from pacha.shared_kernel.enumerations import FolderKind, NoticeKind, Role
 from pacha.shared_kernel.files import OwnFile
-from pacha.shared_kernel.identifiers import PersonId
+from pacha.shared_kernel.identifiers import PersonId, StorageAccountId
 from pacha.shared_kernel.services import RecordOutbox, TrustedClock
 from pacha.synchronisation.domain import folders_of
+from pacha.synchronisation.ended_access import EndedAccess
 from pacha.synchronisation.exchange_parts import FolderSharing
 from pacha.synchronisation.ports import CloudStoreError, FolderAccess
 from pacha.synchronisation.records import (
@@ -73,26 +80,34 @@ class AccessVerdict(StrEnum):
 
 
 def access_verdict(
-    folder: FolderKind, audience: Audience, roles: frozenset[Role] | None
+    folder: FolderKind,
+    audience: Audience,
+    roles: frozenset[Role] | None,
+    *,
+    access_ended: bool,
 ) -> AccessVerdict:
     """Decide what the access check does with one access to one of the organisation's folders.
 
     For example, an annotator's access to the coordinators' folder is removed, an expert's
     access to the third folder stays, and an account of no member on the shared folder stays in
-    the alert until a coordinator removes it.
+    the alert until a coordinator removes it. A person set inactive loses the shared folder too.
 
     Args:
         folder: The folder that the access opens.
         audience: Who the access opens the folder to.
         roles: The roles in force of the active member whom the access names; an empty set for
             a member whom no grant names yet; None for anyone else, such as an account of no
-            member, a member set inactive or a member whose roles all ended. A group or a link
-            names no one member, so its roles count for nothing.
+            member or a member whose roles all ended. A group or a link names no one member, so
+            its roles count for nothing.
+        access_ended: Whether the access names a person whose removal or inactive status arrived
+            and counts, whatever roles her grants still give (D-370, D-769).
 
     Returns:
         KEEP when the holder's roles give the access, and REMOVE or REPORT otherwise.
     """
     if audience is Audience.ANYONE:
+        return AccessVerdict.REMOVE
+    if access_ended and audience is Audience.ACCOUNT:
         return AccessVerdict.REMOVE
     # A group names no one person, so no member's roles give it (D-357).
     held = roles if audience is Audience.ACCOUNT else None
@@ -113,10 +128,12 @@ class _Contact:
         person: The person's identifier.
         roles: Her roles in force; an empty set for an active member whom no grant names yet;
             None when she holds no folder, as ``access_verdict`` reads it.
+        access_ended: Whether her removal or inactive status arrived and counts.
     """
 
     person: PersonId
     roles: frozenset[Role] | None
+    access_ended: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,6 +152,21 @@ class _Contacts:
     def person_of(self, account: str | None) -> _Contact | None:
         """Give the person whose contact is the account, compared without case, if any."""
         return None if account is None else self.by_account.get(account.casefold())
+
+
+@dataclass(frozen=True, slots=True)
+class _Reading:
+    """Who can open one folder of the organisation, as the storage reported it.
+
+    Attributes:
+        folder: The folder's name.
+        kind: The folder's kind.
+        accesses: Every access to it.
+    """
+
+    folder: str
+    kind: FolderKind
+    accesses: tuple[FolderAccess, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -232,6 +264,10 @@ class AccessCheck:
         does not answer is left for the next exchange, and so is an access whose removal finds
         the storage silent; the alert names that access as not removed.
 
+        The check erases the kept account of a deleted or anonymised person once every folder
+        answered and no access of hers is left. A computer whose person is no coordinator
+        withdraws no access, so it erases every kept account at once (D-770).
+
         Args:
             member: The person of this computer; only a coordinator in force runs the check
                 (D-357, D-595).
@@ -242,9 +278,9 @@ class AccessCheck:
         now = self._clock.now()
         rows = MembershipRows(self._own.connection)
         if Role.COORDINATOR not in rows.roles_in_force(member, now):
+            self._forget(EndedAccess(self._own.connection).kept_accounts())
             return
-        contacts = _Contacts(_contacts(rows, now), complete=knows_every_contact)
-        found, turned_off = self._scan(contacts)
+        found, turned_off = self._check_folders(rows, now, knows_every_contact=knows_every_contact)
         occasion = now.isoformat()
         if found or turned_off:
             self._alert.tell(
@@ -263,22 +299,56 @@ class AccessCheck:
             members = [str(person) for person in awaiting]
             self._alert.tell(member, NoticeKind.MEMBER_AWAITING_ROLE, occasion, members=members)
 
-    def _scan(self, contacts: _Contacts) -> tuple[list[_Found], list[FolderKind]]:
-        """Check each folder in turn, and give the extra accesses and the settings turned off."""
-        found: list[_Found] = []
-        turned_off: list[FolderKind] = []
+    def _check_folders(
+        self, rows: MembershipRows, now: dt.datetime, *, knows_every_contact: bool
+    ) -> tuple[list[_Found], list[FolderKind]]:
+        """Read every folder and withdraw what nobody should hold.
+
+        Then erase each kept account whose last access is gone, if every folder answered.
+        """
+        ended = EndedAccess(self._own.connection)
+        kept, ended_people = ended.kept_accounts(), ended.people()
+        contacts = _Contacts(_contacts(rows, kept, ended_people, now), complete=knows_every_contact)
+        readings = self._read()
+        found, turned_off = self._withdraw_from_all(readings, contacts)
+        if len(readings) == len(self._kinds):
+            still_open = {each.named.holder for each in found if not each.removed}
+            # A person whose contact came back, since the arrival check refused the act that erased
+            # it, has it in her row again and needs no kept account (D-370).
+            held_again = {person.id for person in rows.people() if person.contact is not None}
+            self._forget((kept.keys() & (ended_people | held_again)) - still_open)
+        return found, turned_off
+
+    def _read(self) -> list[_Reading]:
+        """Read who can open each folder, leaving out a folder whose storage does not answer."""
+        readings: list[_Reading] = []
         for folder, kind in sorted(self._kinds.items()):
             try:
                 accesses = self._storage.accesses_of(folder)
             except CloudStoreError as error:
                 _LOG.warning("the access check could not read folder %s: %s", folder, error)
                 continue
-            found += self._settle(folder, kind, accesses, contacts)
+            readings.append(_Reading(folder, kind, tuple(accesses)))
+        return readings
+
+    def _withdraw_from_all(
+        self, readings: Iterable[_Reading], contacts: _Contacts
+    ) -> tuple[list[_Found], list[FolderKind]]:
+        """Withdraw what nobody should hold; give the extra accesses and the settings turned off.
+
+        Every folder was read before the first removal. A person who leaves a shared drive loses
+        all its folders at once, and the alert still names each folder that she could open.
+        """
+        found: list[_Found] = []
+        turned_off: list[FolderKind] = []
+        for reading in readings:
+            folder, kind = reading.folder, reading.kind
+            found += self._withdraw_from(folder, kind, reading.accesses, contacts)
             if self._locked(folder):
                 turned_off.append(kind)
         return found, turned_off
 
-    def _settle(
+    def _withdraw_from(
         self,
         folder: str,
         kind: FolderKind,
@@ -290,7 +360,8 @@ class AccessCheck:
         for access in accesses:
             holder = contacts.person_of(access.account)
             roles = None if holder is None else holder.roles
-            verdict = access_verdict(kind, access.audience, roles)
+            ended = holder is not None and holder.access_ended
+            verdict = access_verdict(kind, access.audience, roles, access_ended=ended)
             if verdict is AccessVerdict.KEEP:
                 continue
             # An account that no contact names may be a coordinator's whose contact this computer
@@ -305,20 +376,34 @@ class AccessCheck:
                 verdict is AccessVerdict.REMOVE
                 and not access.owner
                 and not may_be_a_member
-                and self._remove(folder, access)
+                and self._remove(folder, access, from_drive=ended)
             )
             found.append(_Found(named=_named(kind, access, contacts), removed=removed))
         return found
 
-    def _remove(self, folder: str, access: FolderAccess) -> bool:
-        """Remove one access, and say whether the storage removed it."""
+    def _remove(self, folder: str, access: FolderAccess, *, from_drive: bool) -> bool:
+        """Remove one access, and say whether the storage removed it.
+
+        A person whose access ended also leaves the shared drive, whose members open every folder
+        of it (UC-36 main-update.2 and main-delete.2). A member who only lost a role stays in the
+        drive, since another role may still give her the shared folder.
+        """
         try:
-            return self._storage.remove_access(folder, access)
+            left = not from_drive or self._storage.remove_from_drive(folder, access)
+            gone = self._storage.remove_access(folder, access)
         except CloudStoreError as error:
             # The storage fell silent on this access only, so the accesses removed before it stay
             # in the alert, and this one waits for the next exchange (UC-10 E10.2, D-877).
             _LOG.warning("the access check could not remove an access of %s: %s", folder, error)
             return False
+        return left and gone
+
+    def _forget(self, people: Collection[PersonId]) -> None:
+        """Erase the kept account of each person, writing to the file only when there is one."""
+        if not people:
+            return
+        with self._own.transaction() as connection:
+            EndedAccess(connection).forget_accounts(people)
 
     def _locked(self, folder: str) -> bool:
         """Turn «editors can share» off on one folder, and say whether it was on (D-933)."""
@@ -329,7 +414,12 @@ class AccessCheck:
             return False
 
 
-def _contacts(rows: MembershipRows, now: dt.datetime) -> dict[str, _Contact]:
+def _contacts(
+    rows: MembershipRows,
+    kept_accounts: Mapping[PersonId, StorageAccountId],
+    ended: Collection[PersonId],
+    now: dt.datetime,
+) -> dict[str, _Contact]:
     """Give each person whose contact this computer holds, by her contact in lower case.
 
     A member's contact is the storage account that her folders are shared with (D-933). This
@@ -341,21 +431,37 @@ def _contacts(rows: MembershipRows, now: dt.datetime) -> dict[str, _Contact]:
     An active member holds the folders of her roles in force. One whom no grant names yet holds
     the shared folder alone: a coordinator may record her without a role and grant a specialist's
     role apart, and a member awaiting a role is one of them (UC-36 main-create and V2, UC-44
-    E2.3). A member set inactive, or one whose roles all ended, holds no folder, since the shared
-    folder leaves with her last role (D-769, UC-36 Update).
+    E2.3). A member whose roles all ended holds no folder, since the shared folder leaves with her
+    last role (D-769, UC-36 Update). A person whose access ended holds none either.
+
+    A person who returns after her removal signs up anew, often with the same account, so the
+    account counts as hers under the record that holds a folder (UC-36 E12, E13).
+
+    Args:
+        rows: The module's rows.
+        kept_accounts: The account of each person whose contact an act erased here.
+        ended: The people whose removal or inactive status arrived and counts.
+        now: The instant at which a role is in force.
+
+    Returns:
+        The person of each account, by the account in lower case.
     """
+    people = {person.id: person for person in rows.people()}
+    accounts: dict[PersonId, str] = {
+        **kept_accounts,
+        **{who: person.contact for who, person in people.items() if person.contact is not None},
+    }
     found: dict[str, _Contact] = {}
-    for person in rows.people():
-        if person.contact is None:
-            continue
-        roles = rows.roles_in_force(person.id, now)
-        awaits_her_first_grant = not person.role_grants
-        holds_a_folder = person.status is PersonStatus.ACTIVE and (
-            bool(roles) or awaits_her_first_grant
-        )
-        found[person.contact.casefold()] = _Contact(
-            person=person.id, roles=roles if holds_a_folder else None
-        )
+    for who, account in accounts.items():
+        roles = rows.roles_in_force(who, now)
+        # A deletion that still waits took the row and not the grants. Until it counts, her
+        # folders stay as they are, so she passes here as one whom no grant names yet.
+        awaits_her_first_grant = who not in people or not people[who].role_grants
+        holds_a_folder = who not in ended and (bool(roles) or awaits_her_first_grant)
+        if holds_a_folder or account.casefold() not in found:
+            found[account.casefold()] = _Contact(
+                person=who, roles=roles if holds_a_folder else None, access_ended=who in ended
+            )
     return found
 
 

@@ -46,6 +46,7 @@ from pacha.synchronisation.adapters.clock import (
     StoreClock,
     SystemClock,
 )
+from pacha.synchronisation.adapters.first_download import FirstDownload, RclonePace
 from pacha.synchronisation.adapters.named_folder_store import NamedFolderStore
 from pacha.synchronisation.adapters.notaries import NotaryList, Rfc3161StampChecker
 from pacha.synchronisation.adapters.organisation_folder import (
@@ -166,6 +167,7 @@ def running_parts(outside: OutsideServices, control: RcloneControl | None, folde
             kept=kept,
             web=WebAccounts(control),
             search=_shared_folder_search(control, outside.drives),
+            first_download=FirstDownload(store, RclonePace(control), stopwatch),
         )
         # The folder rule reads each field's readers from Annotation's file, opened read-only,
         # since only Annotation writes its fields (D-1038, D-1057).
