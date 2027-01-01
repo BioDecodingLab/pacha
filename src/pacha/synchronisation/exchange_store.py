@@ -60,7 +60,7 @@ import uuid
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field, replace
-from enum import StrEnum
+from enum import Enum, StrEnum, auto
 from typing import Final, Self
 
 from pacha.shared_kernel.bus import (
@@ -78,7 +78,12 @@ from pacha.shared_kernel.records import Record, Verdict, decode_record, fingerpr
 from pacha.shared_kernel.services import RecordOutbox
 from pacha.shared_kernel.values import ArrivalKey, Fingerprint
 from pacha.synchronisation.act_check import AWAITS_VERSION, ActCheck, ActRefusal, ArrivedAct
-from pacha.synchronisation.answer_copies import keep_answer_rows, note_fields_of_decisions
+from pacha.synchronisation.answer_copies import (
+    forget_answer_rows,
+    keep_answer_rows,
+    note_answered_fields,
+    note_fields_of_decisions,
+)
 from pacha.synchronisation.blanked_lines import (
     ListedLine,
     blank_records,
@@ -1134,7 +1139,6 @@ class ExchangeStore:
         if fingerprint is None:
             message = "a file settles only after its check gave it a fingerprint"
             raise ValueError(message)
-        fresh = 0
         stamp = str(to_column(arrived_at))
         first = _named_by(file)
         if file.content is not None and first is not None:
@@ -1146,9 +1150,7 @@ class ExchangeStore:
             if replaced is not None:
                 connection.execute(_REPLACE_FILE, _file_row(replaced))
             connection.execute(_NOTE_BROUGHT, (fingerprint,))
-            for read in records:
-                fresh += _keep_record(connection, read, stamp, fingerprint)
-        return fresh
+            return _keep_records(connection, records, stamp, fingerprint)
 
     @property
     def held(self) -> HeldFiles:
@@ -1338,9 +1340,7 @@ class ExchangeStore:
             for identifier in identifiers:
                 _count_again(connection, identifier, copies.get(identifier, []))
             if records and row.arrived_at is not None:
-                stamp = str(to_column(row.arrived_at))
-                for read in records:
-                    _keep_record(connection, read, stamp, fingerprint)
+                _keep_records(connection, records, str(to_column(row.arrived_at)), fingerprint)
             _judge_again_from(connection, str(to_column(arrived_at)), brought)
             # No pass of the check may follow, as when the file of a decision was the last to
             # arrive, so the acts that this decision counted lose their count here.
@@ -1991,9 +1991,46 @@ def _counted(file: ReceivedFile) -> tuple[Fingerprint, dt.datetime]:
     return file.fingerprint, file.arrived_at
 
 
+class _Kept(Enum):
+    """What the history did with the copy of a record that a file brought."""
+
+    FIRST = auto()
+    """The history took the copy of a record that it did not hold."""
+    EARLIER = auto()
+    """The history took the copy in place of the one that it held, because this one sorts first."""
+    LEFT_OUT = auto()
+    """The history kept the copy that it held, because that one sorts first."""
+
+
+def _keep_records(
+    connection: sqlite3.Connection,
+    records: Iterable[ReadRecord],
+    stamp: str,
+    file: Fingerprint,
+) -> int:
+    """Keep the records that a file brought, and note the fields of the answers among them.
+
+    An answer that the history already held from another file notes no field, because each noted
+    field makes the computer of the coordinator who changed its readers look through all the
+    answers again (UC-43 V7.4).
+
+    Args:
+        connection: The connection of the module's own file, inside a transaction.
+        records: The file's records with the fingerprints of their lines.
+        stamp: The arrival of the file, as the module's own file holds it.
+        file: The fingerprint of the file.
+
+    Returns:
+        The number of records that arrived for the first time.
+    """
+    kept = [(read.record, _keep_record(connection, read, stamp, file)) for read in records]
+    note_answered_fields(connection, [each for each, how in kept if how is not _Kept.LEFT_OUT])
+    return sum(how is _Kept.FIRST for _, how in kept)
+
+
 def _keep_record(
     connection: sqlite3.Connection, read: ReadRecord, stamp: str, file: Fingerprint
-) -> int:
+) -> _Kept:
     # The copy with the earliest stamp counts (D-601, UC-10 E12, E17), so a later copy changes
     # nothing and an earlier one replaces the row. Two copies with one stamp count by their
     # lines' fingerprints, then by their files', so every computer counts the same copy from the
@@ -2015,13 +2052,13 @@ def _keep_record(
     ).fetchone()
     if before is None:
         _put_record(connection, read, stamp, file)
-        return 1
+        return _Kept.FIRST
     held_stamp, held_line, held_file = (str(value) for value in before)
     if (stamp, str(read.fingerprint), str(file)) >= (held_stamp, held_line, held_file):
         keep_resent_row(connection, record, read.fingerprint, file)
         if read.fingerprint != held_line:
             _keep_reused(connection, read, stamp, file)
-        return 0
+        return _Kept.LEFT_OUT
     held = connection.execute(_RECORD_WITH, (identifier,)).fetchone()
     displaced = _stored_record(held, checked=False)
     keep_resent_row(connection, displaced, Fingerprint(held_line), Fingerprint(held_file))
@@ -2030,9 +2067,10 @@ def _keep_record(
         connection.execute(_MOVE_TO_REUSED, (identifier,))
         _vacate_reused(connection, read.fingerprint, identifier)
         connection.execute("DELETE FROM reused_record WHERE line = ?", (read.fingerprint,))
+    forget_answer_rows(connection, record.identifier)
     _put_record(connection, read, stamp, file)
     connection.execute("DELETE FROM refused_act WHERE id = ?", (identifier,))
-    return 0
+    return _Kept.EARLIER
 
 
 def _keep_reused(
@@ -2097,10 +2135,13 @@ def _count_again(
             connection.execute(_MOVE_TO_RECORD, (_NOT_COUNTED, _UNJUDGED, counted))
             connection.execute("DELETE FROM reused_record WHERE line = ?", (counted,))
             moved = connection.execute(_RECORD_WITH, (identifier,)).fetchone()
-            keep_answer_rows(connection, _stored_record(moved, checked=False))
+            record = _stored_record(moved, checked=False)
+            keep_answer_rows(connection, record)
         else:
             copy = earliest[counted]
+            record = copy.read.record
             _put_record(connection, copy.read, copy.stamp, copy.file)
+        note_answered_fields(connection, [record])
     else:
         counted = str(row[0])
     for line, copy in earliest.items():

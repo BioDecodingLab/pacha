@@ -13,7 +13,6 @@ from pacha.shared_kernel.enumerations import FolderKind, LateActsChoice
 from pacha.shared_kernel.errors import InvalidInputError
 from pacha.shared_kernel.identifiers import PersonId, RecordId
 from pacha.shared_kernel.records import Record, Verdict
-from pacha.synchronisation.answer_copies import keep_answer_rows
 from pacha.synchronisation.domain import SHARED_FOLDER
 from pacha.synchronisation.exchange_sources import ORGANISATION_FOLDERS
 from pacha.synchronisation.records import LATE_ACTS_DECISION, LateActsDecisionBody, read_body
@@ -87,7 +86,6 @@ def test_a_decision_on_an_answer_that_moved_goes_to_the_folder_that_most_people_
             " (SELECT file FROM record WHERE id = ?)",
             (folders[FolderKind.COORDINATORS_FOLDER].folder, str(ANSWER.identifier)),
         )
-        keep_answer_rows(connection, copy)
         if not copy_counts:
             connection.execute(
                 "UPDATE record SET verdict = ?, reason = 'no permission' WHERE id = ?",

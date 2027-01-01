@@ -29,7 +29,7 @@ therefore keeps its tests' files in a folder of its own and removes the folder a
 The modules, the selection of tests, the time limits and the rule for each verdict stay mutmut's
 own, as [tool.mutmut] of pyproject.toml sets them. Run the tool from the repository's root::
 
-    python -m tools.mutation_run 18
+    python -m tools.mutation_run 28
 """
 
 import contextlib

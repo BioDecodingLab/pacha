@@ -31,6 +31,7 @@ of D-1079):
 
 import json
 import sqlite3
+from collections.abc import Collection, Iterable
 from typing import Final, Self
 
 from pydantic import AwareDatetime, model_validator
@@ -117,10 +118,10 @@ _KEEP_CARRIED: Final = (
     " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 )
 # A field enters the table only once a version of it arrived or was saved here, so an answer to a
-# field that nobody ever changed costs one read and no write.
-_NOTE_FIELD: Final = (
-    "INSERT OR IGNORE INTO field_to_move (field)"
-    " SELECT field FROM field_readers WHERE field = ? LIMIT 1"
+# field that nobody ever changed costs no write.
+_NOTE_FIELDS: Final = (
+    "INSERT OR IGNORE INTO field_to_move (field) SELECT DISTINCT field FROM field_readers"
+    " WHERE field IN (SELECT value FROM json_each(?))"
 )
 _NOTE_EVERY_FIELD: Final = (
     "INSERT OR IGNORE INTO field_to_move (field) SELECT DISTINCT field FROM field_readers"
@@ -128,24 +129,33 @@ _NOTE_EVERY_FIELD: Final = (
 )
 
 
-def keep_answer_rows(connection: sqlite3.Connection, record: Record) -> None:
-    """Keep what a record that arrived, or moved in the history, says about earlier answers.
+def forget_answer_rows(connection: sqlite3.Connection, identifier: RecordId) -> None:
+    """Forget the answer that a record carried, before another record takes its identifier.
 
-    An answer copy keeps the row of the answer that it carries, and an answer to a field whose
-    readers may have changed notes the field, so that the next exchange looks for the copies that
-    it lacks. Any other record keeps nothing. A record of any type may take the count from a copy
-    whose identifier it reuses, so the row that the former record kept leaves first: the answer
-    must not count through a copy that no longer counts (UC-10 E17.2). The caller's transaction
-    also writes the record's own row, so a power cut leaves both rows or neither (D-577).
+    A record of any type may take the count from a copy whose identifier it reuses, and the
+    answer must not count through a copy that no longer counts (UC-10 E17.2).
+
+    Args:
+        connection: The connection of the module's own file, inside a transaction.
+        identifier: The identifier of the record that stops counting, of any type.
+    """
+    left = connection.execute(_FORGET_CARRIED, (str(identifier),)).fetchall()
+    connection.executemany(_VACATE, [(stamp, str(identifier)) for (stamp,) in left])
+
+
+def keep_answer_rows(connection: sqlite3.Connection, record: Record) -> None:
+    """Keep the row of the answer that a copy carries, when the record is an answer copy.
+
+    The function also notes the field of the carried answer and vacates the places of the answer's
+    other copies. The caller forgets the rows of the record that this one replaces
+    (``forget_answer_rows``) and notes the field of an answer that is no copy
+    (``note_answered_fields``). The caller's transaction also writes the record's own row, so a
+    power cut leaves both rows or neither (D-577).
 
     Args:
         connection: The connection of the module's own file, inside a transaction.
         record: The record that the history now holds.
     """
-    left = connection.execute(_FORGET_CARRIED, (str(record.identifier),)).fetchall()
-    connection.executemany(_VACATE, [(stamp, str(record.identifier)) for (stamp,) in left])
-    if record.type == ANSWER:
-        _note_field(connection, record)
     if record.type != ANSWER_COPY:
         return
     try:
@@ -174,7 +184,22 @@ def keep_answer_rows(connection: sqlite3.Connection, record: Record) -> None:
         ),
     )
     connection.execute(_VACATE_THE_OTHERS, (str(answer.identifier), str(record.identifier)))
-    _note_field(connection, answer)
+    _note_fields(connection, [answer])
+
+
+def note_answered_fields(connection: sqlite3.Connection, records: Iterable[Record]) -> None:
+    """Note the fields of a file's answers whose readers may have changed (UC-43 V7.4).
+
+    The next exchange then looks for the copies that each noted field lacks. One statement for a
+    whole file keeps a first exchange within the time that QA-4 gives each file, since a season's
+    answers name few fields.
+
+    Args:
+        connection: The connection of the module's own file, inside a transaction.
+        records: The records that the history took from a file; those that are no answer count for
+            nothing here, and ``keep_answer_rows`` notes the field of each answer copy.
+    """
+    _note_fields(connection, [record for record in records if record.type == ANSWER])
 
 
 def note_fields_of_decisions(connection: sqlite3.Connection, since: str) -> None:
@@ -192,5 +217,7 @@ def note_fields_of_decisions(connection: sqlite3.Connection, since: str) -> None
     connection.execute(_NOTE_EVERY_FIELD, (LATE_ACTS_DECISION, since))
 
 
-def _note_field(connection: sqlite3.Connection, answer: Record) -> None:
-    connection.execute(_NOTE_FIELD, (str(answer.body.get("field")),))
+def _note_fields(connection: sqlite3.Connection, answers: Collection[Record]) -> None:
+    if answers:
+        fields = sorted({str(answer.body.get("field")) for answer in answers})
+        connection.execute(_NOTE_FIELDS, (json.dumps(fields),))

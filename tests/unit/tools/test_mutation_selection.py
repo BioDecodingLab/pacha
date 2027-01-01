@@ -188,10 +188,10 @@ def _mutation_step() -> str:
     return step[0]
 
 
-def test_the_step_tests_mutants_with_18_workers() -> None:
-    # Sixteen workers kept 10.5 cores at work on 24 December 2026, so 18 use the twelve of the
-    # nightly run. With eight, the mutants alone would take longer than 240 minutes.
-    assert re.findall(r"tools\.mutation_run (\d+)$", _mutation_step(), re.MULTILINE) == ["18"]
+def test_the_step_tests_mutants_with_28_workers() -> None:
+    # The 10,259 mutants of 1 January 2027 hold about 116 hours of one worker. With 18 workers they
+    # take longer than the 360 minutes after which the program stops the night.
+    assert re.findall(r"tools\.mutation_run (\d+)$", _mutation_step(), re.MULTILINE) == ["28"]
 
 
 def test_each_pytest_run_of_mutmut_loads_the_plugin_that_limits_three_libraries() -> None:

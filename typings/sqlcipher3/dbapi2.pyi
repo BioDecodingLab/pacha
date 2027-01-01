@@ -28,5 +28,6 @@ def connect(
     *,
     isolation_level: str | None = "",
     check_same_thread: bool = True,
+    cached_statements: int = 100,
     uri: bool = False,
 ) -> Connection: ...
