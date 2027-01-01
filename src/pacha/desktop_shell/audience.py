@@ -21,7 +21,12 @@ from pacha.shared_kernel.identifiers import (
     PersonId,
     RecordId,
 )
-from pacha.shared_kernel.values import ArrivalKey, ClosedAssignment, ReopenedField
+from pacha.shared_kernel.values import (
+    ArrivalKey,
+    ClosedAssignment,
+    ReopenedField,
+    StoppedIndividualAnswers,
+)
 
 
 class NoticeAudience(Protocol):
@@ -96,6 +101,18 @@ class NoticeAudience(Protocol):
             that arrival; empty while Annotation has not derived the fields yet.
         """
 
+    def stopped_individual_answers(self, as_of: ArrivalKey) -> tuple[StoppedIndividualAnswers, ...]:
+        """List the answers on an animal's individual that one record stopped.
+
+        Args:
+            as_of: The arrival key of a record that may change the state of a species field; its
+                record identifier names the record.
+
+        Returns:
+            Each individual field whose answers it stopped, with their authors (UC-48 E2, E9);
+            empty while Annotation has not derived the fields yet.
+        """
+
     def medium_name(self, media: MediaId, as_of: ArrivalKey) -> str | None:
         """Give the readable name of the sequence that a medium belonged to at an arrival.
 
@@ -152,6 +169,11 @@ class NobodyKnown:
 
     def reopened_fields(self, as_of: ArrivalKey) -> tuple[ReopenedField, ...]:
         """Know no reopened field."""
+        del as_of  # No view answers.
+        return ()
+
+    def stopped_individual_answers(self, as_of: ArrivalKey) -> tuple[StoppedIndividualAnswers, ...]:
+        """Know no stopped answer."""
         del as_of  # No view answers.
         return ()
 

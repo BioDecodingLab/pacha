@@ -32,7 +32,6 @@ import uuid
 from collections.abc import Mapping
 from typing import Final
 
-from pacha.annotation.consensus.named_species import NAMES_ANOTHER_SPECIES
 from pacha.annotation.domain import RemovalRecord, wording_from_json
 from pacha.annotation.merges import individual_kept, individuals_held
 from pacha.annotation.versions import CHANGE_ORDER, CatalogueVersion, PhotoChange, chain_of
@@ -52,10 +51,11 @@ _KEEP_VERSION: Final = (
     " (id, entity, number, supersedes, body, arrived_stamp, counts, author)"
     " VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
 )
-# An arrived creation that counts and gives another individual the same code, in any species:
-# two individuals of one organisation never share a code (I-16).
+# An arrived creation that counts, or the consensus rule, gave another individual the same code, in
+# any species: two individuals of one organisation never share a code (I-16, I-68).
 _CODE_TAKEN: Final = (
-    "SELECT 1 FROM catalogue_version WHERE supersedes IS NULL AND counts = 1"
+    "SELECT 1 FROM catalogue_version WHERE counts = 1"
+    " AND (supersedes IS NULL OR json_extract(body, '$.given_by_rule') = 1)"
     " AND arrived_stamp IS NOT NULL AND entity != ? AND json_extract(body, '$.code') = ? LIMIT 1"
 )
 # A sighting of the individual, or an arrived answer that names it and still counts. A track is
@@ -63,12 +63,11 @@ _CODE_TAKEN: Final = (
 # answer or a removal that still waits in one computer's outbox changes nothing here, so every
 # computer judges a deletion alike (UC-49 E2.1, D-1091).
 _NAMED: Final = (
-    "SELECT EXISTS (SELECT 1"  # noqa: S608  # nosec B608  # The joined parts are module constants.
+    "SELECT EXISTS (SELECT 1"  # nosec B608  # The joined parts are module constants.
     " FROM track WHERE individual = ?"
     " AND id NOT IN (SELECT removed FROM removal_record WHERE arrived_at IS NOT NULL))"
     " OR EXISTS (SELECT 1 FROM observation o JOIN answer a ON a.id = o.id"
-    " WHERE o.named_individual = ? AND a.counted = 1 AND o.arrived_at IS NOT NULL"
-    f" AND NOT {NAMES_ANOTHER_SPECIES})"
+    " WHERE o.named_individual = ? AND a.counted = 1 AND o.arrived_at IS NOT NULL)"
 )
 _Entry = IndividualId | CharacteristicId | MergeId
 # A merge that arrived, counts and names one of the two individuals as the one it absorbed: the
@@ -194,7 +193,7 @@ class CatalogueRows:
         return [(version, bodies[version.record]) for version in chain_of(versions)]
 
     def code_taken(self, individual: IndividualId, code: str) -> bool:
-        """Tell whether another individual's creation with this code arrived and counts.
+        """Tell whether another individual holds this code, from its creation or from the rule.
 
         Args:
             individual: The individual whose code is judged.

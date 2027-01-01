@@ -11,18 +11,19 @@ import datetime as dt
 import json
 import sqlite3
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Final
 
 from pacha.annotation.consensus.experts import ExpertsInForce, experts_who_may_see
 from pacha.annotation.consensus.judgement import FieldJudgement
-from pacha.annotation.consensus.named_species import NAMES_ANOTHER_SPECIES
+from pacha.annotation.consensus.named_individuals import NamedIndividuals
 from pacha.annotation.consensus.restricted import readers_in_force
 from pacha.annotation.consensus.review_queue import entry_identifier
 from pacha.annotation.consensus.rule import EXPERT_ROLES, arrival_order
 from pacha.annotation.doubt_reads import passed_to_nobody
 from pacha.shared_kernel.enumerations import FieldState, ReviewReason
+from pacha.shared_kernel.given_answers import COUNTS_ONCE_FINAL, STILL_ANSWERS
 from pacha.shared_kernel.identifiers import (
     FieldOfASequenceId,
     ObservationFieldId,
@@ -32,6 +33,7 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.values import ArrivalKey
+from pacha.shared_kernel.views import identifier_list
 
 type JudgedBefore = Callable[[FieldOfASequenceId, ArrivalKey], FieldJudgement | None]
 """Judges a field with only the records that had arrived before one arrival."""
@@ -61,10 +63,38 @@ def holds_expert_role(experts: ExpertsInForce | None, record: Record, arrival: A
     )
 
 
-# An answer that names an individual of a species its animal left gives no vote (D-865), so every
-# read below leaves it out: it corrects nothing, checks nothing and bars nobody from answering. A
-# late answer counts from the decision that counted it, and corrects or checks from there (CE-7).
-_COUNTS: Final = f" AND a.counted = 1 AND NOT {NAMES_ANOTHER_SPECIES}"
+def answered_before(
+    connection: sqlite3.Connection, field: FieldOfASequenceId, person: PersonId
+) -> bool:
+    """Tell whether an earlier answer of hers bars her correction of a field (UC-18 E5, D-338).
+
+    An answer on an individual that waits for its animal's species still answers the field. One that
+    names an individual of another species answers it no more, since PACHA asks her again (UC-48 E2,
+    E9).
+
+    Args:
+        connection: The connection to Annotation's own file.
+        field: The field of the sequence that she corrects.
+        person: The author of the correction.
+
+    Returns:
+        True when she answered the field. An answer counts only from its arrival, so the
+        correction's own row never bars it.
+    """
+    found = connection.execute(_ANSWER_OF_HERS, (str(field), str(person)))
+    return found.fetchone() is not None
+
+
+_ANSWER_OF_HERS: Final = (
+    "SELECT 1 FROM observation o JOIN answer a ON a.id = o.id"  # noqa: S608  # nosec B608  # Fixed text, no value.
+    " WHERE o.field_of_a_sequence = ? AND a.classified_by = ?"
+    f" AND {COUNTS_ONCE_FINAL.format(answer='a')} AND {STILL_ANSWERS.format(answer='a')} LIMIT 1"
+)
+# An answer that names an individual of a species its animal left gives no vote (D-865), and the
+# judge's mark takes it out of ``counted``. Every read below therefore leaves it out: it corrects
+# nothing, checks nothing and bars nobody from answering. A late answer counts from the decision
+# that counted it, and corrects or checks from there (CE-7).
+_COUNTS: Final = " AND a.counted = 1"
 # Each correction that counts on the field, with the kind and the number that it gave.
 _CORRECTIONS: Final = (
     "SELECT o.id,"  # noqa: S608  # nosec B608  # The joined parts are module constants.
@@ -102,20 +132,6 @@ _TO_KEEP: Final = (
     " FROM field_of_a_sequence f JOIN observation_field k ON k.id = f.field"
     " WHERE f.id IN (SELECT value FROM json_each(?))"
 )
-# An individual field that is not Final while its animal is Final on a species identified
-# individually, and that holds an answer naming an individual of another species.
-_TO_CONFIRM: Final = (
-    "SELECT 1 FROM field_of_a_sequence f"
-    # The «+» keeps SQLite on the sequence's index: the trackless rows of a library are many.
-    " JOIN field_of_a_sequence s ON s.sequence = f.sequence AND +s.track IS f.track"
-    " JOIN observation_field so ON so.id = s.field AND so.kind = 'species'"
-    " JOIN field_of_a_sequence_final_values v ON v.field_of_a_sequence = s.id"
-    " JOIN species sp ON sp.id = v.field_value AND sp.identified_individually = 1"
-    " JOIN observation o ON o.field_of_a_sequence = f.id"
-    " JOIN answer a ON a.id = o.id AND a.counted = 1"
-    " JOIN individual i ON i.id = o.named_individual AND i.species <> v.field_value"
-    " WHERE f.id = ? AND f.state <> 'Final'"
-)
 
 
 @dataclass(frozen=True)
@@ -132,7 +148,10 @@ class _Disagreement:
 
 
 class CorrectionQueue:
-    """Keeps the wait of the corrections that disagree, after the rule judged their field.
+    """Keeps the waits that a correction starts, after the rule judged their field.
+
+    The entry «individual to confirm» is written here alone. A corrected species starts that wait,
+    and so do annotators who agree on an individual that an expert confirms (D-286, D-865).
 
     A correction disagrees with what was Final when it arrived (D-184, D-996). An expert who agreed
     then still agrees after a new version of the rule reopens the field. The wait is a function of
@@ -157,27 +176,49 @@ class CorrectionQueue:
         self._experts = experts
         self._judged_before = judged_before
 
-    def keep(self, fields: Iterable[FieldOfASequenceId], at: ArrivalKey | None) -> None:
-        """Write the wait of each field's newest correction that disagrees, if any.
+    def keep(
+        self, judged: Mapping[FieldOfASequenceId, FieldJudgement], at: ArrivalKey | None
+    ) -> None:
+        """Write the waits of each field judged: its correction that disagrees, its individual.
 
         Call it once the rule judged every field that a record touched and the queue kept the
         rule's own entries, since the wait replaces the entry «answers disagree» of the rule or
         adds it.
 
         Args:
-            fields: The fields of a sequence whose waits the record may move.
-            at: The arrival of the record that changed the fields or the experts, which no
-                correction in the file is later than, or None while that record waits.
+            judged: The fields of a sequence that the record touched, with their judgements.
+            at: The arrival of the record, which no correction in the file is later than, or None
+                while that record waits.
         """
-        listed = json.dumps([str(field) for field in fields])
-        for row, names_individual, holds_correction in self._connection.execute(
-            _TO_KEEP, (listed,)
-        ).fetchall():
-            field = FieldOfASequenceId(uuid.UUID(str(row)))
+        for field, names_individual, holds_correction in self._to_keep(judged):
             if names_individual:
-                self._keep_individual(field, at)
+                self._keep_individual(field, judged[field], at)
             if holds_correction:
                 self._keep_correction(field, at)
+
+    def keep_corrections(self, fields: Iterable[FieldOfASequenceId], at: ArrivalKey) -> None:
+        """Write again the waits of the corrections that disagree, once the experts changed.
+
+        No individual starts or ends its wait with the experts, so its entry stays as it is.
+
+        Args:
+            fields: The fields of a sequence whose waits the experts may move.
+            at: The arrival of the record that changed the experts.
+        """
+        for field, _, holds_correction in self._to_keep(fields):
+            if holds_correction:
+                self._keep_correction(field, at)
+
+    def _to_keep(
+        self, fields: Iterable[FieldOfASequenceId]
+    ) -> Iterator[tuple[FieldOfASequenceId, bool, bool]]:
+        rows = self._connection.execute(_TO_KEEP, (identifier_list(fields),)).fetchall()
+        for field, names_individual, holds_correction in rows:
+            yield (
+                FieldOfASequenceId(uuid.UUID(str(field))),
+                bool(names_individual),
+                bool(holds_correction),
+            )
 
     def _keep_correction(self, field: FieldOfASequenceId, at: ArrivalKey | None) -> None:
         disagreement = self._find_disagreement(field)
@@ -216,11 +257,19 @@ class CorrectionQueue:
             ),
         )
 
-    def _keep_individual(self, field: FieldOfASequenceId, at: ArrivalKey | None) -> None:
-        # A species corrected to one that is identified individually asks only the individual
-        # again, as an individual to confirm, while the field is not Final (UC-18 V4, D-865).
+    def _keep_individual(
+        self, field: FieldOfASequenceId, judgement: FieldJudgement, at: ArrivalKey | None
+    ) -> None:
+        # The entry has two causes: annotators agree on an individual that an expert confirms
+        # (D-286), and a species corrected to one that is identified individually asks the
+        # individual again (UC-18 V4, D-865). One entry serves both, so its wait ends with the
+        # last cause, and a cause that joins it leaves the arrival at which the wait began.
         entry = str(entry_identifier(field, ReviewReason.INDIVIDUAL_TO_CONFIRM))
-        if self._connection.execute(_TO_CONFIRM, (str(field),)).fetchone() is None:
+        confirming = judgement.history.to_confirm
+        waits = (confirming is not None and confirming.holds) or NamedIndividuals(
+            self._connection
+        ).asks_another(field, judgement.state)
+        if not waits:
             self._connection.execute(
                 "UPDATE review_queue_entry SET waiting = 0 WHERE id = ?", (entry,)
             )
@@ -228,7 +277,10 @@ class CorrectionQueue:
             self._connection.execute(
                 "INSERT INTO review_queue_entry (id, reason, entered_queue_at, waiting, raised_by,"
                 " field_of_a_sequence, entered_queue_record) VALUES (?, ?, ?, 1, NULL, ?, ?)"
-                " ON CONFLICT (id) DO UPDATE SET waiting = 1",
+                " ON CONFLICT (id) DO UPDATE SET waiting = 1,"
+                " entered_queue_at = excluded.entered_queue_at,"
+                " entered_queue_record = excluded.entered_queue_record"
+                " WHERE review_queue_entry.waiting = 0",
                 (
                     entry,
                     ReviewReason.INDIVIDUAL_TO_CONFIRM.value,

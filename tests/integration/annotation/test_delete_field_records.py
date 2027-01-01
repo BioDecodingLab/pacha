@@ -7,12 +7,14 @@ that a replay of the arrived records rebuilds the live file (C52 of D-1079, D-69
 that PACHA gave shows until its deletion arrives.
 """
 
+import uuid
 from pathlib import Path
 
 import pytest
 
 from pacha.annotation.field_reads import FieldReads
 from pacha.annotation.subscriber import FoundingRecordHandler
+from pacha.shared_kernel.enumerations import FieldKind
 from pacha.shared_kernel.files import database_digest
 from pacha.shared_kernel.identifiers import FieldValueId, ObservationFieldId
 from pacha.shared_kernel.records import Record, Verdict
@@ -114,6 +116,26 @@ def test_a_field_deletion_that_an_answer_beat_to_the_cloud_does_not_count(tmp_pa
         assert len(_values_of(scene, field)) == 2
         assert _asked(scene, batch.batch) == {str(field)}
         assert _replays(scene, tmp_path / "replay", [*batch.records, answer, *deletion])
+
+
+def test_an_answer_that_waits_for_its_species_beats_the_deletion_of_the_individual_field(
+    tmp_path: Path,
+) -> None:
+    with FieldScene.open(tmp_path / "live", founding=_FOUNDING) as scene:
+        field = scene.create(draft("Qué oso es", kind=FieldKind.INDIVIDUAL))
+        batch = annotate(scene, field)
+        deletion = _delete_field(scene, field)
+        made = batch.answer(scene, FieldValueId(uuid.uuid4()), at=scene.world.clock.now())
+        # She answers «not identifiable», and nobody answered the species of the animal yet.
+        answer = made.model_copy(
+            update={"body": {**made.body, "answer_kind": "unknown", "values": []}}
+        )
+
+        scene.world.arrive(answer, *deletion)
+
+        assert scene.world.rows("SELECT counted, stopped_by_species FROM answer") == [(0, 1)]
+        assert _counts(scene, deletion) == [0]
+        assert _field_shown(scene, field)
 
 
 def test_a_late_file_that_holds_the_answer_gives_the_same_rows(tmp_path: Path) -> None:

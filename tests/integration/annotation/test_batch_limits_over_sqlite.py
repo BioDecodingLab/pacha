@@ -604,7 +604,7 @@ def _places_of(batch: FoundedBatch, bear: _Bear, *discarded: str) -> int | None:
     ("who_named_it", "places"),
     [
         pytest.param(2, 3, id="both named the individual, so the species alone takes one more"),
-        pytest.param(1, 4, id="one named the individual, which takes two more"),
+        pytest.param(1, 3, id="one named the individual, which then waits for an expert"),
     ],
 )
 def test_an_individual_asks_nobody_again_while_the_species_of_its_animal_is_open(
@@ -637,8 +637,8 @@ def test_an_answer_on_the_individual_of_another_animal_spares_this_one_no_person
 
     _both_name_an_individual(batch, bear, beside=True)
 
-    # One answer will vote on this individual, so it takes two more people.
-    assert _places_of(batch, bear) == 4
+    # One annotator named this individual, and an expert confirms it (D-286).
+    assert _places_of(batch, bear) == 3
 
 
 def test_an_answer_that_the_act_discards_spares_an_individual_no_person(
@@ -648,7 +648,7 @@ def test_an_answer_that_the_act_discards_spares_an_individual_no_person(
 
     second = _both_name_an_individual(batch, bear)
 
-    assert _places_of(batch, bear, second) == 4
+    assert _places_of(batch, bear, second) == 3
 
 
 def test_an_answer_that_does_not_count_spares_an_individual_no_person(
@@ -659,10 +659,32 @@ def test_an_answer_that_does_not_count_spares_an_individual_no_person(
 
     _stops_counting(batch.world, second)
 
-    assert _places_of(batch, bear) == 4
+    assert _places_of(batch, bear) == 3
 
 
-def test_an_individual_takes_the_people_its_vote_needs_once_the_species_is_final(
+def test_an_individual_whose_answers_wait_takes_nobody_while_an_expert_decides_the_species(
+    batch: FoundedBatch,
+) -> None:
+    bear = _bear(batch)
+    _both_name_an_individual(batch, bear)
+    # Three more annotators name three more species, so the species asks an expert alone.
+    for _ in range(3):
+        another = FieldValueId(uuid.uuid4())
+        voter = PersonId(uuid.uuid4())
+        seed_vote(batch.world, voter, another, role=Role.ANNOTATOR, row=bear.species)
+
+    with batch.world.own.transaction() as connection:
+        connection.execute(
+            "UPDATE answer SET counted = 0, stopped_by_species = 1 WHERE id IN"
+            " (SELECT id FROM observation WHERE field_of_a_sequence = ?)",
+            (str(bear.individual),),
+        )
+
+    # Both answers on the individual count once the species is Final, so nobody gives them again.
+    assert _places_of(batch, bear) == 2
+
+
+def test_an_individual_that_two_annotators_named_waits_for_an_expert_and_no_annotator(
     batch: FoundedBatch,
 ) -> None:
     bear = _bear(batch)
@@ -672,8 +694,8 @@ def test_an_individual_takes_the_people_its_vote_needs_once_the_species_is_final
 
     _end_vote(batch.world, bear.species)
 
-    # The two named two individuals, so three more who agree must outweigh the other name.
-    assert _places_of(batch, bear) == 5
+    # The two named two individuals, and one expert is enough for either name (D-286, UC-48).
+    assert _places_of(batch, bear) == 2
 
 
 def test_a_discard_that_reopens_the_species_leaves_the_answers_on_its_individual_without_a_vote(

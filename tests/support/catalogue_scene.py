@@ -12,7 +12,7 @@ from typing import Final
 
 from pacha.annotation.consulting import MediumDescription, SequenceDescription
 from pacha.shared_kernel.dtos import HeightBand
-from pacha.shared_kernel.enumerations import FieldKind, FieldState, FileState
+from pacha.shared_kernel.enumerations import FieldKind, FieldState, FileState, NotCountedReason
 from pacha.shared_kernel.identifiers import (
     CameraId,
     CardId,
@@ -266,4 +266,22 @@ def correct_species(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # O
         connection.execute(
             "INSERT INTO observation_values (observation, field_value) VALUES (?, ?)",
             (answer, str(named or uuid.uuid4())),
+        )
+
+
+def species_stops(world: PartitionWorld, individual: IndividualId) -> None:
+    """Mark the answers that name an individual as the judge marks them on another species.
+
+    Args:
+        world: The world whose file holds rows written by hand, which no judge marked.
+        individual: The individual whose species the animals left (UC-48 E2).
+    """
+    with world.own.transaction() as connection:
+        connection.execute(
+            "UPDATE answer SET counted = 0, stopped_by_species = 1, not_counted_reason = ?"
+            " WHERE id IN (SELECT id FROM observation WHERE named_individual = ?)",
+            (
+                NotCountedReason.NAMED_AN_INDIVIDUAL_OF_A_CORRECTED_SPECIES.value,
+                str(individual),
+            ),
         )

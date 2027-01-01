@@ -27,6 +27,7 @@ from pacha.shared_kernel.enumerations import (
     Role,
 )
 from pacha.shared_kernel.field_reading import joined_no_other
+from pacha.shared_kernel.given_answers import COUNTS_ONCE_FINAL, STILL_ANSWERS
 from pacha.shared_kernel.identifiers import PersonId
 
 # The answers o and a of a statement that end a wait for an expert: an expert's or a specialist's
@@ -64,16 +65,18 @@ SHOWN_TO_HER: Final = (
     " AND w.person = :member AND (:arrived_only = 0 OR w.arrived_at IS NOT NULL))"
 )
 
-# An answer x of hers on the row. A discarded answer counts as no answer (D-521).
+# An answer x of hers that still answers the row (pacha.shared_kernel.given_answers). One that waits
+# for the animal's species does too, since it counts again once that species is Final (UC-48 E9).
 _ANSWER_OF_HERS: Final = (
-    "SELECT 1 FROM answer x JOIN observation xo ON xo.id = x.id"
+    "SELECT 1 FROM answer x"  # noqa: S608  # nosec B608  # Fixed text, no value.
+    " JOIN observation xo ON xo.id = x.id"
     " WHERE xo.field_of_a_sequence = s.id AND x.classified_by = :member"
-    " AND (:arrived_only = 0 OR x.counted = 1)"
-    " AND x.id NOT IN (SELECT answer FROM discard_discarded_answers)"
+    f" AND (:arrived_only = 0 OR {COUNTS_ONCE_FINAL.format(answer='x')})"
+    f" AND {STILL_ANSWERS.format(answer='x')}"
 )
 
 ANSWERED_BY_HER: Final = f"EXISTS ({_ANSWER_OF_HERS})"
-"""She answered the row, and no act discarded her answer."""
+"""She answered the row, and her answer still answers it."""
 
 # The doubt of a queue entry that she raised, or an answer of hers that flags the field, makes it
 # flagged (UC-16 E2). Her doubt of a model's label waits for no review batch, so it takes no work

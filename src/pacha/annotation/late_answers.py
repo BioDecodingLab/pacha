@@ -44,6 +44,7 @@ from pacha.annotation.escalation_records import settle_escalation_of_answer
 from pacha.annotation.sequence_fields import let_answer_bring_refused_field
 from pacha.shared_kernel.enumerations import AssignmentKind, LateActsChoice, NotCountedReason
 from pacha.shared_kernel.files import OwnFile, to_column
+from pacha.shared_kernel.given_answers import COUNTS_ONCE_FINAL
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     FieldOfASequenceId,
@@ -75,8 +76,11 @@ _COUNT_FOR_NOW: Final = (
     "UPDATE answer SET counted = 1, not_counted_reason = NULL, counted_later_at = ?"
     " WHERE id = ? AND counted = 0"
 )
+# The mark of the species goes with the count, or the answer would count again once the species of
+# its animal is Final (UC-48 E9).
 _LEAVE_OUT_OF_TAKE: Final = (
-    "UPDATE answer SET counted = 0, not_counted_reason = NULL, counted_later_at = NULL"
+    "UPDATE answer SET counted = 0, not_counted_reason = NULL, counted_later_at = NULL,"
+    " stopped_by_species = NULL"
     " WHERE assignment = ?1 AND EXISTS (SELECT 1 FROM arrived_take t WHERE t.id = ?1"
     "  AND (t.holder != answer.classified_by OR t.qualified = 0))"
 )
@@ -111,10 +115,13 @@ _PLACE: Final = (
     "SELECT o.field_of_a_sequence, a.assignment FROM observation o JOIN answer a ON a.id = o.id"
     " WHERE o.id = ?"
 )
-_STANDING: Final = (
-    "SELECT a.id, a.counted, a.not_counted_reason FROM answer a"
+# The species alone decides on an answer that it stops, so that answer is no late act either.
+_UNCOUNTABLE: Final = (
+    "SELECT 1 FROM answer a"  # noqa: S608  # nosec B608  # Fixed text, no value.
     " JOIN observation o ON o.id = a.id WHERE o.arrived_at IS NOT NULL"
-    " AND a.id IN (SELECT value FROM json_each(?))"
+    f" AND ({COUNTS_ONCE_FINAL.format(answer='a')} OR a.not_counted_reason ="
+    f" '{NotCountedReason.NAMED_AN_INDIVIDUAL_OF_A_CORRECTED_SPECIES.value}')"
+    " AND a.id IN (SELECT value FROM json_each(?)) LIMIT 1"
 )
 
 
@@ -249,7 +256,9 @@ def decided_answers(connection: sqlite3.Connection, decision: RecordId) -> list[
 def taken_answers(connection: sqlite3.Connection, take: RecordId) -> list[RecordId]:
     """Give the answers that a decision counted before their take arrived.
 
-    An answer that does not count yet takes its role when it counts, so it stays out.
+    An answer on an individual that waits for its animal's species is among them, since it votes in
+    that role once the species is Final (UC-48 E9). Any other answer that does not count yet takes
+    its role when it counts, so it stays out.
 
     Args:
         connection: The connection to Annotation's own file.
@@ -259,7 +268,9 @@ def taken_answers(connection: sqlite3.Connection, take: RecordId) -> list[Record
         The counted answers in the take; none in the common case, where the take comes first.
     """
     rows = connection.execute(
-        "SELECT id FROM answer WHERE assignment = ? AND counted = 1 ORDER BY id", (str(take),)
+        "SELECT a.id FROM answer a WHERE a.assignment = ?"  # noqa: S608  # nosec B608  # Fixed text, no value.
+        f" AND {COUNTS_ONCE_FINAL.format(answer='a')} ORDER BY a.id",
+        (str(take),),
     )
     return [RecordId(uuid.UUID(str(answer))) for (answer,) in rows]
 
@@ -320,13 +331,11 @@ def holds_uncountable(connection: sqlite3.Connection, named: str) -> bool:
         named: The acts, as a JSON list of their identifiers.
 
     Returns:
-        True when one of the acts is an answer that counts already, or one that names an
-        individual of another species. An act that is no answer never makes it True.
+        True when one of the acts is an answer that counts already or that the species of its
+        animal stops, which no decision changes (UC-48 E2, E9). An act that is no answer never
+        makes it True.
     """
-    return any(
-        counted or reason == _NEVER_COUNTS
-        for _, counted, reason in connection.execute(_STANDING, (named,))
-    )
+    return connection.execute(_UNCOUNTABLE, (named,)).fetchone() is not None
 
 
 def with_left_out_answers(

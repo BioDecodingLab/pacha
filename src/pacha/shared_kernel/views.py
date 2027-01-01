@@ -233,6 +233,7 @@ from pacha.shared_kernel.values import (
     SequenceMediumReading,
     SequenceReading,
     SequenceRow,
+    StoppedIndividualAnswers,
     TaskInfo,
     UncountedAnswer,
     alphabetical_key,
@@ -1103,9 +1104,13 @@ UNCOUNTED_ANSWERS: Final = (
     ' LEFT JOIN "batch" b ON b."id" = ba."batch"'
     ' LEFT JOIN "assignment_closing" c ON c."assignment" = a."assignment"'
     ' LEFT JOIN "reassignment" r ON r."id" = c."id"'
-    ' WHERE a."counted" = 0 AND o."arrived_at" IS NOT NULL'
+    ' WHERE a."counted" = 0 AND a."stopped_by_species" IS NOT 1'
+    ' AND o."arrived_at" IS NOT NULL'
 )
 """The statement that lists the answers that arrived and do not count, over Annotation's file.
+
+An answer that the animal's species stops stays out: its record was in time, and its author has a
+notice of its own (UC-48 E2, E9).
 
 An answer without an assignment has no batch, and may still not count. One closing alone ends an
 assignment, so the joins give each answer one row. ``AnswerView.uncounted_answers`` runs the
@@ -3387,6 +3392,33 @@ class FieldView(ReadOnlyView):
                 frozenset(PersonId(UUID(author)) for author in json.loads(str(authors))),
             )
             for field, authors in rows
+        )
+
+    def individuals_stopped_by(self, record: RecordId) -> tuple[StoppedIndividualAnswers, ...]:
+        """List the individual fields whose answers a record stopped, with the authors to tell.
+
+        Annotation notes them when it judges the fields, so a record that arrived since then
+        changes no answer (UC-48 E2, E9). The class diagrams lack the method; the change that
+        stops those answers added it (D-1114).
+
+        Args:
+            record: The record, such as an answer that corrects the species.
+
+        Returns:
+            Each field, in the order of their identifiers; empty when the record stopped none.
+        """
+        rows = self._owner_file.rows(
+            "SELECT field_of_a_sequence, species_open, authors FROM stopped_individual_answer"
+            " WHERE record = ? ORDER BY field_of_a_sequence",
+            (to_column(record),),
+        )
+        return tuple(
+            StoppedIndividualAnswers(
+                FieldOfASequenceId(UUID(str(field))),
+                bool(species_open),
+                frozenset(PersonId(UUID(author)) for author in json.loads(str(authors))),
+            )
+            for field, species_open, authors in rows
         )
 
     def species_field(self) -> ObservationFieldId:

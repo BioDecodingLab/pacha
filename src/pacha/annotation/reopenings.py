@@ -15,10 +15,10 @@ import uuid
 from collections.abc import Collection
 from typing import Final
 
-from pacha.annotation.consensus.experts import ExpertsInForce, people_admitted
+from pacha.annotation.consensus.experts import ExpertsInForce, those_who_may_see
 from pacha.annotation.consensus.restricted import readers_in_force
 from pacha.annotation.sequence_fields import fields_counted_on
-from pacha.shared_kernel.enumerations import FieldReaders, FieldState
+from pacha.shared_kernel.enumerations import FieldState
 from pacha.shared_kernel.identifiers import (
     FieldOfASequenceId,
     ObservationFieldId,
@@ -98,9 +98,10 @@ class Reopenings:
                 PersonId(uuid.UUID(str(author)))
                 for (author,) in self._connection.execute(_AUTHORS, (field,))
             }
-            told = authors & self._who_may_see(
-                ObservationFieldId(uuid.UUID(str(asked))),
+            told = those_who_may_see(
+                self._experts,
                 OrganisationId(uuid.UUID(str(organisation))),
+                readers_in_force(self._connection, ObservationFieldId(uuid.UUID(str(asked)))),
                 authors,
                 arrival,
             )
@@ -109,18 +110,3 @@ class Reopenings:
                 " VALUES (?, ?, ?)",
                 (str(arrival.record), field, json.dumps(sorted(str(each) for each in told))),
             )
-
-    def _who_may_see(
-        self,
-        field: ObservationFieldId,
-        organisation: OrganisationId,
-        authors: set[PersonId],
-        arrival: ArrivalKey,
-    ) -> frozenset[PersonId]:
-        readers = readers_in_force(self._connection, field)
-        if readers is FieldReaders.EVERY_MEMBER:
-            return frozenset(authors)
-        # Where nothing tells who holds a role, PACHA tells nobody of a restricted field.
-        if self._experts is None:
-            return frozenset()
-        return people_admitted(self._experts, organisation, readers, arrival) or frozenset()

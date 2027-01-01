@@ -46,6 +46,8 @@ from tests.support.record_check import FileVerdict, check_file
 # sequence that a record created stays out of the copy, so the replay must create it from that
 # record, or its digest differs (C52 of D-1079).
 _SEEDED_ROWS: Final = {
+    # A scene that gives no list of species by record seeds the species themselves.
+    "species": "SELECT * FROM species WHERE id NOT IN (SELECT entity FROM field_version)",
     "observation_field": "SELECT * FROM observation_field",
     "field_of_a_sequence": "SELECT * FROM field_of_a_sequence WHERE arrived_at = :seeded",
     # A track or a box that a record brought keeps its arrival, and its record brings it again.

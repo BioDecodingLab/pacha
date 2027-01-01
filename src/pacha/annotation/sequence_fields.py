@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from pacha.shared_kernel.enumerations import FieldState, ReviewReason
 from pacha.shared_kernel.field_reading import joined_no_other
+from pacha.shared_kernel.given_answers import COUNTS_ONCE_FINAL
 from pacha.shared_kernel.identifiers import (
     FieldOfASequenceId,
     ObservationFieldId,
@@ -29,10 +30,12 @@ from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.views import field_of_the_animal
 
 _ARRIVE_BY_ANSWER: Final = (
-    "UPDATE field_of_a_sequence SET arrived_at = ("
+    "UPDATE field_of_a_sequence"  # noqa: S608  # nosec B608  # Fixed text, no value.
+    " SET arrived_at = ("
     " SELECT MIN(o.arrived_at) FROM observation o JOIN answer a ON a.id = o.id"
     " WHERE o.sequence = field_of_a_sequence.sequence"
-    "  AND COALESCE(o.named_field, o.field_of_a_sequence) = :field AND a.counted = 1)"
+    "  AND COALESCE(o.named_field, o.field_of_a_sequence) = :field"
+    f"  AND {COUNTS_ONCE_FINAL.format(answer='a')})"
     " WHERE id = :field AND refused = 1 AND arrived_at IS NULL"
 )
 
@@ -284,13 +287,14 @@ def insert_field_row(
 def let_answer_bring_refused_field(
     connection: sqlite3.Connection, field: FieldOfASequenceId
 ) -> None:
-    """Give a field with a refused record the arrival of the first counted answer that names it.
+    """Give a field with a refused record the arrival of the first standing answer that names it.
 
     A late file may refuse the act that created a field after other people answered it (D-370).
     Their answers count on every computer, so the field stays in the work of the sequence: an
     expert can still review it, and the sequence stays incomplete while the field is Open. An
-    answer that a match moved here names another field, and it brings only that one (UC-37). The
-    function changes nothing while no answer counts, or once a record of the field gave its
+    answer that a match moved here names another field, and it brings only that one (UC-37). An
+    answer stands when it counts, or when it waits for the species of its animal (UC-48 E9). The
+    function changes nothing while no answer stands, or once a record of the field gave its
     arrival. The handlers of the field's record and of an answer both call the function, since
     the records of one file come in no fixed order (D-1091).
 

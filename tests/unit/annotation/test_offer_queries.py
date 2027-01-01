@@ -853,7 +853,8 @@ def test_only_her_standing_answers_on_final_fields_count(scene: OfferScene) -> N
         str(individual.field),
     )
     read = read_answers_on_final_fields(scene.scene.world.own.connection, ada)
-    assert [each.sequence for each in read] == [kept.sequence]
+    # The individual that an annotator names is a vote like any other (D-286, UC-02 V15.2).
+    assert {each.sequence for each in read} == {kept.sequence, individual.sequence}
 
 
 @pytest.mark.parametrize(

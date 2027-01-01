@@ -214,7 +214,7 @@ from pacha.annotation.media_records import (
     SequenceWithdrawalHandler,
     withdraw_from_batches,
 )
-from pacha.annotation.merges import merged_fields
+from pacha.annotation.merges import created_individual_fields, merged_fields
 from pacha.annotation.ports import BatchLimits, ExchangesOfRecords, ModelReads, RolesOnArrival
 from pacha.annotation.queue_records import (
     PRIORITISED_SET,
@@ -1847,6 +1847,9 @@ JUDGED: Final[Mapping[str, tuple[HandlerFactory[OwnFile], TouchedFields]]] = Map
         # A merge, and its undoing, send the answers that name the absorbed code to the code kept
         # and back, so the individual fields they vote on are judged again (UC-49 V1.1, V5.2).
         MERGE: (MergeHandler, merged_fields),
+        # The record of an individual gives its species, which decides whether an answer that
+        # names it counts, and it may arrive after that answer (UC-48 E2, D-1091).
+        INDIVIDUAL: (IndividualHandler, created_individual_fields),
         # A genus that joins the species list names the fields that are Final at it (D-293).
         SPECIES: (FieldValueHandler, fields_answered_with_taxon),
         # A deleted genus names them no more, and a family that arrives after its species gives
@@ -2011,7 +2014,6 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
         # A coordinator's erasure of a message's text counts when the arrival check lets it
         # (UC-45 V7; D-957).
         MESSAGE_ERASURE: MessageErasureHandler,
-        INDIVIDUAL: IndividualHandler,
         REFERENCE_PHOTO: ReferencePhotoHandler,
         CHARACTERISTIC: CharacteristicHandler,
         OBSERVATION_FIELD: ObservationFieldHandler,
@@ -2082,6 +2084,8 @@ REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
                 # notes, in field_state_change, stay through a replay: they follow the order in
                 # which this computer received the files, which no replay can tell (D-1114).
                 "reopened_field",
+                # And the authors whose answers on an individual it stopped (UC-48 E2, E9).
+                "stopped_individual_answer",
                 # The consensus rule derives the review queue with each field's state (D-265).
                 "review_queue_entry",
                 *CATALOGUE_TABLES,

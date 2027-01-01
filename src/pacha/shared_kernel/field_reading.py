@@ -30,6 +30,7 @@ from pacha.shared_kernel.enumerations import (
     ReviewReason,
     Role,
 )
+from pacha.shared_kernel.given_answers import STILL_ANSWERS
 from pacha.shared_kernel.identifiers import PersonId
 
 # The roles that may answer a field of each kind of readers, or None when every member may. A
@@ -127,8 +128,10 @@ def asks_annotators(sequence: str, field: str, *, counts_reopened: bool) -> str:
 
 # Her open assignments that count, joined with the fields that each annotation batch asks of the
 # sequences it still holds; a review batch has no such field, and sequences_left_to_review of
-# review_waits lists its sequences. A discarded answer counts as no answer, and a newer one replaces
-# a superseded one (D-521, D-419), as Annotation's service reads them for the work of a batch.
+# review_waits lists its sequences. A newer answer replaces a superseded one (D-419). The rest
+# follows pacha.shared_kernel.given_answers, as Annotation's service reads the work of a batch: a
+# discarded answer counts as none (D-521), and so does an answer on an individual of another
+# species, which PACHA asks her again (UC-48 E2).
 _LEFT_TO_HER: Final = (
     "SELECT DISTINCT m.sequence FROM assignment a"  # noqa: S608  # nosec B608  # Joins a constant only.
     " JOIN batch_assignment b ON b.id = a.id"
@@ -144,7 +147,7 @@ _LEFT_TO_HER: Final = (
     "  JOIN observation n ON n.field_of_a_sequence = s.id JOIN answer w ON w.id = n.id"
     "  WHERE s.sequence = m.sequence AND s.field = f.observation_field"
     "  AND w.classified_by = a.holder AND w.state = ?"
-    "  AND w.id NOT IN (SELECT answer FROM discard_discarded_answers))"
+    f"  AND {STILL_ANSWERS.format(answer='w')})"
 )
 
 

@@ -8,10 +8,6 @@ from typing import Final
 
 WAITING: Final = {
     "V8": "its package steps call export_package of Publication and analysis, still a skeleton",
-    "V15": (
-        "record_sequence_answers names the individual of a track, and the task A-INDIVIDUAL-RULE"
-        " writes the clauses that keep it and that refuse one individual on two tracks"
-    ),
     "V10": (
         "no notice tells the other authors and the coordinators that a revised answer reopened a"
         " Final field, since the shell tells them only of excluded answers (D-943)"

@@ -100,6 +100,7 @@ from pacha.shared_kernel.enumerations import (
     ThreatCategoryProposalState,
 )
 from pacha.shared_kernel.files import OwnFile, to_column
+from pacha.shared_kernel.given_answers import COUNTS_ONCE_FINAL
 from pacha.shared_kernel.identifiers import (
     ObservationFieldId,
     OrganisationId,
@@ -177,11 +178,12 @@ _PROPOSALS_OF_FIELD: Final = (
 # an answer's record arrives, so an answer that waits in its author's outbox stays out, and every
 # computer judges a deletion alike (UC-43 E3.1, D-370, D-1091). The deletion of a value reads the
 # values that an answer chose, and the deletion of a field reads the fields that an answer was
-# given to, whichever value it chose.
+# given to, whichever value it chose. An answer on an individual that its animal's species stops
+# was given to the field too, and it counts again once the species lets it (UC-48 E9).
 _ANSWERED_FIELD: Final = (
-    "SELECT 1 FROM observation o JOIN answer a ON a.id = o.id"
+    "SELECT 1 FROM observation o JOIN answer a ON a.id = o.id"  # noqa: S608  # nosec B608  # Fixed text, no value.
     " JOIN field_of_a_sequence f ON f.id = o.field_of_a_sequence"
-    " WHERE f.field = ? AND a.counted = 1 LIMIT 1"
+    f" WHERE f.field = ? AND {COUNTS_ONCE_FINAL.format(answer='a')} LIMIT 1"
 )
 _ANSWERED_VALUE: Final = (
     "SELECT 1 FROM observation_values v JOIN answer a ON a.id = v.observation"

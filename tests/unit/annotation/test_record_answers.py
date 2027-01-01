@@ -15,7 +15,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from pacha.annotation.domain import ANSWER_FLOOR_BYTES, READY_DOUBT, BatchAssignment
-from pacha.annotation.errors import NoRoomForAnswers
+from pacha.annotation.errors import FieldNoLongerAsked, NoRoomForAnswers
 from pacha.shared_kernel.dtos import (
     BehaviourSpanView,
     BoxDeletion,
@@ -225,19 +225,15 @@ def test_a_blank_waits_for_its_task(scene: AnswerScene) -> None:
         scene.record(scene.answer().model_copy(update={"blank": True}))
 
 
-def test_an_answer_on_an_individual_waits_for_its_task_and_nothing_is_written(
+def test_an_individual_in_a_batch_that_asks_none_is_refused_and_nothing_is_written(
     scene: AnswerScene,
 ) -> None:
-    """A track that names an individual is refused, so her answer is never lost (UC-02 V15.2).
-
-    The answer leaves the number field blank too, as a screen would that sends the individual
-    apart from the fields. The refusal says what waits, and X5 does not blame the blank field.
-    """
+    """An individual is an answer to the individual field, which her batch must ask (UC-02 E15)."""
     (track,) = scene.answer(number=None).track_answers
     named = track.model_copy(update={"individual": _NOT_IDENTIFIABLE})
     before = _written(scene)
 
-    with pytest.raises(NotImplementedError, match="individual"):
+    with pytest.raises(FieldNoLongerAsked):
         scene.record(scene.answer().model_copy(update={"track_answers": (named,)}))
 
     assert _written(scene) == before
@@ -258,7 +254,7 @@ def test_an_individual_on_one_track_of_two_is_refused_and_nothing_is_written(
     tracks[named] = tracks[named].model_copy(update={"individual": _NOT_IDENTIFIABLE})
     before = _written(scene)
 
-    with pytest.raises(NotImplementedError, match="individual"):
+    with pytest.raises(FieldNoLongerAsked):
         scene.record(answer.model_copy(update={"track_answers": tuple(tracks)}))
 
     assert _written(scene) == before

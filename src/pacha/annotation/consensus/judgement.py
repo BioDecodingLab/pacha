@@ -7,14 +7,16 @@ expert counting as two. The following cases change what the rule demands:
 
 - A species field where any current answer names a sensitive species needs the sensitive target
   and, among those who agree, two experts or one expert beside two annotators (D-741, D-948).
-- The individual field of an animal whose species is sensitive needs the sensitive target too
-  (D-727). It asks no mix of D-741, and the one expert of D-286 is not demanded yet.
+- The individual field needs one expert among those who agree, unless the version says otherwise
+  (D-286), and the sensitive target too when the animal's species is sensitive (D-727). It asks
+  no mix of D-741. Once enough annotators for one expert agree, it waits for her to confirm.
 - A blank needs four people who answer blank, no detection and no answer that reports an animal
   (D-277, D-978). An animal answer or a detection beside a leading blank holds the field for the
   expert of the blank sweep. A blank that was Final when the first dispute arrived stays Final,
   disputed, until an expert answers (D-247).
 - An annotator's unknown holds the field as a flag does, and an expert's unknown is a vote, so
-  two experts' unknown make the field Final as unknown (D-564, D-748).
+  two experts' unknown make the field Final as unknown (D-564, D-748). On an individual field an
+  unknown says «not identifiable», which is a vote from either of them (UC-02 V15.2).
 - A species field votes at each rank of the taxonomy and becomes Final at the accepted rank of its
   species group or finer (D-293, D-294, pacha.annotation.consensus.ranks). An answer coarser than
   that rank holds the finer ranks for an expert as a flag does (UC-02 V3).
@@ -47,6 +49,7 @@ from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Final
 
+from pacha.annotation.consensus.arrived import BOX, NOTHING_ARRIVED, Arrived, Box
 from pacha.annotation.consensus.cases import (
     NO_WAIVER,
     NOTHING_NEEDED,
@@ -67,6 +70,7 @@ from pacha.annotation.consensus.history import (
     latest_spell,
     waits_for_a_second_expert,
 )
+from pacha.annotation.consensus.outcome import ahead_of, deciding_options, final_kind_of
 from pacha.annotation.consensus.ranks import (
     FinalRank,
     RankVote,
@@ -87,13 +91,9 @@ from pacha.annotation.consensus.rule import (
     Points,
     Rule,
     Standing,
-    ahead_of,
     arrival_order,
-    casts_vote,
     contest_of,
     current,
-    deciding_options,
-    final_kind_of,
 )
 from pacha.annotation.consensus.taxa import (
     NO_ACCEPTED_RANKS,
@@ -101,8 +101,8 @@ from pacha.annotation.consensus.taxa import (
     AcceptedRanks,
     SpeciesList,
 )
-from pacha.annotation.merges import OptionMove, Sent, follow_merges, sent_after
-from pacha.shared_kernel.enumerations import AnswerKind, FieldState, FinalKind, TaxonRank
+from pacha.annotation.merges import OptionMove, sent_after
+from pacha.shared_kernel.enumerations import FieldKind, FieldState, FinalKind, TaxonRank
 from pacha.shared_kernel.identifiers import FieldOfASequenceId, FieldValueId, ObservationId
 from pacha.shared_kernel.values import ArrivalKey
 
@@ -287,6 +287,8 @@ class _Weighing:  # pylint: disable=too-many-instance-attributes  # Each part a 
     several_taxa: bool = False
     coarser_answer: bool = False
     sent_to_experts: bool = False
+    # The experts take the field to confirm its individual, not for a sensitive species.
+    to_confirm: bool = False
     # As many annotators as the rule asks before the experts answered, and the field is not Final.
     unsettled: bool = False
     options: tuple[OptionVote, ...] = ()
@@ -355,43 +357,6 @@ class _Ground:
 
 
 @dataclass(frozen=True)
-class _Arrived:
-    """What had arrived of a field by one arrival: its counted answers and the detector's boxes.
-
-    Attributes:
-        given: The counted answers that had arrived, in arrival order.
-        boxed: Whether a box of the detector had arrived.
-        expert_answered: Whether this arrival is an expert's or a specialist's answer.
-        sent: Each option that a standing merge absorbed, with the option it went to.
-    """
-
-    given: tuple[CountedAnswer, ...]
-    boxed: bool
-    expert_answered: bool
-    sent: Sent = ()
-
-    @property
-    def waiver(self) -> Waiver:
-        """The waiver of this reading, which the newest answer's experts on hand decide (D-947)."""
-        return Waiver.at(self.given[-1].on_hand if self.given else None)
-
-
-_NOTHING_ARRIVED: Final = _Arrived((), boxed=False, expert_answered=False)
-
-
-@dataclass(frozen=True)
-class _Box:
-    """The arrival of one box of the detector on the field's sequence, which may dispute a blank.
-
-    The box has a type of its own, so no empty value stands for it in the course of a field (C7
-    of D-1066).
-    """
-
-
-_BOX: Final = _Box()
-
-
-@dataclass(frozen=True)
 class _Reading:
     """What one reading of a field reads beside its vote: the current answers, rule and waiver.
 
@@ -452,7 +417,7 @@ class _Reading:
         waits = (
             case.hold
             or (demand.experts is not None and demand.experts.waits_for_expert(standings[0]))
-            or leader == AnswerKind.UNKNOWN.value
+            or case.unknown_waits(leader)
         )
         number, values = ahead_of(standings)
         sent = demand.experts is not None and demand.experts.takes_over(standings[0], self.agreed)
@@ -476,6 +441,7 @@ class _Reading:
             flagged=case.flagged,
             flag_stands=case.flagged and not waiver.flag,
             sent_to_experts=sent,
+            to_confirm=sent and case.kind is FieldKind.INDIVIDUAL,
             unsettled=unsettled,
             options=deciding_options(standings),
             decided_lead=lead,
@@ -548,7 +514,7 @@ class _Scales:
         """
         return cls(version.read(shape), version.rule, finding)
 
-    def weigh(self, arrived: _Arrived, waiver: Waiver) -> _Weighing:
+    def weigh(self, arrived: Arrived, waiver: Waiver) -> _Weighing:
         """Weigh the current answers that had arrived by one arrival under one waiver.
 
         Args:
@@ -558,7 +524,7 @@ class _Scales:
         Returns:
             The reading.
         """
-        kept, votes = _voting(arrived)
+        kept, votes = arrived.voting()
         species = self.shape.species
         if species is not None:
             accepted = self.shape.accepted_ranks
@@ -571,7 +537,7 @@ class _Scales:
         reading = _Reading(kept, self.shape, self.rule, waiver, boxed=arrived.boxed)
         return reading.of_contests(contest.standings(votes, self.rule))
 
-    def weigh_again(self, arrived: _Arrived, ground: _Ground) -> _Weighing:
+    def weigh_again(self, arrived: Arrived, ground: _Ground) -> _Weighing:
         """Weigh the current answers again at the rank at which the field became Final.
 
         Args:
@@ -589,9 +555,9 @@ class _Scales:
         return next(reading for vote, reading in readings if vote.rank is rank)
 
     def _weigh_ranks(
-        self, arrived: _Arrived, waiver: Waiver, species: SpeciesList
+        self, arrived: Arrived, waiver: Waiver, species: SpeciesList
     ) -> list[tuple[RankVote, _Weighing]]:
-        kept, votes = _voting(arrived)
+        kept, votes = arrived.voting()
         accepted = self.shape.accepted_ranks
         agreed = annotators_agreeing(votes, species, accepted)
         reading = _Reading(kept, self.shape, self.rule, waiver, arrived.boxed, agreed)
@@ -600,7 +566,7 @@ class _Scales:
             for vote in rank_votes(votes, species, accepted, self.rule)
         ]
 
-    def only_under_waiver(self, arrived: _Arrived, reading: _Weighing) -> bool:
+    def only_under_waiver(self, arrived: Arrived, reading: _Weighing) -> bool:
         """Tell whether a Final reading needed the waiver of its arrival.
 
         Args:
@@ -613,7 +579,7 @@ class _Scales:
         """
         return self.waived_for(arrived, reading) != NO_WAIVER
 
-    def waived_for(self, arrived: _Arrived, reading: _Weighing) -> Waiver:
+    def waived_for(self, arrived: Arrived, reading: _Weighing) -> Waiver:
         """Name the experts whose waiver a Final reading needed (D-273, D-947).
 
         The review queue tells the two apart: a field made Final under the flag's waiver waits
@@ -657,7 +623,7 @@ class _Moment:
 
     key: ArrivalKey
     scales: _Scales
-    arrived: _Arrived
+    arrived: Arrived
 
 
 def _walk(course: Sequence[_Moment]) -> tuple["_Step", ...]:
@@ -718,7 +684,7 @@ class _Step:
     """
 
     key: ArrivalKey
-    arrived: _Arrived
+    arrived: Arrived
     reading: _Weighing
     ground: _Ground | None
     reopened: bool = False
@@ -729,23 +695,24 @@ class _Step:
         return NO_WAIVER if self.ground is None else self.ground.waived
 
 
-def _history(steps: Sequence[_Step]) -> FieldHistory:
+def _history(steps: Sequence[_Step], *, individual: bool) -> FieldHistory:
     # The spells follow the arrival order that every computer shares, so every computer that
     # holds the same records finds the same arrival for each, whatever order it received them in
     # (D-694, D-1091).
     keys = [step.key for step in steps]
-    waits = list(_waits(steps))
+    waits = list(_waits(steps, individual=individual))
     final = latest_spell((step.key, step.ground is not None) for step in steps)
     return FieldHistory(
         final_since=final.since if final is not None and final.holds else None,
         flag=latest_spell(zip(keys, (each.flag for each in waits), strict=True)),
         sensitive=latest_spell(zip(keys, (each.sensitive for each in waits), strict=True)),
+        to_confirm=latest_spell(zip(keys, (each.to_confirm for each in waits), strict=True)),
         disagreement=latest_spell(zip(keys, (each.disagreement for each in waits), strict=True)),
         reopened_by_expert=bool(steps) and steps[-1].reopened,
     )
 
 
-def _waits(steps: Sequence[_Step]) -> Iterator[Waits]:
+def _waits(steps: Sequence[_Step], *, individual: bool) -> Iterator[Waits]:
     finer_rank = FinerRankWait()
     for step in steps:
         reading = step.reading
@@ -754,7 +721,9 @@ def _waits(steps: Sequence[_Step]) -> Iterator[Waits]:
             # expert was waived: it then waits for the first expert, still Final (D-731, D-251,
             # D-273, UC-16 pre).
             finer_rank = FinerRankWait()
-            yield Waits(step.waived.flag, step.waived.sensitive, disagreement=False)
+            confirmed_later = step.waived.sensitive and individual
+            sensitive = step.waived.sensitive and not individual
+            yield Waits(step.waived.flag, sensitive, disagreement=False, to_confirm=confirmed_later)
             continue
         # The finer rank goes to the experts even where the rule waives them (UC-37 main.1).
         finer_rank = finer_rank.after(
@@ -774,7 +743,7 @@ def _waits(steps: Sequence[_Step]) -> Iterator[Waits]:
         disagreement = (finer_rank.disagreement or reading.unsettled or step.reopened) and not (
             flag or sent
         )
-        yield Waits(flag, sensitive=sent, disagreement=disagreement)
+        yield Waits(flag, sent and not individual, disagreement, to_confirm=reading.to_confirm)
 
 
 def judge(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One per kind of arrival.
@@ -826,8 +795,8 @@ def _judged(
     availability: Availability | None,
 ) -> FieldJudgement:
     # The newest reading decides the field, and an earlier arrival's ground may keep it Final.
-    history = _history(steps)
-    last = steps[-1].arrived if steps else _NOTHING_ARRIVED
+    history = _history(steps, individual=scales.shape.kind is FieldKind.INDIVIDUAL)
+    last = steps[-1].arrived if steps else NOTHING_ARRIVED
     kept, superseded = current(last.given, not_counted)
     now = scales.weigh(last, last.waiver)
     sensitive = names_sensitive_species(kept, scales.shape)
@@ -942,9 +911,9 @@ def _course(
     # merges by their arrival keys, so every computer follows the field through the same arrivals
     # (D-694, D-1091). A version's or a merge's arrival reads the same answers again under its
     # values or its codes.
-    arrivals: list[tuple[ArrivalKey, CountedAnswer | _Scales | _Box | OptionMove]] = [
+    arrivals: list[tuple[ArrivalKey, CountedAnswer | _Scales | Box | OptionMove]] = [
         *((given.arrival, given) for given in answers),
-        *((box, _BOX) for box in detector.boxes),
+        *((box, BOX) for box in detector.boxes),
         *(
             (key, _Scales.under(version, shape, detector.finding))
             for key, version in versions.later
@@ -954,14 +923,14 @@ def _course(
     arrivals.sort(key=lambda arrival: arrival_order(arrival[0]))
     scales = _Scales.under(versions.first, shape, detector.finding)
     course: list[_Moment] = []
-    arrived = _NOTHING_ARRIVED
+    arrived = NOTHING_ARRIVED
     for key, item in arrivals:
         # Only an expert's or a specialist's answer is an expert's arrival, which ends the
         # grounds of the field (_walk), so every other arrival clears the mark.
         arrived = replace(arrived, expert_answered=False)
         if isinstance(item, _Scales):
             scales = item
-        elif isinstance(item, _Box):
+        elif isinstance(item, Box):
             arrived = replace(arrived, boxed=True)
         elif isinstance(item, OptionMove):
             arrived = replace(arrived, sent=sent_after(arrived.sent, item))
@@ -975,19 +944,6 @@ def _course(
 def _detector_vote(rule: Rule, finding: DetectorFinding) -> Points:
     # The detector votes for a blank only when it ran and found nothing (D-1008).
     return rule.blank.detector if finding is DetectorFinding.NOTHING_FOUND else Points(0)
-
-
-def _voting(arrived: _Arrived) -> tuple[Sequence[CountedAnswer], list[CountedAnswer]]:
-    # The current answers of a field, and those among them that vote.
-    kept, _ = current(arrived.given)
-    return kept, [_after_merges(given, arrived.sent) for given in kept if casts_vote(given)]
-
-
-def _after_merges(given: CountedAnswer, sent: Sent) -> CountedAnswer:
-    # An answer on the individual field votes for the individual it names, or for the code that
-    # the standing merges lead that individual to (UC-49 V1.1).
-    table = dict(sent)
-    return replace(given, values=frozenset(follow_merges(table, value) for value in given.values))
 
 
 def _nobody_may_answer(availability: Availability | None, given: Sequence[CountedAnswer]) -> bool:
