@@ -19,7 +19,7 @@
  * answer hides them, so an ordinary import reads as step 4 of the main flow describes.
  */
 
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 
 import { ShellList } from '../../../shared/api/shell-lists.ts';
 import type { components } from '../../../shared/api/schema.ts';
@@ -38,7 +38,7 @@ import { Glyph } from '../../components/icons.tsx';
 import { PageHeader } from '../../components/PageHeader.tsx';
 import type { SelectOption } from '../../components/SelectField.tsx';
 import { Switch } from '../../components/Switch.tsx';
-import { TextField } from '../../components/TextField.tsx';
+import { type FieldCheck, TextField } from '../../components/TextField.tsx';
 import { EVERY_DEPLOYMENT } from '../field-register/calls.ts';
 import {
   answerArrivalPhoto,
@@ -49,15 +49,19 @@ import {
   cardVisits,
   chooseVisit,
   confirmationOf,
+  copiedAgain,
   CopyStand,
   copyStand,
   deploymentChanged,
   filesInOtherDeployment,
+  filesToCopy,
   firstChoices,
   forAnotherDeployment,
   givenAgain,
   type ImportChoices,
   isRepeatedImport,
+  IntervalHold,
+  intervalHold,
   leftFilesBehind,
   otherCameraVisits,
   previewRequest,
@@ -103,6 +107,7 @@ import {
   CONFIRM,
   COPY,
   ELSEWHERE,
+  INTERVAL,
   MODELS_ONLY,
   PAGE,
   PROBLEMS,
@@ -350,6 +355,9 @@ function ImportFlow({
   // reads them after its long await. Each copy takes a new record, so a reading that ends after
   // the next copy began writes only into its own.
   const inHand = useRef<CopyReadings>({});
+  // A copy may record files before it ends or is refused, so the next reading of the same card
+  // asks again what PACHA holds (UC-14 E17.3).
+  const copyTried = useRef(false);
   const screen = useRef<HTMLDivElement>(null);
 
   // Each later step, the way back to step 1 included, moves the focus to the page's heading, so
@@ -423,6 +431,9 @@ function ImportFlow({
     // Three lists depend on the card's folder alone, so a reading of the same card keeps them;
     // the files of another camera depend on the deployment too (UC-14 E5.1, E10.1, E11.1).
     const kept = before?.lists;
+    // A copy changes what PACHA holds, so it puts the list of held files and the list of files to
+    // copy again out of date.
+    const held = copyTried.current ? undefined : kept;
     const sameDeployment =
       before !== undefined && takingVisit(before.choices, before.preview).deployment === deployment;
     const withoutTime =
@@ -434,9 +445,9 @@ function ImportFlow({
         ? answerOf(await api.call('/media/list_same_name_files', folder))
         : { ok: true as const, answer: kept.sameName };
     const otherDeployment =
-      kept === undefined
+      held === undefined
         ? answerOf(await api.call('/media/list_files_in_other_deployment', folder))
-        : { ok: true as const, answer: kept.otherDeployment };
+        : { ok: true as const, answer: held.otherDeployment };
     const otherCamera =
       kept !== undefined && sameDeployment
         ? { ok: true as const, answer: kept.otherCamera }
@@ -465,14 +476,14 @@ function ImportFlow({
     }
     // Only a card given again has copies to repeat: the core would name every file of a new card
     // as never copied (UC-14 V1.1). A list once read holds for the card's folder.
-    const toCopyAgain = !givenAgain(otherDeployment.answer, deployment)
-      ? { ok: true as const, answer: [] }
-      : kept !== undefined && kept.toCopyAgain.length > 0
-        ? { ok: true as const, answer: kept.toCopyAgain }
+    const toCopyAgain =
+      held?.toCopyAgain !== undefined || !givenAgain(otherDeployment.answer, deployment)
+        ? { ok: true as const, answer: held?.toCopyAgain }
         : answerOf(await api.call('/media/list_files_to_copy_again', folder));
     if (!toCopyAgain.ok) {
       return toCopyAgain;
     }
+    copyTried.current = false;
     return {
       ok: true,
       answer: {
@@ -673,6 +684,7 @@ function ImportFlow({
   async function importCard(review: Review): Promise<void> {
     const readings: CopyReadings = {};
     inHand.current = readings;
+    copyTried.current = true;
     // A new copy starts with no files of another computer, and a late answer about an earlier
     // card no longer counts.
     elsewhereAsked.current += 1;
@@ -831,6 +843,7 @@ function ImportFlow({
     const { review, result } = stage;
     const card = cardName(review.preview.card_label);
     const repeated = isRepeatedImport(result);
+    const again = copiedAgain(result, review);
     if (stage.modelsOnly === true) {
       return (
         <div className="import-screen" ref={screen}>
@@ -848,11 +861,11 @@ function ImportFlow({
     return (
       <div className="import-screen" ref={screen}>
         <PageHeader
-          title={repeated ? AGAIN.title(card) : RESULT.title(card)}
+          title={again === undefined ? RESULT.title(card) : AGAIN.title(card)}
           description={
-            repeated
-              ? AGAIN.subtitle(result.replaced_files, result.added_files)
-              : RESULT.subtitle(result.media_copied, result.files_left_out.length)
+            again === undefined
+              ? RESULT.subtitle(result.media_copied, result.files_left_out.length)
+              : AGAIN.subtitle(again.replaced, again.added)
           }
           actions={
             <>
@@ -1100,6 +1113,36 @@ const BLOCKER_TEXTS: Readonly<Record<Blocker, string>> = {
   [Blocker.ArrivalPhoto]: CONFIRM.arrivalFirst,
 };
 
+// What the confirmation says of the files that this import copies (UC-14 main.3, V1 and V2).
+function summaryOf(review: Review, toCopy: number): string {
+  const { preview, choices, lists } = review;
+  if (toCopy === 0) {
+    // Nothing is left either because PACHA holds every file, or because she left out the rest.
+    const answered = { preview, choices: { ...choices, withoutTime: undefined }, lists };
+    return filesToCopy(answered) === 0 ? CONFIRM.allRecorded : CONFIRM.allLeftOut;
+  }
+  if (givenAgain(lists.otherDeployment, takingVisit(choices, preview).deployment)) {
+    return CONFIRM.summaryAgain(toCopy);
+  }
+  return choices.timeLapse
+    ? CONFIRM.summaryTimeLapse(toCopy)
+    : CONFIRM.summary(toCopy, preview.sequence_count);
+}
+
+// What the interval's field says of a value that holds the import back (UC-14 E9). A long reading
+// keeps the button disabled, so the field says that PACHA is reading the card (D-1106). The text
+// names no interval, because after a failed preview the reading under way may use another one.
+function intervalCheckOf(hold: IntervalHold | undefined, busy: boolean): FieldCheck | undefined {
+  switch (hold) {
+    case IntervalHold.Refused:
+      return { kind: 'error', message: INTERVAL.invalid };
+    case IntervalHold.Unread:
+      return { kind: 'warning', message: busy ? INTERVAL.reading : INTERVAL.unread };
+    case undefined:
+      return undefined;
+  }
+}
+
 /** What step 2 shows and offers. */
 interface ReviewCardsProps {
   readonly review: Review;
@@ -1128,10 +1171,26 @@ function ReviewCards({
   const { arrival } = lists;
   const taking = takingVisit(choices, preview);
   const otherDeployment = filesInOtherDeployment(lists.otherDeployment, taking.deployment);
+  // The field's text lives here, because the button waits for it too (UC-14 E9).
+  const [intervalText, setIntervalText] = useState(String(choices.intervalSeconds));
+  const intervalMessageId = useId();
+  const hold = intervalHold(intervalText, choices.intervalSeconds);
+  const intervalCheck = intervalCheckOf(hold, busy);
+  const toCopy = filesToCopy(review);
+  // A kept list outlives a change of visit, and the card under another deployment is a new one.
+  const filesShownAgain = givenAgain(lists.otherDeployment, taking.deployment)
+    ? (lists.toCopyAgain ?? [])
+    : [];
+  // The button names everything that holds it back, so a screen reader says why (D-1106).
+  const reasons = [
+    ...stopping.map((blocker) => `import-blocker-${blocker}`),
+    ...(intervalCheck === undefined ? [] : [intervalMessageId]),
+    ...(toCopy === 0 ? ['import-summary'] : []),
+  ];
   return (
     <>
       <ReadCard preview={preview} />
-      {lists.toCopyAgain.length === 0 ? null : <ToCopyCard files={lists.toCopyAgain} card={card} />}
+      {filesShownAgain.length === 0 ? null : <ToCopyCard files={filesShownAgain} card={card} />}
       <VisitCard
         preview={preview}
         visits={visits}
@@ -1206,6 +1265,10 @@ function ReviewCards({
         preview={preview}
         choices={choices}
         busy={busy}
+        text={intervalText}
+        onText={setIntervalText}
+        check={intervalCheck}
+        messageId={intervalMessageId}
         onInterval={(intervalSeconds) => {
           onRead({ ...choices, intervalSeconds });
         }}
@@ -1214,12 +1277,8 @@ function ReviewCards({
         <h2 id="import-confirm-title" className="import-card__title">
           {CONFIRM.title}
         </h2>
-        <p className="import-card__subtitle">
-          {lists.toCopyAgain.length > 0
-            ? AGAIN.summary
-            : choices.timeLapse
-              ? CONFIRM.summaryTimeLapse(preview.file_count)
-              : CONFIRM.summary(preview.file_count, preview.sequence_count)}
+        <p className="import-card__subtitle" id="import-summary">
+          {summaryOf(review, toCopy)}
         </p>
         {stopping.map((blocker) => (
           <p key={blocker} className="import-blocker" id={`import-blocker-${blocker}`}>
@@ -1233,10 +1292,8 @@ function ReviewCards({
           <Button
             variant={ButtonVariant.Primary}
             icon={<Glyph name="download" />}
-            disabled={busy || stopping.length > 0}
-            aria-describedby={
-              stopping.map((blocker) => `import-blocker-${blocker}`).join(' ') || undefined
-            }
+            disabled={busy || stopping.length > 0 || hold !== undefined || toCopy === 0}
+            aria-describedby={reasons.join(' ') || undefined}
             onClick={onImport}
           >
             {CONFIRM.import}

@@ -38,6 +38,7 @@ import {
   RECORDED_HERE,
   REPEATED_RESULT,
   resultOf,
+  RETRIEVAL,
   SAME_NAME_FILES,
   SECOND_CAMERA_REVISION,
   UNMATCHED_FOLDER,
@@ -485,6 +486,50 @@ export const ArrivalPhoto: Story = {
   },
   play: async ({ canvasElement }) => {
     await readTheCard(canvasElement);
+  },
+};
+
+// Types an interval in the field without leaving it, so PACHA reads no card with it.
+async function typeInterval(canvasElement: HTMLElement, seconds: string): Promise<void> {
+  await readTheCard(canvasElement);
+  const field = within(canvasElement).getByRole('textbox', {
+    name: 'Intervalo de agrupación (segundos)',
+  });
+  await userEvent.clear(field);
+  await userEvent.type(field, seconds);
+}
+
+/** An interval that PACHA refuses, which holds the import back (UC-14 E9). */
+export const IntervalRefused: Story = {
+  args: { api: mainFlowApi() },
+  play: async ({ canvasElement }) => {
+    await typeInterval(canvasElement, '0');
+    await within(canvasElement).findByText('El intervalo debe ser de más de 0 segundos.');
+  },
+};
+
+/** An interval that PACHA has not read yet, which holds the import back until it does (E9). */
+export const IntervalUnread: Story = {
+  args: { api: mainFlowApi() },
+  play: async ({ canvasElement }) => {
+    await typeInterval(canvasElement, '45');
+    await within(canvasElement).findByText(/^PACHA todavía no ha leído la tarjeta/u);
+  },
+};
+
+/** A card given again whose files PACHA already holds, so nothing is left to copy (UC-14 V2). */
+export const NothingToCopy: Story = {
+  args: {
+    api: mainFlowApi(previewOf({ files_already_imported: 2412 }))
+      .answer(
+        '/media/list_files_in_other_deployment',
+        done(IN_OTHER_DEPLOYMENT.map((row) => ({ ...row, deployment: RETRIEVAL.deployment }))),
+      )
+      .answer('/media/list_files_to_copy_again', done([])),
+  },
+  play: async ({ canvasElement }) => {
+    await readTheCard(canvasElement);
+    await within(canvasElement).findByText(/^Todos los archivos de esta tarjeta/u);
   },
 };
 
