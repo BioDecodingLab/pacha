@@ -8,10 +8,10 @@
  * button to the registered model without a core.
  */
 
-import AxeBuilder from '@axe-core/playwright';
 import { expect, type Locator, type Page } from '@playwright/test';
 
-import { openStory, test, WCAG_TAGS, WIDTHS } from './storybook.ts';
+import { scanAccessibility } from './axe-scan.ts';
+import { openStory, test, WIDTHS } from './storybook.ts';
 
 const STORY = 'screens-models-import--';
 
@@ -132,7 +132,7 @@ for (const state of STATES) {
     await openStory(page, origin, storyIds, `${STORY}${state}`);
     await settled(page, state);
 
-    const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+    const results = await scanAccessibility(page);
 
     expect(results.violations).toEqual([]);
   });
@@ -155,7 +155,7 @@ for (const state of [
     await openStory(page, origin, storyIds, `${STORY}${state}`, 'oscuro');
     await settled(page, state);
 
-    const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+    const results = await scanAccessibility(page);
 
     expect(results.violations).toEqual([]);
   });
@@ -216,7 +216,7 @@ for (const { title, state, press, next } of EXCEPTIONS) {
     await page.getByRole('button', { name: press, exact: true }).click();
 
     await expect(page.getByRole(next.role, { name: next.name })).toBeVisible();
-    const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+    const results = await scanAccessibility(page);
     expect(results.violations).toEqual([]);
   });
 }
@@ -308,14 +308,14 @@ test('a practitioner imports a public detector with the keyboard alone (UC-28 ma
   await tabTo(page, licence);
   await page.keyboard.type('MIT');
   await expect(dialog.getByRole('combobox', { name: 'Valor de PACHA para animal' })).toBeVisible();
-  const filled = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+  const filled = await scanAccessibility(page);
   expect(filled.violations).toEqual([]);
 
   await tabTo(page, dialog.getByRole('button', { name: 'Importar y validar' }));
   await page.keyboard.press('Enter');
   const registered = page.getByRole('dialog', { name: 'MegaDetector v6 está registrado' });
   await expect(registered.getByText('Umbral de detección')).toBeVisible();
-  const done = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+  const done = await scanAccessibility(page);
   expect(done.violations).toEqual([]);
 
   await tabTo(page, registered.getByRole('button', { name: 'Entendido' }));

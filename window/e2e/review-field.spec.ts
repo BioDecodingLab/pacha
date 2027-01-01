@@ -7,10 +7,10 @@
  * without a core.
  */
 
-import AxeBuilder from '@axe-core/playwright';
 import { expect, type Locator, type Page } from '@playwright/test';
 
-import { openStory, test, WCAG_TAGS, WIDTHS } from './storybook.ts';
+import { scanAccessibility } from './axe-scan.ts';
+import { openStory, test, WIDTHS } from './storybook.ts';
 
 const STORY = 'screens-reviewdoubtfulfield--';
 
@@ -135,7 +135,7 @@ for (const state of STATES) {
     await openStory(page, origin, storyIds, `${STORY}${state}`);
     await settled(page, state);
 
-    const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+    const results = await scanAccessibility(page);
 
     expect(results.violations).toEqual([]);
   });
@@ -151,7 +151,7 @@ for (const state of ['blind', 'answered', 'second-look', 'batch-ended'] as const
     await openStory(page, origin, storyIds, `${STORY}${state}`, 'oscuro');
     await settled(page, state);
 
-    const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+    const results = await scanAccessibility(page);
 
     expect(results.violations).toEqual([]);
   });
@@ -208,10 +208,7 @@ test('an expert chooses a value, saves it and moves on with the keyboard alone (
   await page.keyboard.press('Enter');
   await expect(page.getByText(/Tu respuesta quedó guardada/u)).toBeVisible();
   await expect(page.getByText('Respuesta bloqueada')).toBeVisible();
-  expect(await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()).toHaveProperty(
-    'violations',
-    [],
-  );
+  expect(await scanAccessibility(page)).toHaveProperty('violations', []);
 
   // The same button moves on, so the next field shows blind again.
   await page.keyboard.press('Enter');

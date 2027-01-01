@@ -9,10 +9,10 @@
  * the canvas without a core.
  */
 
-import AxeBuilder from '@axe-core/playwright';
 import { expect, type Locator, type Page } from '@playwright/test';
 
-import { openStory, test, WCAG_TAGS, WIDTHS } from './storybook.ts';
+import { scanAccessibility } from './axe-scan.ts';
+import { openStory, test, WIDTHS } from './storybook.ts';
 
 const STORY = 'screens-annotatesequence--';
 
@@ -426,7 +426,7 @@ for (const state of STATES) {
     await openStory(page, origin, storyIds, `${STORY}${state}`);
     await settled(page, state);
 
-    const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+    const results = await scanAccessibility(page);
 
     expect(results.violations).toEqual([]);
   });
@@ -464,7 +464,7 @@ for (const state of [
     await openStory(page, origin, storyIds, `${STORY}${state}`, 'oscuro');
     await settled(page, state);
 
-    const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+    const results = await scanAccessibility(page);
 
     expect(results.violations).toEqual([]);
   });
@@ -563,10 +563,7 @@ test('an annotator looks through a sequence and brightens a photo with the keybo
   await tabTo(page, card.getByRole('slider', { name: 'Brillo' }));
   await page.keyboard.press('ArrowRight');
   await expect(card.getByText('+1')).toBeVisible();
-  expect(await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()).toHaveProperty(
-    'violations',
-    [],
-  );
+  expect(await scanAccessibility(page)).toHaveProperty('violations', []);
   await page.keyboard.press('Escape');
 
   await expect(card).toHaveCount(0);
@@ -635,10 +632,7 @@ test('an annotator answers a sequence field by field with the keyboard alone (UC
     'Especie, Cuántos, Qué hace, Sexo',
   );
   await expect(page.getByLabel('Acciones de la secuencia')).not.toContainText('Falta');
-  expect(await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()).toHaveProperty(
-    'violations',
-    [],
-  );
+  expect(await scanAccessibility(page)).toHaveProperty('violations', []);
 });
 
 test('an annotator sends a doubt about her animals with the keyboard alone (UC-02 V4)', async ({
@@ -720,10 +714,7 @@ test('an annotator flags a species she cannot name and answers a coarser rank wi
   await expect(page.getByText('Mustelidae · familia · tu respuesta')).toBeVisible();
   await expect(page.getByText(/^Tu respuesta es de un rango más alto/u)).toBeVisible();
   await expect(flag).toHaveAttribute('aria-pressed', 'false');
-  expect(await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()).toHaveProperty(
-    'violations',
-    [],
-  );
+  expect(await scanAccessibility(page)).toHaveProperty('violations', []);
 });
 
 test('an annotator saves her answer and meets the next sequence with the keyboard alone (UC-02 steps 3 and 4)', async ({
@@ -760,10 +751,7 @@ test('an annotator saves her answer and meets the next sequence with the keyboar
   await expect(saved).toContainText('3, de las pistas');
   const next = saved.getByRole('button', { name: 'Siguiente secuencia', exact: true });
   await expect(next).toBeFocused();
-  expect(await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()).toHaveProperty(
-    'violations',
-    [],
-  );
+  expect(await scanAccessibility(page)).toHaveProperty('violations', []);
 
   // Frame 51:2451 gives the button no letter key, so the keyboard reaches it by focus: Tab moves
   // to the cross and Shift+Tab back, and Enter shows the next sequence. The screen then takes the
@@ -826,10 +814,7 @@ test('an annotator raises a count and decides on the second look with the keyboa
   const look = page.getByRole('dialog', { name: 'Mira otra vez la cuenta' });
   await expect(look).toBeVisible();
   await expect(look.getByRole('button', { name: /^Revisar la cuenta/ })).toBeFocused();
-  expect(await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()).toHaveProperty(
-    'violations',
-    [],
-  );
+  expect(await scanAccessibility(page)).toHaveProperty('violations', []);
   await page.keyboard.press('Enter');
   await expect(look).toHaveCount(0);
   await expect(count).toBeFocused();
@@ -864,10 +849,7 @@ test('an annotator opens the keys of the screen and leaves them with the keyboar
   const dialog = page.getByRole('dialog', { name: 'Atajos de teclado' });
   await expect(dialog).toBeVisible();
   await expect(dialog.getByText('1 … 9')).toBeVisible();
-  expect(await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()).toHaveProperty(
-    'violations',
-    [],
-  );
+  expect(await scanAccessibility(page)).toHaveProperty('violations', []);
   await page.keyboard.press('Escape');
 
   await expect(dialog).toHaveCount(0);
@@ -897,10 +879,7 @@ test('an annotator passes the guide and accepts what agrees with the keyboard al
 
   const proposals = page.getByRole('region', { name: 'Propuestas de los modelos' });
   await expect(proposals.getByText('aceptada', { exact: true })).toHaveCount(2);
-  expect(await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()).toHaveProperty(
-    'violations',
-    [],
-  );
+  expect(await scanAccessibility(page)).toHaveProperty('violations', []);
 });
 
 test('an annotator ends her batch with the keyboard alone (UC-02 V12)', async ({
@@ -929,10 +908,7 @@ test('an annotator ends her batch with the keyboard alone (UC-02 V12)', async ({
   await expect(question.getByRole('button', { name: 'Revisar mis respuestas' })).toBeFocused();
   await page.keyboard.press('Shift+Tab');
   await expect(question.getByRole('button', { name: 'Terminar el lote' })).toBeFocused();
-  expect(await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()).toHaveProperty(
-    'violations',
-    [],
-  );
+  expect(await scanAccessibility(page)).toHaveProperty('violations', []);
   await page.keyboard.press('Enter');
 
   // «Lote terminado» puts the focus on the amber «Tomar otro lote» and holds it: Escape closes
@@ -944,10 +920,7 @@ test('an annotator ends her batch with the keyboard alone (UC-02 V12)', async ({
   await expect(ended).toBeVisible();
   await page.keyboard.press('Shift+Tab');
   await expect(ended.getByRole('button', { name: 'Volver al inicio' })).toBeFocused();
-  expect(await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()).toHaveProperty(
-    'violations',
-    [],
-  );
+  expect(await scanAccessibility(page)).toHaveProperty('violations', []);
 });
 
 test('an annotator asks for the proposals again and goes on to the new animal with the keyboard alone (UC-02 V16)', async ({
@@ -967,10 +940,7 @@ test('an annotator asks for the proposals again and goes on to the new animal wi
   await page.keyboard.press('Enter');
   const dialog = page.getByRole('dialog', { name: 'Recalcular las propuestas' });
   await expect(dialog).toBeVisible();
-  expect(await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()).toHaveProperty(
-    'violations',
-    [],
-  );
+  expect(await scanAccessibility(page)).toHaveProperty('violations', []);
   const brighter = dialog.getByRole('switch', { name: 'Usar una copia con más brillo' });
   await tabTo(page, brighter);
   await page.keyboard.press('Space');
@@ -989,10 +959,7 @@ test('an annotator asks for the proposals again and goes on to the new animal wi
 
   const species = page.getByRole('region', { name: 'Especie' });
   await expect(species.locator(':focus')).toHaveCount(1);
-  expect(await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()).toHaveProperty(
-    'violations',
-    [],
-  );
+  expect(await scanAccessibility(page)).toHaveProperty('violations', []);
 });
 
 test('an annotator of a blind batch draws a box and takes it back with the keyboard alone (UC-02 V1 and V17)', async ({
@@ -1047,10 +1014,7 @@ test('an annotator sets a sequence aside and finds it again with her work, with 
   await expect(page.getByRole('checkbox', { name: /Animal 2/ })).toHaveCount(0);
   await expect(footerOf(page)).toContainText('Falta: Especie');
   await expect(page.getByRole('region', { name: 'Anotar una secuencia' })).toBeFocused();
-  expect(await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()).toHaveProperty(
-    'violations',
-    [],
-  );
+  expect(await scanAccessibility(page)).toHaveProperty('violations', []);
 
   await tabTo(page, later);
   await page.keyboard.press('Enter');
@@ -1081,8 +1045,5 @@ test('an annotator closes the window in the middle of an answer and opens it aga
     again.getByRole('status').filter({ hasText: 'Recuperamos tu trabajo' }),
   ).toBeVisible();
   await expect(footerOf(again)).toContainText('Falta: Qué hace, Sexo');
-  expect(await new AxeBuilder({ page: again }).withTags(WCAG_TAGS).analyze()).toHaveProperty(
-    'violations',
-    [],
-  );
+  expect(await scanAccessibility(again)).toHaveProperty('violations', []);
 });

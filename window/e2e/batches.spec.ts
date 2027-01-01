@@ -7,10 +7,10 @@
  * empty page to the created batches without a core.
  */
 
-import AxeBuilder from '@axe-core/playwright';
 import { expect, type Locator, type Page } from '@playwright/test';
 
-import { openStory, test, WCAG_TAGS, WIDTHS } from './storybook.ts';
+import { scanAccessibility } from './axe-scan.ts';
+import { openStory, test, WIDTHS } from './storybook.ts';
 
 const STORY = 'screens-batches--';
 
@@ -146,7 +146,7 @@ async function openState(
 }
 
 async function violations(page: Page): Promise<unknown[]> {
-  const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+  const results = await scanAccessibility(page);
   return results.violations;
 }
 

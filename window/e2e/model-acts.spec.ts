@@ -5,10 +5,10 @@
  * D-1119).
  */
 
-import AxeBuilder from '@axe-core/playwright';
 import { expect, type Locator, type Page } from '@playwright/test';
 
-import { openStory, test, WCAG_TAGS, WIDTHS } from './storybook.ts';
+import { scanAccessibility } from './axe-scan.ts';
+import { openStory, test, WIDTHS } from './storybook.ts';
 
 const STORY = 'screens-models-acts--';
 
@@ -64,7 +64,7 @@ for (const [state] of STATES) {
     await page.setViewportSize({ width: 1440, height: 900 });
     await openState(page, origin, storyIds, state);
 
-    const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+    const results = await scanAccessibility(page);
 
     expect(results.violations).toEqual([]);
   });
@@ -79,7 +79,7 @@ for (const state of ['in-use', 'mapping-changed', 'removed'] as const) {
     await page.setViewportSize({ width: 1440, height: 900 });
     await openState(page, origin, storyIds, state, 'oscuro');
 
-    const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+    const results = await scanAccessibility(page);
 
     expect(results.violations).toEqual([]);
   });
@@ -212,6 +212,6 @@ test('a practitioner changes a mapping with the keyboard alone (UC-28 V4)', asyn
   await page.keyboard.press('Enter');
 
   await expect(page.getByText('PACHA guardó el cambio con tu firma y su fecha.')).toBeVisible();
-  const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+  const results = await scanAccessibility(page);
   expect(results.violations).toEqual([]);
 });

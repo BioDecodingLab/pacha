@@ -7,10 +7,10 @@
  * request to the saved calibration without a core.
  */
 
-import AxeBuilder from '@axe-core/playwright';
 import { expect, type Locator, type Page } from '@playwright/test';
 
-import { openStory, test, WCAG_TAGS, WIDTHS } from './storybook.ts';
+import { scanAccessibility } from './axe-scan.ts';
+import { openStory, test, WIDTHS } from './storybook.ts';
 
 const STORY = 'screens-calibration--';
 
@@ -91,7 +91,7 @@ for (const state of Object.keys(STATES) as State[]) {
   test(`the state «${state}» has no WCAG 2.2 AA violation`, async ({ page, origin, storyIds }) => {
     await open(page, origin, storyIds, state, 1440);
 
-    const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+    const results = await scanAccessibility(page);
 
     expect(results.violations).toEqual([]);
   });
@@ -105,7 +105,7 @@ for (const state of ['ready', 'learned', 'report'] as const) {
   }) => {
     await open(page, origin, storyIds, state, 1440, 'oscuro');
 
-    const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+    const results = await scanAccessibility(page);
 
     expect(results.violations).toEqual([]);
   });

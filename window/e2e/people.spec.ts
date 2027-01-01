@@ -4,10 +4,10 @@
  * 1440, 1024 and 640 px wide (UC-36, D-402, D-403, D-1119).
  */
 
-import AxeBuilder from '@axe-core/playwright';
 import { expect, type Locator, type Page } from '@playwright/test';
 
-import { type Mode, MODES, openStory, test, WCAG_TAGS, WIDTHS } from './storybook.ts';
+import { scanAccessibility } from './axe-scan.ts';
+import { type Mode, MODES, openStory, test, WIDTHS } from './storybook.ts';
 
 const STORY = 'screens-people--';
 
@@ -122,7 +122,7 @@ for (const mode of MODES) {
     }) => {
       await open(page, { origin, storyIds }, state, mode);
 
-      const scan = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+      const scan = await scanAccessibility(page);
 
       expect(scan.violations).toEqual([]);
     });

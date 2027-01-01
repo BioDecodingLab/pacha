@@ -9,10 +9,10 @@
  * one the window shows for the invented card of `fixtures.ts`.
  */
 
-import AxeBuilder from '@axe-core/playwright';
 import { expect, type Locator, type Page } from '@playwright/test';
 
-import { MODES, openStory, test, WCAG_TAGS, WIDTHS } from './storybook.ts';
+import { scanAccessibility } from './axe-scan.ts';
+import { MODES, openStory, test, WIDTHS } from './storybook.ts';
 
 const STORY = 'screens-import-a-card--';
 
@@ -147,7 +147,7 @@ for (const { flow, story, heading, presses } of PATHS) {
       await tabTo(page, page.getByRole('button', { name: button, exact: true }));
       await page.keyboard.press('Enter');
       await expect(page.getByRole('heading', { name: reached, exact: true })).toBeVisible();
-      const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+      const results = await scanAccessibility(page);
       expect(results.violations).toEqual([]);
     }
   });
@@ -171,7 +171,7 @@ for (const [story, heading] of STATES) {
       await page.setViewportSize({ width: 1440, height: 900 });
       await openState(page, origin, storyIds, story, heading, mode);
 
-      const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+      const results = await scanAccessibility(page);
 
       expect(results.violations).toEqual([]);
     });
@@ -187,7 +187,7 @@ for (const width of [1024, 640]) {
     await page.setViewportSize({ width, height: 900 });
     await openState(page, origin, storyIds, 'review', 'Lo que PACHA leyó antes de copiar');
 
-    const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+    const results = await scanAccessibility(page);
 
     expect(results.violations).toEqual([]);
     const content = page.locator('.shell__content');
@@ -309,7 +309,7 @@ test('the keyboard alone imports a card that another computer recorded in part',
     page.getByRole('heading', { level: 1, name: 'Tarjeta ST03_R4 importada' }),
   ).toBeFocused();
   await expect(page.getByRole('region', { name: 'Archivos ya registrados' })).toBeVisible();
-  const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+  const results = await scanAccessibility(page);
   expect(results.violations).toEqual([]);
 });
 
@@ -335,7 +335,7 @@ test('the keyboard alone maps a folder to its station and reads the card', async
   await page.keyboard.press('Enter');
 
   await expect(page.getByRole('heading', { level: 1, name: 'Tarjetas y medios' })).toBeFocused();
-  const choiceViolations = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+  const choiceViolations = await scanAccessibility(page);
   expect(choiceViolations.violations).toEqual([]);
   await tabTo(page, page.getByRole('combobox', { name: 'Estación' }));
   await page.keyboard.press('Enter');
@@ -351,7 +351,7 @@ test('the keyboard alone maps a folder to its station and reads the card', async
   await expect(
     page.getByRole('heading', { name: 'Lo que PACHA leyó antes de copiar' }),
   ).toBeVisible();
-  const reviewViolations = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+  const reviewViolations = await scanAccessibility(page);
   expect(reviewViolations.violations).toEqual([]);
 });
 

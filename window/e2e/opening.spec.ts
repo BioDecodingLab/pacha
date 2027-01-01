@@ -5,10 +5,10 @@
  * reviewer approves each baseline against its Figma frame (D-1117).
  */
 
-import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page } from '@playwright/test';
 
-import { MODES, openStory, test, WCAG_TAGS, WIDTHS } from './storybook.ts';
+import { scanAccessibility } from './axe-scan.ts';
+import { MODES, openStory, test, WIDTHS } from './storybook.ts';
 
 const UNLOCKED = 'shell-opening--disk-unlocked';
 const STATES = ['shell-opening--checking', UNLOCKED, 'shell-opening--checks-failed'] as const;
@@ -40,7 +40,7 @@ for (const mode of MODES) {
       await openStory(page, origin, storyIds, id, mode);
       await shown(page, id);
 
-      const { violations } = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+      const { violations } = await scanAccessibility(page);
 
       expect(violations).toEqual([]);
     });

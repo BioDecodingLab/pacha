@@ -10,10 +10,10 @@
  * one does, so each state is the one the window shows for the invented batches of `fixtures.ts`.
  */
 
-import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page } from '@playwright/test';
 
-import { MODES, openStory, test, WCAG_TAGS, WIDTHS } from './storybook.ts';
+import { scanAccessibility } from './axe-scan.ts';
+import { MODES, openStory, test, WIDTHS } from './storybook.ts';
 
 const STORY = 'screens-take-a-batch--';
 
@@ -109,7 +109,7 @@ for (const [story, heading] of STATES) {
       await page.setViewportSize({ width: 1440, height: 900 });
       await openState(page, origin, storyIds, story, heading, mode);
 
-      const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+      const results = await scanAccessibility(page);
 
       expect(results.violations).toEqual([]);
     });
@@ -125,7 +125,7 @@ for (const width of [1024, 640]) {
     await page.setViewportSize({ width, height: 900 });
     await openState(page, origin, storyIds, 'offer', 'Por qué te lo recomendamos');
 
-    const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+    const results = await scanAccessibility(page);
 
     expect(results.violations).toEqual([]);
     const content = page.locator('.shell__content');
@@ -219,7 +219,7 @@ test('the keyboard alone leaves the dialog of missing room for the list and meet
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await openState(page, origin, storyIds, 'no-room', 'No hay espacio para las fotos del lote');
-  const dialogResults = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+  const dialogResults = await scanAccessibility(page);
   await expect(page.getByRole('button', { name: 'Entendido' })).toBeFocused();
 
   await page.keyboard.press('Tab');
@@ -229,7 +229,7 @@ test('the keyboard alone leaves the dialog of missing room for the list and meet
   await expect(page.getByRole('radiogroup', { name: 'Lotes que puedes tomar' })).toBeVisible();
   const takeButton = page.getByRole('button', { name: 'Tomar este lote' });
   await expect(takeButton).toBeFocused();
-  const listResults = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+  const listResults = await scanAccessibility(page);
   await page.keyboard.press('Enter');
   await expect(
     page.getByRole('dialog', { name: 'No hay espacio para las fotos del lote' }),

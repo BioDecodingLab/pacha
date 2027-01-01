@@ -4,10 +4,10 @@
  * alone (D-1106, D-1117). The screenshots wait for a reviewer's comparison with the frames
  * 51:2697, 545:92357 and 737:100828.
  */
-import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page } from '@playwright/test';
 
-import { MODES, openStory, test, WCAG_TAGS, WIDTHS } from './storybook.ts';
+import { scanAccessibility } from './axe-scan.ts';
+import { MODES, openStory, test, WIDTHS } from './storybook.ts';
 
 const STORY = 'screens-hand-back-a-batch--';
 
@@ -59,7 +59,7 @@ for (const [story, text] of STATES) {
       await page.setViewportSize({ width: 1440, height: 900 });
       await openState(page, origin, storyIds, story, text, mode);
 
-      const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+      const results = await scanAccessibility(page);
 
       expect(results.violations).toEqual([]);
     });
@@ -109,6 +109,6 @@ test('the keyboard alone hands the batch back and chooses another', async ({
   await page.keyboard.press('Enter');
 
   await expect(page.getByRole('button', { name: 'Elegir otro lote' })).toBeFocused();
-  const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+  const results = await scanAccessibility(page);
   expect(results.violations).toEqual([]);
 });

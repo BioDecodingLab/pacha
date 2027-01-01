@@ -8,10 +8,10 @@
  * approved it against frame 936:152574 (D-1117).
  */
 
-import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page } from '@playwright/test';
 
-import { openStory, test, WCAG_TAGS, WIDTHS } from './storybook.ts';
+import { scanAccessibility } from './axe-scan.ts';
+import { openStory, test, WIDTHS } from './storybook.ts';
 
 const STORY = 'screens-replaceclient';
 
@@ -55,7 +55,7 @@ for (const card of [...FIGMA_CARDS, ...CASE_CARDS, 'start-dark', 'replaced-dark'
         card.endsWith('-dark') ? 'oscuro' : 'claro',
       );
 
-      const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+      const results = await scanAccessibility(page);
 
       expect(results.violations).toEqual([]);
     });
@@ -86,7 +86,7 @@ async function tabTo(page: Page, name: string): Promise<void> {
 }
 
 async function expectNoViolation(page: Page): Promise<void> {
-  const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+  const results = await scanAccessibility(page);
   expect(results.violations).toEqual([]);
 }
 

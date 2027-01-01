@@ -4,10 +4,10 @@
  * through the sequences with the keyboard alone (D-1106).
  */
 
-import AxeBuilder from '@axe-core/playwright';
 import { expect, type Locator, type Page } from '@playwright/test';
 
-import { openStory, test, WCAG_TAGS, WIDTHS } from './storybook.ts';
+import { scanAccessibility } from './axe-scan.ts';
+import { openStory, test, WIDTHS } from './storybook.ts';
 
 const STORY = 'screens-consult-sequences--';
 
@@ -103,7 +103,7 @@ for (const state of STATES.keys()) {
       await openStory(page, origin, storyIds, `${STORY}${state}`, mode);
       await settled(page, state);
 
-      const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+      const results = await scanAccessibility(page);
 
       expect(results.violations).toEqual([]);
     });
@@ -168,6 +168,6 @@ test('a coordinator reads one sequence after another with the keyboard alone (UC
   await page.keyboard.press('Enter');
 
   await expect(page.getByRole('heading', { name: 'EST03_R1-0420' })).toBeVisible();
-  const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+  const results = await scanAccessibility(page);
   expect(results.violations).toEqual([]);
 });

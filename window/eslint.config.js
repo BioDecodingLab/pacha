@@ -110,4 +110,20 @@ export default defineConfig(
       'no-empty-pattern': 'off',
     },
   },
+  {
+    // axe's builder opens a second page for its last step unless a journey asks it not to, and a
+    // journey runs out of its 30 s when that page stops answering (D-1119). axe-scan.ts asks for
+    // the scan inside the page, so every journey scans through it.
+    files: ['e2e/**/*.ts'],
+    ignores: ['e2e/axe-scan.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          name: '@axe-core/playwright',
+          message: 'Scan the page with scanAccessibility of e2e/axe-scan.ts.',
+        },
+      ],
+    },
+  },
 );

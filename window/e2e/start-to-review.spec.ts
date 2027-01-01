@@ -7,10 +7,10 @@
  * journey runs without a core.
  */
 
-import AxeBuilder from '@axe-core/playwright';
 import { expect, type Locator, type Page } from '@playwright/test';
 
-import { openStory, test, WCAG_TAGS } from './storybook.ts';
+import { scanAccessibility } from './axe-scan.ts';
+import { openStory, test } from './storybook.ts';
 
 const STORY = 'screens-review-row--';
 
@@ -44,7 +44,7 @@ async function tabTo(page: Page, control: Locator): Promise<void> {
 }
 
 async function hasNoViolation(page: Page): Promise<void> {
-  const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+  const results = await scanAccessibility(page);
   expect(results.violations).toEqual([]);
 }
 
