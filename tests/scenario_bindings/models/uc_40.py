@@ -17,7 +17,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Final
 
-from pacha.models.ports import ShellRun
+from pacha.models.run_ports import ShellRun
 from pacha.models.worker_messages import Detected
 from pacha.shared_kernel.dtos import CategoryMapping, InferenceRunRow, Period, RunCoverage
 from pacha.shared_kernel.enumerations import (

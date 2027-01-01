@@ -12,7 +12,7 @@ from pacha.annotation.answer_records import ANSWER_RECORD_TYPES
 from pacha.field_register.records import at_protected_position
 from pacha.local_api.composed_module import ComposedModule
 from pacha.local_api.exchange_announcements import AnnouncedExchange, exchange_announcer
-from pacha.local_api.media_parts import media_view
+from pacha.local_api.media_views import media_view
 from pacha.local_api.person_assignments import PersonAssignments
 from pacha.media.shared_copies import shared_copy_of
 from pacha.shared_kernel.files import Module

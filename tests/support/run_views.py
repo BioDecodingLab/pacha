@@ -12,8 +12,8 @@ import uuid
 from collections.abc import Collection, Sequence
 from typing import TYPE_CHECKING
 
-from pacha.models.ports import HeavyRun, PlanSettings, ScopeMedium, ShellRun
 from pacha.models.run_bodies import InferenceRunBody, ModelUseBody
+from pacha.models.run_ports import HeavyRun, PlanSettings, ScopeMedium, ShellRun
 from pacha.shared_kernel.dtos import JobKit, TrackProposalView
 from pacha.shared_kernel.enumerations import Hardware, InferenceRunState, ModelUseRole
 from pacha.shared_kernel.identifiers import (
@@ -98,9 +98,9 @@ class FakeRunViews:
         """Name the person."""
         return self.people[person]
 
-    def proposed_sequences(self, run: InferenceRunId) -> frozenset[SequenceId]:
-        """List the sequences that hold a proposal of the run."""
-        return frozenset(self.proposals.get(run, {}))
+    def proposed_sequence_count(self, run: InferenceRunId) -> int:
+        """Count the sequences that hold a proposal of the run."""
+        return len(self.proposals.get(run, {}))
 
     def track_proposals(self, run: InferenceRunId, sequence: SequenceId) -> list[TrackProposalView]:
         """List what the run proposed on the sequence."""
@@ -118,9 +118,9 @@ class FakeRunViews:
             for medium in self.media.get(sequence, [one_medium(sequence)])
         ]
 
-    def estimated_time(self, detector: ModelId, media: int) -> dt.timedelta:
+    def estimated_time(self, person: PersonId, detector: ModelId, media: int) -> dt.timedelta:
         """Estimate the time at the rate of the test."""
-        del detector  # Every detector of a test runs at one rate.
+        del person, detector  # Every detector of a test runs at one rate.
         return dt.timedelta(seconds=self.seconds_per_medium * media)
 
     def queue_tail(self) -> HeavyRun | None:

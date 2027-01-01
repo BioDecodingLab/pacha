@@ -43,7 +43,7 @@ from pacha.shared_kernel.enumerations import (
     StopReason,
     TaskState,
 )
-from pacha.shared_kernel.errors import UnknownIdentifierError
+from pacha.shared_kernel.errors import InvalidInputError, UnknownIdentifierError
 from pacha.shared_kernel.identifiers import (
     BatchId,
     DeploymentId,
@@ -245,7 +245,7 @@ def test_a_scope_whose_sequences_all_hold_the_usual_result_is_refused(tmp_path: 
         _end(world, sheet)
         before = world.snapshot()
 
-        with pytest.raises(ValueError, match="no sequence to classify"):
+        with pytest.raises(InvalidInputError, match="no sequence to classify"):
             world.service.start_inference_run(PRACTITIONER, request_over(imported))
 
         assert world.snapshot() == before
@@ -388,7 +388,7 @@ def test_a_scope_with_no_copy_in_the_store_makes_no_run(tmp_path: Path) -> None:
             copy.unlink()
         before = world.snapshot()
 
-        with pytest.raises(ValueError, match="no sequence to classify"):
+        with pytest.raises(InvalidInputError, match="no sequence to classify"):
             world.service.start_inference_run(PRACTITIONER, request_over(imported))
 
         assert world.snapshot() == before
@@ -594,18 +594,22 @@ def test_a_retry_without_a_journal_starts_at_the_first_medium(tmp_path: Path) ->
     [b'{"message": "detected", "subj', '{"message": "detected", "medium": "/José'.encode()[:-1]],
     ids=["between characters", "inside a character"],
 )
-def test_a_retry_stops_at_a_half_written_line_of_the_journal(
+def test_a_run_that_is_cut_twice_scores_no_finished_medium_again(
     tmp_path: Path, half_line: bytes
 ) -> None:
     with ModelsWorld.open(tmp_path) as world:
-        run = _interrupted_after(world, [1, 1, 1], finished=2)
+        run = _interrupted_after(world, [1, 1, 1, 1, 1], finished=2)
         with _journal(world, run).open("ab") as journal:
             journal.write(half_line)
+        world.service.retry_inference_run(PRACTITIONER, run)
+        first, resumed = world.worker.submitted
+        _detect(world, resumed, 0)
+        interrupt(world, run)
+        world.restart()
 
         world.service.retry_inference_run(PRACTITIONER, run)
 
-        first, resumed = world.worker.submitted
-        assert resumed.media_paths == first.media_paths[2:]
+        assert world.worker.submitted[-1].media_paths == first.media_paths[3:]
 
 
 def _join_medium(world: ModelsWorld, imported: ImportedCard, sequence: SequenceId) -> MediaId:

@@ -462,6 +462,25 @@ class AnnotationBatchReading(FrozenModel):
     sequences: frozenset[SequenceId]
 
 
+class SequenceMediumReading(FrozenModel):
+    """A medium of a sequence as a plan of inference runs reads it (UC-33 main.2).
+
+    The class diagrams name no type for these facts, so the task that plans the runs added it
+    (D-1114).
+
+    Attributes:
+        medium: The medium.
+        sequence: The sequence that holds it.
+        size_bytes: The size of its file.
+        state: Whether its file is whole, erased or in «Papelera» (D-956).
+    """
+
+    medium: MediaId
+    sequence: SequenceId
+    size_bytes: int
+    state: FileState
+
+
 class FieldNameReading(FrozenModel):
     """The name of an observation field and who may read it, for the jobs that models serve.
 

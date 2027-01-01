@@ -16,7 +16,7 @@ import pytest
 
 from pacha.models import records
 from pacha.models.errors import NothingLeftToClassify
-from pacha.models.ports import ScopeMedium, ShellRun
+from pacha.models.run_ports import ScopeMedium, ShellRun
 from pacha.shared_kernel.dtos import (
     InferenceRequest,
     InferenceRunRow,

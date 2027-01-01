@@ -49,6 +49,7 @@ def test_an_imported_cards_sequences_get_the_detectors_proposals(tmp_path: Path)
             worker=worker,
             model_files=files,
             media_store=store,
+            left_out=lambda _sequences: frozenset(),
             journals=tmp_path / "journals",
             fields=FakeRunFields(),
         )

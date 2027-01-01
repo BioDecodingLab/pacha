@@ -5,6 +5,11 @@ asks for the models that have no timing yet (UC-26 E4). The models worker runs e
 fixed sample of this computer's photos, and this module writes one ModelTiming record for each,
 which the Desktop shell keeps in its measurement log (IFR-10, D-1059).
 
+The plan of an inference run needs the speed of a detector (UC-33 main.2). A plan that finds none
+starts one timing of it, which writes no record, since only an expert's act may write one. Every
+timing keeps the speed in Models' own file, and a retry in the list of background work starts it
+again (UC-50 V2, D-1114).
+
 A detector takes minutes over the sample, so the call starts a background task and returns. A
 thread of its own searches this computer's files for the sample and waits for the worker. It hands
 each record back to the core's thread, which alone may write (D-1058, D-1059). A timing is a quick
@@ -22,11 +27,12 @@ from typing import Final
 from pacha.models.ports import ModelFilesPort, Outbox, WorkerJobError, WorkerPort
 from pacha.models.records import RECORD_VERSION, RecordType
 from pacha.models.store import ModelStore
+from pacha.models.timing_store import ListedTiming, TimingStore
 from pacha.models.worker_messages import JobKind, JobSheet, is_clip
 from pacha.shared_kernel.enumerations import TaskKind
 from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.frozen import FrozenModel
-from pacha.shared_kernel.identifiers import ComputerKeyId, ModelId, PersonId
+from pacha.shared_kernel.identifiers import ComputerKeyId, ModelId, PersonId, TaskId
 from pacha.shared_kernel.paths import joined
 from pacha.shared_kernel.records import make_record
 from pacha.shared_kernel.services import TrustedClock
@@ -75,6 +81,7 @@ class TimingPorts:
 
     Attributes:
         work: The list of background work.
+        is_going: Tells whether a task of that list waits or runs.
         apart: The thread of its own that waits for the worker.
         worker: The models worker, which runs the model over the sample (D-1058).
         model_files: The weights and settings of each model on this computer.
@@ -85,6 +92,7 @@ class TimingPorts:
     """
 
     work: BackgroundWork
+    is_going: Callable[[TaskId], bool]
     apart: WorkApart
     worker: WorkerPort
     model_files: ModelFilesPort
@@ -94,34 +102,44 @@ class TimingPorts:
     key: ComputerKeyId
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
+# pylint: disable-next=too-many-instance-attributes  # What a timing keeps between two threads.
 class _Timing:
-    """One call of time_models: who asked, its task, what it times and how far it got.
+    """One run of a timing: who asked, its task, what it times and how far it got.
 
-    ``stored_paths`` holds the path of every imported medium in the local store, earliest first.
-    Only the core's thread changes the last two fields. ``timed`` gains each model whose record was
-    saved, and ``cancelled`` is set once the list of background work answers that she cancelled.
+    ``models`` holds the models that this run measures, out of ``total``; a retry leaves out the
+    ``done_before`` ones that the task timed already. ``stored_paths`` holds the path of every
+    imported medium in the local store, earliest first. Only the core's thread changes the last two
+    fields. ``timed`` gains each model whose speed was kept, and ``cancelled`` is set once the list
+    of background work answers that the person cancelled.
     """
 
-    expert: PersonId
+    person: PersonId
     progress: TaskProgress
     models: tuple[ModelId, ...]
+    total: int
+    writes_record: bool
     stored_paths: tuple[str, ...]
+    done_before: int
     timed: set[ModelId] = field(default_factory=set)
     cancelled: threading.Event = field(default_factory=threading.Event)
 
 
 class ModelTimings:
-    """Serves TimingLine with the models worker, as background work (UC-26 E4.2)."""
+    """Serves TimingLine with the models worker, as background work (UC-26 E4.2).
+
+    The plan of an inference run and the retry of a timing reach it too (UC-33 main.2, UC-50 V2).
+    """
 
     def __init__(self, own: OwnFile, ports: TimingPorts) -> None:
         """Keep the module's file and the ports of a timing.
 
         Args:
-            own: The module's own file, which a timing only reads.
+            own: The module's own file, open for writing.
             ports: What a timing needs from outside the file.
         """
         self._own = own
+        self._store = TimingStore(own)
         self._ports = ports
 
     def time(self, expert: PersonId, models: Sequence[ModelId]) -> None:
@@ -139,14 +157,54 @@ class ModelTimings:
             store.facts(model)
         if not models:
             return
+        self._begin(expert, tuple(models), writes_record=True)
+
+    def time_for_plan(self, member: PersonId, detector: ModelId) -> None:
+        """Start the timing that a plan of inference runs needs, unless one waits or runs.
+
+        The timing writes no record, since only an expert's ``time_models`` may write one.
+
+        Args:
+            member: The person who asked for the plan, whose list of background work shows it.
+            detector: The detector that has no speed on this computer.
+        """
+        if any(self._ports.is_going(task) for task in self._store.tasks_that_lack(detector)):
+            return
+        self._begin(member, (detector,), writes_record=False)
+
+    def start_retried(self) -> None:
+        """Start again each timing that a person retried in the list of background work.
+
+        The task keeps the models that it timed before it failed or was cut, so only the others
+        are measured (UC-50 V2).
+        """
+        for task in self._ports.work.retried(TaskKind.INFERENCE):
+            listed = self._store.timing_of(task)
+            if listed is not None:
+                self._run(self._ports.work.resume(task), listed)
+
+    def _begin(self, person: PersonId, models: tuple[ModelId, ...], *, writes_record: bool) -> None:
+        """List a new timing, keep what it times and measure it on a thread of its own."""
         progress = self._ports.work.start(
-            TaskKind.INFERENCE, expert, len(models), HardwareUse.QUICK_REQUEST
+            TaskKind.INFERENCE, person, len(models), HardwareUse.QUICK_REQUEST
         )
+        self._store.begin(progress.task, person, models, writes_record=writes_record)
+        self._run(progress, ListedTiming(person, models, frozenset(), writes_record))
+
+    def _run(self, progress: TaskProgress, listed: ListedTiming) -> None:
         # Only this thread may read the module's file, so it reads the paths here. The thread apart
         # looks for the files, since a season's worth of them would hold the core too long (QA-9).
         rows = self._own.connection.execute(_EARLIEST_PATHS)
-        stored_paths = tuple(str(store_path) for (store_path,) in rows)
-        timing = _Timing(expert, progress, tuple(models), stored_paths)
+        timing = _Timing(
+            person=listed.person,
+            progress=progress,
+            models=tuple(model for model in listed.models if model not in listed.timed),
+            total=len(listed.models),
+            writes_record=listed.writes_record,
+            stored_paths=tuple(str(store_path) for (store_path,) in rows),
+            done_before=len(listed.timed),
+            timed=set(listed.timed),
+        )
         # The name holds the task, so each call's work runs beside the others of this computer.
         self._ports.apart.run_apart(f"model timing {progress.task}", partial(self._measure, timing))
 
@@ -193,7 +251,7 @@ class ModelTimings:
         sheets = self._sheets(timing.models, sample)
         # A cancel may have come while this thread searched, so it asks before the first model.
         _report(apart, partial(self._advance, timing, 0))
-        for done, (model, sheet) in enumerate(sheets, start=1):
+        for done, (model, sheet) in enumerate(sheets, start=timing.done_before + 1):
             # The timing stops between two models, since the worker's run in hand cannot be cut.
             if timing.cancelled.is_set() or apart.stopping:
                 apart.hand_back(timing.progress.stopped)
@@ -209,27 +267,35 @@ class ModelTimings:
         apart.hand_back(partial(self._end, timing, has_sample=True))
 
     def _keep(self, timing: _Timing, model: ModelId, minutes: float, done: int) -> None:
-        """Run on the core's thread: record one timing and report its model as finished."""
-        body = TimingBody(model=model, minutes_per_1000_media=minutes)
-        record = make_record(
-            self._ports.clock,
-            record_type=RecordType.MODEL_TIMING,
-            version=RECORD_VERSION,
-            author=timing.expert,
-            key=self._ports.key,
-            body=body.model_dump(mode="json"),
-        )
+        """Run on the core's thread: keep one speed and report its model as finished."""
         try:
-            self._ports.outbox.append(record)
+            if timing.writes_record:
+                self._record(timing, model, minutes)
+            self._store.keep(timing.progress.task, model, minutes)
             timing.timed.add(model)
         finally:
             # A record that cannot be saved leaves its model untimed. The unit is reported all the
             # same, so a cancel made during this model stops the next one (UC-50 V1).
             self._advance(timing, done)
 
+    def _record(self, timing: _Timing, model: ModelId, minutes: float) -> None:
+        body = TimingBody(model=model, minutes_per_1000_media=minutes)
+        record = make_record(
+            self._ports.clock,
+            record_type=RecordType.MODEL_TIMING,
+            version=RECORD_VERSION,
+            author=timing.person,
+            key=self._ports.key,
+            body=body.model_dump(mode="json"),
+        )
+        self._ports.outbox.append(record)
+
     def _advance(self, timing: _Timing, done: int) -> None:
-        """Run on the core's thread: report the finished models and keep the answer."""
-        if not timing.progress.advance(done):
+        """Run on the core's thread: report the finished models and keep the answer.
+
+        A retried task already counts the models that it finished, and a count never falls.
+        """
+        if not timing.progress.advance(max(done, timing.progress.progress.units_done)):
             timing.cancelled.set()
 
     def _end(self, timing: _Timing, *, has_sample: bool) -> None:
@@ -237,7 +303,7 @@ class ModelTimings:
         # A cancel may have come since the last report, and a failed or finished end would lose
         # it, so the same count is reported once more (UC-50 V1.2).
         self._advance(timing, timing.progress.progress.units_done)
-        total = len(timing.models)
+        total = timing.total
         untimed = total - len(timing.timed)
         if timing.cancelled.is_set():
             timing.progress.stopped()

@@ -447,6 +447,26 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "model_speed" (\n'
+            '  "model" TEXT NOT NULL PRIMARY KEY, -- ModelId\n'
+            '  "minutes_per_1000_media" REAL NOT NULL -- float: minutes on this computer\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "model_timing" (\n'
+            '  "task" TEXT NOT NULL, -- TaskId of the list of background work\n'
+            '  "model" TEXT NOT NULL, -- ModelId\n'
+            '  "person" TEXT NOT NULL, -- PersonId: who asked\n'
+            "  -- bool: an expert asked, so the timing writes a record\n"
+            '  "writes_record" INTEGER NOT NULL\n'
+            '    CHECK ("writes_record" IN (0, 1)),\n'
+            "  -- bool: the worker measured the model in this task\n"
+            '  "timed" INTEGER NOT NULL\n'
+            '    CHECK ("timed" IN (0, 1)),\n'
+            '  PRIMARY KEY ("task", "model")\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "model_use" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the ModelUse\n'
             '  "role" TEXT NOT NULL, -- ModelUseRole\n'
@@ -743,6 +763,10 @@ TABLES: Final = Tables(
         ),
         ('CREATE INDEX "fill_owed_by_taken"\n  ON "fill_owed" ("taken")'),
         ('CREATE INDEX "held_medium_by_dataset_version"\n  ON "held_medium" ("dataset_version")'),
+        (
+            'CREATE INDEX "imported_medium_by_recorded_at_record_store_path"\n'
+            '  ON "imported_medium" ("recorded_at", "record", "store_path")'
+        ),
         ('CREATE INDEX "imported_medium_by_sequence"\n  ON "imported_medium" ("sequence")'),
         (
             'CREATE INDEX "judged_target_by_acceptance_target"\n'
@@ -755,6 +779,7 @@ TABLES: Final = Tables(
         ('CREATE INDEX "model_decision_by_model"\n  ON "model_decision" ("model")'),
         ('CREATE INDEX "model_record_by_model"\n  ON "model_record" ("model")'),
         ('CREATE INDEX "model_removal_by_model"\n  ON "model_removal" ("model")'),
+        ('CREATE INDEX "model_timing_by_model"\n  ON "model_timing" ("model")'),
         ('CREATE INDEX "model_use_by_inference_run"\n  ON "model_use" ("inference_run")'),
         ('CREATE INDEX "model_use_by_model"\n  ON "model_use" ("model")'),
         ('CREATE INDEX "moved_medium_by_medium"\n  ON "moved_medium" ("medium")'),

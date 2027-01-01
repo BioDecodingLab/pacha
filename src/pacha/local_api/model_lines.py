@@ -14,19 +14,23 @@ the work that they owe. ``model_lines`` makes them over the core's files.
 import datetime as dt
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Final, Protocol
 
 from pacha.local_api.core_thread import ThreadsApart, log_failure
 from pacha.local_api.key_in_force import NO_COMPUTER_KEY, KeyRead, clock_of_others
+from pacha.local_api.media_views import media_view
+from pacha.local_api.run_plan_views import media_that_no_run_reads
 from pacha.media.adapters import MEDIA_STORE_FOLDER
 from pacha.models.adapters import Receiver, WorkerProcess
 from pacha.models.classification import CardClassifications, ClassificationPorts
 from pacha.models.following import FollowingPorts, TrackFilling
 from pacha.models.local_models import MODELS_FOLDER, LocalFillingModel, LocalModelFiles
-from pacha.models.ports import InferenceLine, Outbox, WorkerPort
+from pacha.models.ports import Outbox, WorkerPort
 from pacha.models.reference_photos import PhotoPorts, ReferencePhotoChecks
 from pacha.models.run_fields import AnnotationRunFields
+from pacha.models.run_ports import InferenceLine, LineProgress
 from pacha.models.worker_messages import FromWorker
 from pacha.shared_kernel.files import Module, OwnFile
 from pacha.shared_kernel.identifiers import ComputerKeyId
@@ -52,8 +56,8 @@ class WorkerLine(Protocol):
         """Turn the queued results of the line's own jobs into records, on the core's thread."""
 
 
-class RunLine(WorkerLine, InferenceLine, Protocol):
-    """The line of the inference runs, which the operations of UC-33 reach too."""
+class RunLine(WorkerLine, InferenceLine, LineProgress, Protocol):
+    """The line of the inference runs, which the operations of UC-33 and the reports reach too."""
 
 
 class LastingWorker(WorkerPort, Protocol):
@@ -275,6 +279,7 @@ def model_lines(parts: LineParts) -> ModelLines:
             worker=worker,
             model_files=files,
             media_store=media,
+            left_out=partial(media_that_no_run_reads, media_view(parts.folder)),
             journals=parts.folder / RUN_JOURNALS_FOLDER,
             fields=AnnotationRunFields.in_folder(parts.folder),
         )
