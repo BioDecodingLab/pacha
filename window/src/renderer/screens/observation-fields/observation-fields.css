@@ -1,0 +1,393 @@
+/* The two pages of UC-43 (frames 53:3441 and 70:6159): a column of cards beside the detail,
+   which stack on a narrow window (D-402, D-403). */
+
+.fields-page {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 32px 32px 48px;
+}
+
+@media (max-width: 1023px) {
+  .fields-page {
+    padding: 16px 16px 32px;
+  }
+}
+
+/* The tabs keep their own width, as the frame draws them, and the search keeps its height. */
+.fields-page > .segmented {
+  align-self: flex-start;
+  max-width: 100%;
+}
+
+.fields-search {
+  display: block;
+}
+
+.fields-star svg,
+.fields-edit svg {
+  width: 16px;
+  height: 16px;
+}
+
+.fields-number {
+  min-width: 20px;
+  text-align: center;
+  font-weight: 700;
+  font-size: 12px;
+}
+
+.fields-columns {
+  display: grid;
+  grid-template-columns: minmax(260px, 2fr) minmax(0, 3.8fr);
+  gap: 25px;
+  align-items: start;
+}
+
+.fields-columns--species {
+  grid-template-columns: minmax(0, 7fr) minmax(280px, 5fr);
+}
+
+@media (max-width: 1023px) {
+  .fields-columns,
+  .fields-columns--species {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* The preview and the bar of unsaved changes run under both columns (frame 53:3441). */
+.fields-wide {
+  grid-column: 1 / -1;
+}
+
+.fields-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.fields-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px;
+  background: var(--color-neutros-superficie);
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: 16px;
+  min-width: 0;
+}
+
+.fields-list,
+.fields-values,
+.fields-tree,
+.fields-tree ul,
+.fields-first {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.fields-list button,
+.fields-entry {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* The padlock of a restricted field stands at the end of its row (frame 925:134452). */
+.fields-list button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.fields-list button > span {
+  grid-column: 1;
+}
+
+.fields-list button > svg {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+  width: 16px;
+  height: 16px;
+}
+
+.fields-list button[aria-current='true'] {
+  background: var(--color-estados-aviso-2);
+  box-shadow: inset 3px 0 var(--color-marca-ambar);
+}
+
+.fields-values li,
+.fields-first li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+  padding: 4px 10px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: 8px;
+  margin-bottom: 6px;
+}
+
+.fields-tree ul {
+  padding-left: 16px;
+}
+
+/* A line of the tree has no border, and its note follows the name (frame 70:6159). */
+.fields-tree ul li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-radius: 8px;
+  padding: 0 10px;
+}
+
+.fields-tree .fields-entry {
+  flex: 1;
+  flex-flow: row wrap;
+  align-items: baseline;
+  column-gap: 8px;
+}
+
+.fields-genus {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-weight: 700;
+  padding: 6px 10px 6px 0;
+}
+
+.fields-value-name {
+  font-weight: 600;
+}
+
+.fields-value-note,
+.fields-note {
+  margin: 0;
+  color: var(--color-neutros-tinta-2);
+  font-size: 12px;
+}
+
+.fields-values .fields-value-note {
+  margin-left: auto;
+}
+
+.fields-values .fields-value-note--retiring {
+  color: var(--color-estados-error-tinta);
+}
+
+/* The entries shown first stand out in the tree, and their filled star says it without colour. */
+.fields-tree li[data-first='true'] {
+  background: var(--color-estados-aviso-2);
+}
+
+.fields-names {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+
+.fields-star,
+.fields-edit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-neutros-tinta-2);
+  cursor: pointer;
+}
+
+/* The row of a value that the draft adds has the dash of the frame, which nothing presses. */
+.fields-star--none {
+  cursor: default;
+}
+
+.fields-star[aria-pressed='true'] {
+  color: var(--color-marca-ambar-texto);
+}
+
+.fields-star[aria-pressed='true'] svg {
+  fill: currentcolor;
+}
+
+.fields-star:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.fields-label {
+  font-size: 13px;
+  font-weight: 700;
+  margin: 0;
+}
+
+.fields-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fields-group > .button {
+  align-self: flex-start;
+}
+
+/* The number of agreeing answers takes a short box (frame 237:74670). */
+.fields-short .field__box {
+  max-width: 9rem;
+}
+
+.fields-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  align-items: end;
+  gap: 12px;
+}
+
+.fields-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: center;
+}
+
+.fields-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.fields-chips li {
+  padding: 4px 12px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: 999px;
+}
+
+/* One row: the warning, the text and the two buttons (frame 53:3441). */
+.fields-unsaved {
+  position: sticky;
+  bottom: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-self: center;
+  gap: 12px;
+  max-width: 100%;
+  padding: 10px 16px;
+  background: var(--color-neutros-tinta);
+  color: var(--color-neutros-superficie);
+  border-radius: 16px;
+}
+
+.fields-unsaved > svg {
+  width: 18px;
+  height: 18px;
+  color: var(--color-marca-ambar);
+}
+
+.fields-unsaved p {
+  margin: 0;
+  font-weight: 600;
+}
+
+/* «Descartar» is dark on the dark bar, and light on it in the dark mode. */
+.fields-unsaved .button--soft {
+  color: inherit;
+  background: color-mix(in srgb, currentcolor 16%, transparent);
+  box-shadow: none;
+}
+
+.fields-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* The form's gap alone spaces the paragraphs and lists of a table's result. */
+.fields-form > p,
+.fields-form > ul {
+  margin: 0;
+}
+
+.fields-area {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.fields-area textarea {
+  font: inherit;
+  font-weight: 400;
+  padding: 10px 12px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: 10px;
+  background: var(--color-neutros-superficie);
+  color: inherit;
+  resize: vertical;
+}
+.fields-search input {
+  width: 100%;
+}
+
+.fields-search > * {
+  width: 100%;
+}
+
+.fields-card > .button {
+  align-self: flex-start;
+}
+
+.fields-radios {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+/* A fieldset's gap does not reach its legend, which would touch the first choice. */
+.fields-radios legend {
+  margin-bottom: 8px;
+  padding: 0;
+}
+
+.fields-radios label {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  min-height: 24px;
+}
+
+/* A choice that cannot be taken reads greyer (frame 925:144851). */
+.fields-radios label:has(input:disabled) {
+  opacity: 0.55;
+}
+
+.fields-radios input {
+  width: 18px;
+  height: 18px;
+  margin: 1px 0 0;
+  accent-color: var(--color-marca-hoja);
+}

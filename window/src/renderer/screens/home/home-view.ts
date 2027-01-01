@@ -8,6 +8,7 @@ import { type ScreenId, screenId } from '../../shell/navigation.ts';
 import { secondsOf } from '../background-work/task-view.ts';
 import { CONVERSATIONS_SCREEN } from '../conversation/address.ts';
 import { localDayOf, utcDayOf } from '../founding/replace-client.ts';
+import { SPECIES_SCREEN } from '../observation-fields/address.ts';
 import { CHECKLIST_STEPS } from '../founding/texts.ts';
 import { RESUME_SCREEN } from '../start-to-annotate/address.ts';
 import {
@@ -279,6 +280,21 @@ function lateGroupOf(subject: string): string {
   const reason = parts.pop() ?? '';
   const words = LATE_REASON[reason] ?? reason;
   return parts.length === 0 ? capitalised(words) : [...parts, words].join(', ');
+}
+
+// The founding steps that a screen of their own does; a step without one stays plain text.
+const STEP_SCREENS: Readonly<Partial<Record<string, ScreenId>>> = {
+  GiveSpeciesTable: SPECIES_SCREEN,
+};
+
+/**
+ * Names the screen that does a founding step.
+ *
+ * @param subject - The step's key, as the core sends it.
+ * @returns The screen, or undefined while the step opens none.
+ */
+export function screenOfStep(subject: string | null): ScreenId | undefined {
+  return STEP_SCREENS[subject ?? ''];
 }
 
 /**

@@ -46,6 +46,7 @@ import {
   limitText,
   listedItems,
   namedOf,
+  screenOfStep,
   type NextCard,
   nextCards,
   nothingAwaits,
@@ -81,6 +82,31 @@ const MODELS = screenId('modelos');
 export interface HomeScreenProps {
   /** The present moment, which a test or a story fixes; the computer's clock by default. */
   readonly now?: Date | undefined;
+}
+
+// A step that a screen does opens it; any other step stays text.
+function StepName({
+  subject,
+  text,
+}: {
+  readonly subject: string | null;
+  readonly text: string;
+}): ReactNode {
+  const target = screenOfStep(subject);
+  if (target === undefined) {
+    return text;
+  }
+  return (
+    <button
+      type="button"
+      className="home-step-open"
+      onClick={() => {
+        open(target);
+      }}
+    >
+      {text}
+    </button>
+  );
 }
 
 /**
@@ -327,7 +353,7 @@ function CoordinatorFrame({ person, now, reads, work }: FrameProps): ReactNode {
             {steps.map((step, index) => (
               <li key={step.subject ?? index}>
                 <Glyph name="circle-dashed" />
-                {namedOf(step.kind, step.subject ?? '')}
+                <StepName subject={step.subject} text={namedOf(step.kind, step.subject ?? '')} />
               </li>
             ))}
           </ul>
