@@ -86,22 +86,26 @@ def test_an_erased_file_shows_nothing_even_to_a_coordinator(world: MediaWorld) -
     assert shown == _hidden(medium)
 
 
-def test_a_file_in_the_recycle_bin_shows_nothing_to_an_annotator(world: MediaWorld) -> None:
+@pytest.mark.parametrize("state", [FileState.IN_THE_RECYCLE_BIN, FileState.RETAINED])
+def test_a_file_that_only_coordinators_open_shows_nothing_to_an_annotator(
+    world: MediaWorld, state: FileState
+) -> None:
     annotator = _people(world).give(PersonId(uuid.uuid4()), Role.ANNOTATOR)
     medium = _first_photo(world)
-    _put_in_state(world, medium, FileState.IN_THE_RECYCLE_BIN)
+    _put_in_state(world, medium, state)
 
     shown = world.service.get_medium(annotator, medium)
 
     assert shown == _hidden(medium)
 
 
-def test_a_file_in_the_recycle_bin_shows_to_a_coordinator_who_may_restore_it(
-    world: MediaWorld,
+@pytest.mark.parametrize("state", [FileState.IN_THE_RECYCLE_BIN, FileState.RETAINED])
+def test_a_file_that_only_coordinators_open_shows_to_a_coordinator(
+    world: MediaWorld, state: FileState
 ) -> None:
     _people(world).give(world.coordinator, Role.COORDINATOR)
     medium = _first_photo(world)
-    _put_in_state(world, medium, FileState.IN_THE_RECYCLE_BIN)
+    _put_in_state(world, medium, state)
 
     shown = world.service.get_medium(world.coordinator, medium)
 

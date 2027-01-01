@@ -218,6 +218,27 @@ def erased_media() -> frozenset[MediaId]:
     return frozenset(MediaId(uuid.UUID(row.media)) for row in _erasures())
 
 
+def retained_media(key: ComputerKeyId | None = None) -> frozenset[MediaId]:
+    """Name the media that a coordinator marked «retener», once the mark passed the arrival check.
+
+    A mark that still waits for its check moves nothing, since the check may refuse it (D-190).
+
+    Args:
+        key: The key of the computer that signed the mark, or None for every computer's.
+
+    Returns:
+        The retained media. No act undoes the mark, so none ever leaves (GF2 in
+        docs/design/media.md).
+    """
+    retained = FileStateChangeRow.file_state == FileState.RETAINED.value
+    retained &= FileStateChangeRow.counts & FileStateChangeRow.act.is_null()
+    if key is not None:
+        retained &= FileStateChangeRow.computer == str(key)
+    query = FileStateChangeRow.select(FileStateChangeRow.media).where(retained)
+    # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+    return frozenset(MediaId(uuid.UUID(row.media)) for row in query)
+
+
 def owed_removals(key: ComputerKeyId) -> dict[MediaId, str | None]:
     """Give the media whose files this computer still has to delete from the cloud store.
 

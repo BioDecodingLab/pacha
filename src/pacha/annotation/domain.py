@@ -1028,9 +1028,10 @@ def confidence_band(confidence: float | None) -> ConfidenceBand:
 def night_class(marks: Iterable[bool | None]) -> DayOrNight | None:
     """Tell whether media taken at these marks make a day sequence or a night sequence.
 
-    A sequence is a night sequence when at least half of its timed media are night media. A medium
-    with an unrecoverable time counts as neither, so a sequence of such media is neither (D-981).
-    The partition and the listing of Consult sequences both read it, so the two give one class.
+    A sequence is a night sequence when more than half of its timed media are night media, so
+    one night photo and one day photo make a day sequence. A medium with an unrecoverable time
+    counts as neither, so a sequence of such media is neither (D-981). The partition and the
+    listing of Consult sequences both read this rule, so the two give one class.
 
     Args:
         marks: The night mark of each medium: True at night, False by day, None when its time is
@@ -1042,7 +1043,7 @@ def night_class(marks: Iterable[bool | None]) -> DayOrNight | None:
     timed = [mark for mark in marks if mark is not None]
     if not timed:
         return None
-    return DayOrNight.NIGHT if 2 * sum(timed) >= len(timed) else DayOrNight.DAY
+    return DayOrNight.NIGHT if 2 * sum(timed) > len(timed) else DayOrNight.DAY
 
 
 def day_or_night(facts: SequenceFacts) -> DayOrNight | None:
@@ -1108,9 +1109,8 @@ def difficulty_of_sequence(
     """Give the class of one sequence's difficulty, which the difficulty filter compares.
 
     The class is the one that a batch of this sequence alone would show, so the filter and the
-    batch's figure weigh the same two shares (D-328, D-329). A night sequence, one with night media
-    in half of its timed media or more, is still easy while that share stays under two thirds and
-    the model is not very unsure of it.
+    batch's figure weigh the same two shares (D-328, D-329). A sequence whose share of night media
+    stays under two thirds is still easy while the model is not very unsure of it.
 
     Example: a day sequence that the model is very unsure of is medium, and a sequence of one
     night photo and one day photo is easy.

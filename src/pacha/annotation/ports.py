@@ -823,8 +823,8 @@ class MediaReads(Protocol):
     def holds_here(self, sequence: SequenceId) -> bool:
         """Tell whether this computer's local store keeps every file a sequence can still show.
 
-        A lost, erased or binned file never comes to this computer, so it holds no sequence back
-        (UC-02 E14, D-956, D-968).
+        A lost, erased, binned or retained file may never come to this computer, so it holds no
+        sequence back (UC-02 E14, D-956, D-968).
 
         Steps that call it: get_next_sequence, which gives such a sequence first (UC-02 E3.1,
         E11.1), get_next_doubtful_field 3, when local_media_only is set (UC-16 E4.1), and

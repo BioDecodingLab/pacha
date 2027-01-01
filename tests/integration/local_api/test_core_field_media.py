@@ -51,6 +51,7 @@ from pacha.shared_kernel.enumerations import (
     FieldKind,
     FieldState,
     SamplingDesign,
+    ScopeLevel,
     TaskKind,
     TaskState,
     VisitAction,
@@ -59,6 +60,7 @@ from pacha.shared_kernel.files import Module, to_column
 from pacha.shared_kernel.identifiers import (
     CameraId,
     DeploymentId,
+    ObservationFieldId,
     PersonId,
     SurveyId,
     TaskId,
@@ -78,6 +80,8 @@ from tests.support.field_register import camera_details, new_deployment, new_vis
 from tests.support.media_samples import exif, photo
 from tests.support.media_world import plain_confirmation
 from tests.support.module_files import ModuleFiles
+from tests.support.partition_data import arrange_species_field, request_of
+from tests.support.partition_views import level_scope
 from tests.support.synchronisation import InMemoryKeyring
 
 THE_KEY: Final = "a-key-made-by-the-window-at-launch-0123456789"
@@ -782,3 +786,35 @@ def test_the_result_of_an_archive_s_import_names_its_task_and_the_card_it_groupe
     # The import read the organisation's interval of 30 seconds from Synchronisation's file, so
     # the three photos ten seconds apart make one sequence (UC-14 V9.3, D-260).
     assert card["sequence_count"] == 1
+
+
+_SPECIES: Final = ObservationFieldId(UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f6071c1"))
+"""The one field that the partition of the night test asks."""
+
+
+def test_a_card_with_night_photos_raises_the_night_share_of_the_running_core(
+    journey: Journey,
+) -> None:
+    deployment, visit = _register_the_retrieval(journey)
+    card = journey.cards / CARD_LABEL
+    (card / "DCIM" / "100MEDIA").mkdir(parents=True)
+    # The station stands near the equator and the camera five hours behind UTC, so 22:00 is night.
+    for number, taken in enumerate(("2029:12:20 22:00:00", "2029:12:21 12:00:00"), start=1):
+        content = photo("JPEG", tags=exif(taken))
+        (card / "DCIM" / "100MEDIA" / f"IMG_{number:04}.JPG").write_bytes(content)
+
+    imported = journey.act("/media/import_card", confirmation=_confirmation(card, visit))
+
+    result = journey.ask("/media/get_card_import_result", card_label=CARD_LABEL, visit=str(visit))
+    assert (imported, result.json()["night_share"]) == (204, 0.5)
+    # UC-06 main.2: the batches of the deployment count the marks that the import wrote.
+    scope = level_scope(ScopeLevel.DEPLOYMENTS, deployments=frozenset({deployment}))
+    arrange_species_field(journey.files, _SPECIES)
+    request = request_of(scope, frozenset({_SPECIES}))
+    proposal = journey.ask(
+        "/annotation/get_partition_proposal",
+        lock="0190f2a4-7c3e-7d1a-9b2c-3d4e5f6071d1",
+        request=request.model_dump(mode="json"),
+    )
+    assert proposal.status_code == 200, proposal.text
+    assert [batch["night_share"] for batch in proposal.json()["batches"]] == [0.5]

@@ -40,6 +40,8 @@ def parts_over_a_drive(
     root: str,
     keys: KeyInForce | None = None,
     arrived: ArrivedRecords | None = None,
+    *,
+    coordinators_folder: bool = False,
 ) -> PartsOf:
     """Give a core's parts over the drives that ``PACHA_NETWORK_DRIVES`` names.
 
@@ -48,6 +50,8 @@ def parts_over_a_drive(
         root: The path of «PACHA · name» on the drive.
         keys: This computer's key as the core reads it; the tests' fixed key when None.
         arrived: The records that arrived on this computer; none when None.
+        coordinators_folder: Whether the computer reaches the coordinators' folder too, as a
+            coordinator's does (D-354).
 
     Returns:
         The parts, for ``Core.compose``.
@@ -58,9 +62,11 @@ def parts_over_a_drive(
         history = nothing if arrived is None else arrived
         ports = KernelPorts(history, nothing, OneFolder(SHARED_FOLDER), FakeClock(START), KEY)
         cloud = over_drives(control, root)
-        shared = ORGANISATION_FOLDERS[FolderKind.SHARED_FOLDER]
+        reached = [ORGANISATION_FOLDERS[FolderKind.SHARED_FOLDER]]
+        if coordinators_folder:
+            reached.append(ORGANISATION_FOLDERS[FolderKind.COORDINATORS_FOLDER])
         exchange = dataclasses.replace(
-            NO_STORE_SIGNED_IN, cloud=cloud, folders=FolderList((shared,))
+            NO_STORE_SIGNED_IN, cloud=cloud, folders=FolderList(tuple(reached))
         )
         storage = RcloneStorageProvider(cloud, (), drives=SYNCHRONISATION_ADAPTERS.network_drives())
         secrets = SYNCHRONISATION_ADAPTERS.secret_store()

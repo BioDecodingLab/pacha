@@ -6409,6 +6409,8 @@ class FieldRegister:
             for row in idle
         ]
         days += [_local_days(x.period, offset) for x in worked_without_data(deployment.id)]
+        if deployment.stay_without_media is not None:
+            days.append(_local_days(deployment.stay_without_media, offset))
         gone = period_gone_with_camera(deployment, self._visits_of(deployment))
         if gone is not None:
             days.append(_local_days(gone, offset))
@@ -6845,6 +6847,7 @@ class FieldRegister:
                 worked_without_data(deployment.id),
                 deployment.utc_offset,
                 period_gone_with_camera(deployment, visits),
+                _stay_without_media(deployment),
             ),
             purposes=self._purposes_of(visits),
             carcass=self._carcass_of(visits),
@@ -8528,6 +8531,12 @@ def _local_days(period: Interval[dt.datetime], offset: dt.timedelta) -> Interval
     """Give the local days of a period at a place with the given offset from UTC."""
     end = None if period.end is None else local_date(period.end, offset)
     return Interval(local_date(period.start, offset), end)
+
+
+def _stay_without_media(deployment: Deployment) -> tuple[Interval[dt.datetime], str] | None:
+    """Give the stay of a deployment without media with the reason that the screen shows."""
+    stay, reason = deployment.stay_without_media, deployment.no_media_reason
+    return None if stay is None or reason is None else (stay, reason)
 
 
 def _built_records(

@@ -65,7 +65,7 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.services import TrustedClock, Withdrawal
 from pacha.shared_kernel.values import Fingerprint, ListedDownload, PersonReading
-from pacha.shared_kernel.views import Deployment, Visit
+from pacha.shared_kernel.views import Deployment, NightPlace, Visit
 from pacha.shared_kernel.work import BackgroundWork
 
 
@@ -325,6 +325,7 @@ class CloudStore(Protocol):
 
         Raises:
             FileNotFoundError: When the folder holds no file of the medium.
+            ConnectionError: When the cloud store does not answer or refuses.
         """
 
     def reachable(self) -> bool:
@@ -335,6 +336,26 @@ class CloudStore(Protocol):
 
         Returns:
             True when the cloud store answers.
+        """
+
+    def fetch_from(self, medium: MediaId, folder: FolderKind) -> bytes:
+        """Download a medium's file from one folder of the cloud store, and change nothing.
+
+        A move of a retained file reads the shared folder after the coordinators' folder failed
+        its check, so a damaged file there hides no good one (UC-10 V7.2).
+
+        Steps that call it: RetainedFiles.start.
+
+        Args:
+            medium: The medium.
+            folder: The folder that holds the file.
+
+        Returns:
+            The file's bytes.
+
+        Raises:
+            FileNotFoundError: When the folder holds no file of the medium.
+            ConnectionError: When the cloud store does not answer or refuses.
         """
 
     def fetch(self, medium: MediaId) -> bytes:
@@ -625,6 +646,16 @@ class CardVisits(Protocol):
 
         Returns:
             The visit with its deployment.
+        """
+
+    def night_place_of(self, deployment: DeploymentId) -> NightPlace | None:
+        """Give where the sun is read for a deployment's station, to tell a night medium (D-874).
+
+        Args:
+            deployment: The deployment.
+
+        Returns:
+            The station's generalised position and height band, or None while unknown.
         """
 
     def get_deployment(self, visit: VisitId) -> Deployment:

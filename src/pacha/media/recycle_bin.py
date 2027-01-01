@@ -19,7 +19,7 @@ from pacha.shared_kernel.enumerations import FileState, TaskKind
 from pacha.shared_kernel.files import OwnRows
 from pacha.shared_kernel.identifiers import PersonId
 
-_FROM_USE: Final = frozenset({FileState.IN_THE_RECYCLE_BIN, FileState.ERASED})
+_FROM_USE: Final = frozenset({FileState.IN_THE_RECYCLE_BIN, FileState.ERASED, FileState.RETAINED})
 
 CHANGES: Final[Mapping[FileState, frozenset[FileState]]] = MappingProxyType(
     {
@@ -32,8 +32,8 @@ CHANGES: Final[Mapping[FileState, frozenset[FileState]]] = MappingProxyType(
 """The states that a coordinator may give a file, by its present state (P3 of change_file_state).
 
 A state without a row changes no more: a lost file has no copy left, an erased one is gone for
-good, and nothing undoes the mark «retener» (GF2 in docs/design/media.md; D-1114). No row leads to
-that mark either, since the task M-NIGHT (#1037) builds the move that it needs.
+good, and nothing undoes the mark «retener» (GF2 in docs/design/media.md; D-1114). ``RetainedFiles``
+moves a file that takes that mark into the coordinators' folder (D-956).
 """
 
 type FileStateAct = Callable[[PersonId, MediaSelection, FileState, str | None], None]

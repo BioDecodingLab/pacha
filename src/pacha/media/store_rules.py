@@ -243,7 +243,7 @@ def folders_of(state: FileState, *, carries_gps: bool) -> tuple[FolderKind, ...]
     A medium that went up has a file in the shared folder, and one that never did has none
     anywhere, which its state cannot always tell. A photo with GPS also has its original in the
     coordinators' folder (D-861). A file marked «retener» belongs in the coordinators' folder, and
-    it lies in the shared one until the move that no code makes yet (D-956; UC-10 E20.1).
+    it lies in the shared one until ``RetainedFiles`` moves it (D-956; UC-10 E20.1).
 
     Args:
         state: The medium's state.
@@ -432,8 +432,8 @@ def _problem_of(
                 medium.file_state is FileState.RETAINED
                 and (FolderKind.SHARED_FOLDER, name) in stored
             ):
-                # A retained file in the shared folder awaits its move back to the coordinators'
-                # folder, which no code does yet; it is misplaced, not missing (UC-10 E20.1).
+                # A retained file in the shared folder awaits RetainedFiles, which moves it to the
+                # coordinators' folder; it is misplaced, not missing (UC-10 E20.1).
                 continue
             return Finding(StoreProblem.MISSING, part.folder, str(medium.id), medium.id)
         if found.sha256.lower() != str(part.fingerprint).lower():
