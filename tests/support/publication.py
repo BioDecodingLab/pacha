@@ -476,15 +476,27 @@ class PublicationWorld:  # pylint: disable=too-many-instance-attributes  # One p
         scope = ExportScope(
             surveys=frozenset({SurveyId(SEASON.survey)}), deployments=frozenset(), period=None
         )
-        designs = self.deployments().sampling_designs_of(scope)
-        ((_, package),) = read_packages(
-            self.analysis_files(),
-            scope,
-            designs,
-            level=EvidenceLevel.FINAL_FIELDS,
-            automated=NO_AUTOMATION,
-        ).items()
+        ((_, package),) = self.packages_of(scope).items()
         return package
+
+    def packages_of(self, scope: ExportScope) -> dict[SamplingDesign, PackageSources]:
+        """Read the package of each design that a scope reaches, at the level of Final fields.
+
+        Args:
+            scope: The surveys, deployments and period to read.
+
+        Returns:
+            The rows of each design's package, as an export that starts now reads them.
+        """
+        designs = self.deployments().sampling_designs_of(scope)
+        with self.analysis_files().reading() as session:
+            return read_packages(
+                session,
+                scope,
+                designs,
+                level=EvidenceLevel.FINAL_FIELDS,
+                automated=NO_AUTOMATION,
+            )
 
     def deployments(self) -> DeploymentView:
         """Give the Field register's view of deployments, which an export reads."""

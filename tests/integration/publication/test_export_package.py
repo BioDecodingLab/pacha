@@ -24,6 +24,7 @@ from pacha.publication.metadata import Contributor, PackageMetadata
 from pacha.publication.records import RecordType
 from pacha.publication.rows import PackageSources
 from pacha.publication.staging import FileCopy, StagedExport, StagedPackage
+from pacha.shared_kernel.copied_tables import CopiedTables
 from pacha.shared_kernel.dtos import ExportRequest, Position
 from pacha.shared_kernel.enumerations import (
     ContributorKind,
@@ -41,7 +42,6 @@ from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import SurveyId
 from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.values import Interval
-from pacha.shared_kernel.views import AnalysisFiles
 from tests.support.clip_samples import PLACE, PLACE_TAGS, Recording, recorded_clip
 from tests.support.export_fakes import FakeDestination, ParkedApart, ScriptedWork
 from tests.support.media_samples import INVENTED_POSITION, exif, photo
@@ -245,9 +245,9 @@ def test_the_contributors_of_every_package_are_read_before_the_first_file_is_cop
     steps: list[str] = []
     credited, built = contributors_of, StagedExport.add
 
-    def reading(files: AnalysisFiles, surveys: Iterable[SurveyId]) -> tuple[Contributor, ...]:
+    def reading(session: CopiedTables, surveys: Iterable[SurveyId]) -> tuple[Contributor, ...]:
         steps.append("read")
-        return credited(files, surveys)
+        return credited(session, surveys)
 
     def building(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # The signature of add.
         staged: StagedExport,
@@ -269,8 +269,8 @@ def test_the_contributors_of_every_package_are_read_before_the_first_file_is_cop
 
     world.service.export_package(world.coordinator, _both_designs(world))
 
-    # A record file that a clock exchange applies while the files copy would otherwise credit a
-    # package with people that its rows do not hold (Q8; D-587).
+    # The session that shows the export's one moment closes before the first copy, so a later read
+    # would credit a package with people that its rows do not hold (Q8; D-587).
     assert steps == ["read", "read", "build", "build"]
 
 

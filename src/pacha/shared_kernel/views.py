@@ -43,7 +43,7 @@ from pacha.shared_kernel.clock_spans import (
     TimeStatus,
     unrecoverable_stretches,
 )
-from pacha.shared_kernel.copied_tables import CopiedTables, copying_tables
+from pacha.shared_kernel.copied_tables import CopiedTables, copying_tables, open_tables
 from pacha.shared_kernel.dtos import (
     AgreementScope,
     AnalysisFilters,
@@ -510,6 +510,18 @@ class AnalysisFiles:
         """
         with copying_tables(self._files) as session:
             yield session
+
+    def open_for_another_thread(self) -> CopiedTables:
+        """Open every file read-only now, for another thread to read and then to close.
+
+        An export's call opens its session on the core's thread, where no exchange is halfway, and
+        the export's thread reads it after that call has returned. The rows are those of the
+        opening, whatever the core writes in between (UC-11 main.2, D-587).
+
+        Returns:
+            The session, which the two threads must never use at the same time.
+        """
+        return open_tables(self._files, check_same_thread=False)
 
     def rows(
         self, query: str, parameters: collections.abc.Sequence[ColumnValue] = ()

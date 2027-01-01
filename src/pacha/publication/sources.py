@@ -87,7 +87,6 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.model_results import AutomatedCategories
 from pacha.shared_kernel.periods import period_window
 from pacha.shared_kernel.values import Interval
-from pacha.shared_kernel.views import AnalysisFiles
 
 type _Row = dict[str, object]
 
@@ -331,7 +330,7 @@ class _Reads:  # pylint: disable=too-many-instance-attributes  # One per read th
 
 
 def read_packages(
-    files: AnalysisFiles,
+    session: CopiedTables,
     scope: ExportScope,
     designs: Mapping[SamplingDesign, frozenset[SurveyId]],
     *,
@@ -340,13 +339,14 @@ def read_packages(
 ) -> dict[SamplingDesign, PackageSources]:
     """Read the deployments, media and observations of the scope, one package for each design.
 
-    The files must hold the Field register, Media and Annotation, and Models and datasets at the
+    The session must hold the Field register, Media and Annotation, and Models and datasets at the
     level «models only». Each deployment goes once into the package of each design that reaches
     it, and its row names the other designs (UC-11 main.1). A period cuts the deployments' dates
     and keeps the media taken inside it (D-764).
 
     Args:
-        files: The modules' files, opened read-only.
+        session: The modules' files as they stood when the session opened, so every package holds
+            the rows of one moment (UC-11 main.2, D-587).
         scope: The surveys, deployments and period that the coordinator chose.
         designs: The surveys of each design that the scope reaches, as
             ``DeploymentView.sampling_designs_of`` groups them (D-766).
@@ -362,11 +362,10 @@ def read_packages(
         deployment reaches, or that the period cut away, holds no deployment, medium or
         observation.
     """
-    with files.reading() as connection:
-        reached = [survey for surveys in designs.values() for survey in surveys]
-        holders = _holders(connection, reached)
-        by_design = deployments_by_design(designs, holders, scope)
-        reads = _read(connection, by_design, scope.period, level, automated)
+    reached = [survey for surveys in designs.values() for survey in surveys]
+    holders = _holders(session, reached)
+    by_design = deployments_by_design(designs, holders, scope)
+    reads = _read(session, by_design, scope.period, level, automated)
     return {
         design: _package(reads, design, designs[design], found, level)
         for design, found in by_design.items()

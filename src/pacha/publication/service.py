@@ -38,7 +38,7 @@ from pacha.publication.errors import (
     ExactCoordinateFound,
     PackageFailsValidation,
 )
-from pacha.publication.export_run import EXPORT_WORK, ExportRun
+from pacha.publication.export_run import EXPORT_WORK, ExportRun, closing_session
 from pacha.publication.exporting import (
     ExportStopped,
     contributors_of,
@@ -49,7 +49,7 @@ from pacha.publication.exporting import (
     refusal_text,
     showing_failure,
 )
-from pacha.publication.jobs import ExportAttemptId, ExportJob, PackagePlan
+from pacha.publication.jobs import ExportAttemptId, ExportJob, PackagePlan, PlanSource
 from pacha.publication.kept import KeptExport, KeptExports
 from pacha.publication.levels import NO_AUTOMATION
 from pacha.publication.package import OrganisationChoices, marks_of, plan_files
@@ -81,6 +81,7 @@ from pacha.publication.sources import read_packages
 from pacha.publication.staging import FileCopy, StagedExport
 from pacha.publication.survey_reads import read_surveys
 from pacha.shared_kernel import dtos
+from pacha.shared_kernel.copied_tables import CopiedTables
 from pacha.shared_kernel.dtos import (
     ActivityPattern,
     AnalysisFiles,
@@ -292,18 +293,22 @@ class Publication:
             self._require_the_cloud_store(request)
         progress = ports.work.start(TaskKind.EXPORT, coordinator, None)
         with showing_failure(progress):
-            job = self._prepared(coordinator, request, designs)
-            # Kept before the work goes apart, so that a stop at any later moment leaves a
-            # request that a retry starts from (UC-11 E6.2, UC-50 V2.2).
-            self._kept.save(progress.task, KeptExport(job, None))
-            # The long part, which builds, copies, validates, scans and writes, runs on a thread of
-            # its own and hands its reports and its records back to this thread (D-1055, D-1059).
-            build = partial(self._export_apart, job, progress, None)
-            if not ports.apart.run_apart(EXPORT_WORK, build):
-                # Only a core that closes refuses, and nothing was built yet. The task ends
-                # cancelled, which nobody can retry, so the kept request goes too (D-1059).
-                self._kept.discard(progress.task)
-                progress.stopped()
+            job, session = self._prepared(coordinator, request, designs)
+            with closing_session(session) as closings:
+                # Kept before the work goes apart, so that a stop at any later moment leaves a
+                # request that a retry starts from (UC-11 E6.2, UC-50 V2.2).
+                self._kept.save(progress.task, KeptExport(job, None))
+                # The long part, which builds, copies, validates, scans and writes, runs on a
+                # thread of its own and hands its reports and its records back to this thread
+                # (D-1055, D-1059).
+                build = partial(self._export_apart, job, progress, session)
+                if ports.apart.run_apart(EXPORT_WORK, build):
+                    closings.pop_all()
+                else:
+                    # Only a core that closes refuses, and nothing was built yet. The task ends
+                    # cancelled, which nobody can retry, so the kept request goes too (D-1059).
+                    self._kept.discard(progress.task)
+                    progress.stopped()
 
     def get_activity_pattern(
         self, expert: PersonId, filters: AnalysisFilters, species: str, other_species: str | None
@@ -1174,12 +1179,17 @@ class Publication:
         coordinator: PersonId,
         request: ExportRequest,
         designs: dict[SamplingDesign, frozenset[SurveyId]],
-    ) -> ExportJob:
+    ) -> tuple[ExportJob, CopiedTables]:
         """Read, on the core's thread, what the work apart needs, and refuse what fails already.
 
-        The rule and the record files are read here, before the packages are, so the release
-        record names what the packages were built from (Q8; D-587). A scope without a sampling
-        design and a typed version that is no number stop the call before any file is built.
+        The rule and the record files are read here, and the session that shows the rows opens
+        here too. No exchange is halfway while the core's thread runs this step, so the release
+        record names the state that the packages hold, whatever an exchange writes before the
+        thread apart reads the rows (Q8; D-587). An exchange that waited for the export would hold
+        the answers of this computer back for minutes, and an export that read again after each
+        exchange would never end (D-1114, the ruling of 31 December 2026). A scope without a
+        sampling design and a typed version that is no number stop the call before any file is
+        built.
 
         Args:
             coordinator: The person who exports.
@@ -1187,7 +1197,8 @@ class Publication:
             designs: The surveys of each design that the scope reaches (D-766).
 
         Returns:
-            What the work apart reads.
+            What the work apart needs, and the open session. The caller closes the session unless
+            the export's thread runs and closes it.
 
         Raises:
             InvalidInputError: When the scope reaches no survey with a sampling design, or a
@@ -1204,13 +1215,13 @@ class Publication:
                     request.version
                     or ports.packages.next_version_number(request.earlier_package, design)
                 )
-        # Read before any row, so a change between the two reads starts a retry again.
+        # The facts and the rows show one moment, so any later change starts a retry again.
         facts = ports.facts.read()
         locks: tuple[PackageLock, ...] = ()
         if marks_of(request) and request.password:
             # One package for each design, and each draws a salt of its own.
             locks = tuple(PackageLock.of_password(request.password) for _ in designs)
-        return ExportJob(
+        job = ExportJob(
             facts=facts,
             attempt=ExportAttemptId(uuid.uuid4()),
             locks=locks,
@@ -1227,6 +1238,8 @@ class Publication:
             tags=ports.fields.observation_tags(request),
             versions=MappingProxyType(versions),
         )
+        # The session opens last, so a refusal above leaves none to close.
+        return job, ports.files.open_for_another_thread()
 
     def _require_the_cloud_store(self, request: ExportRequest) -> None:
         """Refuse a package for publication while this computer is not synchronised (UC-11 E7).
@@ -1249,7 +1262,7 @@ class Publication:
         self,
         job: ExportJob,
         progress: TaskProgress,
-        plans: tuple[PackagePlan, ...] | None,
+        source: PlanSource,
         apart: ThreadApart,
     ) -> None:
         """Run the long part of an export on its own thread, and hand every write back.
@@ -1261,7 +1274,7 @@ class Publication:
         Args:
             job: What the core's thread read before the work went apart.
             progress: The export's report in the list of background work.
-            plans: The plans that a stopped export kept, or None to read them.
+            source: The open session of a new start, or the plans that a stopped export kept.
             apart: The way back to the core's thread.
 
         Raises:
@@ -1269,7 +1282,8 @@ class Publication:
         """
         run = ExportRun(progress, apart)
         try:
-            made = self._build_and_write(job, run, progress.task, plans)
+            with closing_session(source):
+                made = self._build_and_write(job, run, progress.task, source)
         except ExportStopped:
             self._last_runs.note(job.request, [stopped_problem(None)])
             run.stopped()
@@ -1287,7 +1301,7 @@ class Publication:
         job: ExportJob,
         run: ExportRun,
         task: TaskId,
-        plans: tuple[PackagePlan, ...] | None,
+        source: PlanSource,
     ) -> list[PublishedPackage]:
         """Build, check and write the packages, and give the published package of each design.
 
@@ -1298,7 +1312,7 @@ class Publication:
             job: What the core's thread read before the work went apart.
             run: The export's reports to the core's thread.
             task: The export's task, which names its folders.
-            plans: The plans that a stopped export kept, or None to read them.
+            source: The open session of a new start, or the plans that a stopped export kept.
 
         Returns:
             The published package of each design when the request is for publication (Q1 to Q7).
@@ -1311,7 +1325,7 @@ class Publication:
         request = job.request
         staging = self._ports.export.staging
         with staging.export_for(request, task.hex) as staged, self._keeping(job, task, run):
-            made = self._build_packages(job, staged, run, task, plans)
+            made = self._build_packages(job, staged, run, task, source)
             # A refusal keeps its problems for the list that the coordinator reads next, and a
             # run that gets past both checks and writes clears them (UC-11 E3.1, E8.1).
             if not self._validates_against_camtrap_dp(request):
@@ -1389,7 +1403,7 @@ class Publication:
         staged: StagedExport,
         run: ExportRun,
         task: TaskId,
-        plans: tuple[PackagePlan, ...] | None,
+        source: PlanSource,
     ) -> list[PublishedPackage]:
         """Build and check one package for each design in the staging folder (UC-11 main.4).
 
@@ -1398,7 +1412,7 @@ class Publication:
             staged: The export's folder in the staging folder.
             run: The export's reports to the core's thread.
             task: The export's task, which names its folders.
-            plans: The plans that a stopped export kept, or None to read them.
+            source: The open session of a new start, or the plans that a stopped export kept.
 
         Returns:
             The published package of each design when the request is for publication (Q1 to
@@ -1409,11 +1423,16 @@ class Publication:
             ExportStopped: When the coordinator cancelled the export, or PACHA is closing.
         """
         ports = self._ports.export
-        if plans is None:
-            plans = self._plans(job)
+        if isinstance(source, CopiedTables):
+            # The copying and the writing can take half an hour, so the session closes before
+            # they start and the core can empty the write-ahead logs again.
+            with contextlib.closing(source):
+                plans = self._plans(job, source)
             # Kept before the first copy, so that a stop at any file, a power cut included,
             # leaves what a retry goes on from (UC-11 E6.2).
             self._kept.save(task, KeptExport(job, plans))
+        else:
+            plans = source
         # A unit is a file that leaves and a package built, so the list shows how far it got.
         run.set_total(sum(len(plan.files.leaving) for plan in plans) + len(plans))
         for plan in plans:
@@ -1435,11 +1454,11 @@ class Publication:
             run.one_more()
         return [plan.published for plan in plans if plan.published is not None]
 
-    def _plans(self, job: ExportJob) -> tuple[PackagePlan, ...]:
+    def _plans(self, job: ExportJob, session: CopiedTables) -> tuple[PackagePlan, ...]:
         """Read the rows of each design's package and decide what leaves, before any file moves."""
         request = job.request
         read = read_packages(
-            self._ports.export.files,
+            session,
             request.scope,
             job.designs,
             level=request.evidence_level,
@@ -1467,7 +1486,7 @@ class Publication:
                 PackagePlan(
                     exact=exact_places(package),
                     sources=protected,
-                    contributors=contributors_of(self._ports.export.files, protected.surveys),
+                    contributors=contributors_of(session, protected.surveys),
                     files=plan_files(protected, request, job.choices),
                     published=published,
                 )
@@ -1540,13 +1559,14 @@ class Publication:
         # A scope that reaches no survey with a sampling design holds nothing, and no file is read.
         read = {}
         if designs:
-            read = read_packages(
-                ports.files,
-                request.scope,
-                designs,
-                level=request.evidence_level,
-                automated=NO_AUTOMATION,
-            )
+            with ports.files.reading() as session:
+                read = read_packages(
+                    session,
+                    request.scope,
+                    designs,
+                    level=request.evidence_level,
+                    automated=NO_AUTOMATION,
+                )
         try:
             return preview_of(
                 read, request, self._choices(), ports.fields.observation_tags(request)

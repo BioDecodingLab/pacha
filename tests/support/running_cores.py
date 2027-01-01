@@ -21,12 +21,12 @@ import subprocess  # nosec B404 # The helper starts the core as the window does.
 import sys
 import threading
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
-from typing import Final
+from typing import Any, Final, Protocol
 
 import requests
 
@@ -91,6 +91,81 @@ def _operations() -> Mapping[str, Operation]:
     return {operation.name: operation for operation in catalog_operations()}
 
 
+class HttpAnswer(Protocol):
+    """The answer to one call over HTTP, as ``requests`` and a test client both give it."""
+
+    @property
+    def status_code(self) -> int:
+        """The HTTP status."""
+
+    @property
+    def content(self) -> bytes:
+        """The body as it came."""
+
+    @property
+    def text(self) -> str:
+        """The body as text."""
+
+    def json(self) -> Any:  # noqa: ANN401  # The body may hold any JSON value.
+        """Read the body as JSON."""
+
+
+def call_operation(
+    operation: str, arguments: Mapping[str, object], post: Callable[[str, object], HttpAnswer]
+) -> object:
+    """Call an operation of the catalog through a client of the test's choice and read its result.
+
+    Args:
+        operation: The catalog's name of the operation, such as ``take_batch``.
+        arguments: Each parameter of the operation, as the service's own type.
+        post: Posts a JSON body to an address of the local API with the launch key.
+
+    Returns:
+        The operation's result as its declared type, or None for a command.
+
+    Raises:
+        Refused: When the local API answers with a status other than 200 and 204.
+    """
+    found = _operations()[operation]
+    answer = post(found.path, found.inputs(**arguments).model_dump(mode="json"))
+    if answer.status_code == _NO_CONTENT:
+        return None
+    if answer.status_code != _OK:
+        named = answer.json() if answer.content else {}
+        raise Refused(operation, answer.status_code, str(named.get("exception", answer.text)))
+    return found.result.validate_json(answer.content)
+
+
+def ended_tasks(
+    listed: Callable[[], object], *, core: str, awaited: TaskKind | None = None
+) -> list[BackgroundTask]:
+    """Look at the background work of a core until every task of it ended (D-1059).
+
+    Args:
+        listed: Calls ``list_background_tasks`` on the core.
+        core: The test's name for the core, which the error gives.
+        awaited: A kind of task that the list must hold before the wait ends; None waits for the
+            tasks listed already.
+
+    Returns:
+        The tasks, each finished, failed or cancelled.
+
+    Raises:
+        TimeoutError: When a task still runs after the longest time a call may take.
+    """
+    pause = threading.Event()
+    deadline = time.monotonic() + _WAIT
+    while time.monotonic() < deadline:
+        tasks = listed()
+        assert isinstance(tasks, list)
+        holds_it = awaited is None or any(task.kind is awaited for task in tasks)
+        if holds_it and all(task.state in _ENDED for task in tasks):
+            return tasks
+        pause.wait(_BETWEEN_LOOKS)
+    message = f"a task of {core} still runs after {_WAIT} s"
+    raise TimeoutError(message)
+
+
 @dataclass(frozen=True, slots=True)
 class Computer:
     """One running core, which a test calls through the local API with the launch key.
@@ -120,22 +195,16 @@ class Computer:
         Raises:
             Refused: When the local API answers with a status other than 200 and 204.
         """
-        found = _operations()[operation]
-        body = found.inputs(**arguments).model_dump(mode="json")
-        response = requests.post(
-            f"{self.origin}{found.path}",
-            json=body,
-            headers={"Authorization": f"Bearer {self.key}"},
-            timeout=_WAIT,
-        )
-        if response.status_code == _NO_CONTENT:
-            return None
-        if response.status_code != _OK:
-            named = response.json() if response.content else {}
-            raise Refused(
-                operation, response.status_code, str(named.get("exception", response.text))
+
+        def post(path: str, body: object) -> requests.Response:
+            return requests.post(
+                f"{self.origin}{path}",
+                json=body,
+                headers={"Authorization": f"Bearer {self.key}"},
+                timeout=_WAIT,
             )
-        return found.result.validate_json(response.content)
+
+        return call_operation(operation, arguments, post)
 
     def finished_work(
         self, member: PersonId, *, awaited: TaskKind | None = None
@@ -157,17 +226,11 @@ class Computer:
         Raises:
             TimeoutError: When a task still runs after the longest time a call may take.
         """
-        pause = threading.Event()
-        deadline = time.monotonic() + _WAIT
-        while time.monotonic() < deadline:
-            tasks = self.call("list_background_tasks", member=member)
-            assert isinstance(tasks, list)
-            listed = awaited is None or any(task.kind is awaited for task in tasks)
-            if listed and all(task.state in _ENDED for task in tasks):
-                return tasks
-            pause.wait(_BETWEEN_LOOKS)
-        message = f"a task of {self.name} still runs after {_WAIT} s"
-        raise TimeoutError(message)
+
+        def listed() -> object:
+            return self.call("list_background_tasks", member=member)
+
+        return ended_tasks(listed, core=self.name, awaited=awaited)
 
     def derived_digest_of(self, module: Module) -> Fingerprint:
         """Digest what the record files gave this computer in one module's file (QA-4).

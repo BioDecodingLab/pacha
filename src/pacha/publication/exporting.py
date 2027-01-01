@@ -18,11 +18,11 @@ from pacha.publication.domain import PublishedPackage
 from pacha.publication.metadata import Contributor, Licences, PackageMetadata, PublishedVersion
 from pacha.publication.places import places_of
 from pacha.publication.rows import DeploymentRow, PackageSources
+from pacha.shared_kernel.copied_tables import CopiedTables
 from pacha.shared_kernel.dtos import ExportRequest
 from pacha.shared_kernel.enumerations import ExportPurpose
 from pacha.shared_kernel.identifiers import RuleVersionNumber, SurveyId
 from pacha.shared_kernel.values import Interval
-from pacha.shared_kernel.views import AnalysisFiles
 from pacha.shared_kernel.work import TaskProgress
 
 _PROBLEMS_SHOWN: Final = 5
@@ -63,22 +63,22 @@ def showing_failure(progress: TaskProgress) -> Iterator[None]:
         raise
 
 
-def contributors_of(files: AnalysisFiles, surveys: Iterable[SurveyId]) -> tuple[Contributor, ...]:
+def contributors_of(session: CopiedTables, surveys: Iterable[SurveyId]) -> tuple[Contributor, ...]:
     """Read the people and institutions that the surveys of a package credit by name (D-762).
 
     A contributor whom a member's name stands for has no typed name here, and stays out until the
     task that reads the people's names gives it (P1-NAMES).
 
     Args:
-        files: The modules' files; the Field register's holds the contributors.
+        session: The modules' files as they stood when the session opened; the Field register's
+            holds the contributors.
         surveys: The surveys that the package holds.
 
     Returns:
         Each name with its role, each pair once, in the alphabetical order of the names, so two
         exports of one season write one descriptor.
     """
-    with files.reading() as connection:
-        rows = connection.execute(_CONTRIBUTORS, [[str(survey) for survey in surveys]]).fetchall()
+    rows = session.execute(_CONTRIBUTORS, [[str(survey) for survey in surveys]]).fetchall()
     return tuple(Contributor(str(name), str(role)) for name, role in rows)
 
 
