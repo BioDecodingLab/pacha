@@ -108,6 +108,7 @@ def synchronisation_wiring(parts: ComposedModule) -> Synchronisation:
         # them from its file, opened read-only (CE-7, D-1057).
         annotation=AnswerView(OwnerFile.of(parts.folder, Module.ANNOTATION)),
         people_read=parts.seen.people,
+        fields=FieldView(OwnerFile.of(parts.folder, Module.ANNOTATION)),
     )
     return Synchronisation(parts.own, collaborators)
 

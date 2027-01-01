@@ -69,7 +69,7 @@ from typing import Final
 from pacha.annotation.consensus.draw import draw
 from pacha.annotation.consensus.judgement import DiscardedAnswers, FieldJudgement
 from pacha.annotation.consensus.rule import EXPERT_ROLES, arrival_order
-from pacha.shared_kernel.enumerations import AnswerState, FieldState, ReviewReason, Role
+from pacha.shared_kernel.enumerations import FieldState, ReviewReason
 from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import (
     FieldOfASequenceId,
@@ -78,6 +78,7 @@ from pacha.shared_kernel.identifiers import (
     RecordId,
     SequenceId,
 )
+from pacha.shared_kernel.review_waits import STANDING_EXPERT_ANSWER
 from pacha.shared_kernel.values import ArrivalKey
 
 FIELD_REASONS: Final = (
@@ -89,16 +90,6 @@ FIELD_REASONS: Final = (
 
 DRAWN_REASONS: Final = (ReviewReason.RANDOM_CHECK, ReviewReason.BLANK_DRAWN_FOR_THE_AUDIT)
 """The reasons that the draw of the field's sequence gives."""
-
-# The answers o and a of a statement that end a wait for an expert: an expert's or a specialist's
-# answer that arrived, counts, and was neither replaced by a newer one of hers nor discarded
-# (D-241, D-370, D-521).
-STANDING_EXPERT_ANSWER: Final = (
-    "o.arrived_at IS NOT NULL AND a.counted = 1"  # noqa: S608  # nosec B608  # Fixed text, no value.
-    f" AND a.state = '{AnswerState.CURRENT.value}'"
-    f" AND a.author_role IN ('{Role.EXPERT.value}', '{Role.SPECIALIST.value}')"
-    " AND a.id NOT IN (SELECT answer FROM discard_discarded_answers)"
-)
 
 # Whether the entry q of a doubt that a record of its own raised waits, and NULL for an entry of any
 # other reason. A field that becomes Final leaves the queue, unless the audit named it: the

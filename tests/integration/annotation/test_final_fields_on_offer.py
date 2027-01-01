@@ -20,10 +20,19 @@ from pacha.annotation.errors import (
     ReviewBatchNothingLeft,
 )
 from pacha.shared_kernel.dtos import BatchNaming, NamedPerson
-from pacha.shared_kernel.enumerations import ExclusionReason, RefusalReason, ReviewReason, Role
+from pacha.shared_kernel.enumerations import (
+    ExclusionReason,
+    FieldState,
+    RefusalReason,
+    ReviewReason,
+    Role,
+)
+from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import PersonId
+from pacha.shared_kernel.views import FieldView, OwnerFile
 from tests.support.animals_under_review import AnimalsUnderReview
 from tests.support.consensus import FakeExperts, draw_nothing
+from tests.support.exchanges_of_records import FakeExchanges
 from tests.support.take import Offer
 
 type _Cause = Callable[[AnimalsUnderReview], Offer]
@@ -58,6 +67,20 @@ def _it_was_flagged_before_any_expert_joined(review: AnimalsUnderReview) -> Offe
     return review.cut(ReviewReason.FLAG)
 
 
+def _report_to(
+    reader: PersonId, review: AnimalsUnderReview, exchanges: FakeExchanges
+) -> tuple[FieldState, str | None]:
+    """Give the state and the value that the report of the one exchange shows of the field."""
+    assert exchanges.rest is not None
+    view = FieldView(OwnerFile.of(review.world.folder, Module.ANNOTATION))
+    (change,) = [
+        change
+        for change in view.changed_by([exchanges.rest], reader, frozenset({Role.EXPERT}))
+        if change.observation_field == review.batch.kinds[0]
+    ]
+    return change.state, change.final_value
+
+
 _CAUSES = pytest.mark.parametrize(
     "cause",
     [
@@ -68,10 +91,16 @@ _CAUSES = pytest.mark.parametrize(
 )
 
 
+@pytest.fixture(name="exchanges")
+def _exchanges() -> FakeExchanges:
+    """One exchange that brings every record of the scene."""
+    return FakeExchanges.in_one()
+
+
 @pytest.fixture(name="review")
-def _review(tmp_path: Path) -> Iterator[AnimalsUnderReview]:
+def _review(tmp_path: Path, exchanges: FakeExchanges) -> Iterator[AnimalsUnderReview]:
     """An organisation whose first expert joins only once its annotators have answered."""
-    with AnimalsUnderReview.open(tmp_path, experts=FakeExperts()) as review:
+    with AnimalsUnderReview.open(tmp_path, experts=FakeExperts(), exchanges=exchanges) as review:
         yield review
 
 
@@ -207,6 +236,23 @@ def test_a_batch_of_a_final_field_that_waits_has_one_place(
     assert review.offers_to(second) == []
     with pytest.raises(BatchNothingLeftForHolder):
         review.take(offered, second)
+
+
+@_CAUSES
+def test_the_report_of_an_exchange_names_no_final_value_that_its_reader_has_yet_to_check(
+    review: AnimalsUnderReview, exchanges: FakeExchanges, cause: _Cause
+) -> None:
+    """PACHA learns an expert's reliability from an answer that she gives blind (UC-16 main.2)."""
+    offered, expert = cause(review), review.another_expert()
+    before = _report_to(expert, review, exchanges)
+
+    review.take(offered, expert)
+    while_it_waits = _report_to(expert, review, exchanges)
+    review.review(review.batch, expert)
+
+    assert before == (FieldState.FINAL, "Animal")
+    assert while_it_waits == (FieldState.FINAL, None)
+    assert _report_to(expert, review, exchanges) == (FieldState.FINAL, "Animal")
 
 
 def test_an_expert_named_in_place_of_another_checks_the_drawn_field_again(

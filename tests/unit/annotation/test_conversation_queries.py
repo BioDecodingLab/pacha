@@ -23,11 +23,12 @@ from pacha.annotation.conversation_access import (
     MeetingRowStanding,
     access_to,
 )
-from pacha.annotation.domain import FieldHolders, HeldField, may_answer
+from pacha.annotation.domain import FieldHolders, HeldField
 from pacha.annotation.errors import ConversationNotReadable
 from pacha.shared_kernel.dtos import ConversationView
 from pacha.shared_kernel.enumerations import FieldReaders, PersonStatus, Role
 from pacha.shared_kernel.errors import InvalidInputError
+from pacha.shared_kernel.field_reading import may_answer
 from pacha.shared_kernel.identifiers import (
     BatchId,
     DeploymentId,

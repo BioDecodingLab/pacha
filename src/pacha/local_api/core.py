@@ -98,7 +98,13 @@ from pacha.shared_kernel.services import (
     TrustedClock,
     TypeFolderRule,
 )
-from pacha.shared_kernel.views import ModelsView, OwnerFile, PeopleView, StoreRoomView
+from pacha.shared_kernel.views import (
+    ExchangeLogView,
+    ModelsView,
+    OwnerFile,
+    PeopleView,
+    StoreRoomView,
+)
 from pacha.synchronisation.adapters import ADAPTERS as SYNCHRONISATION_ADAPTERS
 from pacha.synchronisation.adapters.clock import MonotonicStopwatch
 from pacha.synchronisation.adapters.notaries import PACHA_NOTARIES, NotaryList, Rfc3161StampChecker
@@ -203,7 +209,7 @@ box under the old threshold, and one that received them in two exchanges under t
 
 
 def _subscribers(
-    people: PeopleView, models: ModelsView
+    people: PeopleView, models: ModelsView, exchanges: ExchangeLogView
 ) -> dict[Module, Callable[[Any], HoldsSubscriber]]:
     """Give the maker of every subscriber but the Desktop shell's, in the order of ``WIRING``.
 
@@ -216,9 +222,13 @@ def _subscribers(
     it (D-273, D-947, UC-37 P1, UC-11 V5, UC-43 E8). Annotation's rule also reads which of a
     detector's boxes a person saw, which its threshold decides (UC-26 V3, UC-37).
 
+    Annotation also reads which exchange brought each record, so that the report of an exchange
+    lists the fields that it changed (UC-10 main.2).
+
     Args:
         people: The read-only view of Synchronisation and membership's people.
         models: The read-only view of Models and datasets.
+        exchanges: The read-only view of Synchronisation and membership's exchange log.
 
     Returns:
         One maker per module of ``WIRING`` but the shell, whose maker ``_subscribe`` takes.
@@ -229,7 +239,7 @@ def _subscribers(
         if module is not Module.DESKTOP_SHELL
     }
     return makers | {
-        Module.ANNOTATION: AnnotationSubscriber.reading_people(people, models),
+        Module.ANNOTATION: AnnotationSubscriber.reading_people(people, models, exchanges),
         Module.MODELS: ModelsSubscriber.reading_people(people),
         Module.FIELD_REGISTER: FieldRegisterSubscriber.reading_people(people),
     }
@@ -459,8 +469,7 @@ class Composed:
 def _subscribe(
     bus: RecordBus,
     files: Mapping[Module, OwnFile],
-    people: PeopleView,
-    models: ModelsView,
+    makers: Mapping[Module, Callable[[Any], HoldsSubscriber]],
     shell: Callable[[OwnFile], HoldsSubscriber],
 ) -> None:
     """Subscribe every module to the records, each over its own file, and the Desktop shell last.
@@ -474,12 +483,11 @@ def _subscribe(
     Args:
         bus: The bus, which has no subscriber yet.
         files: Each module's own file, open for writing.
-        people: The read-only view of Synchronisation and membership's people.
-        models: The read-only view of Models and datasets.
+        makers: The maker of every other module's subscriber, as ``_subscribers`` gives them.
         shell: The maker of the shell's subscriber, which asks the other modules' views
             (pacha.local_api.desktop_shell_parts).
     """
-    for module, subscriber in _subscribers(people, models).items():
+    for module, subscriber in makers.items():
         bus.subscribe(subscriber(files[module]).subscriber)
     bus.subscribe(shell(files[Module.DESKTOP_SHELL]).subscriber)
 
@@ -658,13 +666,22 @@ class Core:  # pylint: disable=too-many-instance-attributes  # One per part that
             reminder = _check_of_the_start(signed, files[Module.DESKTOP_SHELL])
             # The bus reads the history from Synchronisation's own file (D-1057, D-1091).
             bus = _bus_of(signed.ports, signed.exchange, files[Module.SYNCHRONISATION], outbox)
-            # The audience of the shell's notices reads Annotation's file through a connection of
-            # its own, which closes before Annotation closes the file.
+            # Annotation asks for the exchange of every record it judges, and a replay hands it a
+            # season's records again, so the file of the exchanges opens once for all of them. The
+            # audience of the shell's notices reads Annotation's file the same way. Each connection
+            # closes before the module that owns the file closes it.
             _subscribe(
                 bus,
                 files,
-                people,
-                ModelsView(OwnerFile.of(folder, Module.MODELS)),
+                _subscribers(
+                    people,
+                    ModelsView(OwnerFile.of(folder, Module.MODELS)),
+                    ExchangeLogView(
+                        closing.enter_context(
+                            OwnerFile.of(folder, Module.SYNCHRONISATION).held_open()
+                        )
+                    ),
+                ),
                 closing.enter_context(shell_subscriber(folder, people, outbox)),
             )
             # Every module lists its long work through the shell's file, which only the shell's

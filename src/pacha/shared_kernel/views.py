@@ -24,10 +24,13 @@ import shutil
 import sqlite3
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Set as AbstractSet
 from contextlib import contextmanager
 from functools import cache
+from itertools import groupby
+from operator import itemgetter
 from pathlib import Path, PurePosixPath
-from typing import Final, cast
+from typing import Final, Self, cast
 from uuid import UUID
 
 from pacha.shared_kernel import dtos
@@ -59,6 +62,7 @@ from pacha.shared_kernel.dtos import (
     ExclusionCount,
     ExportRequest,
     ExportScope,
+    FieldNeed,
     FieldStateChange,
     HardwareHolder,
     InferenceRequest,
@@ -104,6 +108,7 @@ from pacha.shared_kernel.enumerations import (
     FieldReaders,
     FieldState,
     FileState,
+    FinalKind,
     FolderKind,
     IndividualState,
     InferenceRunState,
@@ -127,6 +132,11 @@ from pacha.shared_kernel.enumerations import (
     VisitAction,
 )
 from pacha.shared_kernel.errors import UnknownIdentifierError
+from pacha.shared_kernel.field_reading import (
+    final_value_name,
+    may_answer,
+    sequences_left_to,
+)
 from pacha.shared_kernel.files import (
     ColumnValue,
     Module,
@@ -185,8 +195,9 @@ from pacha.shared_kernel.records import (
     card_named,
     decode_record,
 )
+from pacha.shared_kernel.review_waits import sequences_left_to_review
 from pacha.shared_kernel.role_grants import role_grant_at, role_was_given
-from pacha.shared_kernel.sequence_states import sequence_state
+from pacha.shared_kernel.sequence_states import field_state, sequence_state
 from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.setting_chains import Change, SettingKind, standing_changes
 from pacha.shared_kernel.values import (
@@ -311,13 +322,16 @@ class OwnerFile:
             connection.close()
 
     def rows(
-        self, query: str, parameters: collections.abc.Sequence[ColumnValue] = ()
+        self,
+        query: str,
+        parameters: collections.abc.Sequence[ColumnValue] | Mapping[str, ColumnValue] = (),
     ) -> list[tuple[ColumnValue, ...]]:
         """Run one query on the file and give every row it returns.
 
         Args:
-            query: The query, with a ``?`` for each parameter.
-            parameters: The query's parameters, in their column form (files.to_column).
+            query: The query, with a ``?`` or a ``:name`` for each parameter.
+            parameters: The query's parameters, in their column form (files.to_column): a sequence
+                for ``?``, or a mapping from each name.
 
         Returns:
             The rows, each a tuple of column values.
@@ -748,7 +762,14 @@ class ExchangeLog(FrozenModel):
 
     The views return this frozen copy of the ExchangeLog that Synchronisation and membership owns
     and writes (D-1038).
+
+    Attributes:
+        identifier: The row's identifier, which names one exchange of this computer.
+        started_at: When the exchange began, by the trusted clock, which orders the exchanges.
     """
+
+    identifier: UUID
+    started_at: dt.datetime
 
 
 class FieldValue(FrozenModel):
@@ -1065,10 +1086,12 @@ statement each time a coordinator opens her home, so it reads no answer that cou
 """
 
 
-FIELD_IN_FORCE: Final = (
-    "f.arrived_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM removal_record r"
+_ON_NO_ENDED_TRACK: Final = (
+    "NOT EXISTS (SELECT 1 FROM removal_record r"
     " WHERE r.removed = f.track AND r.arrived_at IS NOT NULL)"
 )
+
+FIELD_IN_FORCE: Final = f"f.arrived_at IS NOT NULL AND {_ON_NO_ENDED_TRACK}"
 """The condition for a row ``f`` of ``field_of_a_sequence`` to count on every computer.
 
 A row counts once its record arrived, since one that waits is on its author's computer alone
@@ -1076,6 +1099,19 @@ A row counts once its record arrived, since one that waits is on its author's co
 counts the places of a batch and when it reads the fields that a discard reopens. ``AnswerView``
 and ``FieldOfASequenceView`` join it when they count a deployment's work, so a change of what
 counts reaches the figures of a deployment too.
+"""
+
+FIELD_IN_A_REPORT: Final = (
+    f"(f.arrived_at IS NOT NULL OR f.state <> '{FieldState.UNANNOTATED.value}')"
+    f" AND {_ON_NO_ENDED_TRACK}"
+)
+"""The condition for a row ``f`` of ``field_of_a_sequence`` to count in an exchange's report.
+
+An answer may reach this computer before the record of its field does (D-1091), and the field then
+has a state that the person sees, so the row counts at once. A row that says nothing and waits is an
+animal that she drew and has not sent yet. It stays out, or her own work would hide that the
+exchange made the field Final on another animal (UC-10 main.2). Annotation joins the condition when
+it notes the states, and ``FieldView.changed_by`` when it reads the state now.
 """
 
 
@@ -2988,6 +3024,91 @@ class FieldValueView(ReadOnlyView):
         return {FieldValueId(UUID(str(row[0]))) for row in rows}
 
 
+# The rows that count of each field whose state some exchanges changed together, one per track for a
+# field per animal. A field that left a state and returned to it over them changed nothing that the
+# person sees. The names of the Final values come in the order of the values' identifiers, as
+# Annotation's own reads give them.
+_CHANGED_BY: Final = (
+    "WITH noted AS (SELECT DISTINCT sequence, field,"  # noqa: S608  # nosec B608  # Joins a constant only.
+    " FIRST_VALUE(state_before) OVER in_order AS state_before,"
+    " LAST_VALUE(state_after) OVER in_order AS state_after"
+    " FROM field_state_change WHERE exchange IN (SELECT value FROM json_each(?))"
+    " WINDOW in_order AS (PARTITION BY sequence, field ORDER BY started_at"
+    "  ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING))"
+    " SELECT f.sequence, f.field, o.readers, f.state,"
+    " f.answers_still_needed, f.final_kind, f.final_number,"
+    " (SELECT json_group_array(json_extract(v.name, '$.original') ORDER BY v.id)"
+    "  FROM field_of_a_sequence_final_values l JOIN field_value v ON v.id = l.field_value"
+    "  WHERE l.field_of_a_sequence = f.id)"
+    " FROM noted c"
+    " JOIN field_of_a_sequence f ON f.sequence = c.sequence AND f.field = c.field"
+    " JOIN observation_field o ON o.id = f.field"
+    f" WHERE c.state_before <> c.state_after AND {FIELD_IN_A_REPORT}"
+    " ORDER BY f.sequence, f.field, f.rowid"
+)
+
+
+class _ChangedRow(FrozenModel):
+    """One row of a field that an exchange changed, one per track for a field per animal.
+
+    Attributes:
+        readers: Who may read the field (D-955).
+        state: The row's state now.
+        still_needed: The answers that it still needs.
+        final_value: The words of its Final value, or None when it has none to show.
+    """
+
+    readers: FieldReaders
+    state: FieldState
+    still_needed: int
+    final_value: str | None
+
+    @classmethod
+    def read(cls, row: tuple[ColumnValue, ...]) -> Self:
+        """Read a row of ``_CHANGED_BY``."""
+        _, _, readers, state, needed, kind, number, values = row
+        return cls(
+            readers=FieldReaders(str(readers)),
+            state=FieldState(str(state)),
+            still_needed=int(str(needed)),
+            final_value=final_value_name(
+                None if kind is None else FinalKind(str(kind)),
+                None if number is None else float(str(number)),
+                json.loads(str(values)),
+            ),
+        )
+
+
+def _state_change(
+    sequence: SequenceId,
+    field: ObservationFieldId,
+    rows: collections.abc.Sequence[_ChangedRow],
+    *,
+    hides_the_value: bool,
+) -> FieldStateChange:
+    """Give one line of an exchange's report from the rows of a changed field."""
+    state = field_state([row.state for row in rows])
+    if state is not FieldState.FINAL:
+        needed = max(row.still_needed for row in rows)
+        need = FieldNeed(field=field, state=state, answers_still_needed=needed)
+        return FieldStateChange(
+            sequence=sequence,
+            observation_field=field,
+            state=state,
+            final_value=None,
+            still_needed=need,
+        )
+    # Two animals of one sequence may reach the same value, which the line shows once.
+    named = dict.fromkeys(row.final_value for row in rows if row.final_value is not None)
+    return FieldStateChange(
+        sequence=sequence,
+        observation_field=field,
+        state=state,
+        final_value=None if hides_the_value or not named else ", ".join(named),
+        still_needed=None,
+    )
+
+
 class FieldView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
@@ -2996,12 +3117,58 @@ class FieldView(ReadOnlyView):
     read-only, and never writes it (D-1038, D-1057).
     """
 
-    def changed_by(self, exchange: ExchangeLog) -> list[FieldStateChange]:
-        """Reads data that another module offers through this read-only view.
+    def changed_by(
+        self,
+        exchanges: collections.abc.Collection[ExchangeLog],
+        reader: PersonId,
+        roles: AbstractSet[Role],
+    ) -> list[FieldStateChange]:
+        """List the fields whose state differs before and after some exchanges of this computer.
+
+        The exchanges follow one another, and the list compares the state before the first one with
+        the state after the last. Annotation notes the states of each exchange when it judges the
+        fields (pacha.annotation.exchange_notes). A field answered per animal has one row for each
+        track, and it comes once, with the state over the rows that count (D-269). Once removals
+        have ended every animal of a field, nobody answers it any more, and it stays out. The list
+        follows the reading rules of Annotation's own reads, so it needs the reader and her roles,
+        which the class diagrams lack (D-1114):
+
+        - A field restricted from her roles stays out, since even its mention would tell her that
+          it changed (D-955).
+        - A field on a sequence that she still has to answer or to review shows its state and no
+          Final value, so that her own work stays independent (UC-16 main.2, D-1018).
 
         Steps that call it: get_exchange_report 3.
+
+        Args:
+            exchanges: The exchanges that the report covers.
+            reader: The person who reads the report.
+            roles: The roles that she holds now.
+
+        Returns:
+            Each changed field with its state now, in the order of the sequences and the fields. A
+            Final field shows its value, and any other field shows what it still needs.
         """
-        raise NotImplementedError
+        named = identifier_list(exchange.identifier for exchange in exchanges)
+        rows = self._owner_file.rows(_CHANGED_BY, (named,))
+        left = {
+            sequence
+            for statement in (sequences_left_to(reader, roles), sequences_left_to_review(reader))
+            for (sequence,) in self._owner_file.rows(*statement)
+        }
+        changes = []
+        for (sequence, field), tracks in groupby(rows, key=itemgetter(0, 1)):
+            found = [_ChangedRow.read(row) for row in tracks]
+            if may_answer(found[0].readers, roles):
+                changes.append(
+                    _state_change(
+                        SequenceId(UUID(str(sequence))),
+                        ObservationFieldId(UUID(str(field))),
+                        found,
+                        hides_the_value=sequence in left,
+                    )
+                )
+        return changes
 
     def any_species(self) -> bool:
         """Tell whether the organisation gave a species, in a table or one by one.
@@ -5329,12 +5496,87 @@ class OutboxView(ReadOnlyView):
 _COMPLETED_EXCHANGE: Final = "completed"
 
 
+def _named_exchange(rows: list[tuple[ColumnValue, ...]]) -> ExchangeLog | None:
+    """Read the one row of an exchange that a query found, or None when it found none."""
+    if not rows:
+        return None
+    ((identifier, started_at),) = rows
+    return ExchangeLog(
+        identifier=UUID(str(identifier)),
+        started_at=dt.datetime.fromisoformat(str(started_at)),
+    )
+
+
 class ExchangeLogView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
-    Publication and analysis reads it before a package for publication (UC-11 E7). The owner is
-    Synchronisation and membership.
+    Publication and analysis reads it before a package for publication (UC-11 E7), and Annotation
+    when it notes the fields that an exchange changed (UC-10 main.2). The owner is Synchronisation
+    and membership.
     """
+
+    def that_brought(self, record: RecordId) -> ExchangeLog | None:
+        """Give the exchange that first brought a record to this computer.
+
+        An answer may arrive in an answer copy before its own file does, and it counts from the
+        copy (UC-43 V7.4), so the copies that carry it count here too. The class diagrams lack the
+        method; the change that lists the fields of an exchange's report added it (D-1114).
+
+        Steps that call it: Annotation's judgement of the fields that a record touched.
+
+        Args:
+            record: The record.
+
+        Returns:
+            The exchange, or None when no exchange of this computer brought the record.
+        """
+        rows = self._owner_file.rows(
+            "SELECT l.id, l.started_at FROM record r JOIN brought_file b ON b.file = r.file"
+            " JOIN exchange_log l ON l.id = b.exchange WHERE r.id = ?"
+            " OR r.id IN (SELECT copy FROM carried_answer WHERE identifier = ?)"
+            " ORDER BY l.started_at LIMIT 1",
+            (to_column(record), to_column(record)),
+        )
+        return _named_exchange(rows)
+
+    def that_counted(self, record: RecordId) -> ExchangeLog | None:
+        """Give the exchange since which a late act counts here by a coordinator's decision (CE-7).
+
+        The arrival check refused the act when its file came, so the exchange of that file changed
+        nothing. The act counts once this computer holds both the act and the decision, and a
+        decision that came too late itself needs the one that counts it. The last exchange that
+        brought one of them is the answer. A computer that reads the act only from copies holds no
+        decision, and there the first copy that states one counts the act (UC-10 V7). The class
+        diagrams lack the method; the change that lists the fields of an exchange's report added
+        it (D-1114).
+
+        Steps that call it: Annotation's judgement of the fields that a counted late act touched.
+
+        Args:
+            record: The act.
+
+        Returns:
+            The exchange, or None when no exchange of this computer brought what counts the act.
+        """
+        named = (to_column(record),)
+        by_decision = self._owner_file.rows(
+            "WITH RECURSIVE needed (id) AS (SELECT id FROM late_count WHERE id = ?"
+            " UNION SELECT c.decision FROM needed n JOIN late_count c ON c.id = n.id)"
+            " SELECT l.id, l.started_at FROM needed n JOIN record r ON r.id = n.id"
+            " JOIN brought_file b ON b.file = r.file JOIN exchange_log l ON l.id = b.exchange"
+            " ORDER BY l.started_at DESC LIMIT 1",
+            named,
+        )
+        return _named_exchange(
+            by_decision
+            or self._owner_file.rows(
+                "SELECT l.id, l.started_at FROM carried_answer c JOIN record r ON r.id = c.copy"
+                " JOIN brought_file b ON b.file = r.file JOIN exchange_log l ON l.id = b.exchange"
+                " WHERE c.identifier = ? AND c.counted_from IS NOT NULL"
+                " ORDER BY l.started_at LIMIT 1",
+                named,
+            )
+        )
 
     def last_exchange_completed(self) -> bool:
         """Tell whether the last exchange that this computer logged completed.
@@ -5955,9 +6197,10 @@ class PeopleView(ReadOnlyView):
         more. The local API's enforcement point reads it before every act that asks for a role
         (D-190).
 
-        A grant counts from its first instant to its last, both included, and no longer from its
-        removal, as ``role_grant_at`` decides. The stored column ``state`` never decides, because
-        no handler writes Expired when an end date passes (D-278).
+        A grant holds from the second of its first instant to its last instant, and no more from
+        the instant a coordinator removed it (D-278, D-1114), as ``role_grant_at`` decides. The
+        stored column ``state`` never decides, because no handler writes Expired when an end date
+        passes.
 
         Args:
             person: The person whose roles the caller needs.

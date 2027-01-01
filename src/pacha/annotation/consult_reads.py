@@ -16,8 +16,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from pacha.annotation.distribution_reads import DistributionReads
-from pacha.annotation.doubt_reads import ENTRY_WAITS_FOR_AN_EXPERT, DoubtRows
-from pacha.annotation.sequence_fields import joined_no_other
+from pacha.annotation.doubt_reads import DoubtRows
 from pacha.shared_kernel.dtos import ConversationMessage
 from pacha.shared_kernel.enumerations import (
     AnswerKind,
@@ -30,6 +29,7 @@ from pacha.shared_kernel.enumerations import (
     ReviewReason,
     Role,
 )
+from pacha.shared_kernel.field_reading import joined_no_other
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BatchId,
@@ -45,6 +45,7 @@ from pacha.shared_kernel.identifiers import (
     SequenceId,
     TrackId,
 )
+from pacha.shared_kernel.review_waits import ENTRY_WAITS_FOR_AN_EXPERT
 
 
 def _uuid(text: object) -> uuid.UUID:

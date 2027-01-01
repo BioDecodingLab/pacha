@@ -18,7 +18,6 @@ from pacha.annotation.domain import (
     BatchAssignment,
     DiskReading,
     OpenField,
-    may_answer,
     room_check,
 )
 from pacha.shared_kernel.enumerations import (
@@ -30,6 +29,7 @@ from pacha.shared_kernel.enumerations import (
     FieldReaders,
     Role,
 )
+from pacha.shared_kernel.field_reading import may_answer
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BatchCode,

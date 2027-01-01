@@ -146,8 +146,8 @@ _FLOWS_WAITING: Final = {
         "record of the current number of her person file"
     ),
     "main": (
-        "Annotation's FieldView.changed_by, still a skeleton, which step 25 reads for the species "
-        "that became Final"
+        "a binding of its steps, whose step 25 reads the changed fields on a computer that runs "
+        "Annotation beside the exchange"
     ),
 }
 _NOTICE_TASK: Final = "task S3-FILES, which tells the coordinators about a rejected file"

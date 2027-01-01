@@ -514,6 +514,8 @@ At the end, each member's computer must give the same digest as the founder's fo
 | Every module | `subscriber_waiting` | Each computer keeps the lines of its own records that it applied while they waited ([D-370](decisions.md#records-and-trust)). |
 | Annotation | `last_batch_size` | A coordinator's computer keeps the size that the coordinator used last ([D-498](decisions.md#phase-2-requirements-september-to-november-2026)). |
 | Synchronisation and membership | `clock_error`, `exchange_log`, `listing_mark`, `received_file`, `store_room`, `store_silence`, `uploaded_medium`, `failed_upload` | Each computer measures its own clock and notes its own exchanges, listings, downloads, store counts, silent stores, uploads and failed checks. |
+| Annotation | `field_state_change` | Each computer notes what its own exchanges changed. |
+| Synchronisation and membership | `brought_file` | Each computer names its own exchange that brought each file. |
 | Synchronisation and membership | The rows of `listed_item`, `record` and `refused_act` that came through the coordinators' folder | Only a coordinator's computer reads that folder ([D-354](decisions.md#privacy-and-storage)). |
 | Synchronisation and membership | `organisation_folder` | A computer that signs up keeps the founder's first key there ([UC-44](use-cases/UC-44.md)). |
 | Synchronisation and membership | `full_name`, `contact`, `names_version` and `contact_version` of `person` | No record carries them. Each computer reads the two texts from the person files that its person may open, and keeps the version of each file that it read ([D-770](decisions.md#phase-2-requirements-september-to-november-2026)). |

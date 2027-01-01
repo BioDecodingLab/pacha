@@ -34,11 +34,12 @@ from pacha.shared_kernel.files import Module, database_digest, to_column
 from pacha.shared_kernel.identifiers import AssignmentId, FieldOfASequenceId, PersonId
 from pacha.shared_kernel.records import Record, new_record_id
 from pacha.shared_kernel.values import ArrivalKey
-from pacha.shared_kernel.views import OwnerFile, PeopleView
+from pacha.shared_kernel.views import FieldView, OwnerFile, PeopleView
 from tests.support.annotation import PartitionWorld
 from tests.support.bus import stamp_at
 from tests.support.consensus import FoundedBatch, Voter, draw_nothing
 from tests.support.desktop_shell import shell_in
+from tests.support.exchanges_of_records import FakeExchanges
 from tests.support.late_desk import LateDesk
 from tests.support.take import Offer, Scene
 
@@ -366,6 +367,33 @@ def test_a_refused_take_that_completes_an_escalation_tells_both_of_its_people(
         assert before == [FieldState.OPEN.value] * 2
         assert [state for state, _ in review.states()] == [FieldState.FINAL.value] * 2
         assert sorted(told) == sorted((str(person),) for person in both)
+
+
+def test_the_exchange_that_brings_a_late_take_lists_the_fields_that_the_take_finishes(
+    tmp_path: Path,
+) -> None:
+    exchanges = FakeExchanges()
+    with _Review.open(tmp_path / "world") as review:
+        review.world.exchanges = exchanges
+        irene = review.person(Role.EXPERT)
+        take = review.take(irene)
+        acts = review.answers(irene, take, signed_by=irene)
+        review.end_role(irene, Role.EXPERT)
+        with LateDesk.beside(review.world) as desk:
+            for act in acts:
+                desk.arrive(act, refused=True)
+            desk.arrive(desk.decide(*[act.identifier for act in acts if act.type == "Answer"]))
+            before = review.states()
+            taken_in = exchanges.bring(take)
+
+            desk.arrive(take, refused=True)
+
+        annotation = OwnerFile.of(review.world.folder, Module.ANNOTATION)
+        report = FieldView(annotation).changed_by([taken_in], irene, frozenset({Role.EXPERT}))
+
+        # The take gives her counted answers the role in which they vote.
+        assert before == _BOTH_OPEN
+        assert [change.state for change in report] == [FieldState.FINAL] * 2
 
 
 def _decide_on_her_answers_first(

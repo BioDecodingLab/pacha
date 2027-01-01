@@ -14,7 +14,6 @@ from dataclasses import dataclass
 from typing import Final
 from uuid import UUID
 
-from pacha.annotation.domain import may_answer
 from pacha.shared_kernel.dtos import (
     AnswerCounts,
     LocalisedText,
@@ -25,11 +24,11 @@ from pacha.shared_kernel.dtos import (
 from pacha.shared_kernel.enumerations import (
     AssignmentState,
     FieldReaders,
-    FieldState,
     NoticeKind,
     Role,
     ViolationSeverity,
 )
+from pacha.shared_kernel.field_reading import may_answer
 from pacha.shared_kernel.identifiers import ObservationFieldId, SequenceId, TrackId
 from pacha.shared_kernel.values import MultilingualText
 
@@ -372,24 +371,6 @@ def comment_readers(readers: Iterable[FieldReaders], roles: frozenset[Role]) -> 
         for role in _COMMENT_READERS[kept_to]
     }
     return tuple(role for role in (Role.COORDINATOR, Role.EXPERT, Role.SPECIALIST) if role in found)
-
-
-def field_state(states: Collection[FieldState]) -> FieldState:
-    """Give the state of a field over its rows, one per track for a field answered per animal.
-
-    The field is Final only when every row is, and Open when one row is (D-269).
-
-    Args:
-        states: The state of each row.
-
-    Returns:
-        The field's state.
-    """
-    if states and all(state is FieldState.FINAL for state in states):
-        return FieldState.FINAL
-    if FieldState.OPEN in states:
-        return FieldState.OPEN
-    return FieldState.UNANNOTATED
 
 
 def notice_kind(

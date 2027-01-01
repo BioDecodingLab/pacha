@@ -16,10 +16,8 @@ from typing import Final
 from pacha.annotation.answering import returned_during
 from pacha.annotation.arrived_state import ARRIVED_STATE, HELD_BY_ARRIVED_RECORDS
 from pacha.annotation.consensus.named_species import NAMES_ANOTHER_SPECIES
-from pacha.annotation.doubt_reads import ENTRY_WAITS_FOR_AN_EXPERT
 from pacha.annotation.escalation_records import escalated_fields, held_fields
 from pacha.annotation.reviewing import AnswerRow, FieldFacts, HeldRow, MessageRow, ProposalRow
-from pacha.annotation.sequence_fields import joined_no_other
 from pacha.annotation.shown_boxes import HiddenBoxes
 from pacha.shared_kernel import dtos
 from pacha.shared_kernel.enumerations import (
@@ -36,6 +34,7 @@ from pacha.shared_kernel.enumerations import (
     TrackKind,
 )
 from pacha.shared_kernel.errors import UnknownIdentifierError
+from pacha.shared_kernel.field_reading import joined_no_other
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BatchId,
@@ -50,6 +49,13 @@ from pacha.shared_kernel.identifiers import (
     PersonId,
     SequenceId,
     TrackId,
+)
+from pacha.shared_kernel.review_waits import (
+    ANSWERED_BY_HER,
+    ENTRY_WAITS_FOR_AN_EXPERT,
+    FLAGGED_BY_HER,
+    SHOWN_TO_HER,
+    waits_for_her,
 )
 from pacha.shared_kernel.views import identifier_list
 
@@ -69,31 +75,11 @@ _BOX_ORIGINS: Final = MappingProxyType(
 # batch until the record of her escalation arrives, as every other computer does (D-370).
 _HELD: Final = f"CASE WHEN :arrived_only = 1 THEN {HELD_BY_ARRIVED_RECORDS} ELSE h.held = 1 END"
 
-# The columns that describe one row of a field for one person, with the statements that tell what
-# she did with it. A discarded answer counts as no answer (D-521). The doubt of a queue entry that
-# she raised, or an answer of hers that flags the field, makes it flagged (UC-16 E2). Her doubt of
-# a model's label waits for no review batch, so it takes no work from her (UC-21 V16.2, D-943). Her
-# own computer keeps a field that she showed while its record waits, so a read of what arrived
-# leaves that field out, as every other computer does (D-370).
+# The columns that describe one row of a field for one person, with what she did with it. The
+# conditions sit in the kernel, whose list of the sequences left to review reads them too.
 _ROW_COLUMNS: Final = (
     "s.id, s.sequence, s.lead,"  # noqa: S608  # nosec B608  # Fixed text, no value.
-    " EXISTS (SELECT 1 FROM shown_field w WHERE w.field_of_a_sequence = s.id"
-    "  AND w.person = :member AND (:arrived_only = 0 OR w.arrived_at IS NOT NULL)),"
-    " EXISTS (SELECT 1 FROM review_queue_entry q"
-    f"  WHERE q.field_of_a_sequence = s.id AND {ENTRY_WAITS_FOR_AN_EXPERT})"
-    # The batch of an experts' check asks each of its fields without a queue entry (UC-47 V6).
-    " OR EXISTS (SELECT 1 FROM held_field h JOIN review_batch k ON k.id = h.review_batch"
-    f"  WHERE h.field_of_a_sequence = s.id AND {_HELD} AND k.checked_by = :member),"
-    " EXISTS (SELECT 1 FROM answer x JOIN observation xo ON xo.id = x.id"
-    "  WHERE xo.field_of_a_sequence = s.id AND x.classified_by = :member"
-    "  AND (:arrived_only = 0 OR x.counted = 1)"
-    "  AND x.id NOT IN (SELECT answer FROM discard_discarded_answers)),"
-    " EXISTS (SELECT 1 FROM answer x JOIN observation xo ON xo.id = x.id"
-    "  WHERE xo.field_of_a_sequence = s.id AND x.classified_by = :member AND x.flagged = 1"
-    "  AND (:arrived_only = 0 OR x.counted = 1)"
-    "  AND x.id NOT IN (SELECT answer FROM discard_discarded_answers))"
-    " OR EXISTS (SELECT 1 FROM review_queue_entry q"
-    "  WHERE q.field_of_a_sequence = s.id AND q.raised_by = :member AND q.model_label IS NULL),"
+    f" {SHOWN_TO_HER}, {waits_for_her(_HELD)}, {ANSWERED_BY_HER}, {FLAGGED_BY_HER},"
     " EXISTS (SELECT 1 FROM sequence_repair r WHERE r.sequence = s.sequence AND r.in_repair = 1),"
     " (SELECT r.returned_at FROM sequence_repair r WHERE r.sequence = s.sequence)"
 )
@@ -101,7 +87,9 @@ _ROW_COLUMNS: Final = (
 # Both statements join only the fixed text above, never a value, so no input reaches their text.
 # A row starts with the time the holder's assignment was issued, which tells whether a return from
 # repair came during it (UC-16 E1.2). A take whose record has not arrived gives no row: PACHA issues
-# its assignment only once the take counts, and may still take it back (UC-01 main.4, E9.1).
+# its assignment only once the take counts, and may still take it back (UC-01 main.4, E9.1). The
+# kernel's sequences_left_to_review lists the sequences of the same rows, so a change of one changes
+# the other.
 _REVIEW_ROWS: Final = (
     f"SELECT a.id, b.batch, a.issued_at, {_ROW_COLUMNS}"  # noqa: S608  # nosec B608  # Fixed columns, no value.
     " FROM assignment a JOIN batch_assignment b ON b.id = a.id"

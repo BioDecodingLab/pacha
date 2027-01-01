@@ -5,7 +5,6 @@ The flows are V5, V7, main-delete and E3.
 
 import datetime as dt
 
-from pacha.annotation.domain import may_answer
 from pacha.annotation.errors import (
     FieldOrValueInUse,
 )
@@ -19,6 +18,7 @@ from pacha.shared_kernel.enumerations import (
     ValueStatus,
 )
 from pacha.shared_kernel.errors import InvalidInputError
+from pacha.shared_kernel.field_reading import may_answer
 from pacha.shared_kernel.identifiers import (
     FieldValueId,
     ObservationFieldId,

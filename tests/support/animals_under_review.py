@@ -15,6 +15,7 @@ from pacha.annotation.consensus.field_states import FieldStates
 from pacha.annotation.consult_reads import ConsultRows
 from pacha.annotation.domain import Audit, AuditDisagreement
 from pacha.annotation.doubt_reads import DoubtRows, RowInReview
+from pacha.annotation.ports import ExchangesOfRecords
 from pacha.shared_kernel.dtos import (
     Answer,
     BatchSummary,
@@ -78,6 +79,7 @@ class AnimalsUnderReview:  # pylint: disable=too-many-public-methods  # One for 
         experts: FakeExperts | None = None,
         apart: bool = False,
         counts_places: bool = False,
+        exchanges: ExchangesOfRecords | None = None,
     ) -> Iterator[Self]:
         """Found the scene in a folder, and close its files at the end of the with block.
 
@@ -88,11 +90,14 @@ class AnimalsUnderReview:  # pylint: disable=too-many-public-methods  # One for 
             counts_places: Whether the consensus rule limits the people of each batch from the
                 start, also when a take arrives. A scene with more annotators than places counts
                 them later, with ``count_places``.
+            exchanges: Tells which exchange brought a record, or None to note no changed field.
 
         Yields:
             The scene, whose three people hold the annotation batch and answered nothing.
         """
-        with PartitionWorld.open(folder, experts=experts, counts_places=counts_places) as world:
+        with PartitionWorld.open(
+            folder, experts=experts, counts_places=counts_places, exchanges=exchanges
+        ) as world:
             batch = FoundedBatch.found(world, sequences=2 if apart else 1)
             give_facts(world, batch.offer.sequences)
             first, second = batch.with_the_next_sequence() if apart else batch.with_more_animals(1)

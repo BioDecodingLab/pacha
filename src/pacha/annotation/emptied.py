@@ -32,8 +32,8 @@ from pacha.annotation.arrived_state import (
 from pacha.annotation.consensus.experts import ExpertsInForce
 from pacha.annotation.escalation_records import gave_back_every_field, settle_escalation
 from pacha.annotation.review_reads import ReviewReads
-from pacha.annotation.sequence_fields import joined_no_other
 from pacha.shared_kernel.enumerations import AssignmentState, FieldState
+from pacha.shared_kernel.field_reading import joined_no_other
 from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import AssignmentId, FieldOfASequenceId, PersonId
 from pacha.shared_kernel.records import Record

@@ -418,6 +418,24 @@ def cut_one_batch(
     )
 
 
+def offer_the_card(founder: Member, card: Path) -> tuple[SurveyId, ObservationType]:
+    """Import a new card and offer its sequences as one annotation batch (UC-13, UC-14, UC-06).
+
+    Args:
+        founder: The coordinator, on the founder's computer.
+        card: The card's folder, which must not exist yet.
+
+    Returns:
+        The card's survey, and the observation type, the one field that the batch asks.
+    """
+    survey = register_a_visit(founder)
+    import_the_card(founder, card)
+    field = observation_type(founder)
+    cut_one_batch(founder, survey, field, enumerations.BatchKind.ANNOTATION)
+    founder.synchronise()
+    return survey, field
+
+
 def take_the_batch(annotator: Member) -> AssignmentId:
     """Receive the offers, take the first one and wait for its photos (UC-01).
 
@@ -477,28 +495,53 @@ def answer_sequence(
 
 
 def answer_the_batch(annotator: Member, answers: Sequence[dtos.FieldAnswer]) -> None:
-    """Take the offered batch and answer each of its sequences in the order shown (UC-01, UC-02).
+    """Take the offered batch, answer its sequences in the order shown, and send the answers.
 
     Args:
         annotator: The annotator, on their own computer.
         answers: One answer for each sequence, in the order shown.
     """
-    assignment = take_the_batch(annotator)
-    for place, answer in enumerate(answers):
-        shown = annotator.call(
-            "get_next_sequence", annotator=annotator.person, assignment=assignment
-        )
-        assert isinstance(shown, dtos.SequenceToAnswer)
-        sequence = shown.sequence
-        assert sequence is not None
-        answer_sequence(
-            annotator, assignment, sequence, _track_of(annotator, sequence, shown), answer
-        )
-        left = annotator.call(
-            "count_sequences_left", holder=annotator.person, assignment=assignment
-        )
-        assert left == len(answers) - place - 1
+    answer_each_sequence(annotator, take_the_batch(annotator), answers)
     annotator.synchronise()
+
+
+def answer_each_sequence(
+    annotator: Member, assignment: AssignmentId, answers: Sequence[dtos.FieldAnswer]
+) -> None:
+    """Answer each sequence of a taken batch in the order shown (UC-01, UC-02).
+
+    The answers wait on the annotator's computer until its next exchange.
+
+    Args:
+        annotator: The annotator, on their own computer.
+        assignment: The open assignment.
+        answers: One answer for each sequence, in the order shown.
+    """
+    for place, answer in enumerate(answers):
+        assert answer_next_sequence(annotator, assignment, answer) == len(answers) - place - 1
+
+
+def answer_next_sequence(
+    annotator: Member, assignment: AssignmentId, answer: dtos.FieldAnswer
+) -> int:
+    """Answer the sequence that a taken batch shows next (UC-01, UC-02).
+
+    Args:
+        annotator: The annotator, on their own computer.
+        assignment: The open assignment, with a sequence left to answer.
+        answer: The answer on the animal's field.
+
+    Returns:
+        The sequences that are left to answer.
+    """
+    shown = annotator.call("get_next_sequence", annotator=annotator.person, assignment=assignment)
+    assert isinstance(shown, dtos.SequenceToAnswer)
+    sequence = shown.sequence
+    assert sequence is not None
+    answer_sequence(annotator, assignment, sequence, _track_of(annotator, sequence, shown), answer)
+    left = annotator.call("count_sequences_left", holder=annotator.person, assignment=assignment)
+    assert isinstance(left, int)
+    return left
 
 
 def _wait_for_the_photos(annotator: Member) -> None:

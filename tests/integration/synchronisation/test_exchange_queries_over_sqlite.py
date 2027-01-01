@@ -5,20 +5,33 @@ exchange writes them, then reads them through the service.
 """
 
 import datetime as dt
+import uuid
+from collections.abc import Collection
+from collections.abc import Set as AbstractSet
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
 
-from pacha.shared_kernel.dtos import RecordFileRef
+from pacha.shared_kernel.dtos import FieldStateChange, RecordFileRef
 from pacha.shared_kernel.enumerations import ExchangeOutcome as ShownOutcome
 from pacha.shared_kernel.enumerations import (
+    FieldState,
     RefusedActReason,
+    Role,
     SynchronisationScope,
     SynchronisationTrigger,
 )
 from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.files import to_column
-from pacha.shared_kernel.identifiers import ComputerKeyId
+from pacha.shared_kernel.identifiers import (
+    ComputerKeyId,
+    ObservationFieldId,
+    PersonId,
+    SequenceId,
+)
+from pacha.shared_kernel.views import ExchangeLog
+from pacha.synchronisation.changed_fields import FieldsOfAnExchange
 from pacha.synchronisation.errors import KeyFilesNotRemembered
 from pacha.synchronisation.exchange_store import ExchangeOutcome, FileState
 from pacha.synchronisation.schedule import clock_trigger
@@ -320,3 +333,50 @@ def test_the_outbox_counts_each_waiting_record_until_its_file_reaches_the_store(
         iker.synchronise(SynchronisationTrigger.REQUEST)
 
         assert (before, iker.outbox.size()) == (3, 0)
+
+
+@dataclass
+class _ChangesOf(FieldsOfAnExchange):
+    """Annotation's view, which gives one changed field and keeps what each call asked."""
+
+    change: FieldStateChange
+    asked: list[tuple[list[dt.datetime], PersonId, AbstractSet[Role]]] = field(default_factory=list)
+
+    def changed_by(
+        self, exchanges: Collection[ExchangeLog], reader: PersonId, roles: AbstractSet[Role]
+    ) -> list[FieldStateChange]:
+        """Keep the call and give the change."""
+        self.asked.append(([each.started_at for each in exchanges], reader, roles))
+        return [self.change]
+
+
+def test_the_report_asks_for_the_fields_of_each_exchange_since_the_last_that_completed(
+    tmp_path: Path,
+) -> None:
+    change = FieldStateChange(
+        sequence=SequenceId(uuid.uuid4()),
+        observation_field=ObservationFieldId(uuid.uuid4()),
+        state=FieldState.FINAL,
+        final_value="Venado",
+        still_needed=None,
+    )
+    fields = _ChangesOf(change)
+    with open_founding(tmp_path, fields=fields) as world:
+        _founded(world)
+        log(world, (at(8, 30), at(8, 31)), ExchangeOutcome.STOPPED)
+        log(world, (at(8, 40), at(8, 41)), ExchangeOutcome.COMPLETED)
+        world.service.get_exchange_report(founder_id(world))
+        log(world, (at(8, 50), at(8, 51)), ExchangeOutcome.STOPPED)
+        log(world, (at(8, 55), at(8, 56)), ExchangeOutcome.UNREACHABLE)
+        log(world, (at(9, 0), at(9, 1)), ExchangeOutcome.COMPLETED)
+        log(world, (at(9, 5), at(9, 6)), ExchangeOutcome.STOPPED)
+
+        report = world.service.get_exchange_report(founder_id(world))
+
+        # An exchange that did not complete leaves no report of its own. The next one that
+        # completed covers it, and the one of 9:05 waits for that one (UC-10 E2).
+        covered = [at(8, 30), at(8, 40)], [at(8, 50), at(8, 55), at(9, 0)]
+        assert report.fields_changed == (change,)
+        assert fields.asked == [
+            (exchanges, founder_id(world), {Role.COORDINATOR}) for exchanges in covered
+        ]

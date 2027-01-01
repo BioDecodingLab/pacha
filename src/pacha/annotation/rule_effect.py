@@ -37,7 +37,6 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Final
 
-from pacha.annotation.answering import field_state
 from pacha.annotation.arrival_roles import RolesHeld
 from pacha.annotation.batch_records import ASKED_FIELDS, answered_by
 from pacha.annotation.batch_recount import STATES_OF_SEQUENCE
@@ -57,7 +56,6 @@ from pacha.annotation.matched_tracks import MatchedTracks
 from pacha.annotation.ports import ModelReads, RolesOnArrival
 from pacha.annotation.rule_reading import values_of
 from pacha.annotation.rule_records import RuleReads
-from pacha.annotation.sequence_fields import joined_no_other
 from pacha.annotation.species_groups import NO_GROUPS, SpeciesGroups
 from pacha.annotation.voted_boxes import VotedBoxes
 from pacha.shared_kernel.dtos import (
@@ -81,6 +79,7 @@ from pacha.shared_kernel.enumerations import (
     MembershipEnd,
     Role,
 )
+from pacha.shared_kernel.field_reading import joined_no_other
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BatchCode,
@@ -94,7 +93,7 @@ from pacha.shared_kernel.identifiers import (
     SequenceId,
     SpeciesId,
 )
-from pacha.shared_kernel.sequence_states import is_complete
+from pacha.shared_kernel.sequence_states import field_state, is_complete
 from pacha.shared_kernel.values import ActivePerson, ArrivalKey
 
 # A field of a track that joined another holds no answer, and the vote reads the animal's field.

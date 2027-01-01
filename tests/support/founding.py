@@ -10,7 +10,8 @@ store, so a test sees the folders and files that the adapter makes.
 import datetime as dt
 import hashlib
 import json
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
+from collections.abc import Set as AbstractSet
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -21,6 +22,7 @@ from pacha.shared_kernel.bus import RecordBus, WaitingRecord, WaitingRecords
 from pacha.shared_kernel.dtos import (
     AssignmentSummary,
     BackupHeld,
+    FieldStateChange,
     FoundingDetails,
     RecordFileRef,
     SharedFolder,
@@ -30,6 +32,7 @@ from pacha.shared_kernel.dtos import (
 from pacha.shared_kernel.enumerations import (
     ClientAudience,
     FolderKind,
+    Role,
     StorageKind,
     SynchronisationScope,
     SynchronisationTrigger,
@@ -41,9 +44,11 @@ from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.seen_versions import SeenVersions
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
 from pacha.shared_kernel.values import UncountedAnswer
+from pacha.shared_kernel.views import ExchangeLog
 from pacha.synchronisation.activity import PersonActivity
 from pacha.synchronisation.adapters.organisation_folder import KeptOrganisationFolder
 from pacha.synchronisation.assignments import AssignmentsOfAPerson
+from pacha.synchronisation.changed_fields import FieldsOfAnExchange
 from pacha.synchronisation.domain import LocalSettings
 from pacha.synchronisation.exchange_sources import ExchangeRun, FolderList, ThisComputersWaiting
 from pacha.synchronisation.folder_paths import WholeFolder
@@ -162,6 +167,26 @@ class NotedExchange(NoExchange):
         self.runs.append((member, trigger, scope))
         if self.failure is not None:
             raise self.failure
+
+
+class NoChangedFields(FieldsOfAnExchange):
+    """Annotation's view of the fields that an exchange changed, for a test that annotates none."""
+
+    def changed_by(
+        self, exchanges: Collection[ExchangeLog], reader: PersonId, roles: AbstractSet[Role]
+    ) -> list[FieldStateChange]:
+        """Give no field.
+
+        Args:
+            exchanges: The exchanges that the report covers.
+            reader: The person who reads the report.
+            roles: The roles that she holds now.
+
+        Returns:
+            An empty list.
+        """
+        del exchanges, reader, roles
+        return []
 
 
 @dataclass
@@ -367,6 +392,7 @@ def founding_world(  # noqa: PLR0913  # pylint: disable=too-many-arguments,too-m
     clock: FakeClock | None = None,
     exchange: ExchangeRun | None = None,
     stamps: StampChecker | None = None,
+    fields: FieldsOfAnExchange | None = None,
 ) -> Iterator[FoundingWorld]:
     """Open a computer in a folder, and close its files when the block ends.
 
@@ -388,6 +414,7 @@ def founding_world(  # noqa: PLR0913  # pylint: disable=too-many-arguments,too-m
         stamps: The check of a notary's stamp, with which a coordinator's computer lists the
             sign-ups that wait on a network drive, as the composed core does (UC-44 E2.4); None
             for a computer that lists its own records alone.
+        fields: The view of the fields that an exchange changed; the default fake lists none.
 
     Yields:
         The world.
@@ -426,6 +453,7 @@ def founding_world(  # noqa: PLR0913  # pylint: disable=too-many-arguments,too-m
             waiting=kept,
             annotation=late_work,
             people_read=SeenVersions.following(bus),
+            fields=NoChangedFields() if fields is None else fields,
         )
         yield FoundingWorld(
             folder,

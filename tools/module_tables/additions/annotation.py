@@ -529,6 +529,26 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         ),
         key=("field_of_a_sequence", "field_value"),
     ),
+    # The report of an exchange lists the fields that it changed on this computer. The rows follow
+    # the order in which this computer received the files, and the record files keep only the order
+    # of the stamps, so a replay leaves the rows (pacha.annotation.exchange_notes).
+    Addition(
+        "field_state_change",
+        "the arbiter's ruling of issue 1141 under D-1114: the report of an exchange lists each "
+        "field whose state differs before and after it (UC-10 main.2)",
+        (
+            required("sequence", "TEXT", "SequenceId"),
+            required("field", "TEXT", "ObservationFieldId: over every animal of the sequence"),
+            required("exchange", "TEXT", "the exchange whose records changed it"),
+            required("started_at", "TEXT", "DateTime (D-371): when that exchange began"),
+            required("state_before", "TEXT", "FieldState: before the exchange"),
+            required("state_after", "TEXT", "FieldState: after its last record so far"),
+            required("arrived_at", "TEXT", "DateTime (D-1091): the arrival of that record"),
+            required("record", "TEXT", "RecordId: that record, which breaks a tie of stamps"),
+        ),
+        key=("sequence", "field", "exchange"),
+        indexes=(("exchange",),),
+    ),
     Addition(
         "field_value",
         "the planner's ruling of 18 November 2026 under D-1114: UC-43 shows a field's "

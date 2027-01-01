@@ -18,7 +18,6 @@ from typing import Final, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
 
-from pacha.annotation.answering import field_state
 from pacha.annotation.arrived_state import ARRIVED_STATE, mark_completed
 from pacha.annotation.batch_acts import ActId, ActMark, BatchAct, BatchSight, act_counts
 from pacha.annotation.batch_reads import BatchActReads
@@ -42,6 +41,7 @@ from pacha.shared_kernel.identifiers import (
     SequenceId,
 )
 from pacha.shared_kernel.records import Record, Verdict
+from pacha.shared_kernel.sequence_states import field_state
 from pacha.shared_kernel.values import ArrivalKey
 from pacha.shared_kernel.views import identifier_list
 

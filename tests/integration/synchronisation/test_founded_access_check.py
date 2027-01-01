@@ -22,7 +22,7 @@ import logging
 import uuid
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Final
 
@@ -43,9 +43,15 @@ from pacha.shared_kernel.enumerations import (
 from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import ComputerKeyId, ObservationFieldId, PersonId, RecordId
-from pacha.shared_kernel.records import Record, decode_record, new_record_id
+from pacha.shared_kernel.records import Record, Verdict, decode_record, new_record_id
 from pacha.shared_kernel.seen_versions import SeenVersions
-from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
+from pacha.shared_kernel.services import (
+    OUTBOX_FILE,
+    MarkedTime,
+    OneFolder,
+    RecordOutbox,
+    TrustedClock,
+)
 from pacha.shared_kernel.values import ArrivalKey
 from pacha.synchronisation.adapters.notaries import NotaryList
 from pacha.synchronisation.answer_copies import ANSWER_COPY
@@ -88,6 +94,7 @@ from pacha.synchronisation.service import Collaborators, Synchronisation
 from pacha.synchronisation.store import MembershipRows
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
 from pacha.synchronisation.tables import open_own_file
+from tests.support.clock import START
 from tests.support.exchange_world import FakeStampChecker, RecordingWork, World, world_in
 from tests.support.folder_access import LINK
 from tests.support.founding import (
@@ -96,6 +103,7 @@ from tests.support.founding import (
     FakeActivity,
     FakeLateWork,
     FakeOpenAssignments,
+    NoChangedFields,
     access,
 )
 from tests.support.moved_answers import FieldRows
@@ -167,8 +175,12 @@ class _Founder:  # pylint: disable=too-many-instance-attributes  # A test reache
 
 
 @contextmanager
-def _founder(
-    folder: Path, fields: MovedFields | None = None, *, lists_changes: bool = False
+def _founder(  # pylint: disable=too-many-locals  # One local for each part of her computer.
+    folder: Path,
+    fields: MovedFields | None = None,
+    *,
+    lists_changes: bool = False,
+    founded_at: dt.datetime = START,
 ) -> Iterator[_Founder]:
     secrets = FakeComputerKeyStore()
     kept = FakeOrganisationFolders(WholeFolder(_ROOT))
@@ -176,7 +188,7 @@ def _founder(
     script = ConsoleScript()
     notices = KeptNotices()
     with (
-        world_in(folder / "world") as world,
+        world_in(folder / "world", start=founded_at) as world,
         open_own_file(folder) as own,
         RecordOutbox(folder / OUTBOX_FILE, OneFolder(_SHARED)) as outbox,
     ):
@@ -221,6 +233,7 @@ def _founder(
                 waiting=ThisComputersWaiting(own, outbox, folders),
                 annotation=FakeLateWork(),
                 people_read=SeenVersions.following(bus),
+                fields=NoChangedFields(),
             ),
         )
         service.found_organisation(access(), PLACE, DETAILS)
@@ -245,6 +258,49 @@ def test_a_coordinators_exchange_reads_the_folders_by_their_names_and_removes_a_
         assert {kind for _, kind, _ in founder.notices.told} == {NoticeKind.FOLDER_ACCESS}
         waiting = {record.type for record in founder.outbox.records_for(_SHARED)}
         assert FOLDER_ACCESS_REMOVAL in waiting
+
+
+class _WholeSeconds(TrustedClock):
+    """The time that a notary stamps: the clock's, without its fraction of a second (D-370)."""
+
+    def __init__(self, clock: TrustedClock) -> None:
+        self._clock = clock
+
+    def now(self) -> dt.datetime:
+        """Give the second that holds the clock's instant."""
+        return self._clock.now().replace(microsecond=0)
+
+    def marked_now(self) -> MarkedTime:
+        """Give the same second with the clock's mark."""
+        return replace(self._clock.marked_now(), instant=self.now())
+
+
+def test_an_act_stamped_in_the_second_of_the_founding_counts(tmp_path: Path) -> None:
+    # Her role starts at 9:30:19.9 and every notary stamps 9:30:19, as on a fast drive (#1089).
+    founded_at = START + dt.timedelta(seconds=19, milliseconds=900)
+    with _founder(tmp_path, founded_at=founded_at) as founder:
+        for notary in founder.world.notaries:
+            notary.clock = _WholeSeconds(founder.world.clock)
+        founder.script.accesses[_FOLDERS[FolderKind.COORDINATORS_FOLDER]] = [LINK]
+        # She synchronises within the same second, so one stamp dates her role and her act, and the
+        # identifiers put the act after the role (D-1091).
+        founder.world.clock.advance(dt.timedelta(milliseconds=50))
+
+        # The first exchange removes the link and records it, and the second sends the record.
+        for trigger in (SynchronisationTrigger.REQUEST, SynchronisationTrigger.URGENT_ACT):
+            founder.service.synchronise(
+                founder.person(), trigger, SynchronisationScope.RECORDS_ONLY
+            )
+            # The notaries may stamp again, while the clock stays inside the same second.
+            founder.world.stopwatch.advance(300)
+
+        arrived = {
+            item.record.type: (item.key.stamp, item.record.verdict)
+            for item in ArrivalHistory(founder.own).after(None)
+        }
+        stamped = founded_at.replace(microsecond=0)
+        assert arrived[FOLDER_ACCESS_REMOVAL] == (stamped, Verdict.COUNTS)
+        assert founder.service.list_refused_acts(founder.person()) == []
 
 
 @pytest.mark.parametrize("cut_off", ["store", "notaries"])

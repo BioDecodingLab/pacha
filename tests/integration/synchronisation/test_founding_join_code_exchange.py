@@ -75,6 +75,7 @@ from tests.support.founding import (
     FakeActivity,
     FakeLateWork,
     FakeOpenAssignments,
+    NoChangedFields,
     access,
 )
 from tests.support.moved_answers import FieldRows
@@ -174,6 +175,7 @@ def _founder_computer(
             waiting=waiting,
             annotation=FakeLateWork(),
             people_read=SeenVersions.following(bus),
+            fields=NoChangedFields(),
         )
         yield _Founder(own, secrets, Synchronisation(own, collaborators))
 
@@ -197,6 +199,7 @@ def _join_code_of(computer: Computer, world: World, member: PersonId, secret: st
         waiting=computer.waiting_records,
         annotation=FakeLateWork(),
         people_read=SeenVersions.following(computer.bus),
+        fields=NoChangedFields(),
     )
     return Synchronisation(computer.own, collaborators).get_join_code(member)
 

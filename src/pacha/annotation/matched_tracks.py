@@ -7,7 +7,7 @@ decided under D-1114, reopenable, how the tracks count:
 - Each track that joins gets a row of ``removal_record`` whose ``counts_on`` names the track that
   stays. The reads that leave out a track that a person's join ended (UC-02 V7.4) leave this one
   out too. The reads that keep the fields of an ended track share the condition of
-  ``joined_no_other`` in ``pacha.annotation.sequence_fields``.
+  ``joined_no_other`` in ``pacha.shared_kernel.field_reading``.
 - Its boxes and the rows that name its fields, such as an answer, a message or an escalation, move
   to the track that stays. ``drawn_track`` and ``named_field`` keep what each record names, so the
   rows go back when the tracks part (``count_rows_elsewhere`` of that module).

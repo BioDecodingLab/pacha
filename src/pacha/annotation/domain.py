@@ -229,6 +229,7 @@ from pacha.shared_kernel.enumerations import (
     ValueStatus,
 )
 from pacha.shared_kernel.errors import InvalidInputError, UnknownIdentifierError
+from pacha.shared_kernel.field_reading import may_answer
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BatchCode,
@@ -616,18 +617,6 @@ ASSIGNMENT_KIND: Final = MappingProxyType(
         BatchKind.REVIEW: AssignmentKind.REVIEW,
     }
 )
-# The roles that may answer a field of each kind of readers, or None when every member may. A
-# field kept to the coordinators is answered by them alone, and the coordinators choose whether
-# experts and specialists answer a restricted field too (D-955, D-1021).
-_MAY_ANSWER: Final[Mapping[FieldReaders, frozenset[Role] | None]] = MappingProxyType(
-    {
-        FieldReaders.EVERY_MEMBER: None,
-        FieldReaders.COORDINATORS_ONLY: frozenset({Role.COORDINATOR}),
-        FieldReaders.COORDINATORS_EXPERTS_AND_SPECIALISTS: frozenset(
-            {Role.COORDINATOR, Role.EXPERT, Role.SPECIALIST}
-        ),
-    }
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -717,20 +706,6 @@ def opened_by_a_box(answer: "Answer") -> bool:
         and not answer.values
         and answer.number_value is None
     )
-
-
-def may_answer(readers: FieldReaders, roles: "frozenset[Role] | set[Role]") -> bool:
-    """Tell whether a person with these roles may answer a field kept to these readers.
-
-    Args:
-        readers: Who the coordinators allowed to read and answer the field (D-955).
-        roles: The roles the person holds now.
-
-    Returns:
-        True when every member may answer, or when one of her roles is among the allowed ones.
-    """
-    allowed = _MAY_ANSWER[readers]
-    return allowed is None or not allowed.isdisjoint(roles)
 
 
 @dataclass(frozen=True, slots=True)

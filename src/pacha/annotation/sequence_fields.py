@@ -18,6 +18,7 @@ from typing import Final
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from pacha.shared_kernel.enumerations import FieldState, ReviewReason
+from pacha.shared_kernel.field_reading import joined_no_other
 from pacha.shared_kernel.identifiers import (
     FieldOfASequenceId,
     ObservationFieldId,
@@ -96,26 +97,6 @@ _COUNT_ON_THE_NAMED: Final = tuple(
     f" SET {each.column} = named_field, named_field = NULL WHERE named_field = :named"
     for each in _NAMING_A_FIELD
 )
-
-
-def joined_no_other(row: str) -> str:
-    """Write the SQL condition that leaves out the fields of a track that joined another.
-
-    No answer lies on such a field, so its row stays Unannotated for good. A read that counted
-    the row would never show the field as Done (UC-37 main.1, D-1114). The condition keeps the
-    row of a whole sequence, which has no track, and the rows of an animal that a person removed.
-
-    Args:
-        row: The name that the statement gives to its row of ``field_of_a_sequence``.
-
-    Returns:
-        The condition, which takes no parameter.
-    """
-    return (
-        "NOT EXISTS"  # noqa: S608  # nosec B608  # The name of a row in a fixed statement.
-        " (SELECT 1 FROM removal_record r"
-        f" WHERE r.counts_on IS NOT NULL AND r.removed = {row}.track)"
-    )
 
 
 def on_no_joined_track(field: str) -> str:

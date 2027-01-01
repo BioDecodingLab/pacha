@@ -46,6 +46,12 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "brought_file" (\n'
+            '  "file" TEXT NOT NULL PRIMARY KEY, -- Fingerprint: the accepted file\n'
+            '  "exchange" TEXT NOT NULL -- the row of exchange_log that brought it\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "bundle" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the Bundle\n'
             '  "folder" TEXT NOT NULL, -- SharedFolder\n'
@@ -234,6 +240,7 @@ TABLES: Final = Tables(
             '  "id" TEXT NOT NULL PRIMARY KEY, -- RecordId: the late act that counts\n'
             "  -- DateTime (D-371): the later of the two arrivals\n"
             '  "counted_from" TEXT NOT NULL,\n'
+            '  "decision" TEXT NOT NULL, -- RecordId: the first decision that counts it\n'
             '  "reason" TEXT NOT NULL -- str: why the arrival check refused the act\n'
             ") STRICT"
         ),

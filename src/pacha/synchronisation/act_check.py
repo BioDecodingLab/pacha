@@ -56,6 +56,7 @@ from pacha.shared_kernel.enumerations import (
 from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId, RecordId
 from pacha.shared_kernel.records import Record, Verdict
+from pacha.shared_kernel.role_grants import role_has_begun
 from pacha.shared_kernel.values import ArrivalKey
 from pacha.synchronisation import records
 from pacha.synchronisation.answer_copies import ANSWER_COPY, AnswerCopyBody
@@ -205,7 +206,7 @@ class _Grant:
 
     def holds_at(self, moment: dt.datetime) -> bool:
         """Tell whether the grant is in force at an instant, its last instant included (D-265)."""
-        return self.valid_from <= moment and not self.expired_at(moment)
+        return role_has_begun(self.valid_from, moment) and not self.expired_at(moment)
 
     def expired_at(self, moment: dt.datetime) -> bool:
         """Tell whether the grant's end date lies before an instant (D-278)."""
@@ -286,7 +287,7 @@ class _RoleGrants:
         elif replaced is not None:
             holder, removed = replaced
             # A grant removed before its first instant never gave its role.
-            if removed.valid_from <= arrived_at:
+            if role_has_begun(removed.valid_from, arrived_at):
                 self._removed.setdefault(holder, set()).add(removed.role)
 
     def in_force(self, person: PersonId, at: dt.datetime) -> frozenset[Role]:

@@ -115,6 +115,9 @@ def team(tmp_path_factory: pytest.TempPathFactory) -> Iterator[_Team]:
                 "copy of a later decision": _copy(olga, answer, minute=5, counted_from=9),
                 "of a minute between": iker.record(ANSWER),
                 "copy of the last answer": _copy(olga, iker.record(ANSWER), minute=7),
+                "counted copy of a second answer": _copy(
+                    olga, iker.record(ANSWER), minute=6, counted_from=8
+                ),
                 "copy of another": _copy(olga, _with_another_body(answer), minute=4),
                 "count by nadia": by_nadia,
                 "count nadia's": _decision(olga, by_nadia, LateActsChoice.COUNT),
@@ -325,6 +328,58 @@ def test_a_decision_that_arrives_first_waits_for_the_act(
 
     assert _verdict_on(computer, answer) == (Verdict.COUNTS.value, None)
     assert computer.heard(answer) == [ArrivalKey(stamp_at(8), answer.identifier)]
+
+
+@pytest.mark.parametrize(
+    ("exchanges", "counted_in"),
+    [
+        pytest.param([{"answer": 5}, {"count": 8}], 1, id="the decision comes later"),
+        pytest.param([{"count": 5}, {"answer": 8}], 1, id="the decision comes first"),
+        pytest.param([{"count": 8}, {"answer": 5}], 1, id="the act comes late"),
+        pytest.param(
+            [{"answer": 5}, {"count by nadia": 6}, {"count nadia's": 8}],
+            2,
+            id="a decision that came too late itself",
+        ),
+        pytest.param(
+            [{"answer": 5}, {"count": 8}, {"count by nadia": 9, "count nadia's": 10}],
+            1,
+            id="a second decision",
+        ),
+        pytest.param(
+            [{"copy without a decision": 10}, {"copy": 11}, {"copy of a later decision": 12}],
+            1,
+            id="copies alone",
+        ),
+        pytest.param(
+            [{"counted copy of a second answer": 10}, {"copy": 11}],
+            1,
+            id="a copy of a second act before",
+        ),
+    ],
+)
+def test_a_late_act_counts_since_the_exchange_that_brings_the_last_record_it_needs(
+    computer: StoreReading, team: _Team, exchanges: Sequence[Mapping[str, int]], counted_in: int
+) -> None:
+    begun = []
+    for number, brought in enumerate(exchanges):
+        begun.append(computer.begin_exchange(20 + number))
+        _land(computer, team, **brought)
+
+    # The report of the exchange lists the fields that the answer changed by counting (UC-10
+    # main.2).
+    assert computer.exchanges.that_counted(team.made["answer"].identifier) == begun[counted_in]
+
+
+def test_a_late_act_that_no_decision_counts_has_no_exchange_since_which_it_counts(
+    computer: StoreReading, team: _Team
+) -> None:
+    brought_in = computer.begin_exchange(20)
+    _land(computer, team, answer=5, leave=8)
+
+    answer = team.made["answer"].identifier
+    assert computer.exchanges.that_brought(answer) == brought_in
+    assert computer.exchanges.that_counted(answer) is None
 
 
 def test_an_act_loses_its_count_with_the_file_of_the_decision(

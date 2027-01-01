@@ -100,6 +100,7 @@ from pacha.shared_kernel.services import RecordOutbox, TrustedClock
 from pacha.synchronisation import domain, errors, guide
 from pacha.synchronisation.activity import PersonActivity
 from pacha.synchronisation.assignments import AssignmentsOfAPerson
+from pacha.synchronisation.changed_fields import FieldsOfAnExchange
 from pacha.synchronisation.client_rows import ClientRows
 from pacha.synchronisation.commitments import CommitmentRows, ConfidentialityCommitment
 from pacha.synchronisation.domain import (
@@ -193,6 +194,7 @@ class Collaborators:
         annotation: The answers that Annotation keeps as not counted, from its view (D-1038).
         people_read: The version of each person that each coordinator last saw, so that a change
             over another coordinator's is refused (UC-36 E8).
+        fields: Annotation's view of the fields whose state an exchange changed (D-1038).
     """
 
     storage: StorageProviderPort
@@ -208,6 +210,7 @@ class Collaborators:
     waiting: WaitingRecords
     annotation: UncountedAnswersSource
     people_read: SeenVersions[PersonId, RecordVersion]
+    fields: FieldsOfAnExchange
 
 
 # The kind of act that each type of record makes when it changes a person's access (UC-36 E12.2):
@@ -1158,7 +1161,6 @@ class Synchronisation:
             files_missing: the record files missing from a computer's series, by computer key,
                 folder and number (UC-10 E14.1; D-581).
         """
-        del member  # The report is this computer's, which the person reads (UC-10 main.2).
         # An exchange that could not reach the store, stopped halfway or met a refusing or full
         # store leaves no new report, and get_exchange_status says why (B1; UC-10 E1 to E3).
         with self._own.transaction() as connection:
@@ -1167,22 +1169,31 @@ class Synchronisation:
             if last is None:
                 message = "no exchange has completed on this computer"
                 raise UnknownIdentifierError(message)
+            covered = reads.reported_with(last)
             not_counted = reads.refused_in(last)
             media_sent = reads.media_sent_in(last)
+            roles = MembershipRows(connection).roles_in_force(
+                member, self._collaborators.clock.now()
+            )
         # The files of kept bytes open as an attached schema, which SQLite cannot attach inside a
         # transaction, so the missing files are read once the block above has closed.
         missing = ExchangeStore(self._own).missing_files()
-        # The fields that changed come from Annotation's view and the media that wait or did not
-        # fit from Media's view, which keep skeleton bodies, so the report leaves them empty. No
-        # part of PACHA downloads media during an exchange yet, so none came down (D-1038,
-        # D-1057); the task that receives a batch's photos (UC-10 E7) will count them.
+        # The rest of the report is this computer's. The fields alone depend on the reader, who
+        # sees no field that her roles do not open and no Final value of a sequence that she still
+        # has to answer or to review (D-955, D-1018). An exchange that stopped halfway has no report
+        # of its own, so this one lists what the records that it received changed (UC-10 E2).
+        fields_changed = self._collaborators.fields.changed_by(covered, member, roles)
+        # The media that wait or did not fit come from Media's view, which keeps skeleton bodies,
+        # so the report leaves them empty. No part of PACHA downloads media during an exchange
+        # yet, so none came down (D-1038, D-1057); the task that receives a batch's photos
+        # (UC-10 E7) will count them.
         return ExchangeReport(
             synchronised_at=last.finished_at,
             records_sent=last.sent_records,
             records_received=last.received_records,
             media_sent=media_sent,
             media_received=0,
-            fields_changed=(),
+            fields_changed=tuple(fields_changed),
             media_waiting=(),
             records_not_counted=not_counted,
             media_not_fitted=(),

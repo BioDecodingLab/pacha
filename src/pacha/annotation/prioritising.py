@@ -14,10 +14,10 @@ from typing import Final
 from uuid import UUID
 
 from pacha.annotation.domain import PrioritisedSet
-from pacha.annotation.sequence_fields import joined_no_other
 from pacha.shared_kernel.dtos import HeldSequence
 from pacha.shared_kernel.enumerations import BatchState, FieldState
 from pacha.shared_kernel.errors import UnknownIdentifierError
+from pacha.shared_kernel.field_reading import joined_no_other
 from pacha.shared_kernel.identifiers import (
     BatchId,
     ModelId,

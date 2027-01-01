@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Self
 
+from pacha.annotation.ports import ExchangesOfRecords
 from pacha.shared_kernel.enumerations import FieldState, HandBackReason, Role
 from pacha.shared_kernel.identifiers import ObservationFieldId, PersonId, RecordId, SequenceId
 from pacha.shared_kernel.records import Record
@@ -36,17 +37,20 @@ class LateAnswerScene:
 
     @classmethod
     @contextmanager
-    def open(cls, folder: Path, *, landed: bool = True) -> Iterator[Self]:
+    def open(
+        cls, folder: Path, *, landed: bool = True, exchanges: ExchangesOfRecords | None = None
+    ) -> Iterator[Self]:
         """Open the scene in a folder, and close its files at the end of the with block.
 
         Args:
             folder: A folder of the test's own.
             landed: Whether the late answer has arrived; False leaves its landing to the test.
+            exchanges: Tells which exchange brought a record, or None to note no changed field.
 
         Yields:
             The scene.
         """
-        with PartitionWorld.open(folder) as world:
+        with PartitionWorld.open(folder, exchanges=exchanges) as world:
             votes = VoteScene.found(world)
             for voter in (votes.first, votes.annotator()):
                 votes.answer(voter)

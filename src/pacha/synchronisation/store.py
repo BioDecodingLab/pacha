@@ -967,8 +967,8 @@ class MembershipRows:
         """List the roles a person holds at an instant.
 
         The kernel's ``role_grant_at`` decides each grant, so these rows and the people view
-        apply one rule: a grant holds from its first instant to its last, both included, and no
-        more from the instant a coordinator removed it (D-278).
+        apply one rule: a grant holds from the second of its first instant to its last instant,
+        and no more from the instant a coordinator removed it (D-278, D-1114).
 
         Args:
             person: The person's identifier.

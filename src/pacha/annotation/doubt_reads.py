@@ -31,7 +31,6 @@ from pacha.annotation.consensus.review_queue import (
     DRAWN_REASONS,
     FIELD_REASONS,
     RECORDED_DOUBT_WAITS,
-    STANDING_EXPERT_ANSWER,
     ReviewQueue,
 )
 from pacha.shared_kernel.enumerations import (
@@ -51,6 +50,7 @@ from pacha.shared_kernel.identifiers import (
     SpeciesGroupId,
     TrackId,
 )
+from pacha.shared_kernel.review_waits import STANDING_EXPERT_ANSWER
 from pacha.shared_kernel.views import identifier_list
 
 # An experts' check asks the experts to repeat fields that review batches also hold, so it keeps no
@@ -61,23 +61,6 @@ _HELD: Final = (
     " JOIN field_of_a_sequence f ON f.id = h.field_of_a_sequence"
     " WHERE h.held = 1 AND b.state = ? AND r.is_experts_check = 0"
 )
-# Whether the entry q of the review queue waits for an expert, for the reads of the experts' side.
-# The mark of a sensitive species ends at the first expert's agreement, because annotators may
-# answer again from then on (D-741, D-944). Her agreement alone makes no such species Final, so the
-# entry still waits for a second expert while the row is not Final and an answer of an expert or a
-# specialist stands on it (UC-07 V3, UC-16 post). Two kinds of read ask the mark alone:
-# - The reads that decide what annotators may answer.
-# - _ROWS_HELD_BY below. A review batch keeps such a species that an expert answered until it is
-#   Final, and BatchLimits.of_experts asks for each kept row that is not Final, so the second expert
-#   has her place in the batch without this condition.
-ENTRY_WAITS_FOR_AN_EXPERT: Final = (
-    "(q.waiting = 1"  # noqa: S608  # nosec B608  # Fixed text, no value.
-    f" OR (q.reason = '{ReviewReason.SENSITIVE_SPECIES.value}' AND EXISTS ("
-    "SELECT 1 FROM field_of_a_sequence w JOIN observation o ON o.field_of_a_sequence = w.id"
-    " JOIN answer a ON a.id = o.id WHERE w.id = q.field_of_a_sequence"
-    f" AND w.state <> '{FieldState.FINAL.value}' AND {STANDING_EXPERT_ANSWER})))"
-)
-
 # A row that waits is on its author's computer alone (D-370), and nobody answers a row whose track a
 # removal ended, so neither leaves work in a review batch.
 #
