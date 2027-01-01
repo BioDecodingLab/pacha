@@ -43,7 +43,6 @@ from tests.support.partition_data import (
     deployment,
     end_membership,
     field_id,
-    filters_of,
     give_dependency,
     give_discarded_answer,
     give_restricted_and_open_fields,
@@ -471,13 +470,6 @@ def test_the_period_narrows_the_scope_and_the_model_mark_reaches_the_proposal(
     assert proposal.sequences_entering == 0
     assert {g.reason: g.count for g in proposal.left_out} == {LeftOutReason.FILTERS_LEAVE_OUT: 6}
     assert proposal.model_unproven is True
-
-
-def test_a_filter_that_waits_for_the_answers_stops_the_proposal(world: PartitionWorld) -> None:
-    """The species filter is refused, not ignored, so no batch shows what it excludes."""
-    filters = filters_of(species="deer")
-    with pytest.raises(NotImplementedError, match="species"):
-        world.service.get_partition_proposal(_ALMA, _lock(world), _request(filters=filters))
 
 
 def test_the_held_sequences_show_their_batch_with_its_progress(world: PartitionWorld) -> None:

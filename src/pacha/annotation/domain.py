@@ -20,7 +20,7 @@ from collections.abc import Collection, Hashable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from itertools import chain
 from types import MappingProxyType
-from typing import Any, ClassVar, Final, NamedTuple, NewType, Self, TypedDict
+from typing import Any, ClassVar, Final, NamedTuple, NewType, Self, TypedDict, assert_never
 
 from pydantic import JsonValue
 
@@ -201,6 +201,7 @@ from pacha.shared_kernel.enumerations import (
     FieldKind,
     FieldReaders,
     FieldState,
+    FieldStateFilter,
     FileState,
     FinalKind,
     Flank,
@@ -220,6 +221,7 @@ from pacha.shared_kernel.enumerations import (
     Role,
     ScheduleFrequency,
     ScopeLevel,
+    SpeciesBasis,
     TaxonRank,
     ThreatCategory,
     ThreatCategoryProposalState,
@@ -970,7 +972,9 @@ SET_BY_COORDINATOR: Final = "set by the coordinator"
 _REASON_SHARE: Final = 0.5
 _UNSOUND_MEDIA: Final = frozenset({FileState.UNVERIFIED, FileState.UNREADABLE})
 _GONE_MEDIA: Final = frozenset({FileState.IN_THE_RECYCLE_BIN, FileState.ERASED})
-_UNBUILT_FILTERS: Final = (
+# The filters that read the answers and proposals of Annotation's file. The partition judges them,
+# and the listing of Consult sequences does not yet.
+_FILTERS_THE_LISTING_LACKS: Final = (
     "species",
     "observation_type",
     "species_basis",
@@ -1102,29 +1106,182 @@ def difficulty_of_sequence(
 
 
 def refuse_unjudgeable_filters(filters: PartitionFilters | None) -> None:
-    """Refuse a filter that no sequence can be judged by, before any sequence is judged.
+    """Refuse a difficulty that names no class, before any sequence is judged.
 
-    The species, the type of observation, whether the species is Final or proposed and the state of
-    the fields need answers that other tasks write. A filter that the code ignored would show a
-    coordinator batches that her choice excludes, so the partition stops instead. A difficulty is
-    a share that names one of the three classes, so a number outside 0 to 1 names none.
+    A difficulty is a share that names one of the three classes, so a number outside 0 to 1
+    names none.
 
     Args:
         filters: The filters of the listing or of the request.
 
     Raises:
         InvalidInputError: When the difficulty is not a share from 0 to 1.
-        NotImplementedError: When the filters set one that is not built yet.
+    """
+    if filters is None or filters.difficulty is None:
+        return
+    if not 0.0 <= filters.difficulty <= 1.0:
+        message = "the filter by difficulty is a share from 0 to 1"
+        raise InvalidInputError(_DIFFICULTY_INPUT, message)
+
+
+def refuse_filters_the_listing_lacks(filters: PartitionFilters | None) -> None:
+    """Refuse a filter that the listing of Consult sequences does not judge yet.
+
+    A filter that the listing ignored would show a coordinator sequences that her choice
+    excludes, so it stops instead. The partition judges all of these filters.
+
+    Args:
+        filters: The filters of the listing.
+
+    Raises:
+        NotImplementedError: When the filters set one that the listing does not judge.
     """
     if filters is None:
         return
-    if filters.difficulty is not None and not 0.0 <= filters.difficulty <= 1.0:
-        message = "the filter by difficulty is a share from 0 to 1"
-        raise InvalidInputError(_DIFFICULTY_INPUT, message)
-    for name in _UNBUILT_FILTERS:
+    for name in _FILTERS_THE_LISTING_LACKS:
         if getattr(filters, name) is not None:
-            message = f"the filter {name} waits for the tasks that record answers"
+            message = f"the listing does not judge the filter {name} yet"
             raise NotImplementedError(message)
+
+
+@dataclass(frozen=True, slots=True)
+class NamedValues:
+    """The species and observation types that Final fields or proposals name in a sequence.
+
+    Attributes:
+        species: The identifiers of values of the species field, as a proposal on the
+            annotation screen carries them.
+        types: The kinds that values of the observation type name; «Vacía» names none.
+    """
+
+    species: frozenset[str] = frozenset()
+    types: frozenset[TrackKind] = frozenset()
+
+    def __or__(self, other: "NamedValues") -> "NamedValues":
+        """Give what either of the two names."""
+        return NamedValues(self.species | other.species, self.types | other.types)
+
+
+def unite_by_sequence(
+    named: Iterable[tuple[SequenceId, NamedValues]],
+) -> dict[SequenceId, NamedValues]:
+    """Unite what the rows of each sequence name, since a sequence may hold several animals.
+
+    Args:
+        named: Each row's sequence with what the row names.
+
+    Returns:
+        What all the rows of each sequence name.
+    """
+    united: dict[SequenceId, NamedValues] = {}
+    for sequence, values in named:
+        united[sequence] = united.get(sequence, NamedValues()) | values
+    return united
+
+
+@dataclass(frozen=True, slots=True)
+class JudgedProposal:
+    """One proposal of a model for one field of a sequence, as the filter by value judges it.
+
+    Attributes:
+        sequence: The sequence.
+        field: The field that the model proposed for.
+        track: The track of the animal, or None while no tracker ran.
+        probability: How sure the model was; a proposal without a probability counts as 0.
+        value: The value it proposed, or None for a category that no value stands for.
+        named: What that value names.
+    """
+
+    sequence: SequenceId
+    field: ObservationFieldId
+    track: TrackId | None
+    probability: float
+    value: FieldValueId | None
+    named: NamedValues
+
+
+def best_of_each_track(proposals: Iterable[JudgedProposal]) -> list[JudgedProposal]:
+    """Keep the best proposal of each track and every proposal that lies on no track.
+
+    Without a tracker a model makes one proposal for each category it saw, and each may be
+    another animal, so none of them hides another (UC-06 main.1, D-500).
+
+    Args:
+        proposals: The proposals of the current models.
+
+    Returns:
+        For each track and field the proposal with the highest probability, the smaller value
+        among equals so that every computer keeps the same one, and every proposal with no track.
+    """
+    loose: list[JudgedProposal] = []
+    best: dict[tuple[SequenceId, ObservationFieldId, TrackId], JudgedProposal] = {}
+    for proposal in proposals:
+        if proposal.track is None:
+            loose.append(proposal)
+            continue
+        key = (proposal.sequence, proposal.field, proposal.track)
+        kept = best.get(key)
+        if kept is None or _surest_first(proposal) < _surest_first(kept):
+            best[key] = proposal
+    return [*loose, *best.values()]
+
+
+def _surest_first(proposal: JudgedProposal) -> tuple[float, str]:
+    return -proposal.probability, str(proposal.value)
+
+
+@dataclass(frozen=True, slots=True)
+class FilterEvidence:
+    """What Annotation's own file and the current models say of one sequence, for the filters.
+
+    Attributes:
+        final: What its Final fields name.
+        proposed: What the best proposals of the current models name.
+        has_final_asked_field: Whether one of the asked fields, or of the fields they bring, is
+            Final in it.
+    """
+
+    final: NamedValues
+    proposed: NamedValues
+    has_final_asked_field: bool
+
+
+def _named_under(basis: SpeciesBasis | None, evidence: FilterEvidence) -> NamedValues:
+    match basis:
+        case SpeciesBasis.FINAL:
+            return evidence.final
+        case SpeciesBasis.PROPOSED:
+            return evidence.proposed
+        case None:
+            # The window sends no basis, so a value from either source counts.
+            return evidence.final | evidence.proposed
+    assert_never(basis)
+
+
+def passes_answer_filters(filters: PartitionFilters | None, evidence: FilterEvidence) -> bool:
+    """Tell whether a sequence passes the filters that read answers and proposals (UC-06 main.1).
+
+    The species and the observation type are judged by the chosen basis: «Final», «proposed»
+    or either. The state of the fields is judged on the fields she asks and those they bring.
+
+    Args:
+        filters: The filters, or None for none.
+        evidence: What the file and the current models say of the sequence.
+
+    Returns:
+        True when the sequence passes the species, the observation type and the state that the
+        filters set.
+    """
+    if filters is None:
+        return True
+    named = _named_under(filters.species_basis, evidence)
+    if filters.species is not None and filters.species not in named.species:
+        return False
+    if filters.observation_type is not None and filters.observation_type not in named.types:
+        return False
+    return filters.field_state is None or evidence.has_final_asked_field is (
+        filters.field_state is FieldStateFilter.ALREADY_FINAL
+    )
 
 
 def passes_filters(

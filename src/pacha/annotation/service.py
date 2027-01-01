@@ -10,6 +10,7 @@ behind it. A body raises NotImplementedError until the task that builds the oper
 # pylint: disable=too-many-lines  # The generator writes every item of the design here.
 
 import datetime as dt
+import functools
 import json
 import sqlite3
 from collections import Counter, defaultdict
@@ -160,12 +161,14 @@ from pacha.annotation.domain import (
     FieldOfASequence,
     FieldReliability,
     FieldSurroundings,
+    FilterEvidence,
     GroupReliability,
     HeldField,
     Individual,
     LocalWork,
     Merge,
     Message,
+    NamedValues,
     NotPublicMark,
     NotPublicMarkId,
     NumberField,
@@ -188,19 +191,23 @@ from pacha.annotation.domain import (
     ValueImport,
     adjust_proposal,
     batch_code,
+    best_of_each_track,
     count_left_out,
     estimate_difficulty,
     left_out_reason,
     night_share,
     opened_by_a_box,
+    passes_answer_filters,
     passes_filters,
     propose_batches,
     propose_review_batches,
     refuse_annotation_choices,
+    refuse_filters_the_listing_lacks,
     refuse_unfit_merge,
     refuse_unjudgeable_filters,
     room_above_floor,
     room_check,
+    unite_by_sequence,
 )
 from pacha.annotation.doubt_reads import DoubtKey, DoubtRows, FieldRows, RowInReview
 from pacha.annotation.emptied import EmptiedAssignments
@@ -288,6 +295,7 @@ from pacha.annotation.field_rules import (
     repeated_value_name,
     wording_of,
 )
+from pacha.annotation.filter_reads import CurrentProposal, FilterRows
 from pacha.annotation.frames import FrameOrder
 from pacha.annotation.guide import guide_parts
 from pacha.annotation.identifying_reads import IdentifyingReads, IndividualAnswerRow
@@ -345,7 +353,7 @@ from pacha.annotation.rule_effect import RuleEffects
 from pacha.annotation.rule_reading import values_of
 from pacha.annotation.rule_records import RuleReads
 from pacha.annotation.sequence_fields import field_counted_on
-from pacha.annotation.shown_boxes import HiddenBoxes, hidden_boxes
+from pacha.annotation.shown_boxes import HiddenBoxes, hidden_boxes, reaches_threshold
 from pacha.annotation.standing_reads import StandingReads
 from pacha.annotation.subscriber import find_field_of_a_sequence
 from pacha.annotation.validation_report import ValidationReports
@@ -497,6 +505,7 @@ from pacha.shared_kernel.dtos import (
     OfferCounts,
     OpenFieldsNotice,
     OverriddenProposal,
+    PartitionFilters,
     PartitionProposal,
     PartitionRequest,
     PartitionScope,
@@ -935,6 +944,15 @@ class _Members:
 
 def _is_final(rows: list[_FieldRow] | None) -> bool:
     return rows is not None and all(row.state is FieldState.FINAL for row in rows)
+
+
+def _sequences_with_an_animal(detections: Iterable[CurrentProposal]) -> frozenset[SequenceId]:
+    """Give the sequences in which one of the detections names an animal."""
+    return frozenset(
+        each.proposal.sequence
+        for each in detections
+        if TrackKind.ANIMAL in each.proposal.named.types
+    )
 
 
 def _label_of(facts: list[SequenceFacts]) -> str | None:
@@ -5337,19 +5355,17 @@ class Annotation:
 
         Returns:
             Each field of the result and the data it comes from:
-            count: the number of sequences of the request that an open annotation batch holds, or,
-                for a review request, that carry a doubtful field an open review batch holds
-                (UC-06 E2.1, D-517).
+            count: the number of sequences of the request that an open annotation batch holds and
+                that the period and the filters keep, or, for a review request, that carry a
+                doubtful field an open review batch holds (UC-06 E2.1, D-517).
             batches: the open batches that hold them, as batch summaries with their progress
                 (A231; UC-06 E2.1).
 
         Raises:
             shared_kernel.errors.InvalidInputError: A review request sets a filter or blindness,
-                narrows its scope to some sequences, or names a criterion that cuts no review batch.
+                narrows its scope to some sequences, or names a criterion that cuts no review
+                batch; or an annotation request sets a difficulty outside 0 to 1.
         """
-        del (
-            coordinator
-        )  # P1: PACHA identifies her before the call, and no read depends on who asks.
         covered = self._covered_by(request)
         if request.scope.kind is BatchKind.REVIEW:
             refuse_annotation_choices(request)
@@ -5361,9 +5377,19 @@ class Annotation:
             count = len({held.doubt.sequence for held in doubts})
             batches = sorted({held.batch for held in doubts}, key=str)
         else:
+            refuse_unjudgeable_filters(request.filters)
             held_by = self._held_by_open_batches(covered)
-            count = len(held_by)
-            batches = sorted(set(held_by.values()), key=str)
+            asked = request.fields | self._dependencies_of(request.fields)
+            # A held sequence that a filter leaves out counts under the filter, the first cause,
+            # and not under the open batch that holds it (UC-06 E1).
+            passing = self._sequences_that_pass(
+                coordinator,
+                request,
+                self._reads.facts_of(held_by),
+                {field: self._field_rows(field) for field in asked},
+            )
+            count = len(passing)
+            batches = sorted({held_by[sequence] for sequence in passing}, key=str)
         return HeldSequences(
             count=count, batches=tuple(self._summarise_batch(batch) for batch in batches)
         )
@@ -6308,13 +6334,8 @@ class Annotation:
                 cuts no annotation batches (UC-06 main.1, main.2, D-360, D-955, D-1021).
             shared_kernel.errors.InvalidInputError: A review request sets a filter or blindness,
                 narrows its scope to some sequences, or names a criterion that cuts no review batch.
-            NotImplementedError: An annotation request sets a filter that waits for the tasks that
-                record answers, such as the species.
         """
-        del (
-            coordinator
-        )  # P1: PACHA identifies her before the call, and no read depends on who asks.
-        match self._cut(request):
+        match self._cut(coordinator, request):
             case _ReviewCut() as review:
                 return PartitionProposal(
                     batches=tuple(propose_review_batches(request, review.entering, review.facts)),
@@ -6904,6 +6925,7 @@ class Annotation:
         """
         consult = self._need(self._consult, "the consult reads")
         refuse_unjudgeable_filters(filters.partition_filters)
+        refuse_filters_the_listing_lacks(filters.partition_filters)
         if filters.batch is not None:
             self._refuse_unknown_batch(filters.batch)
         if filters.answered_by is not None:
@@ -9334,13 +9356,8 @@ class Annotation:
                 may not ask, as get_partition_proposal lists.
             shared_kernel.errors.InvalidInputError: A review request holds a choice that
                 get_partition_proposal refuses.
-            NotImplementedError: An annotation request sets a filter that waits for the tasks that
-                record answers.
         """
-        del (
-            coordinator
-        )  # P1: PACHA identifies her before the call, and no read depends on who asks.
-        return list(self._cut(request).left_out)
+        return list(self._cut(coordinator, request).left_out)
 
     def list_merged_individuals(self, expert: PersonId, merge: MergeId) -> list[IndividualDetail]:
         """Lists the individuals that a merge combined.
@@ -15385,13 +15402,12 @@ class Annotation:
             count_left_out(each for each in judged if isinstance(each, LeftOutReason)),
         )
 
-    def _cut(self, request: PartitionRequest) -> _Cut | _ReviewCut:
+    def _cut(self, coordinator: PersonId, request: PartitionRequest) -> _Cut | _ReviewCut:
         """Classify what the request's scope holds, as the proposal and its reasons need.
 
         A review request cuts doubtful fields, and an annotation request cuts sequences.
 
         Raises:
-            NotImplementedError: A filter that waits for the tasks that build it.
             ValueError: A field that an annotation request may not ask, or a size under 1.
         """
         if request.scope.kind is BatchKind.REVIEW:
@@ -15405,12 +15421,11 @@ class Annotation:
         dependencies = self._dependencies_of(marked)
         # A sequence is done for a field when the field has rows there and each is Final or waits
         # for the experts, so the batch does not ask it again (UC-06 main.2, D-692, D-731).
-        todo: dict[ObservationFieldId, set[SequenceId]] = {}
-        for field in marked | dependencies:
-            rows = self._field_rows(field)
-            todo[field] = {
-                s for s in covered if not (s in rows and all(r.is_done for r in rows[s]))
-            }
+        rows_of = {field: self._field_rows(field) for field in marked | dependencies}
+        todo = {
+            field: {s for s in covered if not (s in rows and all(r.is_done for r in rows[s]))}
+            for field, rows in rows_of.items()
+        }
         asked_in: dict[SequenceId, frozenset[ObservationFieldId]] = {}
         for sequence in covered:
             needed = {f for f in marked if sequence in todo[f]}
@@ -15419,10 +15434,11 @@ class Annotation:
                 if needed
                 else frozenset()
             )
+        passing = self._sequences_that_pass(coordinator, request, facts, rows_of)
         causes = {
             s: left_out_reason(
                 facts[s],
-                passes=passes_filters(facts[s], request.period, request.filters),
+                passes=s in passing,
                 held=s in held,
                 needs_answers=bool(asked_in[s]),
             )
@@ -15438,6 +15454,144 @@ class Annotation:
         """
         covered = self._reads.sequences_of(request.scope)
         return covered if request.narrowed_to is None else covered & request.narrowed_to
+
+    def _sequences_that_pass(
+        self,
+        coordinator: PersonId,
+        request: PartitionRequest,
+        facts: Mapping[SequenceId, SequenceFacts],
+        asked: Mapping[ObservationFieldId, Mapping[SequenceId, list[_FieldRow]]],
+    ) -> frozenset[SequenceId]:
+        """Find the sequences that the period and every filter of the request keep.
+
+        Args:
+            coordinator: Who asks, since another person's recompute stays out (D-835).
+            request: The annotation request.
+            facts: The sequences to judge, with what other modules know of them.
+            asked: The rows of each asked field and of each field it brings, by sequence.
+
+        Returns:
+            The sequences that pass.
+        """
+        filters = request.filters
+        evidence = self._evidence_of(coordinator, filters, facts.keys(), asked)
+        return frozenset(
+            sequence
+            for sequence, each in facts.items()
+            if passes_filters(each, request.period, filters)
+            and passes_answer_filters(filters, evidence[sequence])
+        )
+
+    def _evidence_of(
+        self,
+        coordinator: PersonId,
+        filters: PartitionFilters | None,
+        sequences: Collection[SequenceId],
+        asked: Mapping[ObservationFieldId, Mapping[SequenceId, list[_FieldRow]]],
+    ) -> dict[SequenceId, FilterEvidence]:
+        """Gather what the answers, the current models and the asked fields say of sequences.
+
+        The species and observation types are read only when a filter names one.
+        """
+        final: dict[SequenceId, NamedValues] = {}
+        proposed: dict[SequenceId, NamedValues] = {}
+        if filters is not None and (filters.species, filters.observation_type) != (None, None):
+            reading = FilterRows(self._own.connection)
+            fields = reading.species_fields() | reading.type_fields()
+            final = reading.final_names(fields, sequences)
+            proposed = self._proposed_names(coordinator, reading, fields, sequences)
+        return {
+            sequence: FilterEvidence(
+                final=final.get(sequence, NamedValues()),
+                proposed=proposed.get(sequence, NamedValues()),
+                has_final_asked_field=any(_is_final(rows.get(sequence)) for rows in asked.values()),
+            )
+            for sequence in sequences
+        }
+
+    def _proposed_names(
+        self,
+        coordinator: PersonId,
+        reading: FilterRows,
+        fields: frozenset[ObservationFieldId],
+        sequences: Collection[SequenceId],
+    ) -> dict[SequenceId, NamedValues]:
+        """Give what the best proposals of the fields' current models name in each sequence."""
+        found = reading.current_proposals(self._reads.current_models(fields), sequences)
+        withheld = self._runs_withheld_from(coordinator, {each.run for each in found})
+        shown = self._of_animals_on_her_screen(
+            coordinator,
+            [each for each in found if each.run not in withheld],
+            reading.type_fields(),
+        )
+        best = best_of_each_track(each.proposal for each in shown)
+        return unite_by_sequence((each.sequence, each.named) for each in best)
+
+    def _of_animals_on_her_screen(
+        self,
+        coordinator: PersonId,
+        found: Sequence[CurrentProposal],
+        type_fields: frozenset[ObservationFieldId],
+    ) -> list[CurrentProposal]:
+        """Keep the proposals of what the detector's threshold leaves on her screen.
+
+        The detector stores boxes with scores far below its threshold, so a stored proposal
+        does not show that it found something, and a filter that counted it would keep blank
+        sequences (UC-26 V3, D-965). A track leaves with its boxes, as on her screens. A
+        proposal of the observation type without a track is judged by its own probability. The
+        sequence's species proposals without a track leave when an animal of the sequence is
+        hidden and none without a track stays shown.
+        """
+        emptied = {
+            sequence: self._hidden_boxes(sequence, coordinator).emptied
+            for sequence in {
+                each.proposal.sequence for each in found if each.proposal.track is not None
+            }
+        }
+        loose = [
+            each
+            for each in found
+            if each.proposal.track is None and each.proposal.field in type_fields
+        ]
+        hidden = self._detections_under_threshold(loose)
+        # An animal that stays shown, such as one of her own recompute, keeps the species of its
+        # sequence, since the recompute is there to show what the usual run hid (UC-02 V16).
+        without_animal = _sequences_with_an_animal(hidden) - _sequences_with_an_animal(
+            each for each in loose if each not in hidden
+        )
+        kept = []
+        for each in found:
+            proposal = each.proposal
+            if proposal.track is not None:
+                if proposal.track not in emptied[proposal.sequence]:
+                    kept.append(each)
+            elif each not in hidden and (
+                proposal.field in type_fields or proposal.sequence not in without_animal
+            ):
+                kept.append(each)
+        return kept
+
+    def _detections_under_threshold(
+        self, detections: Sequence[CurrentProposal]
+    ) -> frozenset[CurrentProposal]:
+        """Pick the detections without a track whose probability is under the threshold in force."""
+        if not detections:
+            return frozenset()
+        models = self._need(self._models, "the models view")
+        runs = models.run_settings({each.run for each in detections})
+        # Each read opens the file of Models and datasets, so each threshold is read once.
+        threshold_at = functools.cache(models.detection_threshold_at)
+        # A set, since the caller asks of every detection whether it is hidden, and a season has
+        # too many detections to search a list for each one.
+        return frozenset(
+            each
+            for each in detections
+            if not reaches_threshold(
+                each.proposal.probability,
+                runs.get(each.run),
+                functools.partial(threshold_at, each.model, None),
+            )
+        )
 
     def _waiting_doubts_in(self, scope: PartitionScope) -> dict[DoubtKey, list[QueueRow]]:
         """Gather the waiting entries of the scope's sequences by doubtful field."""

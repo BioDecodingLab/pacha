@@ -253,6 +253,7 @@ class FakeReads:  # pylint: disable=too-many-instance-attributes  # One fake ser
         by_batch: The sequences of each batch.
         facts: The facts of each sequence.
         untested: Whether the current model is marked untested.
+        current: The current model of each field that has one.
         bands: The height band of each deployment whose station has an altitude.
         codes: The code of each deployment that a test names.
         stations: The code of the station of each deployment that a test names.
@@ -269,6 +270,7 @@ class FakeReads:  # pylint: disable=too-many-instance-attributes  # One fake ser
     by_batch: dict[BatchId, set[SequenceId]] = field(default_factory=dict)
     facts: dict[SequenceId, SequenceFacts] = field(default_factory=dict)
     untested: bool = False
+    current: dict[ObservationFieldId, ModelId] = field(default_factory=dict)
     bands: dict[DeploymentId, HeightBand] = field(default_factory=dict)
     codes: dict[DeploymentId, str] = field(default_factory=dict)
     stations: dict[DeploymentId, str] = field(default_factory=dict)
@@ -375,6 +377,12 @@ class FakeReads:  # pylint: disable=too-many-instance-attributes  # One fake ser
             Their facts; a sequence the test did not describe fails the call.
         """
         return {sequence: self.facts[sequence] for sequence in sequences}
+
+    def current_models(
+        self, fields: Collection[ObservationFieldId]
+    ) -> dict[ObservationFieldId, ModelId]:
+        """Give the current models that the test set, for the fields that have one."""
+        return {each: self.current[each] for each in fields if each in self.current}
 
     def model_untested(self, request: PartitionRequest) -> bool:
         """Say whether the test marked the current model untested.

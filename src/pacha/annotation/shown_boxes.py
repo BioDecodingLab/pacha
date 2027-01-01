@@ -188,8 +188,28 @@ def _shows(
         return False
     if box.score is None:
         return True
+    return reaches_threshold(box.score, run, functools.partial(threshold_at, box.detector, moment))
+
+
+def reaches_threshold(
+    score: float, run: RunSettings | None, detector_threshold: Callable[[], float | None]
+) -> bool:
+    """Tell whether a detector's score reaches the threshold that judges it (UC-26 V3, D-965).
+
+    A recompute with settings of its own is judged by its own threshold, and every other run by
+    the detector's (D-835). Both are 0.2 while no expert had set one.
+
+    Args:
+        score: How sure the detector was.
+        run: The settings of the run that scored it, or None when Models holds none.
+        detector_threshold: Reads the detector's threshold, which a recompute with its own
+            settings never asks for.
+
+    Returns:
+        True when the score reaches the threshold.
+    """
     if run is not None and not run.usual_settings:
         threshold = run.detection_threshold
     else:
-        threshold = threshold_at(box.detector, moment)
-    return box.score >= (DEFAULT_DETECTION_THRESHOLD if threshold is None else threshold)
+        threshold = detector_threshold()
+    return score >= (DEFAULT_DETECTION_THRESHOLD if threshold is None else threshold)

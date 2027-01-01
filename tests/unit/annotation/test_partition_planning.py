@@ -335,12 +335,6 @@ def test_a_difficulty_filter_is_a_share_from_0_to_1(share: float, *, refused: bo
         refuse_unjudgeable_filters(filters)
 
 
-def test_a_filter_that_waits_for_the_answers_is_refused_not_ignored() -> None:
-    """The species filter needs the answers' tasks, so the partition stops on it."""
-    with pytest.raises(NotImplementedError, match="species"):
-        refuse_unjudgeable_filters(filters_of(species="deer"))
-
-
 def test_two_hundred_sixty_sequences_at_a_size_of_one_hundred_give_100_100_60() -> None:
     """The last batch of a card keeps what is left, in the camera's order (UC-06 main.2)."""
     sequences = [_facts(n) for n in range(260)]

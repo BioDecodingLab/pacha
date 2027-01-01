@@ -398,6 +398,24 @@ class PartitionReads(Protocol):
             The facts of every one of them.
         """
 
+    def current_models(
+        self, fields: Collection[ObservationFieldId]
+    ) -> Mapping[ObservationFieldId, ModelId]:
+        """Give the current model of each field, whose proposals the filter by value counts.
+
+        Models and datasets owns the models, so the module asks for them through this port
+        (D-1038, C12 of D-1066).
+
+        Steps that call it: get_partition_proposal, list_left_out_groups and get_held_sequences,
+        when the filters name a proposed species or observation type.
+
+        Args:
+            fields: The fields.
+
+        Returns:
+            The current model of each field that has one; a field with none is left out.
+        """
+
     def station_code_of(self, deployment: DeploymentId) -> str:
         """Give the code of the station where a deployment's camera stood.
 

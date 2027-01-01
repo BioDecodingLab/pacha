@@ -346,7 +346,7 @@ def filters_of(
     """Make the filters of a request, with only the ones a test sets.
 
     Args:
-        species: The species filter, which the partition cannot judge yet.
+        species: The identifier of a value of the species field.
         band: The confidence band.
         individually: Whether the species is identified individually.
 
