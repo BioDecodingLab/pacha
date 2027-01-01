@@ -510,6 +510,7 @@ export function mainFlowApi(
     .answer('/media/list_files_of_other_camera', done([]))
     .answer('/media/list_same_name_files', done([]))
     .answer('/media/list_files_in_other_deployment', done([]))
+    .answer('/media/list_files_to_copy_again', done([]))
     .answer('/media/list_files_recorded_by_other_import', done([]))
     .answer('/media/get_arrival_photo_question', done(ARRIVAL_QUESTION))
     .answer('/field_register/get_deployment_status', done(DELETED_DEPLOYMENT))

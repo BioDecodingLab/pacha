@@ -11,6 +11,7 @@ import { useState, type ReactNode } from 'react';
 import { WindowLayout } from './layout.ts';
 import { NarrowMenu } from './NarrowMenu.tsx';
 import type { NavigationGroup, ScreenId } from './navigation.ts';
+import { SHELL_TEXTS } from './shell-texts.ts';
 import { Sidebar, SidebarForm } from './Sidebar.tsx';
 
 /** The identifier of the content region, which the skip link targets. */
@@ -117,7 +118,7 @@ export function AppShell({
           document.getElementById(CONTENT_ID)?.focus();
         }}
       >
-        Saltar al contenido
+        {SHELL_TEXTS.skipToContent}
       </a>
       {narrow ? null : (
         <Sidebar

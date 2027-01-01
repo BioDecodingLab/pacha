@@ -28,6 +28,7 @@ import { TakeABatch, type TakeABatchProps } from './TakeABatch.tsx';
 import { ApplicationFrame } from '../../shell/ApplicationFrame.tsx';
 import { screenId } from '../../shell/navigation.ts';
 import { RouteTable, ScreenGroup } from '../../shell/routes.tsx';
+import { TAKEN } from './texts.ts';
 
 const GIB = 1024 ** 3;
 
@@ -169,22 +170,64 @@ describe('the list (UC-01 main flow, steps 1 and 2)', () => {
 
     const detail = screen.getByRole('region', { name: 'Detalle del lote' });
     expect(within(detail).getByText('Unos 20 min')).toBeInTheDocument();
-    expect(
-      within(detail).getByText(/Las secuencias que te quedan × tu mediana por secuencia/u),
-    ).toBeInTheDocument();
+    expect(within(detail).getByText('24 × tu mediana de 50 s con propuestas')).toBeInTheDocument();
   });
 
-  it('shows the media size and the room above the 2 GB floor in the detail and the chip', async () => {
+  it("shows the media size and the disk's free space in the detail and the chip", async () => {
     show(new BatchesCore());
 
     await listShown();
 
     const detail = screen.getByRole('region', { name: 'Detalle del lote' });
     expect(await within(detail).findByText('0,6 GB')).toBeInTheDocument();
+    expect(within(detail).getByText('De tus 3,1 GB libres')).toBeInTheDocument();
+    expect(screen.getByText('3,1 GB libres en esta computadora')).toBeInTheDocument();
+  });
+
+  it('promises no time for a batch that nobody has timed, in its row, its detail and «Lote tomado»', async () => {
+    const untimed = offerOf(RECOMMENDED.code, {
+      recommended_by: 'ShortestTime',
+      expected_duration: 'PT0S',
+      duration_terms: {
+        with_proposals: { sequences: 24, median_time: null, own_median: false },
+        without_proposals: { sequences: 0, median_time: null, own_median: false },
+      },
+    });
+    const core = new BatchesCore();
+    core.setup.offers = [untimed];
+    const user = show(core);
+    await listShown();
+    const detail = screen.getByRole('region', { name: 'Detalle del lote' });
     expect(
-      within(detail).getByText('Quedan 1,1 GB libres sobre los 2 GB reservados'),
+      within(detail).getByText('24 × una mediana por medir con propuestas'),
     ).toBeInTheDocument();
-    expect(screen.getByText('1,1 GB libres sobre los 2 GB reservados')).toBeInTheDocument();
+    expect(within(detail).getByText('—')).toBeInTheDocument();
+    expect(screen.queryByText(/≈/u)).toBeNull();
+
+    await take(user);
+
+    await screen.findByRole('heading', { level: 1, name: `El lote ${untimed.code} es tuyo` });
+    expect(screen.getByText('Puedes dejar una para luego y volver a ella.')).toBeInTheDocument();
+  });
+
+  it('leaves out «Este lote te pide» for a batch that asks her no field', async () => {
+    const core = new BatchesCore();
+    core.setup.offers = [offerOf(RECOMMENDED.code, { asked_fields: [] })];
+
+    show(core);
+    await listShown();
+
+    expect(screen.queryByText('Este lote te pide')).toBeNull();
+  });
+
+  it('writes the fields that the batch asks and the order of the other batches', async () => {
+    show(new BatchesCore());
+
+    await listShown();
+
+    const detail = screen.getByRole('region', { name: 'Detalle del lote' });
+    expect(within(detail).getByText('Especie, cuántos y qué hace')).toBeInTheDocument();
+    expect(screen.getByText('En el orden de la recomendación')).toBeInTheDocument();
   });
 
   it('changes the detail to the batch she chooses and drops the reasons for a batch that is not recommended', async () => {
@@ -328,7 +371,8 @@ describe('taking a batch (UC-01 main flow, steps 3 and 4)', () => {
 
     await take(user);
 
-    const steps = within(await screen.findByRole('list')).getAllByRole('listitem');
+    const list = await screen.findByRole('list', { name: TAKEN.next });
+    const steps = within(list).getAllByRole('listitem');
     expect(steps.map((step) => step.textContent)).toStrictEqual([
       expect.stringMatching(/^Hecho: Asignación emitida/u),
       expect.stringMatching(
@@ -541,7 +585,9 @@ describe('the media of the new assignment arrive (UC-01 main flow, step 4)', () 
     const core = new BatchesCore();
     await taken(core);
     await screen.findByText('Descargando 0,4 de 0,6 GB');
-    expect(core.listenerCount).toBe(1);
+    await screen.findByRole('img', { name: TAKEN.photo });
+    // The read of the media, of the next sequence and of the photo each follow the changes.
+    expect(core.listenerCount).toBe(3);
 
     cleanup();
 
@@ -1038,17 +1084,19 @@ function coreShortOfRoom(
 
 describe('E5: the media do not fit', () => {
   it('says that no room is free above the floor and that she must free room first', async () => {
-    const user = show(coreShortOfRoom(0));
+    const core = coreShortOfRoom(0);
+    core.setup.freeRoom = Math.ceil(1.1 * GIB);
+    const user = show(core);
     await listShown();
 
     await take(user);
 
     const dialog = await screen.findByRole('dialog', { name: 'Falta espacio en esta computadora' });
     expect(dialog).toHaveAccessibleDescription(
-      'Este lote necesita 1,8 GB y no queda espacio libre sobre los 2 GB que PACHA guarda. Libera espacio primero: con menos de 2 GB libres no llegan más fotos ni videos.',
+      'Este lote necesita 1,8 GB y quedan 1,1 GB libres. Libera espacio primero: con menos de 2 GB libres no llegan más fotos ni videos.',
     );
     expect(
-      within(dialog).getByText('Libre sobre los 2 GB reservados: 0 MB de los 1,8 GB que necesita'),
+      within(dialog).getByText('Disco C: 254,9 de 256 GB usados · quedan 1,1 GB'),
     ).toBeInTheDocument();
     expect(within(dialog).queryByRole('button', { name: 'Ver lotes más pequeños' })).toBeNull();
   });
@@ -1108,11 +1156,28 @@ describe('E5: the media do not fit', () => {
     expect(await screen.findByRole('dialog', { name: title })).toBeInTheDocument();
   });
 
+  it('draws the used share of the disk in the bar of the dialog', async () => {
+    const core = coreShortOfRoom(0);
+    core.setup.disk = { name: '/', size: 4 * GIB };
+    core.setup.freeRoom = GIB;
+    const user = show(core);
+    await listShown();
+
+    await take(user);
+
+    const dialog = await screen.findByRole('dialog', { name: 'Falta espacio en esta computadora' });
+    const bar = within(dialog).getByRole('progressbar', { name: 'Espacio usado del disco' });
+    expect(bar).toHaveAttribute('aria-valuenow', '75');
+    expect(
+      within(dialog).getByText('Disco /: 3 de 4 GB usados · quedan 1,0 GB'),
+    ).toBeInTheDocument();
+  });
+
   it('cuts the room down in the chip, the pane and the dialog, so «de hasta» names a size that fits', async () => {
     const user = show(coreShortOfRoom(Math.round(1.06 * GIB), Math.round(1.08 * GIB)));
     await listShown();
-    await screen.findByText('Quedan 1,0 GB libres sobre los 2 GB reservados');
-    expect(screen.getByText('1,0 GB libres sobre los 2 GB reservados')).toBeInTheDocument();
+    await screen.findByText('De tus 3,0 GB libres');
+    expect(screen.getByText('3,0 GB libres en esta computadora')).toBeInTheDocument();
 
     await take(user);
 
@@ -1652,17 +1717,15 @@ describe('what a choice, a banner and a stale room do', () => {
     const core = new BatchesCore();
     const user = show(core);
     await listShown();
-    await screen.findByText('Quedan 1,1 GB libres sobre los 2 GB reservados');
+    await screen.findByText('De tus 3,1 GB libres');
     core.setup.freeAboveFloor = 0;
 
     await take(user);
 
     const dialog = await screen.findByRole('dialog', { name: 'Falta espacio en esta computadora' });
-    expect(
-      within(dialog).getByText(/no queda espacio libre sobre los 2 GB que PACHA guarda/u),
-    ).toBeInTheDocument();
+    expect(within(dialog).getByText(/quedan 2,0 GB libres\. Libera espacio/u)).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Entendido' }));
-    expect(screen.getByText('0 MB libres sobre los 2 GB reservados')).toBeInTheDocument();
+    expect(screen.getByText('2,0 GB libres en esta computadora')).toBeInTheDocument();
   });
 
   it('marks the take button busy while the take runs and frees it after a refusal', async () => {

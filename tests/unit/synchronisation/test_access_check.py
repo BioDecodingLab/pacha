@@ -11,6 +11,7 @@ import logging
 import uuid
 from dataclasses import replace
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 from hypothesis import given
@@ -25,7 +26,6 @@ from pacha.shared_kernel.enumerations import (
     Role,
     RoleGrantState,
 )
-from pacha.shared_kernel.files import OwnFile, to_column
 from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId, StorageAccountId
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.synchronisation.access_check import (
@@ -33,20 +33,23 @@ from pacha.synchronisation.access_check import (
     access_verdict,
     first_waiting_authors,
 )
+from pacha.synchronisation.ended_access import EndedAccess
 from pacha.synchronisation.ports import CloudStoreFullError
 from pacha.synchronisation.records import (
     FOLDER_ACCESS_REMOVAL,
     PERSON,
+    PERSON_REMOVAL,
     Audience,
     FolderAccessRemovalBody,
     PersonBody,
+    PersonRemovalBody,
     RecordMaker,
     RemovedAccess,
     read_body,
 )
 from pacha.synchronisation.store import MembershipRows
 from tests.support.clock import START, FakeClock
-from tests.support.exchange_world import ORGANISATION
+from tests.support.exchange_world import ORGANISATION, world_in
 from tests.support.exchange_world import PERSON as GRETAS_PERSON
 from tests.support.folder_access import (
     GRETA,
@@ -54,10 +57,21 @@ from tests.support.folder_access import (
     AccessScene,
     access_scene,
     account,
+    count_late,
+    end_access,
+    keep_record,
     member,
+    person_record,
     removed_link,
 )
-from tests.support.store_room import grant_role
+from tests.support.membership import found, grant, person_of, put, sign_up
+from tests.support.misplaced_copy import KINDS
+from tests.support.storage_console import ConsoleScript, ScriptedStorage
+from tests.support.store_room import KeptNotices, grant_role
+from tests.support.synchronisation import FakeCloudStore
+
+if TYPE_CHECKING:
+    from pydantic import JsonValue
 
 _FOLDER_READERS = {
     FolderKind.SHARED_FOLDER: frozenset(Role),
@@ -78,13 +92,16 @@ _STRANGER = "stranger@example.net"
 @given(
     folder=st.sampled_from(FolderKind),
     roles=st.none() | st.frozensets(st.sampled_from(Role)),
+    access_ended=st.booleans(),
 )
-def test_an_account_keeps_a_folder_exactly_when_its_roles_open_it(
-    folder: FolderKind, roles: frozenset[Role] | None
+def test_an_account_keeps_a_folder_exactly_when_its_roles_open_it_and_its_access_goes_on(
+    folder: FolderKind, roles: frozenset[Role] | None, *, access_ended: bool
 ) -> None:
-    verdict = access_verdict(folder, Audience.ACCOUNT, roles)
+    verdict = access_verdict(folder, Audience.ACCOUNT, roles, access_ended=access_ended)
 
-    if roles is None:
+    if access_ended:
+        expected = AccessVerdict.REMOVE
+    elif roles is None:
         expected = (
             AccessVerdict.REPORT if folder is FolderKind.SHARED_FOLDER else AccessVerdict.REMOVE
         )
@@ -98,14 +115,15 @@ def test_an_account_keeps_a_folder_exactly_when_its_roles_open_it(
 @given(
     folder=st.sampled_from(FolderKind),
     roles=st.none() | st.frozensets(st.sampled_from(Role)),
+    access_ended=st.booleans(),
 )
 def test_a_group_counts_as_no_member_and_a_link_always_leaves(
-    folder: FolderKind, roles: frozenset[Role] | None
+    folder: FolderKind, roles: frozenset[Role] | None, *, access_ended: bool
 ) -> None:
-    group = access_verdict(folder, Audience.GROUP, roles)
-    link = access_verdict(folder, Audience.ANYONE, roles)
+    group = access_verdict(folder, Audience.GROUP, roles, access_ended=access_ended)
+    link = access_verdict(folder, Audience.ANYONE, roles, access_ended=access_ended)
 
-    assert group is access_verdict(folder, Audience.ACCOUNT, None)
+    assert group is access_verdict(folder, Audience.ACCOUNT, None, access_ended=False)
     assert link is AccessVerdict.REMOVE
 
 
@@ -121,17 +139,284 @@ def test_a_computer_whose_person_is_no_coordinator_checks_nothing(tmp_path: Path
         assert not scene.notices.told
 
 
-def test_an_inactive_members_access_to_the_shared_folder_is_reported(tmp_path: Path) -> None:
+@pytest.mark.parametrize("verdict", [None, Verdict.NOT_COUNTED])
+def test_an_inactive_status_that_does_not_count_yet_withdraws_no_folder(
+    tmp_path: Path, verdict: Verdict | None
+) -> None:
+    # Greta's computer shows Iker inactive as soon as she writes the act, which the arrival check
+    # may still refuse (D-370). None leaves the act waiting, with no arrived record. Nadia's later
+    # status counts, and it ends the access of nobody else.
     with access_scene(tmp_path) as scene:
-        iker = member(scene.greta.own, _IKER, Role.ANNOTATOR, status=PersonStatus.INACTIVE)
+        nadia = member(scene.greta.own, _NADIA, status=PersonStatus.INACTIVE)
+        person_record(scene.greta.own, about=nadia, status=PersonStatus.INACTIVE, minute=3)
+        iker = member(scene.greta.own, _IKER, Role.ANNOTATOR)
+        person_record(scene.greta.own, about=iker, status=PersonStatus.ACTIVE, minute=1)
+        member(scene.greta.own, _IKER, status=PersonStatus.INACTIVE)
+        if verdict is not None:
+            person_record(
+                scene.greta.own, about=iker, status=PersonStatus.INACTIVE, minute=2, verdict=verdict
+            )
         scene.script.accesses["shared"].append(account(_IKER))
 
         scene.synchronise()
 
         assert _IKER in _accounts(scene, "shared")
-        assert [(each["holder"], each["removed"]) for each in _accesses(scene)] == [
-            (str(iker), False)
-        ]
+        assert not scene.notices.told
+
+
+def test_a_later_act_that_sets_her_active_again_keeps_her_folder(tmp_path: Path) -> None:
+    with access_scene(tmp_path) as scene:
+        iker = member(scene.greta.own, _IKER, Role.ANNOTATOR)
+        # The later act has the earlier identifier, so only the arrivals give this order.
+        for minute, status in ((1, PersonStatus.INACTIVE), (2, PersonStatus.ACTIVE)):
+            person_record(
+                scene.greta.own,
+                about=iker,
+                status=status,
+                minute=minute,
+                identifier=uuid.UUID(int=3 - minute),
+            )
+        # A second act that sets her inactive waits, so her row already says so.
+        member(scene.greta.own, _IKER, status=PersonStatus.INACTIVE)
+        scene.script.accesses["shared"].append(account(_IKER))
+
+        scene.synchronise()
+
+        assert _IKER in _accounts(scene, "shared")
+
+
+@pytest.mark.parametrize("stored", [(1, 2), (2, 1)])
+def test_of_two_acts_that_share_a_stamp_the_later_identifier_decides(
+    tmp_path: Path, stored: tuple[int, int]
+) -> None:
+    # Greta set Iker active and then inactive offline, so one record file carries both acts and
+    # its stamp dates both. Every computer orders them by identifier, in whatever order its own
+    # file stores them (D-1091).
+    statuses = {1: PersonStatus.ACTIVE, 2: PersonStatus.INACTIVE}
+    with access_scene(tmp_path) as scene:
+        iker = member(scene.greta.own, _IKER, Role.ANNOTATOR, status=PersonStatus.INACTIVE)
+        for number in stored:
+            person_record(
+                scene.greta.own,
+                about=iker,
+                status=statuses[number],
+                identifier=uuid.UUID(int=number),
+            )
+        scene.script.accesses["shared"].append(account(_IKER))
+
+        scene.synchronise()
+
+        assert _accounts(scene, "shared") == {GRETA}
+
+
+@pytest.mark.parametrize(("active_again", "keeps"), [(2, False), (4, True)])
+def test_a_late_act_ends_her_access_from_the_decision_that_counts_it(
+    tmp_path: Path, active_again: int, *, keeps: bool
+) -> None:
+    # Bea set Iker inactive, and her act arrived at minute 1, after her coordinator role had ended.
+    # Greta counted the act at minute 3 (CE-7). Greta's own act, which set him active, arrived
+    # before that decision or after it. Either way his row says inactive, in the second case
+    # because one more act of Greta's still waits.
+    beas_act = uuid.UUID(int=1)
+    with access_scene(tmp_path) as scene:
+        iker = member(scene.greta.own, _IKER, Role.ANNOTATOR, status=PersonStatus.INACTIVE)
+        person_record(
+            scene.greta.own, about=iker, status=PersonStatus.INACTIVE, identifier=beas_act
+        )
+        person_record(
+            scene.greta.own,
+            about=iker,
+            status=PersonStatus.ACTIVE,
+            minute=active_again,
+            identifier=uuid.UUID(int=2),
+        )
+        count_late(scene.greta.own, beas_act, minute=3)
+        scene.script.accesses["shared"].append(account(_IKER))
+
+        scene.synchronise()
+
+        assert _accounts(scene, "shared") == ({GRETA, _IKER} if keeps else {GRETA})
+
+
+def test_an_act_that_sets_her_active_again_keeps_her_folder_while_it_waits(
+    tmp_path: Path,
+) -> None:
+    with access_scene(tmp_path) as scene:
+        iker = member(scene.greta.own, _IKER, Role.ANNOTATOR)
+        person_record(scene.greta.own, about=iker, status=PersonStatus.INACTIVE)
+        scene.script.accesses["shared"].append(account(_IKER))
+
+        scene.synchronise()
+
+        assert _IKER in _accounts(scene, "shared")
+
+
+@pytest.mark.parametrize("refused", [True, False])
+@pytest.mark.parametrize("roles", [(Role.EXPERT,), ()])
+def test_a_deletion_that_does_not_count_withdraws_no_folder(
+    tmp_path: Path, roles: tuple[Role, ...], *, refused: bool
+) -> None:
+    # Two records count here, Olga's own sign-up and the deletion of Lena, and neither ends the
+    # access of Olga.
+    with access_scene(tmp_path) as scene:
+        end_access(scene.greta.own, member(scene.greta.own, _LENA), deleted=True)
+        olga = member(scene.greta.own, _OLGA, *roles)
+        person_record(scene.greta.own, about=olga, author=olga)
+        scene.script.accesses["shared"].append(account(_OLGA))
+        _delete(scene, olga)
+        if refused:
+            keep_record(
+                scene.greta.own, PERSON_REMOVAL, {"person": str(olga)}, verdict=Verdict.NOT_COUNTED
+            )
+
+        scene.synchronise()
+
+        assert _OLGA in _accounts(scene, "shared")
+        assert not scene.notices.told
+        assert _kept(scene) == {olga: _OLGA}
+
+
+@pytest.mark.parametrize("returned", [uuid.UUID(int=1), uuid.UUID(int=2**128 - 1)])
+@pytest.mark.parametrize("deleted", [True, False])
+def test_a_person_who_signed_up_again_with_her_account_keeps_the_shared_folder(
+    tmp_path: Path, returned: uuid.UUID, *, deleted: bool
+) -> None:
+    # Lena left and came back under a new record with the same account (UC-36 E13). The new
+    # identifier sorts before the old one or after it, and the account counts as hers either way.
+    with access_scene(tmp_path) as scene:
+        end_access(scene.greta.own, member(scene.greta.own, _LENA, Role.ANNOTATOR), deleted=deleted)
+        member(scene.greta.own, _LENA, Role.ANNOTATOR, person=PersonId(returned))
+        scene.script.accesses["shared"].append(account(_LENA))
+
+        scene.synchronise()
+
+        assert _LENA in _accounts(scene, "shared")
+        assert not scene.notices.told
+
+
+@pytest.mark.parametrize("anonymised", [True, False])
+def test_an_erased_contact_stays_only_until_her_last_access_is_withdrawn(
+    tmp_path: Path, *, anonymised: bool
+) -> None:
+    with access_scene(tmp_path) as scene:
+        iker = member(scene.greta.own, _IKER, Role.ANNOTATOR)
+        end_access(scene.greta.own, iker, deleted=not anonymised)
+        if anonymised:
+            _anonymise(scene, iker)
+        scene.script.accesses["shared"].append(account(_IKER))
+        scene.script.kept.add(f"permission-{_IKER}")
+
+        scene.synchronise()
+        kept_while_open = _kept(scene)
+        scene.script.kept.clear()
+        scene.synchronise()
+
+        assert kept_while_open == {iker: _IKER}
+        assert _IKER not in _accounts(scene, "shared")
+        assert not _kept(scene)
+
+
+def test_one_folder_that_could_not_be_read_keeps_the_erased_contact(tmp_path: Path) -> None:
+    # The third folder alone stays silent. Olga's access to it needs her account at the next
+    # exchange, or the check would take her for a stranger and record her address (D-770). Nadia,
+    # who is inactive, still has her contact in her row, so no second copy of it is kept.
+    with access_scene(tmp_path) as scene:
+        end_access(scene.greta.own, member(scene.greta.own, _NADIA), deleted=False)
+        olga = member(scene.greta.own, _OLGA, Role.EXPERT)
+        end_access(scene.greta.own, olga, deleted=True)
+        for folder in ("shared", "third"):
+            scene.script.accesses[folder].append(account(_OLGA))
+        scene.script.unread.add("third")
+
+        scene.synchronise()
+        kept_while_unread = _kept(scene)
+        scene.script.unread.clear()
+        scene.synchronise()
+
+        assert kept_while_unread == {olga: _OLGA}
+        assert _accounts(scene, "shared") == _accounts(scene, "third") == {GRETA}
+        (access,) = _removal(scene).accesses
+        assert (access.folder, access.holder, access.account) == (
+            FolderKind.THIRD_FOLDER,
+            olga,
+            None,
+        )
+        assert not _kept(scene)
+
+
+def test_a_replay_keeps_the_erased_contact_that_no_record_gives_back(tmp_path: Path) -> None:
+    # Greta deletes Iker while the storage does not say who opens the folder. A file of Nadia's
+    # that was stamped before the deletion then reaches Greta's computer after it, so the module
+    # clears the rows that records give and replays every record (D-1091).
+    store = FakeCloudStore()
+    with world_in(tmp_path, store) as world:
+        script = ConsoleScript(accesses={"shared": [account(_IKER)]}, unread={"shared"})
+        greta = world.computer(
+            "greta",
+            reacts=True,
+            kinds=KINDS,
+            notices=KeptNotices(),
+            sharing=ScriptedStorage(store, script),
+        )
+        found(greta)
+        grant(greta, greta.author, Role.COORDINATOR, START)
+        about_iker: dict[str, JsonValue] = {
+            "person": str(person_of("iker")),
+            "organisation": str(ORGANISATION),
+        }
+        put(greta, PERSON, {**about_iker, "display_name": "Iker"})
+        greta.synchronise()
+        with greta.own.transaction() as connection:
+            MembershipRows(connection).put_person_names(person_of("iker"), None, _IKER)
+        nadia = world.computer("nadia", author=person_of("nadia"))
+        sign_up(nadia)
+        world.advance()
+        before = set(store.files)
+        nadia.synchronise()
+        (late,) = set(store.files) - before
+        held_back = store.files.pop(late)
+        put(greta, PERSON_REMOVAL, about_iker)
+        world.advance()
+        greta.synchronise()
+        store.files[late] = held_back
+        script.unread.clear()
+
+        world.advance()
+        greta.synchronise()
+
+        assert not script.accesses["shared"]
+
+
+@pytest.mark.parametrize("deleted_since", [True, False])
+def test_a_contact_that_came_back_replaces_the_kept_one(
+    tmp_path: Path, *, deleted_since: bool
+) -> None:
+    # The arrival check refused the act that anonymised Iker, and the exchange read her contact
+    # again from her person file, where a coordinator had written her new account (D-370).
+    new = "iker.r@example.org"
+    with access_scene(tmp_path) as scene:
+        iker = member(scene.greta.own, _IKER, Role.ANNOTATOR)
+        _anonymise(scene, iker, verdict=Verdict.NOT_COUNTED)
+        with scene.greta.own.transaction() as connection:
+            MembershipRows(connection).put_person_names(iker, None, new)
+        if deleted_since:
+            end_access(scene.greta.own, iker, deleted=True)
+        scene.script.accesses["shared"].append(account(new))
+
+        scene.synchronise()
+
+        assert (new in _accounts(scene, "shared")) is not deleted_since
+        assert bool(scene.notices.told) is deleted_since
+        assert not _kept(scene)
+
+
+def test_a_computer_whose_person_is_no_coordinator_keeps_no_erased_contact(tmp_path: Path) -> None:
+    with access_scene(tmp_path, coordinator=False) as scene:
+        end_access(scene.greta.own, member(scene.greta.own, _IKER, Role.ANNOTATOR), deleted=True)
+
+        scene.synchronise()
+
+        assert not _kept(scene)
 
 
 def test_a_members_contact_matches_her_account_without_case(tmp_path: Path) -> None:
@@ -207,7 +492,7 @@ def test_a_member_whom_no_grant_names_keeps_the_shared_folder_with_no_alert(
     # date, and her invitation shared the shared folder with her (UC-36 main-create, V2).
     with access_scene(tmp_path) as scene:
         lena = member(scene.greta.own, _LENA)
-        _person_record(scene.greta.own, about=lena, author=GRETAS_PERSON)
+        person_record(scene.greta.own, about=lena, author=GRETAS_PERSON)
         scene.script.accesses["shared"].append(account(_LENA))
 
         scene.synchronise()
@@ -220,8 +505,8 @@ def test_a_person_that_a_coordinator_recorded_awaits_no_role_in_the_report(tmp_p
     with access_scene(tmp_path) as scene:
         recorded = member(scene.greta.own, "olga@example.org")
         signed_up = member(scene.greta.own, "nadia@example.org")
-        _person_record(scene.greta.own, about=recorded, author=GRETAS_PERSON)
-        _person_record(scene.greta.own, about=signed_up, author=signed_up)
+        person_record(scene.greta.own, about=recorded, author=GRETAS_PERSON)
+        person_record(scene.greta.own, about=signed_up, author=signed_up)
         member(scene.greta.own, "iker@example.org", status=PersonStatus.INACTIVE)
 
         scene.synchronise()
@@ -238,7 +523,7 @@ def test_a_person_record_about_her_that_does_not_count_keeps_her_in_the_report(
     with access_scene(tmp_path) as scene:
         iker = member(scene.greta.own, _IKER, Role.ANNOTATOR)
         nadia = member(scene.greta.own, _NADIA)
-        _person_record(scene.greta.own, about=nadia, author=iker, verdict=Verdict.NOT_COUNTED)
+        person_record(scene.greta.own, about=nadia, author=iker, verdict=Verdict.NOT_COUNTED)
 
         scene.synchronise()
 
@@ -270,12 +555,12 @@ def test_a_coordinators_later_change_of_her_details_keeps_her_in_the_report(
     # whether that change arrived or still waits on Greta's computer.
     with access_scene(tmp_path) as scene:
         nadia = member(scene.greta.own, _NADIA)
-        _person_record(scene.greta.own, about=nadia, author=nadia, minute=1)
+        person_record(scene.greta.own, about=nadia, author=nadia, minute=1)
         if change == "waiting":
             _waiting_person_record(scene, about=nadia)
             scene.world.silence_notaries()
         else:
-            _person_record(scene.greta.own, about=nadia, author=GRETAS_PERSON, minute=2)
+            person_record(scene.greta.own, about=nadia, author=GRETAS_PERSON, minute=2)
 
         scene.synchronise()
 
@@ -330,6 +615,33 @@ def test_a_removal_made_before_the_storage_fell_silent_stays_in_the_alert_and_it
             (str(nadia), False),
         ]
         assert [access.holder for access in _removal(scene).accesses] == [iker]
+
+
+def test_a_storage_silent_on_a_drives_member_leaves_her_for_the_next_exchange(
+    tmp_path: Path,
+) -> None:
+    # Iker and Nadia are inactive members of the shared drive that holds the three folders. The
+    # storage removes Iker and stops answering on Nadia.
+    with access_scene(tmp_path) as scene:
+        iker, nadia = (member(scene.greta.own, who, Role.ANNOTATOR) for who in (_IKER, _NADIA))
+        for person in (iker, nadia):
+            end_access(scene.greta.own, person, deleted=False)
+        scene.script.drive_members |= {StorageAccountId(_IKER), StorageAccountId(_NADIA)}
+        scene.script.silent_on.add(f"member-{_NADIA}")
+
+        scene.synchronise()
+        alert, removal = _accesses(scene), _removal(scene)
+        members_after = set(scene.script.drive_members)
+        scene.script.silent_on.clear()
+        scene.synchronise()
+
+        folders = ("CoordinatorsFolder", "SharedFolder", "ThirdFolder")
+        assert [(each["folder"], each["holder"], each["removed"]) for each in alert] == [
+            (folder, str(person), person == iker) for folder in folders for person in (iker, nadia)
+        ]
+        assert [access.holder for access in removal.accesses] == [iker] * 3
+        assert members_after == {_NADIA}
+        assert not scene.script.drive_members
 
 
 def test_a_storage_silent_on_a_folders_setting_keeps_the_removals_in_the_alert(
@@ -448,6 +760,31 @@ def _full() -> Exception:
     return CloudStoreFullError("the store refuses every write")
 
 
+def _anonymise(scene: AccessScene, person: PersonId, *, verdict: Verdict = Verdict.COUNTS) -> None:
+    """Erase a person's names from Greta's file, and keep the record that anonymises her.
+
+    The record arrived two minutes after the start, so it is her latest Person record, and it
+    names no status.
+    """
+    body = PersonBody(person=person, organisation=ORGANISATION, anonymised=True)
+    with scene.greta.own.transaction() as connection:
+        MembershipRows(connection).put_person(body)
+    kept = body.model_dump(mode="json", exclude_none=True)
+    keep_record(scene.greta.own, PERSON, kept, minute=2, verdict=verdict)
+
+
+def _delete(scene: AccessScene, person: PersonId) -> None:
+    """Take a person's row from Greta's file, as a deletion that still waits does."""
+    body = PersonRemovalBody(person=person, organisation=ORGANISATION)
+    with scene.greta.own.transaction() as connection:
+        MembershipRows(connection).put_person_removal(body)
+
+
+def _kept(scene: AccessScene) -> dict[PersonId, StorageAccountId]:
+    """Read the accounts that Greta's file keeps for people whose contact an act erased."""
+    return EndedAccess(scene.greta.own.connection).kept_accounts()
+
+
 def _accounts(scene: AccessScene, folder: str) -> set[str | None]:
     return {access.account for access in scene.remaining(folder)}
 
@@ -488,32 +825,3 @@ def _waiting_person_record(scene: AccessScene, *, about: PersonId) -> Record:
     record = scene.greta.record(PERSON, **body.model_dump(mode="json", exclude_none=True))
     scene.greta.outbox.append(record)
     return record
-
-
-def _person_record(
-    own: OwnFile,
-    *,
-    about: PersonId,
-    author: PersonId,
-    minute: int = 1,
-    verdict: Verdict = Verdict.COUNTS,
-) -> None:
-    """Keep a Person record about a person, as its arrival leaves it, a minute after the start."""
-    identifier = str(uuid.uuid4())
-    arrived = to_column(START + dt.timedelta(minutes=minute))
-    with own.transaction() as connection:
-        connection.execute(
-            'INSERT INTO "record" ("id", "identifier", "type", "version", "author", "key", "time",'
-            ' "body", "verdict", "arrived_at", "file", "line")'
-            " VALUES (?, ?, ?, 1, ?, 'key', ?, ?, ?, ?, 'file', 'line')",
-            (
-                identifier,
-                identifier,
-                PERSON,
-                str(author),
-                arrived,
-                json.dumps({"person": str(about), "language": InterfaceLanguage.SPANISH}),
-                verdict.value,
-                arrived,
-            ),
-        )

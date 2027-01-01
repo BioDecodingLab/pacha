@@ -39,7 +39,7 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.role_grants import role_grant_at, role_was_given
 from pacha.shared_kernel.values import Fingerprint, Interval
-from pacha.synchronisation import records
+from pacha.synchronisation import ended_access, records
 from pacha.synchronisation.client_rows import ClientRows
 from pacha.synchronisation.domain import (
     ComputerKey,
@@ -225,6 +225,8 @@ class MembershipRows:
         """
         if self.is_removed(body.person):
             return
+        if body.anonymised:
+            ended_access.EndedAccess(self._connection).keep_account(body.person)
         language = body.language
         specialties = None if body.specialties is None else to_column(body.specialties)
         status = None if body.status is None else to_column(body.status)
@@ -312,6 +314,7 @@ class MembershipRows:
         Args:
             body: The body of a PersonRemoval record.
         """
+        ended_access.EndedAccess(self._connection).keep_account(body.person)
         person = to_column(body.person)
         self._connection.execute(
             'INSERT OR IGNORE INTO "person_removal" ("id") VALUES (?)', (person,)

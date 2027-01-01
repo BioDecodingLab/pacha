@@ -8,12 +8,13 @@
 
 import type { ReactNode } from 'react';
 
+import { COMPONENT_TEXTS } from './component-texts.ts';
 import { Glyph } from './icons.tsx';
 import './breadcrumbs.css';
 
 /** One level of the breadcrumbs. */
 export interface Crumb {
-  /** The level's Spanish name, such as «Lotes». */
+  /** The level's name in the page's language, such as «Lotes». */
   readonly label: string;
   /** Opens the level; a level without its own screen, such as a group, has none. */
   readonly onOpen?: (() => void) | undefined;
@@ -50,7 +51,7 @@ function CrumbLabel({ crumb, current }: { crumb: Crumb; current: boolean }): Rea
  */
 export function Breadcrumbs({ crumbs }: BreadcrumbsProps): ReactNode {
   return (
-    <nav aria-label="Migas de pan" className="crumbs">
+    <nav aria-label={COMPONENT_TEXTS.breadcrumbs} className="crumbs">
       <ol className="crumbs__list">
         {crumbs.map((crumb, index) => (
           <li key={`${String(index)}-${crumb.label}`} className="crumbs__item">

@@ -11,6 +11,7 @@
 import type { Role, SignedInPerson } from '../api/sign-in.tsx';
 import { AvatarTone } from '../components/Avatar.tsx';
 import type { PersonCardProps } from '../components/PersonCard.tsx';
+import { pageLocale } from '../language.ts';
 import { type NavigationGroup, screenId } from './navigation.ts';
 import { AWAITS_A_ROLE, ROLE_WORDS } from './role-texts.ts';
 import { ScreenGroup } from './routes.tsx';
@@ -65,7 +66,9 @@ export function rolesLine(roles: readonly Role[]): string {
   if (first === undefined) {
     return AWAITS_A_ROLE;
   }
-  return [first.charAt(0).toLocaleUpperCase('es') + first.slice(1), ...rest].join(' · ');
+  return [first.charAt(0).toLocaleUpperCase(pageLocale('es')) + first.slice(1), ...rest].join(
+    ' · ',
+  );
 }
 
 /**

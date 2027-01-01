@@ -21,6 +21,7 @@ from pacha.media.backup_destination import MEDIA_FOLDER
 from pacha.media.cloud_store import RcloneCloudStore
 from pacha.media.domain import CardMedium
 from pacha.media.ports import CloudStore
+from pacha.media.store_paths import store_path
 from pacha.shared_kernel.enumerations import FolderKind
 from pacha.shared_kernel.identifiers import MediaId
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneDaemon
@@ -208,7 +209,9 @@ def test_a_card_file_lands_in_the_folder_given_where_its_medium_is_read(
     card_folder = world.card("CAM07_R2", content)
     file = card_file_of(content)
 
-    assert world.cloud.copy_file(file, card_folder, COORDINATORS)
+    path = store_path(card_folder, file)
+
+    assert world.cloud.copy_file(file, card_folder, path, COORDINATORS)
 
     medium = CardMedium.id_of(file.fingerprint)
     assert world.cloud.hash_of(medium, COORDINATORS) == hashlib.sha256(content).hexdigest()
@@ -216,7 +219,7 @@ def test_a_card_file_lands_in_the_folder_given_where_its_medium_is_read(
         world.cloud.hash_of(medium, SHARED)
 
 
-def test_a_card_file_copied_before_its_import_records_it_lies_at_its_path_in_the_card(
+def test_a_card_file_copied_before_its_import_records_it_lies_at_the_path_that_the_import_chose(
     tmp_path: Path, control: RcloneControl
 ) -> None:
     content = photo("JPEG")
@@ -226,10 +229,12 @@ def test_a_card_file_copied_before_its_import_records_it_lies_at_its_path_in_the
         control, {kind: str(root) for kind, root in roots.items()}, no_recorded_path
     )
 
-    assert cloud.copy_file(card_file_of(content), card_folder, COORDINATORS)
+    chosen = PurePosixPath("CAM07_R2/DCIM/IMG_0001-9f3a61c0.JPG")
+
+    assert cloud.copy_file(card_file_of(content), card_folder, chosen, COORDINATORS)
 
     copies = [path for path in tmp_path.glob("*/media/**/*") if path.is_file()]
-    assert copies == [roots[COORDINATORS] / "media" / "CAM07_R2" / "DCIM" / "IMG_0001.JPG"]
+    assert copies == [roots[COORDINATORS] / "media" / chosen]
 
 
 def test_the_cloud_store_answers_and_counts_its_free_bytes(world: CloudWorld) -> None:

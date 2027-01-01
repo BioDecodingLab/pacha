@@ -15,6 +15,7 @@ from typing import Final
 
 import peewee
 
+from pacha.media.file_changes import brought_a_file
 from pacha.media.tables import CardMediumRow, CoveredMediumRow, RowRecordRow
 from pacha.shared_kernel.files import OwnRows
 from pacha.shared_kernel.identifiers import MediaId
@@ -80,12 +81,11 @@ class CardUploadHandler:
             # The arrival check judges a malformed body; a handler that raised on it would hold
             # back every later record of the subscriber.
             return
-        # Only a recording of a file keeps a row, so a move or a regrouping that this computer made
-        # of another computer's medium never makes the medium its own (UC-10 V3.2; MC9). The
-        # outer query reads card media alone, so a brought photo's row never reaches it.
+        # A move, a regrouping or an erasure that this computer made of another computer's medium
+        # never makes the medium its own (UC-10 V3.2; MC9, MI38). The outer query reads card media
+        # alone, so a brought photo's row never reaches it.
         recorded_before = RowRecordRow.select(RowRecordRow.row).where(
-            RowRecordRow.keeps_row
-            & ~RowRecordRow.discarded
+            brought_a_file()
             & (RowRecordRow.computer == str(record.key))
             & (RowRecordRow.record < str(record.identifier))
         )

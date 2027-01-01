@@ -12,10 +12,13 @@ its hooks run where the import stands (C12 of D-1066). Both serve the protocol C
 
 from collections.abc import Callable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
 from types import TracebackType
 from typing import Final, Protocol, Self
 
 from pacha.media.card_files import CardFile
+from pacha.shared_kernel.paths import inside
 
 COPIES_AHEAD: Final = 3
 """The most files that CopyAhead copies ahead of the import, one thread each.
@@ -34,8 +37,11 @@ class StagedCopy(Protocol):
     cut or a stop leaves no copy under a name that no medium holds (UC-14 V15.2, E16.1; QA-4).
     """
 
-    def keep(self) -> None:
+    def keep(self, path: PurePosixPath) -> None:
         """Give the copy its final name.
+
+        Args:
+            path: The path that the import chose for the file, in the folder of the hidden copy.
 
         Raises:
             OSError: When the store cannot rename the copy, which then leaves the store.
@@ -45,14 +51,47 @@ class StagedCopy(Protocol):
         """Remove the copy, which never took its final name."""
 
 
+@dataclass(frozen=True, slots=True)
+class HiddenCopy:
+    """A checked copy in the local store that reached the disk and waits for its final name.
+
+    Attributes:
+        partial: The copy's hidden place, in the folder of its final one.
+        root: The folder of the local store.
+    """
+
+    partial: Path
+    root: Path
+
+    def keep(self, path: PurePosixPath) -> None:
+        """Give the copy its final name.
+
+        Args:
+            path: The path inside the store that the import chose and records with the medium.
+
+        Raises:
+            OSError: When the store cannot rename the copy, which then leaves the store.
+            ValueError: When this computer reads the path outside the store.
+        """
+        try:
+            self.partial.replace(inside(self.root, path))
+        finally:
+            # A copy that took its name is hidden no more, so this removes only one that failed.
+            self.partial.unlink(missing_ok=True)
+
+    def drop(self) -> None:
+        """Remove the hidden copy, which never took its final name."""
+        self.partial.unlink(missing_ok=True)
+
+
 class OneAtATime:
     """Copies each file of a card when the import asks for it, and never works ahead."""
 
-    def __init__(self, copy: Callable[[CardFile], bool]) -> None:
+    def __init__(self, copy: Callable[[CardFile, PurePosixPath], bool]) -> None:
         """Keep the store's copy of one file.
 
         Args:
-            copy: Copies one file of the card folder into the store and checks the copy.
+            copy: Copies one file of the card folder to a path of the store and checks the copy.
         """
         self._copy = copy
 
@@ -72,18 +111,19 @@ class OneAtATime:
     ) -> None:
         """Close the copier, which leaves no copy running."""
 
-    def copy(self, file: CardFile, then: Sequence[CardFile]) -> bool:
+    def copy(self, file: CardFile, path: PurePosixPath, then: Sequence[CardFile]) -> bool:
         """Copy a file into the store and check the copy (D-584).
 
         Args:
             file: The file to copy now.
+            path: The path that the import chose for its copy.
             then: The files that the import expects to ask for next, which this copier ignores.
 
         Returns:
             True when the copy's fingerprint equals the file's.
         """
         del then  # This copier works on the import's thread only, one file at a time.
-        return self._copy(file)
+        return self._copy(file, path)
 
 
 class CopyAhead:
@@ -132,11 +172,15 @@ class CopyAhead:
         finally:
             self._threads.shutdown(wait=True)
 
-    def copy(self, file: CardFile, then: Sequence[CardFile]) -> bool:
+    def copy(self, file: CardFile, path: PurePosixPath, then: Sequence[CardFile]) -> bool:
         """Copy a file into the store and check the copy, then start the copies of the next files.
+
+        A copy made ahead waits for its path, because the import can choose the path of a file only
+        once it has recorded the files before it (MR9 in docs/design/media.md).
 
         Args:
             file: The file to copy now, or whose copy started ahead.
+            path: The path that the import chose for its copy.
             then: The files that the import expects to ask for next, in order; the copier starts
                 the first of them that it has not started yet.
 
@@ -160,7 +204,7 @@ class CopyAhead:
             return False
         # The import records the file right after this call, so the copy takes its final name on
         # the import's turn and never sooner (UC-14 V15.2).
-        staged.keep()
+        staged.keep(path)
         return True
 
     def _drop_all_but(self, kept: Sequence[CardFile]) -> None:

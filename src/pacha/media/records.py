@@ -159,6 +159,12 @@ REMOVED_FROM: Final[Mapping[str, type[peewee.Model]]] = types.MappingProxyType(
 DISCARDED_CARD: Final = "DiscardedCard"
 """The record type by which a computer withdraws the records of a card import it cancelled."""
 
+_STATES_OF_ACTS: Final = frozenset({FileState.IN_THE_RECYCLE_BIN.value, FileState.LOST.value})
+"""The states that only a coordinator's act gives a file, so a record with one brings no file.
+
+An erasure gives a state of its own too, and it keeps the medium's row (UC-10 V7.2, MI18).
+"""
+
 _CHUNK: Final = 500
 """How many fingerprints one query names, well under SQLite's limit on variables."""
 
@@ -428,11 +434,11 @@ class RowHandler:
         if kept is not None and kept.discarded:
             return
         row = str(record.body["id"])
-        # Neither a placement nor an act on a file keeps a medium, since an import recorded the
-        # file. Once a discarded card withdrew every recording of a medium, the medium is gone, also
-        # when such a record arrives later, and the next import copies the file (UC-14 V15.2, MI18).
         places = record.type == "CardMedium" and places_medium(record)
-        keeps_row = not places and not _leaves_row_to_import(record)
+        # Once a discarded card withdrew every recording of a medium, the medium is gone, also when
+        # a record that leaves the row to an import arrives later, and the next import copies the
+        # file (UC-14 V15.2, MI18).
+        keeps_row = not _leaves_row_to_import(record)
         # Such a record has no row to write when it arrives before every recording of its medium,
         # so its first handing keeps its body for the recording that gives the row (MC10).
         waits = not keeps_row and not _kept(row)
@@ -810,18 +816,19 @@ class RemovalHandler:
 
 
 def _leaves_row_to_import(record: Record) -> bool:
-    """Tell whether a record is an act that leaves its medium's row to the import of the file.
+    """Tell whether a record leaves its medium's row to the import of the file (MI18).
 
-    Such a record names its act, as a repair and a restore from «Papelera» do, or sends the file to
-    «Papelera». A coordinator may act while an import that she then cancels still runs, and
-    ``places_medium`` takes an act on the first photo of a sequence for a recording. An erasure of
-    that photo keeps the row itself: PACHA keeps the medium's record, marked «borrado», so no later
-    import copies the file again (UC-10 V7.2, D-956).
+    A placement brings no file, and neither does an act on one: a repair and a restore from
+    «Papelera», which name themselves, the way to «Papelera» and a lost mark. A coordinator may act
+    while an import that she then cancels still runs, and the next import must then copy the photo
+    (UC-14 V15.2). ``places_medium`` alone takes an act on the first photo of a sequence for a
+    recording. An erasure keeps the row itself, whichever sequence it names: PACHA keeps the
+    medium's record, marked «borrado», so no later import copies the file again (UC-10 V7.2, D-956).
     """
-    if record.type != "CardMedium":
+    if record.type != "CardMedium" or file_changes.erases(record):
         return False
-    binned = record.body["file_state"] == FileState.IN_THE_RECYCLE_BIN.value
-    return binned or "act" in record.body
+    acted = "act" in record.body or record.body["file_state"] in _STATES_OF_ACTS
+    return acted or places_medium(record)
 
 
 def _kept(row: str) -> bool:
@@ -844,19 +851,19 @@ def _placed_sequence(row: str) -> str | None:
     of arrival, and a replay gives the same rows (UC-14 E16.1; MI19 and MC9 in
     docs/design/media.md; D-694).
 
+    An erasure gives a sequence too when the grouping came before it, although it keeps the row
+    (MI18).
+
     Args:
         row: The medium's identifier.
 
     Returns:
-        The sequence, or None while no counted record only places the medium.
+        The sequence, or None while no counted record places the medium.
     """
     latest = (
         RowRecordRow.select(RowRecordRow.sequence)
         .where(
-            (RowRecordRow.row == row)
-            & ~RowRecordRow.keeps_row
-            & ~RowRecordRow.discarded
-            & ~RowRecordRow.sequence.is_null()
+            (RowRecordRow.row == row) & ~RowRecordRow.discarded & ~RowRecordRow.sequence.is_null()
         )
         .order_by(RowRecordRow.record.desc())
         .first()
@@ -1198,11 +1205,46 @@ def recorded_fingerprints(fingerprints: Iterable[str]) -> set[str]:
     return found
 
 
+def is_path_taken(path: PurePosixPath) -> bool:
+    """Tell whether a medium of any card keeps its file at a path. Read it inside ``own.bound()``.
+
+    The column compares without the case of the letters A to Z, because Windows, macOS and OneDrive
+    take ``IMG_0042.JPG`` and ``img_0042.jpg`` for one file (MR9 in docs/design/media.md).
+
+    Args:
+        path: The path inside the local store, which the cloud store shares.
+
+    Returns:
+        True when a recorded medium has the path, also one whose file is lost or erased.
+    """
+    return bool(CardMediumRow.select().where(CardMediumRow.store_path == str(path)).exists())
+
+
+def recorded_path(medium: MediaId) -> PurePosixPath | None:
+    """Give the path of a medium's file, as its import recorded it. Read it inside ``own.bound()``.
+
+    A freeing asks for the path of each of its files, so the query reads that column alone and not
+    the whole row (QF7 in docs/design/media.md; D-1114).
+
+    Args:
+        medium: The medium.
+
+    Returns:
+        The path, or None for a medium of no card, such as a photo that an expert brought.
+    """
+    row = (
+        CardMediumRow.select(CardMediumRow.store_path)
+        .where(CardMediumRow.id == str(medium))
+        .get_or_none()
+    )
+    return None if row is None else PurePosixPath(str(row.store_path))
+
+
 def media_recorded_by(media: Iterable[MediaId], computer: ComputerKeyId) -> set[MediaId]:
     """Tell which media a computer recorded from a card. Read it inside ``own.bound()``.
 
-    A recording is the record that gives a medium its row, and only the import of the card
-    writes one; the grouping's record and an act's record only place the medium (MC9). A
+    Only the import of the card writes a recording. The grouping's record and a move's only place
+    the medium (MC9), and an erasure keeps the medium's row without bringing a file (MI38). A
     discarded card withdraws the recordings of its import, so they no longer count (UC-14 E16.1).
 
     Args:
@@ -1218,8 +1260,7 @@ def media_recorded_by(media: Iterable[MediaId], computer: ComputerKeyId) -> set[
         rows = RowRecordRow.select(RowRecordRow.row).where(
             RowRecordRow.row.in_(wanted[start : start + _CHUNK])
             & (RowRecordRow.record_type == "CardMedium")
-            & RowRecordRow.keeps_row
-            & ~RowRecordRow.discarded
+            & file_changes.brought_a_file()
             & (RowRecordRow.computer == str(computer))
         )
         # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.

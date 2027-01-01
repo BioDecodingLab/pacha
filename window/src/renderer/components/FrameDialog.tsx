@@ -13,6 +13,7 @@ import { type ReactNode, useRef } from 'react';
 
 import './dialog.css';
 import './frame-dialog.css';
+import { COMPONENT_TEXTS } from './component-texts.ts';
 import { Glyph } from './icons.tsx';
 
 /**
@@ -111,7 +112,7 @@ export function FrameDialog({
               </div>
             </div>
             {children}
-            <Dialog.Close className="dialog__close" aria-label="Cerrar">
+            <Dialog.Close className="dialog__close" aria-label={COMPONENT_TEXTS.close}>
               <Glyph name="close" />
             </Dialog.Close>
           </Dialog.Content>

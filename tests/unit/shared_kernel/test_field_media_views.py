@@ -10,6 +10,7 @@ answers on the camera's clock (D-1036).
 import datetime as dt
 import itertools
 import uuid
+from collections.abc import Mapping
 from typing import Final
 
 import pytest
@@ -73,11 +74,18 @@ def _medium(
     deployment: DeploymentId, timestamp: dt.datetime, *, confirmed: bool
 ) -> dict[str, object]:
     return {
+        "card": str(CARD),
         "deployment": str(deployment),
         "timestamp": timestamp,
         "camera_timestamp": timestamp + CLOCK_FAST_BY,
         "time_confirmed": confirmed,
     }
+
+
+def _arrange_media(files: ModuleFiles, *media: Mapping[str, object]) -> None:
+    """Arrange media of the card, whose import still counts, so the card has its row."""
+    files.arrange(Module.MEDIA, "card", {"id": str(CARD), "label": "ST07_R1"})
+    files.arrange(Module.MEDIA, "card_medium", *media)
 
 
 def test_the_organisation_of_the_data_folder_is_the_one_synchronisation_holds(
@@ -125,9 +133,8 @@ def test_a_deployment_without_a_confirmed_medium_has_no_last_confirmed_time(
     module_files: ModuleFiles,
 ) -> None:
     # The deployment's only medium waits for its time, and another deployment has a confirmed one.
-    module_files.arrange(
-        Module.MEDIA,
-        "card_medium",
+    _arrange_media(
+        module_files,
         _medium(DEPLOYMENT, REVISED, confirmed=False),
         _medium(OTHER_DEPLOYMENT, REVISED, confirmed=True),
     )
@@ -145,9 +152,8 @@ def test_the_last_confirmed_time_is_the_latest_corrected_time_of_the_deployment_
         dt.datetime(2029, 4, 10, 23, 59, 59, 999999, tzinfo=dt.UTC),
         dt.datetime(2029, 3, 28, 12, 0, tzinfo=dt.UTC),
     ]
-    module_files.arrange(
-        Module.MEDIA,
-        "card_medium",
+    _arrange_media(
+        module_files,
         *(_medium(DEPLOYMENT, moment, confirmed=True) for moment in confirmed),
         # A later medium of the deployment whose time is unconfirmed, and a later confirmed
         # medium of another deployment, both stay out.
@@ -164,9 +170,8 @@ def test_the_first_medium_s_time_is_the_earliest_corrected_time_of_the_deploymen
     module_files: ModuleFiles,
 ) -> None:
     first = dt.datetime(2029, 3, 1, 15, 4, 5, 1, tzinfo=dt.UTC)
-    module_files.arrange(
-        Module.MEDIA,
-        "card_medium",
+    _arrange_media(
+        module_files,
         _medium(DEPLOYMENT, REVISED, confirmed=True),
         _medium(DEPLOYMENT, first, confirmed=True),
         _medium(DEPLOYMENT, first + dt.timedelta(microseconds=1), confirmed=True),
@@ -185,9 +190,8 @@ def test_an_unconfirmed_photo_that_a_failed_clock_dated_years_early_is_no_first_
     # The clock fell back to its factory date in the middle of the deployment, so its later photos
     # keep an unconfirmed time that lies before every right one (UC-14 E4.3, D-664).
     factory_date = dt.datetime(2019, 1, 1, tzinfo=dt.UTC)
-    module_files.arrange(
-        Module.MEDIA,
-        "card_medium",
+    _arrange_media(
+        module_files,
         _medium(DEPLOYMENT, PLACED, confirmed=True),
         _medium(DEPLOYMENT, factory_date, confirmed=False),
     )
@@ -198,9 +202,8 @@ def test_an_unconfirmed_photo_that_a_failed_clock_dated_years_early_is_no_first_
 def test_a_deployment_without_a_medium_of_confirmed_time_has_no_first_medium_time(
     module_files: ModuleFiles,
 ) -> None:
-    module_files.arrange(
-        Module.MEDIA,
-        "card_medium",
+    _arrange_media(
+        module_files,
         _medium(DEPLOYMENT, REVISED, confirmed=False),
         _medium(OTHER_DEPLOYMENT, REVISED, confirmed=True),
     )
@@ -220,14 +223,24 @@ def test_a_first_medium_whose_file_left_still_gives_the_first_time(
         {"id": gone, "file_state": state},
         {"id": kept, "file_state": FileState.AVAILABLE},
     )
-    module_files.arrange(
-        Module.MEDIA,
-        "card_medium",
+    _arrange_media(
+        module_files,
         {"id": gone, **_medium(DEPLOYMENT, PLACED, confirmed=True)},
         {"id": kept, **_medium(DEPLOYMENT, REVISED, confirmed=True)},
     )
 
     assert media_view(module_files).first_medium_time(DEPLOYMENT) == PLACED
+
+
+def test_a_photo_that_only_its_erasure_keeps_dates_no_deployment(module_files: ModuleFiles) -> None:
+    # The import was cancelled after the photo's erasure, so its card has no row until the card
+    # comes again (UC-14 V15.2), and the photo's time counts for nothing meanwhile.
+    module_files.arrange(Module.MEDIA, "card_medium", _medium(DEPLOYMENT, REVISED, confirmed=True))
+    view = media_view(module_files)
+
+    times = (view.first_medium_time(DEPLOYMENT), view.last_confirmed_time(DEPLOYMENT))
+
+    assert times == (None, None)
 
 
 def test_a_card_counts_as_imported_only_once_media_s_file_holds_it(

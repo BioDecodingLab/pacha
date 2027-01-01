@@ -15,9 +15,11 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         "folder, which the file name alone cannot give, since two folders of a card may "
         "hold the same name",
         (
+            # Windows, macOS and OneDrive take IMG_0042.JPG and img_0042.jpg for one file, so
+            # two media never hold paths that differ in the case of their letters alone (MR9).
             required(
                 "store_path",
-                "TEXT",
+                "TEXT COLLATE NOCASE",
                 "PurePosixPath: the path of the copy in the local store",
             ),
             # A card that moves whole keeps no trace of the deployment it left, so each

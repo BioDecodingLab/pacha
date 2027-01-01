@@ -126,8 +126,35 @@
   cursor: pointer;
 }
 
-.offer-list__heading + .offer-row {
+.offer-list__heading + .offer-row,
+.offer-list__others + .offer-row {
   border-top: 0;
+}
+
+/* The heading of the other batches keeps the left edge, and their order stands at the right, as
+   the group of frame 48:1817 draws them. The order moves under the heading on a narrow window. */
+.offer-list__others {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.offer-list__order {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  margin: 0;
+  padding: 14px 16px 8px;
+  font: var(--text-etiqueta-12-media);
+  color: var(--color-neutros-tinta-2);
+}
+
+.offer-list__order-icon {
+  display: inline-flex;
+  width: 14px;
+  height: 14px;
+  color: var(--color-neutros-tinta);
 }
 
 .offer-row:hover {
@@ -552,8 +579,79 @@
 
 .take-room__caption {
   margin: 0;
-  font: var(--text-etiqueta-12-regular);
+  font: var(--text-etiqueta-13-media);
   color: var(--color-neutros-tinta-2);
+}
+
+/* ---- «Lote tomado»: the cards, the large photo and the chips ---- */
+
+/* The photo stands beside the cards, as frame 48:2109 draws it. */
+.taken--photo {
+  display: grid;
+  grid-template-columns: minmax(0, 758px) 344px;
+  align-items: start;
+  max-width: none;
+}
+
+.taken__main {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.taken__image,
+.taken__tile {
+  display: block;
+  width: 100%;
+  aspect-ratio: 344 / 420;
+  border-radius: 20px;
+}
+
+.taken__image {
+  object-fit: cover;
+}
+
+.taken__tile {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-neutros-tinta-2);
+  background: var(--color-neutros-superficie-2);
+}
+
+.taken__tile > svg {
+  width: 48px;
+  height: 48px;
+}
+
+.taken__asks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.taken__asks-label {
+  margin: 0;
+  font: var(--text-etiqueta-13-seminegrita);
+  color: var(--color-neutros-tinta);
+}
+
+.taken__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.taken__chip {
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  font: var(--text-etiqueta-12-seminegrita);
+  color: var(--color-neutros-tinta);
+  background: var(--color-neutros-boton-secundario);
 }
 
 /* ---- Layouts by window width (D-402, D-403) ---- */
@@ -573,6 +671,16 @@
 
   .taken__card {
     padding: 20px;
+  }
+
+  /* The frames draw no narrow window, so the photo goes under the cards, at its own width. */
+  .taken--photo {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .taken__photo {
+    width: 100%;
+    max-width: 344px;
   }
 
   .offer-row {

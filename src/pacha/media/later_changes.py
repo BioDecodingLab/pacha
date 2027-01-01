@@ -262,6 +262,37 @@ def deployment_figures(
     )
 
 
+def medium_of_each_path(
+    media: Iterable[CardMedium], period: Interval[dt.datetime] | None = None
+) -> dict[str, CardMedium]:
+    """Choose the medium that gives each path of a card its one time (UC-14 V1.3, E4).
+
+    A card can come again with another file under a recorded name. The two media then hold one
+    place in the camera's numbering, so neither follows the other, and a step in time from one to
+    the other is no jump of the clock (MI39 in docs/design/media.md). A time marked unrecoverable
+    may be the date of the file system, so it stands only where every medium of the path has the
+    mark. Of several other times the camera's earliest stands, so every computer chooses alike.
+
+    Args:
+        media: The media of one card, in the order of their paths in the store.
+        period: The deployment's period, for a reader that shows where the times leave it. A time
+            outside the period is a jump whatever the other files of its name show (MQ5 there),
+            so it stands before a time inside. None leaves the choice to the earliest time.
+
+    Returns:
+        The medium of each path inside the card folder.
+    """
+
+    def rank(medium: CardMedium) -> tuple[bool, bool, dt.datetime]:
+        shown = medium.camera_timestamp
+        return medium.time_unrecoverable, period is None or inside(shown, period), shown
+
+    chosen: dict[str, CardMedium] = {}
+    for medium in sorted(media, key=rank):
+        chosen.setdefault(medium.card_path, medium)
+    return chosen
+
+
 def first_photo(media: Iterable[CardMedium]) -> CardMedium | None:
     """Give the card's first photo in the camera's numbering, whose time is right (D-683).
 
@@ -271,7 +302,8 @@ def first_photo(media: Iterable[CardMedium]) -> CardMedium | None:
     Returns:
         The medium, or None for a card without media.
     """
-    return min(media, key=lambda medium: natural_key(str(medium.store_path)), default=None)
+    chosen = medium_of_each_path(media)
+    return chosen[min(chosen, key=natural_key)] if chosen else None
 
 
 def outside_period(media: Iterable[CardMedium], period: Interval[dt.datetime]) -> int:
@@ -309,6 +341,10 @@ def waiting_reason(
     and a span marked unrecoverable raises E4 no more (E4.4). A jump of confirmed times, such as
     the first photos before the period's start, is a matter of the period (E2).
 
+    Two media of one path share its place in the numbering, so a step back there holds both. A
+    time outside the period tells nothing of the other medium, so each answers for its own (MI39
+    in docs/design/media.md).
+
     Args:
         media: The media that came from the card, those moved elsewhere included.
         deployment: The card's deployment.
@@ -319,12 +355,21 @@ def waiting_reason(
         The reason, or None when nothing waits.
     """
     held = [medium for medium in media if medium.deployment == deployment]
-    numbered = sorted(held, key=lambda medium: natural_key(str(medium.store_path)))
-    stretches = jumped_stretches([medium.timestamp for medium in numbered], period)
-    if any(
-        not numbered[position].time_confirmed and not numbered[position].time_unrecoverable
+    chosen = medium_of_each_path(held)
+    numbering = sorted(chosen, key=natural_key)
+    stretches = jumped_stretches([chosen[path].timestamp for path in numbering], period)
+    # Inside the period only a step back opens a jump, and it holds every medium of the path.
+    stepped_back = {
+        path
         for stretch in stretches
-        for position in stretch
+        for path in numbering[stretch.start : stretch.stop]
+        if inside(chosen[path].timestamp, period)
+    }
+    if any(
+        (medium.card_path in stepped_back or not inside(medium.timestamp, period))
+        and not medium.time_confirmed
+        and not medium.time_unrecoverable
+        for medium in held
     ):
         return WaitingReason.CLOCK_FAILED
     if serial is not None and any(

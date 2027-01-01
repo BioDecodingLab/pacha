@@ -74,7 +74,7 @@ test('the keyboard alone takes the recommended batch and starts to annotate it',
   await openStory(page, origin, storyIds, `${STORY}take-and-start`);
   const take = page.getByRole('button', { name: 'Tomar este lote', exact: true });
   await expect(take).toBeVisible();
-  await expect(page.getByText(/Quedan .* libres sobre los 2 GB reservados/u)).toBeVisible();
+  await expect(page.getByText(/^De tus .* libres$/u)).toBeVisible();
   await hasNoViolation(page);
   await startAtTheTop(page);
 

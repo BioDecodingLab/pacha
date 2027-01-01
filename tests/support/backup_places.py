@@ -278,14 +278,16 @@ class FakeMediaCloud:
             raise FileNotFoundError(medium)
         return self.files[medium]
 
-    def copy_file(self, file: CardFile, card_folder: str, folder: FolderKind) -> bool:
+    def copy_file(
+        self, file: CardFile, card_folder: str, path: PurePosixPath, folder: FolderKind
+    ) -> bool:
         """Keep a card file's bytes in a folder, under its medium.
 
-        The adapter reads the card folder and writes the file at its path in the card. The fake
+        The adapter reads the card folder and writes the file at the path given. The fake
         reads no card folder, so it keeps the bytes whose fingerprint the file carries: those of
         ``files`` under the file's medium, or nothing when ``files`` lacks them.
         """
-        del card_folder  # The fake keeps no card folders.
+        del card_folder, path  # The fake keeps no card folders and names each file by its medium.
         medium = CardMedium.id_of(file.fingerprint)
         content = self.files.get(medium)
         if content is None:

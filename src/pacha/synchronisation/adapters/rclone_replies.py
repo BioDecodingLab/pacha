@@ -223,3 +223,12 @@ class SharedDrives(BaseModel):
     model_config = _OF_ACCOUNT
 
     drives: list[SharedDrive] | None = Field(alias="result")
+
+
+class TransferStats(BaseModel):
+    """The answer of rclone's «core/stats»: what it moved since it started, and for how long."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
+
+    bytes: int
+    transfer_time: float = Field(alias="transferTime")

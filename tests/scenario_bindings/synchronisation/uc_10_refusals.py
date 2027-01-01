@@ -13,9 +13,7 @@ import datetime as dt
 import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Final, NoReturn
-
-import pytest
+from typing import TYPE_CHECKING, Final
 
 from pacha.annotation.subscriber import AnnotationSubscriber
 from pacha.annotation.tables import open_own_file as open_annotation_file
@@ -46,10 +44,13 @@ from tests.support.clock import START
 from tests.support.consensus import FoundedBatch, take_batch
 from tests.support.desktop_shell import shell_in
 from tests.support.exchange_world import ORGANISATION as ORGANISATION_ID
-from tests.support.exchange_world import PERSON, Computer
+from tests.support.exchange_world import PERSON, SHARED, Computer
+from tests.support.folder_access import SharedStore, account
 from tests.support.membership import found, grant, person_of, put, set_status, sign_up
 from tests.support.misplaced_copy import KINDS
 from tests.support.notice_audience import FakeAudience
+from tests.support.storage_console import ConsoleScript, ScriptedStorage
+from tests.support.synchronisation import FakeCloudStore
 from tests.support.take import COORDINATOR
 
 if TYPE_CHECKING:
@@ -60,12 +61,7 @@ _REQUEST: Final = SynchronisationTrigger.REQUEST
 _DAY: Final = START.replace(hour=0, minute=0)
 _NOT_ALLOWED: Final = "its author held no role that allows it when it arrived"
 _ROLE_ENDED: Final = "its author's role that allows it had ended when it arrived"
-# No port of the storage stops sharing the folders with a person whose access ended, and the fake
-# store of the exchange world serves every computer.
-_SHARING_TASK: Final = (
-    "task S-ENDED-FOLDERS (#859), which withdraws through StorageProviderPort the folders of a "
-    "person whose access ended"
-)
+_BRUNOS_ACCOUNT: Final = "bruno@example.org"
 
 type Handler = Callable[["Uc10World", Step], bool]
 
@@ -89,7 +85,7 @@ def _at(hour: int, minute: int) -> dt.datetime:
     return _DAY.replace(hour=hour, minute=minute)
 
 
-def organisation(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # Each episode sets which parts react.
+def organisation(  # noqa: PLR0913  # pylint: disable=too-many-arguments,too-many-locals  # Each episode sets which parts react.
     world: "Uc10World",
     start: dt.datetime,
     member: str,
@@ -100,6 +96,8 @@ def organisation(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # Each
     member_reacts: bool = False,
     countersigned: bool = False,
     member_clock: MemberClock | None = None,
+    storage: ScriptedStorage | None = None,
+    member_account: str | None = None,
 ) -> Record:
     """Found the organisation from Greta's computer and sign up one member with one role.
 
@@ -124,6 +122,10 @@ def organisation(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # Each
             coordinator's countersignature, as in the running core (D-954).
         member_clock: The clock of the member's computer (UC-10 E19); None gives it the time of
             the world and no check of a clock.
+        storage: The storage that Greta's computer asks who can open each folder (UC-10 E10); None
+            runs no access check.
+        member_account: The member's account of that storage, which then refuses each folder that
+            it no longer shares with her; None lets her computer reach the whole store.
 
     Returns:
         The grant of the member's role, which a later record may remove.
@@ -133,13 +135,16 @@ def organisation(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # Each
     folder = world.world.root / "greta-shell"
     folder.mkdir(parents=True)
     world.shell = world.keep_open(shell_in(folder))
+    if storage is not None and member_account is not None:
+        world.world.reached[member] = SharedStore(world.world.cloud, storage.script, member_account)
     greta = world.world.computer(
         "greta",
         notices=ShellStoreNotices(world.shell.own, world.shell.clock),
         reacts=True,
         plan=greta_reads,
-        kinds=None if greta_reads is None else KINDS,
+        kinds=None if greta_reads is None and storage is None else KINDS,
         countersigned=countersigned,
+        sharing=storage,
     )
     annotator = _computer_of(world, member, member_clock, reacts=member_reacts)
     reader = world.world.computer(
@@ -215,8 +220,15 @@ def verdicts(world: "Uc10World", name: str, records: list[Record]) -> set[Verdic
 
 
 def _bruno_sends_answers_at_955(world: "Uc10World", _step: Step) -> bool:
-    organisation(world, _at(9, 40), "bruno")
+    # The storage shares the folder with Bruno's account, which his computer reads it with, and
+    # Greta's computer knows him by that account (D-933).
+    script = ConsoleScript(accesses={SHARED.folder: [account(_BRUNOS_ACCOUNT)]})
+    storage = ScriptedStorage(FakeCloudStore(), script)
+    organisation(world, _at(9, 40), "bruno", storage=storage, member_account=_BRUNOS_ACCOUNT)
+    world.storage = script
     bruno = world.computers["annotator"]
+    with world.computers["greta"].own.transaction() as connection:
+        MembershipRows(connection).put_person_names(bruno.author, None, _BRUNOS_ACCOUNT)
     advance_to(world, _at(9, 55))
     world.sent["counted"] = bruno.append(2)
     bruno.synchronise(_REQUEST)
@@ -227,7 +239,11 @@ def _greta_ends_brunos_access(world: "Uc10World", _step: Step) -> bool:
     greta = world.computers["greta"]
     advance_to(world, _at(10, 0))
     set_status(greta, world.computers["annotator"].author, PersonStatus.INACTIVE)
+    # The storage stops answering who can open the folder, so the check of this exchange leaves
+    # Bruno's access for the next one, and his answers still reach the store at 10:12.
+    world.storage.storage_answers = False
     greta.synchronise(SynchronisationTrigger.URGENT_ACT)
+    world.storage.storage_answers = True
     return True
 
 
@@ -236,8 +252,13 @@ def _more_answers_arrive_at_1012(world: "Uc10World", _step: Step) -> bool:
     advance_to(world, _at(10, 12))
     world.sent["late"] = bruno.append(3)
     bruno.synchronise(_REQUEST)
-    world.world.advance()
-    world.computers["greta"].synchronise(_REQUEST)
+    # Greta's next exchange receives them, withdraws his access and sends a record of hers.
+    # Nadia's computer then exchanges, and Bruno's too, whose account the storage now refuses.
+    greta, nadia = world.computers["greta"], world.computers["nadia"]
+    world.sent["after"] = greta.append(1)
+    for computer in (greta, bruno, nadia):
+        world.world.advance()
+        computer.synchronise(_REQUEST)
     return True
 
 
@@ -254,8 +275,17 @@ def _the_answers_of_1012_are_kept_not_counted(world: "Uc10World", _step: Step) -
     }
 
 
-def _bruno_receives_nothing_more(_world: "Uc10World", step: Step) -> bool:
-    return _pending(step, _SHARING_TASK)
+def _bruno_receives_nothing_more(world: "Uc10World", _step: Step) -> bool:
+    (after,) = world.sent["after"]
+    reached = {
+        name: after.identifier in {arrival.record.identifier for arrival in computer.arrived()}
+        for name, computer in world.computers.items()
+    }
+    return world.storage.accesses == {SHARED.folder: []} and reached == {
+        "greta": True,
+        "annotator": False,
+        "nadia": True,
+    }
 
 
 # E9: an expert's role is removed while she reviews offline -----------------------------------
@@ -617,10 +647,6 @@ def _greta_hears_that_two_names_no_longer_match(world: "Uc10World", _step: Step)
     return len(named) == len(world.sent_paths) and all(
         any(path in text for text in named) for path in world.sent_paths
     )
-
-
-def _pending(step: Step, waits_for: str) -> NoReturn:
-    pytest.skip(f"pending: the step «{step.text}» of UC-10 {step.flow} waits for {waits_for}")
 
 
 # Several flows of UC-10 share these step texts, so ``uc_10`` hands each step of this binding's

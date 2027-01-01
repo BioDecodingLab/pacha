@@ -39,6 +39,7 @@ Each text file gets a twin beside it, with the same exports. The following parts
 - **The language of the page.** Only `window/src/renderer/language.ts` reads the address. The page is English when the address says `?language=en`, and Spanish otherwise. The same file writes the root element's `lang`, which WCAG 2.2 asks for ([D-1106](../decisions.md#rules-of-the-code)).
 - **The locale.** A Spanish page keeps the locale that a call names, and an English page writes with `en-GB`. British dates put the day before the month, as the Spanish ones do, so 4/5 names the same day in both languages.
 - **The check.** `npm --prefix window run texts:check` names each text without its English, each Spanish text outside a Spanish text file and each one that a twin takes from there ([checks](../checks.md#each-check-fails-on-one-kind-of-fault)).
+- **The main process.** The one exception is `window/src/main/texts.ts`. The main process has no page, so this file holds both languages side by side and takes no twin. Its type asks for each text in each language, so `tsc` refuses a missing one, and `texts:check` skips the file.
 
 The arbiter rejected two other options:
 

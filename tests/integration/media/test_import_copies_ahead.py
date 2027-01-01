@@ -23,6 +23,7 @@ from pacha.media.card_files import CardFile
 from pacha.media.local_copy import stored_paths
 from pacha.media.ports import CardCopier
 from pacha.media.service import MediaService
+from pacha.media.store_paths import store_path
 from pacha.media.tables import CardMediumRow, MediaRow
 from pacha.shared_kernel.enumerations import FileState, TaskKind, TaskState
 from tests.support.media_world import FIRST_PHOTO, MediaWorld, jpeg
@@ -97,9 +98,9 @@ class _Cancelling:
     ) -> None:
         self._inner.__exit__(kind, error, trace)
 
-    def copy(self, file: CardFile, then: Sequence[CardFile]) -> bool:
+    def copy(self, file: CardFile, path: PurePosixPath, then: Sequence[CardFile]) -> bool:
         assert self._copier is not None
-        copied = self._copier.copy(file, then)
+        copied = self._copier.copy(file, path, then)
         self._left -= 1
         if self._left == 0:
             [running] = [t for t in self._world.tasks() if t.state is TaskState.RUNNING]
@@ -212,13 +213,15 @@ def test_a_copy_made_ahead_stays_hidden_until_the_import_keeps_it(tmp_path: Path
     card, root = _card(tmp_path / "cards"), tmp_path / "store"
     store = LocalMediaStore(root, lambda _media: {})
     first, second = sorted(CardFolder().files(str(card)), key=lambda file: file.file)[:2]
-    kept, dropped = store.stage_file(first, str(card)), store.stage_file(second, str(card))
+    paths = [store_path(str(card), file) for file in (first, second)]
+    kept = store.stage_file(first, str(card), paths[0])
+    dropped = store.stage_file(second, str(card), paths[1])
     assert kept is not None
     assert dropped is not None
     hidden = _stored(root)
 
     # Act: the import keeps the first, and its stop drops the second.
-    kept.keep()
+    kept.keep(paths[0])
     dropped.drop()
 
     # Assert: before the import's turn, a power cut would have left only hidden copies.
@@ -231,12 +234,13 @@ def test_a_copy_that_cannot_take_its_name_leaves_the_store(tmp_path: Path) -> No
     card, root = _card(tmp_path / "cards"), tmp_path / "store"
     store = LocalMediaStore(root, lambda _media: {})
     first = min(CardFolder().files(str(card)), key=lambda file: file.file)
-    staged = store.stage_file(first, str(card))
+    path = store_path(str(card), first)
+    staged = store.stage_file(first, str(card), path)
     assert staged is not None
     # A folder in the copy's place makes the rename fail on every system.
-    staged.target.mkdir()
+    (root / path).mkdir()
 
-    with pytest.raises(OSError, match=re.escape(staged.target.name)):
-        staged.keep()
+    with pytest.raises(OSError, match=re.escape(path.name)):
+        staged.keep(path)
 
     assert _stored(root) == set()

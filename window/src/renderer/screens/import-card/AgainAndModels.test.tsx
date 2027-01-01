@@ -196,7 +196,7 @@ describe('a card given again (UC-14 V1)', () => {
     expect(within(card).getByText('06000005.JPG')).toBeVisible();
     expect(within(card).queryByText('06000006.JPG')).toBeNull();
     expect(within(card).getByText('y 2 más')).toBeVisible();
-    expect(screen.getByText(/PACHA copia solo lo que falta o falló/)).toBeVisible();
+    expect(screen.getByText(/PACHA copia 7 archivos que faltan o fallaron/)).toBeVisible();
     expect(inputsOf(api, '/media/list_files_to_copy_again')).toEqual([
       { coordinator: COORDINATOR, card_folder: FOLDER },
     ]);

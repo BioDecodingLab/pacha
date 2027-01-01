@@ -12,7 +12,7 @@ import type { components } from '../../../shared/api/schema.ts';
 import { Banner, BannerTone } from '../../components/Banner.tsx';
 import { Button, ButtonSize, ButtonVariant } from '../../components/Button.tsx';
 import { Glyph } from '../../components/icons.tsx';
-import { TextField } from '../../components/TextField.tsx';
+import { type FieldCheck, TextField } from '../../components/TextField.tsx';
 import { countLabel, durationSeconds, momentLabel } from './format.ts';
 import { type ImportChoices, realTimeOf, typedSeconds } from './import-flow.ts';
 import { IntervalChart } from './IntervalChart.tsx';
@@ -405,16 +405,35 @@ export interface IntervalCardProps {
   readonly onInterval: (seconds: number) => void;
   /** Whether a reading is under way. */
   readonly busy: boolean;
+  /**
+   * What the field shows, which the screen holds because its button waits for this value
+   * (UC-14 E9).
+   */
+  readonly text: string;
+  /** Takes what she types in the field. */
+  readonly onText: (text: string) => void;
+  /** What the field says of a value that holds the import back. */
+  readonly check: FieldCheck | undefined;
+  /** The ID of that message, which the screen's button names as its description. */
+  readonly messageId: string;
 }
 
 /**
  * Shows the sequences each interval makes, and the interval PACHA suggests (UC-14 main.2, D-260).
  *
- * @param props - The preview, her interval and the change of interval.
+ * @param props - The preview, her interval, the field's text and check, and the change of interval.
  * @returns The card, or the note of time-lapse photos (UC-14 V4).
  */
-export function IntervalCard({ preview, choices, onInterval, busy }: IntervalCardProps): ReactNode {
-  const [text, setText] = useState(String(choices.intervalSeconds));
+export function IntervalCard({
+  preview,
+  choices,
+  onInterval,
+  busy,
+  text,
+  onText,
+  check,
+  messageId,
+}: IntervalCardProps): ReactNode {
   if (choices.timeLapse) {
     return (
       <section className="import-card" aria-labelledby="import-interval-title">
@@ -463,9 +482,10 @@ export function IntervalCard({ preview, choices, onInterval, busy }: IntervalCar
               inputMode="decimal"
               value={text}
               disabled={busy}
-              check={typed === undefined ? { kind: 'error', message: INTERVAL.invalid } : undefined}
+              check={check}
+              messageId={messageId}
               onChange={(event) => {
-                setText(event.currentTarget.value);
+                onText(event.currentTarget.value);
               }}
               onBlur={commit}
             />
@@ -494,7 +514,7 @@ export function IntervalCard({ preview, choices, onInterval, busy }: IntervalCar
                   size={ButtonSize.Medium}
                   disabled={busy || suggested === choices.intervalSeconds}
                   onClick={() => {
-                    setText(String(suggested));
+                    onText(String(suggested));
                     onInterval(suggested);
                   }}
                 >

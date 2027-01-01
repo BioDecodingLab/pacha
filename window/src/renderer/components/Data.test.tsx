@@ -262,6 +262,12 @@ describe('ProgressBar', () => {
     expect(bar).toHaveAttribute('aria-valuetext', '55 %');
   });
 
+  it('reads 99 % while a sliver of the whole is left', () => {
+    render(<ProgressBar label="Espacio usado" done={254.9} total={256} />);
+
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '99');
+  });
+
   it('keeps the share between 0 and 1 for any count and whole', () => {
     fc.assert(
       fc.property(fc.double({ noNaN: true }), fc.double({ noNaN: true }), (done, total) => {

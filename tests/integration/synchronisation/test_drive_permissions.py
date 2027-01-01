@@ -155,6 +155,12 @@ def test_a_network_drive_has_no_setting_to_turn_off(tmp_path: Path) -> None:
     assert _provider(tmp_path).lock_sharing(path) is False
 
 
+def test_a_network_drive_has_no_members_to_remove(tmp_path: Path) -> None:
+    _, path = _folder(tmp_path, 0o770)
+
+    assert _provider(tmp_path).remove_from_drive(path, LINK)
+
+
 def test_a_web_storage_folder_waits_for_a_task_that_reads_its_accesses(tmp_path: Path) -> None:
     provider = _provider(tmp_path)
     web = "Mi unidad/PACHA · X/shared"
@@ -163,6 +169,8 @@ def test_a_web_storage_folder_waits_for_a_task_that_reads_its_accesses(tmp_path:
         provider.accesses_of(web)
     with pytest.raises(CloudStoreError, match="web storage"):
         provider.remove_access(web, _OPEN)
+    with pytest.raises(CloudStoreError, match="web storage"):
+        provider.remove_from_drive(web, _OPEN)
     with pytest.raises(CloudStoreError, match="web storage"):
         provider.lock_sharing(web)
 

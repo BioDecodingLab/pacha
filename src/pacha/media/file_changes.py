@@ -65,6 +65,39 @@ def keep(record: Record, *, counts: bool) -> None:
     ).execute()
 
 
+def erases(record: Record) -> bool:
+    """Tell whether a medium's record erases its file, as ``erased_media`` reads the erasures.
+
+    Any member may sign a repair, which copies the state that its writer saw, so a record that
+    names an act erases nothing (D-190).
+
+    Args:
+        record: The CardMedium record, whose body the handler has checked.
+
+    Returns:
+        True for «Borrar el archivo» and for the emptying of «Papelera».
+    """
+    change = change_in(record)
+    return change is not None and change.state is FileState.ERASED and change.act is None
+
+
+def brought_a_file() -> peewee.Expression:
+    """Select, among the rows of ``row_record``, the counted records that brought a file.
+
+    An erasure keeps its medium's row too, yet the computer that signs it imported nothing (MI38
+    in docs/design/media.md). A reader that asks which computer imported a medium leaves the
+    erasures out, so the list of imports names the importer (UC-52 V1).
+
+    Returns:
+        The condition, for a query over ``row_record``.
+    """
+    erasures = FileStateChangeRow.select(FileStateChangeRow.record).where(
+        FileStateChangeRow.file_state == FileState.ERASED.value
+    )
+    kept: peewee.Expression = RowRecordRow.keeps_row & ~RowRecordRow.discarded
+    return kept & RowRecordRow.record.not_in(erasures)
+
+
 def standing_of(medium: MediaId) -> FileStanding:
     """Walk the changes of a medium's file and give its standing.
 

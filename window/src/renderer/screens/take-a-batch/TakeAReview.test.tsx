@@ -506,7 +506,7 @@ describe('the exceptions of a review take', () => {
     await take(user);
 
     const dialog = await screen.findByRole('dialog', { name: 'Falta espacio en esta computadora' });
-    expect(within(dialog).getByText(/no queda espacio libre sobre los 2 GB/u)).toBeInTheDocument();
+    expect(within(dialog).getByText(/quedan 2,0 GB libres\. Libera espacio/u)).toBeInTheDocument();
     expect(
       core.calls.find((call) => call.path === '/annotation/get_room_check')?.input,
     ).toStrictEqual({

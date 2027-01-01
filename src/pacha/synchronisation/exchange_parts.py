@@ -80,7 +80,7 @@ class SignerSource(Protocol):
 class FolderSharing(Protocol):
     """Reads and changes who can open a folder, all that the access check asks of the storage.
 
-    ``StorageProviderPort`` has the same three methods, so the storage adapter serves this
+    ``StorageProviderPort`` has the same four methods, so the storage adapter serves this
     protocol too (UC-10 E10, D-595).
     """
 
@@ -93,6 +93,13 @@ class FolderSharing(Protocol):
 
     def remove_access(self, folder: str, access: FolderAccess) -> bool:
         """Remove one access to a folder; False when the storage keeps it, such as an owner's.
+
+        Raises:
+            CloudStoreError: When the storage did not answer.
+        """
+
+    def remove_from_drive(self, folder: str, access: FolderAccess) -> bool:
+        """Remove an account from the members of the folder's shared drive; False when it stays.
 
         Raises:
             CloudStoreError: When the storage did not answer.

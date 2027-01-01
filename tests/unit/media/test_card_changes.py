@@ -4,6 +4,7 @@ import datetime as dt
 import itertools
 import uuid
 from collections import defaultdict
+from pathlib import PurePosixPath
 from typing import Final
 
 import pytest
@@ -52,6 +53,7 @@ def medium(
         time_confirmed=confirmed and not unrecoverable,
         time_unrecoverable=unrecoverable,
         marked_camera_setup=False,
+        store_path=PurePosixPath(CARD.label) / file.file,
     )
     return made.replace_sequence(SequenceId(uuid.UUID(int=sequence)))
 
@@ -69,8 +71,8 @@ def _members(media: list[CardMedium]) -> dict[SequenceId, list[CardMedium]]:
 
 
 def _plan(corrections: dict[CardMedium, TimeCorrection]) -> TimePlan:
-    """Make the plan that the clock's readings give, keyed by each medium's path in the store."""
-    return TimePlan({str(m.store_path): c for m, c in corrections.items()}, frozenset())
+    """Make the plan that the clock's readings give, by each medium's path in the card folder."""
+    return TimePlan({m.card_path: c for m, c in corrections.items()}, frozenset())
 
 
 def test_a_gap_equal_to_the_interval_opens_a_new_group() -> None:

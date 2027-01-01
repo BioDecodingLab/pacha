@@ -8,11 +8,12 @@
 
 import type { ReactNode } from 'react';
 
+import { COMPONENT_TEXTS } from './component-texts.ts';
 import { Glyph } from './icons.tsx';
 import './search-box.css';
 
 /** The accessible name of the search, which its box also shows. */
-export const SEARCH_LABEL = 'Buscar en PACHA';
+export const SEARCH_LABEL = COMPONENT_TEXTS.search;
 
 /** What the search does and how it shows. */
 export interface SearchBoxProps {

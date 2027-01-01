@@ -9,6 +9,7 @@ import pytest
 
 from pacha.media.domain import Card, CardMedium
 from pacha.media.media_queries import reading_problem, sequence_problem, summary_status, time_bounds
+from pacha.shared_kernel.dtos import MediaTimeBounds
 from pacha.shared_kernel.enumerations import (
     CaptureMethod,
     FileState,
@@ -23,6 +24,7 @@ from tests.support.media_world import invented_file
 _FIRST = dt.datetime(2025, 10, 5, 10, 0, tzinfo=dt.UTC)
 _CARD_A = CardId(uuid.UUID(int=1))
 _CARD_B = CardId(uuid.UUID(int=2))
+_GONE_CARD = CardId(uuid.UUID(int=0))
 _LABELS = {_CARD_A: "CAM03_R1", _CARD_B: "CAM03_R2"}
 
 
@@ -107,6 +109,7 @@ def _medium(taken: dt.datetime, *, confirmed: bool = True) -> CardMedium:
         time_confirmed=confirmed,
         time_unrecoverable=False,
         marked_camera_setup=False,
+        store_path=PurePosixPath("CAM03_R1/DCIM/IMG_0001.JPG"),
     )
 
 
@@ -150,6 +153,22 @@ def test_two_media_at_the_last_time_name_the_card_of_the_smallest_path() -> None
 
     # The paths start with the card's identifier, so card A's path sorts first.
     assert bounds.card == "CAM03_R1"
+
+
+def test_a_photo_whose_card_has_no_label_sets_no_bound() -> None:
+    # Only its erasure keeps the photo of a cancelled import, whose card left (UC-14 V15.3).
+    media = [
+        _photo(-5, confirmed=True, card=_GONE_CARD),
+        _photo(0, confirmed=True, name="b"),
+        _photo(0, confirmed=True, card=_GONE_CARD, name="c"),
+        _photo(5, confirmed=True, card=_GONE_CARD, name="d"),
+    ]
+
+    bounds = time_bounds(media, _LABELS)
+
+    assert bounds == MediaTimeBounds(
+        first_medium_time=_FIRST, last_confirmed_medium_time=_FIRST, card="CAM03_R1"
+    )
 
 
 def test_a_deployment_without_a_confirmed_time_has_empty_bounds() -> None:
