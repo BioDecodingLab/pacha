@@ -7,16 +7,13 @@ builds an adapter (C12 of D-1066) or reads another module's data through its own
 a module's ``<module>_parts.py``.
 """
 
-from collections.abc import Sequence
 from pathlib import Path
 from typing import NoReturn
 
 from pacha.models.datasets import DatasetSettings, ScopeContent
-from pacha.models.ports import ScopedSequences
 from pacha.shared_kernel.dtos import (
     DatasetRequest,
     HardwareNeed,
-    InferenceScope,
     ModelToImport,
     SearchMatch,
 )
@@ -76,13 +73,12 @@ class ModelsPartsNotBuilt:
     """Serves the ports of Models and datasets that no adapter serves yet.
 
     The cloud store's removal of a weights file, the weights files that the cloud store holds, the
-    values of the fields, the timing of models and the hardware of this computer wait for the tasks
-    that build their adapters and read the views of Synchronisation and membership and of
-    Annotation (D-1038). Task MD-VALUES serves ``JobValues``, task MD-HARDWARE serves
-    ``HardwareFit``, and task MD-FILES serves ``CloudFiles.file_size`` with the other methods of
-    ``CloudFiles``. Task MD-RUN-READS gives ``ModelTimings`` the core's worker. Until then each
-    call raises NotImplementedError, which the local API answers as an operation that its task has
-    not built (501).
+    values of the fields and the hardware of this computer wait for the tasks that build their
+    adapters and read the views of Synchronisation and membership and of Annotation (D-1038).
+    Task MD-VALUES serves ``JobValues``, task MD-HARDWARE serves ``HardwareFit``, and task
+    MD-FILES serves ``CloudFiles.file_size`` with the other methods of ``CloudFiles``. Until then
+    each call raises NotImplementedError, which the local API answers as an operation that its
+    task has not built (501).
     """
 
     def remove_file(self, model: ModelId) -> None:
@@ -141,19 +137,6 @@ class ModelsPartsNotBuilt:
         """
         not_built("the values of the fields")
 
-    def time(self, expert: PersonId, models: Sequence[ModelId]) -> None:
-        """Refuse to time models, since no start-up builds the timings over the core's worker.
-
-        Args:
-            expert: The expert who asks.
-            models: The models.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del expert, models  # Task MD-RUN-READS builds the timings.
-        not_built("the timing of models")
-
     def has_job(self, job: ObservationFieldId) -> bool:
         """Refuse to say whether a field exists, since no view of Annotation serves it yet.
 
@@ -190,18 +173,6 @@ class ModelsPartsNotBuilt:
         """
         del model_to_import  # No adapter reads the hardware.
         not_built("the hardware of this computer")
-
-    def sequences_in(self, scope: InferenceScope) -> list[ScopedSequences]:
-        """Refuse to list the sequences of what a person chose, since no view serves it yet.
-
-        Args:
-            scope: The cards, deployments, survey and batches she chose.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del scope  # No view of Media, Annotation and the Field register serves the scope.
-        not_built("the sequences of a run's scope")
 
     def settings(self) -> DatasetSettings:
         """Refuse to read the organisation's dataset settings, since no view serves them yet.

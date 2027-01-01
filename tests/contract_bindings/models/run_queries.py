@@ -12,7 +12,7 @@ import uuid
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
-from pacha.models.ports import ShellRun
+from pacha.models.run_ports import ShellRun
 from pacha.shared_kernel.dtos import (
     ExistingResult,
     InferenceRequest,

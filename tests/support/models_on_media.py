@@ -51,6 +51,7 @@ def models_on(
                 dict.fromkeys((DETECTOR, *extra_models), folder / "model.onnx")
             ),
             media_store=store,
+            left_out=lambda _sequences: frozenset(),
             journals=folder / "journals",
             fields=fields or FakeRunFields(),
         )

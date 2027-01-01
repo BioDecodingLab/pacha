@@ -40,7 +40,7 @@ import logging
 import queue
 import uuid
 from collections import deque
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from functools import partial
 from pathlib import Path
 from typing import Final
@@ -66,7 +66,9 @@ from pacha.models.restart_reads import (
     sequences_holding,
     withdrawn_sequences,
 )
-from pacha.models.run_bodies import RECORD_VERSION, InferenceRunBody, ModelUseBody
+from pacha.models.resumed_runs import ResumeSources, resumed_run
+from pacha.models.run_bodies import RECORD_VERSION, ModelUseBody
+from pacha.models.run_estimates import LineStanding
 from pacha.models.run_fields import RunFields
 from pacha.models.run_journal import RunJournals
 from pacha.models.run_models import (
@@ -76,6 +78,7 @@ from pacha.models.run_models import (
     sheet_classifiers,
     with_read_again,
 )
+from pacha.models.run_progress import JournalledProgress
 from pacha.models.run_tasks import (
     FILES_UNUSABLE,
     RUN_ENDED,
@@ -88,9 +91,10 @@ from pacha.models.run_tasks import (
     finished,
     stopped,
 )
-from pacha.models.runs import ENDED_RUN_STATES, RunOrder, media_to_resume, run_detector
+from pacha.models.runs import ENDED_RUN_STATES, RunOrder
 from pacha.models.store import ModelStore
 from pacha.models.stored_runs import RunRecords, run_of_task, task_of_run, unfinished_runs
+from pacha.models.timing_store import TimingStore
 from pacha.models.waiting_sequences import (
     LineMedia,
     a_sequence_waits,
@@ -117,6 +121,7 @@ from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import (
     ComputerKeyId,
     InferenceRunId,
+    MediaId,
     ModelId,
     PersonId,
     RecordId,
@@ -146,6 +151,7 @@ class ClassificationPorts:
         worker: The models worker (D-1058).
         model_files: The weights, settings and categories of each stored model.
         media_store: The folder of Media's local store, which holds one folder per card (TC-11).
+        left_out: The media of some sequences that no run reads (D-956).
         journals: The folder of the run journals, one file for each run that works on this
             computer (QA-4).
         fields: The fields whose models run and the values that Annotation knows (D-1038).
@@ -159,6 +165,7 @@ class ClassificationPorts:
     worker: WorkerPort
     model_files: ModelFilesPort
     media_store: Path
+    left_out: Callable[[Sequence[SequenceId]], Collection[MediaId]]
     journals: Path
     fields: RunFields
 
@@ -188,9 +195,13 @@ class CardClassifications:
         self._ports = ports
         self._inbox: queue.SimpleQueue[FromWorker] = queue.SimpleQueue()
         self._journals = RunJournals(ports.journals)
+        self._journalled = JournalledProgress(
+            own, self._journals, ports.media_store, ports.left_out
+        )
+        self._timings = TimingStore(own)
         self._records = RunRecords(own, ports.outbox)
         self._tasks = RunTasks(own, ports.work)
-        self._media = LineMedia(own, ports.media_store)
+        self._media = LineMedia(own, ports.media_store, ports.left_out)
         self._runs: dict[str, LineRun] = {}
         self._queued: deque[LineRun] = deque()
         self._last_launch_taken_up = False
@@ -265,7 +276,8 @@ class CardClassifications:
         )
         media = self._media.by_card(owed.keys() - served)
         sent = {card: {medium.sequence for medium in media[card]} for card in media}
-        # A run already serves each of the others, or this computer holds no copy of its media.
+        # A run already serves each of the others, this computer holds no copy of its media, or
+        # no run reads them, such as media in «Papelera» (D-956).
         self._taken.take(owed.keys() - set().union(*sent.values()))
         detector = LineDetector.of(facts)
         uses = (
@@ -360,7 +372,7 @@ class CardClassifications:
             return
         latest, body = self._records.latest(run)
         try:
-            rebuilt = self._rebuilt(latest, body, person)
+            rebuilt = resumed_run(latest, body, person, self._resume_sources())
         except UnknownIdentifierError:
             # The files were here when the run joined the line, so a removal or a damage took
             # them, and the worker would fail the run in its turn (UC-33 E3).
@@ -379,7 +391,8 @@ class CardClassifications:
         # would tell the person that the run ended.
         if not self._last_launch_taken_up:
             return
-        retried = self._tasks.retried()
+        # A timing's retry is the timings' own, which this line would end as a run not found.
+        retried = [task for task in self._tasks.retried() if self._timings.timing_of(task) is None]
         person = self._ports.person_of(self._ports.key()) if retried else None
         if person is None:
             return
@@ -420,6 +433,28 @@ class CardClassifications:
         working = self._runs.get(str(run))
         waiting = (queued for queued in self._queued if queued.body.id == run)
         return next(waiting, None) if working is None else working
+
+    def standings(self) -> list[LineStanding]:
+        """Give the runs that work or wait in this line, those at work first (S7 of D-1061)."""
+        working = [run.standing(works=True) for run in self._runs.values() if run.ended is None]
+        return working + [run.standing(works=False) for run in self._queued]
+
+    def sequences_done(self, run: InferenceRunId) -> int:
+        """Count the sequences that a run of this computer finished (UC-33 main.4, UC-40).
+
+        Args:
+            run: A run of this computer.
+
+        Returns:
+            The finished sequences: of a run that works or waits, as the worker finished them; of
+            any other run, as its journal holds them, and 0 for one without a journal.
+        """
+        held = self._held(run)
+        if held is not None:
+            return held.sequences_done
+        return self._journalled.sequences_done(
+            run, lambda: self._records.latest(run)[1].sent_sequences
+        )
 
     def readable(self, sequences: Sequence[SequenceId]) -> list[SequenceId]:
         """Keep the sequences that have a medium whose copy this computer holds.
@@ -634,7 +669,7 @@ class CardClassifications:
             return
         now = self._ports.clock.now()
         waits = self._is_held()
-        continued = self._rebuilt(latest, stored, member)
+        continued = resumed_run(latest, stored, member, self._resume_sources())
         continued.body = stored.model_copy(
             update={
                 "state": InferenceRunState.QUEUED if waits else InferenceRunState.RUNNING,
@@ -652,59 +687,15 @@ class CardClassifications:
         continued.latest = RecordId(record.identifier)
         self._join(continued)
 
-    def _rebuilt(self, latest: RecordId, stored: InferenceRunBody, author: PersonId) -> LineRun:
-        """Give a run of the module's file as the line holds it, with what its journal kept.
-
-        Args:
-            latest: The run's latest record.
-            stored: The body of that record.
-            author: The person who signs the run's next records.
-
-        Returns:
-            The run, whose sheet lists only the media that the journal lacks.
-
-        Raises:
-            UnknownIdentifierError: When a model was removed since, or its files are missing or
-                damaged on this computer.
-        """
-        run = stored.id
-        detector = self._detector_of_stored(run, stored)
-        model = self._runnable(detector.model)
-        classifiers = line_classifiers(
-            self._store.facts(use.model) for use in stored.model_uses if use.names_boxes
+    def _resume_sources(self) -> ResumeSources:
+        return ResumeSources(
+            store=self._store,
+            fields=self._ports.fields,
+            runnable=self._runnable,
+            media=self._media,
+            journals=self._journals,
+            tasks=self._tasks,
         )
-        boxes = sheet_classifiers(
-            self._ports.fields, detector, model.categories, classifiers, self._runnable
-        )
-        media = {medium.path: medium for medium in self._media.of(stored.sent_sequences)}
-        kept = self._journals.finished_media(run, media)
-        rebuilt = LineRun(
-            latest=latest,
-            body=stored,
-            detector=detector,
-            categories=model.categories,
-            author=author,
-            sheet=sheet_of(
-                JobKind.RESUME, stored, detector, model, media_to_resume(list(media), kept), boxes
-            ),
-            media=media,
-            task=self._tasks.task_to_resume(run),
-            classifiers=classifiers,
-        )
-        for result in kept.values():
-            rebuilt.take_in(result)
-        return rebuilt
-
-    def _detector_of_stored(self, run: InferenceRunId, stored: InferenceRunBody) -> LineDetector:
-        """Give the detector that a stored run ran, picked as the run picked it at its start."""
-        facts = {use.model: self._store.facts(use.model) for use in stored.model_uses}
-        chosen = run_detector(
-            (use.model, use.role) for use in stored.model_uses if facts[use.model].detector
-        )
-        if chosen is None:
-            problem = f"run {run} used no current or named detector, whose boxes a run reads"
-            raise ValueError(problem)
-        return LineDetector.of(facts[chosen])
 
     def deliver(self) -> None:
         """Turn every queued result of the worker into progress, and each end into records."""

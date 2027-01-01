@@ -10,14 +10,9 @@ import datetime as dt
 from collections.abc import Sequence
 
 from pacha.models.errors import NothingLeftToClassify
-from pacha.models.ports import (
-    PlanSettings,
-    PlanViews,
-    RunScopes,
-    ScopedSequences,
-    StoreRoom,
-)
+from pacha.models.ports import StoreRoom
 from pacha.models.report_rules import ResultKey, counting_results, parts_needed
+from pacha.models.run_ports import PlanSettings, PlanViews, RunScopes, ScopedSequences
 from pacha.models.run_reads import RunReads
 from pacha.models.runs import OrderedModel, run_detector
 from pacha.shared_kernel.dtos import (
@@ -74,12 +69,14 @@ class RunPlans:
 
         Raises:
             NothingLeftToClassify: When no run is left to plan (UC-33 E7, E9).
+            ModelSpeedUnknownError: When this computer never timed the detector of a run (UC-33
+                main.2).
         """
         settings = self._views.settings()
         runs = [
             run
             for part, given in planned
-            if (run := self._planned_run(part, given, settings)) is not None
+            if (run := self._planned_run(part, given, settings, member)) is not None
         ]
         if not runs:
             raise NothingLeftToClassify
@@ -144,7 +141,11 @@ class RunPlans:
         return list(dict.fromkeys(sequence for part in parts for sequence in part.sequences))
 
     def _planned_run(
-        self, part: ScopedSequences, given: tuple[OrderedModel, ...], settings: PlanSettings
+        self,
+        part: ScopedSequences,
+        given: tuple[OrderedModel, ...],
+        settings: PlanSettings,
+        member: PersonId,
     ) -> PlannedRun | None:
         """Give the planned run of one part, or None when the part has nothing to classify."""
         media = self._views.media_of(part.sequences)
@@ -174,7 +175,7 @@ class RunPlans:
                 if found.left_out is not None
             ),
             frame_stride=settings.frame_stride,
-            estimated_time=self._views.estimated_time(detector, timed)
+            estimated_time=self._views.estimated_time(member, detector, timed)
             if detector is not None and timed
             else dt.timedelta(),
             queued_behind=self._views.queue_tail(),

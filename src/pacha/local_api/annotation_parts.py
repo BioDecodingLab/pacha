@@ -18,7 +18,7 @@ from pacha.annotation.local_work import LocalWorkTables
 from pacha.annotation.service import Annotation
 from pacha.local_api.composed_module import ComposedModule
 from pacha.local_api.handing_outbox import HandingOutbox
-from pacha.local_api.media_parts import media_view
+from pacha.local_api.media_views import media_view
 from pacha.media.adapters import MEDIA_STORE_FOLDER
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.views import ModelsView, OwnerFile, StationView, TimeLimitView

@@ -4,6 +4,9 @@ Each test composes the core over files that it arranges first: a founded organis
 detector as the current one, and cards whose media are uniform photos. The runs of a power cut
 begin in a core whose worker holds its sheets, and a copy of its folder is what the cut leaves:
 the files of a core that never closed. The next core runs the real worker over that copy.
+
+The last tests plan, start and report a run as the window does, with the speed that this computer
+measures (UC-33 main.2, UC-40).
 """
 
 import dataclasses
@@ -19,6 +22,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Final
 
+import httpx2
 import keyring
 import pytest
 from fastapi.testclient import TestClient
@@ -34,6 +38,7 @@ from pacha.local_api.core import (
     PartsOf,
     SignedInParts,
 )
+from pacha.local_api.core_thread import ThreadsApart
 from pacha.local_api.key_in_force import NO_COMPUTER_KEY
 from pacha.local_api.launch_key import LaunchKey
 from pacha.local_api.model_lines import RUN_JOURNALS_FOLDER
@@ -49,10 +54,11 @@ from pacha.models.local_models import (
 from pacha.models.ports import WorkerJobError
 from pacha.models.subscriber import ModelsSubscriber
 from pacha.models.tables import open_own_file
+from pacha.models.timings import NO_PHOTOS
 from pacha.models.worker_messages import Detected, DetectedBox, JobKind, JobSheet, RunSettings
 from pacha.shared_kernel.bus import RecordBus
 from pacha.shared_kernel.dtos import Box
-from pacha.shared_kernel.enumerations import Role, TaskKind, TaskState
+from pacha.shared_kernel.enumerations import FileState, Role, TaskKind, TaskState
 from pacha.shared_kernel.files import Module, OwnFile
 from pacha.shared_kernel.identifiers import ComputerKeyId, OrganisationId, PersonId
 from pacha.shared_kernel.records import Record, make_record
@@ -160,7 +166,15 @@ def computer(module_files: ModuleFiles, monkeypatch: pytest.MonkeyPatch) -> _Com
     monkeypatch.setattr(keyring, "get_keyring", InMemoryKeyring)
     for role in (Role.COORDINATOR, Role.ML_PRACTITIONER):
         module_files.arrange(Module.SYNCHRONISATION, "role_grant", grant_row(_MEMBER, role))
-    module_files.arrange(Module.SYNCHRONISATION, "organisation", {"id": str(_ORGANISATION)})
+    module_files.arrange(
+        Module.SYNCHRONISATION,
+        "organisation",
+        {
+            "id": str(_ORGANISATION),
+            "inference_time_limit": dt.timedelta(hours=8),
+            "inference_frame_stride": 5,
+        },
+    )
     for key in (KEY, _NEW_KEY):
         module_files.arrange(
             Module.SYNCHRONISATION, "computer_key", {"person": str(_MEMBER), "computer_key": key}
@@ -198,13 +212,17 @@ class _Window:
         self._folder = folder
         self._client = client
 
-    def call(self, address: str, **arguments: str) -> object:
+    def call(self, address: str, **arguments: JsonValue) -> object:
         """Make one call of the member's and give its answer."""
-        response = self._client.post(
-            address, json={"member": str(_MEMBER), **arguments}, headers=_HEADERS
-        )
+        response = self.answer(address, **arguments)
         assert response.is_success, response.text
         return response.json() if response.content else None
+
+    def answer(self, address: str, **arguments: JsonValue) -> httpx2.Response:
+        """Make one call of the member's and give the response, whatever its status."""
+        return self._client.post(
+            address, json={"member": str(_MEMBER), **arguments}, headers=_HEADERS
+        )
 
     def tasks(self) -> dict[str, str]:
         """Give the state of each inference task that the list shows, by the task."""
@@ -477,3 +495,218 @@ def test_a_close_during_a_long_run_ends_the_waiting_timing_and_leaves_the_run_ru
     assert time.monotonic() - started < _WAIT
     assert ended.is_set()
     assert list(_states(computer.folder).values()) == [["Running"]]
+
+
+def _card_to_plan(
+    computer: _Computer, module_files: ModuleFiles, sizes: list[int], *, binned: int = 0
+) -> ImportedCard:
+    """Import a card that no run took yet, with Media's rows of it and the member as a person.
+
+    The run after an import is taken away, so the plan counts every sequence. The media of the last
+    ``binned`` sequences are in «Papelera».
+    """
+    (card,) = _import_cards(computer, sizes)
+    with open_own_file(computer.folder) as own, own.transaction() as connection:
+        connection.execute("UPDATE classification_owed SET taken = 1")
+    module_files.arrange(
+        Module.SYNCHRONISATION, "person", {"id": str(_MEMBER), "display_name": "Celia"}
+    )
+    module_files.arrange(Module.MEDIA, "card", {"id": str(card.card), "label": "CARD 7"})
+    for number, sequence in enumerate(card.sequences):
+        in_bin = number >= len(card.sequences) - binned
+        state = FileState.IN_THE_RECYCLE_BIN if in_bin else FileState.AVAILABLE
+        for medium in card.media[sequence]:
+            module_files.arrange(
+                Module.MEDIA, "media", {"id": str(medium), "size_bytes": 900, "file_state": state}
+            )
+            module_files.arrange(
+                Module.MEDIA,
+                "card_medium",
+                {"id": str(medium), "card": str(card.card), "sequence": str(sequence)},
+            )
+    return card
+
+
+def _request(card: ImportedCard) -> dict[str, JsonValue]:
+    scope: dict[str, JsonValue] = {
+        "cards": [str(card.card)],
+        "deployments": [],
+        "survey": None,
+        "batches": [],
+    }
+    return {"scope": scope, "named_model": None}
+
+
+def _report(window: _Window, key: ComputerKeyId) -> list[dict[str, JsonValue]]:
+    rows = window.call(
+        "/models/list_inference_runs",
+        this_computer=key,
+        covered=None,
+        model=None,
+        period=None,
+        failed_included=True,
+    )
+    assert isinstance(rows, list)
+    return rows
+
+
+@contextmanager
+def _worker_that_holds_inference_sheets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[deque[JobSheet]]:
+    """Let the worker keep each inference sheet and never answer it, and run every timing."""
+    sheets: deque[JobSheet] = deque()
+    send = WorkerProcess.submit
+
+    def submit(worker: WorkerProcess, sheet: JobSheet) -> None:
+        if sheet.kind is JobKind.INFERENCE:
+            sheets.append(sheet)
+        else:
+            send(worker, sheet)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(WorkerProcess, "submit", submit)
+        yield sheets
+
+
+def _finished_tasks(window: _Window) -> Callable[[], bool]:
+    return lambda: set(window.tasks().values()) == {TaskState.FINISHED}
+
+
+def test_a_first_plan_times_the_detector_once_and_the_started_run_shows_in_the_report(
+    computer: _Computer, module_files: ModuleFiles, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    place_tiny_detector(computer.folder, DETECTOR, CATEGORIES)
+    request = _request(_card_to_plan(computer, module_files, [1, 1, 1], binned=1))
+    with _worker_that_holds_inference_sheets(monkeypatch) as sheets, _window_of(computer) as window:
+        first = window.answer("/models/get_inference_plan", request=request)
+        second = window.answer("/models/get_inference_plan", request=request)
+
+        assert [first.status_code, second.status_code] == [503, 503]
+        assert first.json() == {"exception": "ModelSpeedUnknown"}
+        assert len(window.tasks()) == 1
+        window.wait_until(_finished_tasks(window))
+
+        plan = window.call("/models/get_inference_plan", request=request)
+        assert isinstance(plan, dict)
+        (planned,) = plan["runs"]
+        assert (planned["media_to_classify"], len(planned["left_out_media"])) == (2, 1)
+        assert planned["estimated_time"] != "PT0S"
+        assert (plan["time_limit"], planned["frame_stride"]) == ("PT8H", 5)
+        assert (plan["can_make_kit"], planned["queued_behind"]) == (False, None)
+        # A plan's timing is no expert's act, so it writes no record.
+        assert not _records(computer.folder, "ModelTiming")
+
+        window.call("/models/start_inference_run", request=request)
+
+        (sheet,) = sheets
+        assert len(sheet.media_paths) == 2
+        (row,) = _report(window, KEY)
+        assert (row["name"], row["state"], row["ran_on"]) == ("CARD 7", "Running", None)
+        progress = row["progress"]
+        assert isinstance(progress, dict)
+        assert (progress["sequences_done"], progress["sequences_to_run"]) == (0, 2)
+        assert progress["estimated_end"] is not None
+
+
+def _tasks_show(window: _Window, states: list[TaskState]) -> Callable[[], bool]:
+    return lambda: list(window.tasks().values()) == states
+
+
+def test_a_failed_timing_holds_back_no_new_one(
+    computer: _Computer, module_files: ModuleFiles, tmp_path: Path
+) -> None:
+    place_tiny_detector(computer.folder, DETECTOR, CATEGORIES)
+    card = _card_to_plan(computer, module_files, [1])
+    # A computer without the card's photos cannot time its detector (UC-33 main.2).
+    (computer.folder / MEDIA_STORE_FOLDER / str(card.card)).rename(tmp_path / "copies-aside")
+    with _window_of(computer) as window:
+        for asked in (1, 2):
+            window.answer("/models/get_inference_plan", request=_request(card))
+
+            window.wait_until(_tasks_show(window, [TaskState.FAILED] * asked))
+
+
+def test_another_computer_names_the_one_that_runs_a_run_and_offers_no_retry(
+    computer: _Computer, module_files: ModuleFiles, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    place_tiny_detector(computer.folder, DETECTOR, CATEGORIES)
+    card = _card_to_plan(computer, module_files, [1])
+    with _worker_that_holds_inference_sheets(monkeypatch):
+        with _window_of(computer) as window:
+            window.call("/models/start_inference_run", request=_request(card))
+
+        computer.current = _NEW_KEY
+        with _window_of(computer) as window:
+            (row,) = _report(window, _NEW_KEY)
+
+    assert (row["ran_on"], row["retry_offered"], row["progress"]) == ("Celia", False, None)
+
+
+@pytest.mark.parametrize("stop", ["no photos", "a restart"])
+def test_a_retried_timing_runs_again_under_its_own_task(
+    computer: _Computer,
+    module_files: ModuleFiles,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    stop: str,
+) -> None:
+    place_tiny_detector(computer.folder, DETECTOR, CATEGORIES)
+    card = _card_to_plan(computer, module_files, [1])
+    store = computer.folder / MEDIA_STORE_FOLDER / str(card.card)
+    aside = tmp_path / "copies-aside"
+    with monkeypatch.context() as patched:
+        if stop == "no photos":
+            store.rename(aside)
+        else:
+            # The timing's thread never starts, as when PACHA stops before it measures.
+            patched.setattr(ThreadsApart, "run_apart", lambda _apart, _name, _work: True)
+        with _window_of(computer) as window:
+            window.answer("/models/get_inference_plan", request=_request(card))
+            if stop == "no photos":
+                window.wait_until(lambda: list(window.tasks().values()) == [TaskState.FAILED])
+                listed = window.answer("/desktop_shell/list_background_tasks").json()
+                assert [task["failure"] for task in listed] == [NO_PHOTOS]
+    if aside.exists():
+        aside.rename(store)
+
+    with _window_of(computer) as window:
+        window.call("/desktop_shell/recover_background_work")
+        (task,) = window.tasks()
+        window.call("/desktop_shell/retry_task", task=task)
+        window.wait_until(_finished_tasks(window))
+
+        assert list(window.tasks()) == [task]
+        assert window.answer("/models/get_inference_plan", request=_request(card)).is_success
+
+    # Only an expert's time_models writes the record of a timing.
+    assert not _records(computer.folder, "ModelTiming")
+
+
+@pytest.mark.parametrize("dismissed", [False, True], ids=["cut", "dismissed"])
+def test_a_plan_times_the_model_again_after_a_timing_that_no_longer_goes(
+    computer: _Computer,
+    module_files: ModuleFiles,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    dismissed: bool,
+) -> None:
+    place_tiny_detector(computer.folder, DETECTOR, CATEGORIES)
+    card = _card_to_plan(computer, module_files, [1])
+    with monkeypatch.context() as patched:
+        # The timing's thread never starts, as when PACHA stops before it measures.
+        patched.setattr(ThreadsApart, "run_apart", lambda _apart, _name, _work: True)
+        with _window_of(computer) as window:
+            window.answer("/models/get_inference_plan", request=_request(card))
+
+    with _window_of(computer) as window:
+        window.call("/desktop_shell/recover_background_work")
+        (cut,) = window.tasks()
+        if dismissed:
+            window.call("/desktop_shell/dismiss_task", task=cut)
+        window.answer("/models/get_inference_plan", request=_request(card))
+        window.wait_until(lambda: TaskState.FINISHED in window.tasks().values())
+
+        left = TaskState.CANCELLED if dismissed else TaskState.INTERRUPTED
+        assert (len(window.tasks()), window.tasks()[cut]) == (2, left)
+        assert window.answer("/models/get_inference_plan", request=_request(card)).is_success

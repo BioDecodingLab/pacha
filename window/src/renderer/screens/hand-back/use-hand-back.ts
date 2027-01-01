@@ -91,9 +91,10 @@ const UNAVAILABLE: Readonly<Record<components['schemas']['UnavailableReason'], O
   CoreNotStarted: 'unread',
   TrustedTimeUnknown: 'noTime',
   SecureStoreUnavailable: 'noKey',
-  // The registers and the model sources never answer a hand-back.
+  // The registers, the model sources and the plan of a run never answer a hand-back.
   EpicollectUnavailable: 'fault',
   ModelSourceUnavailable: 'fault',
+  ModelSpeedUnknown: 'fault',
 };
 
 // Sends what waits in the outbox and receives what the cloud store holds.

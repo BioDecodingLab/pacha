@@ -15,6 +15,7 @@ from pathlib import Path
 
 from pacha.models.ports import RunnableModel
 from pacha.models.run_bodies import InferenceRunBody, ModelUseBody, ProposalBody, ProposedBox
+from pacha.models.run_estimates import LineStanding
 from pacha.models.runs import lowest_score_for
 from pacha.models.store import ModelFacts
 from pacha.models.worker_messages import (
@@ -192,6 +193,8 @@ class LineRun:
         read: The sequences with a medium that the worker read.
         done: The media finished so far, read or not.
         unread: The media that the worker could not read.
+        unfinished: The media of each sequence that the worker still has to finish.
+        sequence_count: The sequences that the run reads.
         stopping: Whether a person cancelled the run while it worked.
         closed: Whether the run's end record is already out.
         ended: The end that the worker gave the run, None while the run holds the worker.
@@ -219,6 +222,39 @@ class LineRun:
     stopping: bool = False
     closed: bool = False
     ended: Ended | None = None
+    unfinished: dict[SequenceId, set[Path]] = dataclasses.field(init=False)
+    sequence_count: int = dataclasses.field(init=False)
+
+    def __post_init__(self) -> None:
+        """List the media of each sequence, all still to finish."""
+        self.unfinished = defaultdict(set)
+        for path, medium in self.media.items():
+            self.unfinished[medium.sequence].add(path)
+        self.sequence_count = len(self.unfinished)
+
+    @property
+    def sequences_done(self) -> int:
+        """The sequences whose every medium the worker finished (UC-33 main.4)."""
+        return self.sequence_count - len(self.unfinished)
+
+    def standing(self, *, works: bool) -> LineStanding:
+        """Tell where the run stands in the line, for its estimated end.
+
+        Args:
+            works: Whether the worker has the run's sheet.
+
+        Returns:
+            The run's standing.
+        """
+        return LineStanding(
+            run=self.body.id,
+            detector=self.detector.model,
+            media=len(self.media),
+            done=self.done,
+            task=self.task,
+            works=works,
+            quick=self.sheet.kind is JobKind.RECOMPUTE,
+        )
 
     def take_in(self, result: Detected | MediumUnread) -> None:
         """Count one finished medium, and keep its boxes and the classifiers' guesses on them.
@@ -233,6 +269,11 @@ class LineRun:
         if medium is None:
             return
         self.done += 1
+        waiting = self.unfinished.get(medium.sequence)
+        if waiting is not None:
+            waiting.discard(result.medium)
+            if not waiting:
+                del self.unfinished[medium.sequence]
         if isinstance(result, MediumUnread):
             self.unread += 1
             return

@@ -11,7 +11,7 @@ from pacha.field_register.ports import RegisterPorts
 from pacha.field_register.service import FieldRegister
 from pacha.local_api.composed_module import ComposedModule
 from pacha.local_api.handing_outbox import HandingOutbox
-from pacha.local_api.media_parts import media_view
+from pacha.local_api.media_views import media_view
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.views import (
     AnswerView,

@@ -14,8 +14,8 @@ import uuid
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Final
 
-from pacha.models.ports import ShellRun
 from pacha.models.run_bodies import ProposalBody
+from pacha.models.run_ports import ShellRun
 from pacha.models.store import ModelStore
 from pacha.models.worker_messages import (
     BoxRanking,

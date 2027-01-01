@@ -20,8 +20,8 @@ from typing import Final
 import pytest
 
 from pacha.models.errors import NothingLeftToClassify
-from pacha.models.ports import ScopeMedium, ShellRun
 from pacha.models.run_bodies import ProposalBody
+from pacha.models.run_ports import ScopeMedium, ShellRun
 from pacha.models.worker_messages import Detected, DetectedBox, Ended, JobOutcome
 from pacha.shared_kernel.dtos import (
     Box,

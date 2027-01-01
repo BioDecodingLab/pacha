@@ -36928,7 +36928,7 @@ export interface components {
          */
         UnappliedReason: "SurveyGone" | "DeploymentGone" | "IndividualDeleted" | "FieldRestricted";
         /** @enum {string} */
-        UnavailableReason: "CoreNotStarted" | "TrustedTimeUnknown" | "CloudStoreUnavailable" | "SecureStoreUnavailable" | "EpicollectUnavailable" | "ModelSourceUnavailable";
+        UnavailableReason: "CoreNotStarted" | "TrustedTimeUnknown" | "CloudStoreUnavailable" | "SecureStoreUnavailable" | "EpicollectUnavailable" | "ModelSourceUnavailable" | "ModelSpeedUnknown";
         /**
          * UnavailableRefusal
          * @description The body of a call that the core cannot run for now, with the reason's name.
@@ -36949,6 +36949,9 @@ export interface components {
          *             - ``ModelSourceUnavailable``: the download of a public model failed after its tries,
          *               or the file arrived damaged, so nothing is registered (B1 of import_external_model;
          *               UC-28 E7).
+         *             - ``ModelSpeedUnknown``: this computer never timed the detector of a plan, whose
+         *               timing then waits or runs, so the person asks again once it ends (UC-33 main.2;
+         *               the arbiter's ruling of 23 December 2026 under D-1114).
          */
         UnavailableRefusal: {
             exception: components["schemas"]["UnavailableReason"];

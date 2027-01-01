@@ -190,7 +190,10 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             required("store_path", "TEXT", "PurePosixPath: its copy in the local store"),
             *RECORD_ORDER,
         ),
-        indexes=(("sequence",),),
+        # A timing reads every copy's path in the order of the records on the core's thread. The
+        # second index gives that order without a sort, which halved the read of a season's
+        # 390,000 files (QA-9).
+        indexes=(("sequence",), ("recorded_at", "record", "store_path")),
     ),
     Addition(
         "inference_run",
@@ -258,6 +261,28 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             flag("counted", _COUNTED),
         ),
         key=("record",),
+        indexes=(("model",),),
+    ),
+    Addition(
+        "model_speed",
+        "UC-33 main.2: the minutes this computer measured for 1,000 media of each model",
+        (
+            required("model", "TEXT", "ModelId"),
+            required("minutes_per_1000_media", "REAL", "float: minutes on this computer"),
+        ),
+        key=("model",),
+    ),
+    Addition(
+        "model_timing",
+        "UC-50 V2: the task, the person and the models of each timing, which a retry starts again",
+        (
+            required("task", "TEXT", "TaskId of the list of background work"),
+            required("model", "TEXT", "ModelId"),
+            required("person", "TEXT", "PersonId: who asked"),
+            flag("writes_record", "bool: an expert asked, so the timing writes a record"),
+            flag("timed", "bool: the worker measured the model in this task"),
+        ),
+        key=("task", "model"),
         indexes=(("model",),),
     ),
     Addition(

@@ -150,6 +150,8 @@ def test_an_end_that_a_full_disk_refuses_is_recorded_at_a_later_look(
             TaskState.QUEUED,
         ]
         assert journal_of(world, first).exists()
+        # The worker ended the run, so the line's estimates leave it out meanwhile.
+        assert [found.run for found in world.runs.standings()] == [second]
         appends.disk_is_full = False
         world.runs.start_owed()
         assert [state(world, run) for run in (first, second)] == ["Finished", "Running"]

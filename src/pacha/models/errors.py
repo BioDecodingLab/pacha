@@ -322,3 +322,11 @@ class WeightsAlreadyDeleted(ContractError):
 
     Sources: UC-27 E3, UC-27 E5.
     """
+
+
+class ModelSpeedUnknownError(RuntimeError):
+    """This computer never timed a detector, so a plan cannot estimate its run yet (UC-33 main.2).
+
+    A timing of the detector then waits or runs in the list of background work, and the person asks
+    for the plan again once it ends. The local API answers 503 (D-836, D-1114).
+    """
