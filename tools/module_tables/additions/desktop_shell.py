@@ -34,6 +34,7 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             required("record", "TEXT", "RecordId"),
             optional("model", "TEXT", "Optional[ModelId]: the model timed"),
             optional("per_1000_media", "INTEGER", "Optional[Duration]: per 1,000 media"),
+            optional("computer", "TEXT", "Optional[ComputerKeyId]: the computer that timed"),
             required("measured_at", "TEXT", "DateTime (D-371): the record's time"),
         ),
     ),

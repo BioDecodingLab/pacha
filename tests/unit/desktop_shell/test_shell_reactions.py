@@ -630,27 +630,30 @@ def test_weights_deleted_for_good_tell_the_member_whose_pacha_deleted_them_the_s
         assert _told(shell) == {_to(EXPERT, NoticeKind.COPY_REMOVED, text="81000000")}
 
 
-def test_a_timing_of_a_model_enters_the_measurement_log_once_it_counts(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("verdict", "rows_once_it_arrives"),
+    [(Verdict.COUNTS, 1), (Verdict.NOT_COUNTED, 0)],
+    ids=["counted", "refused"],
+)
+def test_a_timing_of_a_model_is_logged_while_it_waits_and_only_once(
+    tmp_path: Path, verdict: Verdict, rows_once_it_arrives: int
+) -> None:
+    # The expert reads the minutes before any exchange sends the record (UC-26 E4.3).
     timing = act("ModelTiming", EXPERT, 1, model=str(_MODEL), minutes_per_1000_media=12.5)
     query = "SELECT kind, record, model, per_1000_media, measured_at FROM measurement_event"
-    refused = tmp_path / "refused"
-    refused.mkdir()
-    with shell_in(refused) as shell:
-        _arrive(shell, None, timing, verdict=Verdict.NOT_COUNTED)
-        kept_when_refused = shell.own.connection.execute(query).fetchall()
+    row = ("ModelTiming", str(timing.identifier), str(_MODEL), 750_000_000, to_column(timing.time))
+    history = History()
+    waiting = Waiting(history, [timing])
     with shell_in(tmp_path) as shell:
-        _arrive(shell, None, timing, timing)
+        subscriber = DesktopShellSubscriber(shell.own).subscriber
+        subscriber.catch_up(history, waiting)
+        while_it_waits = shell.own.connection.execute(query).fetchall()
 
-        assert kept_when_refused == []
-        assert shell.own.connection.execute(query).fetchall() == [
-            (
-                "ModelTiming",
-                str(timing.identifier),
-                str(_MODEL),
-                750_000_000,
-                to_column(timing.time),
-            )
-        ]
+        history.land(arrival(timing, 1, verdict))
+        subscriber.catch_up(history, waiting)
+
+        assert while_it_waits == [row]
+        assert shell.own.connection.execute(query).fetchall() == [row] * rows_once_it_arrives
 
 
 def test_two_removals_of_one_copy_tell_each_coordinator_once_what_left_and_from_where(

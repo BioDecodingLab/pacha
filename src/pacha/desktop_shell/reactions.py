@@ -894,8 +894,9 @@ class ModelTimingLog:
 
     The timing runs on this computer as background work that Models and datasets lists through
     ``BackgroundWork.start``, since its record comes only once the timing ends. A timing that
-    another computer measured also enters the log, because the comparison of models reads every
-    computer's timing (get_model_comparison).
+    another computer measured also enters the log, because the log is the record of all of them.
+    Each row names the computer that timed, and the comparison of models reads this computer's
+    rows alone, since a timing says how fast one computer is (UC-26 E4).
     """
 
     def __init__(self, own: OwnFile, audience: NoticeAudience) -> None:
@@ -909,25 +910,32 @@ class ModelTimingLog:
         self._own = own
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
-        """Keep the timing once it arrives and counts.
+        """Keep the timing while it waits or once it counts.
+
+        The computer that timed holds the record before any exchange sends it, and the expert
+        reads the minutes there as soon as the timing ends (UC-26 E4.3). The later arrival adds
+        no second row, and the replay that follows a refusal drops the row (D-370).
 
         Args:
-            record: A ModelTiming record.
+            record: A ModelTiming record; its verdict is None while it waits.
             arrival: The record's arrival key, or None while the record waits.
         """
+        del arrival  # The verdict alone tells whether the timing enters the log.
         body = read_body(ModelTimingBody, record)
-        if arrival is None or not counted(record, arrival) or body is None:
+        if record.verdict is Verdict.NOT_COUNTED or body is None:
             return
         per_1000 = dt.timedelta(minutes=body.minutes_per_1000_media)
         self._own.connection.execute(
             "INSERT OR IGNORE INTO measurement_event"
-            " (id, kind, record, model, per_1000_media, measured_at) VALUES (?, ?, ?, ?, ?, ?)",
+            " (id, kind, record, model, per_1000_media, computer, measured_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
             (
                 str(uuid.uuid5(_TIMINGS, str(record.identifier))),
                 record.type,
                 str(record.identifier),
                 str(body.model),
                 to_column(per_1000),
+                record.key,
                 to_column(record.time),
             ),
         )

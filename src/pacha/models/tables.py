@@ -596,6 +596,7 @@ TABLES: Final = Tables(
         (
             'CREATE TABLE "setting_record" (\n'
             '  "record" TEXT NOT NULL PRIMARY KEY, -- RecordId: the change\'s record\n'
+            '  "author" TEXT NOT NULL, -- PersonId: who made the change, whom UC-26 E2 names\n'
             '  "setting" TEXT NOT NULL, -- SettingKind\n'
             '  "subject" TEXT NOT NULL, -- ObservationFieldId or DetectorId\n'
             '  "model" TEXT, -- ModelId: the current or comparison model set\n'

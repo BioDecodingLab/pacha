@@ -41,6 +41,7 @@ TABLES: Final = Tables(
             '  "record" TEXT NOT NULL, -- RecordId\n'
             '  "model" TEXT, -- Optional[ModelId]: the model timed\n'
             '  "per_1000_media" INTEGER, -- Optional[Duration]: per 1,000 media\n'
+            '  "computer" TEXT, -- Optional[ComputerKeyId]: the computer that timed\n'
             '  "measured_at" TEXT NOT NULL -- DateTime (D-371): the record\'s time\n'
             ") STRICT"
         ),

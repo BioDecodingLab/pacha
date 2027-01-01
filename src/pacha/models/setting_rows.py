@@ -17,7 +17,13 @@ from pacha.models.runs import JobChoice
 from pacha.models.setting_rules import comparison_in_force, was_current
 from pacha.shared_kernel.enumerations import EvaluationState, ModelState
 from pacha.shared_kernel.files import OwnFile, to_column
-from pacha.shared_kernel.identifiers import DetectorId, ModelId, ObservationFieldId, RecordId
+from pacha.shared_kernel.identifiers import (
+    DetectorId,
+    ModelId,
+    ObservationFieldId,
+    PersonId,
+    RecordId,
+)
 from pacha.shared_kernel.setting_chains import Change, SettingKind, standing_changes
 from pacha.shared_kernel.values import ArrivalKey
 
@@ -151,6 +157,53 @@ class SettingReads:
             own: The module's own file.
         """
         self._connection = own.connection
+
+    def current_changes(self, job: ObservationFieldId) -> tuple[Change[ModelId], ...]:
+        """Give the standing changes of a job's current model (D-832, D-841).
+
+        Args:
+            job: The job.
+
+        Returns:
+            The changes in their order, the last one setting the model in use.
+        """
+        return standing_current(self._connection, job)
+
+    def comparison_changes(self, job: ObservationFieldId) -> tuple[Change[ModelId | None], ...]:
+        """Give the standing changes of a job's comparison model.
+
+        Args:
+            job: The job.
+
+        Returns:
+            The changes in their order, empty when no expert set or removed one.
+        """
+        return standing_comparison(self._connection, job)
+
+    def threshold_changes(self, detector: DetectorId) -> tuple[Change[float], ...]:
+        """Give the standing changes of a detector's threshold.
+
+        Args:
+            detector: The detector.
+
+        Returns:
+            The changes in their order, empty when no expert set a threshold.
+        """
+        return standing_threshold(self._connection, detector)
+
+    def author_of(self, record: RecordId) -> PersonId:
+        """Give the person who made one change of a setting.
+
+        Args:
+            record: The change's record, one of the changes that this class lists.
+
+        Returns:
+            The record's author.
+        """
+        row = self._connection.execute(
+            "SELECT author FROM setting_record WHERE record = ?", (str(record),)
+        ).fetchone()
+        return PersonId(uuid.UUID(str(row[0])))
 
     def choice_of(self, job: ObservationFieldId) -> JobChoice:
         """Read what the experts chose for one job: its current and its comparison model.

@@ -220,9 +220,11 @@ class _Window:
 
     def answer(self, address: str, **arguments: JsonValue) -> httpx2.Response:
         """Make one call of the member's and give the response, whatever its status."""
-        return self._client.post(
-            address, json={"member": str(_MEMBER), **arguments}, headers=_HEADERS
-        )
+        return self.post(address, {"member": str(_MEMBER), **arguments})
+
+    def post(self, address: str, body: dict[str, JsonValue]) -> httpx2.Response:
+        """Post a body as it stands, for an operation that names its person by a role."""
+        return self._client.post(address, json=body, headers=_HEADERS)
 
     def tasks(self) -> dict[str, str]:
         """Give the state of each inference task that the list shows, by the task."""
@@ -607,6 +609,22 @@ def test_a_first_plan_times_the_detector_once_and_the_started_run_shows_in_the_r
         assert isinstance(progress, dict)
         assert (progress["sequences_done"], progress["sequences_to_run"]) == (0, 2)
         assert progress["estimated_end"] is not None
+
+
+def test_an_expert_reads_the_minutes_of_a_timing_before_any_exchange(
+    computer: _Computer, module_files: ModuleFiles
+) -> None:
+    module_files.arrange(Module.SYNCHRONISATION, "role_grant", grant_row(_MEMBER, Role.EXPERT))
+    place_tiny_detector(computer.folder, DETECTOR, CATEGORIES)
+    _card_to_plan(computer, module_files, [1])
+    asked: dict[str, JsonValue] = {"expert": str(_MEMBER), "models": [str(DETECTOR)]}
+    with _window_of(computer) as window:
+        assert window.post("/models/time_models", asked).is_success
+        window.wait_until(_finished_tasks(window))
+
+        timings = window.post("/models/list_model_timings", asked).json()
+
+    assert [timing["model"] for timing in timings] == [str(DETECTOR)]
 
 
 def _tasks_show(window: _Window, states: list[TaskState]) -> Callable[[], bool]:
