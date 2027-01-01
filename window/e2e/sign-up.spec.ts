@@ -18,6 +18,7 @@ const FIGMA_CARDS = ['start', 'confirm', 'details', 'ready'];
 const CASE_CARDS = [
   'missing-code',
   'invalid-code',
+  'refused-client',
   'declined',
   'client-may-be-full',
   'confirm-two',

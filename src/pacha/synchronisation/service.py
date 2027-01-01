@@ -1921,6 +1921,8 @@ class Synchronisation:
             Signs in through the client and reads the account (UC-46 main.1, D-361).
             Removes the sign-in of an account that this computer login may not use (UC-46 E13,
             D-933).
+            Keeps the client's secret in the secure store, so that a member who becomes a
+            coordinator hands it on in the join code (UC-36 Create, D-772).
 
         Args:
             storage: The contract states no precondition on this argument.
@@ -1949,6 +1951,7 @@ class Synchronisation:
                 # still read that she needs a login of her own (UC-46 E13.1).
                 raise refusal from error
             raise refusal
+        self._keep_client_secret(client)
         return account
 
     def get_storage_client(self, coordinator: PersonId) -> ClientInForce | None:
@@ -4176,7 +4179,7 @@ class Synchronisation:
         all, keeps nothing.
 
         Args:
-            client: The client the founder or a coordinator brought.
+            client: The client that the founder, a coordinator or a person who signs in brought.
 
         Raises:
             SecretStoreError: When the secure store refuses to keep the secret.

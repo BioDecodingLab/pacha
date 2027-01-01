@@ -41,7 +41,13 @@ from pacha.publication.errors import CloudStoreNotSynchronised
 from pacha.shared_kernel.enumerations import StoreWrites
 from pacha.shared_kernel.errors import ContractError, InvalidInputError, UnknownIdentifierError
 from pacha.shared_kernel.frozen import FrozenModel
-from pacha.synchronisation.ports import CloudStoreError, SecretStoreError, TimeSourceError
+from pacha.synchronisation.ports import (
+    ClientNotRecognisedError,
+    CloudStoreError,
+    ProgramInterfaceNotSwitchedOnError,
+    SecretStoreError,
+    TimeSourceError,
+)
 from pacha.synchronisation.store_room import is_query
 
 _BEARER_SCHEME: Final = "bearer"
@@ -135,6 +141,8 @@ class NotBuiltRefusal(FrozenModel):
 type UnavailableReason = Literal[
     "CoreNotStarted",
     "TrustedTimeUnknown",
+    "ClientNotRecognised",
+    "ProgramInterfaceNotSwitchedOn",
     "CloudStoreUnavailable",
     "SecureStoreUnavailable",
     "EpicollectUnavailable",
@@ -153,6 +161,10 @@ class UnavailableRefusal(FrozenModel):
             - ``CoreNotStarted``: the application runs without a core.
             - ``TrustedTimeUnknown``: the act must date something and no source states the
               trusted time, as before this computer joins an organisation (D-371).
+            - ``ClientNotRecognised``: the storage does not accept the organisation's client at a
+              sign-in (UC-46 E11). The name is a value of ``ClientProblem``.
+            - ``ProgramInterfaceNotSwitchedOn``: nobody switched the storage's interface for
+              programs on for the client (UC-46 E11), another value of ``ClientProblem``.
             - ``CloudStoreUnavailable``: the cloud store does not answer, so an act that needs
               it saves nothing (CE-4, the table of acts ``STORE_ACTS``).
             - ``SecureStoreUnavailable``: the operating system's secure store refuses to keep,
@@ -200,6 +212,8 @@ UNAVAILABLE_REASONS: Final[Mapping[type[Exception], UnavailableReason]] = Mappin
     {
         CoreNotStartedError: "CoreNotStarted",
         TimeSourceError: "TrustedTimeUnknown",
+        ClientNotRecognisedError: "ClientNotRecognised",
+        ProgramInterfaceNotSwitchedOnError: "ProgramInterfaceNotSwitchedOn",
         CloudStoreError: "CloudStoreUnavailable",
         # The folder of releases is a part of the cloud store, so its silence has the same reason.
         ReleaseFolderUnreachableError: "CloudStoreUnavailable",
@@ -212,7 +226,10 @@ UNAVAILABLE_REASONS: Final[Mapping[type[Exception], UnavailableReason]] = Mappin
         ModelSpeedUnknownError: "ModelSpeedUnknown",
     }
 )
-"""The errors that answer 503, each with the name of its reason; none derives from another."""
+"""The errors that answer 503, each with the name of its reason.
+
+An answer takes the first row that fits the error. The two refusals of a client are kinds of
+``CloudStoreError``, so their rows come before its row."""
 
 REFUSED: Final[tuple[type[Exception], ...]] = (
     ActOutsideRole,

@@ -58,7 +58,7 @@ def _darios_code(world: SignUpWorld) -> str:
     assert folder.founding_record is not None, "Darío's folder holds his founding record"
     content = JoinCodeContent(
         client_id=CLIENT.client_id,
-        secret=None,
+        secret=CLIENT.secret,
         founding_fingerprint=folder.founding_record.fingerprint,
     )
     return JoinCode(world.organisation).text(content)

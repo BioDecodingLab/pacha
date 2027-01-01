@@ -30,9 +30,11 @@ from pacha.shared_kernel.identifiers import ComputerKeyId, RecordId
 from pacha.shared_kernel.records import Record, make_record
 from pacha.synchronisation.adapters.store_replies import STORE_REPLIES, StoreReply, error_of
 from pacha.synchronisation.ports import (
+    ClientNotRecognisedError,
     CloudStoreError,
     CloudStoreFullError,
     CloudStoreRefusedError,
+    ProgramInterfaceNotSwitchedOnError,
 )
 from pacha.synchronisation.room_ports import Room
 from pacha.synchronisation.silent_store_acts import SILENT_STORE_ACTS
@@ -340,6 +342,19 @@ def test_a_refused_sign_in_is_no_silence_and_takes_nobody_s_access(reply: str) -
     # person would tell her that she lost the organisation's folder (D-769).
     assert not is_silence(error)
     assert not isinstance(error, CloudStoreRefusedError)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        ClientNotRecognisedError("the storage does not accept the client"),
+        ProgramInterfaceNotSwitchedOnError("the storage's interface is off"),
+    ],
+    ids=["the client", "the interface"],
+)
+def test_a_client_that_the_storage_refuses_is_no_silence(error: CloudStoreError) -> None:
+    # A silence would refuse the act that renews the client's secret (UC-46 V3.3).
+    assert not is_silence(error)
 
 
 def test_a_token_that_no_network_renews_is_a_silence() -> None:

@@ -12,10 +12,14 @@ drive holds the organisation's folder answers 503 (UC-15 main.4, D-591). A secon
 folder and a secure store of its own, joins the organisation that the first one founded and keeps
 its folder after a restart (UC-44 main.2 to main.4, D-361). It also joins through a path of its
 own to the drive, and both computers then accept each other's files (UC-10 E22). The core reminds
-its person of a clock that is off when it opens and at each exchange (UC-10 E19.2). An exchange
+its person of a clock that is off when it opens and at each exchange (UC-10 E19.2). A coordinator
+who joined by a code hands the client's secret on in the next code, and a code without the secret
+meets the name of the storage's refusal (UC-36 Create, UC-44 E11). An exchange
 that finds the drive gone makes the core refuse the acts that need the store, and a computer
 without its key still makes a new one (CE-4, UC-10 E12).
 """
+
+# pylint: disable=too-many-lines  # Every test starts its cores through the fixtures and helpers here.
 
 import datetime as dt
 import hashlib
@@ -38,7 +42,13 @@ from cryptography.hazmat.primitives.serialization import Encoding
 from pacha.local_api.__main__ import RCLONE_CONFIG, STARTS
 from pacha.local_api.outside import OutsideServices
 from pacha.shared_kernel.dtos import Period, PersonChanges, SurveyData
-from pacha.shared_kernel.enumerations import BackupPlaceKind, Role, SamplingDesign, VisitAction
+from pacha.shared_kernel.enumerations import (
+    BackupPlaceKind,
+    Role,
+    SamplingDesign,
+    StorageKind,
+    VisitAction,
+)
 from pacha.shared_kernel.files import Module, own_file_path
 from pacha.shared_kernel.identifiers import CameraId, SurveyId, VisitId
 from pacha.shared_kernel.own_lock import open_file
@@ -50,10 +60,12 @@ from pacha.synchronisation.adapters.network_drives import (
     store_path,
 )
 from pacha.synchronisation.adapters.notaries import ListedNotary, RootSource
+from pacha.synchronisation.adapters.store_changes import RcloneCalls
 from pacha.synchronisation.domain import (
     COORDINATORS_FOLDER,
     SHARED_FOLDER,
     folder_name_of,
+    read_join_code,
 )
 from tests.support.core_lock import core_files_unlocked
 from tests.support.failing_rclone import failing_rclone
@@ -64,12 +76,14 @@ from tests.support.network_drive import FOUNDER_ACCESS, PASSWORD
 from tests.support.outside import ServedCore, served_core
 from tests.support.people import grant_of, no_changes
 from tests.support.plain_copies import contents_in_the_clear
+from tests.support.storage_server import google_on_this_computer
 from tests.support.synchronisation import (
     FakeServerTime,
     InMemoryKeyring,
     LocalNotary,
     local_notary,
 )
+from tests.support.web_sign_in import ACCOUNTS, WEB_CLIENT, alone_at_rclone_page
 
 _LAUNCH: Final = "a-key-made-by-the-window-at-launch-for-the-running-core"
 _HEADERS: Final = {"Authorization": f"Bearer {_LAUNCH}"}
@@ -631,13 +645,7 @@ _LIA: Final = {
 # A founder's access to a web storage, whose organisation has a client and so a join code (D-772).
 _WEB_FOUNDER: Final = {
     "storage": "GoogleDrive",
-    "client": {
-        "client_id": "invented-client",
-        "secret": None,
-        "secret_expiry": None,
-        "audience": "External",
-        "published_confirmed": True,
-    },
+    "client": WEB_CLIENT.model_dump(mode="json"),
     "account": _DETAILS["contact"],
     "login": None,
 }
@@ -764,7 +772,7 @@ def test_a_recorded_member_joins_by_a_lone_folder_and_both_computers_hold_one_pe
             # sign-up (UC-46 V3.1).
             assert calls.act("/synchronisation/get_storage_client", {"coordinator": lia}) == {
                 "storage": "GoogleDrive",
-                "client_id": "invented-client",
+                "client_id": WEB_CLIENT.client_id,
                 "audience": "External",
                 "secret_expiry": None,
             }
@@ -997,3 +1005,90 @@ def test_a_person_reads_the_commitment_on_an_empty_computer_leaves_and_signs_up_
     }
     assert read_again == read
     assert set(_languages(lias.data)) == {"Marta Q.", "Lia I."}
+
+
+@dataclass(frozen=True)
+class _Google:
+    """Google on this computer, where a person who allows all signs in to each core of the test.
+
+    Attributes:
+        trial_rclone: An rclone that no core uses, which tries the page before each turn.
+    """
+
+    trial_rclone: RcloneCalls
+
+    def sign_in(self, calls: _Calls, client: Mapping[str, object]) -> requests.Response:
+        """Ask a core to sign the person in, with rclone's page kept for this test meanwhile."""
+        request = {"storage": "GoogleDrive", "client": client}
+        with alone_at_rclone_page(self.trial_rclone):
+            return calls.post("/synchronisation/get_storage_account", request)
+
+
+@pytest.fixture
+def google(world: _World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[_Google]:
+    """Serve Google on this computer to every core of the test."""
+    rclone = world.outside.rclone
+    assert rclone is not None, "the core signs in through rclone (D-263)"
+    with google_on_this_computer(rclone, tmp_path / "trial.conf", monkeypatch) as trial_rclone:
+        yield _Google(trial_rclone)
+
+
+def _client_of(code: object) -> dict[str, object]:
+    """Write the client of a join code as the window sends it at a sign-in."""
+    content = read_join_code(str(code))
+    return {
+        "client_id": content.client_id,
+        "secret": content.secret,
+        "secret_expiry": None,
+        "audience": None,
+        "published_confirmed": True,
+    }
+
+
+@pytest.mark.usefixtures("closed_folders")
+def test_a_coordinator_who_joined_by_a_code_gives_one_with_which_the_next_person_signs_in(
+    world: _World,
+    lias: _World,
+    google: _Google,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    replies: list[str] = []
+    _, lia, founders_code = _record_lia(world, replies)
+    shared_folder = world.organisation_folder / SHARED_FOLDER
+    drives = drives_with_a_lone_folder(shared_folder, lias.data.with_name("Lia's"), monkeypatch)
+    lias = _stating_the_present(replace(lias, outside=replace(lias.outside, drives=drives)))
+    with (
+        _at_the_computer_of(lias, monkeypatch),
+        served_core(_LAUNCH, lias.data, lias.outside) as core,
+    ):
+        calls = _Calls(core, replies)
+        assert google.sign_in(calls, _client_of(founders_code)).status_code == 200
+        _joined_by_code(calls, founders_code)
+        lias_code = calls.act("/synchronisation/get_join_code", {"coordinator": lia})
+    hugos = replace(lias, data=lias.data.with_name("Hugo's pacha"), secure_store=InMemoryKeyring())
+
+    with (
+        core_files_unlocked(hugos.data, hugos.secure_store),
+        _at_the_computer_of(hugos, monkeypatch),
+        served_core(_LAUNCH, hugos.data, hugos.outside) as core,
+    ):
+        account = google.sign_in(_Calls(core, replies), _client_of(lias_code))
+
+    # The stand-in of Google refuses a client without its secret, so Lia's code carried it.
+    assert account.json() == ACCOUNTS[StorageKind.GOOGLE_DRIVE]
+    assert str(WEB_CLIENT.secret) not in "\n".join([caplog.text, *replies])
+
+
+def test_a_code_without_its_secret_gets_the_refusal_s_name_and_one_line_in_the_log(
+    world: _World, google: _Google, caplog: pytest.LogCaptureFixture
+) -> None:
+    client = WEB_CLIENT.model_copy(update={"secret": None}).model_dump(mode="json")
+
+    with served_core(_LAUNCH, world.data, world.outside) as core:
+        refused = google.sign_in(_Calls(core, []), client)
+
+    assert (refused.status_code, refused.json()) == (503, {"exception": "ClientNotRecognised"})
+    lines = [line for line in caplog.messages if "sign-in" in line]
+    assert lines == ["GoogleDrive refused a sign-in with invalid_request"]

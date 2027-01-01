@@ -327,19 +327,19 @@ export function ClientFields(props: ClientFieldsProps): ReactNode {
   );
 }
 
-/** What the problems of a failed check show. */
+/** What the problems of a client that failed its check or its sign-in show. */
 export interface ClientProblemsContentProps {
-  /** What the check found wrong or missing, in the core's order. */
+  /** What the check or the sign-in found wrong or missing, in the core's order. */
   readonly problems: readonly ClientProblem[];
-  /** The console page that fixes the first problem, if the check named one. */
+  /** The console page that fixes the first problem, if there is one. */
   readonly pageToOpen: string | null;
   /** What follows the link and the line, such as the founding's disabled sign-in. */
   readonly children?: ReactNode;
 }
 
 /**
- * Draws what PACHA's check found wrong in the client, the console page that fixes it and that
- * nothing is saved until the check passes (UC-46 E11).
+ * Draws what the check or the sign-in found wrong in the client, the console page that fixes it and
+ * that nothing is saved until the check passes (UC-46 E11).
  *
  * @param props - The problems, the page and what follows them.
  * @returns The introduction, the problems and the way to the page.

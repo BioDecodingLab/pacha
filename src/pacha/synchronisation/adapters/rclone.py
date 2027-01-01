@@ -1079,7 +1079,11 @@ class RcloneStorageProvider(StorageProviderPort):
 
         Raises:
             SignInRefusedError: When the storage gives no account (UC-46 E9).
-            CloudStoreError: When the storage did not answer, or refuses the client.
+            ClientNotRecognisedError: When the storage does not accept the client (UC-46 E11).
+            ProgramInterfaceNotSwitchedOnError: When nobody switched the storage's interface for
+                programs on for the client (UC-46 E11).
+            CloudStoreError: When the storage did not answer, or refuses the sign-in for another
+                reason.
         """
         return self._web.signed_in_account(storage, client)
 

@@ -428,6 +428,29 @@ test.describe('the journeys of the exceptions', () => {
     await expectNoViolation(page);
   });
 
+  test('a client that Google refuses at the sign-in leads back to the check (E11)', async ({
+    page,
+    origin,
+    storyIds,
+  }) => {
+    await openStory(page, origin, storyIds, `${STORY}--journey-client-refused`);
+    await signIn(page);
+
+    await expect(
+      page.getByText('El almacenamiento no reconoce el ID o el secreto del cliente.'),
+    ).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Abrir esa página de la consola' })).toBeVisible();
+    await expectNoViolation(page);
+    await page.getByRole('button', { name: 'Volver a la guía' }).click();
+    await page.getByRole('button', { name: 'Comprobar el cliente' }).click();
+    await page.getByRole('button', { name: 'Entrar con Google' }).click();
+
+    await expect(
+      page.getByRole('heading', { name: 'Elige dónde va la carpeta de la organización' }),
+    ).toBeFocused();
+    await expectNoViolation(page);
+  });
+
   test('a declined access says what it reaches, and «Entrar otra vez» opens the places (E9)', async ({
     page,
     origin,

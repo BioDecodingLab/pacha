@@ -180,6 +180,20 @@ export const JourneyClientProblems: Story = {
   ),
 };
 
+/** The journey of E11 at the sign-in: Google does not accept the client, and then it does. */
+export const JourneyClientRefused: Story = {
+  ...Journey,
+  render: ({ onDone }) => (
+    <ExceptionJourney
+      makeApi={failingFirst('/synchronisation/get_storage_account', {
+        outcome: CallOutcome.Refused,
+        refusal: { status: 503, body: { exception: 'ClientNotRecognised' } },
+      })}
+      onDone={onDone}
+    />
+  ),
+};
+
 /** The journey of E9: she declines the access at the first sign-in and allows it at the next. */
 export const JourneyAccessDeclined: Story = {
   ...Journey,

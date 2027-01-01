@@ -390,7 +390,7 @@ export const GUIDE_INSTRUCTIONS: Readonly<Record<string, string>> = {
 /** The key of the one guide step whose result the console's answer cannot show (D-772). */
 export const PUBLISH_STEP = 'GooglePublishClient';
 
-/** The words of each problem that the check of the client finds. */
+/** The words of each problem that the check of the client or its sign-in finds. */
 export const CLIENT_PROBLEMS: Readonly<Record<Schemas['ClientProblem'], string>> = {
   ClientNotPublished: 'El cliente no está publicado.',
   ProgramInterfaceNotSwitchedOn:

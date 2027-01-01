@@ -91,6 +91,9 @@ const UNAVAILABLE: Readonly<Record<components['schemas']['UnavailableReason'], O
   CoreNotStarted: 'unread',
   TrustedTimeUnknown: 'noTime',
   SecureStoreUnavailable: 'noKey',
+  // Only a sign-in to the storage refuses a client, and a hand-back signs nobody in.
+  ClientNotRecognised: 'fault',
+  ProgramInterfaceNotSwitchedOn: 'fault',
   // The registers, the model sources and the plan of a run never answer a hand-back.
   EpicollectUnavailable: 'fault',
   ModelSourceUnavailable: 'fault',

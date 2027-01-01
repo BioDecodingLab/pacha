@@ -375,6 +375,48 @@ export function isDeclinedAccess(refusal: {
   return refusal.status === 500 && typeof refusal.body === 'string';
 }
 
+/** A problem of the client that the storage names only when somebody signs in (UC-46 E11). */
+export type RefusedClient = Extract<ClientProblem, Schemas['UnavailableReason']>;
+
+// The step of the guide on whose page the founder mends each problem, in each storage's guide.
+const MENDING_STEPS: Readonly<Record<RefusedClient, readonly string[]>> = {
+  ClientNotRecognised: ['GoogleCreateDesktopClient', 'MicrosoftCreateClientCredential'],
+  ProgramInterfaceNotSwitchedOn: ['GoogleSwitchOnDriveInterface'],
+};
+
+/**
+ * Reads which problem of the client made the storage refuse a sign-in.
+ *
+ * @param refusal - The status and body of the refused get_storage_account.
+ * @returns The problem; undefined for a refusal that has another reason.
+ */
+export function refusedClientIn(refusal: {
+  readonly status: number;
+  readonly body: unknown;
+}): RefusedClient | undefined {
+  const exception = (refusal.body as { readonly exception?: unknown } | null)?.exception;
+  return refusal.status === 503 && namesRefusedClient(exception) ? exception : undefined;
+}
+
+function namesRefusedClient(exception: unknown): exception is RefusedClient {
+  return typeof exception === 'string' && Object.hasOwn(MENDING_STEPS, exception);
+}
+
+/**
+ * Gives the console page on which the founder mends a client that the storage refused (E11.1).
+ *
+ * @param steps - The steps of the guide that she followed.
+ * @param problem - Why the storage refused the client.
+ * @returns The page's address; null for a guide without the step.
+ */
+export function pageThatMends(
+  steps: readonly ClientGuideStep[],
+  problem: RefusedClient,
+): string | null {
+  const mending = steps.find((step) => MENDING_STEPS[problem].includes(step.instruction));
+  return mending?.page ?? null;
+}
+
 /**
  * Gives the intro of the card «Antes de fundar», which names the founder's kind of account.
  *

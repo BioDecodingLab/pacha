@@ -85,6 +85,11 @@ export const InvalidCode: Story = {
   ),
 };
 
+/** A code whose client the storage does not accept (E11). */
+export const RefusedClient: Story = {
+  render: () => <>{join({ codes: [joinCode()], problem: { kind: 'refused-client', field: 0 } })}</>,
+};
+
 /** Joins with a sign-in that gave no account, for the reason that the marks of its reach give. */
 function refusedSignIn(marks: { blocked: boolean; mayBeFull: boolean }): ReactNode {
   return join({

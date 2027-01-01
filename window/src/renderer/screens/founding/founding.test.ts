@@ -16,12 +16,15 @@ import {
   missingSummary,
   needsAudience,
   NUMBER_SPACE,
+  pageThatMends,
   publishedConfirmed,
+  refusedClientIn,
   RequiredDetail,
   secretParts,
   stageOf,
   type StorageFacts,
 } from './founding.ts';
+import { GOOGLE_GUIDE, MICROSOFT_GUIDE } from './founding.fixtures.ts';
 
 const GOOGLE_PERSONAL: StorageFacts = {
   storage: 'GoogleDrive',
@@ -276,6 +279,47 @@ describe('audienceDetail', () => {
         );
       }),
     );
+  });
+});
+
+describe('refusedClientIn', () => {
+  it.each(['ClientNotRecognised', 'ProgramInterfaceNotSwitchedOn'])(
+    'reads %s as a problem of the client',
+    (exception) => {
+      expect(refusedClientIn({ status: 503, body: { exception } })).toBe(exception);
+    },
+  );
+
+  it.each([
+    { status: 503, body: { exception: 'CloudStoreUnavailable' } },
+    { status: 503, body: { exception: 'toString' } },
+    { status: 409, body: { exception: 'ClientNotRecognised' } },
+    { status: 500, body: 'Internal Server Error' },
+    { status: 503, body: null },
+  ])('reads another reason in $status $body', (refusal) => {
+    expect(refusedClientIn(refusal)).toBeUndefined();
+  });
+});
+
+describe('pageThatMends', () => {
+  it.each([
+    ['ClientNotRecognised', GOOGLE_GUIDE, 'https://console.developers.google.com/auth/clients'],
+    [
+      'ProgramInterfaceNotSwitchedOn',
+      GOOGLE_GUIDE,
+      'https://console.cloud.google.com/apis/library/drive.googleapis.com',
+    ],
+    [
+      'ClientNotRecognised',
+      MICROSOFT_GUIDE,
+      'https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps',
+    ],
+  ] as const)('opens the page of the step that mends %s', (problem, guide, page) => {
+    expect(pageThatMends(guide, problem)).toBe(page);
+  });
+
+  it('opens no page when the guide lacks the step', () => {
+    expect(pageThatMends(MICROSOFT_GUIDE, 'ProgramInterfaceNotSwitchedOn')).toBeNull();
   });
 });
 

@@ -195,7 +195,7 @@ def code_for(written: FoundingFile, organisation: OrganisationId) -> str:
     """
     content = JoinCodeContent(
         client_id=ClientId("1111-invented.apps.example.org"),
-        secret=None,
+        secret="invented-client-secret",  # noqa: S106  # An invented value of a fake storage.
         founding_fingerprint=fingerprint_of(encode_record(written.records[0])),
     )
     return JoinCode(organisation).text(content)

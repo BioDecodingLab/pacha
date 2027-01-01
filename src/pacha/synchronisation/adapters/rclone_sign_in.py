@@ -15,10 +15,12 @@ that works (UC-46 E9). rclone's questions after the token, such as the kind of O
 unanswered: ``WebAccounts`` gives those settings itself.
 
 rclone's words about a failure come from the exchange of the token, so no error here repeats them
-(QA-0). Each error names only a code that OAuth 2.0 documents.
+(QA-0). ``StorageRefusalError`` carries the storage's code alone, and ``WebAccounts`` says what each
+code means for the person.
 """
 
 import contextlib
+import re
 import time
 from collections.abc import Callable, Iterator, Mapping
 from typing import Final
@@ -49,20 +51,27 @@ _HAS_BROWSER: Final = "config_is_local"
 _NO_TERMINAL: Final = {"nonInteractive": True}
 # rclone v1.76.0 ends a sign-in with these words after «config/oauthstop».
 _STOPPED: Final = "oauth authentication was cancelled"
-# The code of OAuth 2.0 for a person who declines (RFC 6749, 4.1.2.1).
-_DECLINED: Final = "access_denied"
-# The codes of OAuth 2.0 (RFC 6749, 5.2) with which a storage refuses the client itself.
-_CLIENT_REFUSED: Final = (
-    "invalid_client",
-    "invalid_grant",
-    "unauthorized_client",
-    "invalid_scope",
-    "invalid_request",
-)
+# rclone v1.76.0 writes the code of the token service in quotes, and the code of the storage's page
+# without them. PACHA takes letters, digits and «_» alone, so no address and no token passes as a
+# code (QA-0).
+_CODE_IN_WORDS: Final = re.compile(r'(?:oauth2: "|by remote server: )([A-Za-z0-9_]+)["\n:]')
 
 
-class AccessBlockedError(SignInRefusedError):
-    """An administrator of the organisation's storage account blocks PACHA's access (UC-46 E9)."""
+class StorageRefusalError(CloudStoreError):
+    """The storage refused a sign-in and named its reason with a code.
+
+    Attributes:
+        code: The storage's code, such as «invalid_client», which holds no secret (QA-0).
+    """
+
+    def __init__(self, code: str) -> None:
+        """Name the refusal by its code.
+
+        Args:
+            code: The storage's code.
+        """
+        super().__init__(f"the storage refused the sign-in with {code}")
+        self.code = code
 
 
 class SignInUnansweredError(SignInRefusedError):
@@ -111,12 +120,13 @@ class RcloneSignIn:
             The trial remote's name, whose configuration holds the token.
 
         Raises:
-            AccessBlockedError: When an administrator blocks the access.
+            StorageRefusalError: When the storage's page or its token service refuses the sign-in
+                with a code, as for a person who declines or a client that the storage does not
+                accept.
             SignInUnansweredError: When the person leaves the page open for ``SIGN_IN_SECONDS``, or
                 the sign-in is stopped.
-            SignInRefusedError: When the person declines the access.
-            CloudStoreError: When rclone or the storage did not answer, the storage refuses the
-                client, or this computer has no browser.
+            CloudStoreError: When rclone or the storage did not answer, the storage names no code,
+                or this computer has no browser.
         """
         try:
             self._sign_in(remote_type, settings, blocks)
@@ -206,30 +216,30 @@ def stop_open_sign_in(control: RcloneCalls) -> None:
         control.call("config/oauthstop", {})
 
 
-def names_block(reply: str, blocks: frozenset[str]) -> bool:
-    """Tell whether a storage's words hold a code by which it names an administrator's block.
+def code_among(codes: frozenset[str], words: str) -> str | None:
+    """Find one of a storage's documented codes in its words.
 
     Args:
-        reply: The storage's words, as rclone or the storage's API passes them on.
-        blocks: The storage's documented codes.
+        codes: The codes to look for.
+        words: The storage's words, as rclone or the storage's API passes them on.
 
     Returns:
-        True when one of the codes occurs in the words.
+        The code; None when the words hold none of them.
     """
-    return any(code in reply for code in blocks)
+    return next((code for code in sorted(codes) if code in words), None)
 
 
 def _refusal_of(reply: str, blocks: frozenset[str]) -> Exception:
     """Give the error for the words with which rclone ended a sign-in that gave no token.
 
-    An administrator's block comes first, since Microsoft sends its code beside «access_denied».
+    An administrator's block comes first, since Microsoft writes its code in the description that
+    follows «access_denied».
     """
-    if names_block(reply, blocks):
-        return AccessBlockedError("an administrator of the storage account blocks the access")
-    if _DECLINED in reply:
-        return SignInRefusedError("the person declined the access that PACHA asks for")
+    if block := code_among(blocks, reply):
+        return StorageRefusalError(block)
+    if named := _CODE_IN_WORDS.search(reply):
+        return StorageRefusalError(named[1])
     if _STOPPED in reply:
         return SignInUnansweredError("the sign-in was stopped before the person finished it")
-    named = next((code for code in _CLIENT_REFUSED if code in reply), None)
-    reason = "for a reason that names no code" if named is None else f"with {named}"
-    return CloudStoreError(f"the storage gave no token at the sign-in, {reason}")
+    message = "the storage gave no token at the sign-in, for a reason that names no code"
+    return CloudStoreError(message)

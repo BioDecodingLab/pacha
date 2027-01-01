@@ -26,11 +26,15 @@ from pacha.local_api.enforcement import ActOutsideRole
 from pacha.local_api.launch_key import LaunchKey
 from pacha.local_api.operations import ERRORS, Operation, OperationInput
 from pacha.shared_kernel.dtos import BackupPasswordStatus, FrameRef
+from pacha.shared_kernel.enumerations import ClientProblem
 from pacha.shared_kernel.errors import ContractError, InvalidInputError, UnknownIdentifierError
 from pacha.shared_kernel.identifiers import MediaId
 from pacha.synchronisation.ports import (
+    ClientNotRecognisedError,
     CloudStoreError,
+    CloudStoreTokenRefusedError,
     CloudStoreUnreachableError,
+    ProgramInterfaceNotSwitchedOnError,
     SecretStoreError,
     TimeSourceError,
 )
@@ -291,6 +295,15 @@ def test_an_act_without_a_trusted_time_answers_503_and_names_the_reason(
 @pytest.mark.parametrize(
     ("error", "name"),
     [
+        (
+            ClientNotRecognisedError("the storage does not accept the client"),
+            ClientProblem.CLIENT_NOT_RECOGNISED,
+        ),
+        (
+            ProgramInterfaceNotSwitchedOnError("the storage's interface is off"),
+            ClientProblem.PROGRAM_INTERFACE_NOT_SWITCHED_ON,
+        ),
+        (CloudStoreTokenRefusedError("the sign-in lapsed"), "CloudStoreUnavailable"),
         (CloudStoreError("rclone refused the write"), "CloudStoreUnavailable"),
         (
             CloudStoreUnreachableError("neither rclone nor the store answered"),
@@ -306,6 +319,9 @@ def test_an_act_without_a_trusted_time_answers_503_and_names_the_reason(
         (EpicollectUnreachableError("Epicollect5 did not answer"), "EpicollectUnavailable"),
     ],
     ids=[
+        "client refused",
+        "client without the interface",
+        "sign-in refused",
         "store refused",
         "store unreachable",
         "folder of releases silent",

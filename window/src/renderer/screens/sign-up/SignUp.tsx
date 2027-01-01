@@ -14,7 +14,7 @@ import type { components } from '../../../shared/api/schema.ts';
 import { useLocalApi } from '../../api/LocalApiContext.tsx';
 import { CallOutcome } from '../../api/local-api.ts';
 import { BriefNoticeProvider, useBriefNotices } from '../../components/BriefNotices.tsx';
-import { isDeclinedAccess } from '../founding/founding.ts';
+import { isDeclinedAccess, refusedClientIn } from '../founding/founding.ts';
 import { FoundingLayout } from '../founding/FoundingLayout.tsx';
 import {
   type AccountStorage,
@@ -278,7 +278,10 @@ function SignUpFlow({ onDone, onFoundInstead, onRegistered, onDecline }: SignUpP
       setProblem({ kind: 'invalid', field: broken });
       return;
     }
-    const readable = contents.filter((content) => content !== null && content !== undefined);
+    // Each code stays beside the number of its field, which a refused client marks (E11).
+    const readable = contents.flatMap((content, field) =>
+      content === null || content === undefined ? [] : [{ content, field }],
+    );
     if (readable.length === 0) {
       setProblem({ kind: 'missing' });
       return;
@@ -287,16 +290,24 @@ function SignUpFlow({ onDone, onFoundInstead, onRegistered, onDecline }: SignUpP
     const entered = codes.map((code) => code.trim()).filter((code) => code !== '');
     act(async () => {
       // Each organisation has its own client, so she signs in through each one.
-      const clients = new Map(readable.map((content) => [content.clientId, content]));
+      const clients = new Map(readable.map((code) => [code.content.clientId, code]));
       const accounts = new Set<string>();
       let at = storage;
-      for (const content of clients.values()) {
+      for (const { content, field } of clients.values()) {
         at = storageOfClient(content.clientId);
         setStorage(at);
         const result = await api.call('/synchronisation/get_storage_account', {
           storage: at,
           client: clientOfCode(content),
         });
+        if (
+          result.outcome === CallOutcome.Refused &&
+          refusedClientIn(result.refusal) !== undefined
+        ) {
+          // Only the coordinator can mend the client, so both names get the same words.
+          setProblem({ kind: 'refused-client', field });
+          return;
+        }
         if (result.outcome !== CallOutcome.Done) {
           await explainAccess(result, at);
           return;

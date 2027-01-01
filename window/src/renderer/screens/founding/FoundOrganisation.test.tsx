@@ -29,6 +29,7 @@ import {
   SUMMARY,
 } from './founding.fixtures.ts';
 import { FoundOrganisation } from './FoundOrganisation.tsx';
+import { CLIENT_PROBLEMS } from './texts.ts';
 
 /** A fake core that the test can read: every call it received, oldest first. */
 interface RecordingApi extends LocalApi {
@@ -1208,6 +1209,56 @@ describe('FoundOrganisation, E11: the client fails PACHA’s check', WALK, () =>
 
     expect(await screen.findByRole('alert')).toHaveTextContent('El cliente no está publicado.');
     expect(screen.queryByRole('link', { name: 'Abrir esa página de la consola' })).toBeNull();
+  });
+});
+
+describe('FoundOrganisation, E11: the storage refuses the client at the sign-in', WALK, () => {
+  const refusing = (
+    exception: 'ClientNotRecognised' | 'ProgramInterfaceNotSwitchedOn',
+  ): ReturnType<typeof foundingApi> =>
+    foundingApi().answer('/synchronisation/get_storage_account', {
+      outcome: CallOutcome.Refused,
+      refusal: { status: 503, body: { exception } },
+    });
+
+  it.each([
+    ['ClientNotRecognised', 'https://console.developers.google.com/auth/clients'],
+    ['ProgramInterfaceNotSwitchedOn', DRIVE_PAGE],
+  ] as const)('words %s and opens the page that mends it (E11.1)', async (problem, page) => {
+    const api = refusing(problem);
+    const { user } = arrange(api);
+
+    await passTheGuide(user);
+    await user.click(await screen.findByRole('button', { name: 'Entrar con Google' }));
+
+    expect(await screen.findByText(CLIENT_PROBLEMS[problem])).toBeVisible();
+    expect(
+      screen.getByRole('heading', { name: 'Crea el cliente de la organización' }),
+    ).toHaveFocus();
+    expect(screen.getByRole('link', { name: 'Abrir esa página de la consola' })).toHaveAttribute(
+      'href',
+      page,
+    );
+    // The storage answered, so the connection has no part in the refusal (E3).
+    expect(paths(api)).not.toContain('/synchronisation/get_connection_state');
+  });
+
+  it('checks the client again before the next sign-in (E11.2)', async () => {
+    const api = refusing('ProgramInterfaceNotSwitchedOn');
+    const { user } = arrange(api);
+    await passTheGuide(user, 'cliente-pegado');
+    await user.click(await screen.findByRole('button', { name: 'Entrar con Google' }));
+    await screen.findByText(CLIENT_PROBLEMS.ProgramInterfaceNotSwitchedOn);
+
+    await user.click(screen.getByRole('button', { name: 'Volver a la guía' }));
+    expect(screen.getByRole('textbox', { name: 'ID del cliente' })).toHaveValue('cliente-pegado');
+    await user.click(screen.getByRole('button', { name: 'Volver' }));
+    expect(screen.getByRole('button', { name: 'Entrar con Google' })).toBeDisabled();
+    await openTheGuide(user);
+    await user.click(screen.getByRole('button', { name: 'Comprobar el cliente' }));
+    await screen.findByRole('button', { name: 'Entrar con Google' });
+
+    expect(count(api, '/synchronisation/get_client_check')).toBe(2);
   });
 });
 
