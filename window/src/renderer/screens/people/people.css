@@ -166,6 +166,17 @@
   font-weight: 600;
 }
 
+.people__specialty,
+.people__specialty > div {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.people__specialty > button {
+  align-self: flex-start;
+}
+
 .people__limits {
   display: flex;
   flex-direction: column;

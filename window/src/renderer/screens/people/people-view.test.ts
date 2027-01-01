@@ -18,6 +18,7 @@ import {
   percentDone,
   roleChanges,
   shownName,
+  specialtyChange,
 } from './people-view.ts';
 import { PERMISSIONS } from './role-fixtures.ts';
 import { TEXTS } from './texts.ts';
@@ -224,5 +225,18 @@ describe('what an exclusion would take out of Final', () => {
     [3, 2, '3 campos en 2 secuencias dejan de ser Final y piden más respuestas.'],
   ])('words %i fields in %i sequences', (fields, sequences, words) => {
     expect(TEXTS.excludeText(fields, sequences)).toContain(words);
+  });
+});
+
+describe('the specialty that a save sends', () => {
+  // A chip that is released and pressed again moves to the end of the chosen list.
+  it('sends none when only the order of the groups differs', () => {
+    const change = specialtyChange(
+      ['Mammalia', 'Carnivora'],
+      ['Carnivora', 'Mammalia'],
+      ['expert'],
+    );
+
+    expect(change).toBeNull();
   });
 });

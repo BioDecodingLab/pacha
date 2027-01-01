@@ -155,12 +155,21 @@ export const TEXTS = {
   inviteLead:
     'Entrará con su cuenta de almacenamiento. PACHA le comparte la carpeta compartida y te ' +
     'muestra un código de unión para enviárselo.',
+  inviteLeadNetworkDrive:
+    'La organización usa una unidad de red, así que no hay código de unión. Dale acceso con ' +
+    'los permisos de la unidad. Cuando se registre, confirma su rol en «Personas».',
+  // While the storage is unread, the dialog promises neither a code nor a shared folder.
+  inviteLeadUnread: 'Escribe sus datos y elige sus roles.',
   fullName: 'Nombre completo',
   contact: 'Correo de su cuenta de almacenamiento',
+  // A network drive has no accounts, so the field asks how to reach the person (D-933).
+  contactAny: 'Correo o teléfono',
   roles: 'Roles',
   specialistApart: 'El rol de especialista se da después, desde su registro, con fecha de fin.',
   nameMissing: 'Escribe el nombre completo.',
   contactMissing: 'Escribe el correo de su cuenta.',
+  contactAnyMissing: 'Escribe su correo o su teléfono.',
+  contactHeld: 'Ya existe una persona con ese contacto.',
   rolesMissing: 'Elige al menos un rol.',
   cancel: 'Cancelar',
   inviteConfirm: 'Invitar',
@@ -170,10 +179,11 @@ export const TEXTS = {
   heldBy: (name: string, facts: string, contact: string) => `Es ${name}: ${facts}, con ${contact}.`,
   otherPerson: 'Es otra persona',
   openRecord: 'Abrir su registro',
-  registeredTitle: (name: string) => `${name} quedó registrado`,
+  registeredTitle: (name: string) => `Registraste a ${name}`,
   registeredShared: (shared: string, apart: string) =>
     `PACHA compartió ${shared} con su cuenta.${apart === '' ? '' : ` No compartió ${apart}.`}`,
   unreadCode: 'PACHA registró a la persona, pero no pudo leer su código de unión.',
+  unreadInvitation: 'PACHA registró a la persona, pero no pudo leer la invitación.',
   readAgain: 'Leer otra vez',
   joinCode: 'Código de unión',
   joinHint: 'Envíaselo. Lo pega al abrir PACHA por primera vez.',
@@ -183,6 +193,22 @@ export const TEXTS = {
   copy: 'Copiar',
   copied: 'Código copiado',
   understood: 'Entendido',
+
+  specialty: 'Especialidad',
+  ownSpecialty: 'Tu especialidad',
+  specialtySubtitle: 'Las clases, órdenes y familias que conoce',
+  ownSpecialtySubtitle: 'Las clases, órdenes y familias que conoces',
+  ranks: { class: 'Clase', order: 'Orden', family: 'Familia' },
+  readingGroups: 'Leyendo la lista de especies',
+  noGroups:
+    'La lista de especies todavía no tiene clases, órdenes ni familias. Registra su ' +
+    'especialidad después, desde su página.',
+  noSpecialty: 'Todavía no está registrada.',
+  specialtyHeld: (names: string) => `Registrada: ${names}.`,
+  unnamedGroups: (count: number) =>
+    count === 1
+      ? '1 grupo que la lista de especies no nombra'
+      : `${String(count)} grupos que la lista de especies no nombra`,
 
   deactivate: 'Desactivar',
   reactivate: 'Reactivar',

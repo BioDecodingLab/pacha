@@ -16,8 +16,16 @@ import { Glyph } from '../../components/icons.tsx';
 import { PageHeader } from '../../components/PageHeader.tsx';
 import { SelectField } from '../../components/SelectField.tsx';
 import { act, read } from './calls.ts';
-import { agoText, computerName, type ConnectedDevice } from './people-view.ts';
+import {
+  agoText,
+  computerName,
+  type ConnectedDevice,
+  hasSpecialty,
+  type Role,
+} from './people-view.ts';
+import { SpecialtyText } from './SpecialtyText.tsx';
 import { TEXTS } from './texts.ts';
+import { useTaxonomicGroups } from './use-taxonomic-groups.ts';
 import type { components } from '../../../shared/api/schema.ts';
 
 type Language = components['schemas']['InterfaceLanguage'];
@@ -27,6 +35,8 @@ const LANGUAGES: readonly Language[] = ['Spanish', 'English'];
 /** Whose record shows, on which computer, and the way back when there is one. */
 export interface OwnRecordProps {
   readonly person: string;
+  /** Her roles in force, which decide whether her specialty can show. */
+  readonly roles: readonly Role[];
   readonly thisComputer: string;
   readonly now: Date;
   /** The way back to the listing, which only a coordinator has. */
@@ -39,7 +49,7 @@ export interface OwnRecordProps {
  * @param props - The person, the computer she uses and the way back.
  * @returns The page.
  */
-export function OwnRecord({ person, thisComputer, now, onBack }: OwnRecordProps): ReactNode {
+export function OwnRecord({ person, roles, thisComputer, now, onBack }: OwnRecordProps): ReactNode {
   const api = useLocalApi();
   const notices = useBriefNotices();
   const [revision, setRevision] = useState(0);
@@ -156,6 +166,8 @@ export function OwnRecord({ person, thisComputer, now, onBack }: OwnRecordProps)
             />
           )}
         </section>
+        {/* get_person is the coordinators' read, and no other read gives her specialty (D-190). */}
+        {roles.includes('coordinator') && hasSpecialty(roles) && <OwnSpecialty person={person} />}
       </div>
       <ConfirmDialog
         open={leaving !== undefined}
@@ -175,5 +187,28 @@ export function OwnRecord({ person, thisComputer, now, onBack }: OwnRecordProps)
         }}
       />
     </>
+  );
+}
+
+// The specialty that a coordinator who judges species reads of herself (D-768).
+function OwnSpecialty({ person }: { readonly person: string }): ReactNode {
+  const api = useLocalApi();
+  const detail = useLoaded(
+    () => read(api, '/synchronisation/get_person', { coordinator: person, person }),
+    `specialty ${person}`,
+  );
+  const { groups } = useTaxonomicGroups(person);
+  return (
+    <section className="people__card" aria-label={TEXTS.ownSpecialty}>
+      <CardHeader
+        title={TEXTS.ownSpecialty}
+        subtitle={TEXTS.ownSpecialtySubtitle}
+        icon={<Glyph name="paw" />}
+      />
+      {detail.kind === 'loading' && <p role="status">{TEXTS.reading}</p>}
+      {detail.kind === 'failed' && <p role="alert">{detail.message}</p>}
+      {groups.kind === 'failed' && <p role="alert">{groups.message}</p>}
+      {detail.kind === 'ready' && <SpecialtyText groups={groups} held={detail.value.specialty} />}
+    </section>
   );
 }

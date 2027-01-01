@@ -6,7 +6,7 @@
 import { type ReactNode, type SyntheticEvent, useState } from 'react';
 
 import { CallOutcome } from '../../api/local-api.ts';
-import type { Loaded } from '../../api/loaded.ts';
+import { type Loaded, useLoaded } from '../../api/loaded.ts';
 import { useLocalApi } from '../../api/LocalApiContext.tsx';
 import { Banner, BannerTone } from '../../components/Banner.tsx';
 import { Button, ButtonVariant } from '../../components/Button.tsx';
@@ -15,8 +15,10 @@ import { Glyph } from '../../components/icons.tsx';
 import { TextField } from '../../components/TextField.tsx';
 import { act, read, withDisplayNames } from './calls.ts';
 import { PeopleDialog } from './PeopleDialog.tsx';
-import { type PersonListItem, type Role, ROLES, shownName } from './people-view.ts';
+import { hasSpecialty, type PersonListItem, type Role, ROLES, shownName } from './people-view.ts';
+import { SpecialtyField } from './SpecialtyField.tsx';
 import { FOLDER_NAMES, REFUSALS, ROLE_NAMES, TEXTS } from './texts.ts';
+import { useTaxonomicGroups } from './use-taxonomic-groups.ts';
 import type { components } from '../../../shared/api/schema.ts';
 
 type Invitation = components['schemas']['PersonInvitation'];
@@ -27,14 +29,27 @@ const INVITE_ROLES: readonly Role[] = ROLES.filter((role) => role !== 'specialis
 
 interface Errors {
   readonly name?: string | undefined;
-  readonly contact?: string | undefined;
+  /** Worded when drawn, since the words depend on the storage, which may arrive later. */
+  readonly contact?: boolean | undefined;
   readonly roles?: string | undefined;
 }
+
+/**
+ * What the dialog has read of the organisation's storage: a cloud storage with accounts and codes,
+ * a network drive with neither, or nothing yet.
+ */
+type StorageReading = 'cloud' | 'network-drive' | 'unread';
 
 /** What stops the form: a warning to answer or a failure to read. */
 type Stop =
   | { readonly kind: 'same-name'; readonly other: PersonListItem }
-  | { readonly kind: 'failed'; readonly message: string; readonly record?: PersonListItem };
+  | {
+      readonly kind: 'failed';
+      readonly message: string;
+      /** The contract's name of the refusal, which words a repeated contact by storage. */
+      readonly refusal?: string | null;
+      readonly record?: PersonListItem;
+    };
 
 // The roles and status of another record, which tell two people of one name apart (V7, E1).
 function factsOf(one: PersonListItem): string {
@@ -88,6 +103,17 @@ export function InviteDialog({
   // title, and her contact reads the code again.
   const [unread, setUnread] = useState<{ readonly name: string; readonly contact: string }>();
   const [copied, setCopied] = useState(false);
+  const [specialty, setSpecialty] = useState<readonly string[]>([]);
+  const species = useTaxonomicGroups(coordinator);
+  // None means that the founding record carries no client, as on a network drive (D-812).
+  const client = useLoaded(
+    () => read(api, '/synchronisation/get_storage_client', { coordinator }),
+    coordinator,
+  );
+  let storage: StorageReading = 'unread';
+  if (client.kind === 'ready') {
+    storage = client.value === null ? 'network-drive' : 'cloud';
+  }
 
   // The join code shows only here, and Create step 2 asks for it, so a failed read keeps the
   // dialog open to read it again.
@@ -108,7 +134,8 @@ export function InviteDialog({
     const person = { full_name: name.trim(), contact: contact.trim(), roles: [...roles] };
     const end = await act(api, '/synchronisation/create_person', {
       coordinator,
-      person: { ...person, specialty: [] },
+      // A role that judges no species sends no specialty, even one chosen before (D-768).
+      person: { ...person, specialty: hasSpecialty(roles) ? [...specialty] : [] },
     });
     if (end.failure !== null) {
       // E1: the refusal names no record, so the core is asked which one holds the contact.
@@ -121,7 +148,12 @@ export function InviteDialog({
           : undefined;
       const holder = held?.outcome === CallOutcome.Done ? held.answer : null;
       const record = holder && (await withDisplayNames(api, coordinator, [holder]))[0];
-      setStop({ kind: 'failed', message: end.failure, ...(record && { record }) });
+      setStop({
+        kind: 'failed',
+        message: end.failure,
+        refusal: end.refusal,
+        ...(record && { record }),
+      });
       return;
     }
     onInvited();
@@ -161,7 +193,7 @@ export function InviteDialog({
     event.preventDefault();
     const missing: Errors = {
       name: name.trim() === '' ? TEXTS.nameMissing : undefined,
-      contact: contact.trim() === '' ? TEXTS.contactMissing : undefined,
+      contact: contact.trim() === '' ? true : undefined,
       roles: roles.length === 0 ? TEXTS.rolesMissing : undefined,
     };
     setErrors(missing);
@@ -224,7 +256,9 @@ export function InviteDialog({
     return (
       <PeopleDialog
         title={TEXTS.registeredTitle(unread.name)}
-        description={<p role="alert">{TEXTS.unreadCode}</p>}
+        description={
+          <p role="alert">{storage === 'cloud' ? TEXTS.unreadCode : TEXTS.unreadInvitation}</p>
+        }
         icon={<Glyph name="warning" />}
         warning
         onClose={onClose}
@@ -247,10 +281,18 @@ export function InviteDialog({
     );
   }
 
+  const lead = {
+    cloud: TEXTS.inviteLead,
+    'network-drive': TEXTS.inviteLeadNetworkDrive,
+    unread: TEXTS.inviteLeadUnread,
+  }[storage];
+  const repeated = storage === 'cloud' ? REFUSALS.ContactAlreadyRegistered : TEXTS.contactHeld;
+  const missingContact = storage === 'cloud' ? TEXTS.contactMissing : TEXTS.contactAnyMissing;
+
   return (
     <PeopleDialog
       title={TEXTS.inviteTitle}
-      description={<p>{TEXTS.inviteLead}</p>}
+      description={<p>{lead}</p>}
       icon={<Glyph name="user-plus" />}
       onClose={onClose}
     >
@@ -265,11 +307,11 @@ export function InviteDialog({
           }}
         />
         <TextField
-          label={TEXTS.contact}
+          label={storage === 'cloud' ? TEXTS.contact : TEXTS.contactAny}
           icon={<Glyph name="envelope" />}
-          type="email"
+          type={storage === 'cloud' ? 'email' : 'text'}
           value={contact}
-          check={errors.contact ? { kind: 'error', message: errors.contact } : undefined}
+          check={errors.contact ? { kind: 'error', message: missingContact } : undefined}
           onChange={(event) => {
             setContact(event.target.value);
             setStop(undefined);
@@ -282,15 +324,18 @@ export function InviteDialog({
           onValueChange={setRoles}
         />
         <p className="people-dialog__text">{errors.roles ?? TEXTS.specialistApart}</p>
+        {hasSpecialty(roles) && (
+          <>
+            <p className="people__role-name">{TEXTS.specialty}</p>
+            <SpecialtyField list={species} value={specialty} onValueChange={setSpecialty} />
+          </>
+        )}
         {stop?.kind === 'failed' && (
           <Banner tone={BannerTone.Error} icon={<Glyph name="warning-circle" />} role="alert">
+            {stop.refusal === 'ContactAlreadyRegistered' ? repeated : stop.message}
             {stop.record === undefined
-              ? stop.message
-              : `${REFUSALS.ContactAlreadyRegistered} ${TEXTS.heldBy(
-                  shownName(stop.record),
-                  factsOf(stop.record),
-                  contact.trim(),
-                )}`}
+              ? ''
+              : ` ${TEXTS.heldBy(shownName(stop.record), factsOf(stop.record), contact.trim())}`}
           </Banner>
         )}
         {stop?.kind === 'failed' && stop.record !== undefined && (
