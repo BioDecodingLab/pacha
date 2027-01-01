@@ -25,10 +25,10 @@ import peewee
 
 from pacha.media import file_changes, restore_rows, store_marks
 from pacha.media.assignment_media import access_lost_here
-from pacha.media.ports import MediaPorts
+from pacha.media.ports import MediaInStore, MediaPorts
 from pacha.media.store_deletion import StoreDeletion
 from pacha.media.store_notices import FindingNotice, PhotoName, notice_of
-from pacha.media.store_ports import FindingNotices, MediaInStore, StoredFile, StoreListing
+from pacha.media.store_ports import FindingNotices, StoredFile, StoreListing
 from pacha.media.store_rules import (
     MARKING,
     Checked,

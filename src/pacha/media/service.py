@@ -126,6 +126,7 @@ from pacha.media.later_changes import (
 from pacha.media.later_changes import outside_period as outside_period_count
 from pacha.media.ports import MediaPorts
 from pacha.media.restore_queries import (
+    ImportedMedium,
     copy_plans,
     reading_place,
     restore_result,
@@ -3904,15 +3905,21 @@ class MediaService:
         Returns:
             Each field of the result and the data it comes from:
             card: the card the media came from (C36.label).
-            media_count: the media of the card that the cloud store does not hold yet (UC-36 V10.1).
+            media_count: the media of the card that no CardUpload record covers yet, so a card half
+                sent counts whole. A covered medium that is unverified or unreadable counts too
+                (UC-10 V3.2, UC-36 V10.1).
         """
         # The local API lets only a coordinator call it, so the query reads no role (QA-5).
         del coordinator
         with self._own.bound():
             imported = self._find_media_imported_by(person)
-        holdings = self._ports.cloud_holdings
-        held = {medium for medium, _ in imported if holdings.holds(medium)}
-        return unsent_by_card(imported, held)
+        # Media's own file answers, because every computer receives the CardUpload that says a
+        # card's media lie in the store. Synchronisation notes uploads only on the computer that
+        # made them, so a coordinator's computer would count another person's photos as unsent
+        # for good (D-1114; row RQ8 in docs/design/media.md). One call names all the media,
+        # because a card holds thousands of them.
+        covered = self._ports.in_store.recorded({medium.id for medium in imported})
+        return unsent_by_card(imported, covered)
 
     def list_unverified_sequences(
         self, coordinator: PersonId, request: PartitionRequest
@@ -6409,11 +6416,12 @@ class MediaService:
         return media_rows.shortfall_reports()
 
     @staticmethod
-    def _find_media_imported_by(person: PersonId) -> list[tuple[MediaId, str]]:
+    def _find_media_imported_by(person: PersonId) -> list[ImportedMedium]:
         """Basic query: returns stored data and changes nothing.
 
         Read it inside ``own.bound()``. The design returns the media; the service keeps each
-        with the label of its card, the one column the list shows (UC-36 V10.1).
+        with the label of its card, which the list shows, and its state, which tells whether a
+        CardUpload that covers it counts (UC-36 V10.1).
 
         Steps that call it: list_unsent_media 2.
         """

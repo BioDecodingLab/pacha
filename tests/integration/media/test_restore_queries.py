@@ -30,6 +30,8 @@ from pacha.shared_kernel.enumerations import (
 from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.identifiers import BackupPlaceId, MediaId, PersonId
 from tests.contract_bindings.media.backups import NAME, PASSWORD
+from tests.support.media_exchange import TwoComputers
+from tests.support.media_world import MediaWorld, burst, jpeg, local
 from tests.support.restores import (
     GPS_PHOTO,
     SECOND_DEPLOYMENT,
@@ -37,6 +39,7 @@ from tests.support.restores import (
     RestoreScene,
     restore_scene_in,
 )
+from tests.support.store_check import card_upload, record_card_uploads
 
 _BIN_PHOTO = "IMG_0001.JPG"
 _ERASED_PHOTO = "IMG_0002.JPG"
@@ -808,12 +811,10 @@ def test_the_backups_of_a_person_whom_the_organisation_does_not_hold_are_refused
 def test_the_media_a_person_has_not_sent_are_counted_for_each_card(scene: RestoreScene) -> None:
     scene.import_second_card()
     world = scene.world
-    world.holdings.held.add(scene.medium(_BIN_PHOTO))
-    world.holdings.held.add(scene.medium(SECOND_PHOTOS[0]))
 
     unsent = world.service.list_unsent_media(world.coordinator, world.coordinator)
 
-    assert [(u.card, u.media_count) for u in unsent] == [("CAM03_R4", 2), ("CAM04_R1", 1)]
+    assert [(u.card, u.media_count) for u in unsent] == [("CAM03_R4", 3), ("CAM04_R1", 2)]
 
 
 def test_the_media_that_another_person_imported_are_not_listed_for_this_one(
@@ -834,12 +835,70 @@ def test_a_lost_or_erased_medium_is_no_unsent_medium(scene: RestoreScene) -> Non
     assert [(u.card, u.media_count) for u in unsent] == [("CAM03_R4", 1)]
 
 
-def test_a_card_whose_media_the_cloud_store_holds_is_not_listed(scene: RestoreScene) -> None:
+def test_a_card_whose_upload_was_recorded_is_not_listed(scene: RestoreScene) -> None:
     world = scene.world
-    for photo in (_BIN_PHOTO, _ERASED_PHOTO, GPS_PHOTO):
-        world.holdings.held.add(scene.medium(photo))
+    record_card_uploads(world)
+    scene.import_second_card()
 
-    assert not world.service.list_unsent_media(world.coordinator, world.coordinator)
+    unsent = world.service.list_unsent_media(world.coordinator, world.coordinator)
+
+    assert [(u.card, u.media_count) for u in unsent] == [("CAM04_R1", 2)]
+
+
+def test_a_file_that_the_upload_leaves_behind_stays_listed_after_its_card_upload(
+    tmp_path: Path,
+) -> None:
+    with MediaWorld.open(tmp_path / "pacha") as world:
+        photos = burst(local(2025, 11, 2, 6, 0), [4, 4])
+        cut = "DCIM/100MEDIA/IMG_0002.JPG"
+        photos[cut] = photos[cut][: len(photos[cut]) // 2]
+        world.source.add_card("/cards/CAM07_R2", photos)
+        world.import_card("/cards/CAM07_R2")
+        record_card_uploads(world)
+
+        unsent = world.service.list_unsent_media(world.coordinator, world.coordinator)
+
+        assert [(u.card, u.media_count) for u in unsent] == [("CAM07_R2", 1)]
+
+
+def test_media_that_the_same_computer_imports_later_wait_for_its_next_card_upload(
+    tmp_path: Path,
+) -> None:
+    with MediaWorld.open(tmp_path / "pacha") as world:
+        photos = burst(local(2025, 11, 2, 6, 0), [4, 4])
+        world.source.add_card("/cards/CAM07_R2", photos)
+        world.import_card("/cards/CAM07_R2")
+        record_card_uploads(world)
+        world.shell.later()
+        photos["DCIM/100MEDIA/IMG_0099.JPG"] = jpeg(local(2025, 11, 2, 7, 0))
+        world.source.add_card("/cards/CAM07_R2", photos)
+        world.import_card("/cards/CAM07_R2")
+        me = world.coordinator
+
+        waiting = world.service.list_unsent_media(me, me)
+        record_card_uploads(world)
+
+        assert [(u.card, u.media_count) for u in waiting] == [("CAM07_R2", 1)]
+        assert not world.service.list_unsent_media(me, me)
+
+
+def test_a_coordinators_computer_lists_another_persons_card_until_its_upload_record_arrives(
+    tmp_path: Path,
+) -> None:
+    with TwoComputers.open(tmp_path) as computers:
+        office, laptop = computers.office, computers.laptop
+        # The laptop signs as another person, whose card the office then asks about.
+        laptop.coordinator = _OTHER_PERSON
+        laptop.source.add_card("/cards/CAM07_R2", burst(local(2025, 11, 2, 6, 0), [4, 4]))
+        laptop.import_card("/cards/CAM07_R2")
+        computers.synchronise(laptop)
+
+        listed = office.service.list_unsent_media(office.coordinator, _OTHER_PERSON)
+        laptop.outbox.append(card_upload(laptop, laptop.cards()[0].id))
+        computers.synchronise(laptop)
+
+        assert [(u.card, u.media_count) for u in listed] == [("CAM07_R2", 3)]
+        assert not office.service.list_unsent_media(office.coordinator, _OTHER_PERSON)
 
 
 def test_the_queries_change_no_record_and_no_row(scene: RestoreScene) -> None:

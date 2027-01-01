@@ -24,6 +24,7 @@ from pacha.desktop_shell.domain import BackgroundTask
 from pacha.desktop_shell.store import all_tasks
 from pacha.media.adapters import recorded_paths
 from pacha.media.card_files import CameraTags, CardFile, FileReading, MediaDigests
+from pacha.media.covered_media import CoveredMedia
 from pacha.media.local_copy import stored_paths
 from pacha.media.ports import MediaPorts
 from pacha.media.service import MediaService
@@ -85,7 +86,6 @@ from tests.support.held_copies import FakeHeldCopies
 from tests.support.kept_digest import KeptDigest
 from tests.support.media import (
     FakeAssignments,
-    FakeCloudHoldings,
     FakeComputers,
     FakeLocalWork,
     FakeMediaStore,
@@ -793,7 +793,6 @@ class MediaWorld:
         coordinator: The coordinator who opened PACHA, whose access the shell holds.
         ports: The ports that the service was given, which a test may change for its own service.
         people: The people whom the organisation holds, which a test gives her roles.
-        holdings: The media that the cloud store holds, as Synchronisation keeps them.
         queries: What the other modules' views answer to the queries on media.
         digest: The digest of the module's file, kept until the file changes.
     """
@@ -811,7 +810,6 @@ class MediaWorld:
     coordinator: PersonId
     ports: MediaPorts
     people: FakePeople
-    holdings: FakeCloudHoldings
     queries: FakeQueryViews
     digest: KeptDigest = dataclasses.field(init=False)
 
@@ -848,7 +846,6 @@ class MediaWorld:
             destination = FakeBackupDestination()
             cloud = FakeMediaCloud(paths=recorded_paths(own))
             people = FakePeople()
-            holdings = FakeCloudHoldings()
             queries = FakeQueryViews()
             record_files = FakeHeldCopies()
             reads.station_visits[STATION] = [reads.visit]
@@ -868,7 +865,7 @@ class MediaWorld:
                 changes=FakeChangeViews(shell),
                 computers=FakeComputers(),
                 people=people,
-                cloud_holdings=holdings,
+                in_store=CoveredMedia(own),
                 held_copies=record_files,
                 held_copy_bytes=record_files,
                 local_work=FakeLocalWork(),
@@ -889,7 +886,6 @@ class MediaWorld:
                 shell.member,
                 ports,
                 people,
-                holdings,
                 queries,
             )
 

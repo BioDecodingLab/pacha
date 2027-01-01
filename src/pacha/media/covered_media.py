@@ -1,10 +1,12 @@
-"""The media that a CardUpload record covers, and the port that tells them to the check.
+"""The media that a CardUpload record covers, and the adapter that serves ``MediaInStore``.
 
 The computer that imported a card writes a ``CardUpload`` record once every medium it imported
 of that card lies in the cloud store (UC-10 V3.2). A coordinator's computer looks for a missing
 or altered medium only after such a record covers it (UC-10 E20.1), because a file that is still
-on its way is no missing file. The planner fixed the reaction on 3 December 2026 under D-1114,
-and rows SC8 and SC14 of docs/design/media.md state it.
+on its way is no missing file. The list of a person's unsent media counts the media that no record
+covers, and the covered ones that are unverified or unreadable (UC-36 V10.1). The planner fixed
+the reaction on 3 December 2026 under D-1114, and rows SC8 and SC14 of docs/design/media.md state
+it.
 """
 
 import uuid
@@ -110,7 +112,7 @@ class CoveredMedia:
         """Name the given media that a CardUpload record covers.
 
         Args:
-            media: The media whose files the check or a download may look for.
+            media: The media to look up among those that a CardUpload covers.
 
         Returns:
             The media with that record.

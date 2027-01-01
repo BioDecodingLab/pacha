@@ -1172,23 +1172,30 @@ class Computers(Protocol):
         """
 
 
-class CloudHoldings(Protocol):
-    """Tells which media the cloud store holds, as Synchronisation and membership keeps it.
+class MediaInStore(Protocol):
+    """Tells which media the computer that imported them recorded as lying in the cloud store.
 
-    Synchronisation records when each computer's upload of a card finishes, so Media asks its
-    view and lists no file of the cloud store itself (D-1038; UC-36 V10.1).
+    The record is the importing computer's statement that the media it imported of a card
+    reached the store with their fingerprints (UC-10 V3, step 2). No contract names it, so the
+    planner fixed the record ``CardUpload`` (D-1114). Each computer derives from it, in arrival
+    order, which media the store must hold, and a medium that its computer imports later waits
+    for the record that follows its own upload. ``CoveredMedia`` serves the port in the running
+    core, from Media's own file.
+
+    Design source: C12 of D-1066 (a protocol for every outside service).
     """
 
-    def holds(self, medium: MediaId) -> bool:
-        """Tell whether the cloud store holds the file of a medium.
+    def recorded(self, media: Collection[MediaId]) -> frozenset[MediaId]:
+        """Name the media among the given ones whose upload the importing computer recorded.
 
-        Steps that call it: list_unsent_media 3.
+        Steps that call it: StoreCheck.run, AssignmentMedia when a download finds a problem, and
+        list_unsent_media 3.
 
         Args:
-            medium: The medium.
+            media: The media to look up among those that a CardUpload covers.
 
         Returns:
-            True once the cloud store holds the medium's file.
+            The media with that record.
         """
 
 
@@ -1248,7 +1255,8 @@ class MediaPorts:
         changes: What other modules hold about media that changed after their import.
         computers: The person of each computer's key, from Synchronisation and membership.
         people: The roles in force of each person, from Synchronisation (D-1038).
-        cloud_holdings: Which media the cloud store holds, from Synchronisation (D-1038).
+        in_store: Which media their importing computer recorded as lying in the cloud store, from
+            Media's own file (UC-10 V3.2).
         held_copies: Which record files this computer holds, from Synchronisation (D-1038).
         held_copy_bytes: The bytes of each of those files, which a backup copies (D-972).
         local_work: The unsaved work of this computer's people, which a repair keeps or drops.
@@ -1270,7 +1278,7 @@ class MediaPorts:
     changes: ChangeViews
     computers: Computers
     people: MemberRoles
-    cloud_holdings: CloudHoldings
+    in_store: MediaInStore
     held_copies: HeldCopyList
     held_copy_bytes: HeldCopyBytes
     local_work: LocalWorkStore
