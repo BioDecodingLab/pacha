@@ -22,6 +22,7 @@ from pacha.synchronisation.tables import open_own_file
 from pacha.synchronisation.unsent_acts import ActSends, UnsentActs
 from tests.support.annotation import SHARED_FOLDER, PartitionWorld
 from tests.support.exchange_world import ORGANISATION, HalfWritingStore, Signers
+from tests.support.store_acts import send_held
 from tests.support.synchronisation import FakeStopwatch
 
 
@@ -54,16 +55,15 @@ def send_without_connection(world: PartitionWorld, operation: str, act: Callable
         outgoing.remembers()
         unsent = UnsentActs(outbox=outbox, outgoing=outgoing, bus=world.bus)
 
-        def exchange() -> bool:
+        def exchange() -> None:
             unsent.decide(CloudStoreUnreachableError("the connection dropped before the send"))
-            return True
 
-        sends = ActSends(outbox, exchange)
+        sends = ActSends(outbox)
         world.bus.listen_to_sends(sends)
         told: list[NeverReached | None] = []
         with sends.act_of(operation, {}):
             act()
-        sends.send(told.append)
+        send_held(sends, exchange, told.append)
     return told == [NeverReached(writes=None)]
 
 

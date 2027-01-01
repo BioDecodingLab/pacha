@@ -7,6 +7,7 @@ a connection, the computer's clock plus its last known error gives the time, mar
 """
 
 import datetime as dt
+import threading
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -14,6 +15,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from pacha.shared_kernel.daemon_work import start_apart
 from pacha.shared_kernel.enumerations import StorageKind
 from pacha.shared_kernel.services import MarkedTime, TimeMark
 from pacha.synchronisation.adapters.clock import (
@@ -242,6 +244,55 @@ def test_an_offline_start_asks_the_sources_once_until_the_next_check() -> None:
     parts.clock.now()
 
     assert source.asked == 1
+
+
+def test_a_source_that_stays_silent_holds_no_reading_of_the_clock() -> None:
+    asked, speaks = threading.Event(), threading.Event()
+
+    class _Silent(ServerTime):
+        def server_time(self) -> dt.datetime:
+            asked.set()
+            speaks.wait(30)
+            return START
+
+    parts = _clock([_Silent()], errors=FakeClockErrors(kept=dt.timedelta(minutes=3)))
+    reading = start_apart(parts.clock.read, "a reading of the test")
+    assert asked.wait(30)
+
+    meanwhile = parts.clock.marked_now()
+    ended_meanwhile = reading.done()
+    speaks.set()
+
+    assert meanwhile == MarkedTime(_LAGGING + dt.timedelta(minutes=3), TimeMark.ESTIMATED)
+    assert ended_meanwhile is False
+    assert reading.result(30).mark is TimeMark.CHECKED
+
+
+def test_a_reading_writes_nothing_and_counts_on_until_it_is_kept() -> None:
+    parts = _clock(_seconds(0), errors=FakeClockErrors(kept=dt.timedelta(0)))
+    reading = parts.clock.read()
+    before = (parts.errors.measured_at, parts.clock.marked_now().mark)
+    parts.stopwatch.advance(40)
+
+    kept = parts.clock.keep(reading)
+
+    later = START + dt.timedelta(seconds=40)
+    assert before == (None, TimeMark.ESTIMATED)
+    assert kept == parts.clock.marked_now() == MarkedTime(later, TimeMark.CHECKED)
+    assert parts.errors.measured_at == later
+
+
+def test_each_source_is_asked_on_a_thread_that_never_holds_pachas_end() -> None:
+    daemons: list[bool] = []
+
+    class _Noting(ServerTime):
+        def server_time(self) -> dt.datetime:
+            daemons.append(threading.current_thread().daemon)
+            return START
+
+    _clock([_Noting(), _Noting()]).clock.check()
+
+    assert daemons == [True, True]
 
 
 def test_a_computer_that_never_checked_the_time_refuses() -> None:

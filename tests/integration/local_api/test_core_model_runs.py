@@ -66,6 +66,7 @@ from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
 from pacha.shared_kernel.work import ThreadApart
 from pacha.synchronisation.adapters import ADAPTERS
 from pacha.synchronisation.adapters.rclone import RcloneStorageProvider
+from pacha.synchronisation.automatic import AutomaticExchanges
 from tests.support.annotation import SHARED_FOLDER
 from tests.support.bus import History, Waiting
 from tests.support.classification import (
@@ -320,13 +321,23 @@ def test_a_card_imported_before_the_weights_gets_its_run_once_they_arrive(
 
 
 @pytest.mark.parametrize(
-    "moment",
-    [Core.start_at_opening, Core.start_after_arrival, Core.start_after_call],
-    ids=["opening", "arrival", "call"],
+    ("moment", "reached"),
+    [
+        (Core.start_at_opening, True),
+        (Core.start_after_arrival, True),
+        (Core.start_after_arrival, False),
+        (Core.start_after_call, True),
+    ],
+    ids=["opening", "arrival", "silent store", "call"],
 )
-def test_the_core_looks_for_owed_runs_at_each_of_its_three_moments(
-    computer: _Computer, monkeypatch: pytest.MonkeyPatch, moment: Callable[[Core], None]
+def test_the_core_looks_for_owed_runs_at_each_of_its_four_moments(
+    computer: _Computer,
+    monkeypatch: pytest.MonkeyPatch,
+    moment: Callable[[Core], None],
+    *,
+    reached: bool,
 ) -> None:
+    monkeypatch.setattr(AutomaticExchanges, "last_reached", lambda _: reached)
     place_tiny_detector(computer.folder, DETECTOR, CATEGORIES)
     _import_cards(computer, [1])
     with _worker_that_holds_its_sheets(monkeypatch) as sheets:

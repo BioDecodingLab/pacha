@@ -12,6 +12,7 @@ import bisect
 import contextlib
 import datetime as dt
 import enum
+import functools
 import platform
 import secrets
 import socket
@@ -19,7 +20,6 @@ import sqlite3
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
 from types import MappingProxyType
@@ -27,16 +27,17 @@ from typing import Final
 
 import requests
 
+from pacha.shared_kernel.daemon_work import start_apart
 from pacha.shared_kernel.enumerations import StorageKind
 from pacha.shared_kernel.files import OwnFile, to_column
 from pacha.shared_kernel.services import MarkedTime, TimeMark, TrustedClock
+from pacha.synchronisation.asked_ahead import TimeCheckInHalves, TimeReading
 from pacha.synchronisation.clock_rule import EpisodeStart
 from pacha.synchronisation.ports import (
     ClockErrorStore,
     ComputerClock,
     ServerTime,
     Stopwatch,
-    TimeCheck,
     TimeSourceError,
 )
 
@@ -482,26 +483,7 @@ def sources_for(kind: StorageKind, drive: ServerTime | None = None) -> TimeSourc
     return TimeSources((WebStorageTime(address), *servers))
 
 
-@dataclass(frozen=True, slots=True)
-class _Reading:
-    """The last time that the sources stated, as the time at the stopwatch's zero."""
-
-    origin: dt.datetime
-    mark: TimeMark
-
-    def at(self, seconds: float) -> MarkedTime:
-        """Give the time at a reading of the stopwatch, with the mark of its source.
-
-        Args:
-            seconds: The stopwatch's reading.
-
-        Returns:
-            The reading's time and its mark.
-        """
-        return MarkedTime(self.origin + dt.timedelta(seconds=seconds), self.mark)
-
-
-class StoreClock(TrustedClock, TimeCheck):
+class StoreClock(TrustedClock, TimeCheckInHalves):
     """Gives the last time that the sources stated, plus the stopwatch since then (D-371).
 
     Each check asks the sources, keeps the time of those that agree and measures the error of
@@ -533,7 +515,7 @@ class StoreClock(TrustedClock, TimeCheck):
         # The error kept before this start is read once, so an estimated time reads no file and
         # serves a caller on any thread.
         self._kept_error = errors.last()
-        self._reading: _Reading | None = None
+        self._reading: TimeReading | None = None
         self._asked = False
 
     def check(self) -> MarkedTime:
@@ -546,9 +528,34 @@ class StoreClock(TrustedClock, TimeCheck):
             TimeSourceError: When no source gave a time, or the sources disagree; the last
                 reading then stays.
         """
+        return self.keep(self.read())
+
+    def read(self) -> TimeReading:
+        """Ask the sources for the time and write nothing, so any thread may wait for them.
+
+        Returns:
+            The time that the sources stated, counted back to the stopwatch's zero.
+
+        Raises:
+            TimeSourceError: When no source gave a time, or the sources disagree.
+        """
+        # The first reading of the clock no longer asks by itself once a check began, so a source
+        # that stays silent never holds the core's thread through ``marked_now``.
         self._asked = True
-        self._reading = self._read_sources()
-        marked = self._reading.at(self._stopwatch.seconds())
+        return self._read_sources()
+
+    def keep(self, reading: TimeReading) -> MarkedTime:
+        """Keep a reading, and the error of the computer's clock against it, in the module's file.
+
+        Args:
+            reading: What ``read`` gave. The stopwatch counts on from it, so a reading that
+                waited for the core's thread gives the time of now and not of then.
+
+        Returns:
+            The time now, with the reading's mark.
+        """
+        self._reading = reading
+        marked = reading.at(self._stopwatch.seconds())
         error = marked.instant - self._computer.reading()
         self._errors.keep(error, marked.instant)
         return marked
@@ -588,27 +595,32 @@ class StoreClock(TrustedClock, TimeCheck):
         """
         return self.marked_now().instant
 
-    def _read_sources(self) -> _Reading:
+    def _read_sources(self) -> TimeReading:
         outside = self._sources.outside
         stated: list[dt.datetime] = []
         if outside:
             # The sources answer at once, so a check waits for the slowest source only. Each
             # answer is carried back to the stopwatch's zero as it comes, so answers that came
-            # at different moments compare as one.
-            with ThreadPoolExecutor(max_workers=len(outside)) as pool:
-                answers = pool.map(self._origin_of, outside)
-                stated = [origin for origin in answers if origin is not None]
+            # at different moments compare as one. Python joins the threads of a pool when the
+            # core ends, and the system may look for a server's name without a limit, so each
+            # source gets a thread that no end waits for (D-565).
+            answers = [
+                start_apart(functools.partial(self._origin_of, source), "time-source")
+                for source in outside
+            ]
+            stated = [origin for answer in answers if (origin := answer.result()) is not None]
         if stated:
             agreed = agreed_time(stated)
             if agreed is None:
                 message = f"{len(stated)} sources of the time answered, and no majority agrees"
                 raise TimeSourceError(message)
-            return _Reading(agreed, TimeMark.CHECKED)
+            return TimeReading(agreed, TimeMark.CHECKED)
         if self._sources.drive is None:
             message = "no source of the time answered"
             raise TimeSourceError(message)
         drive = self._sources.drive.server_time()
-        return _Reading(drive - dt.timedelta(seconds=self._stopwatch.seconds()), TimeMark.UNCHECKED)
+        origin = drive - dt.timedelta(seconds=self._stopwatch.seconds())
+        return TimeReading(origin, TimeMark.UNCHECKED)
 
     def _origin_of(self, source: ServerTime) -> dt.datetime | None:
         try:

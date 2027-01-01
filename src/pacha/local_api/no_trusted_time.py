@@ -15,6 +15,7 @@ import datetime as dt
 from typing import Final
 
 from pacha.shared_kernel.services import MarkedTime
+from pacha.synchronisation.asked_ahead import TimeReading
 from pacha.synchronisation.ports import TimeSourceError
 
 
@@ -55,4 +56,24 @@ class NoTrustedTime:
         Raises:
             TimeSourceError: Always.
         """
+        raise TimeSourceError(self._REFUSAL)
+
+    def read(self) -> TimeReading:
+        """Refuse to ask for the time, since this clock asks no time server.
+
+        Raises:
+            TimeSourceError: Always.
+        """
+        raise TimeSourceError(self._REFUSAL)
+
+    def keep(self, reading: TimeReading) -> MarkedTime:
+        """Refuse to keep a time, since this clock trusts none.
+
+        Args:
+            reading: The reading, which nobody can get from ``read``.
+
+        Raises:
+            TimeSourceError: Always.
+        """
+        del reading
         raise TimeSourceError(self._REFUSAL)

@@ -30,7 +30,7 @@ from pacha.local_api import core_thread
 from pacha.local_api.app import create_app
 from pacha.local_api.changes import ChangeFeed
 from pacha.local_api.core import Core, PartsOf
-from pacha.local_api.core_thread import CoreThread
+from pacha.local_api.core_thread import CoreThread, ThreadsApart
 from pacha.local_api.launch_key import LaunchKey
 from pacha.media.adapters import MEDIA_STORE_FOLDER
 from pacha.media.assignment_media import AssignmentMedia
@@ -41,6 +41,7 @@ from pacha.shared_kernel.enumerations import AssignmentState, FileState, PersonS
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import ComputerKeyId, MediaId, PersonId
 from pacha.shared_kernel.own_lock import open_file
+from pacha.shared_kernel.work import ThreadApart
 from pacha.synchronisation.adapters.network_drives import NETWORK_DRIVES_VARIABLE, store_path
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneDaemon
 from pacha.synchronisation.domain import SHARED_FOLDER, folder_name_of
@@ -60,6 +61,8 @@ SEQUENCE: Final = uuid.UUID(int=4102)
 ASSIGNMENT: Final = uuid.UUID(int=4103)
 CARD: Final = uuid.UUID(int=4104)
 BROUGHT: Final = MediaId(uuid.UUID(int=4105))
+OTHER_SEQUENCE: Final = uuid.UUID(int=4106)
+"""A sequence of no batch."""
 PHOTOS: Final = tuple(
     (uuid.UUID(int=4110 + number), f"CAM03_R1/DCIM/100MEDIA/IMG_{number:04}.JPG", number)
     for number in (1, 2, 3)
@@ -85,6 +88,7 @@ class _Exchanges:
     Attributes:
         brings: What the records of the next exchange change, on the core's thread.
         due: Whether the next tick runs an exchange.
+        reached: Whether the cloud store answered the last exchange.
     """
 
     urgent_owed = False
@@ -92,22 +96,24 @@ class _Exchanges:
     def __init__(self) -> None:
         self.brings: Callable[[], None] = lambda: None
         self.due = True
+        self.reached = True
 
-    def tick(self) -> bool:
-        """Run the exchange that is due."""
-        if self.due:
-            self.brings()
-        return self.due
+    def tick(self) -> Callable[[], None] | None:
+        """Give the exchange that is due."""
+        return self.brings if self.due else None
 
     @staticmethod
     def last_completed() -> bool:
         """Answer no, so the check of the cloud store stays out of these tests."""
         return False
 
+    def last_reached(self) -> bool:
+        """Tell whether the store answered the last exchange."""
+        return self.reached
+
     @staticmethod
-    def closing() -> bool:
-        """Run no closing exchange."""
-        return False
+    def closing() -> None:
+        """Owe no closing exchange."""
 
 
 @dataclass(frozen=True)
@@ -188,6 +194,20 @@ class _Laptop:
         self.patch.setattr(self.rclone, "download", held)
         return asked
 
+    def note_work_apart(self) -> list[str]:
+        """Note from here on the name of each piece of work that asks for a thread of its own."""
+        names: list[str] = []
+        run_apart = ThreadsApart.run_apart
+
+        def note_and_run(
+            threads: ThreadsApart, name: str, work: Callable[[ThreadApart], None]
+        ) -> bool:
+            names.append(name)
+            return run_apart(threads, name, work)
+
+        self.patch.setattr(ThreadsApart, "run_apart", note_and_run)
+        return names
+
     def stored(self) -> dict[str, bytes]:
         """Read every file of the local store, by its path there."""
         root = self.files.folder / MEDIA_STORE_FOLDER
@@ -216,6 +236,31 @@ class _Laptop:
         """Read the fingerprint that the photo's own record gave Media's file, if any."""
         query = "SELECT fingerprint FROM media WHERE id = ?"
         return self.rows(Module.MEDIA, query, str(BROUGHT))
+
+    def hold_a_photo_of_no_take(self, medium: uuid.UUID, path: str) -> None:
+        """Keep a photo in the local store that belongs to no batch, as an import leaves it."""
+        kept = self.files.folder / MEDIA_STORE_FOLDER / path
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        kept.write_bytes(path.encode())
+        _arrange_a_photo(self.files, medium, path, sequence=OTHER_SEQUENCE)
+
+    def change_file(self, medium: uuid.UUID, state: FileState) -> None:
+        """Give a photo's file a state, as Media's subscriber keeps an act that arrived."""
+        with closing(open_file(self.files.path(Module.MEDIA))) as file:
+            file.execute(WAIT_FOR_THE_CORE)
+            changed = (state.value, str(medium))
+            file.execute("UPDATE media SET file_state = ? WHERE id = ?", changed)
+            file.commit()
+        change = {
+            "record": uuid.uuid4(),
+            "media": medium,
+            "file_state": state,
+            "file_state_since": START,
+            "changed_at": START,
+            "computer": KEY,
+            "counts": True,
+        }
+        self.files.arrange(Module.MEDIA, "file_state_change", change)
 
     def end_the_assignment(self) -> None:
         """Complete her assignment, as Annotation's subscriber does with an arrived record."""
@@ -282,16 +327,22 @@ def _arrange_the_counted_take(files: ModuleFiles) -> None:
 def _arrange_the_photos(files: ModuleFiles) -> None:
     files.arrange(Module.MEDIA, "card", {"id": CARD, "label": "CAM03_R1"})
     for medium, path, _ in PHOTOS:
-        content = WHOLE[path]
-        facts = {
-            "id": medium,
-            "fingerprint": hashlib.sha256(content).hexdigest(),
-            "size_bytes": len(content),
-            "file_state": FileState.AVAILABLE,
-        }
-        files.arrange(Module.MEDIA, "media", facts)
-        placed = {"id": medium, "card": CARD, "sequence": SEQUENCE, "store_path": path}
-        files.arrange(Module.MEDIA, "card_medium", placed)
+        _arrange_a_photo(files, medium, path, sequence=SEQUENCE)
+
+
+def _arrange_a_photo(
+    files: ModuleFiles, medium: uuid.UUID, path: str, *, sequence: uuid.UUID
+) -> None:
+    content = WHOLE.get(path, path.encode())
+    facts = {
+        "id": medium,
+        "fingerprint": hashlib.sha256(content).hexdigest(),
+        "size_bytes": len(content),
+        "file_state": FileState.AVAILABLE,
+    }
+    files.arrange(Module.MEDIA, "media", facts)
+    placed = {"id": medium, "card": CARD, "sequence": sequence, "store_path": path}
+    files.arrange(Module.MEDIA, "card_medium", placed)
 
 
 def test_the_exchange_after_a_take_brings_its_photos_under_one_listed_download(
@@ -308,6 +359,68 @@ def test_the_exchange_after_a_take_brings_its_photos_under_one_listed_download(
     assert (laptop.stored(), laptop.downloads()) == (WHOLE, FINISHED)
 
 
+def test_an_exchange_that_reached_no_store_starts_no_download(laptop: _Laptop) -> None:
+    with laptop.pacha() as pacha:
+        pacha.exchanges.reached = False
+        pacha.thread.tick()
+
+    # The core lists a download before it closes, so the closed core shows whether one started.
+    assert (laptop.downloads(), laptop.stored()) == ([], {})
+
+
+def test_an_erased_photo_leaves_a_computer_without_a_connection_and_the_store_later(
+    laptop: _Laptop,
+) -> None:
+    medium, erased_path, _ = PHOTOS[0]
+    in_the_store = laptop.shared / MEDIA_FOLDER / erased_path
+    with laptop.pacha() as pacha:
+        pacha.thread.tick()
+        _wait(lambda: laptop.downloads() == FINISHED, "the download finishes")
+    # The closing exchange brought the erasure, and no work of Media follows that exchange.
+    laptop.change_file(medium, FileState.ERASED)
+    left = {path: content for path, content in WHOLE.items() if path != erased_path}
+
+    with laptop.pacha() as pacha:
+        pacha.exchanges.reached = False
+        pacha.thread.tick()
+        # PACHA lists a removal from the store before it starts, and it deletes the local copy at
+        # once (UC-10 V7.2, D-956).
+        without_a_connection = (laptop.stored(), laptop.downloads(), in_the_store.exists())
+        pacha.exchanges.reached = True
+        pacha.thread.tick()
+        _wait(lambda: not in_the_store.exists(), "the erased file leaves the store")
+
+    assert without_a_connection == (left, FINISHED, True)
+
+
+def test_after_a_silent_store_media_still_does_its_work_on_this_computer(
+    laptop: _Laptop, tmp_path: Path
+) -> None:
+    with laptop.pacha() as pacha:
+        pacha.thread.tick()
+        _wait(lambda: laptop.downloads() == FINISHED, "the download finishes")
+    # Each of these reached Media after its last work, as a closing exchange brings them.
+    laptop.end_the_assignment()
+    for number, state in ((4120, FileState.ERASED), (4121, FileState.RETAINED)):
+        medium = uuid.UUID(int=number)
+        laptop.hold_a_photo_of_no_take(medium, f"CAM04_R1/DCIM/100MEDIA/IMG_{number}.JPG")
+        laptop.change_file(medium, state)
+    laptop.bring_a_reference_photo(tmp_path / "bear_left.jpg")
+    held_before = len(laptop.stored())
+    started = laptop.note_work_apart()
+
+    with laptop.pacha() as pacha:
+        pacha.exchanges.reached = False
+        pacha.thread.tick()
+
+    # Only the photo that she brought stays here.
+    assert held_before == len(PHOTOS) + 2
+    assert set(laptop.stored()) == {brought_photo_path(BROUGHT).as_posix()}
+    # Media asks the store only on threads apart, and PACHA makes no other attempt before the next
+    # exchange (UC-10 V1). Such a thread would also hold PACHA's end for as long as rclone tries.
+    assert started == []
+
+
 def test_the_exchange_that_ends_her_assignment_removes_its_photos(laptop: _Laptop) -> None:
     with laptop.pacha() as pacha:
         pacha.thread.tick()
@@ -318,6 +431,27 @@ def test_the_exchange_that_ends_her_assignment_removes_its_photos(laptop: _Lapto
         pacha.thread.tick()
 
     assert (before, laptop.stored()) == (WHOLE, {})
+
+
+@pytest.mark.parametrize("left_out", ["start_at_opening", "start_before_calls"])
+def test_her_copy_goes_before_the_first_call_and_again_after_the_exchange_of_the_opening(
+    laptop: _Laptop, monkeypatch: pytest.MonkeyPatch, left_out: str
+) -> None:
+    with laptop.pacha() as pacha:
+        pacha.thread.tick()
+        _wait(lambda: laptop.downloads() == FINISHED, "the download finishes")
+    laptop.files.arrange(Module.SYNCHRONISATION, "person_removal", {"id": ANNOTATOR})
+    before = laptop.stored()
+
+    # Either start alone erases it. The opening's exchange may wait long for the store, and it may
+    # also be the one that learns of her lost access (UC-36 main-delete.2, D-769).
+    monkeypatch.setattr(Core, left_out, lambda _: None)
+    with laptop.pacha() as pacha:
+        pacha.exchanges.due = False
+        pacha.thread.tick()
+        erased = laptop.stored()
+
+    assert (before, erased) == (WHOLE, {})
 
 
 def test_a_start_after_her_removal_erases_the_copy_and_no_later_exchange_brings_it_back(

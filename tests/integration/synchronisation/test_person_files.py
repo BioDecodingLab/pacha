@@ -680,16 +680,3 @@ def test_no_name_and_no_contact_reaches_a_log_a_notice_or_a_record(
     for text in (caplog.text, *told, _record_files(recorded)):
         assert _NAME not in text
         assert _CONTACT not in text
-
-
-def test_an_exchange_that_cannot_reach_the_store_asks_for_no_folder_of_people(
-    recorded: _Team,
-) -> None:
-    recorded.listing.failing[""] = CloudStoreUnreachableError("the computer has no connection")
-    recorded.listing.asked.clear()
-
-    recorded.run(recorded.greta)
-
-    # rclone may try each listing for minutes, and the window waits meanwhile (D-379).
-    assert recorded.listing.asked
-    assert not recorded.listing.people_asked

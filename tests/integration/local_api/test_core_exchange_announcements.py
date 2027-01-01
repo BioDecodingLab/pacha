@@ -80,13 +80,7 @@ def test_an_exchange_is_named_at_its_start_and_at_its_end(
         core_over(world, store, data, feed=feed) as (_, client),
     ):
         founder = found_in(client, data)
-        # The founding owes an exchange, which the core runs after the answer and before its next
-        # call. This call returns once that exchange has ended, so the gate holds ours alone.
-        client.post(
-            "/synchronisation/get_exchange_status",
-            json={"member": founder},
-            headers=_LAUNCH_HEADERS,
-        )
+        # The founding's own exchange has ended by now, so the gate holds ours alone.
         gated = _GatedStore(store, monkeypatch)
         with client.websocket_connect(CHANGES_PATH, headers=_LAUNCH_HEADERS) as window:
             gated.gate.clear()

@@ -147,9 +147,9 @@ def test_the_work_of_the_opening_starts_once_every_act_is_decided(
                 Core, name, lambda _, name=name: starts.append((name, cut.undecided()))
             )
         with _opened_again(cut) as opened:
-            # The call waits behind the opening on the core's thread.
-            opened.ask("get_camera_holding_identifier", identifier="CAM 212")
-            at_the_opening = list(starts)
+            # The tick's exchange waits behind the one of the opening.
+            opened.core.tick()
+            at_the_opening = starts[:2]
 
     assert at_the_opening == [("start_at_opening", 0), ("start_after_arrival", 0)]
 
@@ -196,6 +196,25 @@ def test_her_change_waits_for_an_act_that_the_opening_could_not_decide(
     assert shown == [("Texto antes del corte",)]
     assert again.status_code == 204, again.text
     assert shown_later == [("Texto tras el corte",)]
+
+
+def test_a_change_that_pacha_refuses_after_a_broken_upload_runs_no_other_exchange(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with founded_core(tmp_path, monkeypatch) as founded:
+        founded.core.tick()
+        before = len(founded.log())
+        founded.store.cut_next_write = True
+        first = founded.rename("Ridge founder")
+
+        second = founded.rename("Valley founder")
+        # A query waits behind whatever exchange the refused change had started.
+        shown = founded.name()
+        exchanges = len(founded.log()) - before
+
+    assert (first, second) == ((204, None), _UNREACHABLE)
+    # PACHA makes no other attempt until the clock's next exchange (UC-10 V1).
+    assert (shown, exchanges) == ("Ridge founder", 1)
 
 
 def test_an_answer_waits_for_the_new_field_that_it_is_about(

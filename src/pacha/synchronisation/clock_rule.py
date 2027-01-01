@@ -215,3 +215,20 @@ class ClockReminder:
         """
         if self._measured is not None:
             self._notice.tell(person, self._measured)
+
+
+def clock_reminder(
+    clock_error: ClockErrorCheck | None, notices: StoreNotices | None
+) -> ClockReminder | None:
+    """Give the check of the time that reminds this computer's person of a clock that is off.
+
+    Args:
+        clock_error: The check of the computer's clock; None for a core that measures no clock.
+        notices: The Desktop shell's notices to this computer's person; None lists none.
+
+    Returns:
+        The reminder, or None for a core that measures no clock or lists no notice.
+    """
+    if clock_error is None or notices is None:
+        return None
+    return ClockReminder(clock_error, notices)

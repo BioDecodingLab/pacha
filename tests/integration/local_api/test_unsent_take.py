@@ -114,7 +114,7 @@ def test_a_take_whose_drive_went_away_leaves_no_trace_and_the_batch_stays_on_off
         second_take_at_the_office = _holders(founder)
 
     assert (refused.value.status, refused.value.exception) == (503, "CloudStoreUnavailable")
-    assert exchange == ("UrgentAct", "stopped")
+    assert exchange == ("UrgentAct", "unreachable")
     assert after == before
     assert held == []
     assert waiting == []

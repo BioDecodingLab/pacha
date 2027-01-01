@@ -8,8 +8,10 @@ One test runs the watch over the real rclone, whose own answer hides the denial.
 """
 
 import datetime as dt
+import json
+import shutil
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -31,14 +33,26 @@ from pacha.synchronisation.adapters.rclone import RcloneControl
 from pacha.synchronisation.adapters.signed_in_store import SignedInStore
 from pacha.synchronisation.exchange_sources import FolderList
 from pacha.synchronisation.exchange_store import ExchangeOutcome
+from pacha.synchronisation.folder_paths import WholeFolder
 from pacha.synchronisation.ports import (
     CloudStoreError,
     CloudStoreFullError,
     CloudStoreRefusedError,
+    CloudStoreTokenRefusedError,
     CloudStoreUnreachableError,
     StoredFileMissingError,
 )
-from pacha.synchronisation.shared_folder_watch import SharedFolderWatch
+from pacha.synchronisation.shared_folder_watch import (
+    FolderAnswer,
+    FolderListed,
+    FolderRefused,
+    NoAnswer,
+    NoWordOnAccess,
+    SharedFolderWatch,
+    WatchedFolder,
+    ask_for_folder,
+    watched_folder,
+)
 from pacha.synchronisation.tables import open_own_file
 from pacha.synchronisation.unsent_acts import ActSends
 from tests.support.clock import FakeClock
@@ -47,8 +61,10 @@ from tests.support.founded_upload import FoundedUploader, founded_uploader
 from tests.support.media_upload import FakeMediaFiles, InlineApart
 from tests.support.network_drive import FakeNetworkDrives
 from tests.support.records import sample_record
+from tests.support.store_acts import send_held
 from tests.support.store_room import ROOMY, FakeRoom, answers_of, keep_silence, writes_of
-from tests.support.synchronisation import FakeCloudStore
+from tests.support.synchronisation import FakeCloudStore, FakeOrganisationFolders
+from tests.support.web_server import serve_http
 
 
 @dataclass
@@ -146,11 +162,11 @@ class _Acts:
         """Save an act of one record, run the send that it waits for, and give the record."""
         record = sample_record(number=len(self.told))
         urgent = SynchronisationTrigger.URGENT_ACT
-        sends = ActSends(self.computer.outbox, lambda: bool(_exchange(self.computer, urgent)))
+        sends = ActSends(self.computer.outbox)
         self.computer.bus.listen_to_sends(sends)
         with sends.act_of(operation, {}):
             self.computer.outbox.append(record)
-        sends.send(self.told.append)
+        send_held(sends, lambda: _exchange(self.computer, urgent), self.told.append)
         return record
 
 
@@ -263,7 +279,7 @@ def test_a_computer_of_no_organisation_has_no_folder_to_be_refused(tmp_path: Pat
             own, cloud=FakeCloudStore(), folders=FolderList(()), clock=FakeClock()
         )
 
-        assert watch.note_refusal() is None
+        assert watch.read_answer() == NoWordOnAccess()
 
     assert not _view(tmp_path).has_lost_access(ComputerKeyId("1" * 64))
 
@@ -279,7 +295,7 @@ def test_a_second_folder_that_the_drive_denies_takes_no_access(tmp_path: Path) -
             own, cloud=store, folders=FolderList((SHARED, coordinators)), clock=FakeClock()
         )
 
-        assert watch.note_refusal() is None
+        assert watch.read_answer() == FolderListed()
 
     assert not _view(tmp_path).has_lost_access(ComputerKeyId("1" * 64))
 
@@ -292,8 +308,9 @@ def test_a_second_folder_that_the_drive_denies_takes_no_access(tmp_path: Path) -
         StoredFileMissingError("directory not found"),
         # A full store refuses writes, and its error is a kind of CloudStoreRefusedError.
         CloudStoreFullError("disk quota exceeded"),
+        CloudStoreTokenRefusedError("the storage no longer takes the sign-in"),
     ],
-    ids=["unreachable", "missing", "full"],
+    ids=["unreachable", "missing", "full", "signed-out"],
 )
 def test_an_answer_that_denies_nothing_changes_nothing_about_her_access(
     computer: _Computer, tmp_path: Path, failure: CloudStoreError, *, refused_before: bool
@@ -324,14 +341,126 @@ def test_a_folder_withdrawn_in_the_drives_own_permissions_takes_her_access_until
         watch = SharedFolderWatch(own, cloud=store, folders=folders, clock=FakeClock())
         shared.chmod(0)
         try:
-            denied = watch.note_refusal()
+            denied = watch.read_answer()
             lost = _view(tmp_path).has_lost_access(key)
         finally:
             shared.chmod(0o755)
 
-        opened = watch.note_refusal()
+        opened = watch.read_answer()
 
-    assert denied is not None
+    assert isinstance(denied, FolderRefused)
     assert lost
-    assert opened is None
+    assert opened == FolderListed()
     assert not _view(tmp_path).has_lost_access(key)
+
+
+def test_an_answer_that_was_asked_ahead_counts_and_the_watch_asks_nobody_again(
+    tmp_path: Path,
+) -> None:
+    store = _FailingStore(unreachable=True)
+    folders = FolderList((SHARED,))
+    folder = watched_folder(folders, None)
+    assert folder is not None
+    handed = FolderAnswer(folder, FolderRefused("the drive denies the folder"))
+    with open_own_file(tmp_path) as own:
+        watch = SharedFolderWatch(
+            own, cloud=store, folders=folders, clock=FakeClock(), handed=handed
+        )
+
+        assert watch.read_answer() == handed.reply
+
+    assert _view(tmp_path).has_lost_access(ComputerKeyId("1" * 64))
+
+
+def test_an_answer_about_another_organisations_folder_counts_as_none(tmp_path: Path) -> None:
+    # Both organisations name their folder «shared», and only its kept path tells them apart.
+    store, folders = _FailingStore(), FolderList((SHARED,))
+    store.folders.add(SHARED.folder)
+    left, joined = (
+        FakeOrganisationFolders(WholeFolder(f"Shared drive/PACHA · {name}"))
+        for name in ("Ridge Trust", "Valley Trust")
+    )
+    earlier = watched_folder(folders, left)
+    assert earlier is not None
+    handed = FolderAnswer(earlier, FolderRefused("the drive denies the folder"))
+    with open_own_file(tmp_path) as own:
+        watch = SharedFolderWatch(
+            own, cloud=store, folders=folders, clock=FakeClock(), kept=joined, handed=handed
+        )
+
+        assert watch.read_answer() == FolderListed()
+
+    assert not _view(tmp_path).has_lost_access(ComputerKeyId("1" * 64))
+
+
+@dataclass(frozen=True)
+class _Office:
+    """A network drive that the real rclone reads, with the organisation's shared folder on it."""
+
+    drive: Path
+    drives: FakeNetworkDrives
+
+    @property
+    def group(self) -> Path:
+        """The organisation's own folder."""
+        return self.drive / "PACHA · Invented Group"
+
+    def unmount(self) -> None:
+        """Take the drive out of the system's list and leave its empty folder."""
+        shutil.rmtree(self.group)
+        self.drives.named.clear()
+
+    def close(self) -> None:
+        """Keep the drive in the list while its own folder no longer opens."""
+        shutil.rmtree(self.drive)
+
+    def lose_group(self) -> None:
+        """Delete the organisation's folder from a drive that opens."""
+        shutil.rmtree(self.group)
+
+
+@pytest.mark.parametrize(
+    ("happens", "answers"),
+    [(_Office.unmount, False), (_Office.close, False), (_Office.lose_group, True)],
+    ids=["not mounted", "does not open", "without the folder"],
+)
+def test_only_a_drive_that_opens_answers_that_it_holds_no_such_folder(
+    rclone_control: RcloneControl,
+    tmp_path: Path,
+    happens: Callable[[_Office], None],
+    *,
+    answers: bool,
+) -> None:
+    drive = tmp_path / "office"
+    office = _Office(drive, FakeNetworkDrives([drive]))
+    (office.group / "shared").mkdir(parents=True)
+    store = SignedInStore(rclone_control, office.drives)
+    folder = WatchedFolder(store_path(office.group / "shared"), None)
+    before = ask_for_folder(store, folder).reply
+    happens(office)
+
+    reply = ask_for_folder(store, folder).reply
+
+    # An exchange without an answer ends there as «unreachable», and the other one goes on (UC-10
+    # E1, E14).
+    assert before == FolderListed()
+    assert isinstance(reply, NoWordOnAccess if answers else NoAnswer)
+
+
+def test_an_rclone_that_cannot_reach_google_drive_gives_no_answer() -> None:
+    # rclone answers 500 with its own text when the connection itself failed, recorded here from
+    # a computer whose network refused it.
+    error = (
+        "couldn't find root directory ID: Get \"https://www.googleapis.com/drive/v3/files/root"
+        '?alt=json&fields=id&prettyPrint=false&supportsAllDrives=true": dial tcp 127.0.0.1:443:'
+        " connect: connection refused"
+    )
+    failure = json.dumps({"error": error, "status": 500, "path": "operations/list"}).encode()
+    with serve_http("POST", lambda _: (500, failure)) as address:
+        control = RcloneControl(address, "an-invented-password")
+        store = SignedInStore(control, FakeNetworkDrives())
+
+        answer = ask_for_folder(store, WatchedFolder("pacha-drive-0123456789abcdef/1AbC", None))
+
+    assert isinstance(answer.reply, NoAnswer)
+    assert "connection refused" in answer.reply.reason

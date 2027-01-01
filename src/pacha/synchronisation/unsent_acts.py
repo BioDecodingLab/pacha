@@ -7,9 +7,9 @@ its room (UC-10 E3, D-891). The enforcement point refuses the other acts once an
 such a store. The store can also fail between an act and its send. This module covers that case
 with two classes:
 
-- ``ActSends`` serves the local API. It marks the records of an act that needs the store, sends
-  them at once and gives the answer as soon as the act's fate is known, so an act waits only for
-  its own confirmation (UC-10, D-583).
+- ``ActSends`` serves the local API. It marks the records of an act that needs the store and holds
+  the act's answer until an exchange knows what became of them, so an act waits only for its own
+  confirmation (UC-10, D-583).
 - ``UnsentActs`` serves the exchange, which alone knows how far a send went. It takes an act back
   in three cases: the store fell silent before an upload of the act's files began (UC-01 E6), an
   upload began and the store, once it answers again, does not hold the whole file (UC-01 E9), or
@@ -23,6 +23,7 @@ notice names it (D-370, CE-7).
 import logging
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
+from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Final
 
@@ -169,6 +170,14 @@ class UnsentActs:
         self._take_back(lost, why)
         return sent
 
+    def owe_a_send(self) -> bool:
+        """Tell whether an act that needs the store still waits to reach it.
+
+        Returns:
+            True when the outbox holds an act that PACHA may still take back.
+        """
+        return bool(self._outbox.undecided_acts())
+
     def turn_away(self, writes: StoreWrites) -> None:
         """Take back each act that a store which takes no write for it can never have received.
 
@@ -250,26 +259,54 @@ class UnsentActs:
         self._outgoing.write_again(taken.files)
 
 
-class ActSends(SendListener):
-    """Sends each act that needs the cloud store before the local API answers it (UC-01 E6).
+class BuildsOnUndecidedActError(CloudStoreUnreachableError):
+    """A call would save something that is lost if PACHA takes an earlier act back (UC-01 E9)."""
 
-    The core asks ``refuse_on_undecided`` before each call, opens ``act_of`` around the call and
-    then asks ``owed``. While an act is owed, ``send`` runs its exchange and says once whether PACHA
-    took the act back, and why.
+
+@dataclass(frozen=True, slots=True, eq=False)
+class HeldAct:
+    """An act whose answer waits until PACHA knows whether it reached the cloud store.
+
+    Attributes:
+        act: The act, as the outbox marks it.
+        records: Its records, which an exchange takes back together.
+        decided: Hears once why PACHA took the act back, or None when it kept the act.
     """
 
-    def __init__(self, outbox: RecordOutbox, exchange: Callable[[], bool]) -> None:
-        """Start with no act owed.
+    act: StoreActId
+    records: frozenset[RecordId]
+    decided: Callable[[NeverReached | None], None]
+
+
+class ActSends(SendListener):
+    """Holds the answer of each act that needs the cloud store until its send ended (UC-01 E6).
+
+    The core begins each call with ``forget_last_act``. It asks ``refuse_on_undecided`` before the
+    operation runs, opens ``act_of`` around it and then asks ``owed``. It ``hold``s an act that is
+    owed, starts its exchange and ``settle``s the act after it.
+
+    PACHA rarely holds two acts. A held act is undecided as a rule, and ``refuse_on_undecided``
+    then lets no other act run that needs its send (UC-01 E9). A second act joins the first only
+    when an exchange sent the first one and then failed on this computer, before it told anyone.
+    """
+
+    def __init__(self, outbox: RecordOutbox) -> None:
+        """Start with no act owed and none held.
 
         Args:
             outbox: The outbox, which marks the act's records.
-            exchange: Runs an exchange as an urgent act does, and says whether one ran.
         """
         self._outbox = outbox
-        self._exchange = exchange
         self._act: StoreActId | None = None
-        self._decided: Callable[[NeverReached | None], None] | None = None
-        self._records: frozenset[RecordId] = frozenset()
+        self._held: list[HeldAct] = []
+
+    def forget_last_act(self) -> None:
+        """Forget the act of the call before, as the first step of each call.
+
+        PACHA may refuse a call before its operation runs. ``owed`` would then still find the
+        earlier act, and the refusal would wait for the cloud store with it.
+        """
+        self._act = None
 
     def refuse_on_undecided(self, operation: str, arguments: Mapping[str, object]) -> None:
         """Refuse a call that builds on an act which PACHA may still take back (UC-01 E9).
@@ -279,7 +316,7 @@ class ActSends(SendListener):
             arguments: The call's arguments by parameter name.
 
         Raises:
-            CloudStoreUnreachableError: When the call would save something that is lost with the
+            BuildsOnUndecidedActError: When the call would save something that is lost with the
                 earlier act. The next exchange that reaches the store decides that act.
         """
         # A query never waits for the outbox's file, and an exchange goes on, since only an
@@ -288,7 +325,7 @@ class ActSends(SendListener):
             return
         if builds_on_undecided(operation, arguments, self._outbox.undecided_acts()):
             message = f"{operation} builds on an act that the cloud store has not confirmed yet"
-            raise CloudStoreUnreachableError(message)
+            raise BuildsOnUndecidedActError(message)
 
     @contextmanager
     def act_of(self, operation: str, arguments: Mapping[str, object]) -> Iterator[None]:
@@ -299,7 +336,6 @@ class ActSends(SendListener):
             arguments: The call's arguments by parameter name, which tell whether a change of a
                 person only removes roles or ends her access, an act of the reserve (D-891).
         """
-        self._act = None
         if not needs_its_send(operation):
             yield
             return
@@ -311,51 +347,69 @@ class ActSends(SendListener):
 
     @property
     def owed(self) -> bool:
-        """Whether the last call saved an act whose fate is still open."""
+        """Whether the call that ran last saved an act whose fate is still open."""
         return bool(self._saved())
 
-    def send(self, decided: Callable[[NeverReached | None], None]) -> bool:
-        """Exchange now, and say what became of the last call's act as soon as PACHA knows.
+    @property
+    def holds(self) -> bool:
+        """Whether the answer of some act still waits for an exchange."""
+        return bool(self._held)
+
+    def hold(self, decided: Callable[[NeverReached | None], None]) -> HeldAct | None:
+        """Hold the last call's act until an exchange says what became of it.
 
         The receiving that follows the send may take long, so ``decided`` hears of the act in the
-        middle of the exchange (UC-10). An exchange that ends before it decided the act, such as
-        one that must first ask for a new key (UC-10 E12), leaves the act waiting in the outbox.
+        middle of an exchange (UC-10).
 
         Args:
             decided: Hears once why PACHA took the act back, or None when it kept the act.
 
         Returns:
-            True when an exchange ran.
+            The act, for ``settle``; None when the last call marked no act.
         """
-        self._decided = decided
-        self._records = self._saved()
+        if self._act is None:
+            return None
+        held = HeldAct(self._act, self._saved(), decided)
+        self._held.append(held)
+        return held
+
+    def settle(self, held: HeldAct) -> None:
+        """Keep an act that its exchange ended without deciding, and say so.
+
+        An exchange may end before it decided the act, such as one that must first ask for a new
+        key (UC-10 E12). The act then waits in the outbox.
+
+        Args:
+            held: The act, as ``hold`` gave it.
+        """
+        if held not in self._held:
+            return
         try:
-            return self._exchange()
+            self._outbox.let_wait([held.act])
         finally:
-            if self._decided is not None:
-                self._outbox.let_wait([] if self._act is None else [self._act])
-                self._tell(None)
+            self._tell(held, None)
 
     def acts_taken_back(self, records: Mapping[RecordId, NeverReached]) -> None:
-        """Pass on that the act of this call never reached the store, when it is among them.
+        """Pass on which held acts never reached the store.
 
         Args:
             records: The records that the exchange took back, each with why.
         """
-        # An act goes back whole, so any of its records tells why.
-        why = next((records[each] for each in self._records if each in records), None)
-        if why is not None:
-            self._tell(why)
+        for held in tuple(self._held):
+            # An act goes back whole, so any of its records tells why.
+            why = next((records[each] for each in held.records if each in records), None)
+            if why is not None:
+                self._tell(held, why)
 
     def send_ended(self) -> None:
-        """Pass on that PACHA keeps the act of this call, unless it was taken back before."""
-        self._tell(None)
+        """Pass on that PACHA keeps every held act that it did not take back before."""
+        for held in tuple(self._held):
+            self._tell(held, None)
 
-    def _tell(self, why: NeverReached | None) -> None:
-        # The exchange may end a second send, whose acts are none of this call's.
-        decided, self._decided = self._decided, None
-        if decided is not None:
-            decided(why)
+    def _tell(self, held: HeldAct, why: NeverReached | None) -> None:
+        # The act leaves the list first, so a second send of the same exchange says nothing more.
+        self._held.remove(held)
+        held.decided(why)
 
     def _saved(self) -> frozenset[RecordId]:
         if self._act is None:

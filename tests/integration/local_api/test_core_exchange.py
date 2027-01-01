@@ -44,11 +44,12 @@ from pacha.shared_kernel.files import Module, own_file_path
 from pacha.shared_kernel.identifiers import ComputerKeyId, OrganisationId, PersonId, RecordId
 from pacha.shared_kernel.own_lock import open_file
 from pacha.shared_kernel.records import Record
-from pacha.shared_kernel.services import OUTBOX_FILE, FolderRule, MarkedTime, OneFolder
+from pacha.shared_kernel.services import OUTBOX_FILE, FolderRule, OneFolder
 from pacha.shared_kernel.views import FieldView, StationView
 from pacha.synchronisation.act_check import MembershipCheck
 from pacha.synchronisation.adapters.provider_hashes import RcloneHashes
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneDaemon, RcloneStore
+from pacha.synchronisation.asked_ahead import TimeReading
 from pacha.synchronisation.blanked_lines import blank_records
 from pacha.synchronisation.domain import (
     COORDINATORS_FOLDER,
@@ -105,7 +106,7 @@ def control(tmp_path_factory: pytest.TempPathFactory) -> Iterator[RcloneControl]
 
 
 def _found(client: TestClient, data: Path) -> str:
-    found_on_network_drive(client, _HEADERS, _NAME, _PLACE)
+    found_on_network_drive(client, _HEADERS, _NAME, _PLACE, data)
     return _one("synchronisation", data, "SELECT id FROM person")
 
 
@@ -389,7 +390,7 @@ def _organisation(data: Path) -> OrganisationId:
     return OrganisationId(UUID(_one("synchronisation", data, "SELECT id FROM organisation")))
 
 
-def _refuse_the_check() -> MarkedTime:
+def _refuse_the_reading() -> TimeReading:
     # Every source of the time stays silent while the store still answers (D-371).
     message = "no source of the time answered"
     raise TimeSourceError(message)
@@ -400,7 +401,7 @@ def test_the_core_checks_the_time_when_it_opens_and_at_every_exchange(
 ) -> None:
     with _founded(control, tmp_path, monkeypatch) as founded:
         # The founding grants the founder the coordinator role, an urgent act, so its exchange
-        # runs on the core's thread after the reply (D-372). The request waits behind it there.
+        # has run already (D-372).
         founded.synchronise()
         after_two_exchanges = founded.world.clock.checks
         founded.synchronise()
@@ -410,11 +411,11 @@ def test_the_core_checks_the_time_when_it_opens_and_at_every_exchange(
         assert founded.world.clock.checks == 4
 
 
-def test_an_exchange_runs_when_its_time_check_is_refused(
+def test_an_exchange_runs_when_no_source_states_the_time(
     control: RcloneControl, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     with _founded(control, tmp_path, monkeypatch) as founded:
-        monkeypatch.setattr(founded.world.clock, "check", _refuse_the_check)
+        monkeypatch.setattr(founded.world.clock, "read", _refuse_the_reading)
 
         founded.synchronise()
 

@@ -2,10 +2,10 @@
 
 A silent store is a cloud store that does not answer. Answers, flags and messages then wait in the
 outbox, and every other act that needs the store says so and saves nothing (D-370). Each exchange
-begins by listing this computer's files in the store, so its end tells whether the store answers.
-``StoreSilence`` keeps that finding in the module's own file, and ``StoreRoomView.answers`` gives
-it to the local API's enforcement point (D-1057). No act asks the store itself, because rclone may
-try a silent web storage for minutes while the core's one thread waits.
+begins with the store's answer about the shared folder, which a thread apart waited for, so its end
+tells whether the store answers. ``StoreSilence`` keeps that finding in the module's own file, and
+``StoreRoomView.answers`` gives it to the local API's enforcement point (D-1057). No act asks the
+store itself, because rclone may try a silent web storage for minutes while the person waits.
 
 A finding lasts until the next exchange, which the clock, an urgent act or the person's own
 request starts. PACHA does not retry before that (CE-4). No exchange runs on a computer without its

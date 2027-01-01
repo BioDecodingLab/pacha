@@ -76,7 +76,7 @@ from pacha.synchronisation.exchange_store import (
 )
 from pacha.synchronisation.file_parts import record_lines_of
 from pacha.synchronisation.folder_paths import LoneFolders, WholeFolder
-from pacha.synchronisation.ports import CloudStoreRefusedError
+from pacha.synchronisation.ports import CloudStoreRefusedError, FolderAccess
 from pacha.synchronisation.records import (
     FOLDER_ACCESS_REMOVAL,
     PERSON_FILE_ERASURE,
@@ -260,6 +260,29 @@ def test_a_coordinators_exchange_reads_the_folders_by_their_names_and_removes_a_
         assert FOLDER_ACCESS_REMOVAL in waiting
 
 
+def test_a_silent_store_ends_the_exchange_before_the_check_asks_who_opens_a_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[str] = []
+
+    def note(_storage: ScriptedStorage, folder: str) -> list[FolderAccess]:
+        asked.append(folder)
+        return []
+
+    monkeypatch.setattr(ScriptedStorage, "accesses_of", note)
+    with _founder(tmp_path) as founder:
+        _synchronise(founder)
+        answered = list(asked)
+        founder.world.store.unreachable = True
+
+        _synchronise(founder)
+
+    # A coordinator's computer asks after each other exchange (UC-10 E10), and a silent storage
+    # would hold the window once more for each folder (UC-10 E1).
+    assert sorted(answered) == _FOUNDED
+    assert asked == answered
+
+
 class _WholeSeconds(TrustedClock):
     """The time that a notary stamps: the clock's, without its fraction of a second (D-370)."""
 
@@ -307,19 +330,18 @@ def test_an_act_stamped_in_the_second_of_the_founding_counts(tmp_path: Path) -> 
 def test_a_person_whom_the_founder_recorded_awaits_no_role_while_her_record_waits(
     tmp_path: Path, cut_off: str
 ) -> None:
-    # The founder records Iris with no role while her computer is offline or no notary answers,
-    # so Iris's Person record waits in the outbox or for its stamps (UC-36 main-create, D-597).
+    # The founder's connection drops in the middle of an upload, or no notary answers, so Iris's
+    # Person record waits in the outbox or for its stamps (UC-36 main-create, D-597).
     # A link open to anyone shows that the check ran.
     with _founder(tmp_path) as founder:
         coordinator = founder.person()
         founder.script.accesses[_FOLDERS[FolderKind.SHARED_FOLDER]] = [LINK]
-        if cut_off == "store":
-            founder.world.store.unreachable = True
-        else:
+        if cut_off == "notaries":
             founder.world.silence_notaries()
         founder.service.create_person(
             coordinator, IRIS.model_copy(update={"roles": frozenset(), "specialty": frozenset()})
         )
+        founder.world.store.cut_next_write = cut_off == "store"
 
         founder.service.synchronise(
             coordinator, SynchronisationTrigger.REQUEST, SynchronisationScope.RECORDS_ONLY

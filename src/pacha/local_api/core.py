@@ -109,14 +109,19 @@ from pacha.synchronisation.adapters import ADAPTERS as SYNCHRONISATION_ADAPTERS
 from pacha.synchronisation.adapters.clock import MonotonicStopwatch
 from pacha.synchronisation.adapters.notaries import PACHA_NOTARIES, NotaryList, Rfc3161StampChecker
 from pacha.synchronisation.adapters.rclone import RcloneStorageProvider
-from pacha.synchronisation.automatic import AutomaticExchanges, FoundedMember, Synchronises
-from pacha.synchronisation.clock_rule import ClockReminder
+from pacha.synchronisation.asked_ahead import StoreQuestion
+from pacha.synchronisation.automatic import (
+    AutomaticExchanges,
+    DueExchange,
+    FoundedMember,
+    Synchronises,
+)
+from pacha.synchronisation.clock_rule import ClockReminder, clock_reminder
 from pacha.synchronisation.exchange_sources import (
     ExchangeServices,
     FolderList,
     NoExtraKeys,
     ThisComputersWaiting,
-    clock_reminder,
 )
 from pacha.synchronisation.exchange_store import ArrivalHistory
 from pacha.synchronisation.incoming import ActJudgement
@@ -129,6 +134,7 @@ from pacha.synchronisation.ports import (
 from pacha.synchronisation.records import COORDINATOR_RECORD_TYPES as SYNC_COORDINATOR_TYPES
 from pacha.synchronisation.role_matrix import ROLE_MATRIX
 from pacha.synchronisation.schedule import UrgentActs
+from pacha.synchronisation.shared_folder_watch import watched_folder
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
 from pacha.synchronisation.tables import open_own_file as open_synchronisation_file
 from pacha.synchronisation.unsent_acts import ActSends, drop_lines_taken_back
@@ -497,7 +503,8 @@ def _check_of_the_start(signed: SignedInParts, shell: OwnFile) -> ClockReminder 
 
     An offline start goes on without a checked time (D-371).
     """
-    reminder = clock_reminder(signed.exchange, ShellStoreNotices(shell, signed.ports.clock))
+    notices = ShellStoreNotices(shell, signed.ports.clock)
+    reminder = clock_reminder(signed.exchange.clock_error, notices)
     if reminder is not None:
         reminder.check()
         return reminder
@@ -590,12 +597,14 @@ class Core:  # pylint: disable=too-many-instance-attributes  # One per part that
             SynchronisationInForce(self._services_in_force), shared
         )
         """The exchanges that the clock, an urgent act and the closing start (D-565)."""
-        self.sends: Final = ActSends(shared.outbox, self.exchanges.send_now)
-        """The send that an act which needs the cloud store waits for (UC-01 E6)."""
+        self.sends: Final = ActSends(shared.outbox)
+        """The acts whose answer waits for their send to the cloud store (UC-01 E6)."""
         shared.bus.listen_to_sends(self.sends)
         self._updates: Final = UpdateLook(shared.signed.ports.clock)
         self.lines: Final = shared.lines
         """The models worker and its three lines, which outlive each composition (D-1114)."""
+        self.at_hand: Final = shared.signed.exchange.at_hand
+        """Where ``CoreThread`` puts what was asked ahead of the exchange that it runs."""
         self.apart: Final = shared.apart
         """The threads of long work, whose steps ``CoreThread`` runs on the core's thread."""
 
@@ -754,6 +763,8 @@ class Core:  # pylint: disable=too-many-instance-attributes  # One per part that
             CloudStoreUnreachableError: When the act needs a cloud store that does not answer, or
                 builds on an act that the store has not confirmed (CE-4, UC-01 E9).
         """
+        # A call that PACHA refuses below saves no act, so its answer waits for no exchange.
+        self.sends.forget_last_act()
         services = self._services_in_force()
         arguments = operation.arguments_of(checked)
         actor = cast("PersonId | None", arguments.get(operation.actor or ""))
@@ -781,33 +792,57 @@ class Core:  # pylint: disable=too-many-instance-attributes  # One per part that
             return
         cast("Annotation", services[Module.ANNOTATION]).hand_back_overdue_assignments(now)
 
-    def decide_acts_left_open(self) -> bool:
-        """Exchange at PACHA's opening when a power cut left an act undecided (UC-01 E9, D-577).
-
-        The core's thread calls it before any call of the window, so nobody changes an object whose
-        earlier change PACHA then takes back.
+    def store_question(self) -> StoreQuestion | None:
+        """Give the question that comes before an exchange, for a thread apart to ask.
 
         Returns:
-            True when an exchange ran.
+            The question about this computer's shared folder, or None on a computer of no
+            organisation, which has no store to ask.
         """
-        return bool(self._shared.outbox.undecided_acts()) and self.exchanges.at_opening()
+        services = self._shared.signed.exchange
+        folder = watched_folder(services.folders, services.kept)
+        return None if folder is None else StoreQuestion(folder, services.cloud, services.time)
+
+    def decide_acts_left_open(self) -> DueExchange | None:
+        """Give the exchange that PACHA owes at its opening after a power cut (UC-01 E9, D-577).
+
+        The core's thread asks for it before any call of the window. Until the exchange ends,
+        ``ActSends.refuse_on_undecided`` keeps a call from changing an object whose earlier change
+        PACHA may still take back.
+
+        Returns:
+            The exchange, or None when the cut left no act undecided.
+        """
+        return self.exchanges.at_opening() if self._shared.outbox.undecided_acts() else None
+
+    def start_before_calls(self) -> None:
+        """Start the work that must come before the first call of the window.
+
+        Media erases the copy of a person who lost her access before anyone can open it (UC-36
+        main-delete.2, D-769).
+        """
+        self._start(StartMoment.BEFORE_CALLS)
 
     def start_at_opening(self) -> None:
         """Start the work that each module owes once PACHA opened.
 
-        The core's thread calls it before any call of the window, so Media erases the copy of a
-        person who lost her access before anyone can open it (UC-36 main-delete.2, D-769).
+        It follows the exchange that decides the acts left open, since a take's media may leave
+        only once PACHA knows that the take counts (UC-01 E9.1).
         """
         self._start(StartMoment.OPENING)
 
     def start_after_arrival(self) -> None:
         """Start the work that each module owes after an exchange handed over what arrived.
 
-        Every exchange but the closing one calls it, whatever its outcome, because records may
-        arrive before the store stops answering. Media then prepares the media of the takes and
-        sends the photos brought here (UC-01 main.4, UC-49 main-create.2).
+        Every exchange but the closing one calls it, because records may arrive before the store
+        stops answering. Media then prepares the media of the takes and sends the photos brought
+        here (UC-01 main.4, UC-49 main-create.2). After a store that did not answer at all, each
+        module does only its work on this computer, and PACHA asks the store nothing more until the
+        next exchange (UC-10 V1). The copy of an erased photo therefore leaves a computer without a
+        connection too, when the closing exchange brought the erasure (UC-10 V7.2, D-956).
         """
-        self._start(StartMoment.ARRIVAL)
+        reached = self.exchanges.last_reached()
+        self._start(StartMoment.ARRIVAL if reached else StartMoment.SILENT_STORE)
 
     def start_after_exchange(self) -> None:
         """Start the work that each module owes after an exchange that completed.
@@ -847,14 +882,15 @@ class Core:  # pylint: disable=too-many-instance-attributes  # One per part that
         organisation has no folder of releases, so its ticks count no look, and the first tick
         after a founding or a sign-up looks at once, as an exchange does. A core without a
         trusted time looks at no tick, since no computer's clock decides when a day has passed
-        (D-371).
+        (D-371). While the last exchange found no store, the day's look waits and does not count,
+        so PACHA looks at the first tick after an exchange that reached the store.
         """
         # A computer without a trusted time, or whose secure store is silent, meets that fault at
         # every tick, and a log line each time would push the refused acts out of the log (QA-5).
         # The exchange of the same tick already logs the store's refusal.
         with suppress(SecretStoreError, TimeSourceError):
             member = self._this_member()
-            if member is not None:
+            if member is not None and self.exchanges.last_reached():
                 self._updates.tick(functools.partial(self._download_new_version, member))
 
     def deliver_downloads(self) -> None:

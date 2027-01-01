@@ -9,6 +9,7 @@ import datetime as dt
 from typing import Final
 
 from pacha.shared_kernel.services import MarkedTime, TimeMark, TrustedClock
+from pacha.synchronisation.asked_ahead import TimeReading
 
 # An invented instant, far from today, so that no rule can pass by matching the real date.
 START: Final = dt.datetime(2030, 1, 7, 9, 30, tzinfo=dt.UTC)
@@ -23,7 +24,7 @@ class FakeClock(TrustedClock):
 
     Attributes:
         mark: The mark that ``marked_now`` gives with the instant.
-        checks: How many times PACHA asked the clock to check the time again.
+        checks: How many times PACHA asked the sources of the time again.
     """
 
     def __init__(self, start: dt.datetime = START, mark: TimeMark = TimeMark.CHECKED) -> None:
@@ -62,12 +63,32 @@ class FakeClock(TrustedClock):
         return MarkedTime(self._current, self.mark)
 
     def check(self) -> MarkedTime:
-        """Count a check of the time, as PACHA makes when it opens and at every synchronisation.
+        """Check the time, as PACHA does when it opens and at every synchronisation.
 
         Returns:
             The current instant and its mark, which a check of the fake leaves as they are.
         """
+        return self.keep(self.read())
+
+    def read(self) -> TimeReading:
+        """Count a question to the sources of the time.
+
+        Returns:
+            The current instant and its mark, as a stopwatch at zero carries them.
+        """
         self.checks += 1
+        return TimeReading(self._current, self.mark)
+
+    def keep(self, reading: TimeReading) -> MarkedTime:
+        """Take a reading, which a fake that only the test moves has already.
+
+        Args:
+            reading: What ``read`` gave.
+
+        Returns:
+            The current instant and its mark, which a check of the fake leaves as they are.
+        """
+        del reading
         return self.marked_now()
 
     def advance(self, step: dt.timedelta) -> dt.datetime:

@@ -8,13 +8,17 @@ C52 of D-1079). The people are invented.
 
 import datetime as dt
 from pathlib import Path
-from typing import Final
+from typing import Final, NoReturn
+
+import pytest
 
 from pacha.desktop_shell.store_notices import ShellStoreNotices
 from pacha.desktop_shell.subscriber import DesktopShellSubscriber
 from pacha.shared_kernel.enumerations import NoticeKind, SynchronisationTrigger
 from pacha.synchronisation.adapters.clock import StoreClock, TimeSources
 from pacha.synchronisation.clock_rule import CheckedClockError, ClockEpisodes
+from pacha.synchronisation.exchange_store import ExchangeOutcome
+from pacha.synchronisation.ports import CloudStoreRefusedError
 from tests.support.clock import START
 from tests.support.clock_episodes import FakeEpisodeStart, SetClockError
 from tests.support.desktop_shell import ShellSetup, shell_in
@@ -31,6 +35,11 @@ REQUEST: Final = SynchronisationTrigger.REQUEST
 
 def _kinds(shell: ShellSetup) -> list[str]:
     return [str(kind) for (kind,) in shell.own.connection.execute("SELECT kind FROM notice")]
+
+
+def _deny(_folder: str) -> NoReturn:
+    message = "the drive denies the folder"
+    raise CloudStoreRefusedError(message)
 
 
 def _taken_from_the_store(world: World) -> tuple[str, bytes]:
@@ -66,7 +75,26 @@ def test_the_reminder_stays_when_a_late_record_makes_the_shell_clear_its_notices
         assert _kinds(shell) == [NoticeKind.CLOCK_OFF.value]
 
 
-def test_an_exchange_logs_its_start_by_the_time_that_it_checked(tmp_path: Path) -> None:
+def test_an_exchange_without_a_connection_still_reminds_of_a_clock_that_is_off(
+    tmp_path: Path,
+) -> None:
+    with world_in(tmp_path / "world") as world, shell_in(tmp_path) as shell:
+        olga = world.computer(
+            "olga",
+            notices=ShellStoreNotices(shell.own, world.clock),
+            clock_error=SetClockError(dt.timedelta(minutes=3), world.clock),
+        )
+        world.store.unreachable = True
+
+        olga.synchronise(REQUEST)
+
+        assert olga.store.last_outcome(olga.key) is ExchangeOutcome.UNREACHABLE
+        assert _kinds(shell) == [NoticeKind.CLOCK_OFF.value]
+
+
+def test_an_exchange_dates_its_start_and_a_refusal_by_the_time_that_it_checked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     source = FakeServerTime(START)
     episodes = ClockEpisodes(FakeClockErrors(), FakeEpisodeStart())
     clock = StoreClock(TimeSources((source,)), FakeStopwatch(), FakeComputerClock(START), episodes)
@@ -79,8 +107,11 @@ def test_an_exchange_logs_its_start_by_the_time_that_it_checked(tmp_path: Path) 
             clock_error=CheckedClockError(clock, episodes),
         )
         source.stated = START + dt.timedelta(minutes=25)
+        monkeypatch.setattr(world.store, "list_folders", _deny)
 
         olga.synchronise(REQUEST)
 
         ((started,),) = olga.own.connection.execute("SELECT started_at FROM exchange_log")
-        assert dt.datetime.fromisoformat(str(started)) == START + dt.timedelta(minutes=25)
+        ((refused,),) = olga.own.connection.execute("SELECT refused_at FROM folder_refusal")
+        kept = [dt.datetime.fromisoformat(str(instant)) for instant in (started, refused)]
+        assert kept == [START + dt.timedelta(minutes=25)] * 2

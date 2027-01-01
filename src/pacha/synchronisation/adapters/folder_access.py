@@ -12,14 +12,15 @@ whose reading waits for a later task, so a Windows drive answers as a storage th
 answer, and the check tries again at the next exchange.
 
 ``check_reading`` tells the opposite case on all three systems: the drive denies this computer
-the folder (UC-36 main-update.2, V11).
+the folder (UC-36 main-update.2, V11). ``check_drive`` tells a missing folder from a drive that
+does not open.
 """
 
 import errno
 import os
 import re
 import stat
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Final
 
 from pacha.synchronisation.ports import (
@@ -80,8 +81,30 @@ def check_reading(path: str) -> None:
         message = f"this computer's system does not open the folder {path!r}: {error.strerror}"
         raise CloudStoreUnreachableError(message) from error
     except OSError:
-        # The folder is missing or the drive went away, which rclone's own answer tells.
+        # The folder is missing, which rclone's own answer tells, or the drive went away, which
+        # ``check_drive`` tells.
         return
+
+
+def check_drive(drive: PurePath) -> None:
+    """Ask the operating system to open a network drive whose folder rclone found missing.
+
+    rclone also reports every folder of a drive whose server is off as missing. A missing folder
+    lets the exchange go on, so without this check PACHA would tell nobody that the computer is
+    not connected (UC-10 E1).
+
+    Args:
+        drive: The drive's own folder, such as «/mnt/office».
+
+    Raises:
+        CloudStoreUnreachableError: When the system does not open the drive, whatever its reason.
+    """
+    try:
+        with os.scandir(drive):
+            return
+    except OSError as error:
+        message = f"the network drive {str(drive)!r} does not open: {error.strerror}"
+        raise CloudStoreUnreachableError(message) from error
 
 
 def _is_denied_by_drive(error: PermissionError) -> bool:

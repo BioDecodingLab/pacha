@@ -152,17 +152,25 @@ def _add_starts(
     """Add the work of Media that the core runs by itself, over the service's own ports."""
     assignment_media = AssignmentMedia(parts.own, ports, MEDIA_ADAPTERS.in_store(parts.own))
     local_copy = LocalCopy(parts.own, ports)
-    # An erased file leaves this computer first, so no later start of the moment reads it.
     erased = ErasedFiles(parts.own, ports)
-    parts.starts.add(StartMoment.ARRIVAL, partial(erased.start, parts.apart, cloud.listing_now))
     retained = RetainedFiles(parts.own, ports)
-    parts.starts.add(
-        StartMoment.ARRIVAL, partial(retained.start, parts.apart, cloud, cloud.listing_now)
-    )
-    # A removal reached this computer in an earlier run of PACHA, and D-769 erases at the start.
+    # Each start first does its work on this computer and then asks for the cloud store. A store
+    # without rclone's names is out of reach, as before a sign-in, so after a silent store the
+    # starts end there (UC-10 V1).
+    out_of_reach = SignedInMediaCloud(None, parts.exchange.folders, recorded_paths(parts.own))
+    for moment, reach in (
+        (StartMoment.ARRIVAL, cloud),
+        (StartMoment.SILENT_STORE, out_of_reach),
+    ):
+        # An erased file leaves this computer first, so no later start of the moment reads it.
+        parts.starts.add(moment, partial(erased.start, parts.apart, reach.listing_now))
+        parts.starts.add(moment, partial(retained.start, parts.apart, reach, reach.listing_now))
+        parts.starts.add(moment, partial(assignment_media.start, parts.apart, reach))
+        parts.starts.add(moment, partial(local_copy.start, parts.apart, reach))
+    # A removal reached this computer in an earlier run of PACHA, and D-769 erases at the start,
+    # before a call could open the copy. The exchange at the opening may bring the removal too.
+    parts.starts.add(StartMoment.BEFORE_CALLS, local_copy.erase_if_access_lost)
     parts.starts.add(StartMoment.OPENING, local_copy.erase_if_access_lost)
-    parts.starts.add(StartMoment.ARRIVAL, partial(assignment_media.start, parts.apart, cloud))
-    parts.starts.add(StartMoment.ARRIVAL, partial(local_copy.start, parts.apart, cloud))
     check = store_check_start(parts.own, ports, cloud, parts.apart, parts.notices)
     parts.starts.add(StartMoment.COMPLETED_EXCHANGE, check)
     recycle_bin = RecycleBin(parts.own, ports, service.change_file_state)

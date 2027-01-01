@@ -858,7 +858,7 @@ def test_an_exchange_that_fails_at_its_first_listing_sends_no_act_before_its_cop
     act = _restrict_and_blank(group, greta, answer, readers=_COORDINATORS_ONLY)
 
     with monkeypatch.context() as patch:
-        _fail_the_next_listing(patch, group.world, CloudStoreUnreachableError)
+        _fail_the_next(patch, group.world, "list_files", CloudStoreUnreachableError)
         group.exchange(greta)
 
     # The removal is an urgent act, so its send takes the whole outbox along (UC-10 E22.1).
@@ -866,19 +866,19 @@ def test_an_exchange_that_fails_at_its_first_listing_sends_no_act_before_its_cop
     assert all(_last_copy_leaves_before(group, record) for record in act)
 
 
-def _fail_the_next_listing(
-    patch: pytest.MonkeyPatch, world: World, error: type[CloudStoreError]
+def _fail_the_next(
+    patch: pytest.MonkeyPatch, world: World, listing: str, error: type[CloudStoreError]
 ) -> None:
-    """Let the store's next listing raise an error, and every later one answer."""
-    listing = world.store.list_files
+    """Let the store's next listing of a kind raise an error, and every later one answer."""
+    answering = getattr(world.store, listing)
     failures = [error("the store listed no folder")]
 
-    def look(folder: str) -> list[StoredFile]:
+    def look(folder: str) -> object:
         if failures:
             raise failures.pop()
-        return listing(folder)
+        return answering(folder)
 
-    patch.setattr(world.store, "list_files", look)
+    patch.setattr(world.store, listing, look)
 
 
 @pytest.mark.parametrize(
@@ -1011,17 +1011,19 @@ def test_an_answer_leaves_in_the_exchange_that_brings_the_restriction_back_whate
 
 
 @pytest.mark.parametrize(
-    ("error", "ended"),
+    ("listing", "error", "ended"),
     [
-        (CloudStoreError, ExchangeOutcome.STOPPED),
-        (CloudStoreUnreachableError, ExchangeOutcome.UNREACHABLE),
-        (CloudStoreRefusedError, ExchangeOutcome.REFUSED),
-        (CloudStoreFullError, ExchangeOutcome.FULL),
+        ("list_files", CloudStoreError, ExchangeOutcome.STOPPED),
+        # The exchange first asks for the shared folder, and only that question finds no store.
+        ("list_folders", CloudStoreUnreachableError, ExchangeOutcome.UNREACHABLE),
+        ("list_files", CloudStoreRefusedError, ExchangeOutcome.REFUSED),
+        ("list_files", CloudStoreFullError, ExchangeOutcome.FULL),
     ],
 )
 def test_a_download_that_drops_before_the_restriction_lets_no_earlier_act_copy_the_answer(
     group: _Organisation,
     monkeypatch: pytest.MonkeyPatch,
+    listing: str,
     error: type[CloudStoreError],
     ended: ExchangeOutcome,
 ) -> None:
@@ -1036,7 +1038,7 @@ def test_a_download_that_drops_before_the_restriction_lets_no_earlier_act_copy_t
     greta.bus.catch_up()
     # However the next exchange fails, it brings no restriction, so its outcome earns no trust.
     with monkeypatch.context() as patch:
-        _fail_the_next_listing(patch, group.world, error)
+        _fail_the_next(patch, group.world, listing, error)
         group.exchange(greta)
     outcome = greta.store.last_outcome(greta.key)
     group.exchange(greta, greta, greta)

@@ -17,6 +17,7 @@ while the core runs (UC-46 main.1, UC-44 main.1). The following parts make that 
 
 import functools
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
 from pacha.desktop_shell.changes import ListChanges
@@ -45,6 +46,7 @@ from pacha.synchronisation.adapters.clock import (
     MonotonicStopwatch,
     StoreClock,
     SystemClock,
+    TimeSources,
 )
 from pacha.synchronisation.adapters.first_download import FirstDownload, RclonePace
 from pacha.synchronisation.adapters.named_folder_store import NamedFolderStore
@@ -57,6 +59,7 @@ from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneStoragePr
 from pacha.synchronisation.adapters.shared_folder_search import SharedFolderSearch
 from pacha.synchronisation.adapters.signed_in_store import SignedInStore
 from pacha.synchronisation.adapters.web_accounts import ANSWER_SECONDS, WebAccounts, api_of
+from pacha.synchronisation.asked_ahead import AnswersAtHand, HandedTime
 from pacha.synchronisation.clock_rule import CheckedClockError, ClockEpisodes
 from pacha.synchronisation.exchange_sources import (
     ORGANISATION_FOLDERS,
@@ -125,9 +128,38 @@ def _short_wait(control: RcloneControl | None) -> RcloneControl | None:
 
     A person waits before her screen while PACHA looks for the folders shared with her (UC-44 E4).
     The window also waits while the access check asks who can open each folder, which it does after
-    an exchange that found no connection too (UC-10 E10, D-379).
+    an exchange that lost the connection halfway too (UC-10 E2, E10).
     """
     return None if control is None else control.giving_up_after(ANSWER_SECONDS)
+
+
+@dataclass(frozen=True, slots=True)
+class _Timekeeping:
+    """The parts that read and keep the one trusted time of the core (D-371).
+
+    Attributes:
+        clock: Gives every act its time.
+        at_hand: What was asked ahead of the exchange that runs.
+        check: Checks the time by the answers at hand.
+        error: Checks the time in the same way, and gives the error of the computer's clock.
+    """
+
+    clock: StoreClock
+    at_hand: AnswersAtHand
+    check: HandedTime
+    error: CheckedClockError
+
+
+def _timekeeping(own: OwnFile, sources: TimeSources, stopwatch: MonotonicStopwatch) -> _Timekeeping:
+    # Every check keeps its error through the episodes of a clock that is off, so one ClockOff
+    # notice covers one episode (D-602, UC-10 E19.2).
+    errors = ClockEpisodes(KeptClockError(own), KeptEpisodeStart(own))
+    clock = StoreClock(sources, stopwatch, SystemClock(), errors)
+    # The exchange and the witness of files check the time through the answers at hand, so neither
+    # waits for a source on the core's thread (D-371).
+    at_hand = AnswersAtHand()
+    check = HandedTime(clock, at_hand)
+    return _Timekeeping(clock, at_hand, check, CheckedClockError(check, errors))
 
 
 def _shared_folder_search(
@@ -156,10 +188,7 @@ def running_parts(outside: OutsideServices, control: RcloneControl | None, folde
         # One stopwatch carries the checked time and the notaries' pause, so both count the
         # same seconds (D-371).
         stopwatch = MonotonicStopwatch()
-        # Every check keeps its error through the episodes of a clock that is off, so one
-        # ClockOff notice covers one episode (D-602, UC-10 E19.2).
-        errors = ClockEpisodes(KeptClockError(own), KeptEpisodeStart(own))
-        clock = StoreClock(outside.time, stopwatch, SystemClock(), errors)
+        timekeeping = _timekeeping(own, outside.time, stopwatch)
         store = SignedInStore(control, outside.drives)
         # The core hands the storage adapter the kept folder at every start, so a person keeps
         # her session after a restart without a new sign-in (D-361).
@@ -193,7 +222,7 @@ def running_parts(outside: OutsideServices, control: RcloneControl | None, folde
                 kept,
                 own,
                 fields,
-                PeopleView(own_file, clock),
+                PeopleView(own_file, timekeeping.clock),
                 keys,
             ),
             # The process builds its one list of notaries here, so the pause of 15 seconds
@@ -201,7 +230,7 @@ def running_parts(outside: OutsideServices, control: RcloneControl | None, folde
             notary=NotaryList.from_table(outside.notaries, stopwatch),
             stamps=Rfc3161StampChecker.from_table(outside.notaries),
             extra_keys=NoExtraKeys(),
-            time=clock,
+            time=timekeeping.check,
             # The one store also gives its storage's hashes, which check each medium after its
             # upload, and the media go into the kept organisation's folder (D-584, D-227).
             hashes=named,
@@ -216,12 +245,15 @@ def running_parts(outside: OutsideServices, control: RcloneControl | None, folde
             # Each exchange reminds this computer's person of a clock that is off, and a
             # coordinator's computer checks its clock before it witnesses a file marked stamp
             # pending (UC-10 E19.2, D-602).
-            clock_error=CheckedClockError(clock, errors),
+            clock_error=timekeeping.error,
             # The one store also lists each folder with its files' times, so an exchange finds
             # what changed since its last listing (UC-10 main.2).
             changes=named,
+            at_hand=timekeeping.at_hand,
         )
-        ports = KernelPorts(None, None, KeptFolderRule(kept, fields), clock, NO_COMPUTER_KEY)
+        ports = KernelPorts(
+            None, None, KeptFolderRule(kept, fields), timekeeping.clock, NO_COMPUTER_KEY
+        )
         return SignedInParts(
             ports,
             exchange,
