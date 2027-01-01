@@ -26,10 +26,6 @@ from pacha.local_api.launch_key import LaunchKey
 from pacha.local_api.no_record_file_read import NoRecordFileRead
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.enumerations import (
-    AnswerGranularity,
-    FieldKind,
-    FieldReaders,
-    LevelOfMeasurement,
     Role,
     ScopeLevel,
 )
@@ -42,7 +38,7 @@ from pacha.synchronisation.exchange_sources import FolderList
 from tests.support.annotation import KEY
 from tests.support.clock import START, FakeClock
 from tests.support.module_files import ModuleFiles
-from tests.support.partition_data import request_of
+from tests.support.partition_data import arrange_species_field, request_of
 from tests.support.partition_views import PartitionFiles, level_scope
 from tests.support.role_grants import grant_row
 
@@ -81,24 +77,6 @@ def _survey_of(files: ModuleFiles, code: str, count: int) -> SurveyId:
     survey = arrange.survey(code)
     arrange.sequences_at(arrange.deployment(arrange.station(f"{code}-1"), survey).deployment, count)
     return survey
-
-
-def _give_species(files: ModuleFiles) -> None:
-    # The founding record gives an organisation its fields; this test asks one field of its own.
-    files.arrange(
-        Module.ANNOTATION,
-        "observation_field",
-        {
-            "id": _SPECIES,
-            "name": "Especie",
-            "kind": FieldKind.LIST_OF_VALUES,
-            "answer_granularity": AnswerGranularity.ONE_ANSWER_PER_ANIMAL,
-            "level_of_measurement": LevelOfMeasurement.NOMINAL,
-            "readers": FieldReaders.EVERY_MEMBER,
-            "models": "[]",
-            "organisation": uuid.UUID(int=3),
-        },
-    )
 
 
 def _request(survey: SurveyId, size: int) -> dict[str, object]:
@@ -182,7 +160,7 @@ def test_an_accepted_size_comes_back_after_a_restart_and_an_abandoned_partition_
     module_files.arrange(
         Module.SYNCHRONISATION, "role_grant", grant_row(_COORDINATOR, Role.COORDINATOR)
     )
-    _give_species(module_files)
+    arrange_species_field(module_files, _SPECIES)
     accepted, abandoned = _survey_of(module_files, "S26", 3), _survey_of(module_files, "S27", 2)
     remote = tmp_path / "store"
     remote.mkdir()

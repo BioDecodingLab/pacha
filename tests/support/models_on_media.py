@@ -8,6 +8,7 @@ from pacha.models.classification import CardClassifications, ClassificationPorts
 from pacha.models.subscriber import ModelsSubscriber
 from pacha.models.tables import open_own_file
 from pacha.shared_kernel.files import OwnFile
+from pacha.shared_kernel.identifiers import ModelId
 from tests.support.classification import DETECTOR, FakeModelFiles, add_current_detector
 from tests.support.media_world import KEY, MediaWorld
 from tests.support.run_fields import FakeRunFields
@@ -16,13 +17,19 @@ from tests.support.worker import FakeWorker
 
 @contextlib.contextmanager
 def models_on(
-    world: MediaWorld, folder: Path
+    world: MediaWorld,
+    folder: Path,
+    *,
+    fields: FakeRunFields | None = None,
+    extra_models: tuple[ModelId, ...] = (),
 ) -> Iterator[tuple[CardClassifications, FakeWorker, OwnFile]]:
     """Subscribe a computer's Models and datasets to its bus, with a current detector.
 
     Args:
         world: The computer whose Media writes the records.
         folder: The folder of the Models file, of the media store and of the runs' journals.
+        fields: The fields whose models run; none but the detector's by default.
+        extra_models: The other models whose files this computer holds.
 
     Yields:
         The line of runs, the worker that takes its job sheets and the module's own file.
@@ -40,10 +47,12 @@ def models_on(
             person_of=lambda _: None,
             work=world.shell.work,
             worker=worker,
-            model_files=FakeModelFiles({DETECTOR: folder / "detector.onnx"}),
+            model_files=FakeModelFiles(
+                dict.fromkeys((DETECTOR, *extra_models), folder / "model.onnx")
+            ),
             media_store=store,
             journals=folder / "journals",
-            fields=FakeRunFields(),
+            fields=fields or FakeRunFields(),
         )
         yield CardClassifications(own, ports), worker, own
 

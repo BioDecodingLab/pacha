@@ -76,7 +76,7 @@ from pacha.shared_kernel.records import (
 )
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox, Withdrawal
 from pacha.shared_kernel.values import Interval, ListedDownload
-from pacha.shared_kernel.views import Deployment, OwnerFile, TaskView, Visit
+from pacha.shared_kernel.views import Deployment, NightPlace, OwnerFile, TaskView, Visit
 from tests.support.backup_places import FakeBackupDestination, FakeMediaCloud
 from tests.support.bus import History, Waiting
 from tests.support.desktop_shell import ShellSetup, shell_in
@@ -266,6 +266,8 @@ class FakeCardVisits:
         visit_deployments: The deployment of each visit of another camera at a station (D-683).
         registered: False while the register holds no visit of the card's station (UC-14 V11).
         scope_offsets: The deployments that every export scope reaches, each with its offset.
+        night_places: Where the sun is read for each deployment that a test measures; a deployment
+            without one gives media with no night mark, as a station without a position does.
     """
 
     visit: CardVisit
@@ -294,6 +296,12 @@ class FakeCardVisits:
             The visit.
         """
         return self.moments.get(visit, self.visit)
+
+    night_places: dict[DeploymentId, NightPlace] = dataclasses.field(default_factory=dict)
+
+    def night_place_of(self, deployment: DeploymentId) -> NightPlace | None:
+        """Give the place that the test set for the deployment, or None."""
+        return self.night_places.get(deployment)
 
     def get_deployment(self, visit: VisitId) -> Deployment:
         """Give the deployment that the test set for the visit, or else the plain one.

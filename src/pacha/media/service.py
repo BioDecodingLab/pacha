@@ -14,7 +14,7 @@ import datetime as dt
 import functools
 import itertools
 import uuid
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from contextlib import contextmanager, suppress
 from pathlib import PurePosixPath
 from typing import Final
@@ -702,6 +702,9 @@ class MediaService:
             exchange that sends the act, once the act has passed the check (UC-10 V7.2, D-896).
             Every other computer deletes its copy of an erased file at its next synchronisation
             (UC-10 V7.2, D-956).
+            The computer that signed the mark «retener» copies the file into the coordinators'
+            folder, checks the copy and then removes the shared one. Every computer without the
+            coordinator role deletes its copy (UC-10 V7.2, D-956).
 
         Arrival:
             The change counts once its record passes the arrival check (D-370).
@@ -829,7 +832,7 @@ class MediaService:
             coordinator,
             *change.sequences,
             *refreshed,
-            *change.media,
+            *self._night_measured(change.media),
             *change.removed,
             superseded=self._superseded(change),
         )
@@ -2414,10 +2417,10 @@ class MediaService:
             medium: the medium identifier (C5).
             kind: still or clip (C5.kind), absent when the file is not shown.
             content: the file read from this computer, or fetched again from the cloud store; absent
-                for a file in the recycle bin shown to a non-coordinator, and for an erased file
-                (UC-02 E14.1; D-956, D-968, D-1012). Absent too when this computer holds no file
-                and the cloud store lacks it, does not answer or holds another file in its place
-                (UC-02 E1.1, E3; UC-10 E20.1).
+                for a file in the recycle bin or a retained file shown to a non-coordinator, and
+                for an erased file (UC-02 E14.1, UC-10 V7.2; D-956, D-968, D-1012). Absent too
+                when this computer holds no file and the cloud store lacks it, does not answer or
+                holds another file in its place (UC-02 E1.1, E3; UC-10 E20.1).
             opens: true when a reader decodes the file (UC-02 E1.1).
 
         Raises:
@@ -2431,11 +2434,11 @@ class MediaService:
             raise UnknownIdentifierError(message)
         state = FileState(found[1].file_state)
         roles = self._ports.people.get_person(member).roles_in_force
-        # An erased file shows to nobody, and a file in the recycle bin only to a coordinator,
-        # who may restore it (UC-02 E14.1; D-956, D-968, D-1012).
-        if state is FileState.ERASED or (
-            state is FileState.IN_THE_RECYCLE_BIN and Role.COORDINATOR not in roles
-        ):
+        # An erased file shows to nobody, a file in the recycle bin only to a coordinator, who
+        # may restore it, and a retained file only to a coordinator, whose folder keeps it
+        # (UC-02 E14.1, UC-10 V7.2; D-956, D-968, D-1012).
+        coordinators_only = state in {FileState.IN_THE_RECYCLE_BIN, FileState.RETAINED}
+        if state is FileState.ERASED or (coordinators_only and Role.COORDINATOR not in roles):
             return MediaFile(medium=medium, kind=None, content=None, opens=False)
         kind = MediaKind(found[1].kind)
         # A file in «Papelera» was removed from use, so only the copy that this computer still
@@ -4113,7 +4116,7 @@ class MediaService:
             coordinator,
             *change.sequences,
             *new_cards,
-            *change.media,
+            *self._night_measured(change.media),
             *change.removed,
             superseded=self._superseded(change),
         )
@@ -5925,7 +5928,7 @@ class MediaService:
             time_unrecoverable=marks.time_unrecoverable,
             marked_camera_setup=marks.marked_camera_setup,
             store_path=path,
-        )
+        ).measure_night(self._ports.visits.night_place_of(self._placement(file, run)))
         entities: list[Card | CardMedium] = []
         # The records of each import start with the card's record, also when the import found
         # the card that the other computer recorded. A discarded card of the other computer
@@ -5938,6 +5941,18 @@ class MediaService:
         if failure is not None:
             raise failure
         return True
+
+    def _night_measured(self, media: Collection[CardMedium]) -> list[CardMedium]:
+        """Measure again whether each medium was taken at night, at its deployment (D-874).
+
+        A clock correction changes a medium's time and a move changes its station, so both
+        measure again before they record the medium (UC-14 V3.2, V14.3).
+        """
+        places = {
+            deployment: self._ports.visits.night_place_of(deployment)
+            for deployment in {medium.deployment for medium in media}
+        }
+        return [medium.measure_night(places[medium.deployment]) for medium in media]
 
     def _left_ungrouped(self, card: CardId) -> bool:
         """Tell whether a medium of the card names a sequence that no row holds yet."""

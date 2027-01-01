@@ -16,7 +16,8 @@ error (D-354). Each computer keeps the locations of the backup places that it re
 its own in the data folder (UC-15 V2.1).
 """
 
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
@@ -113,6 +114,19 @@ def _reached(names: RcloneNames | None, folders: FolderPlan) -> _Reached:
     return _Reached(control, organisation, MappingProxyType(named))
 
 
+@contextmanager
+def _answering_503() -> Iterator[None]:
+    """Raise a store's silence as an error that the local API answers with 503.
+
+    Media's adapter raises a plain ``ConnectionError``, which the local API does not know, so a
+    preview of the space to free would answer 500 (UC-41 E7).
+    """
+    try:
+        yield
+    except ConnectionError as error:
+        raise StoreOutOfReachError(str(error)) from error
+
+
 class SignedInMediaCloud:
     """Serves Media's CloudStore through ``RcloneCloudStore`` over the folders of the sign-in.
 
@@ -193,9 +207,12 @@ class SignedInMediaCloud:
             The SHA-256 in lower-case hexadecimal.
 
         Raises:
-            StoreOutOfReachError: Before a sign-in, or for a folder that this computer may not read.
+            StoreOutOfReachError: Before a sign-in, for a folder that this computer may not read,
+                or when the store does not answer.
         """
-        return self._store(folder).hash_of(medium, folder)
+        store = self._store(folder)
+        with _answering_503():
+            return store.hash_of(medium, folder)
 
     def reachable(self) -> bool:
         """Tell whether the shared folder lists.
@@ -221,6 +238,24 @@ class SignedInMediaCloud:
             StoreOutOfReachError: Before a sign-in.
         """
         return self._store().fetch(medium)
+
+    def fetch_from(self, medium: MediaId, folder: FolderKind) -> bytes:
+        """Download a medium's file from one folder.
+
+        Args:
+            medium: The medium.
+            folder: The folder that holds the file.
+
+        Returns:
+            The file's bytes.
+
+        Raises:
+            StoreOutOfReachError: Before a sign-in, for a folder that this computer may not read,
+                or when the store does not answer.
+        """
+        store = self._store(folder)
+        with _answering_503():
+            return store.fetch_from(medium, folder)
 
     def listing_now(self) -> StoreListing:
         """Fix the folders that this computer reaches now, and give the listing over them.

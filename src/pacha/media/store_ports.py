@@ -30,7 +30,7 @@ class CloudReach(Protocol):
     def cloud_for(self, media: Collection[MediaId]) -> CloudStore:
         """Fix the folders that this computer reaches now, and give the store over them.
 
-        Steps that call it: AssignmentMedia.start and LocalCopy.start.
+        Steps that call it: AssignmentMedia.start, LocalCopy.start and RetainedFiles.start.
 
         Args:
             media: The media that the caller fetches or sends; the store knows the path of no

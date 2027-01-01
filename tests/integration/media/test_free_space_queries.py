@@ -9,17 +9,19 @@ that does not grow with the files (QF7).
 
 import dataclasses
 import functools
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Iterator, Mapping
 from pathlib import Path
 
 import peewee
 import pytest
 
 from pacha.desktop_shell.domain import BackgroundTask
+from pacha.local_api.media_stores import SignedInMediaCloud
 from pacha.media import freeing_rows
+from pacha.media.adapters import recorded_paths
 from pacha.media.service import MediaService
 from pacha.media.tables import VerifiedCopyRow
-from pacha.shared_kernel.dtos import FreeSpaceResult
+from pacha.shared_kernel.dtos import FreeSpaceResult, SharedFolder
 from pacha.shared_kernel.enumerations import (
     FolderKind,
     FreeSpaceInterruption,
@@ -28,6 +30,8 @@ from pacha.shared_kernel.enumerations import (
     TaskState,
 )
 from pacha.shared_kernel.identifiers import BatchCode, ComputerKeyId, MediaId, TaskId
+from pacha.synchronisation.exchange_sources import FolderList
+from pacha.synchronisation.ports import CloudStoreError
 from tests.support.freeing_season import FreedSeason, arrange_season_to_free
 from tests.support.media_world import KEY
 from tests.support.restores import RestoreScene, restore_scene_in
@@ -854,3 +858,42 @@ def test_a_retry_counts_every_file_that_left_when_they_fill_more_than_one_update
 
     done = _result(scene)
     assert (done.removed_files, done.files_still_here, done.kept_files) == (_FILES, 0, ())
+
+
+class _SilentAtHashes:
+    """rclone over a store that lists each file, then fails while it gives the file's hash."""
+
+    def rclone_name(self, path: str) -> tuple["_SilentAtHashes", str]:
+        """Give itself and an invented name of a folder."""
+        return self, f"invented-drive:{path}"
+
+    def call(self, command: str, params: Mapping[str, object]) -> dict[str, object]:
+        """Find every file, and fail at every other command."""
+        if command == "operations/stat":
+            return {"item": dict(params)}
+        message = "the invented store does not give the hash"
+        raise CloudStoreError(message)
+
+    def upload(self, fs: str, folder: str, name: str, content: bytes) -> None:
+        """Take no file, since a preview writes none."""
+        raise NotImplementedError
+
+    def download(self, fs: str, path: str) -> bytes:
+        """Give no file, since this store gives hashes or nothing."""
+        raise NotImplementedError
+
+
+def test_a_preview_raises_the_503_error_when_the_store_fails_while_it_gives_a_hash(
+    season: tuple[RestoreScene, FreedSeason],
+) -> None:
+    scene, freed = season
+    world = scene.world
+    folders = FolderList(
+        tuple(SharedFolder(folder=name, shared_by="") for name in ("shared", "coordinators"))
+    )
+    cloud = SignedInMediaCloud(_SilentAtHashes(), folders, recorded_paths(world.own))
+    service = MediaService(world.own, dataclasses.replace(world.ports, cloud=cloud))
+
+    # The local API answers a CloudStoreError with 503 (UC-41 E7).
+    with pytest.raises(CloudStoreError):
+        service.list_free_space_previews(world.coordinator, ComputerKeyId(KEY), {freed.deployment})

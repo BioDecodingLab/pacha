@@ -9,7 +9,7 @@ upload of each finished card and writes the card's ``CardUpload`` record once it
 # pylint: disable=duplicate-code  # The founder is wired as in test_founding_join_code_exchange.py.
 
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -128,6 +128,7 @@ def founded_uploader[S: FakeCloudStore](  # noqa: PLR0913  # pylint: disable=too
     room: StoreRoom | None = None,
     clock_error: ClockErrorCheck | None = None,
     on_drive: bool = False,
+    shared_copy_of: Callable[[bytes], bytes | None] = lambda _content: None,
 ) -> Iterator[FoundedUploader[S]]:
     """Found an organisation on a computer whose exchange uploads the fake's finished cards.
 
@@ -142,6 +143,7 @@ def founded_uploader[S: FakeCloudStore](  # noqa: PLR0913  # pylint: disable=too
             witnesses the files that wait for their stamps (D-908); None witnesses none.
         on_drive: Whether the founder picks a network drive, on which she confirms each sign-up
             that waits (UC-44 E2.4); a storage with accounts otherwise.
+        shared_copy_of: Makes the copy without tags of a photo with GPS; None for no copy.
 
     Yields:
         The founder's computer, once its founding is saved.
@@ -187,7 +189,7 @@ def founded_uploader[S: FakeCloudStore](  # noqa: PLR0913  # pylint: disable=too
             services,
             folder / "outgoing",
             FieldRows(),
-            UploadParts(media=media, shared_copy_of=lambda _content: None, apart=apart),
+            UploadParts(media=media, shared_copy_of=shared_copy_of, apart=apart),
         )
         service = Synchronisation(
             own,

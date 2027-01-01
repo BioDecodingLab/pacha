@@ -21,6 +21,7 @@ from typing import Final
 import pytest
 
 from pacha.media.card_files import CameraTags
+from pacha.media.night import is_night_at
 from pacha.shared_kernel.dtos import (
     ArrivalPhotoAnswer,
     CardImportPreview,
@@ -30,11 +31,13 @@ from pacha.shared_kernel.dtos import (
     ControlPhotoOffer,
     ControlPhotoTime,
     FilePlacement,
+    TimeCorrectionResult,
 )
 from pacha.shared_kernel.enumerations import (
     ArrivalClockSource,
     CardProblem,
     ControlPhotoSource,
+    DeploymentState,
     FileState,
     FilesWithoutTimeChoice,
     TaskKind,
@@ -43,13 +46,14 @@ from pacha.shared_kernel.enumerations import (
     VisitAction,
 )
 from pacha.shared_kernel.errors import InvalidInputError
-from pacha.shared_kernel.identifiers import ComputerKeyId, MediaId, VisitId
+from pacha.shared_kernel.identifiers import CardId, ComputerKeyId, MediaId, VisitId
 from pacha.shared_kernel.values import Interval
 from tests.acceptance.steps.scenario import PENDING, Step
 from tests.scenario_bindings.media.copy_again import CopyAgain
+from tests.scenario_bindings.media.import_main import CAM03_PLACE, MainImport
+from tests.scenario_bindings.media.register_from_entries import RegisterFromEntries
 from tests.scenario_bindings.media.register_visits import (
     DELETED_MEANWHILE,
-    PROPOSED_DEPLOYMENT,
     RegisterVisits,
 )
 from tests.scenario_bindings.media.regroup_and_correct import RegroupAndCorrect
@@ -83,14 +87,6 @@ from tests.support.media_world import (
 
 _SECOND_SERIAL: Final = "SN0099"
 _GB: Final = 10**9
-_END_WITHOUT_MEDIA: Final = (
-    "ending a deployment without media belongs to the Field register (UC-13), which "
-    "no merged task builds"
-)
-_UPLOAD: Final = (
-    "the upload of the originals and their shared copies to the storage provider "
-    "waits for a task that builds it, and no merged task does (D-355, D-881)"
-)
 _SETUP_MARK: Final = (
     "the camera-setup mark of UC-14 E4.1 and E19.3 reaches a medium only when import_card "
     "records the card at main.3, and no operation of the catalog reads a folder's marks before "
@@ -125,10 +121,6 @@ _PROVIDER_COPY: Final = (
 _SHARING: Final = (
     "a storage provider's refusal needs its client, which no task has built yet (MR6 in "
     "docs/design/media.md)"
-)
-_NIGHT: Final = (
-    "the share of night media measured again with the corrected times needs the night "
-    "measure of D-874, which no merged task builds (MQ6 in docs/design/media.md)"
 )
 _HOUR: Final = dt.timedelta(hours=1)
 
@@ -198,6 +190,10 @@ class ImportScenarioWorld:
         self.again = CopyAgain(world)
         self.later = RegroupAndCorrect(world, stack=self._stack)
         self.restores = RestoreFlows(world)
+        self.main = MainImport(world, self._stack)
+        self.from_entries = RegisterFromEntries(world, self.visits)
+        # The station of the deployment stands on the equator, at the middle of its band (D-874).
+        world.reads.night_places[DEPLOYMENT] = CAM03_PLACE
 
     @property
     def folder(self) -> str:
@@ -313,7 +309,7 @@ class ImportScenarioWorld:
                 r"control photos of the card read 15:12",
                 lambda _s, _m: self.later.clock_an_hour_fast(),
             ),
-            (r"^Greta is a coordinator$|matches station CAM03|no coordinator turned on", _none),
+            (r"^Greta is a coordinator$|matches station CAM03", _none),
             (
                 r"is the last card of station CAM03",
                 lambda _s, _m: setattr(self, "card", "CAM03_R4"),
@@ -364,7 +360,15 @@ class ImportScenarioWorld:
                 lambda _s, _m: self._card_in("UNIT22_R1", v.unit_22),
             ),
             (r"Epicollect holds four entries of the station", lambda _s, _m: v.entries()),
+            (
+                r"turned on a model for a field other than the species",
+                lambda _s, _m: self.main.turn_on_the_species_model(),
+            ),
             (r"card UNIT22_R2 sits in the same folder", lambda _s, _m: v.second_card()),
+            (
+                r"camera UNIT 216 was set up at the new station",
+                lambda _s, _m: self.from_entries.unit_216(),
+            ),
             (r"is importing card CAM12_R2", lambda _s, _m: _pending(DELETED_MEANWHILE)),
         ]
 
@@ -613,7 +617,7 @@ class ImportScenarioWorld:
                 r"gives card CAM03_R4 with the grouping interval of 30 seconds",
                 lambda _: self._preview(),
             ),
-            (r"keeps 30 seconds and confirms the import", lambda _: world.import_card(self.folder)),
+            (r"keeps 30 seconds and confirms the import", self._confirm),
             (r"says its files are time-lapse photos", lambda _: self._import_time_lapse()),
             (r"types 0 seconds", lambda _: self._interval(0)),
             (r"types 30 seconds", lambda _: self._interval(30)),
@@ -636,7 +640,7 @@ class ImportScenarioWorld:
             (r"inserts the card|tries another reader", lambda _: self._insert()),
             (
                 r"ends UNIT 211's deployment without media",
-                lambda _: _pending(_END_WITHOUT_MEDIA),
+                lambda _: self.from_entries.end_without_media(),
             ),
             (r"on her field laptop at 10:01", lambda _: self._laptop_gives()),
             (
@@ -673,7 +677,60 @@ class ImportScenarioWorld:
             (r"imports card CAM03_R5$", lambda _: v.import_at_revision(self.folder)),
             (r"imports card UNIT22_R1 from her", lambda _: v.no_visit_found(self.folder)),
             (r"maps the folder once to station", lambda _: v.map_to_hollow_creek(self.folder)),
+            (r"imports card CAM15_R1 of UNIT 216", lambda _: self._nothing_proposed()),
         ]
+
+    def _nothing_proposed(self) -> None:
+        """Give CAM15's card, which finds no visit, and register its deployment by hand (V11)."""
+        self.visits.no_visit_found("/cards/CAM15_R1")
+        self.from_entries.register_herself()
+
+    def _media_and_sequences_shown(self) -> bool:
+        """Tell whether the result shows the card's media, sequences and ended deployment."""
+        world = self.world
+        result = world.service.get_card_import_result(
+            world.coordinator, self.folder, self._shown().visit.visit
+        )
+        return (result.media_recorded, result.sequence_count, result.deployment_state) == (
+            2412,
+            702,
+            DeploymentState.INGESTED,
+        )
+
+    def _night_share_shown(self) -> bool:
+        """Tell whether the result shows the share that the station's place gives the media."""
+        world = self.world
+        result = world.service.get_card_import_result(
+            world.coordinator, self.folder, self._shown().visit.visit
+        )
+        marks = [
+            is_night_at(dt.datetime.fromisoformat(row.timestamp), CAM03_PLACE)
+            for row in world.card_media()
+        ]
+        # Each record carries its mark, so every role reads the same figure.
+        sent = [r.body["is_night"] for r in world.outbox.waiting.made if r.type == "CardMedium"]
+        return result.night_share == sum(marks) / len(marks) > 0 and len(sent) >= len(marks)
+
+    def _corrected(self) -> TimeCorrectionResult:
+        """Read what the correction of the card's clock gave (UC-14 V14.3)."""
+        card = CardId(uuid.UUID(self.world.cards()[0].id))
+        return self.world.service.get_time_correction_result(self.world.coordinator, card)
+
+    def _night_measured_again(self) -> bool:
+        """Tell whether each medium's mark follows its corrected time (UC-14 V14.3)."""
+        rows = self.world.card_media()
+        corrected = [
+            is_night_at(dt.datetime.fromisoformat(row.timestamp), CAM03_PLACE) for row in rows
+        ]
+        camera = [
+            is_night_at(dt.datetime.fromisoformat(row.camera_timestamp), CAM03_PLACE)
+            for row in rows
+        ]
+        return (
+            [bool(row.is_night) for row in rows] == corrected
+            and corrected != camera
+            and self._corrected().night_share == sum(corrected) / len(corrected)
+        )
 
     def _cancel_at(self, step: Step) -> None:
         """Cancel the import at the file that the step names, then start it (UC-14 V15)."""
@@ -808,7 +865,18 @@ class ImportScenarioWorld:
 
     def _confirm(self, step: Step) -> None:
         """Confirm what she was shown: the move of UC-14 V12, or else the import."""
-        if step.flow == "V12":
+        if step.flow == "V11":
+            self.from_entries.register_proposed()
+        elif step.flow == "main":
+            self.world.import_card(self.folder)
+            self.main.after_the_import()
+            # The Field register turns an ended deployment Ingested when the card's record arrives
+            # (tests/integration/field_register/test_register_from_entries.py); the fake does not.
+            reads = self.world.reads
+            reads.deployment = reads.deployment.model_copy(
+                update={"state": DeploymentState.INGESTED}
+            )
+        elif step.flow == "V12":
             self.later.confirm_move()
         else:
             self.world.import_card(self.folder)
@@ -847,7 +915,24 @@ class ImportScenarioWorld:
             (r"^PACHA keeps the mapping$", lambda _: v.mapping_kept(self.folder)),
             (
                 r"proposes the whole deployment from Epicollect",
-                lambda _: _pending_claim(PROPOSED_DEPLOYMENT),
+                lambda _: self.from_entries.proposed_from_entries(),
+            ),
+            (
+                r"records the deployment with its visits",
+                lambda _: self.from_entries.recorded_with_visits(),
+            ),
+            (
+                r"goes to the revision of 28 March",
+                lambda _: self.from_entries.card_goes_to(self.folder, dt.date(2025, 3, 28)),
+            ),
+            (
+                r"finds the revision of 7 May by itself",
+                lambda _: self.from_entries.second_card_goes_to(dt.date(2025, 5, 7)),
+            ),
+            (r"^PACHA finds nothing to propose$", lambda _: self.from_entries.nothing_to_propose()),
+            (
+                r"registers the card's deployment herself",
+                lambda _: self.from_entries.registered_herself(),
             ),
             (r"every file is already recorded, since", lambda _: self._all_recorded()),
             *self._copy_again_thens(),
@@ -863,7 +948,11 @@ class ImportScenarioWorld:
                 r"moves the card's ([\d,]+) files back one hour and keeps the camera's times",
                 lambda m: self.later.moved_back(_count(m[1])),
             ),
-            (r"measures the card's share of night media again", lambda _: _pending_claim(_NIGHT)),
+            (
+                r"measures the card's share of night media again",
+                lambda _: self._night_measured_again(),
+            ),
+            (r"nights as worked without data", lambda _: self.from_entries.worked_without_data()),
             (r"^nothing changes$", lambda _: self.world.snapshot() == self.before),
             (
                 r"lists the (\d+) sequences that carry answers",
@@ -922,8 +1011,32 @@ class ImportScenarioWorld:
             ),
             (
                 r"originals go only to the coordinators' folder",
-                lambda _: _pending_claim(_UPLOAD),
+                lambda _: self.main.originals_only_to_the_coordinators(),
             ),
+            (
+                r"receives copies without the GPS tags",
+                lambda _: self.main.shared_copies_without_tags(),
+            ),
+            (
+                r"702 sequences keep their grouping",
+                lambda _: len({m.sequence for m in world.card_media()}) == 702,
+            ),
+            (r"checks the card again", lambda _: self._corrected().media_redated == 2412),
+            (
+                r"card stays at its retrieval",
+                lambda _: (
+                    (self._corrected().card_visit.visit, self._corrected().visit_changed)
+                    == (RETRIEVAL, False)
+                ),
+            ),
+            (
+                r"^no file falls outside the deployment's period$",
+                lambda _: self._corrected().files_outside_period == 0,
+            ),
+            (r"shows the media, their 702 sequences", lambda _: self._media_and_sequences_shown()),
+            (r"measured from CAM03's generalised position", lambda _: self._night_share_shown()),
+            (r"are classifying the card's 702 sequences", lambda _: self.main.classifying(702)),
+            (r"no other field's model runs", lambda _: self.main.only_the_species_model()),
             (
                 r"leaves the grouping interval empty",
                 lambda _: (

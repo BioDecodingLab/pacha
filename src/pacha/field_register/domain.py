@@ -352,6 +352,18 @@ class Deployment:
         default=frozenset(), compare=False, metadata={NO_COLUMN: True}
     )
 
+    @property
+    def stay_without_media(self) -> Interval[dt.datetime] | None:
+        """The whole stay of an ended deployment that produced no media, or None.
+
+        The coordinator records the reason when the card was lost or cannot be read, so the
+        camera worked those nights without data and the effort leaves them out (UC-13 V5,
+        UC-14 E18, D-668).
+        """
+        if self.no_media_reason is None or self.period.end is None:
+            return None
+        return self.period
+
     def end_with(self, ending_event: "CameraEvent", period: Interval[dt.datetime]) -> "Deployment":
         """Basic command: changes one attribute or one link of this object.
 

@@ -193,8 +193,19 @@ class RcloneCloudStore:
         Raises:
             FileNotFoundError: When the folder holds no file of the medium, or the medium's
                 recorded path leaves the media folder.
+            ConnectionError: When rclone or the provider behind it does not answer or refuses.
         """
-        return self._hash_at(self._root(folder), self._place_of(medium))
+        root, place = self._root(folder), self._place_of(medium)
+        try:
+            return self._hash_at(root, place)
+        except FileNotFoundError:
+            raise
+        # The remote control raises Synchronisation's errors, which Media may not import (C14 of
+        # D-1066); each one leaves the file unread, so the port's own error carries it.
+        # pylint: disable-next=broad-exception-caught  # Raised again as the port's error.
+        except Exception as error:
+            message = f"the cloud store did not give the SHA-256 of the medium {medium}"
+            raise ConnectionError(message) from error
 
     def _hash_at(self, root: str, place: PurePosixPath) -> str:
         """Give the SHA-256 of the file at a place, reading it back when the provider gives none."""
@@ -372,6 +383,39 @@ class RcloneCloudStore:
             raise ConnectionError(message) from error
         if content is None:
             message = f"no folder of the cloud store that this computer reaches holds {medium}"
+            raise FileNotFoundError(message)
+        return content
+
+    def fetch_from(self, medium: MediaId, folder: FolderKind) -> bytes:
+        """Download a medium's file from one folder.
+
+        Args:
+            medium: The medium.
+            folder: The folder that holds the file.
+
+        Returns:
+            The file's bytes.
+
+        Raises:
+            FileNotFoundError: When the folder holds no file of the medium, or the medium's
+                recorded path leaves the media folder.
+            ConnectionError: When rclone or the provider behind it does not answer or refuses.
+        """
+        root, place = self._root(folder), self._place_of(medium)
+        try:
+            content = (
+                self._control.download(root, str(place))
+                if self._holds_path(root, str(place))
+                else None
+            )
+        # The remote control raises Synchronisation's errors, which Media may not import (C14 of
+        # D-1066); each one leaves the file unread, so the port's own error carries it.
+        # pylint: disable-next=broad-exception-caught  # Raised again as the port's error.
+        except Exception as error:
+            message = f"the cloud store did not answer for the medium {medium}"
+            raise ConnectionError(message) from error
+        if content is None:
+            message = f"the folder holds no file of the medium {medium}"
             raise FileNotFoundError(message)
         return content
 

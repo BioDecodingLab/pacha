@@ -11,11 +11,13 @@ import hashlib
 import uuid
 from contextlib import closing
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from pacha.media.adapters import MEDIA_STORE_FOLDER
 from pacha.shared_kernel.enumerations import FileState
+from pacha.shared_kernel.file_standing import NamedAct
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import CardId, MediaId, PersonId
 from pacha.shared_kernel.own_lock import open_file
@@ -118,6 +120,70 @@ def test_only_the_person_s_own_checked_imports_leave(files: ModuleFiles) -> None
     assert [medium.medium for medium in found.files] == [own]
 
 
+def _mark(
+    files: ModuleFiles,
+    medium: MediaId,
+    *,
+    state: FileState = FileState.RETAINED,
+    counts: bool = True,
+    act: NamedAct | None = None,
+) -> None:
+    """Arrange one change of a medium's file, as the handler of its record keeps it."""
+    row = {"media": medium, "file_state": state, "counts": counts, "act": act}
+    files.arrange(Module.MEDIA, "file_state_change", row)
+
+
+def test_a_retained_file_comes_for_the_coordinators_folder_alone(files: ModuleFiles) -> None:
+    card = _card(files, "CAM03_R1")
+    available = _medium(files, card, "CAM03_R1/05150001.JPG")
+    retained = _medium(files, card, "CAM03_R1/05150002.JPG", state=FileState.RETAINED)
+    _mark(files, retained)
+
+    [found] = _view(files).finished_cards(COORDINATOR, {card})
+
+    assert [(m.medium, m.coordinators_only, m.held_back) for m in found.files] == [
+        (available, False, False),
+        (retained, True, False),
+    ]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"counts": False},
+        {"state": FileState.UNVERIFIED},
+        {"act": NamedAct.SEQUENCE_TO_REPAIR},
+    ],
+    ids=["a mark that waits for its check", "another state", "a record of a repair"],
+)
+def test_a_retained_file_is_held_back_until_its_mark_counts(
+    files: ModuleFiles, change: dict[str, Any]
+) -> None:
+    card = _card(files, "CAM03_R1")
+    retained = _medium(files, card, "CAM03_R1/05150001.JPG", state=FileState.RETAINED)
+    _mark(files, retained, **change)
+
+    [found] = _view(files).finished_cards(COORDINATOR, {card})
+
+    assert [(m.medium, m.held_back) for m in found.files] == [(retained, True)]
+
+
+@pytest.mark.parametrize(
+    ("other", "held"), [(FileState.AVAILABLE, True), (FileState.ERASED, False)]
+)
+def test_a_retained_file_is_held_back_while_a_medium_in_use_has_its_path(
+    files: ModuleFiles, other: FileState, *, held: bool
+) -> None:
+    card = _card(files, "CAM03_R1")
+    _medium(files, card, "CAM03_R1/05150001.JPG", state=other)
+    retained = _medium(files, card, "CAM03_R1/05150001.JPG", state=FileState.RETAINED)
+    _mark(files, retained)
+
+    [found] = _view(files).finished_cards(COORDINATOR, {card})
+
+    assert {m.medium: m.held_back for m in found.files}[retained] is held
+
+
 def test_a_finished_card_of_another_person_comes_with_no_files(files: ModuleFiles) -> None:
     card = _card(files, "CAM03_R1")
     _medium(files, card, "CAM03_R1/05150001.JPG", importer=PersonId(uuid.uuid4()))
@@ -163,7 +229,7 @@ def test_each_query_reads_the_named_cards_through_the_index_by_card(
 ) -> None:
     _medium(files, _card(files, "CAM03_R1"), "CAM03_R1/05150001.JPG")
     path = files.path(Module.MEDIA)
-    parameters = ("[]",) if query == FINISHED_CARDS else ("[]", "", "")
+    parameters = ("[]",) * query.count("?")
 
     with closing(open_file(path, read_only=True)) as connection:
         plan = connection.execute(f"EXPLAIN QUERY PLAN {query}", parameters).fetchall()

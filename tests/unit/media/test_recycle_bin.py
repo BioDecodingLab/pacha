@@ -13,8 +13,9 @@ from pacha.shared_kernel.enumerations import FileState
 from tests.support.clock import START
 
 AVAILABLE, BIN, ERASED = FileState.AVAILABLE, FileState.IN_THE_RECYCLE_BIN, FileState.ERASED
+RETAINED = FileState.RETAINED
 IN_USE = {AVAILABLE, FileState.UNVERIFIED, FileState.UNREADABLE}
-ALLOWED = {(state, target) for state in IN_USE for target in (BIN, ERASED)} | {
+ALLOWED = {(state, target) for state in IN_USE for target in (BIN, ERASED, RETAINED)} | {
     (BIN, AVAILABLE),
     (BIN, ERASED),
 }
@@ -39,7 +40,7 @@ def test_one_file_whose_state_forbids_the_change_refuses_the_act_on_all() -> Non
         reason_to_keep([AVAILABLE, ERASED], BIN, "blurred")
 
 
-@pytest.mark.parametrize("target", [BIN, ERASED])
+@pytest.mark.parametrize("target", [BIN, ERASED, RETAINED])
 @pytest.mark.parametrize("reason", [None, "", "  "])
 def test_a_file_that_leaves_use_needs_a_reason(target: FileState, reason: str | None) -> None:
     with pytest.raises(ValueError, match="needs a reason"):

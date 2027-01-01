@@ -19,6 +19,7 @@ from pathlib import PurePosixPath
 from typing import Final, NewType, Self
 
 from pacha.media.card_files import CardFile
+from pacha.media.night import is_night_at
 from pacha.media.rules import Firing, SequenceSpans, TimePlan, cut_firings, name_pattern
 from pacha.shared_kernel.dtos import (
     CardImportResult,
@@ -52,6 +53,7 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.numbering import path_on_card
 from pacha.shared_kernel.records import Record, card_named, sequence_opened_by
 from pacha.shared_kernel.values import Fingerprint, Interval
+from pacha.shared_kernel.views import NightPlace
 
 # Fixed namespaces for the identifiers that follow from what an object is. A medium follows from
 # its fingerprint, a folder mapping from its folder name and a folder name pattern from its
@@ -709,6 +711,7 @@ class Media:  # pylint: disable=too-many-instance-attributes  # The class diagra
 
 
 @dataclass(frozen=True)
+# pylint: disable-next=too-many-public-methods  # The diagram's acts, and two later reads of a file.
 class CardMedium(Media):  # pylint: disable=too-many-instance-attributes  # The diagram gives these.
     """One image or video file a camera wrote, imported from its card.
 
@@ -917,6 +920,25 @@ class CardMedium(Media):  # pylint: disable=too-many-instance-attributes  # The 
             time_unrecoverable=False,
             analysis_use=AnalysisUse.FULL,
         )
+
+    def measure_night(self, place: NightPlace | None) -> "CardMedium":
+        """Marks whether the medium was taken between sunset and sunrise (UC-14 main.4; D-874).
+
+        The time is the corrected one where a correction exists. A medium whose time cannot be
+        recovered counts as neither day nor night, so its mark stays empty (D-981), as does the
+        mark of a medium whose station has no position.
+
+        Steps that call it: import_card 15, import_archive 16, correct_clock 8 and move_media 8.
+
+        Args:
+            place: Where the sun is read for the medium's deployment, or None while unknown.
+
+        Returns:
+            The medium with its night mark.
+        """
+        if place is None or self.time_unrecoverable:
+            return replace(self, is_night=None)
+        return replace(self, is_night=is_night_at(self.timestamp, place))
 
     def mark_time_unrecoverable(self) -> "CardMedium":
         """Keeps the camera's time and marks it as a time that nothing can rebuild (UC-14 E4.3).
