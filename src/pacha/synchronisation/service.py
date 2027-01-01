@@ -135,12 +135,12 @@ from pacha.synchronisation.exchange_reports import (
 from pacha.synchronisation.exchange_sources import ExchangeRun
 from pacha.synchronisation.exchange_store import ExchangeOutcome, ExchangeStore
 from pacha.synchronisation.joining import FoldersToJoin, JoinableFolder
+from pacha.synchronisation.key_answers import KeyAnswers
 from pacha.synchronisation.key_trust import (
     founder_key,
     refused,
     spare_keys,
     vouched_key,
-    waiting_registrations,
 )
 from pacha.synchronisation.late_acts import UncountedAnswersSource, folders_of, late_acts_in
 from pacha.synchronisation.ports import (
@@ -498,12 +498,8 @@ class Synchronisation:
             computer_key: A key registration with this identifier waits on this computer (UC-10
                 V6.1, UC-44 main.4).
         """
-        registered = self._find_key_by_id(computer_key)
-        countersignature = registered.countersign(coordinator_computer)
-        # The coordinator's own key signs the act, so her record file proves it (D-954).
-        maker = RecordMaker(self._collaborators.clock, coordinator_computer)
-        author = self._holder_here(coordinator_computer)
-        self._send([countersignature.record_of(maker, registered, author)])
+        # The check of each exchange answers a key with the same record (UC-10 V6.1).
+        self._key_answers().countersign(coordinator_computer, computer_key)
 
     def create_person(self, coordinator: PersonId, person: PersonData) -> None:
         """Creates a person and an invitation to sign up.
@@ -2540,11 +2536,7 @@ class Synchronisation:
                 V6.1, UC-44 main.4).
             reason: The reason is not empty (UC-10 V6.1, UC-44 E15.1).
         """
-        registered = self._find_key_by_id(computer_key)
-        rejection = registered.reject(coordinator_computer, reason)
-        maker = RecordMaker(self._collaborators.clock, coordinator_computer)
-        author = self._holder_here(coordinator_computer)
-        self._send([rejection.record_of(maker, registered, author)])
+        self._key_answers().reject(coordinator_computer, computer_key, reason)
 
     def remove_misplaced_copy(
         self, coordinator: PersonId, misplaced_copy: RecordFileRef, found_in: FolderKind
@@ -3422,19 +3414,6 @@ class Synchronisation:
             return not removed
         return found.display_name is None and not found.get_anonymised()
 
-    def _find_key_by_id(self, computer_key: ComputerKeyId) -> ComputerKey:
-        """Basic query: returns stored data and changes nothing.
-
-        Steps that call it: countersign_key_registration 2, reject_key_registration 2 and
-        get_computer_key_state 2.
-        """
-        waiting = waiting_registrations(self._own).get(computer_key)
-        if waiting is None:
-            # P2 makes the caller name a registration that waits here (UC-10 V6.1).
-            message = f"no registration of key {computer_key} waits on this computer"
-            raise UnknownIdentifierError(message)
-        return waiting.key()
-
     def _find_spare_key(self, coordinator: PersonId) -> SpareKey:
         """Basic query: returns stored data and changes nothing.
 
@@ -3469,32 +3448,12 @@ class Synchronisation:
         message = f"no key of {coordinator} on this computer waits for a countersignature"
         raise UnknownIdentifierError(message)
 
-    def _holder_here(self, key: ComputerKeyId) -> PersonId:
-        """Give the person whose key this computer holds, for the author of a key's answer.
-
-        Args:
-            key: A key whose private part this computer's secure store keeps (D-885).
-
-        Returns:
-            The person registered under the key.
-
-        Raises:
-            UnknownIdentifierError: When no key of a person has the fingerprint here, or this
-                computer does not hold it.
-        """
-        row = self._own.connection.execute(
-            'SELECT "person" FROM "computer_key" WHERE "computer_key" = ? AND "revoked" = 0',
-            (key,),
-        ).fetchone()
-        try:
-            self._collaborators.secrets.signer_of(key)
-        except SigningKeyMissingError:
-            row = None
-        if row is None:
-            # P1 makes the caller name a coordinator's key that this computer holds (UC-10 V6.1).
-            message = f"this computer holds no registered key {key}"
-            raise UnknownIdentifierError(message)
-        return PersonId(uuid.UUID(str(row[0])))
+    def _key_answers(self) -> KeyAnswers:
+        """Give what writes this computer's answers to the registrations that wait here."""
+        parts = self._collaborators
+        return KeyAnswers(
+            self._own, signers=parts.secrets, outbox=parts.outbox, bus=parts.bus, clock=parts.clock
+        )
 
     def _computer_of(self, key: ComputerKeyId) -> ComputerId:
         """Give the computer that a registered key names."""
@@ -3697,7 +3656,7 @@ class Synchronisation:
         Steps that call it: get_computer_key_state 2, the design's ``find_key_by_id``.
 
         A key that waits, was countersigned or was refused keeps its row, so the row proves that
-        the key was registered here; ``_find_key_by_id`` finds only a key that still waits.
+        the key was registered here; ``KeyAnswers.waiting_key`` finds only a key that still waits.
 
         Raises:
             UnknownIdentifierError: When no key of a person has the identifier.

@@ -22,16 +22,19 @@ from pacha.synchronisation.ports import (
     CloudStoreError,
     CloudStoreRefusedError,
     CloudStoreTokenRefusedError,
+    StorageTellsNothingError,
     StoredFileMissingError,
 )
 
 _KEEP: Final = "INSERT OR REPLACE INTO store_silence (id, computer_key) VALUES (1, ?)"
 _CLEAR: Final = "DELETE FROM store_silence"
 
-# A store that refuses a write or the sign-in, has no room or finds no such file did answer.
+# A store that refuses a write or the sign-in, has no room, finds no such file or tells nothing of
+# it did answer.
 _ANSWERS: Final = (
     CloudStoreRefusedError,
     CloudStoreTokenRefusedError,
+    StorageTellsNothingError,
     StoredFileMissingError,
 )
 
@@ -57,8 +60,8 @@ def is_silence(error: CloudStoreError) -> bool:
         error: The failure that ended an exchange.
 
     Returns:
-        False for a refusal, a refused sign-in, a full store and a missing file, which are
-        answers; True otherwise.
+        False for a refusal, a refused sign-in, a full store, a missing file and an answer that
+        tells nothing, which are answers; True otherwise.
     """
     return not isinstance(error, _ANSWERS)
 

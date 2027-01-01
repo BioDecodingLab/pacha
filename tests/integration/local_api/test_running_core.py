@@ -60,6 +60,7 @@ from pacha.synchronisation.adapters.network_drives import (
     store_path,
 )
 from pacha.synchronisation.adapters.notaries import ListedNotary, RootSource
+from pacha.synchronisation.adapters.rclone import RcloneStorageProvider
 from pacha.synchronisation.adapters.store_changes import RcloneCalls
 from pacha.synchronisation.domain import (
     COORDINATORS_FOLDER,
@@ -81,6 +82,7 @@ from tests.support.synchronisation import (
     FakeServerTime,
     InMemoryKeyring,
     LocalNotary,
+    PresentServerTime,
     local_notary,
 )
 from tests.support.web_sign_in import ACCOUNTS, WEB_CLIENT, alone_at_rclone_page
@@ -717,19 +719,12 @@ def _record_lia(world: _World, replies: list[str]) -> tuple[str, str, object]:
 
 
 def _stating_the_present(computer: _World) -> _World:
-    """Give the computer a time source that states the present instant."""
-    # A fake source states one instant, and each core counts on from it by its own stopwatch.
-    # With the founder's instant, Lia's role would start after her clock's time whenever the
-    # founder's core ran longer than hers. A source read after Marta recorded Lia states a later
-    # time, as a real source does (D-371).
-    present = TimeSources((FakeServerTime(dt.datetime.now(dt.UTC)),))
+    """Give the computer a time source that states the present instant at each question."""
+    # A role counts from the time that its giver's clock showed. With one instant stated to every
+    # core, Lia's role would start after her clock's time whenever the founder's core had run
+    # longer than hers (D-371).
+    present = TimeSources((PresentServerTime(),))
     return replace(computer, outside=replace(computer.outside, time=present))
-
-
-def _countersign(calls: _Calls, coordinators: _World, members: _World) -> None:
-    """Let a coordinator's computer vouch for the key of a member's computer."""
-    keys = {"coordinator_computer": _this_key(coordinators), "computer_key": _this_key(members)}
-    calls.act("/synchronisation/countersign_key_registration", keys)
 
 
 def _joined_by_code(calls: _Calls, code: object) -> object:
@@ -777,13 +772,13 @@ def test_a_recorded_member_joins_by_a_lone_folder_and_both_computers_hold_one_pe
                 "secret_expiry": None,
             }
             _synchronise(calls, lia)
-    with served_core(_LAUNCH, world.data, world.outside) as core:
+    # No test reaches Google Drive, so the test gives its word on who wrote Lia's file.
+    monkeypatch.setattr(RcloneStorageProvider, "account_that_wrote", lambda *_: _LIA["contact"])
+    with served_core(_LAUNCH, world.data, _stating_the_present(world).outside) as core:
         calls = _Calls(core, replies)
-        _synchronise(calls, founder)
-        # Her records count for the others once a coordinator's computer vouches for her key
-        # (UC-10 V6.1, D-954).
-        _countersign(calls, world, lias)
-        _synchronise(calls, founder)
+        # The first exchange vouches for her key, and her records then count (UC-10 V6.1, D-954).
+        for _ in range(2):
+            _synchronise(calls, founder)
 
     assert isinstance(result, dict)
     assert result["roles"] == ["coordinator"]
@@ -799,6 +794,38 @@ def test_a_recorded_member_joins_by_a_lone_folder_and_both_computers_hold_one_pe
         lias.data, Module.SYNCHRONISATION, "SELECT root, shared FROM organisation_folder"
     ) == [(None, store_path(tmp_path / "Lia's" / LONE_FOLDER))]
     assert LONE_FOLDER not in shared
+
+
+@pytest.mark.usefixtures("closed_folders")
+def test_the_coordinator_of_a_running_core_reads_which_account_wrote_a_refused_key(
+    world: _World, lias: _World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    replies: list[str] = []
+    founder, lia, code = _record_lia(world, replies)
+    drives = drives_with_a_lone_folder(
+        world.organisation_folder / SHARED_FOLDER, tmp_path / "Lia's", monkeypatch
+    )
+    lias = _stating_the_present(replace(lias, outside=replace(lias.outside, drives=drives)))
+    with (
+        _at_the_computer_of(lias, monkeypatch),
+        served_core(_LAUNCH, lias.data, lias.outside) as core,
+    ):
+        calls = _Calls(core, replies)
+        _joined_by_code(calls, code)
+        _synchronise(calls, lia)
+    # The storage names another account than the one that Marta recorded for Lia (UC-44 E15.1).
+    writer = "bruno.salas@example.org"
+    monkeypatch.setattr(RcloneStorageProvider, "account_that_wrote", lambda *_: writer)
+
+    with served_core(_LAUNCH, world.data, _stating_the_present(world).outside) as core:
+        calls = _Calls(core, replies)
+        _synchronise(calls, founder)
+        listed = calls.act("/desktop_shell/list_notices", {"member": founder, "filter": None})
+
+    assert isinstance(listed, list)
+    (refused,) = [each for each in listed if each["kind"] == "KeyRegistrationRefused"]
+    told = json.loads(refused["text"])
+    assert (told["account"], told["person"]) == (writer, lia)
 
 
 def _confirm_newcomer(calls: _Calls, founder: str) -> None:
@@ -917,12 +944,16 @@ def test_two_computers_that_reach_one_drive_at_two_paths_accept_each_other_s_fil
             "/synchronisation/get_sign_up_result",
             {"storage_account": None, "organisation": organisation},
         )
-    with served_core(_LAUNCH, world.data, world.outside) as core:
+    present = _stating_the_present(world).outside
+    # One exchange here stamps two files, and the core asks each listed notary once in 15 seconds.
+    present = replace(present, notaries=present.notaries * 3)
+    with served_core(_LAUNCH, world.data, present) as core:
         calls = _Calls(core, replies)
         _synchronise(calls, founder)
-        # A new key's files count once a coordinator's computer vouches for it (UC-10 V6.1).
-        _countersign(calls, world, lias)
-        _synchronise(calls, founder)
+        _confirm_newcomer(calls, founder)
+        # The next exchange vouches for the confirmed key, and her file then counts (D-1003).
+        for _ in range(2):
+            _synchronise(calls, founder)
 
     # Her computer accepted the founder's file, so the sign-up has its answer (UC-44 main.4),
     # and the founder's computer then accepts hers.

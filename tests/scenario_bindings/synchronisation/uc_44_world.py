@@ -74,6 +74,7 @@ from tests.scenario_bindings.synchronisation.uc_44_exchange import (
     WorldExchange,
     notices_of_waiting_keys,
 )
+from tests.scenario_bindings.synchronisation.uc_44_new_keys import check_new_keys, land_on
 from tests.support.computers import arrive
 from tests.support.exchange_world import FakeStampChecker
 from tests.support.founder_files import FounderFiles
@@ -164,11 +165,6 @@ ADDED_COMPUTER: Final = (
     "the first exchange of a computer that a member adds, which register_computer_key does not run"
     " and no task on the board builds (an open point of the design page)"
 )
-WRITER: Final = (
-    "P3 of countersign_key_registration, the check that the registration's writer is the contact"
-    " in the coordinators' folder, which no merged code makes and no task on the board builds"
-)
-
 _MEMBER: Final = "member"
 """The computer of another member, which reads the records of the others."""
 _CELIAS_FOLDER: Final = SharedFolder(folder=f"{ROOT}/{SHARED_FOLDER}", shared_by=CELIA)
@@ -662,7 +658,7 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
     def countersign(
         self, name: str, *, by: str = CELIA, laptop: FoundingWorld | None = None
     ) -> None:
-        """Hand a person's new key to a coordinator's computer, which countersigns it.
+        """Hand a person's new key to a coordinator's computer, whose check countersigns it.
 
         The member's computer receives the registration too and notes the key's state before the
         countersignature reaches it. The countersignature then reaches the member's computer in a
@@ -687,7 +683,9 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
         keep_waiting_records(coordinator.own, held, registration, coordinator.clock)
         self.told_before_stamp[name] = notices_of_waiting_keys(coordinator, self.people[by])
         key, signer = held.computer_key, self._key_here(by)
-        coordinator.service.countersign_key_registration(signer, key)
+        land_on(coordinator, self.waiting(CELIA), self.celia_key)
+        coordinator.console.writers[key] = INVITEES[name].account
+        check_new_keys(coordinator, self.people[by], signer, ROOT, self.notices)
         self.state_before_stamp[name] = member.service.get_computer_key_state(key)
         for record in self.stamps_of(name, by=by, laptop=laptop):
             keep_arrived_in_file(member.own, record, signer)

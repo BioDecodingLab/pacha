@@ -102,6 +102,7 @@ from pacha.synchronisation.file_parts import (
     record_lines_of,
     store_name_matches,
 )
+from pacha.synchronisation.given_answers import KeyAnswerRows
 from pacha.synchronisation.held_files import HeldFile, HeldFiles
 from pacha.synchronisation.late_counts import count_decided, refuse_again
 from pacha.synchronisation.records import COMPUTER_KEY_REVOCATION, FILE_STAMPS, WITNESS_RECORD
@@ -1331,6 +1332,9 @@ class ExchangeStore:
                 "DELETE FROM blanking WHERE act IN (SELECT id FROM record WHERE file = ?)",
                 (fingerprint,),
             )
+            # No replay clears these rows, and the check of the new keys takes a row without a
+            # record for an answer of this computer that has not arrived (``given_answers``).
+            KeyAnswerRows(connection).drop_answers_in(fingerprint)
             connection.execute("DELETE FROM record WHERE file = ?", (fingerprint,))
             connection.execute("DELETE FROM reused_record WHERE file = ?", (fingerprint,))
             connection.execute(

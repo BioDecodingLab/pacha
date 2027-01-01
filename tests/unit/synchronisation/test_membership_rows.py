@@ -158,11 +158,13 @@ def test_a_record_that_failed_the_arrival_check_gives_no_row(tmp_path: Path, kin
         assert database_digest(own.connection) == empty
 
 
-@pytest.mark.parametrize("kind", ORDER)
+@pytest.mark.parametrize("kind", [*ORDER, records.COUNTERSIGNATURE, records.REGISTRATION_REJECTION])
 def test_a_record_whose_body_does_not_read_gives_no_row(tmp_path: Path, kind: str) -> None:
     with _founded_records(tmp_path) as (_, made), _another_computer(tmp_path) as own:
         empty = database_digest(own.connection)
-        broken = made[kind].model_copy(update={"body": {"unexpected": True}})
+        broken = made[records.PERSON].model_copy(
+            update={"type": kind, "body": {"unexpected": True}}
+        )
 
         _handle(own, broken)
 

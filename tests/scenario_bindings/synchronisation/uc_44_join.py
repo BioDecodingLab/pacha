@@ -40,7 +40,6 @@ from tests.scenario_bindings.synchronisation.uc_44_world import (
     IVAN,
     ORGANISATION,
     OTHER_ORGANISATION,
-    WRITER,
     SignUpWorld,
     Steps,
     wait,
@@ -194,6 +193,7 @@ def _the_third_folder_on_the_laptop(world: SignUpWorld, found: re.Match[str]) ->
     r" that Nuria's Google account wrote it, and stamps the new key",
 )
 def _oscar_stamps_the_key(world: SignUpWorld, found: re.Match[str]) -> None:
+    del found
     laptop = world.new_laptop("Nuria")
     (stamp,) = world.stamps_of("Nuria", by="Óscar", laptop=laptop)
     assert stamp.author == world.people["Óscar"]
@@ -202,7 +202,6 @@ def _oscar_stamps_the_key(world: SignUpWorld, found: re.Match[str]) -> None:
     # countersign_key_registration).
     oscar = world.computer("Óscar")
     assert oscar.service.get_computer_key_state(stamp.key) is KeyState.COUNTERSIGNED
-    wait(found, WRITER)
 
 
 @JOIN.step(Keyword.THEN, r"the other computers trust the new key by that stamp")

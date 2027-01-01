@@ -28,7 +28,13 @@ from pydantic import AfterValidator, Field
 from pacha.shared_kernel.files import OwnFile, to_column
 from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import PersonId
-from pacha.synchronisation.domain import COORDINATORS_FOLDER, PEOPLE_FOLDER, SHARED_FOLDER
+from pacha.synchronisation.domain import (
+    CONTACT_SALT_BYTES,
+    COORDINATORS_FOLDER,
+    PEOPLE_FOLDER,
+    SHARED_FOLDER,
+    ContactFingerprint,
+)
 from pacha.synchronisation.erased_person_files import erased_people
 from pacha.synchronisation.exchange_parts import FolderPlan
 from pacha.synchronisation.listings import content_of, files_of
@@ -80,6 +86,47 @@ class _ContactFile(_PersonFile):
     """A file of the coordinators' folder, which gives a contact."""
 
     given: _Written = Field(alias="contact")
+
+
+class _Fingerprint(FrozenModel, extra="ignore"):
+    """The salt and the digest of a contact, in hexadecimal, as the shared person file has them."""
+
+    salt: str
+    digest: str
+
+
+class _HiddenContactFile(FrozenModel, extra="ignore"):
+    """What PACHA takes from a shared person file to recognise a contact that it hides (D-770)."""
+
+    person: PersonId
+    contact_fingerprint: _Fingerprint
+
+
+def hidden_contact_in(person: PersonId, content: bytes) -> ContactFingerprint | None:
+    """Give the fingerprint of the contact that a person's file in the shared folder hides.
+
+    Any member can write in that folder, so the file gives the salt and the digest alone. The cost
+    of the computation stays PACHA's own, since a file that named its own could make a coordinator's
+    computer spend it at every exchange (D-991).
+
+    Args:
+        person: The person whose identifier names the file.
+        content: The file's bytes.
+
+    Returns:
+        The fingerprint; None when the file hides no contact, is not what PACHA writes or speaks
+        of another person.
+    """
+    try:
+        file = _HiddenContactFile.model_validate_json(content)
+        salt = bytes.fromhex(file.contact_fingerprint.salt)
+        digest = bytes.fromhex(file.contact_fingerprint.digest)
+    except ValueError:
+        return None
+    # Argon2id refuses a shorter salt with an error, which would stop the whole exchange.
+    if file.person != person or len(salt) != CONTACT_SALT_BYTES:
+        return None
+    return ContactFingerprint(salt, digest)
 
 
 @dataclass(frozen=True, slots=True)

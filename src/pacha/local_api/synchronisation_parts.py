@@ -33,15 +33,12 @@ from pacha.synchronisation.adapters import ADAPTERS as SYNCHRONISATION_ADAPTERS
 from pacha.synchronisation.adapters.disk_lock import OsDiskLock
 from pacha.synchronisation.blankings import StationTexts
 from pacha.synchronisation.domain import LocalSettings
-from pacha.synchronisation.exchange_sources import (
-    ExchangeParts,
-    FoundedExchange,
-    ThisComputersWaiting,
-)
+from pacha.synchronisation.exchange_sources import ExchangeParts, FoundedExchange
 from pacha.synchronisation.key_trust import TrustedKeys
 from pacha.synchronisation.media_upload import UploadParts
 from pacha.synchronisation.service import Collaborators, Synchronisation
 from pacha.synchronisation.unsent_answers import UnsentAnswerParts, UnsentAnswers
+from pacha.synchronisation.waiting_records import ThisComputersWaiting
 
 OUTGOING_FOLDER: Final = "outgoing"
 """The folder of PACHA's data folder where a packed record file waits until the store holds it."""

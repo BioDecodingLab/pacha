@@ -152,7 +152,8 @@ TABLES: Final = Tables(
             'CREATE TABLE "countersignature" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the Countersignature\n'
             '  "key" TEXT NOT NULL, -- ComputerKeyId\n'
-            '  "signed_by" TEXT NOT NULL -- ComputerKeyId\n'
+            '  "signed_by" TEXT NOT NULL, -- ComputerKeyId\n'
+            '  "person" TEXT NOT NULL -- PersonId: whose key the record countersigns\n'
             ") STRICT"
         ),
         (
@@ -442,7 +443,8 @@ TABLES: Final = Tables(
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the RegistrationRejection\n'
             '  "key" TEXT NOT NULL, -- ComputerKeyId\n'
             '  "signed_by" TEXT NOT NULL, -- ComputerKeyId\n'
-            '  "reason" TEXT NOT NULL -- str\n'
+            '  "reason" TEXT NOT NULL, -- str\n'
+            '  "person" TEXT NOT NULL -- PersonId: whom the refused registration names\n'
             ") STRICT"
         ),
         (

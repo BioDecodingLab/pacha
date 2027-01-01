@@ -35,6 +35,7 @@ from pacha.synchronisation.ports import (
     ListedItem,
     ListingMark,
     ListingMarkRefusedError,
+    StorageTellsNothingError,
     StoredFileMissingError,
     StoreItemId,
 )
@@ -538,21 +539,22 @@ def test_a_missing_folder_has_no_identifier_and_no_item(stat: dict[str, object] 
 
 
 @pytest.mark.parametrize(
-    ("stat", "items"),
+    ("stat", "items", "failure"),
     [
-        ({"item": {"Path": "", "IsDir": "yes"}}, [DAY]),
-        (_stat_of(ROOT), [{"Path": 3}]),
+        # An answer about one file is no silence, so the questions about other files go on.
+        ({"item": {"Path": "", "IsDir": "yes"}}, [DAY], StorageTellsNothingError),
+        (_stat_of(ROOT), [{"Path": 3}], CloudStoreError),
     ],
     ids=["stat", "list"],
 )
 def test_an_rclone_answer_in_another_form_is_the_stores_failure(
-    stat: dict[str, object], items: list[dict[str, object]]
+    stat: dict[str, object], items: list[dict[str, object]], failure: type[CloudStoreError]
 ) -> None:
     api, rclone = _shared([])
     rclone.stat = stat
     rclone.items = items
 
-    with pytest.raises(CloudStoreError):
+    with pytest.raises(failure):
         GoogleDriveChanges(rclone, "drive:", api).list_folder(FOLDER)
 
 

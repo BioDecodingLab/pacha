@@ -46,15 +46,16 @@ found and sends the removal at once, as an urgent act (UC-10 E22.1, D-970). At i
 ``FileFindings`` tells a coordinator of each record file that failed the arrival check (UC-10 E13 to
 E16, E21, E22), and ``WaitingKeyNotices`` of each new computer key that waits for a countersignature
 (UC-10 E12.3, UC-44 V4.1). ``PersonFileReading`` then reads the person files that changed, since no
-record carries a full name or a contact (D-770). On a coordinator's computer, ``AccessCheck``
-follows: it reads who can open each folder, removes what the rule removes and alerts every
-coordinator (UC-10 E10). While this computer may lack a contact, the check removes no account that
-it cannot name, because that account may be a coordinator's. A coordinator's computer also witnesses
-each received file that waits for its stamps while no notary answers, and tells its coordinator of
-the files still without their two stamps a day after it first saw them (``witnesses``, UC-10 E11,
-D-908). Last, a coordinator's computer hears of each weekly bundle that no longer matches its record
-(``bundles``, UC-10 E25). The service then packs every past week not yet bundled, once ``packs_for``
-allows it (UC-10 V4, D-596).
+record carries a full name or a contact (D-770). On a coordinator's computer, ``KeyCheck`` then
+countersigns or refuses each new computer key that waits, and the answers go up at once (UC-10 V6).
+``AccessCheck`` follows: it reads who can open each folder, removes what the rule removes and alerts
+every coordinator (UC-10 E10). While this computer may lack a contact, the access check removes no
+account that it cannot name, because that account may be a coordinator's. A coordinator's computer
+also witnesses each received file that waits for its stamps while no notary answers, and tells its
+coordinator of the files still without their two stamps a day after it first saw them
+(``witnesses``, UC-10 E11, D-908). Last, a coordinator's computer hears of each weekly bundle that
+no longer matches its record (``bundles``, UC-10 E25). The service then packs every past week not
+yet bundled, once ``packs_for`` allows it (UC-10 V4, D-596).
 """
 
 import datetime as dt
@@ -96,6 +97,7 @@ from pacha.synchronisation.exchange_store import (
 from pacha.synchronisation.file_findings import FileFindings
 from pacha.synchronisation.file_parts import HalfSentFileError, sent_file_of
 from pacha.synchronisation.incoming import Incoming, Received
+from pacha.synchronisation.key_check import CheckedKeys, KeyCheck
 from pacha.synchronisation.listings import RecordListing, WholeListings
 from pacha.synchronisation.misplaced_copies import CopyRemoval
 from pacha.synchronisation.outgoing import Outgoing, Sent
@@ -120,7 +122,11 @@ from pacha.synchronisation.shared_folder_watch import (
 )
 from pacha.synchronisation.store_silence import StoreSilence, is_silence
 from pacha.synchronisation.unsent_acts import UnsentActs
-from pacha.synchronisation.waiting_keys import SignUpsToConfirm, WaitingKeyNotices
+from pacha.synchronisation.waiting_keys import (
+    RefusedKeyNotices,
+    SignUpsToConfirm,
+    WaitingKeyNotices,
+)
 from pacha.synchronisation.witnesses import Witnessing
 
 _KEY_PREFIX = 16
@@ -128,14 +134,16 @@ _LOG: Final = logging.getLogger(__name__)
 
 
 @dataclass
-class _Tally:
+class _Tally:  # pylint: disable=too-many-instance-attributes  # One field per count of the exchange.
     """What an exchange did so far, which a failure halfway leaves as it stood.
 
     ``held_back`` names the records that the last send left in the outbox (``AnswerMover``), and
     ``blanked`` counts the records that lost their body before the modules ran (``Blankings``).
     ``removals`` counts the removal records that the repair signed and that the exchange still has
     to send (``StoreRepair``). ``silent`` tells whether the store stopped answering
-    (``StoreSilence``).
+    (``StoreSilence``). ``knows_every_contact`` is what the reading of the person files found, and
+    ``keys`` what the check of the new computer keys gave, which the notices of the new keys and the
+    access check read (``KeyCheck``).
     """
 
     sent_files: int = 0
@@ -145,6 +153,8 @@ class _Tally:
     blanked: int = 0
     removals: int = 0
     silent: bool = False
+    knows_every_contact: bool = False
+    keys: CheckedKeys = field(default_factory=CheckedKeys)
 
     def add(self, sent: Sent) -> None:
         """Count the record files that reached the store, with their records."""
@@ -189,6 +199,8 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         erased: ErasedPersonFiles | None = None,
         people: PersonFileReading | None = None,
         sign_ups: SignUpsToConfirm | None = None,
+        keys: KeyCheck | None = None,
+        refusals: RefusedKeyNotices | None = None,
     ) -> None:
         """Set the exchange over its two halves and the services it shares with them.
 
@@ -237,6 +249,8 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
                 contact; None reads none (D-770).
             sign_ups: The sign-ups that a coordinator confirms on a network drive; None lets no
                 module drop one (D-1114).
+            keys: The check of the new computer keys; None answers none (UC-10 V6).
+            refusals: The notices of the refused computer keys; None tells no one (UC-10 E15).
         """
         self._computer = computer
         self._store = store
@@ -278,6 +292,8 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         self._erased = erased
         self._people = people
         self._sign_ups = sign_ups
+        self._keys = keys
+        self._refusals = refusals
 
     def run(
         self, member: PersonId, trigger: SynchronisationTrigger, scope: SynchronisationScope
@@ -385,13 +401,15 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         # them decides whether this computer's person may remove a copy (D-190). It runs even
         # after the store refused a write, because the copy must leave at once (D-970).
         outcome, reason = self._remove_copies(member, started, tally, (outcome, reason))
+        outcome, reason = self._answer_new_keys(member, started, tally, (outcome, reason))
         if self._room is not None:
             self._room.settle(outcome, member)
             outcome, reason = self._room.ended(outcome, reason)
-        self._tell_what_it_found(member, outcome)
+        self._tell_what_it_found(member, outcome, tally)
         # The check follows the records too, for the same reason, and it runs after a failed
-        # exchange as well, since an extra access must leave at once (D-877).
-        self._read_people_then_check_access(member)
+        # exchange as well, since an extra access must leave at once (D-877). It follows the check
+        # of the new keys, which names the contact of a member who just signed up (UC-44 E2.4).
+        self._check_access(member, tally)
         outcome, reason = self._watch_bundles(member, tally, (outcome, reason))
         self._tell(member, progress, begun, tally, (outcome, reason))
 
@@ -415,23 +433,38 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         if self._blankings is not None:
             tally.blanked += self._blankings.apply(member)
 
-    def _read_people_then_check_access(self, member: PersonId) -> None:
-        """Read the changed person files, and on a coordinator's computer check who has access."""
-        # The files come first, since they name the member behind each storage account (D-933).
-        knows_every_contact = self._read_person_files()
+    def _check_access(self, member: PersonId, tally: _Tally) -> None:
+        """Check on a coordinator's computer who can open each folder."""
         if self._access is not None:
-            self._access.run(member, knows_every_contact=knows_every_contact)
+            self._access.run(
+                member,
+                knows_every_contact=tally.knows_every_contact and tally.keys.knows_every_newcomer,
+                newcomers=tally.keys.newcomers,
+            )
 
-    def _read_person_files(self) -> bool:
-        """Read the person files that changed, and say whether this computer knows every contact.
+    def _answer_new_keys(
+        self,
+        member: PersonId,
+        started: dt.datetime,
+        tally: _Tally,
+        ended: tuple[ExchangeOutcome, str | None],
+    ) -> tuple[ExchangeOutcome, str | None]:
+        """Read the changed person files, then answer the new computer keys and send the answers.
 
-        Returns:
-            What ``PersonFileReading.read`` says; True for an exchange that reads no person files,
-            whose rows are all that it ever knows.
+        The files come first, since they name the member behind each storage account (D-933). The
+        check runs after an exchange that stopped too, when it answers no key. The notices then
+        still need the answers that this computer gave before (UC-44 E2.4, E15).
         """
-        return True if self._people is None else self._people.read()
+        # An exchange without this reading never learns a contact beyond its rows, so it lacks none.
+        tally.knows_every_contact = self._people is None or self._people.read()
+        if self._keys is None:
+            return ended
+        tally.keys = self._keys.run(member, ended[0], silent=tally.silent)
+        return self._send_again(started, tally, ended) if tally.keys.answered else ended
 
-    def _tell_what_it_found(self, member: PersonId, outcome: ExchangeOutcome) -> None:
+    def _tell_what_it_found(
+        self, member: PersonId, outcome: ExchangeOutcome, tally: _Tally
+    ) -> None:
         # The findings follow the records of this exchange, since a role granted or removed in
         # them decides who is a coordinator in force and hears of the files (D-591). The reminder
         # of the clock goes to every person, whatever her role (UC-10 E19.2). It follows the
@@ -443,7 +476,11 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         # rows name the coordinators only once the records apply, which follows the check of the
         # countersignature, so the key waits until the next exchange and its notice comes from here.
         if self._new_keys is not None:
-            self._new_keys.tell(member)
+            self._new_keys.tell(member, tally.keys.refused)
+        # The notice asks the storage which account wrote a refused file. rclone may try a store
+        # that stopped answering for minutes while the window waits (UC-10 V1.2, D-379).
+        if self._refusals is not None and not (tally.silent or tally.keys.silent):
+            self._refusals.tell(member, tally.keys.refused)
         if self._witnessing is not None:
             self._witnessing.tell(member)
         if self._reminder is not None:
@@ -542,9 +579,14 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         self._unsent.decide(CloudStoreUnreachableError(reason))
         if self._room is not None:
             self._room.settle(ExchangeOutcome.UNREACHABLE, member)
-        self._tell_what_it_found(member, ExchangeOutcome.UNREACHABLE)
-        ended = (ExchangeOutcome.UNREACHABLE, reason)
-        self._tell(member, None, begun, _Tally(silent=True), ended)
+        tally = _Tally(silent=True)
+        if self._keys is not None:
+            # The check asks a silent storage nothing and gives the earlier answers of this
+            # computer. Without them, a key that it refused would read as a new computer (UC-44
+            # E15).
+            tally.keys = self._keys.run(member, ExchangeOutcome.UNREACHABLE, silent=True)
+        self._tell_what_it_found(member, ExchangeOutcome.UNREACHABLE, tally)
+        self._tell(member, None, begun, tally, (ExchangeOutcome.UNREACHABLE, reason))
 
     def _send(
         self,

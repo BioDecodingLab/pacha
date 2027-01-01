@@ -71,12 +71,14 @@ class ShellStoreNotices:
 
         Args:
             person: The person of this computer: a coordinator for the room, the files and a new
-                computer key, and any member for the clock and the coordinators' silence.
+                computer key, and any member for the clock, the coordinators' silence and the
+                refusal of her own computer's key.
             kind: StoreFull, RoomRunningOut or ItemsRemaining for the room; RecordFileRejected,
                 RecordFileMissing, FileNameMismatch or MisplacedFile for a record file;
                 MediumMissingOrAltered, UnimportedFile or CopyRemoved for a medium file;
-                ComputerAdded for a new computer key whose registration waits; ClockOff for the
-                clock; NoCoordinatorSynchronised for the coordinators' silence.
+                ComputerAdded for a new computer key whose registration waits;
+                KeyRegistrationRefused for one that was refused; ClockOff for the clock;
+                NoCoordinatorSynchronised for the coordinators' silence.
             text: What the notice names, such as the items that remain, the clock's error in
                 whole seconds, or the person of a new key with the command that made it; None for
                 nothing.
@@ -93,6 +95,21 @@ class ShellStoreNotices:
                 " VALUES (?, ?, ?, 0, ?, ?, ?)",
                 (notice, notice, str(person), kind.value, text, raised_at),
             )
+
+    def lists(self, person: PersonId, kind: NoticeKind, occasion: str) -> bool:
+        """Tell whether this occasion already listed its notice, read or unread.
+
+        Args:
+            person: The person of this computer.
+            kind: The notice's kind.
+            occasion: What the notice is about, as ``tell`` takes it.
+
+        Returns:
+            Whether the person's list holds the notice.
+        """
+        notice = str(notice_of_occasion(person, kind, occasion))
+        row = self._own.connection.execute("SELECT 1 FROM notice WHERE id = ?", (notice,))
+        return row.fetchone() is not None
 
     def end(self, person: PersonId, kind: NoticeKind, *, spared: str) -> None:
         """Take a person's notices of one kind off her list, once what they name is over.

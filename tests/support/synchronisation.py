@@ -310,6 +310,22 @@ class FakeServerTime(ServerTime):
         return self.stated.astimezone(dt.UTC)
 
 
+class PresentServerTime(ServerTime):
+    """A web storage that states the present instant at each question, as a real one does.
+
+    A core asks its source again at every exchange. ``FakeServerTime`` sets the core's clock back
+    each time, so a role given between two exchanges could start after the second one.
+    """
+
+    def server_time(self) -> dt.datetime:
+        """State the instant of the question.
+
+        Returns:
+            The present time, in UTC.
+        """
+        return dt.datetime.now(dt.UTC)
+
+
 @dataclass
 class FakeComputerClock(ComputerClock):
     """The computer's own clock, showing whatever time its user set.

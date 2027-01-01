@@ -10,7 +10,7 @@ import socket
 import sqlite3
 import tempfile
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 from http import HTTPStatus
@@ -244,6 +244,8 @@ class SignInRclone(RcloneCalls):  # pylint: disable=too-many-instance-attributes
         odd: Answers in a form that rclone does not document, each in place of its command's own.
         shared_drives: The shared drives of the account; None when it has none.
         remotes: The settings of each remote, by its name.
+        items: The storage's identifier of each file, by rclone's name of the root and the file's
+            path from it; None for a file whose identifier rclone leaves out.
         calls: Each command, in order.
         answer: The answer that PACHA gave to rclone's question, with its parameters.
     """
@@ -259,6 +261,7 @@ class SignInRclone(RcloneCalls):  # pylint: disable=too-many-instance-attributes
     odd: Mapping[str, dict[str, object]] = field(default_factory=dict)
     shared_drives: list[dict[str, str]] | None = None
     remotes: dict[str, dict[str, object]] = field(default_factory=dict)
+    items: dict[tuple[str, str], str | None] = field(default_factory=dict)
     calls: list[str] = field(default_factory=list)
     answer: Mapping[str, object] = field(default_factory=dict)
 
@@ -268,6 +271,8 @@ class SignInRclone(RcloneCalls):  # pylint: disable=too-many-instance-attributes
         if command == self.silent_on:
             message = f"rclone stopped answering at {command}"
             raise CloudStoreError(message)
+        if command == "operations/stat":
+            return {"item": self._stat(str(params["fs"]), str(params["remote"]))}
         return self.odd[command] if command in self.odd else self._answer(command, params)
 
     def _answer(self, command: str, params: Mapping[str, object]) -> dict[str, object]:
@@ -305,6 +310,14 @@ class SignInRclone(RcloneCalls):  # pylint: disable=too-many-instance-attributes
             message = f"rclone opens no remote at {fs!r}: directory not found"
             raise CloudStoreError(message)
         return self.remotes[name]
+
+    def _stat(self, fs: str, path: str) -> dict[str, object] | None:
+        """Describe a file as rclone does, or give None when nothing lies at the path."""
+        if (fs, path) not in self.items:
+            return None
+        told = {"Path": path, "Size": 9, "ModTime": "2026-03-02T10:00:00Z", "IsDir": False}
+        item = self.items[fs, path]
+        return told if item is None else told | {"ID": item}
 
     def _run_on_drive(self, command: str, fs: str) -> dict[str, object]:
         """Run a command of the Drive backend, of which PACHA needs «drives» alone."""
@@ -397,16 +410,24 @@ def reply_with_fields(
     «$select». Drive refuses «about» without its list. The stand-in refuses every address without
     one, since PACHA asks a storage for nothing about a person that it does not read.
     """
-    asked = params.get("$select" if url.startswith(GRAPH_API) else "fields")
+    # The link of a next page of Graph holds the list in its own address.
+    held = dict(parse_qsl(urlsplit(url).query))
+    asked = (held | dict(params)).get("$select" if url.startswith(GRAPH_API) else "fields")
     if asked is None:
         return ApiReply(400, {"error": {"code": 400, "errors": [{"reason": "required"}]}})
     reply = replies[url]
     if reply.status != HTTPStatus.OK:
         return reply
     named = asked.replace("(", ",").split(",")
-    return ApiReply(
-        reply.status, {name: value for name, value in reply.body.items() if name in named}
-    )
+    # Graph applies the list to each item of a page, and not to the page itself.
+    page = reply.body.get("value")
+    if isinstance(page, list):
+        return ApiReply(200, {**reply.body, "value": [_only(named, item) for item in page]})
+    return ApiReply(reply.status, _only(named, reply.body))
+
+
+def _only(named: Collection[str], body: Mapping[str, object]) -> dict[str, object]:
+    return {name: value for name, value in body.items() if name in named}
 
 
 @dataclass

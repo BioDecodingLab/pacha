@@ -25,6 +25,7 @@ from pacha.shared_kernel.dtos import (
 from pacha.shared_kernel.enumerations import ClientProblem, PlaceKind, StorageKind, StorageUnit
 from pacha.shared_kernel.identifiers import (
     ClientId,
+    ComputerKeyId,
     OrganisationId,
     PersonId,
     StorageAccountId,
@@ -33,11 +34,13 @@ from pacha.shared_kernel.identifiers import (
 from pacha.synchronisation.adapters.folder_lookup import ListedFolder, shared_folder_reading
 from pacha.synchronisation.adapters.rclone import RcloneStorageProvider
 from pacha.synchronisation.domain import SHARED_FOLDER, DriveFolder, folder_name_of
+from pacha.synchronisation.file_parts import sent_file_of
 from pacha.synchronisation.folder_paths import FolderPaths, WholeFolder, paths_through
 from pacha.synchronisation.ports import (
     ClientNotRecognisedError,
     CloudStoreRefusedError,
     CloudStoreUnreachableError,
+    FileCopy,
     FolderAccess,
     FolderAccessId,
     FolderFound,
@@ -95,6 +98,7 @@ class ConsoleScript:  # pylint: disable=too-many-instance-attributes  # One fiel
         drive_members: The accounts that are members of the shared drive which holds the folders;
             empty for folders outside a shared drive.
         editors_can_share: The folders, by path, whose «editors can share» is on.
+        writers: The account that wrote the files of each computer's key, as Google Drive names it.
         read: The folders whose accesses PACHA read, by path, in the order it read them.
         unread: The folders, by path, on whose accesses the storage falls silent.
         silent_on: The accesses, by the storage's identifier, the folders, by path, and the
@@ -127,6 +131,7 @@ class ConsoleScript:  # pylint: disable=too-many-instance-attributes  # One fiel
     shares_on: StorageKind = StorageKind.GOOGLE_DRIVE
     accesses: dict[str, list[FolderAccess]] = field(default_factory=dict)
     absent: set[str] = field(default_factory=set)
+    writers: dict[ComputerKeyId, StorageAccountId] = field(default_factory=dict)
     kept: set[str] = field(default_factory=set)
     drive_members: set[StorageAccountId] = field(default_factory=set)
     editors_can_share: set[str] = field(default_factory=set)
@@ -302,6 +307,11 @@ class ScriptedStorage(RcloneStorageProvider):
             )
             for account in sorted(self.script.drive_members - named)
         ]
+
+    def account_that_wrote(self, file: FileCopy) -> StorageAccountId | None:
+        """Give the account that the script names for the key of the file; None for no account."""
+        self._reach_storage()
+        return self.script.writers.get(sent_file_of(file.content).key)
 
     def remove_access(self, folder: str, access: FolderAccess) -> bool:
         """Remove the access from the script, unless the script keeps it or falls silent on it.

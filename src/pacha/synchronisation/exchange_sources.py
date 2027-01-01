@@ -9,13 +9,13 @@ and the core composes the exchange once, at its start.
 
 import contextlib
 import uuid
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
 from typing import Final, Protocol
 
-from pacha.shared_kernel.bus import RecordBus, WaitingRecord, WaitingRecords
+from pacha.shared_kernel.bus import RecordBus
 from pacha.shared_kernel.dtos import RecordFileRef, SharedFolder
 from pacha.shared_kernel.enumerations import (
     FolderKind,
@@ -53,9 +53,12 @@ from pacha.synchronisation.failed_uploads import FailedUploads, OutboxFailureRep
 from pacha.synchronisation.file_findings import FileFindings
 from pacha.synchronisation.folder_paths import WholeFolder
 from pacha.synchronisation.incoming import ActJudgement, Incoming
+from pacha.synchronisation.key_answers import KeyAnswers
+from pacha.synchronisation.key_check import KeyCheck
 from pacha.synchronisation.key_trust import ChainHolders, TrustedKeys
 from pacha.synchronisation.listings import KeptListings
 from pacha.synchronisation.media_upload import MediaUpload, OutboxCardUploads, UploadParts
+from pacha.synchronisation.member_contacts import MemberContacts
 from pacha.synchronisation.misplaced_copies import CopyRemoval, folder_kinds
 from pacha.synchronisation.outgoing import Outgoing
 from pacha.synchronisation.person_files import PersonFileReading
@@ -82,7 +85,11 @@ from pacha.synchronisation.room_watch import RoomWatch
 from pacha.synchronisation.schedule import carries_media
 from pacha.synchronisation.shared_folder_watch import SharedFolderWatch
 from pacha.synchronisation.store_silence import StoreSilence
-from pacha.synchronisation.waiting_keys import SignUpsToConfirm, WaitingKeyNotices
+from pacha.synchronisation.waiting_keys import (
+    RefusedKeyNotices,
+    SignUpsToConfirm,
+    WaitingKeyNotices,
+)
 from pacha.synchronisation.witnesses import NotaryWatch, RoleRows, Witnessing
 
 
@@ -705,6 +712,16 @@ class FoundedExchange(ExchangeRun):
             erased=self._erased_person_files(),
             people=self._person_file_reading(),
             sign_ups=SignUpsToConfirm(parts.own, parts.outbox, parts.clock, services.stamps),
+            keys=self._key_check(computer),
+            refusals=None
+            if parts.notices is None or services.sharing is None
+            else RefusedKeyNotices(
+                parts.own,
+                this_key=computer.key,
+                storage=services.sharing,
+                clock=parts.clock,
+                notices=parts.notices,
+            ),
         ).run(member, trigger, scope)
         if carries_media(scope, store.last_outcome(computer.key)):
             self._upload_media(member, computer)
@@ -902,9 +919,35 @@ class FoundedExchange(ExchangeRun):
                 maker=RecordMaker(parts.clock, computer.key),
                 outbox=parts.outbox,
             ),
-            waiting=OwnWaitingRecords(
-                ExchangeStore(parts.own), parts.outbox, services.folders.written()
+            waiting=self._waiting_records(),
+        )
+
+    def _waiting_records(self) -> OwnWaitingRecords:
+        """Give this computer's records that have not arrived, from the folders that it writes."""
+        parts = self._parts
+        folders = parts.services.folders.written()
+        return OwnWaitingRecords(ExchangeStore(parts.own), parts.outbox, folders)
+
+    def _key_check(self, computer: ThisComputer) -> KeyCheck | None:
+        """Give the check of the new computer keys, or None for a core that asks no storage."""
+        parts = self._parts
+        services = parts.services
+        if services.sharing is None:
+            return None
+        return KeyCheck(
+            own=parts.own,
+            waiting=self._waiting_records(),
+            this_key=computer.key,
+            contacts=MemberContacts(parts.own, services.cloud, services.sharing),
+            answers=KeyAnswers(
+                parts.own,
+                signers=parts.secrets,
+                outbox=parts.outbox,
+                bus=parts.bus,
+                clock=parts.clock,
             ),
+            clock=parts.clock,
+            stamps=services.stamps,
         )
 
     def _upload_media(self, member: PersonId, computer: ThisComputer) -> None:
@@ -932,54 +975,3 @@ class FoundedExchange(ExchangeRun):
             ),
             failures=self._failed_uploads(computer),
         ).upload_waiting(member)
-
-
-class ThisComputersWaiting(WaitingRecords):
-    """This computer's records that have not arrived, with its folders read anew at every call.
-
-    A founding or a role opens folders while the core runs, so the bus asks the plan each time.
-    On a coordinator's computer, the sign-ups that she can confirm follow them (UC-44 E2.4).
-    """
-
-    def __init__(
-        self,
-        own: OwnFile,
-        outbox: RecordOutbox,
-        folders: FolderPlan,
-        sign_ups: SignUpsToConfirm | None = None,
-    ) -> None:
-        """Keep where the waiting records lie.
-
-        Args:
-            own: The module's own file.
-            outbox: The outbox, which holds the records not yet sent.
-            folders: The folders that this computer writes.
-            sign_ups: The sign-ups that a coordinator can confirm; None for a reader that asks
-                only for what this computer made.
-        """
-        self._own = own
-        self._outbox = outbox
-        self._folders = folders
-        self._sign_ups = sign_ups
-
-    def waiting(self) -> Iterator[WaitingRecord]:
-        """List the waiting records, in the order this computer made them, then the sign-ups.
-
-        Yields:
-            The records in the outbox and in this computer's files that wait for their stamps,
-            each with the fingerprint of its stored line. The ``Person`` record of each sign-up
-            that a coordinator can confirm follows.
-        """
-        yield from self._in_the_folders().waiting()
-        # The bus applies each record before it asks for the next. After a replay has cleared the
-        # rows, the sign-ups therefore read the roles and the removals that still wait above.
-        if self._sign_ups is not None:
-            yield from self._sign_ups.records()
-
-    def completes_history(self) -> bool:
-        """Tell whether the waiting list and the history together hold every record."""
-        return self._in_the_folders().completes_history()
-
-    def _in_the_folders(self) -> OwnWaitingRecords:
-        store = ExchangeStore(self._own)
-        return OwnWaitingRecords(store, self._outbox, self._folders.written())

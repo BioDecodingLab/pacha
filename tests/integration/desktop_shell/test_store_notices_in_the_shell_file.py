@@ -106,3 +106,19 @@ def test_ending_a_kind_spares_the_occasion_that_lasts_and_every_other_kind(tmp_p
 
         assert spared == {"second"}
         assert [notice.kind for notice in _listed(shell)] == [NoticeKind.STORE_FULL]
+
+
+def test_a_notice_counts_as_listed_from_its_telling_on_and_for_its_own_occasion_alone(
+    tmp_path: Path,
+) -> None:
+    kind, key, other_key = NoticeKind.KEY_REGISTRATION_REFUSED, "ab" * 32, "cd" * 32
+    with shell_in(tmp_path) as shell:
+        notices = ShellStoreNotices(shell.own, shell.clock)
+        before = notices.lists(shell.member, kind, key)
+
+        notices.tell(shell.member, kind, "{}", key)
+
+        assert not before
+        assert notices.lists(shell.member, kind, key)
+        assert not notices.lists(shell.member, kind, other_key)
+        assert not notices.lists(OTHER_COORDINATOR, kind, key)

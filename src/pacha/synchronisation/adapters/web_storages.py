@@ -48,6 +48,10 @@ from pacha.synchronisation.adapters.client_check import (
     MICROSOFT_SCOPES,
     ClientQuestion,
 )
+from pacha.synchronisation.adapters.file_writers import (
+    writer_on_google_drive,
+    writer_on_one_drive,
+)
 from pacha.synchronisation.adapters.folder_lookup import ListedFolder
 from pacha.synchronisation.adapters.provider_replies import (
     DriveAbout,
@@ -100,6 +104,9 @@ type AskStorage = Callable[[str, Mapping[str, str]], ApiReply]
 type AccessesOf = Callable[[ProviderApi, str], FolderAccesses]
 """Gives who can open a folder: the storage's API and the folder's address in it."""
 
+type WriterOf = Callable[[ProviderApi, StoreItemId, bytes], StorageAccountId | None]
+"""Gives the account that wrote a file: the API, rclone's identifier of the file and its bytes."""
+
 _ONE_DRIVE_NAME: Final = "OneDrive"
 # As many hexadecimal characters of the account's digest as ``remote_of`` writes.
 _DIGEST_LENGTH: Final = 16
@@ -143,6 +150,7 @@ class WebStorage:  # pylint: disable=too-many-instance-attributes  # One field p
         root_options: rclone's options that open the remote at a drive or a folder, in the order
             in which a path of the store writes their values.
         changes: Gives the storage's listing of a folder, with its list of changes.
+        writer_of: Asks the storage's API which account wrote the bytes of a file.
         sharing_lock: Reads «editors can share» of a folder, named by the storage's identifier; None
             for a storage whose interface names no such setting.
         item_address: The address of an item in the storage's API, in which braces hold the place
@@ -167,6 +175,7 @@ class WebStorage:  # pylint: disable=too-many-instance-attributes  # One field p
     looks_at_sign_in: int
     root_options: tuple[str, ...]
     changes: ChangesOf
+    writer_of: WriterOf
     sharing_lock: Callable[[ProviderApi, StoreItemId], SharingLock] | None
     item_address: str
     accesses: AccessesOf
@@ -293,6 +302,7 @@ WEB_STORAGES: Final[Mapping[StorageKind, WebStorage]] = {
         looks_at_sign_in=1,
         root_options=(FOLDER_OPTION,),
         changes=GoogleDriveChanges,
+        writer_of=writer_on_google_drive,
         sharing_lock=_google_sharing_lock,
         item_address=f"{DRIVE_API}files/{{item}}",
         accesses=GoogleDriveAccesses,
@@ -317,6 +327,7 @@ WEB_STORAGES: Final[Mapping[StorageKind, WebStorage]] = {
         looks_at_sign_in=3,
         root_options=(DRIVE_OPTION, FOLDER_OPTION),
         changes=OneDriveChanges,
+        writer_of=writer_on_one_drive,
         sharing_lock=None,
         item_address=f"{GRAPH_API}drives/{{{DRIVE_OPTION}}}/items/{{item}}",
         accesses=OneDriveAccesses,

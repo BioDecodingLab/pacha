@@ -10,11 +10,18 @@ import sys
 import uuid
 from typing import Final
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
 from pacha.shared_kernel.identifiers import PersonId
-from pacha.synchronisation.person_files import CONTACT_FILE, NAMES_FILE, PersonFileKind
+from pacha.synchronisation.domain import CONTACT_SALT_BYTES, ContactFingerprint
+from pacha.synchronisation.person_files import (
+    CONTACT_FILE,
+    NAMES_FILE,
+    PersonFileKind,
+    hidden_contact_in,
+)
 
 _FELIX: Final = PersonId(uuid.UUID("3c0f6f0e-5b1f-4d57-9a53-6d2f0a1b7c88"))
 _FIELD: Final = {NAMES_FILE.folder: "full_name", CONTACT_FILE.folder: "contact"}
@@ -72,3 +79,37 @@ def test_a_file_that_is_no_person_file_gives_nothing(kind: PersonFileKind, conte
 
 def test_a_file_nested_by_the_thousand_gives_nothing() -> None:
     assert NAMES_FILE.text_in(_FELIX, b"[" * 100_000) is None
+
+
+_SALT: Final = "0f" * CONTACT_SALT_BYTES
+_DIGEST: Final = "1e" * 32
+
+
+def _hiding_file(**changed: object) -> bytes:
+    """Write Félix's shared person file, with some fields in another form."""
+    fingerprint = {"salt": changed.pop("salt", _SALT), "digest": _DIGEST}
+    fields = {"person": str(_FELIX), "contact_fingerprint": fingerprint} | changed
+    return json.dumps(fields).encode()
+
+
+def test_the_shared_file_gives_the_fingerprint_that_hides_the_contact() -> None:
+    hidden = hidden_contact_in(_FELIX, _hiding_file())
+
+    assert hidden == ContactFingerprint(bytes.fromhex(_SALT), bytes.fromhex(_DIGEST))
+
+
+# Any member writes in the shared folder, and an error here would stop the exchange of every
+# coordinator's computer. Argon2id raises one for a salt of four bytes.
+@pytest.mark.parametrize(
+    "content",
+    [
+        _hiding_file(salt="0f" * 4),
+        _hiding_file(salt="no hexadecimal"),
+        _hiding_file(person=str(uuid.UUID(int=7))),
+        _hiding_file(contact_fingerprint=None),
+        b"{ cut in the mid",
+    ],
+    ids=["short-salt", "odd-salt", "another-person", "no-fingerprint", "no-json"],
+)
+def test_a_bad_shared_file_hides_no_contact_and_raises_nothing(content: bytes) -> None:
+    assert hidden_contact_in(_FELIX, content) is None

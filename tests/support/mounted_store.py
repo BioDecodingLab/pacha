@@ -10,7 +10,7 @@ works with the names of the folders while the store sees each computer's own pat
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 
-from pacha.shared_kernel.identifiers import StorageAccountId
+from pacha.shared_kernel.identifiers import PersonId, StorageAccountId
 from pacha.synchronisation.adapters.named_folder_store import NamedFolderStore, StoreByPath
 from pacha.synchronisation.adapters.network_drives import SystemNetworkDrives
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneStorageProvider
@@ -20,6 +20,7 @@ from pacha.synchronisation.folder_paths import WholeFolder
 from pacha.synchronisation.ports import (
     ChangeList,
     CloudStoreError,
+    FileCopy,
     FolderAccess,
     FolderAccessId,
     FolderItems,
@@ -40,7 +41,7 @@ from tests.support.synchronisation import FakeCloudStore
 
 
 @dataclass
-# pylint: disable-next=too-many-ancestors,too-many-public-methods  # It stands in for the one store that serves each of these ports.
+# pylint: disable-next=too-many-ancestors,too-many-instance-attributes,too-many-public-methods  # It stands in for the one store that serves each of these ports.
 class MountedStore(StoreByPath, FolderSharing):
     """A fake store that one computer reaches at a path.
 
@@ -51,6 +52,8 @@ class MountedStore(StoreByPath, FolderSharing):
         asked: Each path that a call gave, in order.
         accesses: Who can open each folder, by the folder's place in ``files``.
         drive_members: The accounts that a call made managers of the drive, in order.
+        writers: The account that wrote each file, by the file's place in ``files``.
+        contacts: The contact that a call wrote for each person.
         control: The control that ``rclone_name`` gives, which answers nothing.
         listing_of: Makes the listings of the fake store; by default a network drive's, which
             refuses every mark.
@@ -61,6 +64,8 @@ class MountedStore(StoreByPath, FolderSharing):
     asked: list[str] = field(default_factory=list)
     accesses: dict[str, list[FolderAccess]] = field(default_factory=dict)
     drive_members: list[StorageAccountId] = field(default_factory=list)
+    writers: dict[str, StorageAccountId] = field(default_factory=dict)
+    contacts: dict[PersonId, str] = field(default_factory=dict)
     control: RcloneControl = field(
         default_factory=lambda: RcloneControl(listening_at("http://127.0.0.1:9/"))
     )
@@ -171,6 +176,14 @@ class MountedStore(StoreByPath, FolderSharing):
         del access
         self._inside(folder)
         return True
+
+    def account_that_wrote(self, file: FileCopy) -> StorageAccountId | None:
+        """Name the account that the test set for the file; None for any other."""
+        return self.writers.get(self._inside(file.path))
+
+    def write_contact_file(self, person: PersonId, contact: str) -> None:
+        """Keep the contact, whose place in the coordinators' folder the real adapter knows."""
+        self.contacts[person] = contact
 
     def lock_sharing(self, folder: str) -> bool:
         """Report that «editors can share» was on for a folder that this computer reaches."""

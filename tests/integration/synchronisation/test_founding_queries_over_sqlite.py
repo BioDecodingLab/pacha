@@ -27,10 +27,11 @@ from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
 from pacha.shared_kernel.values import Fingerprint
 from pacha.synchronisation import records
 from pacha.synchronisation.domain import LocalSettings, read_join_code
-from pacha.synchronisation.exchange_sources import FolderList, ThisComputersWaiting
+from pacha.synchronisation.exchange_sources import FolderList
 from pacha.synchronisation.service import Collaborators, Synchronisation
 from pacha.synchronisation.store import MembershipRows
 from pacha.synchronisation.tables import open_own_file
+from pacha.synchronisation.waiting_records import ThisComputersWaiting
 from tests.support.bus import History, Waiting
 from tests.support.clock import FakeClock
 from tests.support.founding import (

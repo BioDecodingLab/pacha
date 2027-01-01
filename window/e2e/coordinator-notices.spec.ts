@@ -18,6 +18,11 @@ const STATES: readonly { readonly id: string; readonly ready: (page: Page) => Lo
   { id: 'cards', ready: (page) => page.getByRole('dialog').getByText(/Tania Rosero/u) },
   { id: 'new-key', ready: (page) => page.getByRole('dialog').getByText(/Tania Rosero envió 3/u) },
   {
+    id: 'refused-key-without-account',
+    ready: (page) => page.getByRole('dialog').getByText(/no dice qué cuenta lo escribió/u),
+  },
+  { id: 'this-computer-refused', ready: (page) => page.getByText(/no fue aceptada/u) },
+  {
     id: 'refused-files',
     ready: (page) => page.getByRole('dialog').getByText(/Bruno Salas con 2 registros/u),
   },
@@ -38,6 +43,8 @@ const STATES: readonly { readonly id: string; readonly ready: (page: Page) => Lo
 const BASELINES = [
   'cards',
   'new-key',
+  'refused-key-without-account',
+  'this-computer-refused',
   'refused-files',
   'rows',
   'other-rows',

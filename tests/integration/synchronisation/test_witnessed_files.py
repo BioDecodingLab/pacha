@@ -70,6 +70,10 @@ class _Told(StoreNotices):
         del person  # Each test's notices go to one coordinator.
         self.notices.setdefault((kind, occasion), text)
 
+    def lists(self, person: PersonId, kind: NoticeKind, occasion: str) -> bool:
+        del person  # Each test's notices go to one coordinator.
+        return (kind, occasion) in self.notices
+
     def of(self, kind: NoticeKind) -> list[str | None]:
         return [text for (told, _), text in self.notices.items() if told is kind]
 

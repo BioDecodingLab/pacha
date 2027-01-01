@@ -33,8 +33,10 @@ import {
   nth,
   REFUSED_ACTS,
   REFUSED_KEY,
+  REFUSED_KEY_WITHOUT_ACCOUNT,
   SILENCE,
   TANIA,
+  THIS_COMPUTER_REFUSED,
 } from './fixtures.ts';
 import { NoticesScreen } from './NoticesScreen.tsx';
 
@@ -146,7 +148,16 @@ describe('the dialog of the coordinators’ notices', () => {
 
   it('words each cause of a card, with its person and its time (UC-10 V6, E9.1, E12, E15, E27)', async () => {
     const api = new CoordinatorCore({
-      notices: [ADDED, NEW_KEY, FORGED_FILE, REFUSED_KEY, ITEMS, KEPT],
+      notices: [
+        ADDED,
+        NEW_KEY,
+        FORGED_FILE,
+        REFUSED_KEY,
+        REFUSED_KEY_WITHOUT_ACCOUNT,
+        THIS_COMPUTER_REFUSED,
+        ITEMS,
+        KEPT,
+      ],
     });
 
     show(api);
@@ -156,7 +167,9 @@ describe('the dialog of the coordinators’ notices', () => {
       `Computadora nueva. Tania Rosero añadió una computadora. ${untilSigned('de la computadora nueva')} Llegó a las 9:10.`,
       `Llave nueva. La computadora de Bruno Salas tiene una llave nueva: se restauró desde una copia o se clonó. ${untilSigned('firmados con la llave nueva')} Llegó a las 9:10.`,
       'Archivo rechazado. Un archivo nombra la computadora con la llave 56b11927…, pero su firma no es la de esa computadora. No se aplicó nada de él; sigue en la nube tal como está.',
-      'Registro de llave rechazado. Una computadora de la coordinación no firmó el registro de una llave, porque lo escribió una cuenta ajena o porque no prueba la contraseña de PACHA de la persona. Ninguna computadora confía en esa llave.',
+      'Registro de llave rechazado. La cuenta bruno.salas@example.org escribió el registro de una llave (56b11927…) bajo el registro de Tania Rosero. Esa cuenta no es la de Tania Rosero: la coordinación no lo firmó y ninguna computadora confía en esa llave.',
+      'Registro de llave rechazado. Alguien escribió el registro de una llave (56b11927…) bajo el registro de Tania Rosero. La nube no dice qué cuenta lo escribió. La coordinación no lo firmó y ninguna computadora confía en esa llave.',
+      'Esta computadora no fue aceptada. La coordinación debe revisarla. Llave de esta computadora: rechazada.',
       'Quedan pocos elementos en la nube. La carpeta de la organización llegó al 80 % del límite de elementos de su unidad compartida. Quedan 100.000. Se sigue importando y respondiendo.',
       'Actos guardados que no cuentan. Tania Rosero envió 3 actos que llegaron después de que terminara su acceso. Se guardan sin contar, y la coordinación puede contarlos.',
     ]);

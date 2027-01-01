@@ -86,6 +86,7 @@ from pacha.synchronisation.ports import (
     CloudStore,
     CloudStoreError,
     CloudStoreUnreachableError,
+    FileCopy,
     FolderAccess,
     FolderFound,
     ListingOccasion,
@@ -1198,6 +1199,23 @@ class RcloneStorageProvider(StorageProviderPort):
         if self._on_a_drive(folder):
             return self._permissions.accesses_of(folder)
         return self._on_the_web(folder).read()
+
+    def account_that_wrote(self, file: FileCopy) -> StorageAccountId | None:
+        """Ask Google Drive or OneDrive which account wrote a file.
+
+        Args:
+            file: The file as this computer received it.
+
+        Returns:
+            The account; None on a network drive, which has no accounts (D-812), and when the
+            storage names no account for these bytes.
+
+        Raises:
+            CloudStoreError: When the storage does not answer.
+        """
+        if self._on_a_drive(file.path):
+            return None
+        return self._web.account_that_wrote(file)
 
     def remove_access(self, folder: str, access: FolderAccess) -> bool:
         """Remove an access through the storage's own API, or from a network drive's permissions.
