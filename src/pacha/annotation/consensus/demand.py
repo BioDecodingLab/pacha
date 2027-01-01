@@ -2,9 +2,10 @@
 
 The general rule demands the ordinary target and three agreeing people, an expert counting as
 two, and a sensitive species' species field also demands experts among those who agree (D-691,
-D-741). Each demand also counts the further agreeing answers, annotators or experts, that would
-meet it, which limit the people of a batch (D-541, D-545). The judgement of a field picks the
-demand of its case (pacha.annotation.consensus.judgement).
+D-741). An individual demands one expert among them (D-286). Each demand also counts the further
+agreeing answers, annotators or experts, that would meet it, which limit the people of a batch
+(D-541, D-545). The judgement of a field picks the demand of its case
+(pacha.annotation.consensus.judgement).
 """
 
 from dataclasses import dataclass
@@ -27,7 +28,9 @@ class Mix:
 
 @dataclass(frozen=True)
 class ExpertsDemand:
-    """The experts that a sensitive species' species field needs among those who agree (D-741).
+    """The experts that a field needs among those who agree on its leader.
+
+    A sensitive species' species field needs them (D-741), and so does an individual (D-286).
 
     Attributes:
         experts: The agreeing experts that suffice alone; a specialist counts as one (D-786).
@@ -96,7 +99,7 @@ class Demand:
         minimum_people: The people who must agree on the leader, an expert counting as two.
         per_annotator: What one more agreeing annotator adds to the lead.
         per_expert: What one more agreeing expert or specialist adds to the lead.
-        experts: The experts a sensitive species' species field needs, or None.
+        experts: The experts a sensitive species' species field or an individual needs, or None.
     """
 
     target: Points
@@ -178,8 +181,8 @@ class Demand:
             The experts; 0 when the standing meets the demand already.
         """
         needed = max(
-            _answers_for(self.target - standing.lead, self.per_expert),
-            _answers_for(self.minimum_people - standing.people, PEOPLE_OF_AN_EXPERT),
+            answers_for(self.target - standing.lead, self.per_expert),
+            answers_for(self.minimum_people - standing.people, PEOPLE_OF_AN_EXPERT),
         )
         if self.experts is None:
             return needed
@@ -217,7 +220,7 @@ class Demand:
 
     def _annotators_short(self, lead: Points, people: int) -> int:
         return max(
-            _answers_for(self.target - lead, self.per_annotator), self.minimum_people - people
+            answers_for(self.target - lead, self.per_annotator), self.minimum_people - people
         )
 
     def _answers_with(self, added: int, standing: Standing, experts: ExpertsDemand) -> int:
@@ -230,7 +233,16 @@ class Demand:
         return added + max(self._annotators_short(lead, people), beside)
 
 
-def _answers_for(missing: int, per_answer: int) -> int:
+def answers_for(missing: int, per_answer: int) -> int:
+    """Count the answers that make up what is missing, each worth the same.
+
+    Args:
+        missing: The points short of a lead, or the people short of a minimum.
+        per_answer: What one more agreeing answer adds.
+
+    Returns:
+        The fewest answers; 0 when nothing is missing.
+    """
     # Integer division rounded up, so no floating point decides the count. The share is the
     # points of one answer for a lead, or the people of one answer for a minimum of people.
     return -(-max(0, missing) // per_answer)

@@ -464,3 +464,36 @@ def test_each_animals_field_follows_the_species_of_that_animal_alone(tmp_path: P
         assert scene.state(deers_sex) is FieldState.FINAL
         # The puma's 5.55 points pass every lead, and its own species is still Open.
         assert scene.state(pumas_sex) is FieldState.OPEN
+
+
+def test_the_fields_of_one_animal_are_found_by_their_sequence_and_never_by_the_track(
+    tmp_path: Path,
+) -> None:
+    # A field about the whole sequence names no track, so a search by track would read every such
+    # field of the library at each answer (QA-6).
+    with correction_scene(tmp_path) as scene:
+        species = _species(scene)
+        sex = _sex_of(scene, species)
+        scene.vote(sex, 4, value="female")
+        connection, states = scene.queue.world.own.connection, states_of(scene)
+        ran: list[str] = []
+
+        connection.set_trace_callback(ran.append)
+        dependents = states.dependents_of(species)
+        states.judgement(sex)
+        connection.set_trace_callback(None)
+
+        assert dependents == [sex]
+        joins = [statement for statement in ran if "track IS f.track" in statement]
+        plans = [
+            [str(step) for *_, step in connection.execute(f"EXPLAIN QUERY PLAN {statement}")]
+            for statement in joins
+        ]
+        assert {statement.split(" FROM ")[0] for statement in joins} == {
+            "SELECT other.id",
+            "SELECT s.id, s.state",
+            "SELECT s.id, s.names_sensitive_species",
+        }
+        for plan in plans:
+            assert not [step for step in plan if step.startswith("SCAN") or "(track=" in step], plan
+            assert [step for step in plan if "(sequence=" in step], plan

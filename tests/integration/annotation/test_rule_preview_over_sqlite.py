@@ -247,14 +247,16 @@ def test_the_individual_of_a_newly_sensitive_species_shows_beside_the_sensitive_
         world.people.organisation = ORGANISATION
         bear = scene.scene.individual("Bear 1", flanks=left_and_right())
         scene.list_reference_photos()
-        for name in ("Ana", "Cleo", "Dora"):
-            scene.vote(scene.person(name, Role.ANNOTATOR), bear, role=Role.ANNOTATOR)
+        rival = scene.scene.individual("Bear 2", flanks=left_and_right())
+        scene.vote(scene.person("Ana", Role.ANNOTATOR), bear, role=Role.ANNOTATOR)
+        scene.vote(scene.person("Cleo", Role.ANNOTATOR), rival, role=Role.ANNOTATOR)
+        scene.vote(scene.person("Dora", Role.EXPERT), bear, role=Role.EXPERT)
         ((field,),) = world.rows(
             "SELECT field FROM field_of_a_sequence WHERE id = ?", str(scene.scene.review.field)
         )
 
         # The proposed values mark the species, which the version in force does not. The sensitive
-        # target asks 4.18 points, above the 4.16 by which three annotators lead.
+        # target asks 4.18 points, above the 3.48 by which the expert and Ana lead.
         preview = world.service.get_rule_preview(
             scene.person("Lia", Role.COORDINATOR),
             bare_parameters(sensitive_species=frozenset({scene.scene.catalogue.species})),
@@ -264,7 +266,7 @@ def test_the_individual_of_a_newly_sensitive_species_shows_beside_the_sensitive_
             FieldEffect(
                 sequence=scene.scene.sequence,
                 field=ObservationFieldId(uuid.UUID(str(field))),
-                sureness=0.9846,
+                sureness=0.97,
                 asked=0.985,
             )
             in preview.effect.leaving_final

@@ -41,6 +41,7 @@ from pacha.shared_kernel.enumerations import (
     FieldState,
     ReviewReason,
 )
+from pacha.shared_kernel.given_answers import STILL_ANSWERS
 from pacha.shared_kernel.identifiers import (
     BatchId,
     FieldOfASequenceId,
@@ -138,7 +139,11 @@ _ROWS_HELD_BY: Final = (
     "     OR o.id IN (SELECT value FROM json_each(:discarded)))))))"
     " ORDER BY f.sequence, f.field, f.id"
 )
-_DERIVED_FROM_ANSWERS: Final = (*FIELD_REASONS, *DRAWN_REASONS)
+_DERIVED_FROM_ANSWERS: Final = (
+    *FIELD_REASONS,
+    ReviewReason.INDIVIDUAL_TO_CONFIRM,
+    *DRAWN_REASONS,
+)
 """The reasons whose entries the consensus rule derives, so a discard may change them (D-265)."""
 
 _ENDED_BY_AN_EXPERT: Final = (ReviewReason.SENSITIVE_SPECIES, *DRAWN_REASONS)
@@ -156,10 +161,11 @@ _NOTHING_DISCARDED: Final = DiscardedAnswers()
 # A discarded answer counts as no answer, and a superseded one is replaced by a newer answer of the
 # same person (D-521, D-419).
 _ANSWERED_ROWS: Final = (
-    "SELECT DISTINCT s.id, a.classified_by FROM answer a JOIN observation o ON o.id = a.id"
+    "SELECT DISTINCT s.id, a.classified_by"  # noqa: S608  # nosec B608  # Fixed text, no value.
+    " FROM answer a JOIN observation o ON o.id = a.id"
     " JOIN field_of_a_sequence s ON s.id = o.field_of_a_sequence"
     " WHERE s.sequence = ? AND s.field = ? AND a.state = ?"
-    " AND a.id NOT IN (SELECT answer FROM discard_discarded_answers)"
+    f" AND {STILL_ANSWERS.format(answer='a')}"
 )
 # Each row that an expert passed to nobody, with that expert. The act of escalate_fields ends the
 # holding of her review batch and writes her doubt on each row she passes, both at its own time,

@@ -9,6 +9,7 @@ ordinary target is ln(0.95 / 0.05) = 2.944439.
 
 import datetime as dt
 import uuid
+from dataclasses import replace
 from typing import Final
 
 from pacha.annotation.consensus.detector import Detector
@@ -29,7 +30,11 @@ from tests.support.votes import START, vote
 BEAR_1: Final = FieldValueId(uuid.UUID(int=701))
 BEAR_2: Final = FieldValueId(uuid.UUID(int=702))
 INDIVIDUAL: Final = FieldShape(FieldKind.INDIVIDUAL, several_values=False)
-FIRST: Final = RuleVersion(Rule.of(DEFAULT_RULE), frozenset())
+# These tests follow the votes that a merge moves, so annotators alone may make the
+# individual Final.
+FIRST: Final = RuleVersion(
+    Rule.of(replace(DEFAULT_RULE, individual_needs_expert=False)), frozenset()
+)
 NOBODY: Final = ExpertsOnHand(frozenset(), frozenset())
 EXPERT: Final = 900
 

@@ -176,7 +176,10 @@ def test_an_answer_that_lands_while_the_species_field_is_open_gives_no_vote(
 
     assert _field(scene)[:2] == ("Unannotated", None)
     assert _field(scene)[4:] == ((), ())
-    assert scene.world.rows("SELECT COUNT(*) FROM answer WHERE counted = 1") == [(2,)]
+    # The two answers wait, with no reason against them (UC-48 E9).
+    assert scene.world.rows(
+        "SELECT counted, not_counted_reason, stopped_by_species FROM answer"
+    ) == [(0, None, 1), (0, None, 1)]
 
 
 def test_an_answer_that_lands_once_the_species_field_is_open_again_gives_no_vote(

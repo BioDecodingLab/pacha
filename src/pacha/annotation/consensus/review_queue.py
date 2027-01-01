@@ -75,6 +75,7 @@ from typing import Final
 
 from pacha.annotation.consensus.draw import draw
 from pacha.annotation.consensus.judgement import DiscardedAnswers, FieldJudgement
+from pacha.annotation.consensus.named_individuals import NamedIndividuals
 from pacha.annotation.consensus.rule import EXPERT_ROLES, arrival_order
 from pacha.shared_kernel.enumerations import FieldState, ReviewReason
 from pacha.shared_kernel.files import to_column
@@ -383,6 +384,13 @@ _TRACKS_ENDED: Final = (
     "SELECT r.arrived_at, r.id FROM removal_record r JOIN track t ON t.id = r.removed"
     " WHERE t.sequence = ? AND r.arrived_at IS NOT NULL"
 )
+# The start of an entry, or the newest arrival on its field while no entry exists.
+_WAIT_BEGAN: Final = (
+    "SELECT entered_queue_at, entered_queue_record FROM review_queue_entry WHERE id = ?1"
+    " UNION ALL SELECT * FROM (SELECT arrived_at, id FROM observation"
+    "  WHERE field_of_a_sequence = ?2 AND arrived_at IS NOT NULL"
+    "  ORDER BY arrived_at DESC, id DESC LIMIT 1) LIMIT 1"
+)
 # Only an expert's or a specialist's counted answer checks a drawn field (D-731).
 _EXPERT_ANSWERS: Final = (
     "SELECT b.field_of_a_sequence, b.arrived_at, b.id FROM observation b"
@@ -427,10 +435,32 @@ class ReviewQueue:
             entry that a record of its own raised is not among them.
         """
         judged = discarded.judged
-        found = {field: field_entries(judgement) for field, judgement in judged.items()}
+        found = {
+            field: field_entries(judgement) + self._to_confirm_without(field, judgement, discarded)
+            for field, judgement in judged.items()
+        }
         for field, entries in self._drawn_already(judged, without=discarded.answers).items():
             found[field] += entries
         return found
+
+    def _to_confirm_without(
+        self, field: FieldOfASequenceId, judgement: FieldJudgement, discarded: DiscardedAnswers
+    ) -> tuple[QueueEntry, ...]:
+        # The two causes of CorrectionQueue, read as the discard leaves them (D-286, D-865).
+        spell = judgement.history.to_confirm
+        if spell is not None and spell.holds:
+            since = spell.since
+        elif NamedIndividuals(self._connection).asks_another(
+            field, judgement.state, discarded.answers
+        ):
+            # A wait that the discard itself begins has no start before the discard arrives, so the
+            # entry carries the newest arrival on the field meanwhile.
+            entry = str(entry_identifier(field, ReviewReason.INDIVIDUAL_TO_CONFIRM))
+            since = _key(*self._connection.execute(_WAIT_BEGAN, (entry, str(field))).fetchone())
+        else:
+            return ()
+        reason = ReviewReason.INDIVIDUAL_TO_CONFIRM
+        return (QueueEntry(reason, since.stamp, since.record, waiting=True),)
 
     def keep(self, field: FieldOfASequenceId, judgement: FieldJudgement) -> None:
         """Write the entries that a field's own answers give it, in place of the earlier ones.

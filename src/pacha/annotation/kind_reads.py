@@ -19,20 +19,23 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Final, NamedTuple
 
+from pacha.annotation.consensus.new_individuals import pooled_proposals
 from pacha.annotation.consensus.ranks import FinalRank
 from pacha.annotation.consensus.species_list import read_species_list
 from pacha.annotation.consensus.taxa import RANKS, SpeciesList, Taxon
+from pacha.annotation.merges import individual_kept
 from pacha.annotation.offers import FinalOutcome, FinalTaxa, GivenAnswer
 from pacha.shared_kernel.enumerations import (
     AnswerKind,
     AnswerState,
-    FieldKind,
     FieldState,
     FinalKind,
     TaxonRank,
 )
 from pacha.shared_kernel.identifiers import (
+    FieldOfASequenceId,
     FieldValueId,
+    IndividualId,
     ObservationFieldId,
     PersonId,
     SequenceId,
@@ -41,17 +44,16 @@ from pacha.shared_kernel.views import identifier_list
 
 # Her answers on Final fields, which stand while they are Current and no coordinator discarded
 # them, as the offer's times read them (D-414). The order puts the answer that wins for a field
-# last: a counted answer after one that does not count, then the newer one (D-241). Individual
-# fields stay out for now, as they stay out of the calibration, because no command lets an
-# annotator name an individual yet. The individual that an annotator names is a vote (D-286), so
-# the task that builds UC-02 V15 must count it here.
+# last: a counted answer after one that does not count, then the newer one (D-241). The individual
+# that an annotator names is a vote (D-286), so her answers on individuals count here too, though
+# they stay out of the calibration.
 _ANSWERS: Final = (
     "SELECT f.id, f.final_kind, f.final_number, o.id, o.sequence, o.classification_timestamp,"
-    " o.number_value, a.answer_kind, of.id"
+    " o.number_value, a.answer_kind, of.id, o.named_individual"
     " FROM answer a JOIN observation o ON o.id = a.id"
     " JOIN field_of_a_sequence f ON f.id = o.field_of_a_sequence"
     " JOIN observation_field of ON of.id = f.field"
-    " WHERE a.classified_by = ? AND a.state = ? AND f.state = ? AND of.kind <> ?"
+    " WHERE a.classified_by = ? AND a.state = ? AND f.state = ?"
     " AND a.id NOT IN (SELECT answer FROM discard_discarded_answers)"
     " ORDER BY a.counted, o.classification_timestamp, a.id"
 )
@@ -99,6 +101,7 @@ class _Row(NamedTuple):
     number: float | None
     answer_kind: str
     observation_field: str
+    named_individual: str | None
 
 
 class _FinalOutcomes:
@@ -148,6 +151,15 @@ class _FinalOutcomes:
         return FinalTaxa(self._lists[row.observation_field], tuple(settled_first))
 
 
+def _voted_individual(connection: sqlite3.Connection, row: _Row) -> FieldValueId:
+    # Her answer is compared as the rule read it: a proposed individual votes for the first one
+    # proposed for the animal (UC-48 V1), and an absorbed one for the code kept (UC-49 V1).
+    named = _value(row.named_individual)
+    field = FieldOfASequenceId(uuid.UUID(row.field))
+    voted = pooled_proposals(connection, field).get(named, named)
+    return FieldValueId(individual_kept(connection, IndividualId(voted)))
+
+
 def read_answers_on_final_fields(
     connection: sqlite3.Connection, person: PersonId
 ) -> list[FinalFieldAnswer]:
@@ -170,7 +182,6 @@ def read_answers_on_final_fields(
             str(person),
             AnswerState.CURRENT.value,
             FieldState.FINAL.value,
-            FieldKind.INDIVIDUAL.value,
         ),
     )
     rows = {row.field: row for row in (_Row(*each) for each in found)}
@@ -180,6 +191,9 @@ def read_answers_on_final_fields(
         _HER_VALUES, (identifier_list(row.answer for row in rows.values()),)
     ):
         chosen[str(answer)].add(_value(value))
+    for row in rows.values():
+        if row.named_individual is not None:
+            chosen[row.answer].add(_voted_individual(connection, row))
     return [
         FinalFieldAnswer(
             SequenceId(uuid.UUID(row.sequence)),

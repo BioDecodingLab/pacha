@@ -11,11 +11,12 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from typing import Final
 
-from pacha.annotation.consensus.demand import Demand, ExpertsDemand, Mix
+from pacha.annotation.consensus.demand import Demand, ExpertsDemand, Mix, answers_for
 from pacha.annotation.consensus.experts import ExpertsOnHand
 from pacha.annotation.consensus.ranks import leaves_finer_rank_open, speaks_at
 from pacha.annotation.consensus.rule import (
     EXPERT_ROLES,
+    PEOPLE_OF_AN_EXPERT,
     CountedAnswer,
     FieldShape,
     Rule,
@@ -97,9 +98,10 @@ class Case:
             answered since. The field's queue entry waits while it stands and the field is not
             Final (UC-06 V5).
         hold: The field waits for an expert's answer before it may become Final.
-        strict: A species field where a current answer names a sensitive species (D-948).
-        sensitive_animal: A field that describes an animal of a sensitive species: its
+        sensitive: The field asks the stricter lead of a sensitive species: a species field where a
+            current answer names one (D-948), or a field that describes an animal of one: its
             individual, its count, its sex or its life stage (D-727, D-948).
+        kind: What the field asks. A sensitive species and an individual also ask for experts.
     """
 
     blank_leads: bool
@@ -107,8 +109,8 @@ class Case:
     flag: bool
     flagged: bool
     hold: bool
-    strict: bool
-    sensitive_animal: bool
+    sensitive: bool
+    kind: FieldKind
 
     @classmethod
     def of(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # The answers, the field, its vote and the three marks of a reading.
@@ -163,9 +165,26 @@ class Case:
             flag=flag,
             flagged=flagged,
             hold=(flag and not waiver.flag) or (disputed and blank_leads and not answered),
-            strict=shape.kind is FieldKind.SPECIES and names_sensitive_species(kept, shape),
-            sensitive_animal=shape.animal_is_sensitive,
+            sensitive=names_sensitive_species(kept, shape)
+            if shape.kind is FieldKind.SPECIES
+            else shape.animal_is_sensitive,
+            kind=shape.kind,
         )
+
+    def unknown_waits(self, leader: str) -> bool:
+        """Tell whether a leading unknown leaves the field to an expert.
+
+        Only experts' unknown answers vote on every field but the individual's, so a leading
+        unknown waits for another of them (D-914). On an individual field an annotator's «not
+        identifiable» votes too, so it leads as any other answer does (UC-02 V15.2).
+
+        Args:
+            leader: The leading option of the field's vote.
+
+        Returns:
+            True when the unknown leads a field other than the individual's.
+        """
+        return leader == AnswerKind.UNKNOWN.value and self.kind is not FieldKind.INDIVIDUAL
 
     def demand(self, rule: Rule, waiver: Waiver) -> Demand:
         """Give what the rule demands of the field's standings in these cases.
@@ -175,7 +194,7 @@ class Case:
             waiver: The experts that this reading waives.
 
         Returns:
-            The target, the people and, for a sensitive species, the experts it demands.
+            The target, the people and, for a sensitive species or an individual, the experts.
         """
         if self.blank_leads:
             # A blank keeps its own minimum of people and its own weights (D-277, D-692). A
@@ -184,16 +203,21 @@ class Case:
             blank = rule.blank
             return Demand(target, blank.minimum_people, blank.annotator, blank.expert)
         ordinary = Demand(rule.target, rule.minimum_people, rule.annotator, rule.expert)
-        if self.strict and not waiver.sensitive:
+        if self.sensitive and self.kind is FieldKind.SPECIES and not waiver.sensitive:
             experts = ExpertsDemand(
                 rule.sensitive.experts, rule.sensitive.annotators_beside_one_expert
             )
             return replace(ordinary, target=rule.sensitive.target, experts=experts)
-        if self.strict or self.sensitive_animal or (self.flag and waiver.flag):
+        confirmed = self.kind is FieldKind.INDIVIDUAL and rule.individual_needs_expert
+        waived = (self.flag and waiver.flag) or (confirmed and waiver.sensitive)
+        if self.sensitive or waived:
             # A waived expert leaves the stricter lead alone to make the field Final (D-273). A
             # field that describes a sensitive animal asks it too: its individual, its count, its
-            # sex and its life stage (D-727, D-948). D-286's expert on the individual waits.
-            return replace(ordinary, target=rule.sensitive.target)
+            # sex and its life stage (D-727, D-948). A waived flag asks it of every field.
+            ordinary = replace(ordinary, target=rule.sensitive.target)
+        if confirmed and not waiver.sensitive:
+            # Annotators propose the individual and one expert confirms it (D-286).
+            return replace(ordinary, experts=_one_expert(ordinary))
         return ordinary
 
     def need(self, demand: Demand, rule: Rule, standings: Sequence[Standing]) -> Need:
@@ -214,7 +238,7 @@ class Case:
         # A held field and a leading unknown wait for an expert's answer, since an annotator's
         # unknown is a flag and no annotator ends a hold (D-246, D-564, D-914).
         annotators = 0
-        if not self.hold and standings[0].option != AnswerKind.UNKNOWN.value:
+        if not self.hold and not self.unknown_waits(standings[0].option):
             annotators = max(demand.annotators_for(standing) for standing in standings)
         # The first expert or specialist who agrees ends a flag and a hold, and with the flag the
         # stricter lead of a waived flag. Her answer also carries her grant, which ends the
@@ -245,12 +269,25 @@ def annotators_answering(kept: Sequence[CountedAnswer]) -> int:
 def raises_doubt(given: CountedAnswer) -> bool:
     """Tell whether an answer sends its field to an expert.
 
-    An annotator's unknown is a flag too (D-564).
+    An annotator's unknown is a flag too (D-564), except on an individual field, where «not
+    identifiable» is a vote (UC-02 V15.2).
 
     Args:
         given: A current answer.
 
     Returns:
-        True for a flagged answer and for an annotator's unknown.
+        True for a flagged answer, and for an annotator's unknown that is no vote.
     """
-    return given.flagged or (given.kind is AnswerKind.UNKNOWN and given.role is Role.ANNOTATOR)
+    doubts = given.kind is AnswerKind.UNKNOWN and not given.unknown_votes
+    return given.flagged or (doubts and given.role is Role.ANNOTATOR)
+
+
+def _one_expert(demand: Demand) -> ExpertsDemand:
+    # The annotators beside her are as many as complete the lead and the people of one expert, so
+    # the field goes to her once they agree and asks no annotator in vain (D-286, D-541).
+    beside = max(
+        answers_for(demand.target - demand.per_expert, demand.per_annotator),
+        demand.minimum_people - PEOPLE_OF_AN_EXPERT,
+        1,
+    )
+    return ExpertsDemand(experts=1, annotators_beside_one_expert=beside)

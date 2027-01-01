@@ -26,6 +26,7 @@ from typing import Final, Literal
 from pydantic import AwareDatetime, Field
 
 from pacha.desktop_shell.audience import NoticeAudience
+from pacha.desktop_shell.individual_notices import ONLY_STOPPING, IndividualStoppedNotice
 from pacha.desktop_shell.notice_board import (
     NoticeBoard,
     Reading,
@@ -945,6 +946,9 @@ type ReactionMaker = Callable[[OwnFile, NoticeAudience], RecordHandler]
 """Makes a reaction over the shell's file and its audience."""
 
 
+# A record that can change a field's state may complete an escalation (UC-19 E7.1) and stop the
+# answers on an animal's individual (UC-48 E2, E9).
+_JUDGED_AGAIN: Final = (SettledEscalationNotice, IndividualStoppedNotice)
 # The map from record type to the makers of its reactions. A new reaction is one class and one line
 # here (C13 of D-1066); the subscriber hands a record to every maker of its type, after the notice
 # that tells an author her act was refused (pacha.desktop_shell.subscriber). A changed reaction is
@@ -956,34 +960,33 @@ type ReactionMaker = Callable[[OwnFile, NoticeAudience], RecordHandler]
 # to other events, and the planner decides their kinds (D-1114).
 REACTIONS: Final[Mapping[str, tuple[ReactionMaker, ...]]] = MappingProxyType(
     {
-        "Answer": (LateAnswerNotice, SettledEscalationNotice),
+        "Answer": (LateAnswerNotice, *_JUDGED_AGAIN),
         # A decision that counts late answers moves their fields as the answers would (CE-7).
-        "LateActsDecision": (LateAnswerNotice, SettledEscalationNotice),
+        "LateActsDecision": (LateAnswerNotice, *_JUDGED_AGAIN),
         # A take that comes after its answers gives them their votes, so it moves their fields as
         # the answers would, even when the take itself does not count (CE-7).
-        "BatchAssignment": (LateAnswerNotice, SettledEscalationNotice),
+        "BatchAssignment": (LateAnswerNotice, *_JUDGED_AGAIN),
         "Cancellation": (CancellationNotice,),
         # A replacement issues an escalation, which may have nothing left to answer (UC-19 E7.1).
         "Reassignment": (ReassignmentNotice, SettledEscalationNotice),
         "HandBack": (TimeRanOutNotice,),
         "RoleGrant": (RoleRemovedNotice,),
         # A new version of the rule, or a record that changes which tracks show one animal, may take
-        # a field out of Final (D-943) or complete an escalation (UC-19 E7.1).
-        "BoundingBox": (LateAnswerNotice, SettledEscalationNotice),
-        "ConsensusRule": (LateAnswerNotice, SettledEscalationNotice),
-        "FieldOfASequence": (LateAnswerNotice, SettledEscalationNotice),
-        "RemovalRecord": (LateAnswerNotice, SettledEscalationNotice),
-        "Track": (LateAnswerNotice, SettledEscalationNotice),
-        # Each other record that can change a field's state may complete an escalation (UC-19 E7.1).
+        # a field out of Final (D-943), complete an escalation (UC-19 E7.1) or stop the answers on
+        # an animal's individual with its species (UC-48 E2, E9).
+        "BoundingBox": (LateAnswerNotice, *_JUDGED_AGAIN),
+        "ConsensusRule": (LateAnswerNotice, *_JUDGED_AGAIN),
+        "FieldOfASequence": (LateAnswerNotice, *_JUDGED_AGAIN),
+        "RemovalRecord": (LateAnswerNotice, *_JUDGED_AGAIN),
+        "Track": (LateAnswerNotice, *_JUDGED_AGAIN),
+        **dict.fromkeys(("FieldValue", "Message", "Species", "TaxonomicGroup"), _JUDGED_AGAIN),
         "Escalation": (SettledEscalationNotice,),
-        "FieldValue": (SettledEscalationNotice,),
-        "Message": (SettledEscalationNotice,),
-        "Species": (SettledEscalationNotice,),
-        "TaxonomicGroup": (SettledEscalationNotice,),
+        # These records only tell the authors whose answers on an individual they stopped.
+        **dict.fromkeys(ONLY_STOPPING, (IndividualStoppedNotice,)),
         "GiveBack": (GiveBackNotice, SettledEscalationNotice),
-        "Discard": (AnswersDiscardedNotice, SettledEscalationNotice),
+        "Discard": (AnswersDiscardedNotice, *_JUDGED_AGAIN),
         "Merge": (MergeUndoneNotice, SettledEscalationNotice),
-        "Calibration": (CalibrationAcceptedNotice, SettledEscalationNotice),
+        "Calibration": (CalibrationAcceptedNotice, *_JUDGED_AGAIN),
         "CalibrationPrepared": (CalibrationAwaitsNotice,),
         "ComputerKeyRegistration": (ComputerAddedNotice,),
         "CardMedium": (MediumInRepairNotice,),

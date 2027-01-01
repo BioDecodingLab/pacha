@@ -56,6 +56,7 @@ from tests.support.catalogue_scene import (
     final_species,
     on_track,
     sighting,
+    species_stops,
 )
 from tests.support.consensus import FakeExperts
 from tests.support.identification_queries import IdentifyingScene
@@ -242,6 +243,7 @@ def test_an_answer_on_an_animal_that_left_the_species_keeps_no_two_individuals_a
     pair = IndividualMerge(kept=first, absorbed=second, characteristics=frozenset(), description="")
     before = service.get_merge_refusal(EXPERT, pair)
     final_species(catalogue.world, named, sequence, str(uuid.uuid4()))
+    species_stops(catalogue.world, second)
 
     after = service.get_merge_refusal(EXPERT, pair)
 
@@ -556,6 +558,7 @@ def test_an_answer_on_an_animal_that_left_the_species_waits_for_nothing(
     answered(catalogue.world, oso, track=track, sequence=sequence)
     before = catalogue.world.service.get_individual_detail(EXPERT, oso)
     final_species(catalogue.world, track, sequence, str(uuid.uuid4()))
+    species_stops(catalogue.world, oso)
 
     after = catalogue.world.service.get_individual_detail(EXPERT, oso)
 
@@ -718,6 +721,7 @@ def test_an_answer_naming_an_individual_of_a_species_its_animal_left_keeps_nothi
     track, sequence = TrackId(uuid.uuid4()), SequenceId(uuid.uuid4())
     answered(catalogue.world, oso, track=track, sequence=sequence)
     final_species(catalogue.world, track, sequence, str(uuid.uuid4()))
+    species_stops(catalogue.world, oso)
     with catalogue.world.own.transaction() as connection:
         connection.execute("UPDATE observation SET arrived_at = ?", (SEEN_AT.isoformat(),))
 

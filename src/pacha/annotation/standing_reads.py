@@ -12,7 +12,8 @@ import sqlite3
 from collections.abc import Collection
 
 from pacha.annotation.answering import OwnStanding
-from pacha.shared_kernel.enumerations import AnswerState, FieldState, NotCountedReason
+from pacha.shared_kernel.enumerations import AnswerState, FieldState
+from pacha.shared_kernel.given_answers import KEEPS_ITS_PLACE
 from pacha.shared_kernel.identifiers import ObservationFieldId, PersonId, SequenceId
 from pacha.shared_kernel.sequence_states import field_state
 from pacha.shared_kernel.views import identifier_list
@@ -50,15 +51,15 @@ class StandingReads:
         # The largest flag of her answers is None without an answer, 0 without a flag and 1 with
         # one, so one read tells both facts.
         (flag,) = self._connection.execute(
-            "SELECT MAX(a.flagged) FROM answer a JOIN observation o ON o.id = a.id"
+            "SELECT MAX(a.flagged) FROM answer a"  # noqa: S608  # nosec B608  # Fixed text, no value.
+            " JOIN observation o ON o.id = a.id"
             " JOIN field_of_a_sequence s ON s.id = o.field_of_a_sequence"
             " WHERE a.classified_by = ? AND s.sequence = ? AND a.state = ?"
-            " AND COALESCE(a.not_counted_reason, '') != ?",
+            f" AND {KEEPS_ITS_PLACE.format(answer='a')}",
             (
                 self._annotator,
                 str(sequence),
                 AnswerState.CURRENT.value,
-                NotCountedReason.DISCARDED_BY_A_COORDINATOR.value,
             ),
         ).fetchone()
         (tracks,) = self._connection.execute(

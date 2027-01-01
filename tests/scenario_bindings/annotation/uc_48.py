@@ -5,8 +5,9 @@ flow reads a notice, and Media's world where a flow repairs a file. Flow V4 runs
 ``uc_48_escalation``, where an expert escalates and a specialist gives the animal back. Flow E7 runs
 in ``uc_48_repair``, where a view fails to open, and flow E8 in ``uc_48_gone_file``, where a file
 is in «Papelera» or erased. Flows main, V5, V6, V7, E1, E3, E4 and E5 run in
-``uc_48_identifying``, which reads the animal, its candidates, her answer and the vote. Every other
-flow reports pending, with the reason that ``uc_48_identifying`` gives
+``uc_48_identifying``, which reads the animal, its candidates, her answer and the vote.
+``uc_48_species`` adds the steps of V1, V2, V3, E2 and E9 to that world. Flows V7, E3 and E10
+report pending, with the reasons that ``uc_48_identifying`` gives
 (tests/acceptance/steps/scenario.py).
 """
 
@@ -17,11 +18,15 @@ from pathlib import Path
 from typing import Self
 
 from tests.acceptance.steps.scenario import Step
+
+# pylint: disable-next=unused-import  # Importing it registers the steps of five flows.
+from tests.scenario_bindings.annotation import uc_48_species  # noqa: F401  # As said above.
 from tests.scenario_bindings.annotation.uc_48_escalation import BearWorld
 from tests.scenario_bindings.annotation.uc_48_gone_file import GoneFileFlow
 from tests.scenario_bindings.annotation.uc_48_identifying import IdentifyingFlows
 from tests.scenario_bindings.annotation.uc_48_repair import RepairFlow
 from tests.support.annotation import PartitionWorld
+from tests.support.exchange_world import world_in
 from tests.support.scenario_worlds import ShellBeside, digest_of
 
 
@@ -68,6 +73,15 @@ class Uc48World:
                 self.flows = GoneFileFlow.on(self.world, self.folder, self.stack)
             else:
                 self.flows = IdentifyingFlows.on(self.world)
+                if step.flow == "V1":
+                    shared = self.folder / "shared"
+                    shared.mkdir()
+                    self.flows.exchange = self.stack.enter_context(world_in(shared))
+                if step.flow in {"E2", "E9"}:
+                    # The two flows read what PACHA tells the authors of the stopped answers.
+                    self.flows.shell = self.stack.enter_context(
+                        ShellBeside.beside(self.world, self.folder / "shell")
+                    )
         return self.flows
 
     def given(self, step: Step) -> None:

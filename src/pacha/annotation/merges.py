@@ -278,3 +278,26 @@ def merged_fields(
     """
     del arrival  # The judge reads only the merges that arrived, as the docstring says.
     return fields_naming(connection, (str(record.body["kept"]), str(record.body["absorbed"])))
+
+
+def created_individual_fields(
+    connection: sqlite3.Connection, record: Record, arrival: ArrivalKey | None
+) -> list[FieldOfASequenceId]:
+    """Give the fields whose answers name an individual, once the record that creates it arrives.
+
+    The creation gives the individual's species, which decides whether an answer that names it
+    counts (UC-48 E2). The creation and the answer of one act arrive in either order (D-1091). A
+    later version of the individual changes no species, so it touches no field.
+
+    Args:
+        connection: The connection to Annotation's own file.
+        record: The individual's record, whichever version.
+        arrival: The record's arrival key, or None while it waits.
+
+    Returns:
+        The fields of a sequence with an arrived answer that names the individual, in the order of
+        their identifiers.
+    """
+    if arrival is None or record.superseded_record is not None:
+        return []
+    return fields_naming(connection, (str(record.body["individual"]),))

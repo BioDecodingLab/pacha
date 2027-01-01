@@ -86,7 +86,9 @@ TABLES: Final = Tables(
             '  "assignment" TEXT, -- A85: Assignment\n'
             '  "accepted_from" TEXT NOT NULL, -- frozenset[ModelId]: the models she accepted\n'
             "  -- Optional[bool]: whether the arrival check refused its record\n"
-            '  "refused_on_arrival" INTEGER\n'
+            '  "refused_on_arrival" INTEGER,\n'
+            "  -- Optional[bool]: 1 while the species stops the answer; none before it was judged\n"
+            '  "stopped_by_species" INTEGER\n'
             ") STRICT"
         ),
         (
@@ -1021,6 +1023,20 @@ TABLES: Final = Tables(
             '  "rank" TEXT NOT NULL, -- TaxonRank: family, order or class\n'
             '  "taxonomic_group" TEXT NOT NULL, -- A196: TaxonomicGroup of that rank\n'
             '  PRIMARY KEY ("species", "rank")\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "stopped_individual_answer" (\n'
+            "  -- RecordId: the record that changed the animal's species\n"
+            '  "record" TEXT NOT NULL,\n'
+            "  -- FieldOfASequenceId: the individual field\n"
+            '  "field_of_a_sequence" TEXT NOT NULL,\n'
+            "  -- bool: 0 when the species became Final as another species\n"
+            '  "species_open" INTEGER NOT NULL\n'
+            '    CHECK ("species_open" IN (0, 1)),\n'
+            "  -- JSON: each PersonId whose current answer it stopped\n"
+            '  "authors" TEXT NOT NULL,\n'
+            '  PRIMARY KEY ("record", "field_of_a_sequence")\n'
             ") STRICT"
         ),
         (

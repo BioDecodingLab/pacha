@@ -16,10 +16,14 @@ from pacha.annotation.sequence_fields import field_identifier, insert_field_row
 from pacha.shared_kernel.enumerations import FieldReaders, FieldState, ReviewReason, Role
 from pacha.shared_kernel.field_reading import sequences_left_to
 from pacha.shared_kernel.files import Module, to_column
-from pacha.shared_kernel.identifiers import SequenceId, TrackId
+from pacha.shared_kernel.identifiers import PersonId, SequenceId, TrackId
 from pacha.shared_kernel.views import OwnerFile
 from tests.support.annotation import PartitionWorld
+from tests.support.answers import AnswerScene
+from tests.support.catalogue_scene import species_stops
+from tests.support.clock import START
 from tests.support.consensus import FakeExperts, FoundedBatch, Voter, open_track
+from tests.support.named_tapirs import TapirScene, known
 
 _ANNOTATOR = frozenset({Role.ANNOTATOR})
 
@@ -351,3 +355,37 @@ def test_a_restricted_field_leaves_a_sequence_only_to_those_who_may_answer_it(
     scene.change("UPDATE observation_field SET readers = ?", FieldReaders.COORDINATORS_ONLY.value)
 
     assert scene.left(frozenset(roles)) == ([scene.batch.sequence] if waits else [])
+
+
+def test_her_work_and_the_kernel_leave_her_a_sequence_whose_species_was_corrected(
+    tmp_path: Path,
+) -> None:
+    with PartitionWorld.open(tmp_path) as world:
+        scene = TapirScene.over(AnswerScene.take(world))
+        answers, named = scene.answers, (scene.tapir("T-07"), scene.tapir("T-08"))
+        with world.by_hand() as rows:
+            # The kernel reads the work of a take whose record arrived (D-370).
+            rows.execute(
+                "UPDATE batch_assignment SET covered_sequences ="
+                " json_set(covered_sequences, '$.arrival', json_object('stamp', ?, 'record', id))",
+                (to_column(START),),
+            )
+        tracks = (answers.track, scene.second_track)
+        coordinator = PersonId(uuid.uuid4())
+        world.people.give(coordinator, Role.COORDINATOR)
+        answers.record(scene.naming(dict(zip(tracks, map(known, named), strict=True))))
+
+        def left() -> tuple[int, bool]:
+            file = OwnerFile.of(world.folder, Module.ANNOTATION)
+            by_kernel = list(file.rows(*sequences_left_to(answers.holder, _ANNOTATOR)))
+            # PACHA lists a batch here once its people have nothing left in it (UC-07 V8.1).
+            finished = world.service.list_batches_with_open_fields(coordinator)
+            return len(by_kernel), finished == []
+
+        once_answered = left()
+        for tapir in named:
+            species_stops(world, tapir)
+
+        # Until she answers again, no screen may show her a Final value of the sequence (UC-16).
+        assert once_answered == (0, False)
+        assert left() == (1, True)

@@ -26,6 +26,7 @@ from pacha.shared_kernel.enumerations import (
     Role,
 )
 from pacha.shared_kernel.errors import UnknownIdentifierError
+from pacha.shared_kernel.given_answers import COUNTS_ONCE_FINAL
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BatchId,
@@ -229,7 +230,11 @@ class DistributionReads:
     def standing_answers(
         self, person: PersonId, assignment: AssignmentId | None
     ) -> list[tuple[ObservationId, FieldOfASequenceId]]:
-        """List the answers of a person that count now, with the field of a sequence of each.
+        """List the answers of a person that stand, with the field of a sequence of each.
+
+        A coordinator reads them before she discards, so an answer on an individual that its
+        animal's species stops is listed too: the discard takes it, as
+        ``BatchActReads.answers_on_fields`` does (UC-07 V1.1, V5.1, UC-48 E9).
 
         Args:
             person: The person.
@@ -239,8 +244,9 @@ class DistributionReads:
             Each answer's identifier and its field's identifier, in the order of the answers.
         """
         rows = self._connection.execute(
-            "SELECT a.id, o.field_of_a_sequence FROM answer a JOIN observation o ON o.id = a.id"
-            " WHERE a.classified_by = ? AND a.state = ? AND a.counted = 1"
+            "SELECT a.id, o.field_of_a_sequence"  # noqa: S608  # nosec B608  # Fixed text, no value.
+            " FROM answer a JOIN observation o ON o.id = a.id WHERE a.classified_by = ?"
+            f" AND a.state = ? AND {COUNTS_ONCE_FINAL.format(answer='a')}"
             " AND a.id NOT IN (SELECT answer FROM discard_discarded_answers)"
             " AND (? IS NULL OR a.assignment = ?) ORDER BY a.id",
             (
@@ -279,7 +285,10 @@ class DistributionReads:
     def votes(
         self, fields: Iterable[FieldOfASequenceId]
     ) -> dict[FieldOfASequenceId, tuple[Vote, ...]]:
-        """Read the counted answers on some fields of sequences, one vote for each answer.
+        """Read the answers that stand on some fields of sequences, one vote for each answer.
+
+        They are the answers that ``standing_answers`` lists for one person, so each answer of
+        hers has its vote here, one that waits for its animal's species included.
 
         Args:
             fields: The identifiers of the fields of sequences.
@@ -291,10 +300,11 @@ class DistributionReads:
         chosen = self._chosen_values(listed)
         found: dict[FieldOfASequenceId, list[Vote]] = defaultdict(list)
         for field, answer, person, role, kind, number in self._connection.execute(
-            "SELECT o.field_of_a_sequence, a.id, a.classified_by, a.author_role, a.answer_kind,"
+            "SELECT o.field_of_a_sequence,"  # noqa: S608  # nosec B608  # Fixed text, no value.
+            " a.id, a.classified_by, a.author_role, a.answer_kind,"
             " o.number_value FROM answer a JOIN observation o ON o.id = a.id"
             " WHERE o.field_of_a_sequence IN (SELECT value FROM json_each(?))"
-            " AND a.state = ? AND a.counted = 1"
+            f" AND a.state = ? AND {COUNTS_ONCE_FINAL.format(answer='a')}"
             " AND a.id NOT IN (SELECT answer FROM discard_discarded_answers) ORDER BY a.id",
             (listed, AnswerState.CURRENT.value),
         ):

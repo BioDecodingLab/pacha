@@ -15,6 +15,7 @@ from pacha.annotation.batch_acts import ActId
 from pacha.annotation.domain import BatchMembership
 from pacha.shared_kernel.enumerations import AssignmentState
 from pacha.shared_kernel.files import to_column
+from pacha.shared_kernel.given_answers import COUNTS_ONCE_FINAL
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BatchId,
@@ -81,7 +82,7 @@ class BatchActReads:
         return tuple(ActId(uuid.UUID(str(row[0]))) for row in rows)
 
     def answers_given(self, batch: BatchId) -> list[ObservationId]:
-        """List the answers given in the batch that count now.
+        """List the answers given in the batch that count, or wait for their animal's species.
 
         Args:
             batch: The batch.
@@ -90,8 +91,9 @@ class BatchActReads:
             The answers' identifiers, in the order of their identifiers.
         """
         rows = self._connection.execute(
-            "SELECT a.id FROM answer a JOIN batch_assignment t ON t.id = a.assignment"
-            " WHERE t.batch = ? AND a.counted = 1 ORDER BY a.id",
+            "SELECT a.id FROM answer a"  # noqa: S608  # nosec B608  # Fixed text, no value.
+            " JOIN batch_assignment t ON t.id = a.assignment"
+            f" WHERE t.batch = ? AND {COUNTS_ONCE_FINAL.format(answer='a')} ORDER BY a.id",
             (str(batch),),
         ).fetchall()
         return [ObservationId(uuid.UUID(str(row[0]))) for row in rows]
@@ -124,7 +126,7 @@ class BatchActReads:
     def answers_on_fields(
         self, assignment: AssignmentId, fields: Iterable[ObservationFieldId]
     ) -> list[ObservationId]:
-        """List the answers of one assignment on some fields that count now.
+        """List the answers of one assignment on some fields that count or wait for a species.
 
         A coordinator who discards an assignment's answers on named fields discards these, for
         every sequence of the assignment (UC-07 V2.1, V5.1; D-967). An answer that does not count
@@ -138,9 +140,10 @@ class BatchActReads:
             The answers' identifiers, in the order of their identifiers.
         """
         rows = self._connection.execute(
-            "SELECT a.id FROM answer a JOIN observation o ON o.id = a.id"
+            "SELECT a.id FROM answer a"  # noqa: S608  # nosec B608  # Fixed text, no value.
+            " JOIN observation o ON o.id = a.id"
             " JOIN field_of_a_sequence f ON f.id = o.field_of_a_sequence"
-            " WHERE a.assignment = ? AND a.counted = 1"
+            f" WHERE a.assignment = ? AND {COUNTS_ONCE_FINAL.format(answer='a')}"
             " AND f.field IN (SELECT value FROM json_each(?)) ORDER BY a.id",
             (str(assignment), identifier_list(fields)),
         ).fetchall()

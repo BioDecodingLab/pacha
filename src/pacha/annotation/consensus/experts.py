@@ -9,7 +9,7 @@ computer shares (D-694, D-1091). A grant made at 10:00 whose record arrives at 1
 leaves the waiver of an answer that arrived at 11:00 as it was.
 """
 
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -171,6 +171,34 @@ def people_admitted(
         return coordinators
     on_hand = experts.experts_at(organisation, arrival)
     return coordinators | on_hand.experts | on_hand.specialists
+
+
+def those_who_may_see(
+    experts: ExpertsInForce | None,
+    organisation: OrganisationId,
+    readers: FieldReaders,
+    people: Collection[PersonId],
+    arrival: ArrivalKey,
+) -> frozenset[PersonId]:
+    """Keep the people who may still see a field, whom alone PACHA tells of it (UC-18 V5.2, D-955).
+
+    Args:
+        experts: Reads who held a role at an arrival, or None where no reader is wired. PACHA then
+            tells nobody of a restricted field, since nothing says who holds a role.
+        organisation: The field's organisation.
+        readers: Who may read the field.
+        people: The people whom a record concerns, such as the authors of its answers.
+        arrival: The arrival at which the roles are read.
+
+    Returns:
+        Those of them who may see the field; all of them for a field that every member reads.
+    """
+    if readers is FieldReaders.EVERY_MEMBER:
+        return frozenset(people)
+    if experts is None:
+        return frozenset()
+    admitted = people_admitted(experts, organisation, readers, arrival) or frozenset()
+    return admitted & frozenset(people)
 
 
 def experts_who_may_see(

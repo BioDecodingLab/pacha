@@ -21,6 +21,7 @@ from uuid import UUID
 from pacha.annotation.domain import WORKING_STATES, BatchAssignment
 from pacha.annotation.escalation_records import escalated_fields
 from pacha.shared_kernel.enumerations import AssignmentKind, AssignmentState, HandBackReason
+from pacha.shared_kernel.given_answers import COUNTS_ONCE_FINAL
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BatchId,
@@ -57,7 +58,8 @@ class AnswerRow:
     Attributes:
         sequence: The sequence the answer is on.
         field: The field of that sequence the answer is on.
-        counted: Whether the answer counts toward the consensus rule (C112).
+        counted: Whether the answer counts toward the consensus rule (C112), or will count once
+            the species of its animal is Final (UC-48 E9).
         arrived: Whether its record reached the cloud store, so it has an arrival stamp.
     """
 
@@ -299,7 +301,8 @@ class AssignmentReads:
             One row for each answer, in the order of its sequence and field.
         """
         rows = self.connection.execute(
-            "SELECT o.sequence, o.field_of_a_sequence, a.counted, o.arrived_at FROM answer a"
+            "SELECT o.sequence, o.field_of_a_sequence,"  # noqa: S608  # nosec B608  # Fixed text, no value.
+            f" {COUNTS_ONCE_FINAL.format(answer='a')}, o.arrived_at FROM answer a"
             " JOIN observation o ON o.id = a.id WHERE a.assignment = ?"
             " ORDER BY o.sequence, o.field_of_a_sequence",
             (str(assignment),),
@@ -503,8 +506,9 @@ class AssignmentReads:
 
     def _fields_she_answered(self, person: PersonId) -> set[FieldOfASequenceId]:
         rows = self.connection.execute(
-            "SELECT o.field_of_a_sequence FROM answer a JOIN observation o ON o.id = a.id"
-            " WHERE a.classified_by = ? AND a.counted = 1",
+            "SELECT o.field_of_a_sequence"  # noqa: S608  # nosec B608  # Fixed text, no value.
+            " FROM answer a JOIN observation o ON o.id = a.id WHERE a.classified_by = ?"
+            f" AND {COUNTS_ONCE_FINAL.format(answer='a')}",
             (str(person),),
         )
         return {FieldOfASequenceId(UUID(str(row[0]))) for row in rows}

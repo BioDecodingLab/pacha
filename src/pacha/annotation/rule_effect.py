@@ -41,6 +41,7 @@ from pacha.annotation.arrival_roles import RolesHeld
 from pacha.annotation.batch_records import ASKED_FIELDS, answered_by
 from pacha.annotation.batch_recount import STATES_OF_SEQUENCE
 from pacha.annotation.consensus.calibrated import LAST_RECORD, Weights
+from pacha.annotation.consensus.corrections import CorrectionQueue
 from pacha.annotation.consensus.experts import ExpertsInForce
 from pacha.annotation.consensus.field_states import AnswerRoles, FieldStates
 from pacha.annotation.consensus.finality import finality_requirements, sureness
@@ -80,6 +81,7 @@ from pacha.shared_kernel.enumerations import (
     Role,
 )
 from pacha.shared_kernel.field_reading import joined_no_other
+from pacha.shared_kernel.given_answers import STILL_ANSWERS
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BatchCode,
@@ -203,9 +205,10 @@ _UNANSWERED: Final = (
 # A discarded answer counts as no answer (D-521), and each person counts once, so the answer that
 # her newer one superseded adds nobody (D-419).
 _ANSWERED: Final = (
-    "SELECT DISTINCT a.classified_by, a.author_role FROM answer a"
+    "SELECT DISTINCT a.classified_by, a.author_role"  # noqa: S608  # nosec B608  # Fixed text, no value.
+    " FROM answer a"
     " JOIN observation o ON o.id = a.id WHERE o.field_of_a_sequence = ?"
-    " AND a.id NOT IN (SELECT answer FROM discard_discarded_answers)"
+    f" AND {STILL_ANSWERS.format(answer='a')}"
 )
 
 _EXPERT_ROLES: Final = frozenset(role.value for role in EXPERT_ROLES)
@@ -567,8 +570,10 @@ class RuleEffects:
             boxes_changing = voted.changes(boxes_before, states)
             # A Final field keeps its place in a review batch while an entry of the queue waits on
             # it, so the entries follow the judgements before the people are counted (UC-16 V14).
-            ReviewQueue(self._connection).keep_without_a_draw(
-                {row: each.after for row, each in judged.items()}
+            after = {row: each.after for row, each in judged.items()}
+            ReviewQueue(self._connection).keep_without_a_draw(after)
+            CorrectionQueue(self._connection, self._experts, states.judged_before).keep(
+                after, decided
             )
             lacking = [self._people_lacking(batch, states) for batch in held]
             completing = tuple(self._completing(unfinished, judged, name_of))

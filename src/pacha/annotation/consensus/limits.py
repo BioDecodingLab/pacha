@@ -46,6 +46,7 @@ from pacha.annotation.doubt_reads import DoubtRows, RowInReview
 from pacha.annotation.ports import BatchLimits
 from pacha.shared_kernel.enumerations import AnswerState, FieldState, MembershipEnd
 from pacha.shared_kernel.files import OwnFile
+from pacha.shared_kernel.given_answers import COUNTS_ONCE_FINAL, STILL_ANSWERS
 from pacha.shared_kernel.identifiers import (
     BatchId,
     FieldOfASequenceId,
@@ -101,10 +102,12 @@ _SEQUENCES_THAT_OPEN: Final = (
 # computer alone, a discarded one counts as no answer, and a newer answer of the same person takes
 # the place of a superseded one (D-370, D-521, D-419).
 _ANSWERS_ON_SEQUENCE: Final = (
-    "SELECT f.field, f.id, a.id, a.classified_by, a.counted FROM field_of_a_sequence f"
+    "SELECT f.field, f.id, a.id, a.classified_by,"  # noqa: S608  # nosec B608  # Fixed text, no value.
+    f" {COUNTS_ONCE_FINAL.format(answer='a')}"
+    " FROM field_of_a_sequence f"
     " JOIN observation o ON o.field_of_a_sequence = f.id JOIN answer a ON a.id = o.id"
     " WHERE f.sequence = ? AND o.arrived_at IS NOT NULL AND a.state = ?"
-    " AND a.id NOT IN (SELECT answer FROM discard_discarded_answers)"
+    f" AND {STILL_ANSWERS.format(answer='a')}"
 )
 _WHO_SHOWED: Final = (
     "SELECT DISTINCT person FROM shown_field"
@@ -256,8 +259,9 @@ class _Given:
         field: The observation field answered.
         row: The field of the sequence answered, which belongs to one animal.
         author: Who answered.
-        counts: Whether the consensus rule counts the answer. The rule leaves out an answer that
-            arrived after its assignment closed, for example, yet its author is not asked again.
+        counts: Whether the consensus rule counts the answer, or will count it once the species
+            of its animal is Final. The rule leaves out an answer that arrived after its
+            assignment closed, for example, yet its author is not asked again.
     """
 
     field: str

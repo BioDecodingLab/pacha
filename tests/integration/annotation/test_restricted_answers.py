@@ -134,6 +134,28 @@ def test_judging_the_field_again_keeps_an_answer_that_arrived_before_the_restric
     assert restricting.verdicts() == [(1, None)]
 
 
+def test_an_answer_that_waits_for_its_species_loses_its_place_to_a_restriction_before_it(
+    restricting: _Restricting,
+) -> None:
+    world, listed = restricting.world, restricting.scene.listed
+    world.arrive(*restricting.answer_apart())
+    ((field,),) = world.rows("SELECT id FROM field_of_a_sequence WHERE field = ?", str(listed))
+    _seed_version(world, listed, _KEPT)
+
+    with world.own.transaction() as connection:
+        connection.execute("UPDATE answer SET counted = 0, stopped_by_species = 1")
+        refuse_restricted_answers(
+            connection, world.people, FieldOfASequenceId(uuid.UUID(str(field)))
+        )
+
+    # Without its mark, the answer stays out once the species is Final again (UC-48 E9).
+    assert world.rows(
+        "SELECT a.counted, a.not_counted_reason, a.stopped_by_species FROM answer a"
+        " JOIN observation o ON o.id = a.id WHERE o.field_of_a_sequence = ?",
+        str(field),
+    ) == [(*_NOT_COUNTED, None)]
+
+
 def test_an_answer_that_arrives_after_the_restriction_does_not_count(
     restricting: _Restricting,
 ) -> None:
@@ -540,6 +562,7 @@ def test_the_tracks_of_the_open_sequence_give_no_individual_of_a_restricted_fiel
     # UC-02 E15.1, D-955: the individual's field is a field that a coordinator may restrict.
     scene = restricting.scene
     restricting.world.arrive(*restricting.answer_apart())
+    seen = str(uuid.uuid4())
     with restricting.world.own.transaction() as connection:
         connection.execute(
             "UPDATE observation_field SET kind = 'individual' WHERE id = ?", (str(scene.listed),)
@@ -547,13 +570,13 @@ def test_the_tracks_of_the_open_sequence_give_no_individual_of_a_restricted_fiel
         connection.execute(
             "INSERT INTO individual"
             " (id, code, confirmed, state, sighting_count, species, version, record)"
-            " VALUES ('seen', 'TAP-007', 1, 'confirmed', 1, ?, 1, ?)",
-            (str(uuid.uuid4()), str(uuid.uuid4())),
+            " VALUES (?, 'TAP-007', 1, 'Confirmed', 1, ?, 1, ?)",
+            (seen, str(uuid.uuid4()), str(uuid.uuid4())),
         )
         connection.execute(
-            "UPDATE observation SET named_individual = 'seen' WHERE field_of_a_sequence IN"
+            "UPDATE observation SET named_individual = ? WHERE field_of_a_sequence IN"
             " (SELECT id FROM field_of_a_sequence WHERE field = ?)",
-            (str(scene.listed),),
+            (seen, str(scene.listed)),
         )
     restricting.world.media.orders[scene.sequence] = scene.media
     before = restricting.world.service.list_tracks(scene.holder, scene.sequence)
