@@ -86,7 +86,7 @@ export const TakeAndStart: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await canvas.findByRole('radiogroup', { name: 'Lotes que puedes tomar' });
-    await canvas.findByText(/Quedan .* libres sobre los 2 GB reservados/u);
+    await canvas.findByText(/^De tus .* libres$/u);
   },
 };
 

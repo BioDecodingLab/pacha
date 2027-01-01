@@ -20,7 +20,7 @@ import {
   type BatchOffer,
   type ChipCounts,
   difficultyClass,
-  expectedWords,
+  estimateOf,
   grouped,
   nightPercent,
   periodWords,
@@ -121,7 +121,7 @@ function originOf(offer: BatchOffer, names: Names): string {
 
 function OfferRow({ offer, names }: OfferRowProps): ReactNode {
   const difficulty = difficultyClass(offer.difficulty);
-  const duration = expectedWords(offer.expected_duration);
+  const duration = estimateOf(offer);
   return (
     <RadioGroup.Item
       value={offer.batch}
@@ -207,7 +207,15 @@ export function OfferList({ offers, names, selected, onSelect }: OfferListProps)
         {others.length === 0 ? null : (
           <>
             {recommended === undefined ? null : (
-              <p className="offer-list__heading">{LIST.others}</p>
+              <div className="offer-list__others">
+                <p className="offer-list__heading">{LIST.others}</p>
+                <p className="offer-list__order">
+                  <span className="offer-list__order-icon" aria-hidden="true">
+                    <Glyph name="sort-ascending" />
+                  </span>
+                  {LIST.order}
+                </p>
+              </div>
             )}
             {others.map((offer) => (
               <OfferRow key={offer.batch} offer={offer} names={names} />

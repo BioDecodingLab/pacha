@@ -287,6 +287,9 @@ async function annotateTheBatch(annotator: Session): Promise<void> {
   await expect(start).toBeVisible({ timeout: CORE_WORK_MS });
   // The photos may still be on their way when the button shows.
   await expect(page.getByText(/^Llegaron los /u)).toBeVisible({ timeout: CORE_WORK_MS });
+  await expect(
+    page.getByRole('img', { name: 'Primera foto de la secuencia con la que empiezas' }),
+  ).toBeVisible({ timeout: CORE_WORK_MS });
   await expectScreen(annotator, 'taken-batch');
   await hands.press(start);
   // The first sequence of a new annotator opens with the guide of the first time (UC-02 V8).

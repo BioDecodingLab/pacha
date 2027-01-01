@@ -44,6 +44,7 @@ import {
   type BatchFilter,
   type BatchOffer,
   type ChipCounts,
+  diskWords,
   type ReviewOffer,
   roomWords,
   selectedOf,
@@ -59,6 +60,7 @@ import {
 import {
   anotherTakeText,
   type BannerText,
+  diskLine,
   EXCEPTIONS,
   filteredLine,
   filterRule,
@@ -74,7 +76,6 @@ import {
   REVIEW,
   reviewSubtitle,
   roomBackText,
-  roomCaption,
   roomChip,
   roomNoneText,
   roomSmallerText,
@@ -340,7 +341,7 @@ function TakeFlow({
     void start();
   }, []);
 
-  // The room above the floor of the chosen batch fills its pane and the chip. Each choice of a
+  // The room check of the chosen batch fills its pane and the chip. Each choice of a
   // batch reads its room again, because free space changes as media arrive and leave. `rooms`
   // keeps the last answer per batch, so a batch chosen again shows it until the new read replaces
   // it; a new list that keeps the same batch chosen reads nothing. The review pane shows no room:
@@ -873,7 +874,7 @@ function AnnotationOffering({
             <span className="take-room-chip__icon" aria-hidden="true">
               <Glyph name="hard-drives" />
             </span>
-            {roomChip(roomWords(room.free_above_floor))}
+            {roomChip(roomWords(room.free_room))}
           </span>
         )}
       </div>
@@ -927,25 +928,26 @@ function RoomDialog({ code, shortage, onClose, onSeeSmaller }: RoomDialogProps):
       />
     );
   }
+  const { room } = shortage;
+  const disk = diskWords(room);
   return (
     <TakeDialog
       mark={{ tile: DialogTile.Red, icon: <Glyph name="hard-drives" /> }}
       title={EXCEPTIONS.roomTitle}
-      description={roomNoneText(needs)}
+      description={roomNoneText(needs, disk.free)}
       actionLabel={EXCEPTIONS.understood}
       actionGlyph="check"
       onAction={onClose}
       onClose={onClose}
     >
       <div className="take-room">
-        {/* This dialog shows only when no room is free, so the bar of room stays empty. */}
         <ProgressBar
           label={EXCEPTIONS.roomBar}
-          done={0}
-          total={Math.max(shortage.needs, 1)}
+          done={room.disk_size - room.free_room}
+          total={Math.max(room.disk_size, 1)}
           tone={ProgressTone.Error}
         />
-        <p className="take-room__caption">{roomCaption(sizeWords(0), needs)}</p>
+        <p className="take-room__caption">{diskLine(disk)}</p>
       </div>
     </TakeDialog>
   );

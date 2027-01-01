@@ -2,7 +2,7 @@
  * The detail pane of Figma frame 48:1817: the batch's title and origin, the reasons of the
  * recommendation, its figures and the button that takes it (UC-01 main flow, steps 2 and 3).
  *
- * Each figure comes from `list_offered_batches` or from `get_room_check`; the pane names how
+ * Each figure comes from `list_offered_batches` or from `get_room_check`; the time line names how
  * PACHA estimated the time, as the coding rules ask of every result (CODING_RULES, section 1).
  */
 
@@ -18,15 +18,17 @@ import type { Names } from './reading.ts';
 import {
   type BatchOffer,
   difficultyClass,
-  expectedWords,
+  estimateOf,
   nightPercent,
   periodWords,
   reasonsFor,
   roomWords,
   sizeWords,
+  termsOf,
 } from './take-flow.ts';
 import {
   aboutDuration,
+  askedWords,
   DETAIL,
   DIFFICULTY_LABELS,
   nightDetail,
@@ -34,6 +36,7 @@ import {
   peopleDetail,
   roomLeft,
   sequencesLeft,
+  timeLine,
 } from './texts.ts';
 import './take-a-batch.css';
 
@@ -51,7 +54,7 @@ export interface OfferDetailProps {
   readonly offer: BatchOffer;
   /** The names of the surveys and cameras that are known. */
   readonly names: Names;
-  /** The media's size and the room above the floor, or undefined while the core reads them. */
+  /** The media's size and the disk's figures, or undefined while the core reads them. */
   readonly room: Schemas['RoomCheck'] | undefined;
   /** Whether a take is under way, which keeps the button from running twice. */
   readonly busy: boolean;
@@ -67,7 +70,7 @@ export interface OfferDetailProps {
  */
 export function OfferDetail({ offer, names, room, busy, onTake }: OfferDetailProps): ReactNode {
   const difficulty = difficultyClass(offer.difficulty);
-  const duration = expectedWords(offer.expected_duration);
+  const duration = estimateOf(offer);
   const survey = names.surveys.get(offer.survey);
   const cameras = offer.cameras
     .map((camera) => names.cameras.get(camera))
@@ -110,7 +113,7 @@ export function OfferDetail({ offer, names, room, busy, onTake }: OfferDetailPro
         )}
         <dl className="offer-figures">
           <Figure label={DETAIL.forYou}>{sequencesLeft(offer.sequences_left)}</Figure>
-          <Figure label={DETAIL.time} note={DETAIL.timeMethod}>
+          <Figure label={DETAIL.time} note={timeLine(termsOf(offer.duration_terms))}>
             {duration === undefined ? '—' : aboutDuration(duration)}
           </Figure>
           <Figure label={DETAIL.night}>{nightDetail(nightPercent(offer.night_share))}</Figure>
@@ -120,13 +123,16 @@ export function OfferDetail({ offer, names, room, busy, onTake }: OfferDetailPro
           <Figure label={DETAIL.people}>{peopleDetail(offer.people_count)}</Figure>
           <Figure
             label={DETAIL.room}
-            note={room === undefined ? undefined : roomLeft(roomWords(room.free_above_floor))}
+            note={room === undefined ? undefined : roomLeft(roomWords(room.free_room))}
           >
             {room === undefined ? '—' : sizeWords(room.media_size)}
           </Figure>
           <Figure label={DETAIL.difficulty}>
             <Badge tone={DIFFICULTY_TONES[difficulty]}>{DIFFICULTY_LABELS[difficulty]}</Badge>
           </Figure>
+          {offer.asked_fields.length === 0 ? null : (
+            <Figure label={DETAIL.asks}>{askedWords(offer.asked_fields)}</Figure>
+          )}
         </dl>
       </div>
       <div className="offer-detail__foot">

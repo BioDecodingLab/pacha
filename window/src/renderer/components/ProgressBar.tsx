@@ -65,7 +65,10 @@ export function ProgressBar({
   total,
   tone = ProgressTone.Success,
 }: ProgressBarProps): ReactNode {
-  const percent = Math.round(shareOf(done, total) * 100);
+  const share = shareOf(done, total);
+  // Rounding alone would fill the bar while part of the whole is left, such as 1.1 GB free of
+  // 256 GB, so a share below one reads 99 % at most.
+  const percent = share < 1 ? Math.min(99, Math.round(share * 100)) : 100;
   return (
     <div
       className={`progress progress--${tone}`}

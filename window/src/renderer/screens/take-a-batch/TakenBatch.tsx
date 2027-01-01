@@ -5,8 +5,9 @@
  * The figures come from `get_open_assignment`, which reads the assignment that the take issued;
  * the time comes from the offer that the person took, which she saw before taking it. The media
  * that has arrived comes from `get_media_wait`, which the page reads again at each change of the
- * background work. The button that starts the work never waits for the media, because the person
- * may start with the sequences that have arrived (UC-02).
+ * background work, as does the large photo. The chips of the fields come from
+ * `list_fields_to_answer`. The button that starts the work never waits for the media, because
+ * the person may start with the sequences that have arrived (UC-02).
  */
 
 import type { ReactNode } from 'react';
@@ -21,7 +22,7 @@ import { ProgressBar } from '../../components/ProgressBar.tsx';
 import {
   arrivalWords,
   type BatchOffer,
-  expectedWords,
+  estimateOf,
   type MediaArrival,
   sizeWords,
 } from './take-flow.ts';
@@ -37,6 +38,8 @@ import {
   takenLead,
   takenTitle,
 } from './texts.ts';
+import { TakenPhoto } from './TakenPhoto.tsx';
+import { useAskedFields } from './use-asked-fields.ts';
 import { useMediaArrival } from './use-media-arrival.ts';
 import './take-a-batch.css';
 
@@ -125,14 +128,40 @@ function Download({ arrival }: { readonly arrival: MediaArrival }): ReactNode {
   );
 }
 
+// The chips of the fields that the batch asks (frame 48:2109, node 521:92287), one per field.
+function AskedFields({
+  fields,
+}: {
+  readonly fields: readonly Schemas['FieldToAnswer'][];
+}): ReactNode {
+  if (fields.length === 0) {
+    return null;
+  }
+  return (
+    <div className="taken__asks">
+      <p id="taken-asks" className="taken__asks-label">
+        {TAKEN.asks}
+      </p>
+      <ul className="taken__chips" aria-labelledby="taken-asks">
+        {fields.map((field) => (
+          <li key={field.field} className="taken__chip">
+            {field.name}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 /**
  * Draws the page of the new assignment.
  *
  * @param props - The person, the batch, the assignment and the optional start handler.
- * @returns The header, the card of the assignment and the card of next steps.
+ * @returns The card of the assignment and the card of next steps, beside the large photo.
  */
 export function TakenBatch({ person, offer, assignment, onStart }: TakenBatchProps): ReactNode {
   const arrival = useMediaArrival(person, assignment);
+  const fields = useAskedFields(person, assignment);
   const code = assignment?.code ?? offer.code;
   const left = assignment?.sequences_left ?? offer.sequences_left;
   const size =
@@ -142,52 +171,56 @@ export function TakenBatch({ person, offer, assignment, onStart }: TakenBatchPro
   const arrived = arrival?.complete === true;
   // While the figures are unknown, the step gives the size alone.
   const arrivedFigures = arrival === undefined ? size : arrivalWords(arrival);
-  const duration = expectedWords(offer.expected_duration);
+  const duration = estimateOf(offer);
   return (
-    <div className="taken">
-      <section className="taken__card">
-        <Badge tone={BadgeTone.Success} icon={<Glyph name="check-circle" />}>
-          {TAKEN.badge}
-        </Badge>
-        <PageHeader title={takenTitle(code)} />
-        <p className="taken__lead">{takenLead(left, size, arrived)}</p>
-        {arrival === undefined ? null : <Download arrival={arrival} />}
-        {onStart === undefined || assignment === undefined ? null : (
-          <div className="taken__actions">
-            <Button
-              variant={ButtonVariant.Primary}
-              size={ButtonSize.Large}
-              icon={<Glyph name="arrow-right" />}
-              onClick={() => {
-                onStart(assignment);
-              }}
-            >
-              {TAKEN.start}
-            </Button>
-          </div>
-        )}
-      </section>
-      <section className="taken__card" aria-labelledby="taken-next">
-        <h2 id="taken-next" className="taken__next">
-          {TAKEN.next}
-        </h2>
-        <ol className="take-steps">
-          <Step state={StepState.Done} title={TAKEN.issued} detail={TAKEN.issuedDetail} />
-          <Step
-            state={arrived ? StepState.Done : StepState.Doing}
-            title={arrived ? TAKEN.arrived : TAKEN.arriving}
-            detail={
-              arrived && size !== undefined ? arrivedDetail(size) : arrivingDetail(arrivedFigures)
-            }
-          />
-          <Step
-            state={StepState.Waiting}
-            title={answerStep(left)}
-            detail={answerDetail(duration)}
-          />
-          <Step state={StepState.Waiting} title={TAKEN.finish} detail={TAKEN.finishDetail} />
-        </ol>
-      </section>
+    <div className="taken taken--photo">
+      <div className="taken__main">
+        <section className="taken__card">
+          <Badge tone={BadgeTone.Success} icon={<Glyph name="check-circle" />}>
+            {TAKEN.badge}
+          </Badge>
+          <PageHeader title={takenTitle(code)} />
+          <p className="taken__lead">{takenLead(left, size, arrived)}</p>
+          {arrival === undefined ? null : <Download arrival={arrival} />}
+          {onStart === undefined || assignment === undefined ? null : (
+            <div className="taken__actions">
+              <Button
+                variant={ButtonVariant.Primary}
+                size={ButtonSize.Large}
+                icon={<Glyph name="arrow-right" />}
+                onClick={() => {
+                  onStart(assignment);
+                }}
+              >
+                {TAKEN.start}
+              </Button>
+            </div>
+          )}
+        </section>
+        <section className="taken__card" aria-labelledby="taken-next">
+          <h2 id="taken-next" className="taken__next">
+            {TAKEN.next}
+          </h2>
+          <ol className="take-steps" aria-labelledby="taken-next">
+            <Step state={StepState.Done} title={TAKEN.issued} detail={TAKEN.issuedDetail} />
+            <Step
+              state={arrived ? StepState.Done : StepState.Doing}
+              title={arrived ? TAKEN.arrived : TAKEN.arriving}
+              detail={
+                arrived && size !== undefined ? arrivedDetail(size) : arrivingDetail(arrivedFigures)
+              }
+            />
+            <Step
+              state={StepState.Waiting}
+              title={answerStep(left)}
+              detail={answerDetail(duration)}
+            />
+            <Step state={StepState.Waiting} title={TAKEN.finish} detail={TAKEN.finishDetail} />
+          </ol>
+          <AskedFields fields={fields} />
+        </section>
+      </div>
+      <TakenPhoto person={person} assignment={assignment} />
     </div>
   );
 }
