@@ -134,9 +134,43 @@ interface Shown {
   readonly suggestion: boolean;
 }
 
+/**
+ * The part of her work on the boxes that the layer reads and changes. The annotation screen keeps
+ * it with the core, and the review screen keeps it until her answer is saved (UC-16 V1).
+ */
+export type BoxTools = Pick<
+  TrackEditing,
+  | 'at'
+  | 'boxInHand'
+  | 'clearStretch'
+  | 'held'
+  | 'hidden'
+  | 'nameOf'
+  | 'notify'
+  | 'select'
+  | 'selected'
+  | 'shownAt'
+  | 'size'
+  | 'tool'
+> & {
+  /** Places a new box. */
+  readonly draw: (box: Box) => unknown;
+  /** Moves or resizes the box of a track. */
+  readonly move: (track: string, box: Box) => unknown;
+  /**
+   * Tells that a track's box takes no change, so it shows without handles and follows neither
+   * the pointer nor the arrows. Every box may change where a screen gives no such rule.
+   */
+  readonly fixed?: (track: string) => boolean;
+  /** The tracks whose boxes may show; the layer reads only their identifiers. */
+  readonly tracks: readonly Pick<TrackEditing['tracks'][number], 'track'>[];
+};
+
 /** What the layer needs. */
 export interface BoxLayerProps {
-  readonly editing: TrackEditing;
+  readonly editing: BoxTools;
+  /** The work behind the bar of the box in hand, where its acts reach the core. */
+  readonly bar?: TrackEditing | undefined;
   /** The labels of the boxes, with the species once one stands out. */
   readonly labels: readonly LabelledBox[];
   /** The new box that the keyboard moves before she places it, and how it changes. */
@@ -165,7 +199,7 @@ function shownBoxes({ editing, labels }: BoxLayerProps): readonly Shown[] {
  * @returns The layer, which covers the medium as it shows.
  */
 export function BoxLayer(props: BoxLayerProps): ReactNode {
-  const { editing, draft, onDraft } = props;
+  const { editing, bar, draft, onDraft } = props;
   const layer = useRef<HTMLDivElement | null>(null);
   const drag = useRef<Drag | undefined>(undefined);
   // The box that a drag or the arrows change, before the change goes to the core.
@@ -239,6 +273,9 @@ export function BoxLayer(props: BoxLayerProps): ReactNode {
     const arrow = ARROWS[event.key];
     if (arrow !== undefined && !event.altKey) {
       event.preventDefault();
+      if (editing.fixed?.(one.track) === true) {
+        return;
+      }
       const pixels = event.shiftKey ? LONG_NUDGE_PIXELS : NUDGE_PIXELS;
       const box = held?.track === one.track && held.at === editing.at ? held.box : one.box;
       setHeld({
@@ -392,6 +429,9 @@ export function BoxLayer(props: BoxLayerProps): ReactNode {
                 event.stopPropagation();
                 event.currentTarget.focus();
                 editing.select([one.track]);
+                if (editing.fixed?.(one.track) === true) {
+                  return;
+                }
                 if (editing.held) {
                   editing.notify({ text: TRACK_TEXTS.stillPreparing, problem: true });
                   return;
@@ -412,7 +452,7 @@ export function BoxLayer(props: BoxLayerProps): ReactNode {
               <span className="annotate-box__label" aria-hidden="true">
                 {one.label}
               </span>
-              {chosen && !one.suggestion
+              {chosen && !one.suggestion && editing.fixed?.(one.track) !== true
                 ? HANDLES.map((handle) => (
                     <span
                       key={handle}
@@ -424,7 +464,9 @@ export function BoxLayer(props: BoxLayerProps): ReactNode {
                 : null}
             </div>
             {/* The bar follows its box in the tab order, so Tab reaches it from the box. */}
-            {inHand ? <BoxBar editing={editing} name={one.name} box={box} /> : null}
+            {inHand && bar !== undefined ? (
+              <BoxBar editing={bar} name={one.name} box={box} />
+            ) : null}
           </Fragment>
         );
       })}

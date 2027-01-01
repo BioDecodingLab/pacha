@@ -17,16 +17,17 @@ import { CardHeader } from '../../components/CardHeader.tsx';
 import { Glyph } from '../../components/icons.tsx';
 import { TileTone } from '../../components/IconTile.tsx';
 import { momentLabel } from '../import-card/format.ts';
+import { FLOW_TEXTS } from './flow-texts.ts';
 import { CARD_TEXTS } from './review-texts.ts';
 import {
   answersNeeded,
-  answerText,
   type EarlierRow,
   type FieldOutcome,
   fieldTitle,
   type MessageView,
   type Names,
   outcomeFacts,
+  ownAnswerText,
   standingLines,
   stateLine,
 } from './review-view.ts';
@@ -65,16 +66,29 @@ export function WhyNote({
 }
 
 /**
- * Draws the note that says her answer saved and why it is locked now, a pale green band.
+ * Draws the note that says her answer saved and what she sees now, a pale green band. Why the
+ * answer is locked stands in her locked answer, as frame 928:139659 sets it.
  *
  * @param props - The words of her answer.
  * @returns The note.
  */
-export function SavedNote({ answer }: { readonly answer: string }): ReactNode {
+export function SavedNote({
+  answer,
+  lines = [],
+}: {
+  readonly answer: string;
+  /** Her comment, and what follows from an unknown or a coarser rank (UC-16 V2 and V3). */
+  readonly lines?: readonly string[];
+}): ReactNode {
   return (
     <section className="review-note review-note--saved" role="status">
       <p className="review-note__title">{answer}</p>
-      <p className="review-note__text">{CARD_TEXTS.lockedNote}</p>
+      {lines.map((line) => (
+        <p key={line} className="review-note__text">
+          {line}
+        </p>
+      ))}
+      <p className="review-note__text">{CARD_TEXTS.revealedNote}</p>
     </section>
   );
 }
@@ -216,8 +230,8 @@ export function OutcomeCard({
 }
 
 /**
- * Draws the box that shows what she chose, as the frame draws her answer: a field with an amber
- * line and the value in it.
+ * Draws the box that shows what she saved, as frame 928:139659 draws her locked answer: a field
+ * with an amber line, a lock and the value in it.
  *
  * @param props - The words of her choice.
  * @returns The box.
@@ -225,14 +239,15 @@ export function OutcomeCard({
 function ChosenBox({ text }: { readonly text: string }): ReactNode {
   return (
     <p className="review-chosen">
-      <Glyph name="search" />
+      <Glyph name="lock" />
       <span>{text}</span>
     </p>
   );
 }
 
 /**
- * Draws her answer once it is locked: the value she saved and the reason she cannot change it.
+ * Draws her answer once it is locked: the value she saved, the mark «no a ciegas» when the
+ * answer carries it (UC-16 E9.3) and the reason she cannot change it.
  *
  * @param props - The outcome of her answer, or her choice when only the save is known, and the
  *   names.
@@ -242,16 +257,23 @@ export function LockedAnswer({
   outcome,
   fallback,
   names,
+  children,
 }: {
   readonly outcome: FieldOutcome | undefined;
   readonly fallback: string;
   readonly names: Names;
+  /** Why the answer is locked and what she may still do, under the value. */
+  readonly children?: ReactNode;
 }): ReactNode {
   return (
     <section className="answer-card answer-card--field" aria-label={CARD_TEXTS.yourAnswerTitle}>
       <CardHeader title={CARD_TEXTS.yourAnswerTitle} />
-      <ChosenBox text={outcome === undefined ? fallback : answerText(outcome.answer, names)} />
+      {outcome?.answer.not_blind === true ? (
+        <Badge tone={BadgeTone.Error}>{FLOW_TEXTS.notBlind}</Badge>
+      ) : null}
+      <ChosenBox text={outcome === undefined ? fallback : ownAnswerText(outcome.answer, names)} />
       <p className="answer-note">{CARD_TEXTS.locked}</p>
+      {children}
     </section>
   );
 }

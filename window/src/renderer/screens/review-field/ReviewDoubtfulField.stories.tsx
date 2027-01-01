@@ -17,18 +17,31 @@ import { storyRows } from '../../shell/story-rows.ts';
 import { contentOfDataAddress, MEDIA } from '../annotate-sequence/fixtures.ts';
 import nightAddress from '../annotate-sequence/fixtures/night.png?inline';
 import {
+  ANIMALS,
+  answeredOf,
+  BOXED,
   COUNT_FIELD,
   COUNT_OF_ZERO,
   COUNT_WARNING,
   doubtfulField,
   EXPERT,
+  fieldOf,
   MAIN,
+  OTHER_FINAL,
+  outcomeOf,
   type ReviewCore,
   reviewCore,
+  SECOND,
+  SHOWN,
+  TWO_DOUBTS,
   under,
+  UNKNOWN_STANDING,
+  VALUES,
 } from './fixtures.ts';
+import { BOX_TEXTS, FLOW_TEXTS } from './flow-texts.ts';
+import type { FieldOutcome } from './review-view.ts';
 import { ReviewDoubtfulField } from './ReviewDoubtfulField.tsx';
-import { END_REVIEW_TEXTS, REVIEW_TEXTS } from './review-texts.ts';
+import { CARD_TEXTS, END_REVIEW_TEXTS, REVIEW_TEXTS } from './review-texts.ts';
 
 const NIGHT = contentOfDataAddress(nightAddress);
 
@@ -270,5 +283,138 @@ export const BatchEnded: Story = {
     });
     await userEvent.click(within(question).getByRole('button', { name: END_REVIEW_TEXTS.end }));
     await within(document.body).findByRole('dialog', { name: END_REVIEW_TEXTS.completedTitle });
+  },
+};
+
+/** She moved the detector's box before she answers (UC-16 V1). */
+export const BoxDrawn: Story = {
+  args: { api: reviewCore(CONTENTS, [BOXED, SECOND]) },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const box = await canvas.findByRole('button', { name: /^Caja de Animal 1/u });
+    box.focus();
+    await userEvent.keyboard('{ArrowRight}{Enter}');
+    await expect(await canvas.findByText(BOX_TEXTS.pending(1))).toBeVisible();
+  },
+};
+
+/**
+ * After her answer the core counts one person in the tracks and three photos that are not public
+ * (UC-16 V8).
+ */
+export const PersonCounted: Story = {
+  args: {
+    api: reviewCore(CONTENTS).force('/annotation/get_people_and_vehicles', {
+      outcome: CallOutcome.Done,
+      answer: {
+        people: 1,
+        vehicles: 0,
+        media_not_public: MEDIA.slice(0, 3).map((view) => view.medium),
+      },
+    }),
+  },
+  play: async ({ canvasElement }) => {
+    await answerAndLock(canvasElement);
+    await expect(
+      await within(canvasElement).findByText(FLOW_TEXTS.people(1, 0)),
+    ).toBeInTheDocument();
+  },
+};
+
+/** Two of the three animals of the sequence have a flagged species (UC-16 V4). */
+export const SeveralDoubts: Story = {
+  args: { api: reviewCore(CONTENTS, [TWO_DOUBTS, SECOND]) },
+  play: async ({ canvasElement }) => {
+    await expect(
+      await within(canvasElement).findByRole('button', { name: /Especie del Animal 3/u }),
+    ).toBeVisible();
+  },
+};
+
+/** Two doubts, the second on a field that was Final: her answer on it reopens it (UC-16 V10). */
+export const OtherFieldFinal: Story = {
+  args: { api: reviewCore(CONTENTS, [OTHER_FINAL, SECOND]) },
+  play: async ({ canvasElement }) => {
+    await expect(
+      await within(canvasElement).findByRole('button', { name: /Especie del Animal 3/u }),
+    ).toBeVisible();
+  },
+};
+
+// A core whose reveal of the main field gives the outcome of one flow.
+function revealing(extra: Partial<FieldOutcome>): ReviewCore {
+  const { field } = fieldOf(MAIN);
+  return reviewCore(CONTENTS).force('/annotation/get_answered_field', {
+    outcome: CallOutcome.Done,
+    answer: answeredOf(field, { outcome: outcomeOf(field, extra) }),
+  });
+}
+
+// Answers margay and waits for the lock's note, which is the last read of the reveal.
+async function answerAndLock(canvasElement: HTMLElement): Promise<void> {
+  const canvas = within(canvasElement);
+  await answerMargay(canvasElement);
+  await canvas.findByRole('link', { name: FLOW_TEXTS.addComment });
+  await expect(canvas.getByText(CARD_TEXTS.locked)).toBeInTheDocument();
+}
+
+const BASE = outcomeOf(ANIMALS.first).answer;
+
+/** Her unknown counts as a vote, and the field waits for another expert (UC-16 V2). */
+export const UnknownSaved: Story = {
+  args: {
+    api: revealing({
+      answer: {
+        ...BASE,
+        kind: 'unknown',
+        value: null,
+        rank: null,
+        comment: 'solo se ve una sombra',
+      },
+      standing: UNKNOWN_STANDING,
+    }),
+  },
+  play: async ({ canvasElement }) => {
+    await answerAndLock(canvasElement);
+    await expect(within(canvasElement).getByText(FLOW_TEXTS.unknownCounts)).toBeInTheDocument();
+  },
+};
+
+/** Her answer of the genus counts at that rank and above (UC-16 V3). */
+export const CoarserRank: Story = {
+  args: { api: revealing({ answer: { ...BASE, rank: 'genus', value: VALUES.leopardus } }) },
+  play: async ({ canvasElement }) => {
+    await answerAndLock(canvasElement);
+    await expect(
+      within(canvasElement).getByText(FLOW_TEXTS.coarserCounts(FLOW_TEXTS.ranks.genus)),
+    ).toBeInTheDocument();
+  },
+};
+
+/** Her answer reopened a field that was Final (UC-16 V10). */
+export const Reopened: Story = {
+  args: { api: revealing({ was_final_when_answered: true }) },
+  play: async ({ canvasElement }) => {
+    await answerAndLock(canvasElement);
+    await expect(within(canvasElement).getByText(FLOW_TEXTS.reopenedTold)).toBeInTheDocument();
+  },
+};
+
+/** She showed the answers and is the only active expert: marked not blind (UC-16 E9). */
+export const ShownAlone: Story = {
+  args: { api: reviewCore(CONTENTS, [SHOWN, SECOND]) },
+  play: async ({ canvasElement }) => {
+    await expect(await within(canvasElement).findByText(FLOW_TEXTS.notBlind)).toBeVisible();
+  },
+};
+
+/** A field whose answers she showed, reached with the arrows, takes no answer (UC-16 E9). */
+export const ShownForAnother: Story = {
+  args: { api: reviewCore(CONTENTS, [SECOND, SHOWN]) },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await blindField(canvasElement);
+    await userEvent.click(canvas.getByRole('button', { name: REVIEW_TEXTS.nextField }));
+    await expect(await canvas.findByText(FLOW_TEXTS.shownOther)).toBeVisible();
   },
 };

@@ -28,11 +28,23 @@ const STATES = [
   'core-unavailable',
   'end-question',
   'batch-ended',
+  'box-drawn',
+  'person-counted',
+  'several-doubts',
+  'other-field-final',
+  'unknown-saved',
+  'coarser-rank',
+  'reopened',
+  'shown-alone',
+  'shown-for-another',
 ] as const;
 
 // The states that the Figma draws, with a baseline at each width: frame 50:1784 (blind, and chosen,
 // which is the same frame with her choice in the search box), frame 235:16388 (answered), frame
-// 926:137802 (second-look), frame 237:41351 (end-question) and frame 927:139341 (batch-ended).
+// 926:137802 (second-look), frame 237:41351 (end-question) and frame 927:139341 (batch-ended). The
+// frames 237:39036 (box-drawn), 237:39499 (unknown-saved), 237:39962 (coarser-rank), 237:40425
+// (several-doubts), 237:41814 (person-counted), 237:42277 (reopened) and 929:145482 (shown-alone)
+// draw the other kinds of answer, and frame 928:139659 is the locked answer of answered.
 const BASELINES = [
   'blind',
   'chosen',
@@ -40,7 +52,27 @@ const BASELINES = [
   'second-look',
   'end-question',
   'batch-ended',
+  'box-drawn',
+  'person-counted',
+  'several-doubts',
+  'unknown-saved',
+  'coarser-rank',
+  'reopened',
+  'shown-alone',
 ] as const;
+
+// The part of the panel that sets a state apart. It can stand below the fold, so the screen shows
+// it before the screenshot: a picture of the same top of the panel would check nothing.
+const OWN_PART: Readonly<Record<string, (page: Page) => Locator>> = {
+  answered: (page) => page.getByRole('region', { name: 'Tu respuesta como experta' }),
+  'box-drawn': (page) => page.getByRole('region', { name: 'Tus cajas' }),
+  'person-counted': (page) => page.getByRole('region', { name: 'Personas y vehículos' }),
+  'several-doubts': (page) => page.getByRole('region', { name: 'Dudas de esta secuencia' }),
+  'unknown-saved': (page) => page.getByText(/Tu respuesta quedó guardada/u),
+  'coarser-rank': (page) => page.getByText(/Tu respuesta quedó guardada/u),
+  reopened: (page) => page.getByText(/vuelve a Abierto/u),
+  'shown-alone': (page) => page.getByRole('note'),
+};
 
 // The states whose dialog hides the screen from the accessibility tree and covers it with a veil.
 const DIALOGS: Readonly<Record<string, readonly [string, string]>> = {
@@ -107,6 +139,15 @@ async function settled(page: Page, state: string): Promise<void> {
       'Tu respuesta rompe la regla «un animal con cuenta cero» en «Cuántos»: la cuenta no puede ser cero. Todavía no se guardó nada.',
     'save-failed': 'No se guardó tu respuesta. Tu respuesta en este campo ya está bloqueada.',
     'core-unavailable': 'Volver a intentarlo',
+    'box-drawn': 'caja tuya sin guardar',
+    'person-counted': 'muestran 1 persona y 0 vehículos',
+    'several-doubts': 'Especie del Animal 3',
+    'other-field-final': 'Especie del Animal 3',
+    'unknown-saved': 'Tu «No sé» cuenta como voto.',
+    'coarser-rank': 'Tu respuesta cuenta en el rango género',
+    reopened: 'Pasa a las demás expertas.',
+    'shown-alone': 'no a ciegas',
+    'shown-for-another': 'Este campo lo responde otra experta.',
   };
   await expect(page.getByText(ready[state] ?? '', { exact: false }).first()).toBeVisible();
   if (state === 'chosen') {
@@ -178,6 +219,13 @@ for (const state of BASELINES) {
           );
         expect(cut, 'the crumbs that end in an ellipsis').toEqual([]);
       }
+      const part = OWN_PART[state]?.(page);
+      if (part !== undefined) {
+        await part.evaluate((element) => {
+          element.scrollIntoView({ block: 'start' });
+        });
+        await expect(part).toBeInViewport({ ratio: 1 });
+      }
 
       await expect(page).toHaveScreenshot(`${STORY}${state}-${String(width)}.png`, {
         animations: 'disabled',
@@ -214,6 +262,150 @@ test('an expert chooses a value, saves it and moves on with the keyboard alone (
   await page.keyboard.press('Enter');
   await expect(page.getByText('Revisión · 13 de 62 dudas').first()).toBeVisible();
   await expect(page.getByText(/Su duda, las propuestas del modelo/u)).toBeVisible();
+});
+
+// Picks margay with the arrow keys and saves it with «Listo, siguiente».
+async function answerWithKeys(page: Page): Promise<void> {
+  await tabTo(page, page.getByRole('radio', { name: /tigrillo/u }));
+  await page.keyboard.down('ArrowDown');
+  await expect(page.getByRole('radio', { name: /margay/u })).toBeFocused();
+  await page.keyboard.up('ArrowDown');
+  await expect(page.getByRole('radio', { name: /margay/u })).toBeChecked();
+  await tabTo(page, page.getByRole('button', { name: /^Listo, siguiente/u }));
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Respuesta bloqueada')).toBeVisible();
+}
+
+async function clean(page: Page): Promise<void> {
+  expect(await scanAccessibility(page)).toHaveProperty('violations', []);
+}
+
+// Each flow's steps with the keyboard alone, from the screen that the flow starts on.
+async function open(
+  page: Page,
+  origin: string,
+  storyIds: Parameters<typeof openStory>[2],
+  state: string,
+): Promise<void> {
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await openStory(page, origin, storyIds, `${STORY}${state}`);
+  await settled(page, state);
+  await startAtTheTop(page);
+}
+
+test('she marks a person with the keyboard before she answers, and the box travels with her answer (V1, V8)', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await open(page, origin, storyIds, 'blind');
+  await tabTo(page, page.getByRole('button', { name: /^Dibujar caja/u }));
+  await page.keyboard.press('Enter');
+  await tabTo(page, page.getByRole('radio', { name: 'El animal' }));
+  await page.keyboard.down('ArrowRight');
+  await expect(page.getByRole('radio', { name: 'Una persona' })).toBeFocused();
+  await page.keyboard.up('ArrowRight');
+  await expect(page.getByRole('radio', { name: 'Una persona' })).toBeChecked();
+  await tabTo(page, page.getByRole('region', { name: /^Vista de la secuencia/u }));
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: /^Caja nueva/u })).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Enter');
+  await expect(page.getByText(/1 caja tuya sin guardar/u)).toBeVisible();
+  await clean(page);
+  await answerWithKeys(page);
+  await expect(page.getByRole('region', { name: 'Tus cajas' })).toHaveCount(0);
+  // Her box creates no track, so PACHA counts no person and only keeps that photo private.
+  await expect(page.getByRole('region', { name: 'Personas y vehículos' })).toContainText(
+    '1 foto o video no se publica.',
+  );
+  await clean(page);
+});
+
+test('she answers that she cannot name the animal, with a comment, with the keyboard alone (V2)', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await open(page, origin, storyIds, 'blind');
+  await tabTo(page, page.getByRole('button', { name: 'Tampoco sé' }));
+  await page.keyboard.press('Enter');
+  await tabTo(page, page.getByRole('button', { name: 'Añadir un comentario' }));
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('textbox', { name: 'Tu comentario (opcional)' })).toBeFocused();
+  await page.keyboard.type('solo se ve una sombra');
+  await clean(page);
+  await tabTo(page, page.getByRole('button', { name: /^Listo, siguiente/u }));
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Tu respuesta quedó guardada: No sé')).toBeVisible();
+  await expect(page.getByText('Tu comentario: «solo se ve una sombra».')).toBeVisible();
+  await expect(page.getByText('Tu «No sé» cuenta como voto.')).toBeVisible();
+  await expect(page.getByText('El campo sigue Abierto para otra experta.')).toBeVisible();
+  await clean(page);
+});
+
+test('she names the genus with the keyboard alone (V3)', async ({ page, origin, storyIds }) => {
+  await open(page, origin, storyIds, 'blind');
+  await tabTo(page, page.getByRole('searchbox'));
+  await page.keyboard.type('Leopardus');
+  // The whole genus stands after its species in the list, so the arrows reach it.
+  await tabTo(page, page.getByRole('radio', { name: /tigrillo/u }));
+  const genus = page.getByRole('radio', { name: 'Leopardus Leopardus' });
+  for (const name of [/margay/u, /^Leopardus Leopardus/u]) {
+    await page.keyboard.down('ArrowDown');
+    await expect(page.getByRole('radio', { name })).toBeFocused();
+    await page.keyboard.up('ArrowDown');
+  }
+  await expect(genus).toBeChecked();
+  await tabTo(page, page.getByRole('button', { name: /^Listo, siguiente/u }));
+  await page.keyboard.press('Enter');
+  await expect(
+    page.getByText('Tu respuesta cuenta en el rango género y en los rangos superiores.'),
+  ).toBeVisible();
+  await clean(page);
+});
+
+test('she moves between the doubts of a sequence with the keyboard alone (V4)', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await open(page, origin, storyIds, 'several-doubts');
+  await tabTo(page, page.getByRole('button', { name: /Especie del Animal 3/u }));
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: /Especie del Animal 3/u })).toBeFocused();
+  await answerWithKeys(page);
+  await expect(page.getByRole('button', { name: /Especie del Animal 3/u })).toContainText(
+    'respondida',
+  );
+  await clean(page);
+});
+
+test('she answers another field that was Final, and her locked answer offers the comment and the escalation (V10, V12)', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await open(page, origin, storyIds, 'other-field-final');
+  await answerWithKeys(page);
+  await tabTo(page, page.getByRole('button', { name: /Especie del Animal 3/u }));
+  await page.keyboard.press('Enter');
+  await answerWithKeys(page);
+  await expect(page.getByText('Especie vuelve a Abierto.')).toBeVisible();
+  await tabTo(page, page.getByRole('link', { name: 'Añadir un comentario' }));
+  await tabTo(page, page.getByRole('button', { name: 'Escalar a otra experta' }));
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('dialog')).toBeVisible();
+});
+
+test('she answers a field marked not blind with the keyboard alone (E9)', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await open(page, origin, storyIds, 'shown-alone');
+  await answerWithKeys(page);
+  await clean(page);
 });
 
 // A field's line is the only edge of its white box, so WCAG 2.2 asks 3:1 of it, and the focus needs

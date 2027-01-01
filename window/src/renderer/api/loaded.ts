@@ -49,3 +49,23 @@ export function useLoaded<T>(load: () => Promise<Loaded<T>>, key: string): Loade
   }, [key]);
   return loaded;
 }
+
+/**
+ * Reads the core as `useLoaded` does, and gives an answer only to the question that asked it.
+ *
+ * `useLoaded` keeps its last answer while it reads again. The question travels with each answer,
+ * so an answer about another field or another person reads as still loading.
+ *
+ * @param question - Names everything that the read depends on.
+ * @param load - Reads the core and gives the state; the latest one runs.
+ * @returns The state of the read of this question.
+ */
+export function useAnswerTo<T>(question: string, load: () => Promise<Loaded<T>>): Loaded<T> {
+  const last = useLoaded<{ readonly question: string; readonly read: Loaded<T> }>(
+    async () => ({ kind: 'ready', value: { question, read: await load() } }),
+    question,
+  );
+  return last.kind === 'ready' && last.value.question === question
+    ? last.value.read
+    : { kind: 'loading' };
+}

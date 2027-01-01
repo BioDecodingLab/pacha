@@ -229,3 +229,72 @@
   color: var(--color-estados-exito-tinta);
   font-weight: 700;
 }
+
+/* The doubts of a sequence with several: each is one button with its reasons (UC-16 V4). */
+.review-doubts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.review-doubts__item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  text-align: left;
+  background: transparent;
+  border: 1px solid var(--color-neutros-tinta-3);
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.review-doubts__item:disabled {
+  cursor: default;
+}
+
+/* The field on screen keeps a thicker line, so colour alone never marks it (D-1106). */
+.review-doubts__item[aria-current='true'] {
+  border-width: 2px;
+  border-color: var(--color-marca-hoja);
+}
+
+/* A change that she must notice, such as a reopened field or a locked answer (frame 928:139659):
+   an icon beside its sentences. */
+.review-note--warning {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin: 0;
+  color: var(--color-estados-aviso-tinta);
+  background: var(--color-estados-aviso);
+}
+
+.review-note--warning > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.review-note__body {
+  display: grid;
+  gap: 6px;
+}
+
+/* The card's grid would stretch its children. The mark «no a ciegas» is a short pill
+   (929:145482), and the text buttons of her answer stand at the left (928:139659). */
+.answer-card > .badge,
+.answer-card > .button--text {
+  justify-self: start;
+}
+
+/* The link that opens the conversation looks as the text button beside it. */
+.answer-card > a.button {
+  text-decoration: none;
+}

@@ -496,3 +496,12 @@ describe('fieldsLeft', () => {
 it('reads the field of the scene', () => {
   expect(fieldOf(MAIN).reasons).toEqual(['flag']);
 });
+
+describe('the options of a standing that are no value of the field', () => {
+  it.each([
+    ['unknown', 'desconocido'],
+    ['not visible', 'no se ve'],
+  ])('names the option %s in Spanish', (option, name) => {
+    expect(namesOf(SPECIES).labelOf(option)).toBe(name);
+  });
+});

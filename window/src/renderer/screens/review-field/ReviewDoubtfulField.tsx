@@ -34,6 +34,9 @@ import { SHORTCUT_ROWS } from '../annotate-sequence/shortcuts.ts';
 import { SHORTCUT_TEXTS } from '../annotate-sequence/texts.ts';
 import { SPECIALIST_TEXTS } from '../escalation/texts.ts';
 import { ReviewEnd } from './ReviewEnd.tsx';
+import { useReviewBoxes, type ReviewBoxes } from './use-review-boxes.ts';
+import { useSequenceDoubts } from './use-sequence-doubts.ts';
+import { Blindness, blindnessOf } from './flow-rules.ts';
 import { Reviewer, ReviewPanel } from './ReviewPanel.tsx';
 import { REVIEW_KEYS, REVIEW_TEXTS } from './review-texts.ts';
 import { canvasOf, fieldsLeft } from './review-view.ts';
@@ -234,8 +237,29 @@ export function ReviewDoubtfulField({
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [noticeSlot, setNoticeSlot] = useState<HTMLElement | null>(null);
   const scope = useRef<HTMLElement | null>(null);
-  const shown = flow.stage.kind === 'field' ? flow.stage.shown : undefined;
-  const facts = useBatchFacts(member, shown);
+  const read = flow.stage.kind === 'field' ? flow.stage.shown : undefined;
+  const facts = useBatchFacts(member, read);
+  const doubts = useSequenceDoubts(read);
+  const shown = doubts.shown;
+  const active = shown?.field;
+  const reveal = active === undefined ? undefined : doubts.remembered(active.field)?.reveal;
+  const boxes = useReviewBoxes({
+    field: active?.field,
+    animal: active?.animal ?? null,
+    tracks: shown?.under.tracks ?? [],
+    // A box that a person placed is part of that person's hidden answer. It stays hidden until
+    // she answers the field on screen, and then while she has not answered a doubt about its
+    // animal or about no single animal (UC-16 step 2 and V10.1, D-735).
+    hidesPlacedBoxes: (track) =>
+      reveal === undefined ||
+      doubts.unanswered.some((one) => one.animal === null || one.animal === track),
+    locked:
+      reveal !== undefined ||
+      doubts.remembered(active?.field ?? '')?.saving === true ||
+      (shown !== undefined &&
+        blindnessOf(shown.field.not_blind, shown.offered) === Blindness.Refused),
+  });
+
   // The button «Atajos» stands in the top bar, so the screen hands it up with the batch's levels.
   // Its name «Atajos de teclado» shows in a Radix Primitives tooltip, which opens on keyboard
   // focus as well as on hover (CODING_RULES section 3, D-1106).
@@ -288,13 +312,21 @@ export function ReviewDoubtfulField({
       handBack();
     }
   }, [nothingWaits]);
+  // A sequence with several doubts gives her the next one that waits before the next sequence
+  // (UC-16 V4).
   const moveOn = (): void => {
+    movedOn.current = true;
+    if (!doubts.pickNext()) {
+      flow.next();
+    }
+  };
+  const leave = (): void => {
     movedOn.current = true;
     flow.next();
   };
   const moveTo = (direction: 'Previous' | 'Next'): void => {
     movedOn.current = true;
-    flow.move(direction);
+    flow.move(direction, active?.field);
   };
   // Without an answered field that she saw there is nowhere to go back to, so the end question
   // gets no way and offers the plain state instead.
@@ -323,6 +355,7 @@ export function ReviewDoubtfulField({
           }}
           onMove={moveTo}
           noticeRef={setNoticeSlot}
+          boxes={boxes}
         />
       </div>
       <aside className="annotate__panel">
@@ -332,10 +365,16 @@ export function ReviewDoubtfulField({
           <ReviewPanel
             key={shown.field.field}
             member={member}
+            boxes={boxes}
+            remembered={doubts.remembered(shown.field.field)}
+            onRemember={doubts.remember}
+            doubts={doubts.list(member)}
+            doubtUnanswered={doubts.unanswered.length > 0}
             shown={shown}
             scope={scope}
             noticeSlot={noticeSlot}
             onNext={moveOn}
+            onLeave={leave}
             onAnswered={setLastAnswered}
             reviewer={reviewer}
             onHandBack={
@@ -365,6 +404,7 @@ function Stage({
   onRetry,
   onMove,
   noticeRef,
+  boxes,
 }: {
   readonly flow: ReturnType<typeof useReviewFlow>;
   readonly member: string;
@@ -375,6 +415,7 @@ function Stage({
   readonly onRetry: () => void;
   readonly onMove: (direction: 'Previous' | 'Next') => void;
   readonly noticeRef: (slot: HTMLElement | null) => void;
+  readonly boxes: ReviewBoxes;
 }): ReactNode {
   const { stage } = flow;
   if (stage.kind === 'loading') {
@@ -422,6 +463,7 @@ function Stage({
       annotator={member}
       scope={scope}
       noticeRef={noticeRef}
+      boxTools={boxes}
       headerEnd={
         <div className="review-pager" role="group" aria-label={REVIEW_TEXTS.pagerLabel}>
           <button

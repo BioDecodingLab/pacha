@@ -28,6 +28,7 @@ import {
   type FieldOutcome,
   secondLookOf,
 } from './review-view.ts';
+import type { TrackEdit } from './use-review-boxes.ts';
 
 /** What the screen knows after her answer saved. */
 export type Reveal =
@@ -60,9 +61,26 @@ export interface ReviewAnswerArgs {
   /** The field's name, for the sentence that says what is missing. */
   readonly fieldName: string | undefined;
   /** How many tracks the sequence holds, for the second look of a count. */
-  readonly tracks: number;
+  readonly trackCount: number;
   /** The reveal of a field that she already answered, or undefined while she has not. */
   readonly initial: AnsweredFieldView | undefined;
+  /**
+   * What she chose and what the core showed on this field before she looked at another doubt of
+   * the sequence (UC-16 V4).
+   */
+  readonly remembered: Remembered | undefined;
+  /** Her boxes, which travel with her answer and with her set-aside work (UC-16 V1). */
+  readonly tracks: TrackEdit[];
+}
+
+/** What the screen keeps of a field while she answers another field of the same sequence. */
+export interface Remembered {
+  readonly choice: Choice | null;
+  /** The comment that she wrote and has not saved, or null while she opened none. */
+  readonly comment: string | null;
+  readonly reveal: Reveal | undefined;
+  /** Set while a save runs, when a new box would not travel with the answer. */
+  readonly saving: boolean;
 }
 
 /** The state of her answer and the acts on it. */
@@ -71,6 +89,9 @@ export interface ReviewAnswer {
   readonly choice: Choice | null;
   /** Changes what she chose and clears a message about the last save. */
   readonly choose: (choice: Choice | null) => void;
+  /** The comment that travels with her answer, or null while she opened none (D-280). */
+  readonly comment: string | null;
+  readonly write: (comment: string) => void;
   /** What the save shows. */
   readonly save: SaveState;
   /** What the core showed after the save, or undefined while the field is blind. */
@@ -95,12 +116,14 @@ export interface ReviewAnswer {
  * @returns The state and the acts.
  */
 export function useReviewAnswer(args: ReviewAnswerArgs): ReviewAnswer {
-  const { member, field, observationField, fieldName, tracks, initial } = args;
+  const { member, field, observationField, fieldName, initial, remembered } = args;
+  const { trackCount, tracks } = args;
   const api = useLocalApi();
-  const [choice, setChoice] = useState<Choice | null>(null);
+  const [choice, setChoice] = useState<Choice | null>(remembered?.choice ?? null);
+  const [comment, setComment] = useState<string | null>(remembered?.comment ?? null);
   const [save, setSave] = useState<SaveState>({ kind: 'idle' });
   const [reveal, setReveal] = useState<Reveal | undefined>(
-    initial === undefined ? undefined : { kind: 'full', view: initial },
+    initial === undefined ? remembered?.reveal : { kind: 'full', view: initial },
   );
   const busy = useRef(false);
   const identity = { member, field_of_a_sequence: field };
@@ -144,6 +167,8 @@ export function useReviewAnswer(args: ReviewAnswerArgs): ReviewAnswer {
       setChoice(next);
       setSave({ kind: 'idle' });
     },
+    comment,
+    write: setComment,
     save,
     reveal,
     submit: () => {
@@ -155,7 +180,8 @@ export function useReviewAnswer(args: ReviewAnswerArgs): ReviewAnswer {
         return;
       }
       run(async () => {
-        const answer = answerOf(choice);
+        const words = comment?.trim() ?? '';
+        const answer = { ...answerOf(choice), comment: words === '' ? null : words, tracks };
         const rules = await api.call('/annotation/list_broken_consistency_rules', {
           ...identity,
           answer,
@@ -170,7 +196,11 @@ export function useReviewAnswer(args: ReviewAnswerArgs): ReviewAnswer {
           return;
         }
         if (warnings.length > 0) {
-          setSave({ kind: 'second-look', texts: secondLookOf(warnings, answer, tracks), answer });
+          setSave({
+            kind: 'second-look',
+            texts: secondLookOf(warnings, answer, trackCount),
+            answer,
+          });
           return;
         }
         await record(answer);
@@ -191,7 +221,7 @@ export function useReviewAnswer(args: ReviewAnswerArgs): ReviewAnswer {
         work: {
           chosen_value: choice?.kind === 'value' ? choice.value : null,
           track_answers: [],
-          tracks: [],
+          tracks,
         },
       });
       if (result.outcome === CallOutcome.Done) {
