@@ -207,7 +207,7 @@ def serve(  # noqa: PLR0913, PLR0917  # pylint: disable=too-many-arguments,too-m
         ended = threading.Event()
         running.callback(ended.set)
         threading.Thread(
-            target=_stop_at_end, args=(window_in, server, control, ended), daemon=True
+            target=_stop_at_end, args=(window_in, core, server, control, ended), daemon=True
         ).start()
         # The window calls as soon as it reads the port, so the socket listens first; its
         # backlog holds those calls until the server accepts them.
@@ -240,6 +240,7 @@ def _start_rclone(running: ExitStack, program: Path | None, config: Path) -> Rcl
 
 def _stop_at_end(
     window_in: TextIO,
+    core: CoreThread,
     server: uvicorn.Server,
     control: RcloneControl | None,
     ended: threading.Event,
@@ -247,6 +248,9 @@ def _stop_at_end(
     # The window never writes again after the key, so the read returns only at the end.
     while window_in.read(1):
         pass
+    # The server waits for the calls that it took, and an exchange that she asked for may wait for
+    # a silent store, so its wait shortens before the server starts to end (D-565).
+    core.note_quitting()
     server.should_exit = True
     if control is None:
         return

@@ -287,11 +287,26 @@ def drive_root_of(path: str, drives: Iterable[PurePath]) -> StoreRoot | None:
     Returns:
         The root of the first drive that is the path or holds it; None when no drive holds it.
     """
+    drive = drive_holding(path, drives)
+    return None if drive is None else root_of_drive(drive)
+
+
+def drive_holding(path: str, drives: Iterable[PurePath]) -> PurePath | None:
+    """Find the network drive that holds a store path.
+
+    Args:
+        path: The path in the store, such as «mnt/office/PACHA · Bosque/shared».
+        drives: The folder of each network drive of this computer.
+
+    Returns:
+        The folder of the first drive that is the path or holds it, such as «/mnt/office»; None
+        when no drive holds it.
+    """
     for drive in drives:
         folder = store_path(drive)
         # A drive mounted at the root of the file system holds every path.
         if not folder or path == folder or path.startswith(f"{folder}/"):
-            return root_of_drive(drive)
+            return drive
     return None
 
 

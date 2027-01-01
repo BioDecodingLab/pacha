@@ -70,42 +70,37 @@ class ExchangePolicy:
 
 
 class ExchangeTimer:
-    """Starts a clock exchange each time the receive interval has passed.
+    """Tells when a clock exchange is due: each time the receive interval has passed.
 
-    The core's start calls ``tick`` often, for example once a minute, and the timer starts an
-    exchange only when five minutes have passed since the last one. The trusted clock gives the
-    time, never the computer's own (D-371).
+    The core calls ``take`` often, for example once a minute, and an exchange is due only when
+    five minutes have passed since the last one was taken. The trusted clock gives the time, never
+    the computer's own (D-371).
     """
 
-    def __init__(
-        self,
-        clock: TrustedClock,
-        start: Callable[[SynchronisationTrigger], None],
-        policy: ExchangePolicy = ExchangePolicy(),
-    ) -> None:
-        """Set the timer, which has started no exchange yet.
+    def __init__(self, clock: TrustedClock, policy: ExchangePolicy = ExchangePolicy()) -> None:
+        """Set the timer, from which nobody has taken an exchange yet.
 
         Args:
             clock: The trusted clock.
-            start: What runs an exchange for a trigger.
             policy: The intervals.
         """
         self._clock = clock
-        self._start = start
         self._policy = policy
         self._last: dt.datetime | None = None
 
-    def tick(self) -> bool:
-        """Start a clock exchange when the receive interval has passed.
+    def take(self) -> bool:
+        """Take the clock exchange that is due, and count the next interval from now.
+
+        The interval counts from the tick and not from the exchange, which may first wait for a
+        silent store (UC-10 E1).
 
         Returns:
-            True when an exchange started.
+            True when an exchange is due, which the caller then runs.
         """
         now = self._clock.now()
         if self._last is not None and now - self._last < self._policy.receive_every:
             return False
         self._last = now
-        self._start(SynchronisationTrigger.CLOCK)
         return True
 
 

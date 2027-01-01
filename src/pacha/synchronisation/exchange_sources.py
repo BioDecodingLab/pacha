@@ -10,7 +10,7 @@ and the core composes the exchange once, at its start.
 import contextlib
 import uuid
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
 from typing import Final, Protocol
@@ -30,13 +30,14 @@ from pacha.shared_kernel.work import BackgroundWork
 from pacha.synchronisation.access_check import AccessAlert, AccessCheck
 from pacha.synchronisation.answer_moves import AnswerMover, MovedFields
 from pacha.synchronisation.arrival_check import FORMAT_READERS
+from pacha.synchronisation.asked_ahead import AnswersAtHand, TimeCheckInHalves
 from pacha.synchronisation.blankings import Blankings, StationTexts
 from pacha.synchronisation.bundles import (
     BundledArrivals,
     BundleServices,
     Bundling,
 )
-from pacha.synchronisation.clock_rule import ClockErrorCheck, ClockReminder
+from pacha.synchronisation.clock_rule import ClockErrorCheck, clock_reminder
 from pacha.synchronisation.coordinator_days import CoordinatorDays
 from pacha.synchronisation.domain import COORDINATORS_FOLDER, SHARED_FOLDER, THIRD_FOLDER
 from pacha.synchronisation.erased_person_files import ErasedPersonFiles
@@ -68,7 +69,6 @@ from pacha.synchronisation.ports import (
     SigningKeyMissingError,
     StampChecker,
     StoreChanges,
-    TimeCheck,
     TimeSourceError,
 )
 from pacha.synchronisation.records import FOUNDING_RECORD, RecordMaker
@@ -486,9 +486,8 @@ class ExchangeServices:  # pylint: disable=too-many-instance-attributes  # One f
         stamps: The check of the stamps of each arriving file (D-370).
         extra_keys: The keys that the module's records do not name, which the chain of trust
             asks last; the running core knows none (D-954).
-        time: The sources of the time, which every exchange asks again (D-371). The trusted
-            clock of the core's ports must be the same object, so that the acts read the
-            time that the check kept.
+        time: The check of the time at every exchange (D-371). The trusted clock of the core's
+            ports must give the time that this check kept, so that the acts read it.
         hashes: The hashes that the storage computes, which check each uploaded medium
             (D-584); None for a core that uploads no media.
         kept: The kept path of the organisation's folder, which tells whether this computer
@@ -504,6 +503,8 @@ class ExchangeServices:  # pylint: disable=too-many-instance-attributes  # One f
             for what changed since the last listing (UC-10 main.2). None lists each folder whole
             at every exchange and reads no person file, since only this listing tells which files
             changed.
+        at_hand: What the cloud store and the sources of the time said before the exchange that
+            runs. It stays empty unless the local API asked ahead on a thread apart.
     """
 
     cloud: CloudStore
@@ -511,13 +512,14 @@ class ExchangeServices:  # pylint: disable=too-many-instance-attributes  # One f
     notary: NotaryPort
     stamps: StampChecker
     extra_keys: SigningKeys
-    time: TimeCheck
+    time: TimeCheckInHalves
     hashes: ProviderHashes | None = None
     kept: OrganisationFolderStore | None = None
     room: StoreRoom | None = None
     sharing: FolderSharing | None = None
     clock_error: ClockErrorCheck | None = None
     changes: StoreChanges | None = None
+    at_hand: AnswersAtHand = field(default_factory=AnswersAtHand)
 
 
 @dataclass(frozen=True, slots=True)
@@ -559,23 +561,6 @@ class ExchangeParts:  # pylint: disable=too-many-instance-attributes  # One fiel
     stations: StationTexts | None = None
 
 
-def clock_reminder(
-    services: ExchangeServices, notices: StoreNotices | None
-) -> ClockReminder | None:
-    """Give the check of the time that reminds this computer's person of a clock that is off.
-
-    Args:
-        services: The services outside PACHA, which measure the computer's clock.
-        notices: The Desktop shell's notices to this computer's person.
-
-    Returns:
-        The reminder, or None for a core that measures no clock or lists no notice.
-    """
-    if services.clock_error is None or notices is None:
-        return None
-    return ClockReminder(services.clock_error, notices)
-
-
 class FoundedExchange(ExchangeRun):
     """Runs the exchange of the organisation that this computer founded or joined."""
 
@@ -604,7 +589,7 @@ class FoundedExchange(ExchangeRun):
         parts = self._parts
         computer = self._this_computer()
         services = parts.services
-        reminder = clock_reminder(services, parts.notices)
+        reminder = clock_reminder(services.clock_error, parts.notices)
         if reminder is None:
             # PACHA checks the time at every synchronisation (D-371). An exchange without a fresh
             # time still runs: the stopwatch carries the last check, and the notaries' stamps fix
@@ -701,7 +686,12 @@ class FoundedExchange(ExchangeRun):
             blankings=blankings,
             reminder=reminder,
             shared=SharedFolderWatch(
-                parts.own, cloud=services.cloud, folders=services.folders, clock=parts.clock
+                parts.own,
+                cloud=services.cloud,
+                folders=services.folders,
+                clock=parts.clock,
+                kept=services.kept,
+                handed=services.at_hand.folder,
             ),
             days=CoordinatorDays(
                 own=parts.own,

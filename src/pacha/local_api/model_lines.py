@@ -154,7 +154,7 @@ class ModelLines:
 
     Only the core turns results into records, on its own thread, so ``receive`` queues what the
     worker sends and asks that thread for ``deliver`` (S10 of D-1061). The core calls
-    ``start_owed`` when PACHA opens, after records arrive and after each call of the window.
+    ``start_owed`` when PACHA opens, after each exchange and after each call of the window.
     """
 
     def __init__(

@@ -76,18 +76,16 @@ def test_waiting_longer_never_turns_a_send_into_a_wait(
     assert POLICY.sends(trigger, sooner) <= POLICY.sends(trigger, sooner + MINUTE)
 
 
-def test_the_timer_starts_a_clock_exchange_every_five_minutes() -> None:
+def test_a_clock_exchange_is_due_every_five_minutes() -> None:
     clock = FakeClock()
-    started: list[SynchronisationTrigger] = []
-    timer = ExchangeTimer(clock, started.append)
+    timer = ExchangeTimer(clock)
 
     ticks = []
     for _ in range(11):
-        ticks.append(timer.tick())
+        ticks.append(timer.take())
         clock.advance(MINUTE)
 
     assert ticks == [True, False, False, False, False, True, False, False, False, False, True]
-    assert started == [SynchronisationTrigger.CLOCK] * 3
 
 
 @pytest.mark.parametrize(

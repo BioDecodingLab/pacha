@@ -282,16 +282,20 @@ class _CompletedExchanges:
     """
 
     @staticmethod
-    def tick() -> bool:
-        return True
+    def tick() -> Callable[[], None]:
+        return lambda: None
 
     @staticmethod
     def last_completed() -> bool:
         return True
 
     @staticmethod
-    def closing() -> bool:
-        return False
+    def last_reached() -> bool:
+        return True
+
+    @staticmethod
+    def closing() -> None:
+        """Owe no closing exchange."""
 
 
 def test_a_tick_after_a_completed_exchange_starts_the_check_of_the_composed_core(

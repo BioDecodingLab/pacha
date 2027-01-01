@@ -74,7 +74,7 @@ def test_an_urgent_act_sends_what_waits_at_once_between_two_ticks(
         founded.leave_waiting()
         founded.world.clock.advance(3 * MINUTE)
         founded.record_person()
-        # The tick waits behind the urgent exchange on the core's thread, and starts nothing.
+        founded.wait_for_exchanges(3)
         tick = founded.core.tick()
         waiting = founded.waiting()
         log = founded.log()
@@ -110,6 +110,7 @@ def test_every_exchange_that_the_clock_or_an_urgent_act_starts_runs_on_the_core_
         founded.record_person()
         # The clock's own thread ticks within milliseconds; the test waits for its exchange.
         listed = founded.store.listed.wait(timeout=60)
+        founded.wait_for_exchanges(3)
         triggers = {row.trigger for row in founded.log()}
 
     assert listed is True

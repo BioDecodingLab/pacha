@@ -429,8 +429,9 @@ def _the_first_automatic_exchange_starts(world: "Uc10World", _step: Step) -> boo
     world.sent_paths = tuple(sorted(world.world.store.files))
     # The core turns the refusal of an automatic exchange into one line of its log, so the
     # status is where the person hears of it (D-581).
+    assert ExchangeTimer(world.world.clock).take()  # nosec B101 # A new timer owes one.
     with pytest.raises(KeyFilesNotRemembered):
-        ExchangeTimer(world.world.clock, world.computers["restored"].synchronise).tick()
+        world.computers["restored"].synchronise(SynchronisationTrigger.CLOCK)
     return True
 
 

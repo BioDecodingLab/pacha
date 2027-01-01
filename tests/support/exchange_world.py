@@ -95,6 +95,7 @@ from pacha.synchronisation.records import COORDINATOR_RECORD_TYPES, RecordMaker
 from pacha.synchronisation.room_ports import StoreNotices, StoreRoom
 from pacha.synchronisation.room_watch import RoomWatch
 from pacha.synchronisation.service import Collaborators, Synchronisation
+from pacha.synchronisation.shared_folder_watch import SharedFolderWatch
 from pacha.synchronisation.store_silence import StoreSilence
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
 from pacha.synchronisation.tables import open_own_file
@@ -868,6 +869,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
             work=work,
             clock=clock,
             silence=StoreSilence(own, signer.key),
+            shared=SharedFolderWatch(own, cloud=cloud, folders=plan, clock=clock),
             room=None
             if room is None
             else RoomWatch(own, room=room.room, clock=clock, notices=room.notices),

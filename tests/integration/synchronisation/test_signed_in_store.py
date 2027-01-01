@@ -78,7 +78,11 @@ def test_a_drive_that_the_computer_no_longer_lists_takes_no_write(
     sys.platform == "win32",
     reason="Windows ignores a folder's mode bits, so chmod(0) leaves the folder readable",
 )
-@pytest.mark.parametrize("denied", ["PACHA · Invented Group/shared", "PACHA · Invented Group"])
+@pytest.mark.parametrize(
+    "denied",
+    ["PACHA · Invented Group/shared", "PACHA · Invented Group", "."],
+    ids=["shared folder", "organisation's folder", "whole drive"],
+)
 def test_a_folder_that_the_drive_denies_is_refused_and_one_that_is_gone_is_missing(
     control: RcloneControl, tmp_path: Path, denied: str
 ) -> None:

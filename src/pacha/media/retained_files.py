@@ -101,7 +101,7 @@ class RetainedFiles:
     ) -> bool:
         """Drop the copies this computer may not keep, and move the files that it marked.
 
-        The core calls it when records arrive. The move runs apart from the core's thread, since
+        The core calls it after each exchange. The move runs apart from the core's thread, since
         a video takes minutes to copy. A move that fails, or that a stop cuts short, starts
         again at a later call.
 

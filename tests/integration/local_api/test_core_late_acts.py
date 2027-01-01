@@ -49,7 +49,7 @@ def test_the_started_core_reads_the_uncounted_answers_from_annotations_file(
             CoreThread(lambda: Core.open(data, ports, feed, services)) as core,
             TestClient(create_app(LaunchKey(_LAUNCH), core, feed)) as client,
         ):
-            found_on_network_drive(client, _HEADERS, _NAME, _PLACE)
+            found_on_network_drive(client, _HEADERS, _NAME, _PLACE, data)
             file = own_file_path(data, Module.SYNCHRONISATION)
             with closing(open_file(file, read_only=True)) as connection:
                 ((founder,),) = connection.execute("SELECT id FROM person").fetchall()

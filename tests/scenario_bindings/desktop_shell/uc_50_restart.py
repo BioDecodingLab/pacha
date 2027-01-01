@@ -159,12 +159,16 @@ class RestartingSynchronisation:
         return self._world.service.get_disk_lock_advice(signed_in.this_computer)
 
     def tick(self) -> bool:
-        """Let the core's timer start the exchange that is due.
+        """Let the core's timer give the exchange that is due, and run it.
 
         Returns:
-            True when the timer started one.
+            True when one was due.
         """
-        return self._timer.tick()
+        due = self._timer.tick()
+        if due is None:
+            return False
+        due()
+        return True
 
     def power_cut(self) -> None:
         """Drop the service without closing it and open a new one over the same files.

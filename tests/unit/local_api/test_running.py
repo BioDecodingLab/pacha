@@ -25,16 +25,19 @@ from pacha.local_api.running import KeptFolderRule, running_parts
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.enumerations import FieldReaders, StorageKind
 from pacha.shared_kernel.identifiers import ObservationFieldId, PersonId, StorageAccountId
+from pacha.synchronisation.adapters.clock import TimeSources
 from pacha.synchronisation.adapters.key_store import KeyringSecretStore
 from pacha.synchronisation.adapters.network_drives import store_path
 from pacha.synchronisation.adapters.organisation_folder import KeptOrganisationFolder
 from pacha.synchronisation.adapters.rclone import RcloneControl
+from pacha.synchronisation.asked_ahead import AskedAhead
 from pacha.synchronisation.domain import COORDINATORS_FOLDER, ORGANISATION_FOLDER
 from pacha.synchronisation.exchange_sources import KeptFolders, ThisComputersKey
 from pacha.synchronisation.folder_paths import WholeFolder
-from pacha.synchronisation.ports import CloudStoreUnreachableError, ListingOccasion
+from pacha.synchronisation.ports import CloudStoreUnreachableError, ListingOccasion, ServerTime
 from pacha.synchronisation.records import Audience
 from pacha.synchronisation.tables import open_own_file
+from tests.support.clock import START
 from tests.support.network_drive import FakeNetworkDrives
 from tests.support.outside import NO_OUTSIDE
 from tests.support.records import sample_record
@@ -126,6 +129,41 @@ def test_the_exchange_checks_uploaded_media_with_the_store_s_hashes_in_the_kept_
     # organisation's folder that the founding or the joining kept (D-584, D-227).
     assert id(exchange.hashes) == id(exchange.cloud)
     assert isinstance(exchange.kept, KeptOrganisationFolder)
+
+
+class _CountingServer(ServerTime):
+    """A source of the time that notes each question.
+
+    Attributes:
+        questions: How many times PACHA asked the source.
+    """
+
+    def __init__(self) -> None:
+        self.questions = 0
+
+    def server_time(self) -> dt.datetime:
+        self.questions += 1
+        return START
+
+
+def test_an_exchange_takes_the_time_that_was_read_before_it_and_asks_no_source_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("keyring.get_keyring", InMemoryKeyring)
+    sources = (_CountingServer(), _CountingServer(), _CountingServer())
+    outside = dataclasses.replace(NO_OUTSIDE, time=TimeSources(sources))
+    with open_own_file(tmp_path) as own:
+        exchange = running_parts(outside, None, tmp_path)(own).exchange
+        assert exchange.clock_error is not None
+
+        with exchange.at_hand.handing(AskedAhead(None, exchange.time.read())):
+            exchange.time.check()
+            measured = exchange.clock_error.measure()
+
+    # A silent source would otherwise hold the window at each exchange, on the core's thread
+    # (D-371, QA-6).
+    assert measured is not None
+    assert [source.questions for source in sources] == [1, 1, 1]
 
 
 class _RoomControl(RcloneControl):

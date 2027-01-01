@@ -14,7 +14,7 @@ import pytest
 
 from pacha.shared_kernel.enumerations import SynchronisationScope, SynchronisationTrigger
 from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId
-from pacha.synchronisation.automatic import AutomaticExchanges, FoundedMember
+from pacha.synchronisation.automatic import AutomaticExchanges, DueExchange, FoundedMember
 from pacha.synchronisation.errors import KeyFilesNotRemembered
 from pacha.synchronisation.exchange_store import ExchangeEntry, ExchangeOutcome, ExchangeStore
 from pacha.synchronisation.schedule import UrgentActs
@@ -71,8 +71,16 @@ def parts() -> _Parts:
     return _Parts(service, member, clock, urgent, exchanges)
 
 
+def _run(due: DueExchange | None) -> bool:
+    """Run the exchange that is due, as the core's thread does once the store was asked."""
+    if due is None:
+        return False
+    due()
+    return True
+
+
 def test_a_clock_exchange_runs_for_this_computers_person_with_the_media(parts: _Parts) -> None:
-    ran = parts.exchanges.tick()
+    ran = _run(parts.exchanges.tick())
 
     assert ran is True
     assert parts.service.runs == [
@@ -83,7 +91,7 @@ def test_a_clock_exchange_runs_for_this_computers_person_with_the_media(parts: _
 def test_ticks_start_an_exchange_every_five_minutes(parts: _Parts) -> None:
     ticks = []
     for _ in range(6):
-        ticks.append(parts.exchanges.tick())
+        ticks.append(_run(parts.exchanges.tick()))
         parts.clock.advance(MINUTE)
 
     assert ticks == [True, False, False, False, False, True]
@@ -91,11 +99,11 @@ def test_ticks_start_an_exchange_every_five_minutes(parts: _Parts) -> None:
 
 def test_a_computer_of_no_organisation_starts_nothing_until_it_joins(parts: _Parts) -> None:
     parts.member.person = None
-    before = [parts.exchanges.tick(), parts.exchanges.closing()]
+    before = [_run(parts.exchanges.tick()), _run(parts.exchanges.closing())]
     parts.clock.advance(MINUTE)
     parts.member.person = PERSON
 
-    joined = parts.exchanges.tick()
+    joined = _run(parts.exchanges.tick())
 
     assert before == [False, False]
     assert joined is True
@@ -105,9 +113,28 @@ def test_a_computer_of_no_organisation_starts_nothing_until_it_joins(parts: _Par
 def test_the_clock_exchange_after_an_outage_is_the_returning_connection(parts: _Parts) -> None:
     parts.member.last = ExchangeOutcome.UNREACHABLE
 
-    parts.exchanges.tick()
+    _run(parts.exchanges.tick())
 
     assert [run[1] for run in parts.service.runs] == [SynchronisationTrigger.CONNECTION_RETURNED]
+
+
+def test_a_clock_exchange_reads_the_last_outcome_when_it_runs(parts: _Parts) -> None:
+    due = parts.exchanges.tick()
+    # Her own request met a silent store while the clock's exchange waited for its answer.
+    parts.member.last = ExchangeOutcome.UNREACHABLE
+
+    _run(due)
+
+    assert [run[1] for run in parts.service.runs] == [SynchronisationTrigger.CONNECTION_RETURNED]
+
+
+def test_an_exchange_whose_key_went_in_the_wait_runs_for_nobody(parts: _Parts) -> None:
+    due = parts.exchanges.closing()
+    parts.member.person = None
+
+    assert _run(due)
+
+    assert parts.service.runs == []
 
 
 @pytest.mark.parametrize("last", [None, *ExchangeOutcome])
@@ -124,11 +151,24 @@ def test_work_that_needs_the_store_follows_only_a_completed_exchange(
     assert completed is (last is ExchangeOutcome.COMPLETED)
 
 
+@pytest.mark.parametrize("last", [None, *ExchangeOutcome])
+def test_work_that_would_ask_the_store_waits_only_after_a_silent_store(
+    parts: _Parts, last: ExchangeOutcome | None
+) -> None:
+    # An exchange that the store refused, found full or dropped may have brought records, whose
+    # work starts at once, such as the download of a take's photos (UC-01 main.4).
+    parts.member.last = last
+
+    reached = parts.exchanges.last_reached()
+
+    assert reached is (last is not ExchangeOutcome.UNREACHABLE)
+
+
 def test_an_urgent_act_runs_one_exchange_of_its_records(parts: _Parts) -> None:
     parts.urgent.saved([sample_record(record_type="Cancellation")])
     owed = parts.exchanges.urgent_owed
 
-    first, second = parts.exchanges.after_act(), parts.exchanges.after_act()
+    first, second = _run(parts.exchanges.after_act()), _run(parts.exchanges.after_act())
 
     assert owed is True
     assert (first, second) == (True, False)
@@ -141,7 +181,7 @@ def test_the_send_of_an_act_that_needs_the_store_covers_an_urgent_act(parts: _Pa
     # An act may be urgent and need the store too, and one exchange sends all that waits (D-583).
     parts.urgent.saved([sample_record(record_type="Cancellation")])
 
-    ran = parts.exchanges.send_now()
+    ran = _run(parts.exchanges.send_now())
 
     assert ran is True
     assert parts.exchanges.urgent_owed is False
@@ -153,7 +193,7 @@ def test_the_send_of_an_act_that_needs_the_store_covers_an_urgent_act(parts: _Pa
 def test_no_urgent_act_runs_no_exchange(parts: _Parts) -> None:
     parts.urgent.saved([sample_record(record_type="Answer")])
 
-    ran = parts.exchanges.after_act()
+    ran = _run(parts.exchanges.after_act())
 
     assert ran is False
     assert parts.exchanges.urgent_owed is False
@@ -164,14 +204,14 @@ def test_an_urgent_act_on_a_computer_of_no_organisation_is_forgotten(parts: _Par
     parts.member.person = None
     parts.urgent.saved([sample_record(record_type="Cancellation")])
 
-    ran = parts.exchanges.after_act()
+    ran = _run(parts.exchanges.after_act())
 
     assert ran is False
     assert parts.exchanges.urgent_owed is False
 
 
 def test_the_closing_exchange_carries_the_records_only(parts: _Parts) -> None:
-    ran = parts.exchanges.closing()
+    ran = _run(parts.exchanges.closing())
 
     assert ran is True
     assert parts.service.runs == [
@@ -183,7 +223,7 @@ def test_the_exchange_at_opening_sends_what_waits_and_no_media(parts: _Parts) ->
     # A power cut stopped the last exchange, so the connection counts as returned (UC-10 V1).
     parts.member.last = ExchangeOutcome.STOPPED
 
-    ran = parts.exchanges.at_opening()
+    ran = _run(parts.exchanges.at_opening())
 
     assert ran is True
     assert parts.service.runs == [
@@ -192,13 +232,13 @@ def test_the_exchange_at_opening_sends_what_waits_and_no_media(parts: _Parts) ->
 
 
 def test_an_urgent_exchange_leaves_the_clock_on_its_own_five_minutes(parts: _Parts) -> None:
-    parts.exchanges.tick()
+    _run(parts.exchanges.tick())
     parts.clock.advance(3 * MINUTE)
     parts.urgent.saved([sample_record(record_type="BatchAssignment")])
-    parts.exchanges.after_act()
+    _run(parts.exchanges.after_act())
     parts.clock.advance(2 * MINUTE)
 
-    ran = parts.exchanges.tick()
+    ran = _run(parts.exchanges.tick())
 
     assert ran is True
     assert [run[1] for run in parts.service.runs] == [
@@ -215,15 +255,15 @@ def test_a_failed_clock_exchange_counts_so_the_next_one_starts_five_minutes_late
     # again every five minutes and never every minute (D-583).
     parts.service.restored = True
     with pytest.raises(KeyFilesNotRemembered):
-        parts.exchanges.tick()
+        _run(parts.exchanges.tick())
     within_five_minutes = []
     for _ in range(4):
         parts.clock.advance(MINUTE)
-        within_five_minutes.append(parts.exchanges.tick())
+        within_five_minutes.append(_run(parts.exchanges.tick()))
     parts.clock.advance(MINUTE)
 
     with pytest.raises(KeyFilesNotRemembered):
-        parts.exchanges.tick()
+        _run(parts.exchanges.tick())
 
     assert within_five_minutes == [False] * 4
     assert len(parts.service.runs) == 2
@@ -235,10 +275,10 @@ def test_an_urgent_act_whose_exchange_failed_is_owed_no_more(parts: _Parts) -> N
     parts.urgent.saved([sample_record(record_type="Cancellation")])
 
     with pytest.raises(KeyFilesNotRemembered):
-        parts.exchanges.after_act()
+        _run(parts.exchanges.after_act())
 
     assert parts.exchanges.urgent_owed is False
-    assert parts.exchanges.after_act() is False
+    assert _run(parts.exchanges.after_act()) is False
     assert len(parts.service.runs) == 1
 
 

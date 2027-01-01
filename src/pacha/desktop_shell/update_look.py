@@ -19,8 +19,9 @@ class UpdateLook:
     """Starts the look for a new version at the first tick and then when a day has passed.
 
     The trusted clock gives the time, never the computer's own (D-371). A look that fails still
-    counts, so a cloud store that does not answer delays the next look by a day instead of
-    starting one at every tick; the person's own request looks at once (UC-10 V5.1).
+    counts, so a store that drops during the look delays the next one by a day instead of starting
+    one at every tick; the person's own request looks at once (UC-10 V5.1). The core calls ``tick``
+    only while its last exchange reached the store, so a silent store uses up no day's look.
     """
 
     def __init__(self, clock: TrustedClock, every: dt.timedelta = DAY) -> None:

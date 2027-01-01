@@ -239,6 +239,23 @@ def test_an_annotator_sees_the_full_store_in_the_outcome_and_lists_no_notice(
         assert not notices.told
 
 
+def test_a_new_coordinator_hears_of_the_full_store_at_an_exchange_without_a_connection(
+    tmp_path: Path,
+) -> None:
+    notices = KeptNotices()
+    with world_in(tmp_path / "world") as world:
+        greta = world.computer("greta", room=RoomWatchParts(FakeRoom(RESERVE_LEFT), notices))
+        greta.synchronise(REQUEST)
+        make_coordinator(greta.own, PERSON)
+        world.advance()
+        world.store.unreachable = True
+
+        greta.synchronise(REQUEST)
+
+        assert greta.store.last_outcome(greta.key) is ExchangeOutcome.UNREACHABLE
+        assert notices.listed() == {(NoticeKind.STORE_FULL, None)}
+
+
 def test_an_answer_saved_while_the_store_refuses_goes_up_once_the_writes_return(
     tmp_path: Path,
 ) -> None:

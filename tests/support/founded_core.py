@@ -12,7 +12,7 @@ import threading
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Final
 
@@ -27,6 +27,7 @@ from pacha.local_api.core import Core, KernelPorts, SignedInParts
 from pacha.local_api.core_thread import CoreThread
 from pacha.local_api.key_in_force import NO_COMPUTER_KEY
 from pacha.local_api.launch_key import LaunchKey
+from pacha.local_api.store_asking import WaitLimits
 from pacha.shared_kernel.dtos import PersonChanges, SharedFolder
 from pacha.shared_kernel.enumerations import Role
 from pacha.shared_kernel.files import Module, OwnFile, own_file_path
@@ -40,7 +41,11 @@ from pacha.synchronisation.domain import SHARED_FOLDER, folder_name_of
 from pacha.synchronisation.exchange_sources import FolderList, ThisComputersKey
 from pacha.synchronisation.ports import StoredFile
 from pacha.synchronisation.records import PERSON, PersonBody
-from tests.support.core_founding import found_on_network_drive, world_services
+from tests.support.core_founding import (
+    found_on_network_drive,
+    wait_for_exchanges,
+    world_services,
+)
 from tests.support.exchange_world import Computer, HalfWritingStore, World, world_in
 from tests.support.field_update_contract import change, text
 from tests.support.people import grant_of, no_changes
@@ -157,8 +162,7 @@ class FoundedCore:
         """Read the exchange log now, also once the core has closed, the oldest exchange first.
 
         The row of an exchange that still runs counts no sent file yet. A test that needs the row
-        of an act's own exchange therefore ticks or asks the core first, since both wait for the
-        end of that exchange.
+        of an act's own exchange therefore calls ``wait_for_exchanges`` first.
         """
         query = "SELECT trigger, started_at, sent_files FROM exchange_log ORDER BY rowid"
         rows = _rows(own_file_path(self.data, Module.SYNCHRONISATION), query)
@@ -166,17 +170,22 @@ class FoundedCore:
             LoggedExchange(row[0], dt.datetime.fromisoformat(row[1]), int(row[2])) for row in rows
         ]
 
+    def wait_for_exchanges(self, count: int) -> None:
+        """Wait until the log holds so many exchanges and the last of them has ended."""
+        wait_for_exchanges(self.client, _HEADERS, self.data, count)
+
     def rows(self, module: Module, query: str) -> list[tuple[str, ...]]:
-        """Read rows of a module's file once no exchange runs, each value as text.
+        """Read rows of a module's file while no exchange runs, each value as text.
 
         An act that needs the store is answered in the middle of its exchange. The exchange then
         hands each module once more the records that still wait for their stamps, each in a
         transaction of its own (C52 of D-1079). A camera whose comment changed therefore stands
         for some milliseconds in the file as it was created. No call of the window sees that,
-        since each one waits for the exchange on the core's thread. The read waits there too,
-        behind a query, which starts no exchange. An export reads the files on a thread of its
-        own, but its call opens them on the core's thread, and SQLite goes on showing them to the
-        export as they stood then, so it never meets the earlier state either (UC-11 main.2).
+        since an exchange that has begun to run holds the core's thread until its end. The read
+        waits there too, behind a query, which starts no exchange. An export reads the files on a
+        thread of its own, but its call opens them on the core's thread, and SQLite goes on showing
+        them to the export as they stood then, so it never meets the earlier state either (UC-11
+        main.2).
 
         Args:
             module: The module.
@@ -374,7 +383,7 @@ def field_change(founded: FoundedCore) -> Change:
 
 @contextmanager
 def founding_world(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: ThreadNotingStore | None = None
 ) -> Iterator[tuple[World, ThreadNotingStore]]:
     """Give a world and a store for cores that share one secure store of the test's own.
 
@@ -384,24 +393,27 @@ def founding_world(
     Args:
         tmp_path: The test's folder.
         monkeypatch: Puts the secure store in the keyring's place.
+        store: The world's cloud store; None makes one.
 
     Yields:
         The world and its cloud store.
     """
     secure_store = InMemoryKeyring()
     monkeypatch.setattr(keyring, "get_keyring", lambda: secure_store)
-    store = ThreadNotingStore()
-    with world_in(tmp_path / "world", store) as world:
-        yield world, store
+    cloud = ThreadNotingStore() if store is None else store
+    with world_in(tmp_path / "world", cloud) as world:
+        yield world, cloud
 
 
 @contextmanager
-def core_over(
+def core_over(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # Each test sets the one part of the core that it is about.
     world: World,
     store: ThreadNotingStore,
     data: Path,
     ticks: dt.timedelta | None = None,
     feed: ChangeFeed | None = None,
+    *,
+    limits: WaitLimits | None = None,
 ) -> Iterator[tuple[CoreThread, TestClient]]:
     """Run a core on a data folder, with the world's store, notaries and clock.
 
@@ -411,6 +423,7 @@ def core_over(
         data: The data folder.
         ticks: How often the core's own clock ticks; None lets the test tick.
         feed: The feed that names what changed to each window; None makes one.
+        limits: How long an exchange waits for the store; PACHA's own limits when None.
 
     Yields:
         The core on its thread, and the test client of its local API.
@@ -425,7 +438,7 @@ def core_over(
 
     changes = ChangeFeed() if feed is None else feed
     with (
-        CoreThread(lambda: Core.compose(data, changes, parts_of), ticks) as core,
+        CoreThread(lambda: Core.compose(data, changes, parts_of), ticks, limits) as core,
         TestClient(create_app(LaunchKey(_LAUNCH), core, changes)) as client,
     ):
         yield core, client
@@ -433,7 +446,10 @@ def core_over(
 
 @contextmanager
 def founded_core(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ticks: dt.timedelta | None = None
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    ticks: dt.timedelta | None = None,
+    store: ThreadNotingStore | None = None,
 ) -> Iterator[FoundedCore]:
     """Run a core on a fresh data folder and found the organisation on it.
 
@@ -441,16 +457,35 @@ def founded_core(
         tmp_path: The test's folder.
         monkeypatch: Puts the test's secure store in the keyring's place.
         ticks: How often the core's own clock ticks; None lets the test tick.
+        store: The cloud store; None makes one.
 
     Yields:
         The founded core.
     """
     data = tmp_path / "pacha"
     with (
-        founding_world(tmp_path, monkeypatch) as (world, store),
-        core_over(world, store, data, ticks) as (core, client),
+        founding_world(tmp_path, monkeypatch, store) as (world, cloud),
+        core_over(world, cloud, data, ticks) as (core, client),
     ):
-        yield FoundedCore(core, client, data, world, store, found_in(client, data))
+        yield FoundedCore(core, client, data, world, cloud, found_in(client, data))
+
+
+@contextmanager
+def reopened_core(founded: FoundedCore, limits: WaitLimits) -> Iterator[FoundedCore]:
+    """Open a core that closed once more on its folder, with waits of the test's own.
+
+    The founding itself needs PACHA's own limits, since a store that answers under a limit of some
+    milliseconds may still come late on a busy machine.
+
+    Args:
+        founded: The founded core, which has closed.
+        limits: How long an exchange waits for the store.
+
+    Yields:
+        The core, opened again.
+    """
+    with core_over(founded.world, founded.store, founded.data, limits=limits) as (core, client):
+        yield replace(founded, core=core, client=client)
 
 
 def found_in(client: TestClient, data: Path) -> str:
@@ -463,5 +498,5 @@ def found_in(client: TestClient, data: Path) -> str:
     Returns:
         The founder's identifier.
     """
-    found_on_network_drive(client, _HEADERS, _NAME, _PLACE)
+    found_on_network_drive(client, _HEADERS, _NAME, _PLACE, data)
     return _rows(own_file_path(data, Module.SYNCHRONISATION), "SELECT id FROM person")[0][0]

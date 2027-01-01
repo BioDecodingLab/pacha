@@ -41,7 +41,7 @@ from tests.support.exchange_world import (
     World,
     world_in,
 )
-from tests.support.store_acts import Desk
+from tests.support.store_acts import Desk, send_held
 from tests.support.store_room import RESERVE_LEFT, ROOMY, FakeRoom
 
 if TYPE_CHECKING:
@@ -353,7 +353,11 @@ def test_the_answer_comes_before_the_files_of_the_others(nadia: Desk, kurt: Comp
     nadia.save("take_batch", nadia.computer.record("Take"))
     arrived_when_told: list[int] = []
 
-    nadia.sends.send(lambda _: arrived_when_told.append(len(nadia.computer.arrived())))
+    send_held(
+        nadia.sends,
+        lambda: nadia.computer.synchronise(SynchronisationTrigger.URGENT_ACT),
+        lambda _: arrived_when_told.append(len(nadia.computer.arrived())),
+    )
 
     # An urgent act waits only for its own confirmation (UC-10).
     assert arrived_when_told == [0]
@@ -649,27 +653,71 @@ def test_a_call_that_saves_no_act_owes_no_send_while_an_earlier_act_is_unknown(
     world.store.cut_next_write = True
     nadia.send()
 
-    with nadia.sends.act_of(operation, {}):
-        pass  # The call reads, or saves a record that waits.
+    nadia.save(operation)
 
     assert not nadia.sends.owed
 
 
 def test_the_answer_names_the_act_of_the_call_and_no_other_act_taken_back(nadia: Desk) -> None:
     other = nadia.computer.record("Take")
-    sends = ActSends(nadia.computer.outbox, lambda: _end_with(sends, other))
+    sends = ActSends(nadia.computer.outbox)
     with sends.act_of("take_batch", {}):
         nadia.computer.outbox.append(nadia.computer.record("Take"))
 
-    sends.send(nadia.told.append)
+    send_held(sends, lambda: _end_with(sends, other), nadia.told.append)
 
     assert nadia.told == [None]
 
 
-def _end_with(sends: ActSends, taken_back: Record) -> bool:
+@pytest.mark.parametrize(
+    ("meanwhile", "of_the_second"),
+    [
+        pytest.param(_go_silent, NeverReached(writes=None), id="the store falls silent"),
+        pytest.param(lambda _: None, None, id="the store answers"),
+    ],
+)
+def test_one_exchange_tells_every_act_that_is_held(
+    world: World,
+    nadia: Desk,
+    monkeypatch: pytest.MonkeyPatch,
+    meanwhile: Callable[[HalfWritingStore], None],
+    of_the_second: NeverReached | None,
+) -> None:
+    told: list[tuple[str, NeverReached | None]] = []
+    nadia.save("take_batch", nadia.computer.record("Take"))
+    nadia.sends.hold(lambda why: told.append(("first", why)))
+    send = Outgoing.send
+
+    def send_then_fail(outgoing: Outgoing, path: Path) -> None:
+        send(outgoing, path)
+        message = "the outbox's file is locked"
+        raise OSError(message)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Outgoing, "send", send_then_fail)
+        with pytest.raises(OSError, match="locked"):
+            nadia.computer.synchronise()
+    # The store holds the first take, so nothing refuses the second one meanwhile (UC-01 E9).
+    nadia.sends.refuse_on_undecided("take_batch", {})
+    nadia.save("take_batch", nadia.computer.record("Take"))
+    nadia.sends.hold(lambda why: told.append(("second", why)))
+
+    meanwhile(world.store)
+    world.advance(1)
+    nadia.computer.synchronise()
+
+    assert sorted(told, key=lambda each: each[0]) == [("first", None), ("second", of_the_second)]
+    assert not nadia.sends.holds
+
+
+def test_a_call_that_marked_no_act_gives_nothing_to_hold(nadia: Desk) -> None:
+    assert nadia.sends.hold(nadia.told.append) is None
+    assert not nadia.sends.holds
+
+
+def _end_with(sends: ActSends, taken_back: Record) -> None:
     sends.acts_taken_back({taken_back.identifier: NeverReached(writes=None)})
     sends.send_ended()
-    return True
 
 
 def test_a_second_send_of_an_exchange_changes_no_answer(nadia: Desk) -> None:

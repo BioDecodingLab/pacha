@@ -20,9 +20,10 @@ import contextlib
 import dataclasses
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from pathlib import PurePath
 
-from pacha.synchronisation.adapters.folder_access import check_reading
-from pacha.synchronisation.adapters.network_drives import drive_root_of
+from pacha.synchronisation.adapters.folder_access import check_drive, check_reading
+from pacha.synchronisation.adapters.network_drives import drive_holding, root_of_drive
 from pacha.synchronisation.adapters.provider_hashes import RcloneHashes
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneStore
 from pacha.synchronisation.adapters.store_changes import (
@@ -77,11 +78,13 @@ class _Reached:
         control: The control of the rclone that runs with the core.
         root: The root that rclone serves the path from.
         web: The drive or folder of a web storage; None for a network drive.
+        drive: The network drive's own folder on this computer; None for a web storage.
     """
 
     control: RcloneControl
     root: StoreRoot
-    web: WebRoot | None
+    web: WebRoot | None = None
+    drive: PurePath | None = None
 
 
 # pylint: disable-next=too-many-public-methods  # The four ports give most methods, and the others reach the same storage.
@@ -194,12 +197,14 @@ class SignedInStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges):
         Raises:
             StoredFileMissingError: When the storage holds no such folder.
             CloudStoreRefusedError: When the storage denies the person the folder.
+            CloudStoreUnreachableError: When the network drive that should hold the folder does
+                not open.
             CloudStoreError: When no signed-in storage holds the folder, or the store fails.
         """
         reached = self._reach(folder)
         store = RcloneStore(reached.control, reached.root.remote)
         inside = reached.root.inside(folder)
-        if reached.web is not None:
+        if reached.drive is None:
             # A web storage tells a refusal apart itself, and the system knows nothing of its path.
             return store.list_folders(inside)
         # rclone comes first, since its call ends after a set time, while the system may wait
@@ -207,7 +212,10 @@ class SignedInStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges):
         try:
             names = store.list_folders(inside)
         except StoredFileMissingError:
+            # A denial comes first, since a drive that denies itself refuses her, and only then
+            # does a drive that does not open count as out of reach (D-769, UC-10 E1).
             check_reading(folder)
+            check_drive(reached.drive)
             raise
         check_reading(folder)
         return names
@@ -500,9 +508,9 @@ class SignedInStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges):
             raise CloudStoreError(message)
         web = web_root_of(path, WEB_STORAGES)
         if web is not None:
-            return _Reached(self._control, web.root, web)
-        root = drive_root_of(path, self._drives.drives())
-        if root is None:
+            return _Reached(self._control, web.root, web=web)
+        drive = drive_holding(path, self._drives.drives())
+        if drive is None:
             message = f"no storage is signed in on this computer, so PACHA cannot reach {path!r}"
             raise CloudStoreError(message)
-        return _Reached(self._control, root, None)
+        return _Reached(self._control, root_of_drive(drive), drive=drive)

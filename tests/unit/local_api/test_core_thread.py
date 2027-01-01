@@ -21,19 +21,25 @@ from pacha.local_api import core_thread
 from pacha.local_api.core_thread import CoreThread, ThreadsApart
 from pacha.local_api.enforcement import CloudNeeded
 from pacha.shared_kernel.bus import NeverReached
+from pacha.shared_kernel.daemon_work import start_apart
 from pacha.shared_kernel.enumerations import StoreWrites
 from pacha.shared_kernel.work import ThreadApart
+from pacha.synchronisation.asked_ahead import AnswersAtHand
 from pacha.synchronisation.ports import CloudStoreUnreachableError
+from tests.support.silent_store import HeldStore, question_to
 
 if TYPE_CHECKING:
     from pacha.local_api.core import Core
     from pacha.local_api.operations import Operation, OperationInput
+    from pacha.synchronisation.asked_ahead import StoreQuestion
+    from pacha.synchronisation.automatic import DueExchange
 
 
 # pylint: disable-next=too-many-instance-attributes  # Each test arranges a switch or reads a note.
 class _Exchanges:
-    def __init__(self, jobs: list[str]) -> None:
+    def __init__(self, jobs: list[str], sends: "_Sends") -> None:
         self.jobs = jobs
+        self.send = sends.send
         self.threads: list[str] = []
         self.urgent_owed = False
         # What a clock tick gives: whether an exchange ran, or the failure it raises.
@@ -47,14 +53,20 @@ class _Exchanges:
         # Whether an urgent act's exchange runs, which no act before a sign-up has.
         self.act_exchanges = True
 
-    def tick(self) -> bool:
+    def tick(self) -> "DueExchange | None":
+        if self.outcome is False:
+            self._note("tick")
+            self.ticked.set()
+            return None
+        return self._run_tick
+
+    def _run_tick(self) -> None:
         self._note("tick")
         self.ticked.set()
         if isinstance(self.outcome, ConnectionError):
             raise self.outcome
         if self.tick_completes is not None:
             self.completed = self.tick_completes
-        return self.outcome
 
     def last_completed(self) -> bool:
         self.threads.append(threading.current_thread().name)
@@ -62,10 +74,19 @@ class _Exchanges:
             raise self.completed
         return self.completed
 
-    def after_act(self) -> bool:
+    def after_act(self) -> "DueExchange | None":
         self.urgent_owed = False
+        if not self.act_exchanges:
+            self._note("after_act")
+            return None
+        return self._run_after_act
+
+    def _run_after_act(self) -> None:
         self.wait_for_the_answer("after_act")
-        return self._note("after_act") and self.act_exchanges
+        self._note("after_act")
+
+    def send_now(self) -> "DueExchange":
+        return self.send
 
     def wait_for_the_answer(self, job: str) -> None:
         if self.answered is not None and not self.answered.wait(timeout=30):
@@ -73,17 +94,16 @@ class _Exchanges:
             # timeout with the answer unseen.
             self.jobs.append(f"{job} before the answer")
 
-    def closing(self) -> bool:
-        return self._note("closing")
+    def closing(self) -> "DueExchange | None":
+        return lambda: self._note("closing")
 
-    def _note(self, job: str) -> bool:
+    def _note(self, job: str) -> None:
         self.jobs.append(job)
         self.threads.append(threading.current_thread().name)
-        return True
 
 
 class _Sends:
-    """Fakes the send that an act which needs the cloud store waits for."""
+    """Fakes the acts whose answer waits for their send, and the exchange that sends them."""
 
     def __init__(self, jobs: list[str]) -> None:
         self.jobs = jobs
@@ -94,6 +114,7 @@ class _Sends:
         self.receiving: threading.Event | None = None
         # Whether the exchange stops before it says what became of the act.
         self.stops = False
+        self.decided: Callable[[NeverReached | None], None] | None = None
 
     @property
     def owed(self) -> bool:
@@ -101,25 +122,40 @@ class _Sends:
             raise self.owes
         return self.owes
 
-    def send(self, decided: "Callable[[NeverReached | None], None]") -> bool:
-        self.owes = False
+    @property
+    def holds(self) -> bool:
+        return self.decided is not None
+
+    def hold(self, decided: "Callable[[NeverReached | None], None]") -> object:
+        self.owes, self.decided = False, decided
+        return decided
+
+    def settle(self, held: object) -> None:
+        del held
+        self._tell(None)
+
+    def send(self) -> None:
         self.jobs.append("send")
         if self.stops:
             message = "the module's file refused the exchange"
             raise sqlite3.OperationalError(message)
-        decided(self.taken_back)
+        self._tell(self.taken_back)
         if self.receiving is not None and not self.receiving.wait(timeout=30):
             self.jobs.append("received before the answer")
         self.jobs.append("receive")
-        return True
+
+    def _tell(self, why: NeverReached | None) -> None:
+        decided, self.decided = self.decided, None
+        if decided is not None:
+            decided(why)
 
 
 # pylint: disable-next=too-many-instance-attributes  # Each test arranges a switch or reads a note.
 class _Core:
     def __init__(self) -> None:
         self.jobs: list[str] = []
-        self.exchanges = _Exchanges(self.jobs)
         self.sends = _Sends(self.jobs)
+        self.exchanges = _Exchanges(self.jobs, self.sends)
         self.subscriber_fails = False
         self.hand_back_fails = False
         self.start_fails = False
@@ -140,6 +176,9 @@ class _Core:
         self.call_starts: list[list[str]] = []
         self.call_start_fails = False
         self.owes_exchange = True
+        # What an exchange asks the cloud store first; None lets each exchange run at once.
+        self.question: StoreQuestion | None = None
+        self.at_hand = AnswersAtHand()
         self.apart = ThreadsApart()
 
     def call(self, operation: object, checked: object) -> object:
@@ -160,12 +199,19 @@ class _Core:
             message = "the module's file refused the hand-back"
             raise sqlite3.OperationalError(message)
 
-    def decide_acts_left_open(self) -> bool:
+    def store_question(self) -> "StoreQuestion | None":
+        return self.question
+
+    def decide_acts_left_open(self) -> "DueExchange | None":
+        return self._decide if self.left_open else None
+
+    def _decide(self) -> None:
         if isinstance(self.left_open, ConnectionError):
             raise self.left_open
-        if self.left_open:
-            self.jobs.append("decide")
-        return self.left_open
+        self.jobs.append("decide")
+
+    def start_before_calls(self) -> None:
+        self.exchanges.threads.append(threading.current_thread().name)
 
     def start_at_opening(self) -> None:
         self.openings.append(list(self.jobs))
@@ -375,6 +421,32 @@ def test_a_failing_automatic_exchange_leaves_a_log_line_and_the_thread_runs_the_
     ]
 
 
+def test_an_exchange_runs_although_its_question_to_the_store_could_not_be_made(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def refuse() -> None:
+        message = "the module's file refused the read"
+        raise sqlite3.OperationalError(message)
+
+    core = _Core()
+    # The stub goes before the core closes, also after a failed wait, since the closing exchange
+    # asks the store too.
+    with (
+        caplog.at_level(logging.WARNING),
+        _opened(core) as thread,
+        monkeypatch.context() as patched,
+    ):
+        patched.setattr(core, "store_question", refuse)
+        # A tick left without an end would stop the clock for good, so the wait has its limit.
+        ticked = start_apart(thread.tick, "a tick of the test").result(30)
+
+    assert ticked
+    assert core.jobs[0] == "tick"
+    assert [record.getMessage() for record in caplog.records] == [
+        "the question to the cloud store stopped: OperationalError"
+    ]
+
+
 def test_a_tick_that_runs_no_exchange_hands_back_nothing() -> None:
     # A hand-back that waits leaves its assignment open, so only an exchange may let PACHA hand
     # back again (UC-05 V4.1, D-370).
@@ -463,6 +535,42 @@ def test_what_a_power_cut_left_open_is_decided_before_the_starts_and_the_first_c
     assert core.openings == [["decide"]]
     assert core.arrivals == [["decide"]]
     assert core.jobs[:2] == ["decide", "call"]
+
+
+def test_no_work_of_a_call_starts_while_the_exchange_of_the_opening_waits() -> None:
+    # The starts at the opening put the runs of the last session in order first, and media wait
+    # until PACHA knows which acts stand (UC-01 E9.1).
+    core, store = _Core(), HeldStore()
+    core.left_open, core.owes_exchange = True, False
+    core.question = question_to(store)
+    with _opened(core) as thread:
+        # The second call answers after the look for work that the first one owes.
+        answers = [_call(thread), _call(thread)]
+        meanwhile = (list(core.call_starts), list(core.openings))
+        store.speaks.set()
+
+    assert answers == ["saved", "saved"]
+    assert meanwhile == ([], [])
+    assert core.openings == [["call", "call", "decide"]]
+
+
+def test_no_work_of_a_call_starts_while_an_act_waits_for_its_send() -> None:
+    # PACHA may still take the act back, and a run that it started would then run for nothing.
+    core, store = _Core(), HeldStore()
+    core.owes_exchange, core.sends.owes = False, True
+    core.question = question_to(store)
+    with _opened(core) as thread:
+        act = start_apart(lambda: _call(thread), "an act of the test")
+        assert store.asked.wait(30)
+        answers = [_call(thread, "a query"), _call(thread, "a query")]
+        meanwhile = (list(core.call_starts), act.done())
+        store.speaks.set()
+        act.result(30)
+
+    assert answers == ["saved", "saved"]
+    assert meanwhile == ([], False)
+    # The end of the send starts what the calls owed.
+    assert core.call_starts == [["call", "call", "call", "send", "receive"]]
 
 
 def test_an_opening_whose_exchange_fails_still_runs_the_starts(
@@ -687,11 +795,11 @@ def test_the_downloads_beat_at_least_once_a_second(monkeypatch: pytest.MonkeyPat
 def test_closing_closes_the_core_even_when_the_closing_exchange_fails() -> None:
     core = _Core()
 
-    def refuse() -> bool:
+    def refuse() -> None:
         message = "the store refused the computer"
         raise PermissionError(message)
 
-    core.exchanges.closing = refuse  # type: ignore[method-assign]  # The test replaces one job.
+    core.exchanges.closing = lambda: refuse  # type: ignore[method-assign]  # The test replaces one job.
     with _opened(core):
         pass
 

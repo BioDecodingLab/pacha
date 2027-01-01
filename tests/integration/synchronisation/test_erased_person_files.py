@@ -18,7 +18,6 @@ from pacha.synchronisation.act_check import MembershipCheck
 from pacha.synchronisation.ports import (
     CloudStoreError,
     CloudStoreRefusedError,
-    CloudStoreUnreachableError,
     StoredFile,
 )
 from pacha.synchronisation.records import PERSON_FILE_ERASURE
@@ -216,26 +215,6 @@ def test_an_erased_file_leaves_although_no_write_reaches_the_store(
 
     assert answer in people.greta.waiting()
     assert path not in people.files()
-
-
-def test_an_exchange_that_cannot_reach_the_store_asks_for_no_folder_of_people(
-    people: _People, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _erase(people.world, people.greta, FolderKind.SHARED_FOLDER)
-    asked: list[str] = []
-
-    def lose_the_connection(folder: str) -> list[StoredFile]:
-        asked.append(folder)
-        message = "the computer has no connection"
-        raise CloudStoreUnreachableError(message)
-
-    monkeypatch.setattr(people.store, "list_files", lose_the_connection)
-
-    _run(people.greta)
-
-    # rclone may try each listing for minutes, and the window waits meanwhile (D-379).
-    assert asked
-    assert not [folder for folder in asked if folder.endswith("/people")]
 
 
 def test_a_note_that_does_not_read_stops_no_other_erasure_and_is_named_in_the_log(

@@ -8,7 +8,6 @@ a flow whose steps wait for another task reports pending at its first step (D-11
 A step whose effect another task builds reports pending where the scenario reaches it, since
 tests decide when a task is done (D-1114). Each step waits for the following tasks:
 
-- V1, the notice to the coordinators about a rejected file: task S3-FILES.
 - V3, the list of the media still waiting: Media's view MediaView.waiting, still a skeleton.
 - V3, the check that no photo is missing before the card's media record: task M10.
 - V3, the videos of the card and the record that its media are in the store: task S7.
@@ -35,7 +34,11 @@ from typing import TYPE_CHECKING, Final, NoReturn
 
 import pytest
 
-from pacha.shared_kernel.enumerations import SynchronisationScope, SynchronisationTrigger
+from pacha.shared_kernel.enumerations import (
+    NoticeKind,
+    SynchronisationScope,
+    SynchronisationTrigger,
+)
 from pacha.synchronisation.adapters.clock import StoreClock, TimeSources
 from pacha.synchronisation.exchange_store import FileState
 from pacha.synchronisation.file_parts import last_line_of
@@ -76,7 +79,15 @@ from tests.scenario_bindings.synchronisation.uc_10_update import UPDATE_FLOWS, U
 from tests.scenario_bindings.synchronisation.uc_10_witness import WITNESS_FLOWS
 from tests.support.bundles import ReadingStore
 from tests.support.clock import START
-from tests.support.exchange_world import SHARED, Computer, HalfWritingStore, World, world_in
+from tests.support.exchange_world import (
+    PERSON,
+    SHARED,
+    Computer,
+    HalfWritingStore,
+    World,
+    world_in,
+)
+from tests.support.store_room import KeptNotices, make_coordinator
 from tests.support.synchronisation import (
     FakeClockErrors,
     FakeComputerClock,
@@ -150,7 +161,6 @@ _FLOWS_WAITING: Final = {
         "Annotation beside the exchange"
     ),
 }
-_NOTICE_TASK: Final = "task S3-FILES, which tells the coordinators about a rejected file"
 _WAITING_MEDIA_TASKS: Final = "Media's view MediaView.waiting, still a skeleton"
 _MISSING_MEDIA_TASK: Final = "task M10, which checks the media in the store"
 _MEDIA_RECORD_TASK: Final = "task S7, which uploads media and records a card's media in the store"
@@ -191,6 +201,7 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         self.sent_ids: set[object] = set()
         self.ridge: tuple[Computer, list[FakeServerTime]] | None = None
         self.forged_path = ""
+        self.greta_hears = KeptNotices()
         self.update: UpdateEpisode | None = None
         self.store: StoreEpisode | None = None
         self.erasure: ErasureEpisode | None = None
@@ -296,10 +307,12 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
             world_in(self._folder / f"episode-{self._episodes}", store, start=start)
         )
         self.computers = {name: self.world.computer(name) for name in names}
-        self.timers = {
-            name: ExchangeTimer(self.world.clock, self.computers[name].synchronise)
-            for name in names
-        }
+        self.timers = {name: ExchangeTimer(self.world.clock) for name in names}
+
+    def _tick(self, name: str) -> None:
+        # The core's clock asks the timer about once a minute and runs the exchange that is due.
+        if self.timers[name].take():
+            self.computers[name].synchronise(SynchronisationTrigger.CLOCK)
 
     def _advance_to(self, instant: dt.datetime) -> None:
         # The clock and the notaries' counter move together, as time does.
@@ -337,7 +350,7 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
             self._advance_to(tick - dt.timedelta(minutes=2))
             iker.append()
             self._advance_to(tick)
-            self.timers["iker"].tick()
+            self._tick("iker")
         return True
 
     def _iker_receives_at_each_tick(self, _step: Step) -> bool:
@@ -362,12 +375,12 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
     def _greta_cancels_a_batch_at_ten_three(self, _step: Step) -> bool:
         self._episode(_at(10, 0), "greta", "iker")
         greta = self.computers["greta"]
-        self.timers["iker"].tick()
+        self._tick("iker")
         self.world.advance(3)
         greta.append(record_type="BatchCancellation")
         greta.synchronise(SynchronisationTrigger.URGENT_ACT)
         self.world.advance(2)
-        self.timers["iker"].tick()
+        self._tick("iker")
         self.sent_ids = {arrival.record.identifier for arrival in greta.arrived()}
         return True
 
@@ -391,6 +404,8 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
     def _nadias_forged_file_reaches_iker_at_ten_five(self, _step: Step) -> bool:
         self._episode(_at(10, 0), "nadia", "iker")
         nadia, iker = self.computers["nadia"], self.computers["iker"]
+        greta = self.world.computer("greta", notices=self.greta_hears)
+        make_coordinator(greta.own, PERSON)
         nadia.append(2)
         nadia.synchronise(SynchronisationTrigger.REQUEST)
         store = self._store()
@@ -398,7 +413,8 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         signature = last_line_of(content).signature.encode()
         store.files[path] = content.replace(signature, b"0" * len(signature))
         self.world.advance(5)
-        iker.synchronise(SynchronisationTrigger.CLOCK)
+        for computer in (iker, greta):
+            computer.synchronise(SynchronisationTrigger.CLOCK)
         self.forged_path = path
         return True
 
@@ -412,8 +428,9 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
             and self.forged_path in self._store().files
         )
 
-    def _the_coordinators_are_told_which_computer_the_file_names(self, step: Step) -> bool:
-        return _pending(step, _NOTICE_TASK)
+    def _the_coordinators_are_told_which_computer_the_file_names(self, _step: Step) -> bool:
+        ((kind, text),) = self.greta_hears.listed()
+        return kind is NoticeKind.RECORD_FILE_REJECTED and self.computers["nadia"].key in str(text)
 
     def _the_ridge_trust_store_gives_no_time(self, _step: Step) -> bool:
         self._episode(_at(10, 20))
@@ -430,7 +447,8 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
     def _petras_computer_synchronises_by_itself(self, _step: Step) -> bool:
         assert self.ridge is not None  # nosec B101 # The Given above sets it.
         petra, _ = self.ridge
-        ExchangeTimer(self.world.clock, petra.synchronise).tick()
+        assert ExchangeTimer(self.world.clock).take()  # nosec B101 # A new timer owes one.
+        petra.synchronise(SynchronisationTrigger.CLOCK)
         return True
 
     def _the_time_comes_from_three_time_servers(self, _step: Step) -> bool:

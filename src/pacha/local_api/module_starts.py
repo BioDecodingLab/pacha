@@ -17,11 +17,21 @@ type Start = Callable[[], object]
 class StartMoment(Enum):
     """When the running core calls a module's start."""
 
+    BEFORE_CALLS = auto()
+    """Before the first call of the window, whatever the cloud store does meanwhile (D-769)."""
+
     OPENING = auto()
-    """Once PACHA is open and every subscriber has caught up (C52 of D-1079)."""
+    """Once PACHA is open and every subscriber has caught up (C52 of D-1079). After a power cut
+    that left an act undecided, this moment follows the exchange that decides the act, and calls of
+    the window may come before it (UC-01 E9)."""
 
     ARRIVAL = auto()
-    """After each exchange, once the bus handed the arrived records to the subscribers."""
+    """After each exchange whose cloud store answered, once the bus handed the arrived records to
+    the subscribers."""
+
+    SILENT_STORE = auto()
+    """After each exchange whose cloud store did not answer. PACHA asks the store nothing more until
+    the next exchange (UC-10 V1), so a start of this moment does its work on this computer alone."""
 
     CALL = auto()
     """After each call of the window has returned. A start of this moment that finds nothing owed

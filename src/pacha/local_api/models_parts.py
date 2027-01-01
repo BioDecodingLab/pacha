@@ -94,10 +94,15 @@ def models_wiring(parts: ComposedModule) -> Models:
         retired_values=FieldValueView(OwnerFile.of(parts.folder, Module.ANNOTATION)),
         shown=parts.seen.settings,
     )
-    # The lines and the timings look for owed work when PACHA opens, once records arrived and
+    # The lines and the timings look for owed work when PACHA opens, after each exchange and
     # after each call, so an imported card gets its run and a retry in the list is found (D-833,
-    # UC-50 V2).
-    for moment in (StartMoment.OPENING, StartMoment.ARRIVAL, StartMoment.CALL):
+    # UC-50 V2). The models run on this computer, so a silent store holds none of this work back.
+    for moment in (
+        StartMoment.OPENING,
+        StartMoment.ARRIVAL,
+        StartMoment.SILENT_STORE,
+        StartMoment.CALL,
+    ):
         parts.starts.add(moment, parts.lines.start_owed)
         parts.starts.add(moment, timings.start_retried)
     return Models(parts.own, ports)

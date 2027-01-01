@@ -9,29 +9,37 @@ D-267). A computer whose outbox holds records of another key receives before it 
 those that the store already holds (UC-10 E12.3). The schedule that decides when an exchange runs
 lives apart in ``schedule`` (C15 of D-1066).
 
-Before any step, the exchange asks for the shared folder (``shared_folder_watch``). A storage that
-denies it has withdrawn this person's access, so the exchange logs the refusal and ends there
-(D-769). A shared folder that is missing ends nothing, since the repair uploads its files again.
+Before any step, the exchange reads what the storage said about the shared folder
+(``shared_folder_watch``). The local API asks the storage on a thread apart and hands the answer
+over (``asked_ahead``); an exchange that got none asks for itself. The answer decides what follows:
 
-A failure of the cloud store ends the exchange without an error for the caller, and the log
-keeps its outcome: the records still wait in the outbox, and the next exchange sends them whole
-(D-590, D-591). A store that refuses the computer or is full ends the exchange in the same way.
-A power cut or an error of the database ends the exchange before it can log its end. The exchange
-therefore writes its row before it receives a file, as stopped, and again at its end.
+- A storage that denies the folder has withdrawn this person's access, so the exchange logs the
+  refusal and ends there (D-769).
+- A storage that does not answer ends the exchange as ``unreachable`` before it lists, sends or
+  removes anything, since each further call would hold the window for minutes (UC-10 E1).
+- After any other answer the steps run. A shared folder that is missing ends nothing, since the
+  repair uploads its files again.
+
+A failure of the cloud store after that answer stops the exchange halfway, without an error for the
+caller (UC-10 E2), and the log keeps its outcome. The records still wait in the outbox, and the next
+exchange sends them whole (D-590, D-591). A store that refuses the computer or is full ends the
+exchange in the same way. A power cut or an error of the database ends the exchange before it can
+log its end. The exchange therefore writes its row before it receives a file, as stopped, and again
+at its end.
+
 ``RoomWatch`` reads the store's room before the exchange sends and keeps the state that the local
 API's enforcement point reads (D-594). ``StoreSilence`` keeps whether the store answered, which the
-point reads too (CE-4). Next, the exchange makes the third folder when this
-computer signed the first act that admits experts and specialists to a field
-(``restricted_fields``, D-955). The exchange then writes the answer copies that a change of a
-field's readers asks for, and sends them before an act that takes readers away (``answer_moves``,
-UC-10 V7). A store that refuses the third folder holds back only the acts that admit experts and
-specialists, each with the later records of its field. A restriction on its way holds back the
-answers that its signer gave under it, and a second send of the same exchange takes them along once
-the restriction arrived (QA-2). While the store counts as full, the
-exchange packs only the records of the reserve. While only the reserve is left, the exchange sends
-only the files that hold an act of the reserve, and the other files stay local, so their answers
-wait in the outbox (D-891). An exchange that ends while only the reserve is left logs the outcome
-``full`` (UC-10 E3.1).
+point reads too (CE-4). Next, the exchange makes the third folder when this computer signed the
+first act that admits experts and specialists to a field (``restricted_fields``, D-955). The
+exchange then writes the answer copies that a change of a field's readers asks for, and sends them
+before an act that takes readers away (``answer_moves``, UC-10 V7). A store that refuses the third
+folder holds back only the acts that admit experts and specialists, each with the later records of
+its field. A restriction on its way holds back the answers that its signer gave under it, and a
+second send of the same exchange takes them along once the restriction arrived (QA-2). While the
+store counts as full, the exchange packs only the records of the reserve. While only the reserve is
+left, the exchange sends only the files that hold an act of the reserve, and the other files stay
+local, so their answers wait in the outbox (D-891). An exchange that ends while only the reserve is
+left logs the outcome ``full`` (UC-10 E3.1).
 
 Once the records apply, a coordinator's computer removes each misplaced copy that the arrival check
 found and sends the removal at once, as an urgent act (UC-10 E22.1, D-970). At its end,
@@ -103,7 +111,13 @@ from pacha.synchronisation.repairs import StoreRepair
 from pacha.synchronisation.restricted_fields import ThirdFolderMaker
 from pacha.synchronisation.room_watch import RoomWatch
 from pacha.synchronisation.schedule import ExchangePolicy
-from pacha.synchronisation.shared_folder_watch import SharedFolderWatch
+from pacha.synchronisation.shared_folder_watch import (
+    FolderListed,
+    FolderRefused,
+    NoAnswer,
+    NoWordOnAccess,
+    SharedFolderWatch,
+)
 from pacha.synchronisation.store_silence import StoreSilence, is_silence
 from pacha.synchronisation.unsent_acts import UnsentActs
 from pacha.synchronisation.waiting_keys import SignUpsToConfirm, WaitingKeyNotices
@@ -157,6 +171,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         work: BackgroundWork,
         clock: TrustedClock,
         silence: StoreSilence,
+        shared: SharedFolderWatch,
         policy: ExchangePolicy | None = None,
         room: RoomWatch | None = None,
         findings: FileFindings | None = None,
@@ -170,7 +185,6 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         mover: AnswerMover | None = None,
         blankings: Blankings | None = None,
         reminder: ClockReminder | None = None,
-        shared: SharedFolderWatch | None = None,
         days: CoordinatorDays | None = None,
         erased: ErasedPersonFiles | None = None,
         people: PersonFileReading | None = None,
@@ -194,6 +208,8 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             work: The list of background work, kept by the Desktop shell (D-1059).
             clock: The trusted clock (D-371).
             silence: Where the exchange keeps whether the store answered it (CE-4).
+            shared: The storage's answer about the shared folder, which decides whether the steps
+                run (D-769, UC-10 E1).
             policy: The intervals of the exchange; the intervals of D-583 when None.
             room: The watch over the store's room; None sends every record and keeps no state.
             findings: The notices of the files that failed the arrival check; None tells no one.
@@ -214,8 +230,6 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
                 blanks nothing (UC-10 V7, V8, D-953).
             reminder: The check of the time before the exchange and the reminder of a clock that
                 is off after it (UC-10 E19.2); None checks no time here and reminds nobody.
-            shared: The watch over the storage's refusal of the shared folder; None asks for no
-                refusal (D-769).
             days: The daily sign of life of the coordinators' computers; None signs no day and
                 tells of no silence (UC-10 E28).
             erased: The removal of erased person files; None removes none (UC-36 E7).
@@ -287,27 +301,26 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             # The check comes first, so the exchange logs its start by the checked time (D-371).
             self._reminder.check()
         begun = ExchangeEntry.begun(self._computer.key, self._clock.now(), trigger, scope)
-        refusal = None if self._shared is None else self._shared.note_refusal()
-        if refusal is None:
-            self._run_steps(member, begun)
-        else:
-            self._end_refused(member, begun, refusal)
+        # A kept refusal carries its time, so the answer is read after the check of the time.
+        match self._shared.read_answer():
+            case FolderRefused(reason):
+                self._end_refused(member, begun, reason)
+            case NoAnswer(reason):
+                self._end_unreachable(member, begun, reason)
+            case FolderListed() | NoWordOnAccess():
+                self._run_steps(member, begun)
 
     def _run_steps(self, member: PersonId, begun: ExchangeEntry) -> None:
-        """Run the steps of an exchange whose shared folder no storage refused."""
+        """Run the steps of an exchange whose storage answered and refused no shared folder."""
         started = begun.started_at
         tally = _Tally()
         progress: TaskProgress | None = None
         outcome = ExchangeOutcome.COMPLETED
         reason: str | None = None
-        reached = False
         before = self._store.last_outcome(self._computer.key)
         try:
             self._outgoing.remembers()
             self._refuse_unremembered_files()
-            # The store listed this computer's files, so a connection lost from here on stops the
-            # exchange halfway rather than leaving the store unreached (UC-10 E2.1).
-            reached = True
             progress = self._work.start(TaskKind.SYNCHRONISATION, member, None)
             # The row reads as stopped until the exchange logs its end. A power cut during a
             # download can leave an answer here without the restriction that it was given under,
@@ -351,7 +364,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             # leaves it marked for the next exchange (D-590, D-891, UC-10 E13).
             self._listing.settle(received.changed - still_altered)
         except CloudStoreError as error:
-            outcome, reason = self._stopped(member, error, tally, reached=reached)
+            outcome, reason = self._stopped(member, error, tally)
         # A file judged here may change the arrival order without a new record: a copy that
         # reuses an identifier joins it, and an earlier copy vacates the place of a later one.
         # Every subscriber must hear of both (UC-10 E17.2, C52 of D-1079).
@@ -378,53 +391,45 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         self._tell_what_it_found(member, outcome)
         # The check follows the records too, for the same reason, and it runs after a failed
         # exchange as well, since an extra access must leave at once (D-877).
-        self._read_people_then_check_access(member, outcome)
+        self._read_people_then_check_access(member)
         outcome, reason = self._watch_bundles(member, tally, (outcome, reason))
         self._tell(member, progress, begun, tally, (outcome, reason))
 
     def _stopped(
-        self, member: PersonId, error: CloudStoreError, tally: _Tally, *, reached: bool
+        self, member: PersonId, error: CloudStoreError, tally: _Tally
     ) -> tuple[ExchangeOutcome, str]:
         """Close the steps that the store broke off, and give the exchange's outcome and reason."""
         # The store may fail after this exchange accepted files and before ``_mend`` blanked them.
         # The modules hear those files now or at PACHA's next start, so a text that an act took
         # leaves first. A download that the store cut short gives ``tally`` no count of the files
-        # that it accepted, so the step asks only whether the exchange reached the store.
-        if reached:
-            self._blank_before_modules(member, tally)
+        # that it accepted, so the step runs after every stop.
+        self._blank_before_modules(member, tally)
         # A later step may send again, so the acts that never left go before it (UC-01 E6). They go
         # after the blanking, because a module that drops the rows of such an act catches up with
         # the files of this exchange at once.
         tally.add(self._unsent.decide(error))
-        return _ended_by(error, tally, reached=reached)
+        return _ended_by(error, tally)
 
     def _blank_before_modules(self, member: PersonId, tally: _Tally) -> None:
         """Take out what the counted acts name, before a module hears the files that arrived."""
         if self._blankings is not None:
             tally.blanked += self._blankings.apply(member)
 
-    def _read_people_then_check_access(self, member: PersonId, outcome: ExchangeOutcome) -> None:
+    def _read_people_then_check_access(self, member: PersonId) -> None:
         """Read the changed person files, and on a coordinator's computer check who has access."""
         # The files come first, since they name the member behind each storage account (D-933).
-        knows_every_contact = self._read_person_files(outcome)
+        knows_every_contact = self._read_person_files()
         if self._access is not None:
             self._access.run(member, knows_every_contact=knows_every_contact)
 
-    def _read_person_files(self, outcome: ExchangeOutcome) -> bool:
+    def _read_person_files(self) -> bool:
         """Read the person files that changed, and say whether this computer knows every contact.
 
         Returns:
-            What ``PersonFileReading.read`` says; False after an exchange that found no connection,
-            since the files that it left unread may hold a contact. True for an exchange that reads
-            no person files, whose rows are all that it ever knows.
+            What ``PersonFileReading.read`` says; True for an exchange that reads no person files,
+            whose rows are all that it ever knows.
         """
-        if self._people is None:
-            return True
-        # rclone may try an unreachable store for minutes while the window waits, so an exchange
-        # that found no connection leaves the files to the next one (UC-10 V1.2, D-379).
-        if outcome is ExchangeOutcome.UNREACHABLE:
-            return False
-        return self._people.read()
+        return True if self._people is None else self._people.read()
 
     def _tell_what_it_found(self, member: PersonId, outcome: ExchangeOutcome) -> None:
         # The findings follow the records of this exchange, since a role granted or removed in
@@ -525,6 +530,22 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             self._room.settle(ExchangeOutcome.REFUSED, member)
         self._tell(member, None, begun, _Tally(), (ExchangeOutcome.REFUSED, reason))
 
+    def _end_unreachable(self, member: PersonId, begun: ExchangeEntry, reason: str) -> None:
+        """End an exchange whose storage does not answer, with the steps that need no storage.
+
+        PACHA makes no other attempt until the next exchange (UC-10 V1, E1). A listing, the removal
+        of a copy and the access check would each ask the silent storage again, and every such
+        question holds the window for as long as rclone tries.
+        """
+        # A silent store never received an act whose upload had not begun, so the act goes back and
+        # the person hears it now (UC-01 E6).
+        self._unsent.decide(CloudStoreUnreachableError(reason))
+        if self._room is not None:
+            self._room.settle(ExchangeOutcome.UNREACHABLE, member)
+        self._tell_what_it_found(member, ExchangeOutcome.UNREACHABLE)
+        ended = (ExchangeOutcome.UNREACHABLE, reason)
+        self._tell(member, None, begun, _Tally(silent=True), ended)
+
     def _send(
         self,
         trigger: SynchronisationTrigger,
@@ -549,7 +570,12 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             self._mover, holds_every_file=self._holds_every_file(last_ended)
         )
         last = self._store.last_send(self._computer.key)
-        if self._policy.sends(trigger, None if last is None else now - last):
+        # An act may wait for its own exchange behind this one, since both share a question to the
+        # store. It goes up here, whatever the trigger, so its answer never comes before its send
+        # (UC-01 E6).
+        if self._unsent.owe_a_send() or self._policy.sends(
+            trigger, None if last is None else now - last
+        ):
             packs = _every if self._room is None else self._room.packs
             self._outgoing.pack(lambda record: record.identifier not in held_back and packs(record))
         # A file that an earlier exchange left half sent goes first, whatever the trigger, since
@@ -597,9 +623,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         try:
             self._send(SynchronisationTrigger.URGENT_ACT, started, tally, ended[0])
         except CloudStoreError as error:
-            # The exchange reached the store before this send, so a lost connection stops the send
-            # halfway.
-            return _ended_by(error, tally, reached=True)
+            return _ended_by(error, tally)
         return ended
 
     def _mend(self, member: PersonId, received: Received, tally: _Tally) -> frozenset[str]:
@@ -679,10 +703,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         A person file leaves in the same step, once the note of its erasure counts. The note
         already travelled, so the removal sends no record (UC-36 E7, D-884).
         """
-        # The removal lists two folders, and rclone may try a listing of an unreachable store for
-        # minutes while the window waits. An exchange that found no connection therefore leaves
-        # the person files to the next one that reaches the store (UC-10 V1.2, D-379).
-        if self._erased is not None and ended[0] is not ExchangeOutcome.UNREACHABLE:
+        if self._erased is not None:
             self._erased.remove(member)
         removed = self._copies is not None and self._copies.remove_found(member)
         if not removed and not tally.removals:
@@ -701,9 +722,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         try:
             self._bundles.watch(member)
         except CloudStoreError as error:
-            # The exchange reached the store before the watch, so a lost connection stops it
-            # halfway (UC-10 E2.1).
-            return _ended_by(error, tally, reached=True)
+            return _ended_by(error, tally)
         return ended
 
     def _drop_stored_records(self, member: PersonId, tally: _Tally) -> None:
@@ -914,23 +933,21 @@ def _every_file(records: Sequence[Record]) -> bool:
     return True
 
 
-def _ended_by(
-    error: CloudStoreError, tally: _Tally, *, reached: bool
-) -> tuple[ExchangeOutcome, str]:
+def _ended_by(error: CloudStoreError, tally: _Tally) -> tuple[ExchangeOutcome, str]:
     """Give the outcome and reason of an exchange that the store ended, and tally a silence.
 
     A failed exchange may still remove a misplaced copy and send again, so it may fail twice. The
     last failure then says whether the store is silent, because it is the newer finding.
     """
     tally.silent = is_silence(error)
-    return _outcome_of(error, reached=reached), str(error)
+    return _outcome_of(error), str(error)
 
 
-def _outcome_of(error: CloudStoreError, *, reached: bool) -> ExchangeOutcome:
+def _outcome_of(error: CloudStoreError) -> ExchangeOutcome:
+    # The storage answered before the steps began, so a connection lost in them stops the exchange
+    # halfway and never leaves the store unreached (UC-10 E2.1).
     if isinstance(error, CloudStoreFullError):
         return ExchangeOutcome.FULL
     if isinstance(error, CloudStoreRefusedError):
         return ExchangeOutcome.REFUSED
-    if isinstance(error, CloudStoreUnreachableError) and not reached:
-        return ExchangeOutcome.UNREACHABLE
     return ExchangeOutcome.STOPPED

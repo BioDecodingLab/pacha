@@ -1,5 +1,6 @@
 """A computer of the exchange world whose acts wait for their send, as the core's do (UC-01 E6)."""
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from pacha.shared_kernel.bus import NeverReached
@@ -26,7 +27,7 @@ class Desk:
 
     def __post_init__(self) -> None:
         """Join the sends to the computer's exchange, as the core does."""
-        self.sends = ActSends(self.computer.outbox, self._exchange)
+        self.sends = ActSends(self.computer.outbox)
         self.computer.bus.listen_to_sends(self.sends)
 
     def save(self, operation: str, *records: Record) -> list[Record]:
@@ -39,22 +40,43 @@ class Desk:
         Returns:
             The records, in order.
         """
+        self.sends.forget_last_act()
         with self.sends.act_of(operation, {}):
             self.computer.outbox.append(*records)
             self.computer.bus.hand_on_waiting(records)
         return list(records)
 
     def send(self) -> None:
-        """Run the send that the local API waits for."""
-        self.sends.send(self.told.append)
+        """Run the exchange after the last call, and hold the answer of an act that needs it."""
+        if not self.sends.owed:
+            self._exchange()
+            return
+        send_held(self.sends, self._exchange, self.told.append)
 
     def waiting(self) -> list[Record]:
         """List the records that wait in the outbox, whether or not a file carries them."""
         return self.computer.outbox.records_for(SHARED)
 
-    def _exchange(self) -> bool:
+    def _exchange(self) -> None:
         self.computer.synchronise(SynchronisationTrigger.URGENT_ACT)
-        return True
 
 
-__all__ = ["Desk"]
+def send_held(
+    sends: ActSends, exchange: Callable[[], object], decided: Callable[[NeverReached | None], None]
+) -> None:
+    """Hold the last call's act, run its exchange and settle the act, as the core's thread does.
+
+    Args:
+        sends: The part of the core that holds the act.
+        exchange: Runs the act's exchange.
+        decided: Hears once why PACHA took the act back, or None for an act that it kept.
+    """
+    held = sends.hold(decided)
+    assert held is not None, "the last call marked no act that needs the cloud store"
+    try:
+        exchange()
+    finally:
+        sends.settle(held)
+
+
+__all__ = ["Desk", "send_held"]

@@ -1,15 +1,17 @@
 """The exchanges that nobody asks for: by the clock, after an urgent act, at opening and at closing.
 
-PACHA synchronises by itself, with no interval to set (D-565, D-583). The core's thread calls
-``AutomaticExchanges`` about once a minute, right after each call that saved an urgent act, and
-once more before the core closes. It also calls when PACHA opens after a power cut that left an act
-undecided (UC-01 E9). Each exchange runs ``synchronise`` for the person whose key
+PACHA synchronises by itself, with no interval to set (D-565, D-583). The core's thread asks
+``AutomaticExchanges`` what is due about once a minute, right after each call that saved an urgent
+act, and once more before the core closes. It also asks when PACHA opens after a power cut that left
+an act undecided (UC-01 E9). Each exchange runs ``synchronise`` for the person whose key
 this computer holds, so it appears in her list of background work (UC-10 V1). The timing lives
-in ``schedule``, and the thread that calls this class lives in the local API, so the rules here
-know nothing of threads (C15 of D-1066).
+in ``schedule``. The thread that asks this class and runs what it gives lives in the local API, so
+the rules here know nothing of threads (C15 of D-1066).
 """
 
+import functools
 import uuid
+from collections.abc import Callable
 from typing import Protocol
 
 from pacha.shared_kernel.enumerations import SynchronisationScope, SynchronisationTrigger
@@ -105,12 +107,20 @@ class FoundedMember(ThisComputersMember):
         return ExchangeStore(self._own).last_outcome(computer.key)
 
 
+type DueExchange = Callable[[], None]
+"""Runs one exchange that is due, once the local API has asked the cloud store apart."""
+
+
 class AutomaticExchanges:
-    """Starts the clock exchanges and those after an urgent act, at opening and at closing.
+    """Decides which exchanges PACHA starts by itself, and gives each one to run.
+
+    A decision and its exchange are apart, because the core's thread answers the window while the
+    cloud store is asked (UC-10 E1). Each method decides at once and gives the exchange that is
+    due, or None.
 
     A clock exchange carries the media too, as the main flow of UC-10 does. The others carry the
-    records only: the act's records must reach the store at once, her first call waits behind the
-    exchange at opening, and quitting should not wait for photos that the next start uploads.
+    records only: the act's records must reach the store at once, an act of hers may wait behind
+    the exchange at opening, and quitting should not wait for photos that the next start uploads.
     """
 
     def __init__(
@@ -122,7 +132,7 @@ class AutomaticExchanges:
         urgent: UrgentActs,
         policy: ExchangePolicy | None = None,
     ) -> None:
-        """Set the timer, which has started no exchange yet.
+        """Set the timer, from which no exchange was taken yet.
 
         Args:
             exchange: The module's service, whose ``synchronise`` runs each exchange.
@@ -134,9 +144,7 @@ class AutomaticExchanges:
         self._exchange = exchange
         self._member = member
         self._urgent = urgent
-        self._timer = ExchangeTimer(
-            clock, self._by_clock, ExchangePolicy() if policy is None else policy
-        )
+        self._timer = ExchangeTimer(clock, ExchangePolicy() if policy is None else policy)
 
     @property
     def urgent_owed(self) -> bool:
@@ -158,84 +166,97 @@ class AutomaticExchanges:
         """
         return self._member.last_outcome() is ExchangeOutcome.COMPLETED
 
-    def tick(self) -> bool:
-        """Start a clock exchange when five minutes have passed since the last one.
+    def last_reached(self) -> bool:
+        """Tell whether the cloud store answered this computer's last exchange.
 
-        A computer of no organisation starts nothing, and its first tick after a founding or a
+        After a silent store, PACHA makes no other attempt until the next exchange (UC-10 V1), so
+        other work that would ask the store reads this first.
+
+        Returns:
+            False only when the last exchange ended Unreachable; True before the first exchange.
+
+        Raises:
+            SecretStoreError: When the secure store refuses to answer.
+        """
+        return self._member.last_outcome() is not ExchangeOutcome.UNREACHABLE
+
+    def tick(self) -> DueExchange | None:
+        """Give the clock exchange once five minutes have passed since the last one.
+
+        A computer of no organisation owes nothing, and its first tick after a founding or a
         sign-up exchanges at once.
 
         Returns:
-            True when an exchange ran.
+            The exchange that is due, or None.
 
         Raises:
-            KeyFilesNotRemembered: When ``synchronise`` finds a file of this computer's key that
-                it does not remember sending (UC-10 E12).
+            SecretStoreError: When the secure store refuses to answer.
         """
-        if self._member.member() is None:
-            return False
-        return self._timer.tick()
+        if self._member.member() is None or not self._timer.take():
+            return None
+        return self._by_clock
 
-    def after_act(self) -> bool:
-        """Run the exchange that an urgent act owes, if one does.
+    def after_act(self) -> DueExchange | None:
+        """Give the exchange that an urgent act owes, which then owes no other.
 
         Returns:
-            True when an exchange ran.
+            The exchange that is due, or None.
 
         Raises:
-            KeyFilesNotRemembered: As ``tick`` does.
+            SecretStoreError: When the secure store refuses to answer.
         """
-        if not self._urgent.take():
-            return False
-        return self._run(SynchronisationTrigger.URGENT_ACT, SynchronisationScope.RECORDS_ONLY)
+        return self._of_records(SynchronisationTrigger.URGENT_ACT) if self._urgent.take() else None
 
-    def send_now(self) -> bool:
-        """Run the exchange of an act that needs the cloud store, which no table must name urgent.
+    def send_now(self) -> DueExchange | None:
+        """Give the exchange of an act that needs the cloud store, which no table names urgent.
 
         The exchange sends everything that waits, so an urgent act owes none after it (D-583).
 
         Returns:
-            True when an exchange ran.
+            The exchange that is due, or None on a computer of no organisation.
 
         Raises:
-            KeyFilesNotRemembered: As ``tick`` does.
+            SecretStoreError: When the secure store refuses to answer.
         """
         self._urgent.take()
-        return self._run(SynchronisationTrigger.URGENT_ACT, SynchronisationScope.RECORDS_ONLY)
+        return self._of_records(SynchronisationTrigger.URGENT_ACT)
 
-    def at_opening(self) -> bool:
-        """Run the exchange that decides, before her first call, what a power cut left open.
+    def at_opening(self) -> DueExchange | None:
+        """Give the exchange that decides, at PACHA's opening, what a power cut left open.
 
         Returns:
-            True when an exchange ran.
+            The exchange that is due, or None on a computer of no organisation.
 
         Raises:
-            KeyFilesNotRemembered: As ``tick`` does.
+            SecretStoreError: When the secure store refuses to answer.
         """
         # The cut also stopped the last exchange, so this one sends what waits as well (UC-10 V1).
-        trigger = clock_trigger(self._member.last_outcome())
-        return self._run(trigger, SynchronisationScope.RECORDS_ONLY)
+        return self._of_records(clock_trigger(self._member.last_outcome()))
 
-    def closing(self) -> bool:
-        """Run the last exchange before the core stops (D-565).
+    def closing(self) -> DueExchange | None:
+        """Give the last exchange before the core stops (D-565).
 
         Returns:
-            True when an exchange ran.
+            The exchange that is due, or None on a computer of no organisation.
 
         Raises:
-            KeyFilesNotRemembered: As ``tick`` does.
+            SecretStoreError: When the secure store refuses to answer.
         """
-        return self._run(SynchronisationTrigger.CLOSING, SynchronisationScope.RECORDS_ONLY)
+        return self._of_records(SynchronisationTrigger.CLOSING)
 
-    def _by_clock(self, trigger: SynchronisationTrigger) -> None:
-        # The timer names the clock; an exchange after an outage sends what waits (UC-10 V1).
-        del trigger
-        self._run(
-            clock_trigger(self._member.last_outcome()), SynchronisationScope.RECORDS_AND_MEDIA
-        )
+    def _by_clock(self) -> None:
+        # The exchange reads how the last one ended when it runs, since another exchange may have
+        # run in the wait. One after an outage sends what waits (UC-10 V1).
+        trigger = clock_trigger(self._member.last_outcome())
+        self._run(trigger, SynchronisationScope.RECORDS_AND_MEDIA)
 
-    def _run(self, trigger: SynchronisationTrigger, scope: SynchronisationScope) -> bool:
+    def _of_records(self, trigger: SynchronisationTrigger) -> DueExchange | None:
+        if self._member.member() is None:
+            return None
+        return functools.partial(self._run, trigger, SynchronisationScope.RECORDS_ONLY)
+
+    def _run(self, trigger: SynchronisationTrigger, scope: SynchronisationScope) -> None:
+        # The key may have gone in the wait, such as a revoked one, and no exchange runs without.
         member = self._member.member()
-        if member is None:
-            return False
-        self._exchange.synchronise(member, trigger, scope)
-        return True
+        if member is not None:
+            self._exchange.synchronise(member, trigger, scope)
